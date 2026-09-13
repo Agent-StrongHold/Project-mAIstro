@@ -57,10 +57,13 @@ async def test_container_exposes_all_new_subsystems() -> None:
 
 
 async def test_sqlite_backend_wires_sqlite_durable_event_stores() -> None:
+    from maistro.events.envelope import SqliteEventStore
+
     container = await _container(database_url="sqlite://")
     assert type(container.durable_event_log).__name__ == "SqliteEventLog"
     assert type(container.trigger_store).__name__ == "SqliteTriggerStore"
     assert type(container.invocation_store).__name__ == "SqliteInvocationStore"
+    assert isinstance(container.capability_effects.event_store, SqliteEventStore)
     event = await container.durable_event_log.append("task.created", source="test")
     assert (await container.durable_event_log.get(event.id)) is not None
 
@@ -83,10 +86,20 @@ async def test_bus_events_are_bridged_into_the_durable_log() -> None:
     from maistro.events.bus import Event
 
     container = await _container()
-    await container.event_bus.emit(Event(event_type="agent.created", source="test"))
+    bus_event = Event(
+        event_id="bus-canonical-1",
+        event_type="agent.created",
+        source="test",
+        payload={"workspace_id": "workspace-bus"},
+    )
+    await container.event_bus.emit(bus_event)
     logged = await container.durable_event_log.query(event_type="agent.created")
     assert len(logged) == 1
     assert logged[0].source == "test"
+    canonical = await container.capability_effects.event_store.get("bus-canonical-1")
+    assert canonical is not None
+    assert canonical.workspace_id == "workspace-bus"
+    assert canonical.sequence == 1
 
 
 async def test_process_durable_events_delivers_to_matching_trigger() -> None:

@@ -79,9 +79,12 @@ def new_in_memory_effect_context(
     *,
     policy_evaluator: PolicyEvaluator | None = None,
     credentials: CredentialRouter | None = None,
+    event_store: EventStore | None = None,
 ) -> CapabilityEffectContext:
     """Build an isolated canonical effect context for local/runtime composition.
 
+    ``event_store`` is supplied by the composition root in production. When it
+    is omitted, the context remains self-contained for local tests and callers.
     ``credentials`` supplies the scoped credential pool for Provider selection
     (#58); omitted, the router exists but holds no credentials, so routed
     acquisitions fail closed until one is registered in the requesting scope.
@@ -89,18 +92,18 @@ def new_in_memory_effect_context(
 
     binding_store = InMemoryBindingStore()
     invocation_store = InMemoryInvocationStore()
-    event_store = InMemoryEventStore()
+    selected_event_store = event_store or InMemoryEventStore()
     invocation_service = InvocationExecutionService(store=invocation_store)
     governed = GovernedInvocationExecutionService(
         invocation_service=invocation_service,
-        event_store=event_store,
+        event_store=selected_event_store,
         policy_evaluator=policy_evaluator or _m1_binding_authorized_policy,
     )
     return CapabilityEffectContext(
         bindings=binding_store,
         invocations=governed,
         invocation_store=invocation_store,
-        event_store=event_store,
+        event_store=selected_event_store,
         credentials=credentials or CredentialRouter(),
     )
 

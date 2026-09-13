@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Protocol
@@ -139,12 +139,18 @@ def _project_legacy_event(event: Event | LegacyEventProjector) -> Event:
 class EventBus:
     """In-memory compatibility event bus with trigger matching."""
 
-    def __init__(self, max_history: int = 1000) -> None:
+    def __init__(
+        self,
+        max_history: int = 1000,
+        *,
+        canonical_event_sink: Callable[[Event], Awaitable[Any]] | None = None,
+    ) -> None:
         self._triggers: list[Trigger] = []
         self._handlers: dict[str, ActionHandler] = {}
         self._history: list[Event] = []
         self._max_history = max_history
         self._subscribers: list[Callable[[Event], Coroutine[Any, Any, None]]] = []
+        self._canonical_event_sink = canonical_event_sink
 
     def register_handler(self, action_type: str, handler: ActionHandler) -> None:
         self._handlers[action_type] = handler
@@ -218,6 +224,11 @@ class EventBus:
           advance the success cooldown/counters as if the action ran.
         """
         projected = _project_legacy_event(event)
+        # Canonical persistence is a required first step, not a best-effort
+        # subscriber. A failed sink aborts delivery and remains visible to the
+        # caller; compatibility subscribers below cannot hide that failure.
+        if self._canonical_event_sink is not None:
+            await self._canonical_event_sink(projected)
         self._history.append(projected)
         if len(self._history) > self._max_history:
             self._history = self._history[-self._max_history :]

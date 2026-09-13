@@ -193,6 +193,22 @@ class TestEventBus:
         await bus.emit(Event(event_type="hello"))
         assert received == ["hello"]
 
+    async def test_required_canonical_sink_failure_aborts_fanout(self):
+        observed = []
+
+        async def persist(_event):
+            raise RuntimeError("durable store unavailable")
+
+        async def subscriber(event):
+            observed.append(event.event_type)
+
+        bus = EventBus(canonical_event_sink=persist)
+        bus.subscribe(subscriber)
+
+        with pytest.raises(RuntimeError, match="durable store unavailable"):
+            await bus.emit(Event(event_type="must-persist"))
+        assert observed == []
+
 
 class TestEmitFiringAuthority:
     """A trigger is counted as fired only when its handler actually completed (#836).

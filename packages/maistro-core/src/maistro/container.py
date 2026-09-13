@@ -27,6 +27,9 @@ from maistro.capabilities.effect_context import (
     new_in_memory_effect_context,
 )
 from maistro.classifier.engine import ClassifierEngine
+from maistro.events.bus import Event
+from maistro.events.durable_log import append_from_bus_event
+from maistro.events.envelope import EventEnvelope, EventStore
 from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
 from maistro.graph.durable_runs.protocol import DurableRunStore
 from maistro.graph.nodes.agent_spawn_harness import AgentSpawnHarnessNode
@@ -136,6 +139,53 @@ if TYPE_CHECKING:
     from maistro.types.skill import SkillDefinition
 
 logger = logging.getLogger("maistro.container")
+
+
+async def _wire_canonical_event_store(*, pg_pool: Any, db_pool: Any) -> EventStore:
+    """Select and initialize the process-wide canonical EventStore."""
+    from maistro.events.wiring import wire_canonical_events
+
+    publisher = await wire_canonical_events(pg_pool=pg_pool, db_pool=db_pool)
+    return publisher.store
+
+
+async def _persist_canonical_bus_event(
+    event: Event,
+    store: EventStore,
+    durable_event_log: Any,
+) -> None:
+    """Persist canonical history and the legacy trigger adapter fail-closed."""
+    await store.append(_canonical_event_from_bus(event))
+    await durable_event_log.append(**append_from_bus_event(event))
+
+
+def _canonical_event_from_bus(event: Event) -> EventEnvelope:
+    """Adapt one compatibility-bus event to the canonical envelope."""
+    payload = event.payload
+
+    def _text(name: str) -> str:
+        value = payload.get(name, "")
+        return value if isinstance(value, str) else str(value) if value else ""
+
+    workspace_id = _text("workspace_id")
+    return EventEnvelope(
+        event_id=event.event_id,
+        type=event.event_type,
+        timestamp=event.timestamp,
+        workspace_id=workspace_id,
+        stream_scope="" if workspace_id else f"legacy:{event.category.value}",
+        project_id=_text("project_id"),
+        run_id=_text("run_id"),
+        node_run_id=_text("node_run_id"),
+        attempt_id=_text("attempt_id"),
+        invocation_id=_text("invocation_id"),
+        session_id=_text("session_id"),
+        correlation_id=event.correlation_id,
+        source=event.source,
+        provenance={"legacy_event_category": event.category.value},
+        payload=dict(payload),
+    )
+
 
 #: How many parked Runs `resume_parked_runs` will look at while trying to fill
 #: its work limit. The two are different numbers: every Run parked by a failed
@@ -1318,6 +1368,11 @@ async def create_container(
         session_store = InMemorySessionStore()
     pg_pool = _resolve_pg_pool(supplied=supplied_pg_pool, from_url=pg_pool)
 
+    # Every production effect/recovery path receives this backend-selected
+    # EventStore. It is created once here, rather than allowing governed
+    # Invocation composition to quietly allocate a second in-memory authority.
+    canonical_event_store = await _wire_canonical_event_store(pg_pool=pg_pool, db_pool=db_pool)
+
     # Prompt persistence is selected by the same backend decision as the
     # rest of the Container, but kept out of this composition function so adding a
     # backend does not grow the orchestration branch count (#122).
@@ -1443,7 +1498,7 @@ async def create_container(
 
     # --- Durable events (ADR-086) ----------------------------------------
     from maistro.events.bus import EventBus
-    from maistro.events.durable_log import InMemoryEventLog, append_from_bus_event
+    from maistro.events.durable_log import InMemoryEventLog
     from maistro.events.invocations import InMemoryInvocationStore
     from maistro.events.processing import HTTPHandlerCaller
     from maistro.events.trigger_store import InMemoryTriggerStore
@@ -1485,13 +1540,13 @@ async def create_container(
             )
     handler_caller = HTTPHandlerCaller()
 
-    event_bus = EventBus()
-
-    async def _persist_bus_event(event: Any) -> None:
-        # Bridge: every in-memory bus event is appended to the durable log.
-        await durable_event_log.append(**append_from_bus_event(event))
-
-    event_bus.subscribe(_persist_bus_event)
+    # Canonical persistence runs before any trigger/subscriber fan-out. The
+    # legacy log remains an explicit replay adapter for ADR-086 consumers.
+    event_bus = EventBus(
+        canonical_event_sink=lambda event: _persist_canonical_bus_event(
+            event, canonical_event_store, durable_event_log
+        )
+    )
 
     # --- LLM provider registry + cost-aware router (SPEC-070226-cb8d) ----
     from maistro.providers.config import load_provider_registry
@@ -1539,7 +1594,7 @@ async def create_container(
 
     # --- Agent-harness DAG node adapters (ADR-062 spawn_harness) -----------
     wired_harness_adapters = _wire_harness_adapters(harness_adapters)
-    capability_effects = new_in_memory_effect_context()
+    capability_effects = new_in_memory_effect_context(event_store=canonical_event_store)
     spawn_harness_node = AgentSpawnHarnessNode(
         adapters=wired_harness_adapters, effect_context=capability_effects
     )
