@@ -388,7 +388,9 @@ def test_status_reports_zero_state_when_nothing_running() -> None:
 
     s = _EvolutionService()
     out = s.status()
-    assert out["running"] is True
+    assert out["running"] is False
+    assert out["executable"] is False
+    assert out["degraded"] is True
     assert out["cycle_count"] == 0
     assert out["population_size"] == 0
     assert out["last_error"] is None

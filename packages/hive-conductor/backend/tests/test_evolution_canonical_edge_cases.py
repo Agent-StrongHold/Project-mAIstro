@@ -7,8 +7,9 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi import HTTPException
 from routes.evolution import _actor_principal_id, trigger_cycle
-from services.evolution import _EvolutionService
+from services.evolution import EvolutionRunFailed, _EvolutionService
 from services.evolution_graph import (
     _append_execution_ref,
     _BattleInput,
@@ -52,6 +53,37 @@ def test_actor_provenance_and_cycle_run_id_projection(monkeypatch: pytest.Monkey
         "run_id": "canonical-run-7",
     }
     assert captured["actor_principal_id"] == "user-1"
+
+
+def test_status_reports_degraded_without_canonical_container(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import services.engine as engine
+
+    monkeypatch.setattr(
+        engine, "get_engine", lambda: (_ for _ in ()).throw(RuntimeError("offline"))
+    )
+    status = _EvolutionService().status()
+    assert status["running"] is False
+    assert status["executable"] is False
+    assert status["degraded"] is True
+
+
+def test_failed_canonical_run_is_not_projected_as_service_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _Service:
+        async def _run_one_cycle(self, *, actor_principal_id: str | None = None) -> str:
+            raise EvolutionRunFailed("run-failed", "canonical evaluation failed")
+
+    import services.evolution as evolution
+
+    monkeypatch.setattr(evolution, "get_evolution_service", lambda: _Service())
+    with pytest.raises(HTTPException) as raised:
+        asyncio.run(trigger_cycle(SimpleNamespace(state=SimpleNamespace())))
+    error = raised.value
+    assert getattr(error, "status_code", None) == 500
+    assert getattr(error, "detail", {}).get("run_id") == "run-failed"
 
 
 def test_run_one_cycle_rejects_half_initialized_domain_state() -> None:

@@ -30,6 +30,9 @@ def evolution_status() -> dict:
     except RuntimeError:
         return {
             "running": False,
+            "executable": False,
+            "degraded": True,
+            "degraded_reason": "evolution service not started",
             "cycle_count": 0,
             "population_size": 0,
             "last_error": None,
@@ -172,9 +175,18 @@ async def trigger_cycle(request: Request) -> dict:
         from services.evolution import get_evolution_service
 
         svc = get_evolution_service()
-        run_id = await svc._run_one_cycle(actor_principal_id=_actor_principal_id(request))
-        return {"status": "completed", "cycle_count": svc.cycle_count, "run_id": run_id}
     except RuntimeError:
         raise HTTPException(status_code=503, detail="evolution service not started") from None
+
+    try:
+        run_id = await svc._run_one_cycle(actor_principal_id=_actor_principal_id(request))
+        return {"status": "completed", "cycle_count": svc.cycle_count, "run_id": run_id}
     except Exception as exc:
+        from services.evolution import EvolutionRunFailed
+
+        if isinstance(exc, EvolutionRunFailed):
+            raise HTTPException(
+                status_code=500,
+                detail={"status": "failed", "run_id": exc.run_id, "error": exc.detail},
+            ) from exc
         raise HTTPException(status_code=500, detail=str(exc)) from exc

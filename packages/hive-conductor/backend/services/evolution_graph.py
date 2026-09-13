@@ -114,6 +114,90 @@ def _published_evaluation_ref(genome: Any, node_run_id: str) -> dict[str, str] |
     return None
 
 
+def _published_battle_marker(population: Any, node_run_id: str | None) -> dict[str, Any] | None:
+    if node_run_id is None:
+        return None
+    for genome in population.list_all():
+        for marker in genome.harness_params.get("tournament_battles", []):
+            if isinstance(marker, dict) and marker.get("node_run_id") == node_run_id:
+                return marker
+    return None
+
+
+def restore_tournament_history(population: Any, tournament: Any) -> None:
+    """Rehydrate in-memory Elo projections from durable Evolve markers."""
+    seen: set[tuple[str, str]] = set()
+    for genome in population.list_all():
+        for marker in genome.harness_params.get("tournament_battles", []):
+            if not isinstance(marker, dict):
+                continue
+            key = str(marker.get("node_run_id") or "")
+            genome_a_id = str(marker.get("genome_a_id") or "")
+            genome_b_id = str(marker.get("genome_b_id") or "")
+            genome_a = population.get(genome_a_id)
+            genome_b = population.get(genome_b_id)
+            if not key or genome_a is None or genome_b is None:
+                continue
+            for benchmark in marker.get("benchmarks", []):
+                benchmark_name = str(benchmark)
+                battle_key = (key, benchmark_name)
+                if battle_key in seen:
+                    continue
+                seen.add(battle_key)
+                scores = marker.get("scores", {})
+                score_pair = scores.get(benchmark_name, {}) if isinstance(scores, dict) else {}
+                tournament.record_battle(
+                    benchmark=benchmark_name,
+                    genome_a_id=genome_a_id,
+                    genome_b_id=genome_b_id,
+                    score_a=float(
+                        score_pair.get("a", genome_a.eval_scores.get(benchmark_name, 0.0))
+                    ),
+                    score_b=float(
+                        score_pair.get("b", genome_b.eval_scores.get(benchmark_name, 0.0))
+                    ),
+                )
+
+
+def _append_battle_marker(
+    population: Any,
+    *,
+    node_run_id: str,
+    genome_a_id: str,
+    genome_b_id: str,
+    benchmarks: list[str],
+) -> None:
+    genome_a = population.get(genome_a_id)
+    genome_b = population.get(genome_b_id)
+    marker = {
+        "node_run_id": node_run_id,
+        "genome_a_id": genome_a_id,
+        "genome_b_id": genome_b_id,
+        "benchmarks": list(benchmarks),
+        "scores": {
+            benchmark: {
+                "a": genome_a.eval_scores[benchmark],
+                "b": genome_b.eval_scores[benchmark],
+            }
+            for benchmark in benchmarks
+            if genome_a is not None
+            and genome_b is not None
+            and benchmark in genome_a.eval_scores
+            and benchmark in genome_b.eval_scores
+        },
+    }
+    for genome_id in (genome_a_id, genome_b_id):
+        genome = population.get(genome_id)
+        if genome is None:
+            continue
+        markers = genome.harness_params.setdefault("tournament_battles", [])
+        if not any(
+            isinstance(item, dict) and item.get("node_run_id") == node_run_id for item in markers
+        ):
+            markers.append(dict(marker))
+            population.add(genome)
+
+
 async def _evaluate_one(
     cycle: Any,
     population: Any,
@@ -215,17 +299,42 @@ class _EvaluateNode(BaseNode[_EvaluateInput, _EvaluateOutput]):
 class _TournamentWork:
     """Apply tournament domain semantics from canonical persisted work inputs."""
 
-    def __init__(self, *, cycle: Any, population: Any) -> None:
+    def __init__(
+        self,
+        *,
+        cycle: Any,
+        population: Any,
+        membership_ids: tuple[str, ...] | None = None,
+        battle_capacity: int | None = None,
+    ) -> None:
         self._cycle = cycle
         self._population = population
+        # These are admission-time Graph facts, not a live view of the domain
+        # population. A later seed/cull must never create work without a Node.
+        self._membership_ids = membership_ids
+        self._battle_capacity = battle_capacity
 
-    def prepare(self) -> _PairPlanOutput:
-        scored = [genome for genome in self._population.list_all() if genome.eval_scores]
+    def prepare(self, ctx: NodeContext | None = None) -> _PairPlanOutput:
+        membership = self._membership_ids
+        candidates = (
+            (self._population.get(genome_id) for genome_id in membership)
+            if membership is not None
+            else iter(self._population.list_all())
+        )
+        scored = [genome for genome in candidates if genome is not None and genome.eval_scores]
         shuffled = list(scored)
-        random.shuffle(shuffled)
+        # A stable seed makes a not-yet-persisted plan reconstructible after a
+        # process loss while keeping each cycle's pairing independent.
+        if ctx is None:
+            random.shuffle(shuffled)
+        else:
+            random.Random(ctx.run_id).shuffle(shuffled)
         pairs = [
             (shuffled[index].id, shuffled[index + 1].id) for index in range(0, len(shuffled) - 1, 2)
         ]
+        capacity = self._battle_capacity
+        if capacity is not None:
+            pairs = pairs[:capacity]
         return _PairPlanOutput(
             pairs=pairs,
             pair_index=0,
@@ -233,7 +342,7 @@ class _TournamentWork:
             has_battles=bool(pairs),
         )
 
-    def run_pair(self, inputs: _BattleInput) -> _BattleOutput:
+    def run_pair(self, inputs: _BattleInput, *, node_run_id: str | None = None) -> _BattleOutput:
         if inputs.pair_index < 0 or inputs.pair_index >= len(inputs.pairs):
             raise RuntimeError(
                 "tournament graph requested a battle outside its persisted pair plan"
@@ -246,14 +355,28 @@ class _TournamentWork:
             raise ValueError("a tournament genome disappeared after pair selection")
 
         common = sorted(set(genome_a.eval_scores) & set(genome_b.eval_scores))
-        for benchmark in common:
-            self._cycle.tournament.record_battle(
-                benchmark=benchmark,
-                genome_a_id=genome_a.id,
-                genome_b_id=genome_b.id,
-                score_a=genome_a.eval_scores[benchmark],
-                score_b=genome_b.eval_scores[benchmark],
-            )
+        marker = _published_battle_marker(self._population, node_run_id)
+        if marker is None:
+            for benchmark in common:
+                self._cycle.tournament.record_battle(
+                    benchmark=benchmark,
+                    genome_a_id=genome_a.id,
+                    genome_b_id=genome_b.id,
+                    score_a=genome_a.eval_scores[benchmark],
+                    score_b=genome_b.eval_scores[benchmark],
+                )
+            if node_run_id is not None:
+                _append_battle_marker(
+                    self._population,
+                    node_run_id=node_run_id,
+                    genome_a_id=genome_a.id,
+                    genome_b_id=genome_b.id,
+                    benchmarks=common,
+                )
+        else:
+            # The marker is Evolve domain state and survives a process restart;
+            # the canonical NodeRun id therefore remains the idempotency key.
+            common = list(marker["benchmarks"])
 
         next_index = inputs.pair_index + 1
         return _BattleOutput(
@@ -277,7 +400,7 @@ class _PairPlanNode(BaseNode[_IgnoreInput, _PairPlanOutput]):
         self._tournament_work = tournament_work
 
     async def _execute(self, inputs: _IgnoreInput, ctx: NodeContext) -> _PairPlanOutput:
-        return self._tournament_work.prepare()
+        return self._tournament_work.prepare(ctx)
 
 
 class _BattleNode(BaseNode[_BattleInput, _BattleOutput]):
@@ -291,7 +414,7 @@ class _BattleNode(BaseNode[_BattleInput, _BattleOutput]):
         self._tournament_work = tournament_work
 
     async def _execute(self, inputs: _BattleInput, ctx: NodeContext) -> _BattleOutput:
-        return self._tournament_work.run_pair(inputs)
+        return self._tournament_work.run_pair(inputs, node_run_id=ctx.node_run_id)
 
 
 def _source_evaluation_refs(population: Any, genome: Any) -> list[dict[str, str]]:
@@ -334,14 +457,68 @@ def _publish_tournament_elos(cycle: Any, population: Any) -> None:
             population.add(genome)
 
 
+def _published_finalization(population: Any, node_run_id: str) -> dict[str, Any] | None:
+    for genome in population.list_all():
+        marker = genome.harness_params.get("canonical_finalizations", [])
+        for item in marker:
+            if isinstance(item, dict) and item.get("node_run_id") == node_run_id:
+                return item
+    return None
+
+
+def _replayed_finalization(population: Any, ctx: NodeContext | None) -> _FinalizeOutput | None:
+    if ctx is None:
+        return None
+    published = _published_finalization(population, ctx.node_run_id)
+    if published is None:
+        return None
+    return _FinalizeOutput(
+        population_size=int(published["population_size"]),
+        new_genome_ids=list(published.get("new_genome_ids", [])),
+    )
+
+
+def _mark_finalization_published(
+    population: Any,
+    *,
+    ctx: NodeContext | None,
+    population_size: int,
+    new_genome_ids: list[str],
+) -> None:
+    if ctx is None:
+        return
+    after = population.list_all()
+    if not after:
+        return
+    marker = {
+        "node_run_id": ctx.node_run_id,
+        "run_id": ctx.run_id,
+        "population_size": population_size,
+        "new_genome_ids": new_genome_ids,
+    }
+    target = after[0]
+    markers = target.harness_params.setdefault("canonical_finalizations", [])
+    if not any(
+        isinstance(item, dict) and item.get("node_run_id") == ctx.node_run_id for item in markers
+    ):
+        markers.append(marker)
+        population.add(target)
+
+
 async def _finalize_cycle(
     cycle: Any,
     population: Any,
     config: Any,
     llm_call: Any,
+    *,
+    ctx: NodeContext | None = None,
 ) -> _FinalizeOutput:
     """Run post-tournament domain semantics without creating another lifecycle."""
     from maistro_evolve.population import IslandPopulation, migrate_islands
+
+    replayed = _replayed_finalization(population, ctx)
+    if replayed is not None:
+        return replayed
 
     before = {genome.id for genome in population.list_all()}
     _publish_tournament_elos(cycle, population)
@@ -378,8 +555,16 @@ async def _finalize_cycle(
             genome.harness_params["source_evaluation_runs"] = refs
             population.add(genome)
 
+    population_size = len(population.list_all())
+    _mark_finalization_published(
+        population,
+        ctx=ctx,
+        population_size=population_size,
+        new_genome_ids=new_ids,
+    )
+
     return _FinalizeOutput(
-        population_size=len(population.list_all()),
+        population_size=population_size,
         new_genome_ids=new_ids,
     )
 
@@ -410,6 +595,7 @@ class _FinalizeNode(BaseNode[_IgnoreInput, _FinalizeOutput]):
             self._population,
             self._config,
             self._llm_call,
+            ctx=ctx,
         )
 
 
@@ -446,7 +632,10 @@ def _build_graph(
             )
         )
 
-    battle_slots = len(population.list_all()) // 2
+    # Freeze membership at admission. Pair planning must not inspect a live
+    # population whose size can change after the immutable Graph is stored.
+    membership_ids = tuple(genome.id for genome in population.list_all())
+    battle_slots = len(membership_ids) // 2
     pair_plan_id = "evolve-plan-pairs" if battle_slots else None
     if pair_plan_id is not None:
         nodes.append(
@@ -454,6 +643,10 @@ def _build_graph(
                 node_id=pair_plan_id,
                 node_type=_PAIR_KIND,
                 name="Plan tournament pairs",
+                parameters={
+                    "membership_ids": list(membership_ids),
+                    "battle_capacity": battle_slots,
+                },
             )
         )
 
@@ -533,8 +726,21 @@ def _build_graph(
     )
 
 
-def _resolver(*, cycle: Any, population: Any, config: Any, llm_call: Any):
-    tournament_work = _TournamentWork(cycle=cycle, population=population)
+def _resolver(
+    *,
+    cycle: Any,
+    population: Any,
+    config: Any,
+    llm_call: Any,
+    membership_ids: tuple[str, ...] | None = None,
+    battle_capacity: int | None = None,
+):
+    tournament_work = _TournamentWork(
+        cycle=cycle,
+        population=population,
+        membership_ids=membership_ids,
+        battle_capacity=battle_capacity,
+    )
     evaluate = _EvaluateNode(
         cycle=cycle,
         population=population,
@@ -577,6 +783,93 @@ def _engine_container() -> Any:
     return container
 
 
+def _resolver_for_run(
+    run: Any,
+    *,
+    population: Any,
+    tournament: Any,
+    harness: Any,
+    llm_call: Any,
+):
+    """Rebuild Evolve collaborators from durable Run/Graph facts after restart."""
+    from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
+
+    raw_config = run.provenance.get("evolution_config", {})
+    config = EvolutionConfig.model_validate(raw_config)
+    graph = run.graph.materialize()
+    pair_plan = next((node for node in graph.nodes if node.node_type == _PAIR_KIND), None)
+    membership_ids = tuple(pair_plan.parameters.get("membership_ids", ())) if pair_plan else ()
+    battle_capacity = int(pair_plan.parameters.get("battle_capacity", 0)) if pair_plan else 0
+    cycle = EvolutionCycle(harness=harness, tournament=tournament)
+    return _resolver(
+        cycle=cycle,
+        population=population,
+        config=config,
+        llm_call=llm_call,
+        membership_ids=membership_ids,
+        battle_capacity=battle_capacity,
+    )
+
+
+async def recover_canonical_evolution_runs(
+    *,
+    population: Any,
+    tournament: Any,
+    harness: Any | None = None,
+    llm_call: Any = None,
+    container: Any | None = None,
+    limit: int = 100,
+) -> int:
+    """Resume admitted Evolve Runs using collaborators rebuilt after restart."""
+    owner = container
+    if owner is None:
+        try:
+            owner = _engine_container()
+        except RuntimeError:
+            return 0
+    if (
+        owner.run_store is None
+        or owner.graph_run_store is None
+        or owner.project_scope_store is None
+    ):
+        return 0
+
+    from maistro.graph.durable_runs import recover_queued_graph_runs, resume_due_graph_runs
+    from maistro_evolve.harness import EvalHarness
+
+    effective_harness = harness or EvalHarness(benchmark_fidelity="proxy")
+
+    def resolver_factory(run: Any):
+        return _resolver_for_run(
+            run,
+            population=population,
+            tournament=tournament,
+            harness=effective_harness,
+            llm_call=llm_call,
+        )
+
+    def eligible(run: Any) -> bool:
+        return run.provenance.get("admission_source") == _ADMISSION_SOURCE
+
+    recovered = await recover_queued_graph_runs(
+        store=owner.graph_run_store,
+        run_store=owner.run_store,
+        node_resolver_factory=resolver_factory,
+        eligible=eligible,
+        events=getattr(owner, "event_bus", None),
+        limit=limit,
+    )
+    resumed = await resume_due_graph_runs(
+        store=owner.graph_run_store,
+        run_store=owner.run_store,
+        node_resolver_factory=resolver_factory,
+        eligible=eligible,
+        events=getattr(owner, "event_bus", None),
+        limit=limit,
+    )
+    return recovered + resumed
+
+
 async def run_canonical_evolution_cycle(
     *,
     population: Any,
@@ -615,10 +908,19 @@ async def run_canonical_evolution_cycle(
         population=population,
         config=config,
     )
+    pair_plan = next((node for node in graph.nodes if node.node_type == _PAIR_KIND), None)
+    membership_ids = tuple(pair_plan.parameters.get("membership_ids", ())) if pair_plan else ()
+    battle_capacity = int(pair_plan.parameters.get("battle_capacity", 0)) if pair_plan else 0
     provenance = {
         "admission_source": _ADMISSION_SOURCE,
         "product": "evolve",
         "cycle_number": cycle_number,
+        # Admission provenance is part of the audit contract, not inferred
+        # later from NodeRun shape (#51).
+        "executor": "durable_graph",
+        "evolution_config": config.model_dump(mode="json")
+        if hasattr(config, "model_dump")
+        else dict(vars(config)),
     }
     admitted = await owner.run_store.create_run(
         graph,
@@ -634,6 +936,8 @@ async def run_canonical_evolution_cycle(
             population=population,
             config=config,
             llm_call=llm_call,
+            membership_ids=membership_ids,
+            battle_capacity=battle_capacity,
         ),
         actor_principal_id=actor_principal_id,
         run_id=admitted.run_id,
@@ -642,4 +946,8 @@ async def run_canonical_evolution_cycle(
     )
 
 
-__all__ = ["run_canonical_evolution_cycle"]
+__all__ = [
+    "recover_canonical_evolution_runs",
+    "restore_tournament_history",
+    "run_canonical_evolution_cycle",
+]

@@ -19,6 +19,15 @@ logger = logging.getLogger(__name__)
 _service: _EvolutionService | None = None
 
 
+class EvolutionRunFailed(RuntimeError):
+    """A canonical Evolve Run was admitted but reached a failed terminal state."""
+
+    def __init__(self, run_id: str, detail: str) -> None:
+        self.run_id = run_id
+        self.detail = detail
+        super().__init__(detail)
+
+
 def get_evolution_service() -> _EvolutionService:
     if _service is None:
         raise RuntimeError("EvolutionService not started")
@@ -75,9 +84,30 @@ class _EvolutionService:
 
             self._population = PopulationStore()
             self._tournament = EloTournament()
+            from services.evolution_graph import restore_tournament_history
+
+            restore_tournament_history(self._population, self._tournament)
         except Exception as exc:
             logger.warning("Evolution population init failed: %s", exc)
             return
+
+        # Recovery is deliberately after domain initialization: the resolver
+        # factory rebuilds its collaborators from each durable Run snapshot.
+        try:
+            from maistro_evolve.harness import EvalHarness
+            from services.evolution_graph import recover_canonical_evolution_runs
+
+            recovered = await recover_canonical_evolution_runs(
+                population=self._population,
+                tournament=self._tournament,
+                harness=EvalHarness(benchmark_fidelity="proxy"),
+                llm_call=self._build_llm_call(),
+            )
+            if recovered:
+                logger.info("Recovered %d canonical Evolve Run(s)", recovered)
+        except Exception as exc:
+            self._last_cycle_error = f"evolution recovery failed: {exc}"
+            logger.warning("Evolution recovery failed: %s", exc)
 
         while self._running:
             await asyncio.sleep(300)
@@ -114,8 +144,9 @@ class _EvolutionService:
         self._last_run_id = record.run_id
         if record.run.status is not RunStatus.COMPLETED:
             detail = record.run.error or f"canonical Run ended {record.run.status.value}"
-            raise RuntimeError(
-                f"Evolution cycle canonical Run {record.run_id} did not complete: {detail}"
+            raise EvolutionRunFailed(
+                record.run_id,
+                f"Evolution cycle canonical Run {record.run_id} did not complete: {detail}",
             )
 
         self._cycle_count += 1
@@ -164,8 +195,26 @@ class _EvolutionService:
 
     def status(self) -> dict:
         tournament_stats = self._tournament.get_stats() if self._tournament else {}
+        try:
+            from services.engine import get_engine
+
+            engine = get_engine()
+            container = getattr(getattr(engine, "_agent_port", None), "container", None)
+        except (ImportError, RuntimeError):
+            container = None
+        executable = bool(
+            self._running
+            and self._population is not None
+            and self._tournament is not None
+            and container is not None
+            and getattr(container, "run_store", None) is not None
+            and getattr(container, "graph_run_store", None) is not None
+        )
         return {
-            "running": self._running,
+            "running": executable,
+            "executable": executable,
+            "degraded": not executable,
+            "degraded_reason": None if executable else "canonical execution Container unavailable",
             "cycle_count": self._cycle_count,
             "population_size": len(self._population.list_all()) if self._population else 0,
             "last_error": self._last_cycle_error,

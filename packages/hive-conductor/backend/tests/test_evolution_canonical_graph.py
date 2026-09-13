@@ -6,7 +6,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from services.evolution_graph import _evaluate_one, run_canonical_evolution_cycle
+from services.evolution_graph import (
+    _BattleInput,
+    _build_graph,
+    _evaluate_one,
+    _TournamentWork,
+    restore_tournament_history,
+    run_canonical_evolution_cycle,
+)
 
 import maistro_evolve.cycle as cycle_module
 from maistro.graph.durable_runs import (
@@ -192,6 +199,7 @@ async def test_cycle_is_one_run_with_evaluation_battle_finalization_attempts(
     assert stored is not None
     assert stored.status is RunStatus.COMPLETED
     assert stored.provenance["admission_source"] == "evolve"
+    assert stored.provenance["executor"] == "durable_graph"
 
     node_runs = await owner.run_store.list_node_runs(record.run_id)
     assert [item.node_id for item in node_runs] == [
@@ -415,3 +423,38 @@ async def test_recovered_evaluation_node_run_reuses_published_score_without_reev
     assert persisted.harness_params["total_cost_usd"] == 0.01
     assert persisted.harness_params["evaluation_runs"] == genome.harness_params["evaluation_runs"]
     assert output.evaluation_attempt_id == "attempt-before-crash"
+
+
+def test_pair_plan_freezes_graph_membership_and_replay_does_not_duplicate_battle() -> None:
+    population = _Population([_Genome(f"g{index}") for index in range(1, 5)])
+    for genome in population.list_all():
+        genome.eval_scores["proxy"] = 0.5
+    graph = _build_graph(
+        workspace_id="workspace-evolve",
+        project_id="project-evolve",
+        population=population,
+        config=_config(population_size=4, eval_batch_size=0),
+    )
+    pair_node = next(node for node in graph.nodes if node.node_id == "evolve-plan-pairs")
+    membership = tuple(pair_node.parameters["membership_ids"])
+    assert membership == ("g1", "g2", "g3", "g4")
+
+    population.add(_Genome("late-member"))
+    tournament = _Tournament()
+    work = _TournamentWork(
+        cycle=SimpleNamespace(tournament=tournament),
+        population=population,
+        membership_ids=membership,
+        battle_capacity=pair_node.parameters["battle_capacity"],
+    )
+    planned = work.prepare()
+    assert planned.pair_count == 2
+    assert "late-member" not in {genome_id for pair in planned.pairs for genome_id in pair}
+
+    work.run_pair(_BattleInput.model_validate(planned.model_dump()), node_run_id="battle-node")
+    work.run_pair(_BattleInput.model_validate(planned.model_dump()), node_run_id="battle-node")
+    assert len(tournament.battles) == 1
+
+    restarted_tournament = _Tournament()
+    restore_tournament_history(population, restarted_tournament)
+    assert len(restarted_tournament.battles) == 1
