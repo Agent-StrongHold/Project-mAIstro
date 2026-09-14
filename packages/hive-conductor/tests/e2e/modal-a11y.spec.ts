@@ -145,16 +145,10 @@ test.describe("Shared modal dialog semantics", () => {
   test("axe finds no violation in the open dialog", async () => {
     await openCreateAgent();
 
-    // `color-contrast` is excluded, and only that: the two contrast findings in
-    // this dialog are a green radio label and the panel's own surface, which
-    // are palette decisions belonging to #376's typography and contrast floors.
-    // Every other rule runs, including the naming rules this issue is about —
-    // the scan reported the Model <select> as nameless and that is fixed here
-    // rather than suppressed.
-    const results = await new AxeBuilder({ page })
-      .include("dialog[open]")
-      .disableRules(["color-contrast"])
-      .analyze();
+    // Keep the complete axe rule set here, including color contrast. The light
+    // theme status and muted-text tokens are held to the product contrast floor
+    // in index.css rather than excluding palette findings from the scan.
+    const results = await new AxeBuilder({ page }).include("dialog[open]").analyze();
 
     expect(results.violations).toEqual([]);
   });

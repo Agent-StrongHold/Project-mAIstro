@@ -2,7 +2,7 @@
   --paper:   #fafafa;
   --paper-2: #f5f5f5;
   --ink:     #1a1a1a;
-  --pencil:  #6b7280;
+  --pencil:  #4b5563;
   --rule:    rgba(0, 0, 0, 0.08);
   --accent:  #2563eb;
   --accent-light: rgba(37, 99, 235, 0.08);
@@ -15,7 +15,7 @@
   --wax:     #e5e7eb;
   --comb-bg: transparent;
   --danger:  #dc2626;
-  --ok:      #16a34a;
+  --ok:      #15803d;
   --warn:    #d97706;
   --purple:  #7c3aed;
   /* Meter/chart track + scrollbar thumb -- must invert with the theme, so
