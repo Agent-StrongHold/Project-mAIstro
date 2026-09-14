@@ -353,7 +353,7 @@ export default function CanvasViewport({
           background: "var(--ink-2)",
           padding: "4px 8px",
           borderRadius: 4,
-          fontSize: 11,
+          fontSize: 12,
           fontFamily: "var(--font)",
           color: "var(--text-dim)",
         }}

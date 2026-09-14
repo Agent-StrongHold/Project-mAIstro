@@ -1,5 +1,8 @@
 import js from '@eslint/js'
 import globals from 'globals'
+import jsxA11y from 'eslint-plugin-jsx-a11y'
+import noUnsanitized from 'eslint-plugin-no-unsanitized'
+import react from 'eslint-plugin-react'
 import reactHooks from 'eslint-plugin-react-hooks'
 import reactRefresh from 'eslint-plugin-react-refresh'
 import { defineConfig, globalIgnores } from 'eslint/config'
@@ -40,6 +43,27 @@ export default defineConfig([
     languageOptions: {
       parserOptions: { ecmaFeatures: { jsx: true } },
     },
+    plugins: {
+      'jsx-a11y': jsxA11y,
+      'no-unsanitized': noUnsanitized,
+      react,
+    },
+    rules: {
+      // Accessibility debt is warning-baselined by lint-frontend.mjs. New
+      // findings exceed the checked-in per-file/rule counts and fail CI.
+      ...Object.fromEntries(
+        Object.keys(jsxA11y.flatConfigs.recommended.rules).map((rule) => [rule, 'warn']),
+      ),
+      'no-unsanitized/method': 'error',
+      'no-unsanitized/property': 'error',
+      'react/no-danger': 'error',
+      'react/no-danger-with-children': 'error',
+      'react/jsx-no-target-blank': 'error',
+      'react/no-unknown-property': 'error',
+      // These unused legacy component exports are warning-baselined while the
+      // canvas is converged; lint-frontend.mjs rejects any growth.
+      'no-unused-vars': 'warn',
+    },
   },
   {
     // The React client is the only browser code; `index.html` loads `src/`.
@@ -63,9 +87,20 @@ export default defineConfig([
     languageOptions: { globals: { ...globals.node, ...globals.vitest } },
   },
   {
-    // react-hooks findings are WARNINGS, and `npm run lint` caps them with
-    // `--max-warnings 13` — a ratchet, not a suppression. The count cannot
-    // grow; every other rule in this config still fails the build outright.
+    // Dynamic imports in Vitest are module loading, not DOM sinks. Keep the
+    // security rules strict on shipped browser code without false positives in
+    // the test harness.
+    files: ['tests/**/*.js', '**/*.test.js'],
+    rules: {
+      'no-unsanitized/method': 'off',
+      'no-unsanitized/property': 'off',
+    },
+  },
+  {
+    // react-hooks findings and the existing accessibility/unused-export debt
+    // are warnings; lint-frontend.mjs compares them with the checked-in
+    // per-file baseline — a ratchet, not a suppression. Security and JSX
+    // correctness errors still fail the build outright.
     //
     // They are downgraded rather than fixed because they are real and each
     // needs the app exercised to change safely: three `immutability` errors

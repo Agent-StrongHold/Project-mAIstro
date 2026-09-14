@@ -431,6 +431,8 @@ jobs:
           cache-dependency-path: |
             packages/hive-conductor/frontend/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
+      - name: Frontend accessibility floors and reviewed HTML sinks
+        run: python3 scripts/check-frontend-accessibility.py
       - run: npm ci && npm run lint && npm run build
         working-directory: packages/hive-conductor/frontend
       - run: npm ci && npm run test:ci

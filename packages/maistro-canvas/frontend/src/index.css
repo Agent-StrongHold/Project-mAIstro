@@ -16,6 +16,10 @@
   --radius: 6px;
   --font: "JetBrains Mono", "SF Mono", "Fira Code", monospace;
   --font-sans: "Inter", -apple-system, sans-serif;
+  --a11y-body-size: 1rem;
+  --a11y-min-text: 0.75rem;
+  --a11y-target: 44px;
+  --a11y-focus: 2px solid var(--phosphor);
 }
 
 * {
@@ -29,8 +33,18 @@ html, body, #root {
   background: var(--ink-0);
   color: var(--text);
   font-family: var(--font-sans);
-  font-size: 14px;
+  font-size: var(--a11y-body-size);
   overflow: hidden;
+}
+
+/* WCAG 2.2 AA interaction floor for both desktop and compact mobile layouts. */
+button, [role="button"], input, select, textarea {
+  min-height: var(--a11y-target);
+}
+button:focus-visible, [role="button"]:focus-visible,
+a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible {
+  outline: var(--a11y-focus);
+  outline-offset: 3px;
 }
 
 @media (max-width: 767px) {
@@ -264,7 +278,7 @@ select {
 }
 
 .log-line {
-  font-size: 11px;
+  font-size: 12px;
   font-family: var(--font);
   color: var(--text-dim);
   margin-bottom: 2px;
@@ -297,7 +311,7 @@ select {
 
 .panel-section h3 {
   font-family: var(--font);
-  font-size: 11px;
+  font-size: 12px;
   letter-spacing: 2px;
   color: var(--text-dim);
   text-transform: uppercase;
@@ -343,7 +357,7 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dim);
   overflow: hidden;
 }
@@ -362,7 +376,7 @@ select {
 }
 
 .layer-item .type-badge {
-  font-size: 10px;
+  font-size: 12px;
   padding: 1px 5px;
   border-radius: 3px;
   background: var(--ink-3);
@@ -417,7 +431,7 @@ select {
 
 .gen-panel label {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dim);
   margin-bottom: 4px;
   text-transform: uppercase;
@@ -475,7 +489,7 @@ select {
 .variant-card .actions button {
   flex: 1;
   padding: 4px 8px;
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .modal-overlay {
@@ -512,7 +526,7 @@ select {
 
 .modal .field label {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dim);
   margin-bottom: 4px;
   text-transform: uppercase;
@@ -581,7 +595,7 @@ select {
 }
 
 .properties .prop-row label {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-dim);
   width: 60px;
   flex-shrink: 0;

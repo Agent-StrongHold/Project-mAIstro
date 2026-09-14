@@ -295,6 +295,14 @@ export function sanitizeDeckMarkup(markup: string): string {
   return sanitizeOnce(sanitizeOnce(markup));
 }
 
+/** Parse already-sanitized deck markup without assigning an HTML sink. */
+export function parseSanitizedDeckMarkup(markup: string): DocumentFragment {
+  const parsed = new DOMParser().parseFromString(sanitizeDeckMarkup(markup), "text/html");
+  const fragment = document.createDocumentFragment();
+  while (parsed.body.firstChild) fragment.appendChild(parsed.body.firstChild);
+  return fragment;
+}
+
 /** Escape plain text before embedding it into an exported HTML document. */
 export function escapeDeckText(value: string): string {
   return value

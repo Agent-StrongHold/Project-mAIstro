@@ -1,5 +1,8 @@
 import js from "@eslint/js";
 import globals from "globals";
+import jsxA11y from "eslint-plugin-jsx-a11y";
+import noUnsanitized from "eslint-plugin-no-unsanitized";
+import react from "eslint-plugin-react";
 import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 import tseslint from "typescript-eslint";
@@ -14,18 +17,32 @@ export default tseslint.config(
       globals: globals.browser,
     },
     plugins: {
+      "jsx-a11y": jsxA11y,
+      "no-unsanitized": noUnsanitized,
+      react,
       "react-hooks": reactHooks,
       "react-refresh": reactRefresh,
     },
     rules: {
+      // Accessibility debt is warning-baselined by lint-frontend.mjs. New
+      // findings exceed the checked-in per-file/rule counts and fail CI.
+      ...Object.fromEntries(
+        Object.keys(jsxA11y.flatConfigs.recommended.rules).map((rule) => [rule, "warn"]),
+      ),
       ...reactHooks.configs.recommended.rules,
+      "no-unsanitized/method": "error",
+      "no-unsanitized/property": "error",
+      "react/no-danger": "error",
+      "react/no-danger-with-children": "error",
+      "react/jsx-no-target-blank": "error",
+      "react/no-unknown-property": "error",
       "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
 
       // ── Ratcheted, not suppressed ────────────────────────────────────────
-      // These are demoted to warnings and held under `--max-warnings 96` in
-      // package.json, so the count can shrink and never grow. Every other rule
-      // — no-unused-vars, no-empty, prefer-const and the rest of the two
-      // recommended sets — stays a hard error at zero.
+      // These remain visible warnings in the checked-in per-file baseline;
+      // lint-frontend.mjs makes the baseline ratchet down and rejects growth.
+      // Every other rule — no-unused-vars, no-empty, prefer-const and the rest
+      // of the two recommended sets — stays a hard error at zero.
       //
       // They are demoted because each needs the running app to change safely,
       // not because they are wrong:

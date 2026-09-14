@@ -409,7 +409,7 @@
 }
 
 .metric-sub {
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   color: var(--pencil, #a89ec8);
 }
 
@@ -459,7 +459,7 @@
 /* ─── Status Badges ──────────────────────────────────── */
 
 .hex-badge {
-  font-size: 0.68rem;
+  font-size: 0.75rem;
   padding: 0.15rem 0.5rem;
   border-radius: 10px;
   font-weight: 600;

@@ -88,7 +88,7 @@ export default function RefinePanel({ story, scene, onUpdated }) {
             borderRadius: 4,
             padding: 8,
             marginBottom: 8,
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--text-dim)",
           }}
         >

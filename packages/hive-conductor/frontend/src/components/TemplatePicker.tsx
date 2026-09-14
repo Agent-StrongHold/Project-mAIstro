@@ -33,7 +33,7 @@ export function TemplatePicker({ onSelect, onClose }: { onSelect: (id: string) =
             >
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: "0.82rem", fontWeight: 600, color: "var(--ink)" }}>{t.name}</div>
-                <div style={{ fontSize: "0.68rem", color: "var(--pencil)", marginTop: 2 }}>{t.description}</div>
+                <div style={{ fontSize: "0.75rem", color: "var(--pencil)", marginTop: 2 }}>{t.description}</div>
               </div>
               <span className="hex-badge">{t.widget_count} widgets</span>
             </button>

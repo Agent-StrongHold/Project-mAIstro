@@ -102,20 +102,20 @@ function CharacterCard({ char, onChange, onRemove, index, onSaveChar }) {
           )}
         </div>
         <div style={{ flex: 1, fontSize: 14, fontWeight: 600 }}>{char.name || `Character ${index + 1}`}</div>
-        <span style={{ fontSize: 10, color: "var(--text-dim)" }}>{char.role || "main character"}</span>
-        {(char.reference_photos || []).length > 0 && <span style={{ fontSize: 10, color: "var(--phosphor)" }}>{char.reference_photos.length} photo{char.reference_photos.length > 1 ? "s" : ""}</span>}
-        <button style={{ fontSize: 10, padding: "2px 8px", border: "none", background: "transparent", color: "var(--text-dim)" }} onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}>{expanded ? "collapse" : "expand"}</button>
-        {onRemove && <button className="danger" style={{ fontSize: 10, padding: "2px 8px" }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>Remove</button>}
+        <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{char.role || "main character"}</span>
+        {(char.reference_photos || []).length > 0 && <span style={{ fontSize: 12, color: "var(--phosphor)" }}>{char.reference_photos.length} photo{char.reference_photos.length > 1 ? "s" : ""}</span>}
+        <button style={{ fontSize: 12, padding: "2px 8px", border: "none", background: "transparent", color: "var(--text-dim)" }} onClick={(e) => { e.stopPropagation(); setExpanded(!expanded); }}>{expanded ? "collapse" : "expand"}</button>
+        {onRemove && <button className="danger" style={{ fontSize: 12, padding: "2px 8px" }} onClick={(e) => { e.stopPropagation(); onRemove(); }}>Remove</button>}
       </div>
       {expanded && (
         <div style={{ padding: "4px 12px 12px" }}>
           <div style={{ marginBottom: 10, padding: 8, background: "var(--ink-2)", borderRadius: 4 }}>
-            <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4 }}>Reference photos (3-5 photos of the child for personalized character)</div>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 4 }}>Reference photos (3-5 photos of the child for personalized character)</div>
             <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
               {(char.reference_photos || []).map((photo, pi) => (
                 <div key={pi} style={{ width: 56, height: 56, borderRadius: 4, overflow: "hidden", position: "relative", border: "1px solid var(--border)" }}>
                   <img src={photo} alt={`ref ${pi + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
-                  <button onClick={() => removePhoto(pi)} style={{ position: "absolute", top: 1, right: 1, width: 14, height: 14, fontSize: 8, padding: 0, background: "rgba(0,0,0,0.7)", color: "var(--text)", border: "none", borderRadius: 2, cursor: "pointer", lineHeight: "14px" }}>x</button>
+                  <button onClick={() => removePhoto(pi)} style={{ position: "absolute", top: 1, right: 1, width: 14, height: 14, fontSize: 12, padding: 0, background: "rgba(0,0,0,0.7)", color: "var(--text)", border: "none", borderRadius: 2, cursor: "pointer", lineHeight: "14px" }}>x</button>
                 </div>
               ))}
               {(char.reference_photos || []).length < 5 && (
@@ -125,7 +125,7 @@ function CharacterCard({ char, onChange, onRemove, index, onSaveChar }) {
                 </label>
               )}
             </div>
-            <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 4 }}>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>
               {(char.reference_photos || []).length === 0
                 ? "No photos — character will be text-described only"
                 : `${(char.reference_photos || []).length}/5 uploaded`}
@@ -134,7 +134,7 @@ function CharacterCard({ char, onChange, onRemove, index, onSaveChar }) {
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
             {CHAR_FIELDS.map((f) => (
               <div key={f.key} style={{ gridColumn: f.type === "select" || f.key === "name" ? "span 1" : "span 2" }}>
-                <label style={{ display: "block", fontSize: 11, color: "var(--text-dim)", marginBottom: 2 }}>{f.label}</label>
+                <label style={{ display: "block", fontSize: 12, color: "var(--text-dim)", marginBottom: 2 }}>{f.label}</label>
                 {f.type === "select" ? (
                   <select value={char[f.key] || ""} onChange={(e) => onChange(f.key, e.target.value)} style={{ width: "100%", fontSize: 12 }}>
                     <option value="">Choose...</option>
@@ -147,7 +147,7 @@ function CharacterCard({ char, onChange, onRemove, index, onSaveChar }) {
             ))}
           </div>
           <div style={{ marginTop: 8, display: "flex", justifyContent: "flex-end" }}>
-            <button onClick={handleSave} disabled={!char.name?.trim()} style={{ fontSize: 11 }}>
+            <button onClick={handleSave} disabled={!char.name?.trim()} style={{ fontSize: 12 }}>
               {saved ? "Saved!" : "Save Character"}
             </button>
           </div>
@@ -168,13 +168,13 @@ function TemplatePicker({ templates, onDelete, onAddChar, onReplaceAll }) {
         <div key={t.key} style={{ background: "var(--ink-2)", border: "1px solid var(--border)", borderRadius: 4, marginBottom: 4 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 6, padding: "6px 10px" }}>
             <span style={{ fontSize: 12, fontWeight: 600, color: "var(--text)" }}>{t.name}</span>
-            <span style={{ fontSize: 10, color: "var(--text-dim)" }}>({(t.characters || []).length} chars)</span>
+            <span style={{ fontSize: 12, color: "var(--text-dim)" }}>({(t.characters || []).length} chars)</span>
             <div style={{ flex: 1 }} />
-            <button style={{ fontSize: 10, padding: "2px 6px" }} onClick={() => setExpanded(expanded === t.key ? null : t.key)}>
+            <button style={{ fontSize: 12, padding: "2px 6px" }} onClick={() => setExpanded(expanded === t.key ? null : t.key)}>
               {expanded === t.key ? "close" : "pick chars"}
             </button>
-            <button style={{ fontSize: 9, padding: "2px 6px", color: "var(--text-dim)" }} onClick={() => onReplaceAll(t)}>Replace All</button>
-            <button className="danger" style={{ fontSize: 9, padding: "1px 4px" }} onClick={async () => { await deleteTemplate(t.key); onDelete(); }}>x</button>
+            <button style={{ fontSize: 12, padding: "2px 6px", color: "var(--text-dim)" }} onClick={() => onReplaceAll(t)}>Replace All</button>
+            <button className="danger" style={{ fontSize: 12, padding: "1px 4px" }} onClick={async () => { await deleteTemplate(t.key); onDelete(); }}>x</button>
           </div>
           {expanded === t.key && (
             <div style={{ padding: "4px 10px 8px", borderTop: "1px solid var(--border)" }}>
@@ -184,12 +184,12 @@ function TemplatePicker({ templates, onDelete, onAddChar, onReplaceAll }) {
                     {(c.reference_photos || []).length > 0 ? (
                       <img src={c.reference_photos[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                     ) : (
-                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 9, color: "var(--text-dim)" }}>{ci + 1}</div>
+                      <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "var(--text-dim)" }}>{ci + 1}</div>
                     )}
                   </div>
-                  <span style={{ fontSize: 11, flex: 1 }}>{c.name || `Char ${ci + 1}`}</span>
-                  <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{c.role}</span>
-                  <button className="primary" style={{ fontSize: 9, padding: "1px 6px" }} onClick={() => onAddChar(c)}>+ Add</button>
+                  <span style={{ fontSize: 12, flex: 1 }}>{c.name || `Char ${ci + 1}`}</span>
+                  <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{c.role}</span>
+                  <button className="primary" style={{ fontSize: 12, padding: "1px 6px" }} onClick={() => onAddChar(c)}>+ Add</button>
                 </div>
               ))}
             </div>
@@ -218,13 +218,13 @@ function SavedCharactersDrawer({ savedChars, onDelete, onAddChar }) {
                 {(c.reference_photos || []).length > 0 ? (
                   <img src={c.reference_photos[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                 ) : (
-                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: "var(--text-dim)" }}>{(c.name || "?")[0]}</div>
+                  <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "var(--text-dim)" }}>{(c.name || "?")[0]}</div>
                 )}
               </div>
-              <span style={{ fontSize: 11, flex: 1 }}>{c.name || c.key}</span>
-              <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{c.role || "—"}</span>
-              <button className="primary" style={{ fontSize: 9, padding: "1px 6px" }} onClick={() => onAddChar(c)}>+ Add</button>
-              <button className="danger" style={{ fontSize: 9, padding: "1px 4px" }} onClick={async () => { await deleteCharacter(c.key); onDelete(); }}>x</button>
+              <span style={{ fontSize: 12, flex: 1 }}>{c.name || c.key}</span>
+              <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{c.role || "—"}</span>
+              <button className="primary" style={{ fontSize: 12, padding: "1px 6px" }} onClick={() => onAddChar(c)}>+ Add</button>
+              <button className="danger" style={{ fontSize: 12, padding: "1px 4px" }} onClick={async () => { await deleteCharacter(c.key); onDelete(); }}>x</button>
             </div>
           ))}
         </div>
@@ -307,7 +307,7 @@ export default function BookWizard({ onComplete }) {
         ))}
       </div>
 
-      <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 4 }}>Step {step + 1} of {STEPS.length}</div>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 4 }}>Step {step + 1} of {STEPS.length}</div>
       <h2 style={{ fontFamily: "var(--font)", fontSize: 20, color: "var(--phosphor)", marginBottom: 4 }}>{current.title}</h2>
       <p style={{ color: "var(--text-dim)", fontSize: 13, marginBottom: 20 }}>{current.helper}</p>
 
@@ -335,7 +335,7 @@ export default function BookWizard({ onComplete }) {
               </div>
             )}
             {dupNotice && (
-              <div style={{ fontSize: 11, color: "var(--amber)", marginBottom: 8, padding: "4px 8px", background: "rgba(255,170,0,0.1)", borderRadius: 4 }}>{dupNotice}</div>
+              <div style={{ fontSize: 12, color: "var(--amber)", marginBottom: 8, padding: "4px 8px", background: "rgba(255,170,0,0.1)", borderRadius: 4 }}>{dupNotice}</div>
             )}
             {characters.map((char, idx) => (
               <CharacterCard key={idx} char={char} index={idx}
@@ -346,7 +346,7 @@ export default function BookWizard({ onComplete }) {
             ))}
             <button onClick={addCharacter} style={{ width: "100%", marginTop: 4, marginBottom: 16 }}>+ Add Character</button>
             <div style={{ borderTop: "1px solid var(--border)", paddingTop: 12, marginBottom: 16 }}>
-              <div style={{ fontSize: 11, color: "var(--text-dim)", marginBottom: 6 }}>Save all characters as a template for reuse:</div>
+              <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 6 }}>Save all characters as a template for reuse:</div>
               <div style={{ display: "flex", gap: 8 }}>
                 <input value={templateName} onChange={(e) => setTemplateName(e.target.value)} placeholder="Template name" style={{ flex: 1, fontSize: 12 }} />
                 <button onClick={handleSaveTemplate} disabled={!templateName.trim()}>Save Template</button>
