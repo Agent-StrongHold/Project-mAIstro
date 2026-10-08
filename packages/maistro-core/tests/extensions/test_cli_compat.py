@@ -53,6 +53,19 @@ def write_metadata(tmp_path: Path, payload: object) -> Path:
     return path
 
 
+def flat(text: str) -> str:
+    """Collapse rich's console line wrapping before phrase assertions.
+
+    The console wraps at its detected width (80 columns off-tty), so the
+    point where a message breaks depends on the length of ``tmp_path`` and
+    ``COLUMNS`` — not on the CLI behavior under test. A phrase asserted
+    against raw output flakes when the wrap lands inside it (observed:
+    ``unsupported contract specifier`` and ``Cannot read`` split across
+    lines at different runner basetemp lengths).
+    """
+    return " ".join(text.split())
+
+
 def test_compat_preflight_accepts_compatible_and_degraded(tmp_path: Path) -> None:
     """Compatible and degraded manifests both pass the preflight (exit 0)."""
     compatible = runner.invoke(app, ["compat", str(write_metadata(tmp_path, COMPATIBLE_METADATA))])
@@ -81,7 +94,7 @@ def test_compat_preflight_rejects_incompatible_with_reasons(tmp_path: Path) -> N
     result = runner.invoke(app, ["compat", str(write_metadata(tmp_path, INCOMPATIBLE_METADATA))])
     assert result.exit_code == 1
     assert "incompatible" in result.output
-    assert "breaking boundary" in result.output
+    assert "breaking boundary" in flat(result.output)
     assert ">=2.0.0,<3.0.0" in result.output
 
 
@@ -94,7 +107,7 @@ def test_compat_preflight_names_malformed_metadata(tmp_path: Path) -> None:
     bad_range = write_metadata(tmp_path, {"contract": "~1.0.0"})
     result = runner.invoke(app, ["compat", str(bad_range)])
     assert result.exit_code == 1
-    assert "unsupported contract specifier" in result.output
+    assert "unsupported contract specifier" in flat(result.output)
 
 
 def test_compat_preflight_renders_deprecation_notices(
@@ -139,7 +152,7 @@ def test_compat_preflight_renders_deprecation_notices(
     assert "compatible" in table.output
     assert "deprecated" in table.output
     assert "2.0.0" in table.output  # the documented removal target
-    assert "move to the batch surface" in table.output
+    assert "move to the batch surface" in flat(table.output)
 
     result = runner.invoke(app, ["compat", str(metadata), "--json"])
     assert result.exit_code == 0
@@ -159,10 +172,10 @@ def test_compat_preflight_rejects_unreadable_input(tmp_path: Path) -> None:
     missing = tmp_path / "absent.json"
     result = runner.invoke(app, ["compat", str(missing)])
     assert result.exit_code == 1
-    assert "Cannot read" in result.output
+    assert "Cannot read" in flat(result.output)
 
     not_json = tmp_path / "broken.json"
     not_json.write_text("{not json", encoding="utf-8")
     result = runner.invoke(app, ["compat", str(not_json)])
     assert result.exit_code == 1
-    assert "not valid JSON" in result.output
+    assert "not valid JSON" in flat(result.output)
