@@ -373,8 +373,12 @@ merge. The merge touched no frontend files and none of `routes/setup.py`,
 surface is byte-identical to the previously verified heads; develop's new
 backend services (entra_jit, user_model, oauth_login, brief_chat) are
 orthogonal and covered by the suite below. `setup.spec.ts`, `Setup.tsx`, and
-`routes/setup.py` remain byte-identical to `10bfbe38`, so the live clean-setup
-8/8 proof carries over.
+`routes/setup.py` remain byte-identical to `10bfbe38`. The carryover claim in
+the next sentence was **superseded** by the final section of this note: the
+bytes did carry, but the ancestor 8/8 walk predated develop's #2530 toggle
+re-role, so the two crypto-identity assertions could not actually pass at
+`10bfbe38` or later; they were repaired and re-proven first-hand at
+`e403c0d06ba`.
 
 Fresh evidence at this head (all executed locally, CI-exact arguments where
 applicable):
@@ -416,3 +420,75 @@ Residuals unchanged (per-role live-browser walk of all 23 UI mutations —
 API-layer covered by the backend suite and the matrix gate; synthetic `ui-*`
 elevation task IDs; `frontend/e2e` CI ownership). Hosted CI has not reported
 at this head; the evidence above is local.
+
+## Repair round at the develop-sync head (`e403c0d06ba`, 2026-11-28)
+
+Starting head `786f4b52bd`; this round first merged `origin/develop`
+(`9496f96de4`, #2563 credential contract) into the branch — merge self-resolved
+with zero conflicts, and that commit touches no `quality/` files, no frontend
+files, and none of `routes/setup.py` / `middleware/auth.py` /
+`services/permission_policy.py`, so no ledger row loss and no permission-
+surface drift are possible from the sync.
+
+### Drift found and repaired: `setup.spec.ts` vs the #2530 toggle re-role
+
+The first-hand live walk (below) failed **2/8**: the two "does not offer
+crypto identity" specs query `getByRole("button", { name: "Toggle Crypto
+Identity" })`, but develop's `41c8b670a1` (#2530, arrived with the `10bfbe38`
+sync) re-roled the setup module toggle from a `Toggle <name>`-labelled button
+to `role="switch"` labelled with the bare module name (`Setup.tsx:637-644`)
+and did not update `frontend/e2e/setup.spec.ts` — the directory #2530's own
+message calls "the dead spec" because no CI workflow collects `frontend/e2e/`.
+The same pair fails on `origin/develop` tip (drift is upstream, inherited via
+sync, invisible to hosted CI). Repair keeps the contract and fixes the query:
+assert the shipped control — `getByRole("switch", { name: "Crypto Identity" })`
+`toBeDisabled()` — plus the unchanged "unavailable in this deployment; no
+action offered" copy; the assertion is not weakened, it now addresses the real
+accessible node.
+
+Fresh evidence at `e403c0d06ba` (all first-hand):
+
+- Live clean setup walk, real browser, real backend: `npm run build` (tsc
+  strict + vite, pass) served by the throwaway backend on :8103 (fresh
+  `CONDUCTOR_DATA_DIR`, `SESSION_COOKIE_SECURE=false
+  ALLOW_INSECURE_TRANSPORT=true`, no LLM gateway) -> `PLAYWRIGHT_BASE_URL=…
+  npx playwright test e2e/setup.spec.ts` -> **8/8 passed** (first boot →
+  wizard → Accounts → Modules → Confirm → launch → recovery-seed
+  acknowledgement → daily-user auto-login → Live Operations; the repaired
+  crypto-identity pair asserts the disabled switch).
+- `npx playwright test --config playwright.permissions.config.ts` -> **6/6
+  passed** at this head (elevation success, cancel-refusal, daily-owner
+  elevate+restore, wrong-password explicit cause with retry, membership
+  denial surfacing).
+- Hosted CI at `786f4b52bd` is **fully green** (read-only `gh pr checks 2531`):
+  84 checks pass, 0 failures, 3 path-filtered skips — including `Coverage
+  gate (publish-set floor + diff coverage)`, `hive-conductor-e2e-ui` (219-spec
+  live UI walk incl. `authorization.spec.ts`'s browser-level 403/explicit-
+  denial/self-elevation journeys), `exact-debt-ledger`, and the root `test`
+  producer. That closes the prior round's three residuals about hosted CI,
+  the publish-set floor, and the root scripts producer.
+- Full backend package: `uv run pytest packages/hive-conductor/backend/tests
+  -q --timeout=120` -> **4670 passed, 120 skipped** (covers the merged
+  `services/secrets.py` change; the 22 new `test_effective_gateway_key.py`
+  tests pass in isolation, and `maistro-core` `test_gateway_key.py` 14
+  passed, `test_governed_request_end_to_end.py` 6 passed).
+- Focused: `test_permission_policy.py` + `test_setup_guard.py` -> 28 passed;
+  `scripts/check-conductor-permission-matrix.py` -> exit 0 ("51 API entries,
+  23 UI mutations"); `tests/test_check_conductor_permission_matrix.py` -> 4
+  passed; `ruff check` + `ruff format --check` clean; `tsc --noEmit` and
+  `eslint e2e/setup.spec.ts` clean; `check-suite-inventory.py` -> 21 suites
+  match (this round changes no pytest suite: the `inventory-delta` above is
+  unchanged).
+- Recorded, not repaired (pre-existing, out of this issue's scope): running
+  `packages/maistro-core/tests/config` and the conductor backend tests in one
+  pytest process shadows `settings_defaults.py`'s top-level
+  `from config import get_settings` (maistro-core's `tests/config` package
+  owns the `config` name first); each suite passes in its CI-like standalone
+  invocation and no CI workflow combines them. Both sides predate this
+  branch.
+
+Residual (unchanged): the literal per-role live-browser walk of all 23
+`UI_MUTATIONS` beyond the setup/authorization/permissions specs remains
+covered at the API/policy layer; hosted CI has not yet reported at
+`e403c0d06ba` (this lane cannot push); the merge is byte-clean on every file
+the CI run at `786f4b52bd` exercised.
