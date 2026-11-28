@@ -447,7 +447,21 @@ def main(argv=None):
     )
     parser.add_argument("name", nargs="?", choices=NAMES)
     args = parser.parse_args(argv)
-    os.umask(0o077)
+    # Private state files are created under 077 while this entrypoint runs,
+    # but the process must not keep that umask afterwards: recovery tools are
+    # also called in-process (the portability suite drives main() directly),
+    # and a leaked 077 umask turned every file a later test or embedder
+    # created into mode 0600/0700 — which made a bind-mounted init directory
+    # unreadable to the postgres entrypoint's own user and killed the
+    # container at startup (the deterministic 2026-11-28 CI failure).
+    caller_umask = os.umask(0o077)
+    try:
+        return _main(args, parser)
+    finally:
+        os.umask(caller_umask)
+
+
+def _main(args, parser):
     root = args.root.expanduser().resolve()
     cfg = load(root)
     if args.action != "check" and not strict_true(cfg.get("enabled")):

@@ -250,7 +250,13 @@ def test_first_boot_ready_only_after_init_completed(_stack: dict[str, Any], tmp_
     # single-file bind from a macOS tmpdir fails interpreter execution),
     # executable like the original. The role creation itself is untouched.
     init_dir = tmp_path / "initdb"
-    init_dir.mkdir()
+    init_dir.mkdir(mode=0o755)
+    # Pin the mode explicitly: the bind is read by the image's postgres user,
+    # so the directory must stay world-traversable even when the pytest
+    # process inherited a private umask from an earlier test (the entrypoint's
+    # `ls /docker-entrypoint-initdb.d` runs as uid 999 and a 0700 dir kills
+    # the container at startup — the 2026-11-28 CI signature).
+    init_dir.chmod(0o755)
     widened = init_dir / "init-replication.sh"
     widened.write_text(INIT_SCRIPT.read_text(encoding="utf-8") + "\nsleep 30\n", encoding="utf-8")
     widened.chmod(0o755)

@@ -104,6 +104,33 @@ class PortabilityTests(unittest.TestCase):
             f.main(["--root", str(self.root), "cycle"])
         inventory.assert_not_called()
 
+    def test_entrypoints_restore_the_caller_umask_after_running(self):
+        # foremen.main tightens the umask to 077 for its own private-state
+        # writes; an in-process caller must get its umask back afterwards.
+        # When it leaked, every later test in the process created 0600/0700
+        # files — deterministically killing the prod-postgres live probe's
+        # container (its init bind became unreadable to the image's postgres
+        # user) and failing CI. This pins the restore at both entrypoints.
+        previous = os.umask(0o022)
+        try:
+            self.configure()
+            cfg = f.load(self.root)
+            cfg.update(enabled=True, cwd="relative")
+            r.save_json(self.root / "config.json", cfg)
+            with (
+                patch.object(f, "inventory"),
+                self.assertRaisesRegex(ValueError, "absolute directory"),
+            ):
+                f.main(["--root", str(self.root), "cycle"])
+            self.assertEqual(os.umask(0o022), 0o022, "foremen.main leaked a private umask")
+            # A state dir with no config raises before doing work, but the
+            # umask path is the part under test: parse → tighten → restore.
+            with self.assertRaises((ValueError, OSError)):
+                r.main(["--state-dir", str(self.root / "resume-state"), "--check"])
+            self.assertEqual(os.umask(0o022), 0o022, "resume entrypoint leaked a private umask")
+        finally:
+            os.umask(previous)
+
     def test_default_handoff_is_private_state_not_a_host_recovery_tree(self):
         self.assertEqual(r.DEFAULT_HANDOFF, r.DEFAULT_STATE / "RESUME.md")
 

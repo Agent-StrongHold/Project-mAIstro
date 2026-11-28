@@ -392,7 +392,17 @@ def main(argv=None):
         help="explicitly restore a verified checkpoint to a NEW journal; preserve original",
     )
     args = parser.parse_args(argv)
-    os.umask(0o077)
+    # Same contract as foremen.main: tighten the umask only for this
+    # entrypoint's own lifetime, then hand the caller's umask back —
+    # in-process callers (tests, embedders) keep their own.
+    caller_umask = os.umask(0o077)
+    try:
+        return _main(args, parser)
+    finally:
+        os.umask(caller_umask)
+
+
+def _main(args, parser):
     state = args.state_dir.expanduser().resolve()
     state.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.recover_backup and (args.register_current or args.checkpoint):
