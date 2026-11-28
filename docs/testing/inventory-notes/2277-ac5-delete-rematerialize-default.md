@@ -83,3 +83,47 @@ rose 2 → 3 above its ceiling. Reproduced locally with CI-exact arguments:
   `check-suite-inventory.py --suite packages/hive-conductor/backend/tests`
   ok; vulture CI-exact args exit 0 (1217 = 1217); the six parity/truth
   gates above re-run, all exit 0.
+
+## Re-validation (2026-11-28, head 74a3b8ade9, develop merged): the 40.1387 "floor undercut" was a DB-less artifact
+
+The next verification round re-ran the CI-exact command *without Postgres*
+and measured `design coverage: 40.1387% over 167 taken decisions (88 at
+zero)` against the 44.7934 floor folded at the develop base, reporting the
+required `acceptance-state ratchet + mandate` step as failed. That number is
+not what CI judges: CI's `quality-acceptance` job runs the same command
+against a `pgvector/pgvector:pg18` service with migrations applied
+(`.github/workflows/quality.yml`, env `DATABASE_URL` /
+`MAISTRO_TEST_PG_DSN`). Without a database the AC-marked persistence and
+migration tests (`tests/migrations/*`, `packages/maistro-core/tests/persistence/*`,
+and the rest of the service-backed leaves) error, every criterion they claim
+drops back to `covered`, and the corpus under-measures — the same command in
+the earlier CI-repair section measured 44.7934 and exited 0 in a
+Postgres-backed environment.
+
+Replicated CI's environment exactly and re-ran the gate at this head:
+
+- Postgres up: `pgvector/pgvector:pg18`, `POSTGRES_USER=maistro`,
+  `POSTGRES_PASSWORD=maistro`, `POSTGRES_DB=maistro_test`;
+  `DATABASE_URL` and `MAISTRO_TEST_PG_DSN` pointed at it.
+- The job's steps: `uv sync --locked --all-extras`,
+  `uv pip install -e packages/maistro-evolve`, `uv pip install
+  pytest-timeout`, then `uv run alembic upgrade head` (migrations to 074).
+- `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate
+  9496f96de4a18df5c7c794820953c518c90f7fe4` → **exit 0**:
+  `design coverage: 44.7934% over 167 taken decisions (87 at zero)` —
+  exactly on the folded floor; ratchet, acceptance mandate and chain mandate
+  all `OK` (`markers naming no criterion: 2` at ceiling;
+  `criteria added or newly claimed: 0`).
+- Remote CI at this head agrees: PR #2562's status rollup (head
+  74a3b8ade9) shows `Quality / Acceptance state` COMPLETED / SUCCESS among
+  81 checks with none failed (four in progress at read time:
+  integration-scope, coverage (PostgreSQL), test, docker-build).
+- No tree change this round; also re-run locally: targeted
+  `test_workspace_agent_identity.py` + `test_workspace_agent_persona_routes.py`
+  → 26 passed; `ruff check .` / `ruff format --check .` clean;
+  `check-suite-inventory.py` full tree ok (21 suites),
+  `--suite packages/hive-conductor/backend/tests` ok (4781 identities).
+
+Conclusion: the gate needs no tree change; the earlier exit 1 was an
+environment artifact of measuring without the database CI provides. Future
+local runs of this gate must bring Postgres up first.
