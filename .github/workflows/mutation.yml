@@ -164,6 +164,32 @@ on:
       # the job still fails closed whenever a critical file does change.
       - 'packages/**/package.json'
       - 'packages/**/package-lock.json'
+      # Documentation under docs/ is the repo's most recurring governance
+      # surface (product/architecture/spec/fleet pages), and no
+      # mutation-critical source lives there: a PR whose diff is exactly
+      # docs/** never triggered this workflow, so the required-set row that
+      # scripts/check-required-checks.py derives from it has no check-run on
+      # the candidate head and gates-ran stays pending forever. Measured on
+      # #2568's head 8a9a7545bf11 (the docs-only fleet surface-cap policy
+      # page, docs/fleet/surface-cap-policy.md) with the CI-exact evaluator
+      # (check-gates-ran.py --require-complete --base-branch develop
+      # --event-name pull_request --changed-files <measured envelope>):
+      # 73/74 required checks present, "Mutation gate (changed critical
+      # lines)" absent -> PENDING (the same failure mode #2120 fixed for
+      # image pins, #2371 for grant ledgers and inventory notes, #2432 for
+      # gate scripts, #2345 for dev-tool requirements and repair notes,
+      # #2450 for uv.lock/pyproject.toml/.trivyignore.yaml, and #2442/#2485
+      # for npm metadata; every producer had completed, so no later
+      # publisher run could ever flip the verdict). The whole docs tree is
+      # one class-motivated surface: everything under docs/ is governance,
+      # product, architecture, and evidence material, and every entry in
+      # quality/mutation-critical-files.json is a .py source under packages/,
+      # so docs diffs are zero-overlap by construction (the job's changed-
+      # file pathspec stays `-- packages`); the job still fails closed
+      # whenever a critical file does change. The root README.md stays
+      # outside this class (negative control pinned in
+      # tests/test_mutation_targets.py).
+      - 'docs/**'
   workflow_dispatch:
 
 concurrency:
