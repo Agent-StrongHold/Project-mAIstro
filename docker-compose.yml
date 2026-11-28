@@ -38,6 +38,12 @@ services:
       - LITELLM_MASTER_KEY=${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}
       - LITELLM_API_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}}
       - LITELLM_PROXY_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY:?Set LITELLM_MASTER_KEY in .env}}
+      # The deployment's own model key (#2247): the engine resolves the
+      # effective gateway credential through the same precedence matrix Hive
+      # does, so an operator key stated here outranks the gateway aliases on
+      # BOTH compositions. Unset/empty falls through to LITELLM_API_KEY
+      # above -- never a second, silently different credential.
+      - MAISTRO_LLM_API_KEY=${MAISTRO_LLM_API_KEY:-}
       # Documented YAML configuration (#1824): the uvicorn worker loads and
       # validates this file before the Container is built, so operator-stated
       # `model_bindings:` / `security:` declarations reach the runtime. The
@@ -195,6 +201,12 @@ services:
       - "127.0.0.1:5433:5432"  # DevSkim: ignore DS162092 until 2027-12-31
     volumes:
       - pgdata:/var/lib/postgresql
+      # #2546: bind-mounted init scripts keep their host file modes. A repo
+      # checkout under a restrictive umask (e.g. 077) makes init-db.sql mode
+      # 600; the postgres container's entrypoint then cannot read it and
+      # first-boot init fails with "Permission denied", leaving a
+      # half-initialized volume that skips initialization on every restart.
+      # Keep the file readable on the host: `chmod a+r init-db.sql`.
       - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
     depends_on:
       postgres-layout-check:
