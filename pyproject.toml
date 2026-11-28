@@ -84,6 +84,8 @@ dev = [
     "vulture>=2.14",
     "types-PyYAML>=6.0",
     "types-regex>=2024.5.15",
+    # defusedxml (a maistro-core runtime dep) ships no py.typed marker.
+    "types-defusedxml>=0.7",
     "questionary>=2.0",
     "aiosqlite>=0.20",
     # The reference extension (#951), installed editable so its own suite
@@ -211,6 +213,8 @@ dev = [
     "pytest-bdd>=8.0.0,<10",
     "types-PyYAML>=6.0",
     "types-regex>=2024.5.15",
+    # defusedxml (a maistro-core runtime dep) ships no py.typed marker.
+    "types-defusedxml>=0.7",
     "questionary>=2.0",
     "aiosqlite>=0.20",
     # A real in-process S3 server for the archive conformance suite
@@ -228,6 +232,12 @@ dev = [
     # `crosshair` package (0.1.0.dev11, paramiko-era) — that name collision
     # shadows crosshair-tool's own `crosshair` import package.
     "crosshair-tool>=0.0.111",
+    # The M8-A13 stateful API workflow suite
+    # (packages/maistro-server/tests/api/test_stateful_workflow_api.py) builds
+    # its schema-generated request bodies from the served OpenAPI document via
+    # schemathesis — a fresh `uv sync` prunes an undeclared package, so the
+    # research suite must declare it or run green having verified nothing.
+    "schemathesis>=4.29",
 ]
 
 [project.scripts]
@@ -523,6 +533,21 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["playwright", "playwright.*"]
 ignore_missing_imports = true
+
+# cosmic-ray ships no py.typed marker and exists only in the dev
+# toolchain (the mutation gate's dependency, PR #1994). The single module that
+# imports it (maistro.mutation_operator_provider, loaded by the
+# cosmic_ray.operator_providers entry point) is reached by no runtime import
+# graph; this override covers the missing stubs for that dev-only surface, and
+# the disallow_subclassing_any relief below is the only way to implement
+# cosmic-ray's untyped Operator base inside a strict scan.
+[[tool.mypy.overrides]]
+module = ["cosmic_ray", "cosmic_ray.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["maistro.mutation_operator_provider"]
+disallow_subclassing_any = false
 
 # aioboto3/botocore ship no py.typed marker. Same shape as the bip-utils note
 # above: this covers missing *stubs*, not a missing install. Deliberately not

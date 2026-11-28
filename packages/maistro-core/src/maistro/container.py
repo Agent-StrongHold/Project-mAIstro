@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
+import os
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -35,12 +35,14 @@ from maistro.capabilities.effect_context import (
 from maistro.capabilities.invocation import InvocationStore as CapabilityInvocationStore
 from maistro.classifier.engine import ClassifierEngine
 from maistro.credentials.router import CredentialRouter
-from maistro.events.consumer_cursor import (
-    DEFAULT_HOLE_GRACE_SECONDS,
-    LEGACY_BRIDGE_CONSUMER_ID,
-)
+from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
+from maistro.events.wiring import CanonicalProjection
 from maistro.goals.authorization import ScopedGoalStore
+from maistro.goals.reconciliation.production import (
+    FactDrivenReconciliationPolicy,
+    GoalRunAdmitter,
+)
 from maistro.goals.reconciliation.wiring import wire_goal_reconciliation
 from maistro.goals.store import GoalStore
 from maistro.goals.wiring import wire_goal_store
@@ -64,10 +66,7 @@ from maistro.memory.working.manager import (
     WorkingMemoryManager as HotWorkingMemoryManager,
 )
 from maistro.memory.working.projection import WorkingMemoryManager
-from maistro.memory.working.wiring import (
-    wire_in_memory_working_memory,
-    wire_working_memory,
-)
+from maistro.memory.working.wiring import wire_working_memory
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
 from maistro.memory.working_graph.wiring import (
     build_workspace_working_memory,
@@ -167,7 +166,10 @@ if TYPE_CHECKING:
     from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
     from maistro.extensions.store import ExtensionStore
     from maistro.extensions.tenancy import TenantScopedExtensionState
-    from maistro.goals.reconciliation.reconciler import ReconciliationPolicy
+    from maistro.goals.reconciliation.reconciler import (
+        PhysicalAdmitter,
+        ReconciliationPolicy,
+    )
     from maistro.goals.reconciliation.store import GoalReconciliationStore
     from maistro.graph.harness import HarnessAdapter
     from maistro.identity.lifecycle import (
@@ -243,6 +245,15 @@ DEFAULT_STRANDED_ADMISSION_AGE = timedelta(minutes=5)
 #: (#1182). The operator ticks' own default, so a refused turn costs no more
 #: than one scheduled tick would.
 _CHAT_SLOT_RECLAIM_LIMIT = 100
+
+
+def _bare_discovery_context() -> Any:
+    """The contributes-nothing discovery context (#1051), lazily imported so
+    the Container's module import never pulls the node package earlier than
+    it already does."""
+    from maistro.graph.nodes.discovery_context import default_discovery_context
+
+    return default_discovery_context()
 
 
 @dataclass
@@ -352,6 +363,13 @@ class Container:
     #: `list_by_status` like every other Run. Optional the same way the rest of
     #: the spine is -- a Container built directly still routes requests.
     graph_run_store: DurableRunStore | None = None
+    #: Per-cycle bounded-discovery context (#1051). The host product supplies
+    #: its own implementation (Hive's Workspace config, budgets and fresh
+    #: Persona/user-model/Goal reads); the default provides nothing, so
+    #: discovery nodes then run context-free — Bindings still gate every
+    #: fetch. A Container-owned field so the resolver hands the node the same
+    #: instance every other authority comes from.
+    discovery_context: Any = field(default_factory=lambda: None)
     #: Durable home for Schedule definitions and their fire cursors (#231).
     #: The live scheduler reads it, so an occurrence claim survives a restart
     #: and two replicas share one cursor instead of keeping private ones.
@@ -492,6 +510,13 @@ class Container:
     # legacy-only projection (`_recovery_events`), never a second authority.
     recovery_event_sink: RecoveryEventSink | None = None
     durable_event_log: EventLogStore = None  # type: ignore[assignment]
+    # Replayable canonical-Envelope -> durable-log projection (#2506): the
+    # per-stream replay cursor (registered at the canonical watermark,
+    # claimed under a lease, advanced under a fence) and the poison
+    # bookkeeping for events whose log append keeps failing. `None` only on
+    # a hand-built Container; then `process_durable_events` keeps the
+    # bridge-only ingress and cannot heal a failed bridge append.
+    canonical_projection: CanonicalProjection | None = None
     trigger_store: TriggerStore = None  # type: ignore[assignment]
     invocation_store: Any = None
     handler_invocation_store: InvocationStore = None  # type: ignore[assignment]
@@ -503,20 +528,18 @@ class Container:
     # a lease holder across repeated ticks/renewals.
     consumer_cursor_store: ConsumerCursorStore = None  # type: ignore[assignment]
     _durable_events_holder: str = field(default_factory=lambda: uuid.uuid4().hex)
-    # Ids the durable log skipped over below the settled cursor, keyed to
-    # when this holder first saw each missing. PostgreSQL allocates ids
-    # before commit, so a hole is an append that has not committed yet (or
-    # never will); the durable position stays below it for
-    # `durable_event_hole_grace_s` seconds, then treats it as aborted.
-    _durable_event_holes: dict[int, float] = field(default_factory=dict)
-    durable_event_hole_grace_s: float = DEFAULT_HOLE_GRACE_SECONDS
     # Goal reconciliation control plane (M3 #806): the one durable store of
     # Goal rows, claim/lease fences, wake facts and admissions, plus the
-    # #805-owned decision policy. `None` until #805 composes one: without a
-    # policy the Container still reclaims lapsed leases (`sweep_goal_leases`)
-    # but never decides, so no admission semantics are invented here.
+    # #805-owned decision policy. ``create_container`` composes the production
+    # decide-half: the fact-driven policy consults a claimed Goal and the
+    # ``GoalRunAdmitter`` fulfils a run admission as one canonical QUEUED Run
+    # bound to the Goal (``goal_reconciliation_admitter``). ``None`` only on a
+    # hand-built Container: without a policy the Container still reclaims
+    # lapsed leases (``sweep_goal_leases``) but never decides, so no admission
+    # semantics are invented here.
     goal_reconciliation_store: GoalReconciliationStore = None  # type: ignore[assignment]
     goal_reconciliation_policy: ReconciliationPolicy | None = None
+    goal_reconciliation_admitter: PhysicalAdmitter | None = None
     # LLM provider registry + cost-aware router (SPEC-070226-cb8d).
     provider_registry: LLMProviderRegistry = None  # type: ignore[assignment]
     llm_router: LLMRouter = None  # type: ignore[assignment]
@@ -1224,6 +1247,14 @@ class Container:
         call repeatedly (idempotent invocations dedupe redelivery) and safe
         to call from more than one replica at once.
 
+        The tick first replays the canonical-Envelope -> durable-log
+        projection (#2506): canonical Events a bridge append failed after
+        their canonical commit become durable log rows here, through the
+        log's source-`event_id` dedupe, before the legacy pass below
+        dispatches them. Healing is therefore reachable only through this
+        ordinary production tick — never a direct bus emit or a test-only
+        repair call.
+
         The cursor is a resume optimisation, not the correctness backstop --
         that is `InvocationStore.claim` (ADR-082426-82c7: "the occurrence is
         the claim, not the cursor"). What `consumer_cursor_store.claim` adds
@@ -1235,11 +1266,26 @@ class Container:
         crash between "processed" and "cursor written" costs at most a replay
         of already-settled, already-idempotent work; it never skips an event
         still in flight. Nor does it skip an event whose id the log handed
-        out but has not committed yet: see `_gap_safe_position`. The same
+        out but has not committed yet: the position stops just below the
+        first hole the log has not proven terminally absent -- see
+        `_gap_safe_position`. The same
         settled position is also acknowledged on the log itself
         (`EventLogStore.acknowledge_replay`, #836), so the per-consumer
         replay cursor stored beside the events stays truthful for readers
         of the log.
+
+        Both writes are fenced through the primary cursor (#2511): the
+        acknowledgement on the log is written only after `advance` accepted
+        this holder's token, and its position is re-read from the cursor
+        store rather than assumed from this tick's batch -- so a lease taken
+        over between the two writes can only ever publish a position the
+        authoritative cursor already accepted, never this holder's rejected
+        or stale one. A rejected `advance` (the lease lapsed and was
+        reclaimed mid-tick) acknowledges nothing and claims no progress: the
+        tick reports the authoritative position instead. Both writes remain
+        monotonic and neither is the correctness backstop -- that is
+        `InvocationStore.claim` -- so a crash between them costs a replay of
+        already-settled, idempotent work, never a skip.
         """
         lease = await self.consumer_cursor_store.claim(
             LEGACY_BRIDGE_CONSUMER_ID, holder=self._durable_events_holder
@@ -1248,6 +1294,35 @@ class Container:
             # Another replica currently holds the tick lease; ticking anyway
             # would only repeat work its lease already covers this round.
             return self.durable_event_cursor
+
+        from maistro.events.processing import project_canonical_events
+
+        # Projection pass first (#2506): canonical Events the bridge failed to
+        # append become log rows now, so the legacy pass below dispatches the
+        # healed occurrence in the same tick. Its own per-stream leases make
+        # the pass shared across replicas, and the log's source-id dedupe
+        # makes a row the bridge did write come back unchanged — never a
+        # second occurrence.
+        if self.canonical_projection is not None:
+            from maistro.events.publisher import canonical_log_append_kwargs
+
+            outcome = await project_canonical_events(
+                projection_store=self.canonical_projection.projection_store,
+                event_store=self.capability_effects.event_store,
+                event_log=self.durable_event_log,
+                failure_store=self.canonical_projection.failure_store,
+                append_kwargs=canonical_log_append_kwargs,
+                holder=self._durable_events_holder,
+                limit=limit,
+            )
+            if outcome.projected or outcome.dead_lettered:
+                logger.info(
+                    "Canonical-log projection healed %d event(s), dead-lettered %d, "
+                    "across %d stream(s) this tick",
+                    outcome.projected,
+                    outcome.dead_lettered,
+                    outcome.streams_scanned,
+                )
 
         from maistro.events.processing import process_events_batch
 
@@ -1259,46 +1334,84 @@ class Container:
             after_id=lease.position,
             limit=limit,
         )
-        new_cursor = self._gap_safe_position(batch.cursor, batch.holes, now=time.time())
+        new_cursor = await self._gap_safe_position(batch.cursor, batch.holes)
         if new_cursor > lease.position:
-            await self.consumer_cursor_store.advance(
+            advanced = await self.consumer_cursor_store.advance(
                 LEGACY_BRIDGE_CONSUMER_ID,
                 fencing_token=lease.fencing_token,
                 position=new_cursor,
             )
-            # The log's own replay acknowledgement (#836) records the same
-            # settlement keyed to this consumer, so `get_replay_cursor`
-            # answers from the store the events live in rather than only
-            # from the bridge's separate cursor store. Both writes are
-            # monotonic and neither is the correctness backstop -- that is
-            # `InvocationStore.claim` -- so a crash between them costs a
-            # replay of already-settled, idempotent work, never a skip. The
-            # gap-safe position is acknowledged, not the raw batch cursor:
-            # a hole is not settled yet, and this acknowledgement must not
+            if not advanced:
+                # The lease lapsed mid-tick and another replica took it over
+                # (#2511): the canonical cursor refused this holder's write.
+                # Acknowledging the rejected position on the log -- whose
+                # `event_replay_cursors` row carries no fencing token of its
+                # own -- or reporting it as local progress would publish a
+                # cursor position the authority explicitly declined. The
+                # truthful answer is the authoritative position, whatever the
+                # new holder has made it; the events this tick settled stay
+                # settled in the InvocationStore and the new holder re-derives
+                # them idempotently from there.
+                settled = await self.consumer_cursor_store.current_position(
+                    LEGACY_BRIDGE_CONSUMER_ID
+                )
+                logger.warning(
+                    "durable-event cursor advance rejected: fencing token stale; "
+                    "reporting authoritative position %s instead of attempted %s",
+                    settled,
+                    new_cursor,
+                )
+                self.durable_event_cursor = settled
+                return settled
+            # The primary advance accepted this holder's token, so the stored
+            # position is at least `new_cursor` (the write is monotonic).
+            # Re-read it rather than assuming `new_cursor`: a lease takeover
+            # between this advance and the acknowledgement below must not let
+            # an obsolete holder publish its own position onto the log (#2511)
+            # -- the log's `event_replay_cursors` row has no fencing token, so
+            # deriving the acknowledged position from the authoritative cursor
+            # is what keeps the secondary view inside what the primary
+            # explicitly accepted. The log's own replay acknowledgement (#836)
+            # records the same settlement keyed to this consumer, so
+            # `get_replay_cursor` answers from the store the events live in
+            # rather than only from the bridge's separate cursor store. The
+            # gap-safe position is what was advanced, not the raw batch
+            # cursor: a hole is not settled yet, and no acknowledgement may
             # claim otherwise.
-            await self.durable_event_log.acknowledge_replay(LEGACY_BRIDGE_CONSUMER_ID, new_cursor)
+            settled = await self.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID)
+            await self.durable_event_log.acknowledge_replay(LEGACY_BRIDGE_CONSUMER_ID, settled)
+            self.durable_event_cursor = settled
+            return settled
         self.durable_event_cursor = new_cursor
         return new_cursor
 
-    def _gap_safe_position(self, cursor: int, holes: tuple[int, ...], *, now: float) -> int:
+    async def _gap_safe_position(self, cursor: int, holes: tuple[int, ...]) -> int:
         """The highest position this tick may persist without skipping an event.
 
         `holes` are ids below `cursor` that the log did not return (see
-        `ProcessedBatch`). On PostgreSQL an id can be allocated by an append
-        that has not committed yet; persisting past it would drop that event
-        from every later ``id > position`` read. So the durable position is
-        capped just below the first hole this holder has known for less than
-        `durable_event_hole_grace_s`. A hole that outlives the grace is an
-        append that aborted (or is slower than any healthy one), and the
-        position moves past it. A hole that fills is simply not reported
-        next tick, so the event is read and dispatched then; every event
-        above the cap was already dispatched this tick and is redelivered
-        idempotently until the cap lifts.
+        `ProcessedBatch` — every missing id of a run, not just its first). On
+        PostgreSQL an id can be allocated by an append that has not committed
+        yet; persisting past it would drop that event from every later
+        ``id > position`` read. The position therefore stops just below the
+        first hole the log has not **proven terminally absent**
+        (`EventLogStore.prove_holes_absent`): durable database evidence that
+        the allocating transaction ended without committing and that no
+        future transaction can ever make the id visible. Each missing id is
+        proven on its own — proof that one id of a run rolled back says
+        nothing about its neighbours, which may still be in flight. Elapsed
+        time never authorizes crossing a hole — a transaction can hold an
+        allocated id past any timeout and still commit (#2509) — so a hole
+        without evidence pins the cursor for as long as it is unproven. A
+        hole that fills is simply not reported next tick, so the event is
+        read and dispatched then; every event above the cap was already
+        dispatched this tick and is redelivered idempotently until the cap
+        lifts.
         """
-        seen = {hole: self._durable_event_holes.get(hole, now) for hole in holes}
-        self._durable_event_holes = seen
+        if not holes:
+            return cursor
+        absent = await self.durable_event_log.prove_holes_absent(holes)
         for hole in holes:
-            if now - seen[hole] < self.durable_event_hole_grace_s:
+            if hole not in absent:
                 return hole - 1
         return cursor
 
@@ -1329,6 +1442,13 @@ class Container:
             graph_run_store=self.graph_run_store,
             provider_registry=self.provider_registry,
             llm_router=self.llm_router,
+            discovery_context=self.discovery_context,
+            # The Container-owned capability slot registry (#2405): required
+            # by the reconstructible `infra.approval_gated_action` node, which
+            # re-resolves its infra_action provider live on resume instead of
+            # trusting an admission-time closure. Unwired containers keep the
+            # registry the Container itself lazily boots.
+            capability_registry=self.capabilities,
         )
 
     async def recover_abandoned_attempts(
@@ -1400,10 +1520,13 @@ class Container:
         """Tick the Goal reconciliation sweep (M3 #806). Returns passes decided.
 
         Runs the bounded sweep — lapsed leases, missed wakes, due sleeps —
-        under the #805-owned `goal_reconciliation_policy`. Without a policy
-        this returns 0 and decides nothing: the mechanics never invent what a
-        reconciliation decision means, so activation is composition, not a
-        default. Wakes recorded meanwhile stay durable pending facts, and
+        under the #805-owned `goal_reconciliation_policy`. ``create_container``
+        composes the production policy and the `GoalRunAdmitter`, so a
+        production decision is fulfilled as one canonical QUEUED Run bound to
+        the Goal; a hand-built Container without a policy returns 0 and
+        decides nothing — the mechanics never invent what a reconciliation
+        decision means, so activation is composition, not a default. Wakes
+        recorded meanwhile stay durable pending facts, and
         `sweep_goal_leases` keeps the fences honest regardless.
         """
         if self.goal_reconciliation_policy is None:
@@ -1416,6 +1539,7 @@ class Container:
             # The same process identity that holds the durable-event cursor
             # lease: one identity per Container for every cross-process fence.
             holder=self._durable_events_holder,
+            admitter=self.goal_reconciliation_admitter,
         )
         outcomes = await reconciler.sweep(
             now if now is not None else datetime.now(UTC), limit=limit
@@ -2565,13 +2689,14 @@ async def _wire_campaign_backend(db_pool: Any) -> CampaignStore:
     return wire_in_memory_campaign_store()
 
 
-async def _wire_working_memory_backend(db_pool: Any) -> WorkingMemoryManager:
-    """Working memory follows the SQLite pool for the same reason campaigns
-    do (#301): the observation log is only lossless if it outlives the
-    process, and the in-memory fallback says so loudly when there is no pool."""
-    if db_pool is not None:
-        return await wire_working_memory(db_pool)
-    return wire_in_memory_working_memory()
+async def _wire_working_memory_backend(
+    db_pool: Any, *, pg_pool: Any = None
+) -> WorkingMemoryManager:
+    """Working memory follows the pool the deployment selected, PostgreSQL
+    first, for the same reason campaigns and Goals do (#301, #105): the
+    observation log is only lossless if it outlives the process, and the
+    in-memory fallback says so loudly when there is no database at all."""
+    return await wire_working_memory(db_pool, pg_pool=pg_pool)
 
 
 async def _provision_configured_workspace(
@@ -2602,6 +2727,90 @@ async def _provision_configured_workspace(
                 raise
 
 
+@dataclass
+class _BackendStores:
+    """What one database-URL decision wires, before the Container composes it.
+
+    Kept out of ``create_container`` so adding a backend does not grow the
+    composition function's branch count — the same reasoning #122 applied to
+    ``_wire_prompt_manager``. ``holds_*`` and ``usage_log`` carry the SQLite
+    branch's ownership/restoration decisions exactly as the inline branch
+    used to set them; ``create_container`` still resolves the caller-supplied
+    pool afterwards and re-derives the usage log from the chosen pool.
+    """
+
+    db_pool: Any = None
+    session_conn: Any = None
+    schedule_conn: Any = None
+    history_conn: Any = None
+    pg_pool: Any = None
+    quota_tracker: Any = None
+    learning_store: Any = None
+    outcome_store: Any = None
+    session_store: Any = None
+    stores_memory_backed: bool = False
+    holds_db_pool: bool = False
+    holds_pg_pool: bool = False
+    usage_log: Any = None
+    usage_log_persistence: Any = None
+
+
+async def _wire_backend_stores(
+    config: AgentConfig,
+    *,
+    embeddings: EmbeddingClient | None,
+    supplied_pg_pool: Any,
+    exposure_mode: MemoryExposureMode,
+) -> _BackendStores:
+    """Select and open the store backend ``config.database_url`` names."""
+    backend = _BackendStores()
+    if config.database_url.startswith("sqlite:"):
+        # A pathless `sqlite://` selects SQLite's in-memory database: the
+        # store classes are the durable twins, but nothing survives restart.
+        # Recorded so health reports the real disposition (#72).
+        backend.stores_memory_backed = _sqlite_database_path(config.database_url) == ":memory:"
+        (
+            backend.db_pool,
+            backend.session_conn,
+            backend.schedule_conn,
+            backend.history_conn,
+            backend.quota_tracker,
+            backend.learning_store,
+            backend.outcome_store,
+            backend.session_store,
+        ) = await _wire_sqlite_backend(config.database_url, exposure_mode=exposure_mode)
+        # All four connections were opened for this container (#1161);
+        # `aclose` closes them. The pg branch below sets its flag for the same
+        # reason.
+        backend.holds_db_pool = True
+        from maistro.quota.sqlite_usage_log import SqliteUsageLog
+
+        backend.usage_log_persistence = SqliteUsageLog(backend.db_pool)
+        await backend.usage_log_persistence.ensure_schema()
+        backend.usage_log = await backend.usage_log_persistence.restore()
+    elif config.database_url.startswith(POSTGRES_SCHEMES):
+        (
+            backend.pg_pool,
+            backend.quota_tracker,
+            backend.learning_store,
+            backend.outcome_store,
+            backend.session_store,
+        ) = await _wire_postgres_backend(
+            config.database_url,
+            embeddings,
+            supplied_pool=supplied_pg_pool,
+            exposure_mode=exposure_mode,
+        )
+        backend.holds_pg_pool = supplied_pg_pool is None
+    else:
+        _require_ephemeral_is_deliberate(config.database_url)
+        backend.quota_tracker = InMemoryQuotaTracker()
+        backend.learning_store = InMemoryLearningStore(exposure_mode=exposure_mode)
+        backend.outcome_store = InMemoryOutcomeStore(exposure_mode=exposure_mode)
+        backend.session_store = InMemorySessionStore()
+    return backend
+
+
 async def create_container(
     config: AgentConfig,
     *,
@@ -2612,6 +2821,7 @@ async def create_container(
     capability_bindings: Iterable[Binding] = (),
     capability_credentials: CredentialRouter | None = None,
     provider_adapter_catalog: ProviderAdapterCatalog | None = None,
+    discovery_context: Any | None = None,
 ) -> Container:
     """Wire all dependencies and create the container.
 
@@ -2704,50 +2914,26 @@ async def create_container(
     usage_log_persistence: Any = None
     stores_memory_backed = False
     try:
-        if config.database_url.startswith("sqlite:"):
-            # A pathless `sqlite://` selects SQLite's in-memory database: the
-            # store classes are the durable twins, but nothing survives restart.
-            # Recorded so health reports the real disposition (#72).
-            stores_memory_backed = _sqlite_database_path(config.database_url) == ":memory:"
-            (
-                db_pool,
-                session_conn,
-                schedule_conn,
-                history_conn,
-                quota_tracker,
-                learning_store,
-                outcome_store,
-                session_store,
-            ) = await _wire_sqlite_backend(config.database_url, exposure_mode=exposure_mode)
-            # All four connections were opened for this container (#1161);
-            # `aclose` closes them. The pg branch below sets its flag for the same
-            # reason.
-            holds_db_pool = True
-            from maistro.quota.sqlite_usage_log import SqliteUsageLog
-
-            usage_log_persistence = SqliteUsageLog(db_pool)
-            await usage_log_persistence.ensure_schema()
-            usage_log = await usage_log_persistence.restore()
-        elif config.database_url.startswith(POSTGRES_SCHEMES):
-            (
-                pg_pool,
-                quota_tracker,
-                learning_store,
-                outcome_store,
-                session_store,
-            ) = await _wire_postgres_backend(
-                config.database_url,
-                embeddings,
-                supplied_pool=supplied_pg_pool,
-                exposure_mode=exposure_mode,
-            )
-            holds_pg_pool = supplied_pg_pool is None
-        else:
-            _require_ephemeral_is_deliberate(config.database_url)
-            quota_tracker = InMemoryQuotaTracker()
-            learning_store = InMemoryLearningStore(exposure_mode=exposure_mode)
-            outcome_store = InMemoryOutcomeStore(exposure_mode=exposure_mode)
-            session_store = InMemorySessionStore()
+        stores = await _wire_backend_stores(
+            config,
+            embeddings=embeddings,
+            supplied_pg_pool=supplied_pg_pool,
+            exposure_mode=exposure_mode,
+        )
+        db_pool = stores.db_pool
+        session_conn = stores.session_conn
+        schedule_conn = stores.schedule_conn
+        history_conn = stores.history_conn
+        pg_pool = stores.pg_pool
+        quota_tracker = stores.quota_tracker
+        learning_store = stores.learning_store
+        outcome_store = stores.outcome_store
+        session_store = stores.session_store
+        stores_memory_backed = stores.stores_memory_backed
+        holds_db_pool = stores.holds_db_pool
+        holds_pg_pool = stores.holds_pg_pool
+        usage_log = stores.usage_log
+        usage_log_persistence = stores.usage_log_persistence
         pg_pool = _resolve_pg_pool(supplied=supplied_pg_pool, from_url=pg_pool)
 
         usage_log, usage_log_persistence = await _wire_usage_log(db_pool)
@@ -2787,6 +2973,13 @@ async def create_container(
             # `quality/wiring-reads-baseline.json` recorded as "Retirement or a
             # reader is its own issue". This is the reader.
             archive_store=archive_store,
+            # Not primed here: the Root Project is minted only after the
+            # canonical Workspace authority exists (#37). Priming used to run
+            # inside this call, before `wire_workspace_store` had provisioned
+            # the configured Workspace — exactly the "admitter mints a Root
+            # for a Workspace no canonical row owns" hole the admission fence
+            # now refuses. The priming call moved below the provisioning.
+            prime=False,
         )
         # The same `project_scope_store` object the spine just selected, not a
         # second resolution of the same question: a Workspace whose Root Project is
@@ -2804,7 +2997,16 @@ async def create_container(
         )
         # The configured Workspace is provisioned at composition, not left to
         # the first operator action (#1152 review) — why is on the helper.
+        # This now runs BEFORE the spine is primed (#37): provisioning is what
+        # gives the admission fence a Workspace row to verify against, so the
+        # eager Root below proves the authority rather than bypassing it.
         await _provision_configured_workspace(workspace_store, config.workspace_id)
+        # The eager-Root guarantee, kept: the default Workspace's Root exists
+        # before the first request, so a misconfigured scope store fails at
+        # startup rather than on somebody's first task. Resolving it through
+        # the admitter is itself verified — an id the canonical store does not
+        # own refuses here, loudly, instead of minting an orphan Root.
+        await task_admitter.admitter_for(config.workspace_id)
         backlog_store = await wire_backlog_store(
             db_pool,
             project_store=project_scope_store,
@@ -2829,7 +3031,7 @@ async def create_container(
         # The authorized `goal_reader` seam is derived on
         # the Container from this store and the Workspace store.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
-        working_log = await _wire_working_memory_backend(db_pool)
+        working_log = await _wire_working_memory_backend(db_pool, pg_pool=pg_pool)
         node_template_store = await wire_node_template_store(db_pool, pg_pool=pg_pool)
         # Same backend the spine just chose (#1176): claims beside the Runs they
         # reconcile, or the tiers cannot answer a restart the same way.
@@ -2841,6 +3043,15 @@ async def create_container(
         # plane lives beside the Runs it reconciles, so a restart answers from
         # the same database the Runs do (M3 #806).
         goal_reconciliation_store = await wire_goal_reconciliation(pg_pool=pg_pool, db_pool=db_pool)
+        # The #805 decide-half, production composition: the fact-driven policy
+        # answers each claimed Goal's consultation from durable facts, and the
+        # admitter fulfils a run admission through the same admission seam as
+        # tasks and schedules — one canonical QUEUED Run bound to the Goal and
+        # the revision it was admitted against, which the consumer tick then
+        # claims, executes and settles under the canonical lineage. Both read
+        # the same stores wired above; neither is a second authority.
+        goal_reconciliation_policy = FactDrivenReconciliationPolicy()
+        goal_reconciliation_admitter = GoalRunAdmitter(run_store, goal_store)
         chat_admitter = wire_chat_admission(
             run_store,
             project_scope_store,
@@ -2938,6 +3149,7 @@ async def create_container(
             audit_log=audit_log,
             tier_policy=tier_policy,
             elevation_store=elevation_store,
+            integrity_signer=_wire_sentinel_signer(),
             delegation_authority=delegation_authority,
         )
         strike_recovery = _wire_strike_recovery(
@@ -2965,6 +3177,13 @@ async def create_container(
             consumer_cursor_store,
         ) = await _wire_durable_events(pg_pool, db_pool)
         handler_caller = HTTPHandlerCaller(handler_invocation_store)
+        sentinel.attach_event_log(durable_event_log)
+        # Publish the decision verification-key references at composition time
+        # (ids only, never key bytes): this startup line is the out-of-band
+        # record operators pin verifiers against (ADR-073 amendment, #69).
+        logger.info(
+            "Sentinel decision verification keyring: %s", sorted(sentinel.verification_keyring)
+        )
 
         event_bus = EventBus()
 
@@ -3071,6 +3290,27 @@ async def create_container(
         )
         from maistro.credentials.types import CredentialRecord
 
+        # The replayable canonical-Envelope -> durable-log projection (#2506),
+        # composed beside the canonical EventStore the container actually
+        # publishes through. That store decides the projection's backend and
+        # connection — pool, SQLite connection, or in-memory — because a
+        # caller may inject a composed `effect_context` whose event authority
+        # is not the container's own database (#2506 review): an injected
+        # context skips `wire_canonical_events`' schema work, so selecting the
+        # projection from the container's pools could build the registry on a
+        # database that has no `canonical_event_stream_watermarks` table
+        # (every publisher emission then fails at registration), or read
+        # another database's watermark. The publisher registers streams here
+        # before appending, and `process_durable_events` scans them, so a
+        # bridge append that fails after the canonical commit heals on the
+        # ordinary processing tick instead of leaving a persisted Event
+        # permanently invisible to its only durable trigger processor.
+        from maistro.events.wiring import wire_canonical_projection
+
+        canonical_projection = await wire_canonical_projection(
+            event_store=capability_effects.event_store,
+        )
+
         model_chat_binding = Binding(
             workspace_id=config.workspace_id,
             project_id="default",
@@ -3109,8 +3349,13 @@ async def create_container(
         # sequencing authority. It projects each inserted Event onto `event_bus`
         # so the durable-log bridge and legacy trigger/notification fan-out keep
         # firing on recovery facts, as the pre-canonical path delivered them.
+        # The projection registry (#2506) makes the durable trigger-log ingress
+        # replayable: the legacy bridge stays at-most-once compatibility
+        # delivery, never the only path a committed Event can reach the log by.
         canonical_event_publisher = CanonicalEventPublisher(
-            capability_effects.event_store, legacy_bus=event_bus
+            capability_effects.event_store,
+            legacy_bus=event_bus,
+            projection_registry=canonical_projection.projection_store,
         )
         from maistro.runs.recovery_events import CanonicalRecoveryEventSink
 
@@ -3228,17 +3473,21 @@ async def create_container(
             canonical_event_publisher=canonical_event_publisher,
             recovery_event_sink=recovery_event_sink,
             durable_event_log=durable_event_log,
+            canonical_projection=canonical_projection,
             trigger_store=trigger_store,
             invocation_store=capability_effects.invocation_store,
             handler_invocation_store=handler_invocation_store,
             handler_caller=handler_caller,
             consumer_cursor_store=consumer_cursor_store,
             goal_reconciliation_store=goal_reconciliation_store,
+            goal_reconciliation_policy=goal_reconciliation_policy,
+            goal_reconciliation_admitter=goal_reconciliation_admitter,
             provider_registry=provider_registry,
             llm_router=llm_router,
             model_chat_binding=model_chat_binding,
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
+            discovery_context=discovery_context or _bare_discovery_context(),
             record_store=record_store,
             pii_detector=pii_detector,
             identity_store=identity_store,
@@ -3381,6 +3630,29 @@ async def _wire_prompt_manager(*, pg_pool: Any, db_pool: Any) -> PromptManager:
     from maistro.prompts.store import InMemoryPromptManager
 
     return InMemoryPromptManager()
+
+
+def _wire_sentinel_signer() -> Any:
+    """Build the Sentinel signer from the deployment's durable-key seam.
+
+    `MAISTRO_SENTINEL_SIGNING_KEY` is a base64url raw 32-byte Ed25519 seed.
+    It is read here, not persisted, and a malformed value fails container
+    construction instead of silently falling back to a process-ephemeral key
+    whose `key_id` a pinned verifier cannot know in advance.
+    """
+    from maistro.security.sentinel.integrity import DecisionSigner
+
+    seed = os.environ.get("MAISTRO_SENTINEL_SIGNING_KEY", "").strip()
+    if not seed:
+        return DecisionSigner()
+    try:
+        signer = DecisionSigner.from_seed_b64(seed)
+    except ValueError as exc:
+        raise ConfigError(
+            "MAISTRO_SENTINEL_SIGNING_KEY must be base64url encoding of a 32-byte Ed25519 seed"
+        ) from exc
+    logger.info("Sentinel signing key: %s", signer.active_key_id)
+    return signer
 
 
 async def _wire_extension_health_store(*, db_pool: Any) -> Any:
@@ -4357,6 +4629,8 @@ def build_node_resolver(
     provider_registry: LLMProviderRegistry | None = None,
     llm_router: LLMRouter | None = None,
     graph_run_store: DurableRunStore | None = None,
+    discovery_context: Any | None = None,
+    capability_registry: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -4440,5 +4714,15 @@ def build_node_resolver(
         "provider_registry": provider_registry,
         "llm_router": llm_router,
         "node_resolver": _resolver,
+        # Per-cycle discovery context (#1051): the host's bounded-discovery
+        # provider, when the deployment wires one. Bare callers keep None and
+        # discovery nodes run context-free (Binding-gated fetches still
+        # refuse without a Binding) — the authority never widens execution.
+        "discovery_context": discovery_context,
+        # Capability slot registry (#2405): required by the reconstructible
+        # `infra.approval_gated_action` node; None (bare callers) fails that
+        # kind's composition closed rather than resolving providers from
+        # nothing.
+        "capability_registry": capability_registry,
     }
     return _resolver

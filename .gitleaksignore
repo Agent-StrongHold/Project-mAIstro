@@ -75,6 +75,9 @@ b5c22a358a8b0a0fb064e89eb6b4eba6855b58c2:.gitleaksignore:generic-api-key:54
 # #2045: Python caller-context/delegation arguments, not a credential.
 # The fixture spelling is corrected; retain only this historical finding.
 7907644e80b7abf22e8371d5529d6d0a49d3d906:packages/maistro-core/tests/agents/test_tool_call_identity.py:generic-api-key:127
+# #2045: Python caller-context/delegation arguments, not a credential.
+# The fixture spelling is corrected; retain only this historical finding.
+7907644e80b7abf22e8371d5529d6d0a49d3d906:packages/maistro-core/tests/agents/test_tool_call_identity.py:generic-api-key:127
 
 # Historical M4-A8 merge commit (#1750): producer-attribution test arguments.
 # Both findings are Python names and an enum qualifier, not credential values.
@@ -230,3 +233,35 @@ d2425d3e2e3fac1a0b808ef0b7f02d90b4d72185:docs/testing/inventory-notes/1690-cross
 fb322ab221607c0ea6fb0be541f4087c9f1839e8:packages/maistro-evolve/tests/test_attribution.py:generic-api-key:462
 fb322ab221607c0ea6fb0be541f4087c9f1839e8:packages/maistro-evolve/tests/test_attribution.py:generic-api-key:476
 fb322ab221607c0ea6fb0be541f4087c9f1839e8:tests/migrations/test_task_admission_generation_upgrade.py:generic-api-key:46
+
+# ---- #69: Sentinel signer parameter annotations ----
+# Commit 5fac53cdb introduced the Sentinel decision signer. Two of its
+# constructor/rotation signatures take a parameter whose name ends in the
+# segment the generic-api-key rule keys on, annotated with the Ed25519
+# private-key *type* from the cryptography package. The rule matches the
+# field-name prefix without regard to whether what follows is a value or a
+# type annotation (the exact shape recorded above for the local-CA design
+# spec), and there is no literal here to split at source — the parameter
+# accepts an object the caller already holds, and no key bytes appear in
+# the file (the signer generates or derives its material at runtime; the
+# durable record columns keep public verification material only). Scope is
+# the introducing commit, path, rule and line; later edits to the file
+# remain fully scanned.
+#
+# #2538: #2533 landed as a SQUASH merge (05df0ac3), which re-cut the file —
+# the same two parameter annotations sit at lines 125 and 194 there, so the
+# branch-head fingerprints below stopped matching on develop's history while
+# remaining load-bearing for the open `auto-69` branch, whose history a
+# develop `--all` scan still includes. This is the fingerprint-drift failure
+# mode the `.gitleaks.toml` header warns about: the disposition must name the
+# commit whose blob carries the trigger, and a squash merge mints a new one.
+# The classification carries over unchanged — no literal exists to split, the
+# parameter accepts a key object the caller already holds, and no key bytes
+# appear in the file — so these two entries record the develop-side commit,
+# path, rule and line; renaming the public ``private_key`` keyword could not
+# have greened the gate (both commits are immutable history the ``--all`` arm
+# scans forever) and would have degraded the API for nothing.
+05df0ac31ba215c876a1ba406f6fa9c299b28628:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:125
+05df0ac31ba215c876a1ba406f6fa9c299b28628:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:194
+5fac53cdb3f5667bc40ab49a59193a3ee2c63936:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:111
+5fac53cdb3f5667bc40ab49a59193a3ee2c63936:packages/maistro-core/src/maistro/security/sentinel/integrity.py:generic-api-key:150
