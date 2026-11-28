@@ -272,3 +272,111 @@ afterward. No code change was needed or made.
   diff coverage)`); `Quality / Acceptance state` COMPLETED / SUCCESS.
   Checks at b72f137eb4 itself remain UNVERIFIED remotely (no push from this
   lane); every gate was re-run locally at that head instead.
+
+## Correction (2026-11-28, head 9a624e76e4): the earlier M1 red-check claim was inaccurate
+
+Earlier sections above claim the materialization-default mutation (M1:
+`DEFAULT_PERSONA_TEMPLATE_ID` `program_manager` → `pm_fleet` in
+`services/workspace_agent.py`) "fails exactly this test". Executed at this
+head, that claim is wrong in both scope and line attribution:
+
+- **File scope** — `pytest test_workspace_agent_identity.py` under M1 fails
+  **6** tests, not 1: `test_repeated_resolution_returns_one_stable_agent_per_workspace`,
+  the 4 parametrizations of
+  `test_an_unshaped_persona_is_refused_before_anything_is_written`, and the
+  pin. (11 passed.)
+- **Pin-only scope** — the pin fails at `test_workspace_agent_identity.py:369`
+  (`assert 'pm_fleet' == 'program_manager'`), the **pre-delete precondition**
+  that the original materialization carries the shipped default — not at an
+  AC-5 assertion. A mutant that only broke the successor's default (leaving
+  the original's materialization intact) would pass :369 and still satisfy
+  M1's red-check as written above, which is why the claim needed correcting.
+
+Executed replacement red-checks at this head (mutants applied by hand,
+then restored from backup; `git status` verified 0-diff after each):
+
+- **M1** as above: file 6 failed / 11 passed; pin-only fails at **:369**
+  (pre-delete precondition).
+- **M2 persona-inheritance** (a module-level "last swapped persona" ghosts
+  onto every fresh materialization: `config=_persona_config({},
+  _LAST_SWAPPED[0] or DEFAULT_PERSONA_TEMPLATE_ID)` at the insert site, set
+  in `set_workspace_agent_persona`): file 5 failed / 12 passed (the 4
+  unshaped-refused params also catch the poisoned default); pin-only fails
+  at **:377** — `assert 'delivery' == 'program_manager'`, the AC-5
+  successor-default assertion. A first attempt that inserted the ghost row
+  scan into `_existing_or_materialized` passed the pin, correctly: with the
+  delete cascade intact there is no ghost row to inherit from, so the
+  inheritance mutant must poison the materialization default itself.
+- **M3 cascade-dropped** (delete cascade hook `delete_workspace_agents`
+  returns immediately, dropping no agent rows): file 2 failed / 15 passed
+  (`test_the_delete_cascade_removes_a_workspace_agent_this_process_never_cached`
+  also catches); pin-only fails at **:373** — `assert 'workspace-agent:…'
+  not in stores.agents`, the cascade assertion whose ghost row is precisely
+  the AC-5 failure mode. Removing only the redundant
+  `stores.agents.discard(workspace_agent_id(...))` line does NOT fail the
+  pin (the roster-snapshot pop above it already removes the row) — recorded
+  so a future reader does not repeat that weaker mutant.
+
+## Repair round (2026-11-28, head 9a624e76e4): behavioral UI coverage for the persona control
+
+The independent verification round at this head found the persona control
+unusable on default Workspaces (`frontend/src/components/
+WorkspaceAgentPersona.tsx` loads agent + options in one `Promise.all`; the
+default Workspace persona `personal` is deliberately not a shipped template
+(`services/default_workspace.py:33`), so
+`GET /v1/workspaces/persona-templates/personal/agents` 404s and the
+rejection nulls the agent, disabling the select and Save). Reproduced
+out-of-tree at this head before the fix: personal workspace → options 404
+`unknown persona template: personal`, agent GET 200 `program_manager`;
+`PUT persona_template_id=zzz_not_a_template` → 200 persisted (shape-only
+validation is the pinned AC-3 semantics — catalog membership cannot be the
+contract because the system's own materialization default `program_manager`
+and the route tests' `delivery`/`risk_dependency` are not template ids in
+`all_persona_templates()`); shape-invalid `Not A Template!` → 422.
+
+Changes:
+
+- `frontend/src/components/WorkspaceAgentPersona.tsx`: the options fetch now
+degrades to an empty option list (`.catch(() => [])`) instead of rejecting
+the whole load — the agent row, current persona, and Save flow stay
+available, and an empty-options panel says so (`role="status"`, "no swap
+targets"). Option semantics unchanged: spawn agent ids of the Workspace's
+persona (the lib comment's stated contract), current value appended.
+- `tests/e2e/workspace-agent-persona-swap.spec.ts` (new, harness pattern of
+`workspace-agent-dock.spec.ts`: live hive SPA + stubbed workspace seam):
+three behavioral specs — default-Workspace 404 does not kill the control;
+an owner swap PUTs the picked persona over the same durable row (same
+`workspace_agent_id`/`created_at` echoed back) and confirms; a viewer reads
+but cannot swap (dead select/Save + explanation). Playwright specs are not
+pytest-collectable, so the suite inventory is unchanged (verified:
+`--suite packages/hive-conductor/tests/e2e` ok with the spec present).
+
+Red→green executed against the compose harness (`docker-compose.test.yml`,
+hive container on the compose network, host port already occupied by an
+unrelated stack):
+
+- Unfixed SPA: `npx playwright test --config=tests/e2e/playwright.config.ts
+  workspace-agent-persona-swap` → **1 failed / 2 passed** — the
+  default-Workspace spec fails exactly at the agent-id visibility assertion
+  (the bug this round fixes); the swap and viewer specs pass.
+- Fixed SPA (image rebuilt): same command → **3 passed**; full suite
+  `docker compose run --rm --no-deps -e HIVE_BASE_URL=… -e CI=true e2e-tests`
+→ **248 passed, 0 failed** (3.5m).
+
+Gates at this head: `uv run ruff check .` / `ruff format --check .` clean;
+targeted identity+persona-route suites 26 passed; `npm run lint` (eslint +
+keyboard check) pass — the hive image build itself type-checks (`npm run
+build` = `tsc --noEmit` twice, then vite); `check-frontend-api-routes` (183
+call sites → 262 routes, none new), `check-frontend-typed-client`,
+`check-api-route-contracts` (312 handlers, 0 canned), `check-route-permissions`
+(42), `check-public-routes` (11), `check-shipped-surface-truth` — all exit 0;
+`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+'*/third_party/*'` → exit 0 (1217 = 1217); `check-suite-inventory.py --suite`
+for `packages/hive-conductor/tests/e2e` and `.../backend/tests` → ok (no
+delta: no pytest-collected test added or removed this round).
+
+Known limitations recorded for the owner (no code change this round):
+the persona is write-only at runtime (`chat_runs.py` resolves the agent for
+identity; nothing consumes `config.persona.template_id` at turn time) —
+out of the six ACs as written; and AC-6's "UI/API parity" now has a
+behavioral browser spec in addition to the static call-site gates.
