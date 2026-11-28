@@ -106,6 +106,7 @@ from maistro.runs.store import (
     admit_in_state,
     matches_chat_admission_snapshot,
     outcome_embeds_attempt,
+    refuse_child_under_terminal_parent,
     repaired_accepted_outcome,
     require_repairable_attempt,
     validate_accepted_outcome_against_attempt,
@@ -120,6 +121,14 @@ from maistro.runs.store_boundary import RunStoreBoundary, require_admitted_actor
 #: constraint keeps its own identity instead of being reported as a duplicate
 #: firing.
 OCCURRENCE_INDEX = "ix_canonical_runs_occurrence"
+
+#: Migration 034's one-Run-per-logical-effect claim. A Run whose provenance
+#: carries BOTH an occurrence claim and an ``effect_key`` — the self-repair
+#: incident claim (#2405) — is refused by whichever index the insert checks
+#: first when it races the winner, and both mean "already admitted", not
+#: "storage fault". A schedule firing never carries an ``effect_key``, so
+#: this never widens the schedule-admission translation.
+EFFECT_CLAIM_INDEX = "ix_canonical_runs_effect"
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from collections.abc import Sequence
@@ -485,6 +494,7 @@ class PgRunStore:
             workspace_id=graph.workspace_id,
             project_id=graph.project_id,
             allow_cross_project=allow_cross_project,
+            child_provenance=provenance,
         )
         if parent_node_run_id is not None:
             parent_node_run = await self._require_node_run(parent_node_run_id)
@@ -522,6 +532,11 @@ class PgRunStore:
         the same connection commits Run and binding together or not at all
         (#1845). The statements are ``create_run``'s, unchanged.
         """
+        if run.parent_run_id is not None:
+            parent = Run.model_validate(
+                await self._locked(conn, "canonical_runs", "run_id", run.parent_run_id)
+            )
+            refuse_child_under_terminal_parent(parent.status, parent.run_id, run.provenance)
         await self._lock_root_admission(conn, run)
         await conn.execute(
             """INSERT INTO canonical_runs
@@ -1353,6 +1368,18 @@ class PgRunStore:
             rows = await conn.fetch(
                 "SELECT payload FROM canonical_node_runs WHERE run_id = $1", run_id
             )
+            if target is RunStatus.COMPLETED:
+                open_children = await conn.fetchval(
+                    "SELECT COUNT(*) FROM canonical_runs "
+                    "WHERE parent_run_id = $1 AND status <> ALL($2::text[])",
+                    run_id,
+                    list(_TERMINAL_STATUS_VALUES),
+                )
+                if open_children:
+                    raise RunIntegrityError(
+                        f"Run cannot complete while {int(open_children)} "
+                        "child Run(s) are non-terminal"
+                    )
             check_completion_is_earned(target, [model_of(NodeRun, row["payload"]) for row in rows])
             updated = transition_run(run, target, at=at, result=result, error=error)
             # The cascade runs inside the Run's own transaction, with the Run
@@ -1467,6 +1494,7 @@ class PgRunStore:
         result: object | None = None,
         error: str | None = None,
         accepted_outcome: AcceptedNodeOutcome | None = None,
+        expected_current_attempt_id: str | None = None,
     ) -> NodeRun:
         async with self._pool.acquire() as conn, conn.transaction():
             node_run = NodeRun.model_validate(await self._peek_node_run(conn, node_run_id))
@@ -1477,6 +1505,20 @@ class PgRunStore:
             node_run = NodeRun.model_validate(
                 await self._locked(conn, "canonical_node_runs", "node_run_id", node_run_id)
             )
+            if expected_current_attempt_id is not None:
+                current_attempt_id = await conn.fetchval(
+                    """SELECT attempt_id FROM canonical_attempts
+                       WHERE node_run_id = $1 ORDER BY ordinal DESC LIMIT 1""",
+                    node_run_id,
+                )
+                if (
+                    current_attempt_id is not None
+                    and current_attempt_id != expected_current_attempt_id
+                ):
+                    raise RunIntegrityError(
+                        f"Attempt {expected_current_attempt_id!r} was superseded by "
+                        f"{current_attempt_id!r}"
+                    )
             if accepted_outcome is not None:
                 if accepted_outcome.node_run_id != node_run_id:
                     raise RunIntegrityError("accepted outcome belongs to a different NodeRun")
@@ -2291,9 +2333,17 @@ def _occurrence_conflict(exc: Exception, run: Run) -> DuplicateOccurrence | None
     occurrence = occurrence_key(run.provenance)
     if occurrence is None:
         return None
-    if str(getattr(exc, "constraint_name", "") or "") != OCCURRENCE_INDEX:
-        return None
-    return DuplicateOccurrence(*occurrence)
+    constraint = str(getattr(exc, "constraint_name", "") or "")
+    if constraint == OCCURRENCE_INDEX:
+        return DuplicateOccurrence(*occurrence)
+    if constraint == EFFECT_CLAIM_INDEX and run.provenance.get("effect_key"):
+        # The effect claim refused a Run that also carries the incident claim:
+        # the race winner landed between the probe and the insert with either
+        # unique index firing first (#2405 two-replica evidence). The caller's
+        # correct response is the same — re-probe the claim and reconcile to
+        # the winner's Run.
+        return DuplicateOccurrence(*occurrence)
+    return None
 
 
 def _integrity_failure(exc: Exception, node_run_id: str) -> Exception:

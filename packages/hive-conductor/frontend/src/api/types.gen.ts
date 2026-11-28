@@ -3097,9 +3097,11 @@ export interface paths {
         put?: never;
         /**
          * Trigger Optimizer
-         * @description Run optimizer. When validate=True (default), proposals are tested
-         *     against the actual DAG before being surfaced. Only strictly-improving
-         *     mutations are proposed.
+         * @description Run optimizer. When validate=True (default), the incumbent and every
+         *     candidate are measured against the actual DAG and each proposal is
+         *     returned with its verdict; with apply_auto=true nothing is promoted
+         *     unless its own evaluation completed and strictly improved on the
+         *     incumbent.
          */
         post: operations["trigger_optimizer_v1_optimizer__dag_id__run_post"];
         delete?: never;
@@ -4838,6 +4840,13 @@ export interface paths {
         /**
          * List Persona Templates
          * @description Every persona a workspace-creation picker can offer.
+         *
+         *     #2549: templates gated by a disabled optional module (pm_fleet under
+         *     `pm_tooling`) are absent from this listing, so the standard first-run
+         *     workspace dialog never advertises the PM-demo preset. The per-template
+         *     routes below (agents/checklist/feedback) and workspace creation itself
+         *     stay template-agnostic: an existing pm_fleet Workspace keeps resolving,
+         *     and the setup wizard re-enables the persona by selecting `pm_tooling`.
          */
         get: operations["list_persona_templates_v1_workspaces_persona_templates_get"];
         put?: never;
@@ -5011,6 +5020,92 @@ export interface paths {
          * @description Clear a defer/dismiss preference so the item can surface again.
          */
         delete: operations["undismiss_workspace_attention_v1_workspaces__workspace_id__attention_dismiss_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Config */
+        get: operations["get_discovery_config_v1_workspaces__workspace_id__discovery_config_get"];
+        /** Put Discovery Config */
+        put: operations["put_discovery_config_v1_workspaces__workspace_id__discovery_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Items */
+        get: operations["get_discovery_items_v1_workspaces__workspace_id__discovery_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/items/{fingerprint}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Discovery Feedback */
+        post: operations["post_discovery_feedback_v1_workspaces__workspace_id__discovery_items__fingerprint__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Discovery */
+        post: operations["trigger_discovery_v1_workspaces__workspace_id__discovery_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Status */
+        get: operations["get_discovery_status_v1_workspaces__workspace_id__discovery_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -6404,6 +6499,42 @@ export interface components {
             slug: string;
         };
         /**
+         * DiscoveryConfigBody
+         * @description A partial config update. Only provided fields change.
+         */
+        DiscoveryConfigBody: {
+            /** Curator Binding Id */
+            curator_binding_id?: string | null;
+            /** Curator Model */
+            curator_model?: string | null;
+            /** Daily Curate Budget */
+            daily_curate_budget?: number | null;
+            /** Daily Fetch Budget */
+            daily_fetch_budget?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Max Candidates Per Cycle */
+            max_candidates_per_cycle?: number | null;
+            /** Max Surfaced */
+            max_surfaced?: number | null;
+            /** Min Scout Score */
+            min_scout_score?: number | null;
+            /** Source Binding Id */
+            source_binding_id?: string | null;
+            /** Sources Count */
+            sources_count?: number | null;
+            /** Watch Topics */
+            watch_topics?: string[] | null;
+        };
+        /** DiscoveryFeedbackBody */
+        DiscoveryFeedbackBody: {
+            /**
+             * Action
+             * @description keep | dismiss
+             */
+            action: string;
+        };
+        /**
          * DiscoveryResult
          * @description Collected responses from a skill's discovery form.
          */
@@ -6426,6 +6557,15 @@ export interface components {
             skill_slug: string;
             /** @default t3 */
             trust_tier: components["schemas"]["TrustTier"];
+        };
+        /** DiscoveryTriggerBody */
+        DiscoveryTriggerBody: {
+            /**
+             * Project Id
+             * @description Parent Project for the Run; defaults to the Workspace root
+             * @default
+             */
+            project_id: string;
         };
         /** ElevateBody */
         ElevateBody: {
@@ -17264,6 +17404,217 @@ export interface operations {
                 sourceKind: string;
                 sourceId: string;
             };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_config_v1_workspaces__workspace_id__discovery_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_discovery_config_v1_workspaces__workspace_id__discovery_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_items_v1_workspaces__workspace_id__discovery_items_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_discovery_feedback_v1_workspaces__workspace_id__discovery_items__fingerprint__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                fingerprint: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_discovery_v1_workspaces__workspace_id__discovery_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryTriggerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_status_v1_workspaces__workspace_id__discovery_status_get: {
+        parameters: {
+            query?: never;
             header?: never;
             path: {
                 workspace_id: string;

@@ -75,10 +75,19 @@ GOAL_REVISION = "063"
 #: ``067_delegation_grants`` keep the identities develop already shipped — a
 #: landed trunk migration never moves, and redrawing them would leave a
 #: database stamped at develop's ``066`` treated as past revisions it never
-#: ran. The new revision therefore takes the next unused id, ``068``.
+#: ran. #1095's revision therefore takes the next unused id, ``068``; the
+#: Schedule deletion-marker table (#2467) — ``064`` on this branch's
+#: previous tip — renumbers past that landed run as ``069`` under the same
+#: convention.
+#: #1064's Evolve domain store renumbers past that landed run as ``070``;
+#: this issue's Sentinel decision-integrity revision (#69) appends past that
+#: as ``071``, the per-Workspace working log (#301, M4-H; #105) appends
+#: past that as ``072``, #37's tombstone/Project-FK fences renumber past
+#: that landed revision as ``073``, and the canonical-Envelope -> durable-log
+#: projection (#2506) appends past that as ``074``.
 #: The Goal revision above stays the installed-base identity this file protects;
 #: the head moves every time a reviewed revision lands after it.
-CHAIN_HEAD = "068"
+CHAIN_HEAD = "074"
 
 GOAL_TABLES = ("canonical_goals", "canonical_goal_revisions", "canonical_goal_transitions")
 USER_MODEL_TABLES = ("user_model_facts", "user_model_statement_keys")
@@ -350,6 +359,7 @@ async def _drive_and_reopen_the_durable_composition(prefix: str) -> None:
     from maistro.runs import RunStatus
     from maistro.runs.admission import admit_direct_work
     from maistro.runs.pg_store import PgRunStore
+    from maistro.testing.postgres import provision_workspace
 
     workspace = f"ws-{prefix}"
 
@@ -358,6 +368,10 @@ async def _drive_and_reopen_the_durable_composition(prefix: str) -> None:
 
     # --- first process: write everything, then close the pool ------------
     pool = await open_pool()
+    # #37's admission fence refuses a Root Project for a Workspace nothing
+    # canonical owns, so the composition provisions its Workspace the same
+    # way every production path does before minting scope under it.
+    await provision_workspace(pool, workspace)
     projects = PgProjectScopeStore(pool)
     root = await projects.create_root(workspace)
     project = await projects.create(
@@ -443,14 +457,27 @@ class TestTheMergedIdentities:
         # The Goal revision took the fresh id off the integrated head when it
         # landed; develop's landed `064` personas, `065` replay cursors, `066`
         # receipts and `067` delegation grants follow with those merged
-        # identities verbatim, and #1095's legacy-principal ownership
-        # revision parents on that tip as `068`, so the head is CHAIN_HEAD
-        # while 063 stays parented on 062.
+        # identities verbatim, #1095's legacy-principal ownership revision
+        # parents on that tip as `068`, and the Schedule deletion-marker
+        # table (#2467) — `064` on this branch's previous tip — renumbers
+        # past it as `069`, so the head is CHAIN_HEAD while 063 stays
+        # parented on 062.
+        # #1064's Evolve domain publications renumber past that as `070`,
+        # #69's Sentinel decision-integrity revision appends past that as
+        # `071`, the per-Workspace working log (#301, M4-H; #105) appends
+        # past that as `072`, #37's tombstone/Project-FK fences renumber
+        # past that landed revision as `073`, and the canonical projection
+        # (#2506) appends past that as `074`.
         assert revisions["064"].down_revision == GOAL_REVISION
         assert revisions["065"].down_revision == "064"
         assert revisions["066"].down_revision == "065"
         assert revisions["067"].down_revision == "066"
-        assert revisions[CHAIN_HEAD].down_revision == "067"
+        assert revisions["068"].down_revision == "067"
+        assert revisions["069"].down_revision == "068"
+        assert revisions["070"].down_revision == "069"
+        assert revisions["071"].down_revision == "070"
+        assert revisions["072"].down_revision == "071"
+        assert revisions[CHAIN_HEAD].down_revision == "073"
         assert script_directory.get_heads() == [CHAIN_HEAD]
         # The filenames carry the merged identities too — a renamed file
         # and a moved id are the same silent reassignment in two clothes.
@@ -466,6 +493,11 @@ class TestTheMergedIdentities:
         assert (VERSIONS / "066_durable_delivery_receipts.py").is_file()
         assert (VERSIONS / "067_delegation_grants.py").is_file()
         assert (VERSIONS / "068_legacy_principal_ownership.py").is_file()
+        assert (VERSIONS / "069_schedule_deletions.py").is_file()
+        assert (VERSIONS / "070_evolve_domain_publications.py").is_file()
+        assert (VERSIONS / "071_sentinel_decision_integrity.py").is_file()
+        assert (VERSIONS / "072_workspace_working_log.py").is_file()
+        assert (VERSIONS / "073_workspace_tombstones_and_project_fk.py").is_file()
 
     def test_restored_files_are_byte_identical_to_the_merged_snapshots(self) -> None:
         """The merged revisions' content is what develop shipped, byte for byte.

@@ -1,25 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { apiGet, fallbackMessage, ApiError } from "../lib/api";
+import { apiGet, ApiError } from "../lib/api";
+import { completeSetup, loginSession } from "../lib/setup";
+import type { FirstRunQuestionMeta, IdentityStatus, ModelCheck, Preset } from "../lib/setup";
 import { SecretField, TextField } from "../components/shared";
 
-type Preset = { name: string; label: string; description: string; max_vcpu: number; max_memory_gb: number; db_backend: string; networking: string; gpu_available: boolean; reactor_enabled: boolean; max_agents: number };
-
-// One entry of the first-run question declaration served by
-// GET /v1/setup/questions — the same declaration the terminal wizard reads
-// directly (#443). The wizard seeds its state from these instead of
-// restating defaults, so identical answers produce an identical
-// /v1/setup/complete payload whichever path collected them.
-type FirstRunQuestionMeta = { key: string; label: string; default: unknown; required: boolean; description: string };
-
-type IdentityStatus = "checking" | "operational" | "disabled" | "misconfigured" | "unavailable";
-
-// Gateway model-discovery lifecycle (#287): "pending" while the catalog fetch
-// is in flight, "ok" once the gateway answered with a non-empty, well-formed
-// catalog, "failed" for every distinguishable failure (auth, not found,
-// gateway error, network, malformed, empty). A failed check keeps the curated
-// list usable for offline setup, but it must never be presented as
-// successfully discovered gateway state.
-type ModelCheck = "pending" | "ok" | "failed";
+// The setup wizard's local shapes (Preset / FirstRunQuestionMeta /
+// IdentityStatus / ModelCheck) moved to `lib/setup.ts` (#2549, following the
+// 55204762ae convention): pages/ declarations are typed-client debt rows,
+// and eliminating the debt at the lib/ seam is the sanctioned in-lane fix
+// for rows these edits would otherwise shift.
 
 const MODULES = [
   { id: "crypto_identity", name: "Crypto Identity", desc: "BIP39 HD wallet seed, DID addresses, hierarchical key derivation, agent signing (ADR-021/024)", requires: [] },
@@ -30,6 +19,7 @@ const MODULES = [
   { id: "red_team", name: "Red Team + Stress Rehearsal", desc: "Weekly self-hardening security scans, chaos testing", requires: [] },
   { id: "dream_loop", name: "Dream Loop", desc: "Idle-time memory consolidation, autonomous learning cycles", requires: [] },
   { id: "skill_forge", name: "Skill Forge", desc: "Self-authoring skills, AI builder wizard, Warden security scanning", requires: [] },
+  { id: "pm_tooling", name: "Program Tooling", desc: "PM Fleet workspace persona with work-item drafts and the Jira/Confluence/Airtable bridge (#2549). Off by default — the standard product carries no project-management demo surfaces", requires: [] },
 ];
 
 export default function Setup() {
@@ -349,31 +339,22 @@ export default function Setup() {
       } catch {
         modelAvailability = "unverified";
       }
-      const res = await fetch("/v1/setup/complete", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          conductor_name: conductorName,
-          default_model: routerModel.trim() || null,
-          // Final preflight verdict (#287): "verified" only when the gateway
-          // catalog was actually discovered AND lists the effective model.
-          model_availability: modelAvailability,
-          // An explicit pick wins; otherwise state the declared default. No
-          // declaration and no pick means the key is omitted and the server
-          // names the missing field rather than the SPA guessing.
-          hardware_preset: resolvedHardware ?? undefined,
-          optional_modules: modules,
-          admin_username: adminUsername,
-          admin_password: adminPassword,
-          user_username: userUsername,
-          user_password: userPassword,
-        }),
+      const data = await completeSetup({
+        conductor_name: conductorName,
+        default_model: routerModel.trim() || null,
+        // Final preflight verdict (#287): "verified" only when the gateway
+        // catalog was actually discovered AND lists the effective model.
+        model_availability: modelAvailability,
+        // An explicit pick wins; otherwise state the declared default. No
+        // declaration and no pick means the key is omitted and the server
+        // names the missing field rather than the SPA guessing.
+        hardware_preset: resolvedHardware ?? undefined,
+        optional_modules: modules,
+        admin_username: adminUsername,
+        admin_password: adminPassword,
+        user_username: userUsername,
+        user_password: userPassword,
       });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.detail ?? fallbackMessage(res.status));
-      }
-      const data = await res.json();
       if (data.mnemonic) {
         setMnemonic(data.mnemonic);
         setDidKey(data.config?.user_did ?? null);
@@ -388,12 +369,7 @@ export default function Setup() {
   }
 
   async function autoLogin() {
-    const r = await fetch("/v1/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: userUsername, password: userPassword }),
-    });
-    if (!r.ok) throw new Error("auto-login failed");
+    await loginSession(userUsername, userPassword);
     // When Hive is served behind the maistro gateway at a sub-path,
     // redirecting to "/" dumps the user at the maistro catalog with no obvious
     // way back. Use the Vite base path so they land on the app index, which
@@ -403,8 +379,10 @@ export default function Setup() {
 
   if (mnemonic) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
-        <div style={{ width: "100%", maxWidth: 520, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8 }}>
+      <>
+        <a className="skip-link" href="#setup-content">Skip to setup content</a>
+        <main id="setup-content" tabIndex={-1} aria-label="Recovery seed confirmation" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
+          <div style={{ width: "100%", maxWidth: 520, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8 }}>
           <div style={{ padding: "16px 20px", borderBottom: "2px solid var(--ink)", background: "rgba(196,69,42,0.08)" }}>
             <div style={{ fontFamily: "var(--hand)", fontSize: 22, fontWeight: 700, color: "var(--danger)" }}>Recovery Seed Phrase</div>
             <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--danger)", marginTop: 4 }}>WRITE THESE DOWN. They will never be shown again. This is the root of trust for your hive.</div>
@@ -430,13 +408,16 @@ export default function Setup() {
           <div style={{ padding: "12px 20px", borderTop: "1px solid var(--rule)", display: "flex", justifyContent: "flex-end" }}>
             <button className="btn btn-accent" disabled={!mnemonicConfirmed} onClick={() => void autoLogin()}>enter the hive {"\uD83D\uDC1D"}</button>
           </div>
-        </div>
-      </div>
+          </div>
+        </main>
+      </>
     );
   }
 
   return (
-    <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
+    <>
+      <a className="skip-link" href="#setup-content">Skip to setup content</a>
+      <main id="setup-content" tabIndex={-1} aria-label="Hive Conductor setup" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
       <div style={{ width: "100%", maxWidth: 560, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8, overflow: "hidden" }}>
         <div style={{ padding: "16px 20px", borderBottom: "2px solid var(--ink)", background: "var(--honey-light)" }}>
           <div style={{ fontFamily: "var(--hand)", fontSize: 30, fontWeight: 700 }}>
@@ -449,12 +430,19 @@ export default function Setup() {
 
         <div style={{ display: "flex", borderBottom: "1px solid var(--rule)" }}>
           {steps.map((s, i) => (
-            <div key={s} style={{ flex: 1, padding: "8px 0", textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, cursor: "pointer", borderBottom: step === i ? "2px solid var(--accent)" : "2px solid transparent", color: step === i ? "var(--ink)" : i < step ? "var(--ok)" : "var(--pencil)", fontWeight: step === i ? 700 : 400 }} onClick={() => { if (i < step) setStep(i); }}>
-              <div style={{ width: 18, height: 18, borderRadius: "50%", border: `1.3px solid ${i <= step ? "var(--accent)" : "var(--rule)"}`, background: i < step ? "var(--accent)" : "transparent", color: i < step ? "var(--paper)" : "var(--pencil)", margin: "0 auto 3px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>
+            <button
+              key={s}
+              type="button"
+              disabled={i >= step}
+              aria-current={step === i ? "step" : undefined}
+              onClick={() => setStep(i)}
+              style={{ flex: 1, padding: "8px 0", textAlign: "center", fontFamily: "var(--mono)", fontSize: 12, cursor: i < step ? "pointer" : "default", border: 0, borderRadius: 0, borderBottom: step === i ? "2px solid var(--accent)" : "2px solid transparent", color: step === i ? "var(--ink)" : i < step ? "var(--ok)" : "var(--pencil)", fontWeight: step === i ? 700 : 400, background: "transparent", boxShadow: "none" }}
+            >
+              <span aria-hidden="true" style={{ width: 18, height: 18, borderRadius: "50%", border: `1.3px solid ${i <= step ? "var(--accent)" : "var(--rule)"}`, background: i < step ? "var(--accent)" : "transparent", color: i < step ? "var(--paper)" : "var(--pencil)", margin: "0 auto 3px", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12 }}>
                 {i < step ? "\u2713" : i + 1}
-              </div>
+              </span>
               {s}
-            </div>
+            </button>
           ))}
         </div>
 
@@ -568,11 +556,11 @@ export default function Setup() {
               )}
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
                 {Object.values(presets).map((p) => (
-                  <div key={p.name} onClick={() => setPreset(p.name)} style={{ padding: 10, border: `1.4px solid ${preset === p.name ? "var(--accent)" : "var(--ink)"}`, borderRadius: 6, cursor: "pointer", background: preset === p.name ? "var(--honey-light)" : "transparent" }}>
-                    <div style={{ fontFamily: "var(--hand)", fontSize: 17, fontWeight: 600, color: preset === p.name ? "var(--accent)" : "var(--ink)" }}>{p.label}</div>
-                    <div style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: "3px 0" }}>{p.description}</div>
-                    <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{p.max_vcpu} vCPU · {p.max_memory_gb}GB · {p.db_backend} · {p.max_agents} agents{p.gpu_available ? " · GPU" : ""}</div>
-                  </div>
+                  <button type="button" key={p.name} aria-pressed={preset === p.name} onClick={() => setPreset(p.name)} style={{ padding: 10, border: `1.4px solid ${preset === p.name ? "var(--accent)" : "var(--ink)"}`, borderRadius: 6, cursor: "pointer", background: preset === p.name ? "var(--honey-light)" : "transparent", color: "var(--ink)", textAlign: "left", boxShadow: "none" }}>
+                    <span style={{ display: "block", fontFamily: "var(--hand)", fontSize: 17, fontWeight: 600, color: preset === p.name ? "var(--accent)" : "var(--ink)" }}>{p.label}</span>
+                    <span style={{ display: "block", fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: "3px 0" }}>{p.description}</span>
+                    <span style={{ display: "block", fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{p.max_vcpu} vCPU · {p.max_memory_gb}GB · {p.db_backend} · {p.max_agents} agents{p.gpu_available ? " · GPU" : ""}</span>
+                  </button>
                 ))}
               </div>
             </div>
@@ -625,7 +613,9 @@ export default function Setup() {
                     <button
                       type="button"
                       className={`toggle${enabled ? " on" : ""}`}
-                      aria-label={`Toggle ${m.name}`}
+                      role="switch"
+                      aria-checked={enabled}
+                      aria-label={`${m.name}${depsMet || enabled ? "" : " (requires a dependency)"}`}
                       disabled={identityUnavailable || !(depsMet || enabled)}
                       onClick={() => {
                         touchedModules.current.add(m.id);
@@ -706,7 +696,8 @@ export default function Setup() {
             </button>
           )}
         </div>
-      </div>
-    </div>
+        </div>
+      </main>
+    </>
   );
 }
