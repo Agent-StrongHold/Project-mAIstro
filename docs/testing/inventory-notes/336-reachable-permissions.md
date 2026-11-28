@@ -560,7 +560,7 @@ ownership). Hosted CI cannot report at `729ba64abd` because this lane cannot
 push; every file it differs from the green `786f4b52bd` run by is either
 frontend (re-proven live above) or this note.
 
-## Fourth develop sync (`70126dd661` + `5d802e89e4` + `524d910e07` + `01366b2f9d`) finalized at `47b802677457`, 2026-11-28
+## Fourth develop sync (`70126dd661` + `5d802e89e4` + `524d910e07` + `01366b2f9d` + `a8cddccef4`) finalized at the round's final merge, 2026-11-28
 
 Merged `origin/develop` into the branch in two merge commits because the
 develop tip advanced mid-round (background fetches in the shared clone):
@@ -568,7 +568,12 @@ develop tip advanced mid-round (background fetches in the shared clone):
 WorkspaceAgentDock in AppShell, `lib/setup.ts` extraction, PM-tooling
 optional module, onboarding copy rewrite) and `5d802e89e4` (#2565 SIGTERM
 drain, backend-only); `47b8026774` brought `524d910e07` (#2548 durable
-waiting-human NodeRuns) and `01366b2f9d` (#2567 Gitleaks restore). The
+waiting-human NodeRuns) and `01366b2f9d` (#2567 Gitleaks restore); a third
+merge brought `a8cddccef4` (#2566/#2546 Dockerfile COPY mode normalization:
+Dockerfile edits + `tests/test_dockerfile_copy_mode_normalization.py` 7
+passed + its inventory note; no frontend, no `quality/` ledger, no
+permission-surface file), with the full gate battery re-run green at that
+head. The
 second merge touched no frontend file, no `quality/` ledger, and none of
 `routes/setup.py` / `middleware/auth.py` / `services/permission_policy.py`,
 so the conflict resolution and browser walks below (executed at
