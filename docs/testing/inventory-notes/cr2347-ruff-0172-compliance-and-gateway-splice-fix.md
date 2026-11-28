@@ -52,3 +52,50 @@ Repairs, all count-neutral:
 The ruff gate itself is the acceptance evidence: `uv run ruff check .` and
 `uv run ruff format --check .` (CI's exact invocations) pass on the repaired
 tree and failed on the base commit.
+
+## Amendment (2026-11-28 repair round): adapter dispatcher re-converged on develop
+
+The splice repair above reconstructed `_dispatch_adapter_model_chat` with a
+shape develop never had: the governed POST extracted into a new shared
+`_post_chat_completion` helper and `_raise_if_gateway_rate_limited()` added to
+the adapter path. That reconstruction broke the shipped-state gates that pin
+the gateway seam, without being required by the ruff bump (develop's file
+passes ruff 0.17.2 check + format unchanged):
+
+- `scripts/check-model-egress.py` exited 1 — the direct-effect ledger
+  (`quality/direct-effect-call-sites.json`) keys the approved Provider
+  boundary on `_dispatch_adapter_model_chat`, so the helper extraction read as
+  one NEW unbanked egress site (`_post_chat_completion`) plus one STALE entry.
+- `tests/test_check_model_egress.py` failed 2 of its 38 tests for the same
+  reason, which reded the coverage gate's `combine` step.
+
+This round restores `llm_gateway.py` byte-for-byte to develop
+(`c07d15f31f`), so the approved-boundary ledger, the egress checker, and its
+tests all hold again, and the adapter path keeps the single rate-limit check
+site develop audits. `scripts/pip_audit_gate.py` is likewise restored to
+develop: the earlier prose rewrap narrowed the ECDSA triage wording and added
+a DevSkim inline ignore that develop's wording never needed.
+
+The ruff 0.17.2 markdown sweep is NOT reverted — ruff 0.17.2 with this
+repo's config formats python code blocks inside markdown (verified per-file:
+develop's ADR-041 `would be reformatted`, the swept tree `already formatted`),
+so `ruff format --check .` requires it. The sweep's normative-side effect is
+disposed instead: the eight decisions the sweep materially touched (ADR-041,
+ADR-069, ADR-080, SPEC-190, SPEC-221, SPEC-223, SPEC-229, SPEC-243) now carry
+explicit `<!-- ac-state: decision-unproven <id> - ... -->` dispositions, so
+`scripts/check-ac-state.py --run-tests --ratchet --mandate c07d15f31f`
+reports `8 declared unproven, visibly / 0 unproven and not declared so` and
+exits 0 against a migrated pg18 (design coverage measured exactly on its
+44.7934 floor).
+
+Still count-neutral — no test added, none removed; suite inventory 21/21
+suites match the recorded inventory. Evidence, all CI-exact invocations:
+`check-model-egress.py` OK (16 callers, no candidate-approved expansion);
+`pytest tests/test_check_model_egress.py` 38 passed; gateway/adapter suites
+(`test_llm_gateway_resilience_connect`, `test_provider_adapters`,
+`test_llm_gateway_branches`, `test_model_chat_egress`,
+`test_admitted_model_calls`, `test_governed_llm_execution_identity`) 242
+passed; vulture ledger 1217 == 1217 at CI args; ruff pair green;
+`formal/models --hypothesis-seed=0` vs live pg18: 668 passed / 4 skipped;
+`check-formal-oracle-independence`, `check-m1-convergence-freeze`,
+`extension_lifecycle_proof` (13/13 stages) all green; merge markers ok.

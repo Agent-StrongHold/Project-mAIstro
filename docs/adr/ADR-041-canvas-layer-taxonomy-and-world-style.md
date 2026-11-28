@@ -485,3 +485,5 @@ their parent's transform and don't define their own pose.
 - Follow-up ADRs: ADR-042 (compositor), ADR-043 (store), ADR-044
   (routes), ADR-045 (executor + tool) — to be filed when implementation
   begins. Bumped from ADR-040..043 due to this renumbering.
+
+<!-- ac-state: decision-unproven ADR-041 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

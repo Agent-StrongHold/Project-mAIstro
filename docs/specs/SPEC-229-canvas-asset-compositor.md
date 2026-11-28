@@ -184,3 +184,5 @@ Related files confirmed present: `packages/maistro-canvas/src/maistro_canvas/lay
 - `packages/maistro-canvas/src/maistro_canvas/canvas/asset_store.py`
 - `packages/maistro-canvas/src/maistro_canvas/canvas/compositor.py`
 - `packages/maistro-canvas/tests/test_asset_compositor.py`
+
+<!-- ac-state: decision-unproven SPEC-229 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

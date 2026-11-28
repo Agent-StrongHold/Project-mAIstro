@@ -190,3 +190,5 @@ maistro-engine#SPEC-062126-5d56 resolves the decay curve as a pluggable `DecaySt
 auto-resolution gated by a confidence threshold that starts unreachable and decays toward
 a tunable `median(resolution_confidence) + admin_offset` asymptote — the same cold-start
 shape already used by RLPHD's theta schedule (maistro-engine#SPEC-248).
+
+<!-- ac-state: decision-unproven ADR-080 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

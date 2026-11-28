@@ -130,3 +130,5 @@ ADR-079 itself is non-authoritative Proposed design context here).
 - [ADR-080: Memory Dynamics](../adr/ADR-080-memory-dynamics.md)
 - [ADR-079: Model registry, routing, embeddings](../adr/ADR-079-model-registry-routing-embeddings.md)
   (Proposed — design context; the normative embedding contract is `EmbeddingClient`)
+
+<!-- ac-state: decision-unproven SPEC-243 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->
