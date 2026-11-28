@@ -168,6 +168,7 @@ class _EvaluatorHarness:
         candidate_total: float | None = 10,
         baseline_error: str = "",
         candidate_error: str = "",
+        other_error: str = "",
         baseline_raises: BaseException | None = None,
         candidate_raises: BaseException | None = None,
         drop_lineage: bool = False,
@@ -178,12 +179,24 @@ class _EvaluatorHarness:
         self.candidate_total = candidate_total
         self.baseline_error = baseline_error
         self.candidate_error = candidate_error
+        self.other_error = other_error
         self.baseline_raises = baseline_raises
         self.candidate_raises = candidate_raises
         self.drop_lineage = drop_lineage
         self.yield_control = yield_control
         self.source = source
         self.measurements: list[str] = []
+
+    def _score_error(self, kind: str) -> str:
+        """The governed refusal a measurement of `kind` returns, if any."""
+        if kind == "candidate":
+            return self.candidate_error
+        if kind == "other":
+            # Hill-climb parameter variants carry a config key the source
+            # lacks, so `_classify` files them as `other`; their governed
+            # refusals are asserted separately from the candidate's.
+            return self.other_error
+        return self.baseline_error
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> _EvaluatorHarness:
         import services.benchmark_eval as benchmark_eval
@@ -213,8 +226,8 @@ class _EvaluatorHarness:
         async def fake_score(result: Any, _task: Any) -> dict[str, Any]:
             kind = str(result.get("_variant_kind") or "other")
             index = int(result.get("_variant_index") or 0)
-            error = self.candidate_error if kind == "candidate" else self.baseline_error
-            if error and kind != "other":
+            error = self._score_error(kind)
+            if error:
                 # The exact refusal shape benchmark_eval returns for a missing
                 # Binding, a billing refusal, or any other governed-egress
                 # refusal: a typed error with a synthetic ``total: 0``.
@@ -933,3 +946,911 @@ def test_evaluator_reports_its_version() -> None:
     source = pathlib.Path(benchmark_eval.__file__).read_text()
     # Stamped on the success payload, beside the Run and Invocation lineage.
     assert 'score["evaluator_version"] = BENCHMARK_EVAL_VERSION' in source
+
+
+# --- refusal shapes the promotion gate maps (CI repair round, #2501) ----------
+#
+# The diff-coverage floor failed the first merge-queue evaluation of this branch
+# on exactly the branches below: an already-classified AUTO_APPLY row and a
+# PROPOSE row in a measured pass, the snapshot-drift / no-op / version-skew
+# refusals inside the staged-candidate evaluation, the promotion-side mirrors of
+# those refusals in `optimizer_candidates`, and the typed-unavailable arcs of
+# the validation gate. Each test here drives one of those branches through the
+# same seams the route uses.
+
+
+def _seed_latency_signal(dag_id: str, node_id: str) -> None:
+    """p95 latency far above the threshold, every run completed: the one signal
+    whose AUTO_APPLY kind (`edge_weight_tune`) has no applicable mutation, so
+    staging classifies it `unsupported` instead of staging a candidate."""
+    from services.node_metrics_store import NodeObservation, get_store
+
+    store = get_store()
+    for i in range(10):
+        store.append(
+            NodeObservation(
+                run_id=f"rl-{i}",
+                node_id=node_id,
+                node_kind="worker",
+                project_id="p",
+                dag_id=dag_id,
+                phase="COMPLETED",
+                latency_ms=6_000,
+            )
+        )
+
+
+def _seed_topology_verdict(
+    dag_id: str, node_id: str = "n1", to_value: str = "Answer in numbered steps."
+) -> None:
+    """One eval-judge verdict carrying a topology proposal: the PROPOSE-only
+    signal. `score` 50 keeps the eval contribution positive so the snapshot
+    ranks above the priority floor."""
+    import stores
+
+    stores.eval_verdicts[f"verdict-{dag_id}"] = {
+        "dag_id": dag_id,
+        "scored_at": "2026-11-20T00:00:00+00:00",
+        "score": 50,
+        "evaluator_version": _EVALUATOR_VERSION,
+        "topology_proposal": {
+            "kind": "rewrite_prompt",
+            "target_node_id": node_id,
+            "to_value": to_value,
+            "expected_improvement": "clearer instructions",
+        },
+    }
+
+
+def _validation(
+    candidate_hash: str,
+    *,
+    baseline_version: str = _EVALUATOR_VERSION,
+    candidate_version: str = _EVALUATOR_VERSION,
+) -> dict[str, Any]:
+    """A completed-evaluation record with full lineage, as `_annotate` writes it."""
+    return {
+        "status": "improved",
+        "baseline_score": 10.0,
+        "variant_b_score": 20.0,
+        "improvement": 10.0,
+        "evaluator_version": candidate_version,
+        "baseline": {
+            "run_id": "run-b",
+            "evaluation_run_id": "eval-b",
+            "invocation_id": "inv-b",
+            "evaluator_version": baseline_version,
+            "usage": None,
+        },
+        "candidate": {
+            "run_id": "run-c",
+            "evaluation_run_id": "eval-c",
+            "invocation_id": "inv-c",
+            "evaluator_version": candidate_version,
+            "usage": None,
+        },
+        "candidate_hash": candidate_hash,
+    }
+
+
+def _candidate_over(snapshot: dict[str, Any], **config: Any) -> dict[str, Any]:
+    """The incumbent plus one node-config change — a buildable candidate shape."""
+    candidate = copy.deepcopy(snapshot)
+    node = candidate["nodes"][0]
+    node.setdefault("config", {}).update(config)
+    return candidate
+
+
+def _staged_payload(
+    dag_id: str, source_hash: str, *, proposal_id: str, **extra: Any
+) -> dict[str, Any]:
+    """The proposal fields `promote_evaluated_candidate` reads off a staged row."""
+    payload: dict[str, Any] = {
+        "id": proposal_id,
+        "dag_id": dag_id,
+        "target_node_id": "n1",
+        "class": "auto_apply",
+        "kind": "retry_count_tune",
+        "field_path": "nodes[n1].config.max_retries",
+        "rationale": "staged by the test",
+        "source_dag_hash": source_hash,
+        "workspace_id": "ws",
+        "to_value": 3,
+    }
+    payload.update(extra)
+    return payload
+
+
+async def test_classified_auto_apply_is_reported_without_a_variant_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An AUTO_APPLY row already classified at staging (`edge_weight_tune` has
+    no applicable mutation) costs no variant run: the measured pass stamps the
+    classification as its verdict and moves on."""
+    import services.optimizer as opt
+
+    dag_id = "d-classified"
+    _seed_dag(dag_id)
+    _seed_latency_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    assert [p["kind"] for p in out["proposals"]] == ["edge_weight_tune"]
+    payload = out["proposals"][0]
+    assert payload["apply_outcome"] == "unsupported"
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert out["validated"] is True  # the incumbent itself measured fine
+    assert out["proposals_tested"] == 0  # a classified row needs no measurement
+    assert payload["validation"]["status"] == "unsupported"
+    assert "no applicable mutation" in payload["validation"]["reason"]
+    assert payload["apply_outcome"] == "unsupported"
+
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 0
+    assert await _versions(dag_id) == []
+
+
+async def test_propose_only_kind_is_measured_advisory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A PROPOSE row in a measured pass gets the real comparison as advisory
+    evidence on the row — measured, annotated, and never promotable."""
+    import services.optimizer as opt
+
+    dag_id = "d-propose"
+    snapshot = _seed_dag(dag_id)
+    _seed_topology_verdict(dag_id)
+    _EvaluatorHarness(baseline_total=10, candidate_total=5, source=snapshot).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    assert [p["class"] for p in out["proposals"]] == ["propose"]
+    payload = out["proposals"][0]
+    assert payload["apply_outcome"] is None  # never staged, never promotable
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert out["proposals_tested"] == 1
+    assert payload["validated"] is False
+    assert payload["variant_b_score"] == 10.0  # measured, and not an improvement
+    assert payload["validation"]["status"] == "not_improving"
+    assert await _versions(dag_id) == []
+
+
+async def test_propose_only_measurement_failure_is_typed_unevaluated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A PROPOSE variant whose measurement is refused stays `unevaluated` on
+    the row — advisory evidence of absence, never a fabricated score."""
+    import services.optimizer as opt
+
+    dag_id = "d-propose-refused"
+    snapshot = _seed_dag(dag_id)
+    _seed_topology_verdict(dag_id)
+    _EvaluatorHarness(
+        baseline_total=10,
+        other_error="InvocationDenied: billing",
+        source=snapshot,
+    ).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    payload = out["proposals"][0]
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert out["proposals_tested"] == 1
+    assert payload["validated"] is False
+    assert "variant_b_score" not in payload  # nothing was measured
+    assert payload["validation"]["status"] == "unevaluated"
+    assert "unmeasured" in payload["validation"]["reason"]
+    assert "refused" in payload["validation"]["reason"]
+
+
+async def test_hill_climb_unavailable_variants_are_reported_not_scored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With every variant measurement refused, the hill-climb reports typed
+    absences — no model entry, no param entry, and never a synthetic score."""
+    import services.optimizer as opt
+
+    dag_id = "d-hill-unavailable"
+    snapshot = _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    harness = _EvaluatorHarness(
+        baseline_total=10,
+        candidate_error="InvocationDenied: billing",
+        other_error="InvocationDenied: billing",
+        source=snapshot,
+    ).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert retry["validation"]["status"] == "unevaluated"  # the staged candidate too
+    # The sweep still ran — every model and parameter variant was measured —
+    # but none of it is scoreable evidence, so the summary reports an empty
+    # hill-climb rather than fabricated winners.
+    assert harness.count("other") > 0
+    assert harness.count("candidate") > 0
+    assert out["hill_climb"] == []
+    assert await _versions(dag_id) == []
+
+
+async def test_staged_snapshot_drift_is_refused_before_measurement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A staged row whose recorded candidate hash no longer matches the rebuilt
+    snapshot is refused without spending a measurement: what is validated must
+    be what a promotion would commit."""
+    import services.optimizer as opt
+
+    dag_id = "d-stage-drift"
+    _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    harness = _EvaluatorHarness(baseline_total=10, candidate_total=20).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    retry["staged_candidate_hash"] = "tampered"
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert harness.candidate_evaluations == 0  # refused before any variant run
+    assert retry["validation"]["status"] == "failed"
+    assert "rebuilt candidate differs" in retry["validation"]["reason"]
+
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 0
+    assert retry["apply_outcome"] == "failed"
+    assert await _versions(dag_id) == []
+
+
+async def test_noop_candidate_is_reported_not_promoted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A staged candidate whose mutation leaves the incumbent byte-identical
+    (the retry budget is already 3) is a reported `no_op`, never a promotion
+    of the same content under a new version."""
+    import services.optimizer as opt
+
+    dag_id = "d-noop"
+    snapshot = _seed_dag(dag_id)
+    snapshot["nodes"][0]["config"] = {"max_retries": 3}
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    assert retry["staged_candidate_hash"] == retry["source_dag_hash"]
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert retry["validation"]["status"] == "no_op"
+    assert "identical to the incumbent" in retry["validation"]["reason"]
+
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 0
+    assert retry["apply_outcome"] == "no_op"
+    assert await _versions(dag_id) == []
+
+
+def _skew_candidate_measurement(
+    monkeypatch: pytest.MonkeyPatch, dag_id: str, measured: Any
+) -> None:
+    """Serve `measured` for every snapshot that is not the live incumbent, and
+    let the real (harness) measurement stand for the incumbent itself."""
+    import services.validation_gate as validation_gate
+    import stores
+    from services.optimizer_candidates import snapshot_hash
+
+    real = validation_gate.score_variant
+
+    async def skewed(dag_data: Any, *, scope: Any) -> Any:
+        if snapshot_hash(dag_data) == snapshot_hash(stores.dags[dag_id]):
+            return await real(dag_data, scope=scope)
+        return measured
+
+    monkeypatch.setattr(validation_gate, "score_variant", skewed)
+
+
+async def test_evaluator_version_skew_between_incumbent_and_candidate_is_unevaluated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A candidate judged by a different evaluator version than the incumbent
+    is not comparable evidence: the verdict is `unevaluated` and nothing is
+    promoted on it."""
+    import services.optimizer as opt
+    from services.validation_gate import ScoredRun
+
+    dag_id = "d-skew"
+    _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=99).install(monkeypatch)
+    _skew_candidate_measurement(
+        monkeypatch,
+        dag_id,
+        ScoredRun(
+            status="available",
+            score=99.0,
+            run_id="run-skew",
+            evaluation_run_id="eval-skew",
+            invocation_id="inv-skew",
+            evaluator_version="benchmark-eval/2",
+        ),
+    )
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert retry["validation"]["status"] == "unevaluated"
+    assert "different evaluator versions" in retry["validation"]["reason"]
+    assert "benchmark-eval/1" in retry["validation"]["reason"]
+    assert "benchmark-eval/2" in retry["validation"]["reason"]
+
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 0
+    assert await _versions(dag_id) == []
+
+
+async def test_available_measurement_without_a_score_is_unevaluated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A measurement that completed but carries no number is `unevaluated`,
+    not a zero and not an improvement — the narrow guard behind the typed
+    evidence contract."""
+    import services.optimizer as opt
+    from services.validation_gate import ScoredRun
+
+    dag_id = "d-scoreless"
+    _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20).install(monkeypatch)
+    _skew_candidate_measurement(
+        monkeypatch,
+        dag_id,
+        ScoredRun(
+            status="available",
+            score=None,
+            run_id="run-scoreless",
+            evaluation_run_id="eval-scoreless",
+            evaluator_version=_EVALUATOR_VERSION,
+        ),
+    )
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert retry["validation"]["status"] == "unevaluated"
+    assert retry["validation"]["reason"] == "candidate measurement carried no score"
+    assert await _versions(dag_id) == []
+
+
+async def test_annotations_for_rows_missing_from_the_store_persist_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Annotating a proposal whose row has already left the store (a restart
+    between staging and evaluation) still reports the verdict in the response
+    and persists nothing — no resurrection, no phantom row."""
+    import services.optimizer as opt
+    import stores
+
+    dag_id = "d-ghost-row"
+    _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    _wipe(stores.optimizer_proposals)
+    assert not stores.optimizer_proposals
+
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert out["proposals_tested"] == 1
+    assert retry["validation"]["status"] == "improved"  # reported in the response
+    assert not stores.optimizer_proposals  # and nowhere else
+    assert await _versions(dag_id) == []
+
+
+async def test_promotion_refuses_candidate_drifted_after_validation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A staged row whose mutation changed after its validation completed is
+    refused at promotion: the approval was for the validated snapshot, not for
+    whatever the row now rebuilds to."""
+    import services.optimizer as opt
+
+    dag_id = "d-promote-drift"
+    _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20).install(monkeypatch)
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(out)
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    assert retry["validation"]["status"] == "improved"
+    retry["to_value"] = 9  # the mutation changed under the completed validation
+
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 0
+    assert retry["apply_outcome"] == "failed"
+    assert "candidate content drifted" in retry["apply_detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_commit_refuses_a_proposal_rejected_under_the_promotion_lock() -> None:
+    """The commit's decision fence re-reads the stored row under the promotion
+    lock: a rejection recorded while evaluation ran is honored even by a caller
+    that never saw it."""
+    import stores
+    from services.optimizer_candidates import commit_candidate, snapshot_hash
+
+    dag_id = "d-commit-rejected"
+    snapshot = _seed_dag(dag_id)
+    candidate = _candidate_over(snapshot, max_retries=3)
+    stores.optimizer_proposals["p-rejected"] = {
+        "decision": "rejected",
+        "decided_by": "carol",
+    }
+    record = await commit_candidate(
+        dag_id,
+        candidate,
+        actor="alice",
+        proposal_id="p-rejected",
+        source_hash=snapshot_hash(snapshot),
+    )
+    assert record["outcome"] == "unevaluated"
+    assert "rejected by carol" in record["detail"]
+    assert await _versions(dag_id) == []
+    assert not [
+        e for e in _promotion_audit(dag_id) if e["action"] != "optimizer_apply"
+    ]  # the fence audited the refusal, and promoted nothing
+
+
+async def test_commit_refuses_an_approval_whose_version_is_no_longer_next() -> None:
+    """An approval that already minted a version binds the commit to that
+    number; when the registration moved past it, the commit refuses as stale
+    instead of writing a version the approval is not about."""
+    from services.optimizer_candidates import commit_candidate, snapshot_hash
+
+    dag_id = "d-commit-version"
+    snapshot = _seed_dag(dag_id)
+    candidate = _candidate_over(snapshot, max_retries=3)
+    record = await commit_candidate(
+        dag_id,
+        candidate,
+        actor="alice",
+        proposal_id="p-stale-approval",
+        source_hash=snapshot_hash(snapshot),
+        version=2,  # the store's next version is 1
+    )
+    assert record["outcome"] == "stale"
+    assert "no longer the next version" in record["detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_promotion_contract_seam_roundtrip() -> None:
+    """The explicit contract seam (tests, engine bridge) replaces the lazily
+    built default and resets back to it."""
+    from services.optimizer_candidates import (
+        PROTECTED_REFS,
+        promotion_contract,
+        set_promotion_contract,
+    )
+
+    from maistro.governance.promotion import PromotionContract, PromotionLedger
+
+    custom = PromotionContract(PROTECTED_REFS, PromotionLedger())
+    set_promotion_contract(custom)
+    try:
+        assert promotion_contract() is custom
+    finally:
+        set_promotion_contract(None)
+    assert promotion_contract() is not custom  # the lazily built default is back
+
+
+async def test_human_edit_past_promoted_content_promotes_as_unversioned_base(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After a human edits the editable surface past the promoted content, the
+    next candidate's base is unversioned content (0), but the version minted is
+    still one past the ledger head — history never repeats a number."""
+    import services.optimizer as opt
+    import stores
+
+    dag_id = "d-edited-base"
+    snapshot = _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20, source=snapshot).install(monkeypatch)
+
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert out["auto_applied"] == 1
+    assert await _trace(dag_id, 1) is not None
+
+    # The human edit: the retry budget the promotion just committed is gone
+    # from the editable surface, so the descriptor no longer holds the content
+    # version 1 was recorded with.
+    stores.dags[dag_id]["nodes"][0].pop("config", None)
+    _EvaluatorHarness(baseline_total=10, candidate_total=20, source=dict(_dag(dag_id))).install(
+        monkeypatch
+    )
+    second = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    retry = _retry_proposal(second)
+    assert retry["source_dag_hash"] != retry["staged_candidate_hash"]
+    second.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), second["proposals"], scope=_scope()
+        )
+    )
+    second["auto_applied"] = await opt.promote_evaluated(
+        dag_id, second["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    assert second["auto_applied"] == 1
+    assert retry["resulting_version"] == 2  # one past the ledger head
+    assert await _versions(dag_id) == [1, 2]
+    assert await _trace(dag_id, 2) is not None
+
+
+async def test_promotion_refuses_cross_version_evaluator_evidence() -> None:
+    """Evidence whose baseline and candidate were judged by different evaluator
+    versions is incomplete at the promotion contract, whatever the scores say."""
+    from services.optimizer_candidates import promote_evaluated_candidate, snapshot_hash
+
+    dag_id = "d-promote-skew"
+    snapshot = _seed_dag(dag_id)
+    candidate = _candidate_over(snapshot, max_retries=3)
+    payload = _staged_payload(dag_id, snapshot_hash(snapshot), proposal_id="p-skew")
+    validation = _validation(
+        snapshot_hash(candidate),
+        baseline_version="benchmark-eval/1",
+        candidate_version="benchmark-eval/2",
+    )
+    record = await promote_evaluated_candidate(
+        dag_id,
+        candidate,
+        proposal=payload,
+        actor="alice",
+        validation=validation,
+    )
+    assert record["outcome"] == "unevaluated"
+    assert "different evaluator versions" in record["detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_promotion_reports_an_unreadable_template_store() -> None:
+    """A template store that cannot answer whether a version is active stops
+    the promotion as a reported failure — the incumbent is untouched."""
+    from services.optimizer_candidates import (
+        promote_evaluated_candidate,
+        set_template_store,
+        snapshot_hash,
+    )
+
+    class _Unreadable:
+        """A store that lists a version but cannot say whether it is active —
+        the shape of a half-open connection to the template backend."""
+
+        async def versions(self, _dag_id: str) -> list[int]:
+            return [1]
+
+        async def lifecycle_of(self, _dag_id: str, _version: int) -> str:
+            raise RuntimeError("connection refused")
+
+    dag_id = "d-store-unreadable"
+    snapshot = _seed_dag(dag_id)
+    candidate = _candidate_over(snapshot, max_retries=3)
+    payload = _staged_payload(dag_id, snapshot_hash(snapshot), proposal_id="p-unreadable")
+    set_template_store(_Unreadable())
+    try:
+        record = await promote_evaluated_candidate(
+            dag_id,
+            candidate,
+            proposal=payload,
+            actor="alice",
+            validation=_validation(snapshot_hash(candidate)),
+        )
+    finally:
+        set_template_store(None)
+    assert record["outcome"] == "failed"
+    assert "template store unreadable" in record["detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_promotion_reports_an_approval_that_cannot_be_stated() -> None:
+    """An auto-promotion with no deciding authority cannot state its approval;
+    the contract records a failed attempt, not an anonymous promotion."""
+    from services.optimizer_candidates import promote_evaluated_candidate, snapshot_hash
+
+    dag_id = "d-no-approver"
+    snapshot = _seed_dag(dag_id)
+    candidate = _candidate_over(snapshot, max_retries=3)
+    payload = _staged_payload(dag_id, snapshot_hash(snapshot), proposal_id="p-no-approver")
+    record = await promote_evaluated_candidate(
+        dag_id,
+        candidate,
+        proposal=payload,
+        actor="",  # no deciding authority
+        validation=_validation(snapshot_hash(candidate)),
+    )
+    assert record["outcome"] == "failed"
+    assert "approval could not be stated" in record["detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_losing_promotion_still_names_the_competing_version(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the commit loses the race after the approval minted a version, the
+    losing pass still learns which version won the base — the CAS evidence the
+    issue's concurrency criterion asks for."""
+    import services.optimizer_candidates as optimizer_candidates
+    from services.optimizer_candidates import promote_evaluated_candidate, snapshot_hash
+
+    dag_id = "d-competing"
+    snapshot = _seed_dag(dag_id)
+    _seed_retry_signal(dag_id, "n1")
+    _EvaluatorHarness(baseline_total=10, candidate_total=20, source=snapshot).install(monkeypatch)
+    out = await optimizer_first_promotion(dag_id)
+    assert out["auto_applied"] == 1
+    assert await _versions(dag_id) == [1]
+
+    second = _staged_payload(
+        dag_id,
+        snapshot_hash(_dag(dag_id)),
+        proposal_id="p-second",
+        to_value=5,
+    )
+    candidate = _candidate_over(_dag(dag_id), max_retries=5)
+    validation = _validation(snapshot_hash(candidate))
+
+    async def losing_commit(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        # A concurrent pass won the registration race; the refusal carries no
+        # competing version of its own.
+        return {
+            "outcome": "stale",
+            "detail": "a concurrent promotion registered version 2 first",
+            "candidate_hash": snapshot_hash(candidate),
+            "resulting_version": None,
+        }
+
+    monkeypatch.setattr(optimizer_candidates, "commit_candidate", losing_commit)
+    record = await promote_evaluated_candidate(
+        dag_id,
+        candidate,
+        proposal=second,
+        actor="alice",
+        validation=validation,
+    )
+    assert record["outcome"] == "stale"
+    assert record["competing_version"] == 1
+    assert await _versions(dag_id) == [1]  # the loser promoted nothing
+    assert await _trace(dag_id, 2) is None  # and recorded no ledger entry
+
+
+async def optimizer_first_promotion(dag_id: str) -> dict[str, Any]:
+    """Stage, evaluate and promote one improving candidate (the shared prologue
+    of the two-promotion tests)."""
+    import services.optimizer as opt
+
+    out = await opt.run_optimizer(dag_id, apply_auto=True, actor="alice", workspace_id="ws")
+    out.update(
+        await opt.evaluate_staged_proposals(
+            dag_id, dict(_dag(dag_id)), out["proposals"], scope=_scope()
+        )
+    )
+    out["auto_applied"] = await opt.promote_evaluated(
+        dag_id, out["proposals"], actor="alice", workspace_id="ws", evaluation_ran=True
+    )
+    return out
+
+
+@pytest.mark.parametrize(
+    ("slug", "expected_outcome", "fragment"),
+    [
+        pytest.param(
+            "incomplete-evidence",
+            "unevaluated",
+            "evidence incomplete",
+            id="evidence-without-run-ids",
+        ),
+        pytest.param(
+            "moved-base",
+            "stale",
+            "DAG changed while the candidate was being approved",
+            id="descriptor-moved-before-approval",
+        ),
+        pytest.param(
+            "unchanged-content",
+            "no_op",
+            "equals the current content",
+            id="candidate-redeclares-the-incumbent",
+        ),
+        pytest.param(
+            "protected-constituent",
+            "unsupported",
+            "own evaluator/security constitution",
+            id="candidate-edits-a-protected-ref",
+        ),
+    ],
+)
+async def test_promotion_gate_refusals_map_to_truthful_outcomes(
+    slug: str,
+    expected_outcome: str,
+    fragment: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each canonical fence refusal lands as its truthful non-applied outcome
+    on the apply record — `unevaluated`, `stale`, `no_op`, `unsupported` — with
+    the incumbent untouched and nothing appended to the ledger."""
+    import stores
+    from services.optimizer_candidates import (
+        promote_evaluated_candidate,
+        set_promotion_contract,
+        snapshot_hash,
+    )
+
+    from maistro.governance.promotion import PromotionContract, PromotionLedger, PromotionScope
+
+    dag_id = f"d-fence-{slug}"
+    snapshot = _seed_dag(dag_id)
+    if slug == "unchanged-content":
+        candidate = copy.deepcopy(snapshot)  # re-declares the incumbent
+    else:
+        candidate = _candidate_over(snapshot, max_retries=3)
+    payload = _staged_payload(dag_id, snapshot_hash(snapshot), proposal_id=f"p-{slug}")
+    if slug == "protected-constituent":
+        payload["field_path"] = "nodes/n1/prompt"  # a ref a protected prefix covers
+        protected = {scope: frozenset({"nodes/"}) for scope in PromotionScope}
+        set_promotion_contract(PromotionContract(protected, PromotionLedger()))
+    elif slug == "moved-base":
+        stores.dags[dag_id]["name"] = "Moved while the approval was pending"
+    try:
+        if slug == "incomplete-evidence":
+            # Versions agree, but no evaluation Run is cited.
+            validation = {
+                "status": "improved",
+                "baseline_score": 10.0,
+                "variant_b_score": 20.0,
+                "baseline": {"evaluator_version": _EVALUATOR_VERSION},
+                "candidate": {"evaluator_version": _EVALUATOR_VERSION},
+                "candidate_hash": snapshot_hash(candidate),
+            }
+        else:
+            validation = _validation(snapshot_hash(candidate))
+        record = await promote_evaluated_candidate(
+            dag_id,
+            candidate,
+            proposal=payload,
+            actor="alice",
+            validation=validation,
+        )
+    finally:
+        set_promotion_contract(None)
+    assert record["outcome"] == expected_outcome
+    assert fragment in record["detail"]
+    assert await _versions(dag_id) == []
+
+
+async def test_a_late_inflight_callback_never_evicts_a_newer_measurement() -> None:
+    """`_shared`'s cleanup callback removes only its own entry: when a newer
+    measurement already took the slot, the late callback leaves it alone, and
+    the newer entry is still cleaned up by its own callback."""
+    from services.validation_gate import ScoredRun, _inflight, _shared
+
+    key = ("ws", "proj", "alice", "late-callback-key")
+
+    async def first_measure() -> ScoredRun:
+        await asyncio.sleep(0)
+        return ScoredRun(status="available", score=1.0)
+
+    async def second_measure() -> ScoredRun:
+        return ScoredRun(status="available", score=2.0)
+
+    first = asyncio.ensure_future(_shared(key, first_measure))
+    await asyncio.sleep(0)  # the measurement task is registered under the key
+    newer: Any = object()  # stands in for a newer measurement owning the slot
+    _inflight[key] = newer
+    await first
+    assert _inflight.get(key) is newer  # the late callback did NOT evict it
+    del _inflight[key]  # the stand-in has no lifecycle of its own
+
+    second = asyncio.ensure_future(_shared(key, second_measure))
+    assert (await second).score == 2.0
+    await asyncio.sleep(0)  # let the second entry's own callback run
+    assert key not in _inflight  # it cleans up after itself
+
+
+async def test_an_incomplete_execution_is_unavailable_with_its_run_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A snapshot whose execution returns without completing is typed
+    unavailable evidence carrying the Run it did start — not a zero."""
+    import services.graph_runner as graph_runner
+    from services.validation_gate import score_variant
+
+    async def incomplete(dag_data: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "failed",
+            "run_id": "run-partial",
+            "workspace_id": "ws",
+            "project_id": "proj",
+            "node_results": {},
+        }
+
+    monkeypatch.setattr(graph_runner, "execute_dag", incomplete)
+    measured = await score_variant({"nodes": []}, scope=_scope())
+    assert measured.available is False
+    assert measured.run_id == "run-partial"
+    assert "did not complete" in measured.reason
+
+
+async def test_an_evaluator_answer_that_is_not_a_score_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An evaluator that answers with something other than a score record is
+    typed unavailable, and the executed Run is still named."""
+    import services.benchmark_eval as benchmark_eval
+    import services.graph_runner as graph_runner
+    from services.validation_gate import score_variant
+
+    async def executed(dag_data: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "status": "completed",
+            "run_id": "run-judged",
+            "workspace_id": "ws",
+            "project_id": "proj",
+            "node_results": {},
+        }
+
+    async def not_a_score(result: Any, task: Any) -> Any:
+        return "looks great"
+
+    monkeypatch.setattr(graph_runner, "execute_dag", executed)
+    monkeypatch.setattr(benchmark_eval, "evaluate_dag_run", not_a_score)
+    measured = await score_variant({"nodes": []}, scope=_scope())
+    assert measured.available is False
+    assert measured.run_id == "run-judged"
+    assert "evaluator returned no score" in measured.reason

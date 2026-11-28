@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +20
+  packages/hive-conductor/backend/tests: +45
 ---
 
 # Issue #2501 — optimizer auto-promotion is gated on completed independent validation
@@ -287,9 +287,9 @@ the decision as of this instant under the promotion lock. Re-run:
 `78 tolerated importers -> 78`, `89 retirement ledger entries match the tree`,
 exit 0.
 
-### Gates re-run this round (CI's arguments where CI has them)
+### Gates re-run in the earlier round (pre-repair; kept as the record of that round)
 
-All executed in this worktree this round, all exit 0 unless stated:
+All executed in this worktree that round, all exit 0 unless stated:
 
 - `uv run ruff check .` / `uv run ruff format --check .` — clean (3 import-order
   findings auto-fixed first).
@@ -310,3 +310,56 @@ All executed in this worktree this round, all exit 0 unless stated:
   --timeout=60` (CI's one-process command) → `11965 passed, 264 skipped`
   after the ledger fix (the pre-fix run was `1 failed (retirement ledger),
   11964 passed, 264 skipped`).
+
+## Repair round: the merge-queue coverage gate (diff coverage)
+
+The first merge-queue evaluation of this branch (run 46148196492, head
+`fce7d262`) failed `Coverage gate (publish-set floor + diff coverage)`. The
+job log's red annotations are pytest `PytestUnhandledThreadExceptionWarning`
+text (leaked `aiosqlite` worker threads in the pre-existing maistro-server
+`test_tasks_run_identity` suite — warnings, not failures; every suite in the
+job passed), and the step that actually exited 1 is the last one:
+`scripts/check-diff-coverage.py coverage.xml --base 9496f96d…`:
+
+- `services/optimizer.py` — 86.5% of 155 changed lines (floor 90%);
+- `services/optimizer_candidates.py` — 82.9% of 140 changed lines;
+- `services/validation_gate.py` — 70.0% of 20 changed branch arcs (floor 80%),
+  partial at 101, 126, 134, 207, 349, 534.
+
+The repair is 25 new node IDs in this suite (delta above), each pinning one of
+the refusal shapes those branches encode, through the same seams the route
+uses. Reproduced and re-measured in this worktree:
+
+- The failing producer command (server-less, CI's arguments):
+  `uv run coverage run --branch --source=packages/hive-conductor/backend -m
+  pytest packages/hive-conductor/backend/tests --timeout=30 -q` → `4712
+  passed, 120 skipped`.
+- `uv run coverage xml -o coverage.xml && uv run python
+  scripts/check-diff-coverage.py coverage.xml --base 5d802e89…` → `ok: every
+  measured file this change touches is at or above 90% lines / 80% branch
+  arcs` (also re-checked with the newer develop head `a8cddcce` as base; the
+  three service files are identical between the two bases).
+- Full backend suite: `uv run pytest packages/hive-conductor/backend/tests
+  --timeout=30 -q` → `4712 passed, 120 skipped`.
+- The 5-suite selection above → `163 passed`.
+
+New coverage, per the gate's own named gaps: an already-classified AUTO_APPLY
+row (`edge_weight_tune` has no applicable mutation) is reported without a
+variant run; a PROPOSE topology row is measured as advisory evidence and its
+measurement refusal is typed `unevaluated`; a hill-climb whose every variant
+measurement is refused reports an empty sweep, not fabricated winners; the
+staged-snapshot-hash drift refusal fires before any measurement; a candidate
+identical to the incumbent is `no_op`, never a promotion; evaluator-version
+skew between incumbent and candidate is `unevaluated` at evaluation and at the
+promotion contract; an available measurement without a score is `unevaluated`;
+annotations for rows missing from the store report in the response and persist
+nothing; a post-validation mutation change is refused at promotion; the
+commit's rejection fence and version-binding refusal fire under the lock; the
+contract seam round-trips; a human edit past the promoted content promotes as
+an unversioned base still minting one past the ledger head; an unreadable
+template store, a blank approver, incomplete evidence, a moved base,
+unchanged content and a protected-constituent edit each land as their truthful
+non-applied outcome; a losing promotion still names the competing version; the
+in-flight measurement cleanup never evicts a newer entry; and an execution
+that does not complete / an evaluator answer that is not a score are typed
+unavailable with their Run ids preserved.
