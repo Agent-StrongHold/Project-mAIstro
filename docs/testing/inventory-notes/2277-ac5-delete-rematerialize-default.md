@@ -127,3 +127,47 @@ Replicated CI's environment exactly and re-ran the gate at this head:
 Conclusion: the gate needs no tree change; the earlier exit 1 was an
 environment artifact of measuring without the database CI provides. Future
 local runs of this gate must bring Postgres up first.
+
+## Independent verification (2026-11-28, head a77345676550, develop base b91a7fe9e5 merged in)
+
+Executed by the independent verifier at the merged head; base for ratchet
+folds and mandate is now b91a7fe9e5eb. No tree change was needed or made
+except this note.
+
+- `uv sync --locked --extra dev`; `uv run ruff check .` and
+  `uv run ruff format --check .` → clean (CI-exact, exit 0).
+- Targeted suites `test_workspace_agent_identity.py` +
+  `test_workspace_agent_persona_routes.py` → 26 passed.
+- AC-5 red-check re-proven without touching the tree: an out-of-tree pytest
+  module monkeypatched `workspace_agent.DEFAULT_PERSONA_TEMPLATE_ID` to
+  `pm_fleet` and asserted `AssertionError` from
+  `test_after_delete_and_re_materialization_the_default_persona_returns`
+  (passed = the test fails under the mutation); the unpatched control run of
+  the same test passed. The pin is on the materialization default itself, not
+  a fixture value.
+- UI/API/agent parity gates re-run, all exit 0:
+  `check-frontend-api-routes`, `check-frontend-typed-client`,
+  `check-api-route-contracts`, `check-route-permissions`,
+  `check-public-routes`, `check-shipped-surface-truth`.
+- CI-exact acceptance-state gate against Postgres (pgvector:pg18,
+  maistro/maistro/maistro_test on 127.0.0.1:15432 — same env as CI's service,
+  local port differs): `uv run alembic upgrade head`, then
+  `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate
+  b91a7fe9e5eb9fa9b247e312bc6028d35670d1b8` → exit 0;
+  `design coverage: 44.7934% over 167 taken decisions (87 at zero)` exactly on
+  the folded floor; `markers naming no criterion: 2` at ceiling; criteria
+  added or newly claimed: 0; chain and decision mandates OK.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'` → exit 0 (1217 = 1217,
+  base b91a7fe9e5eb, candidate a77345676550).
+- `uv run python scripts/check-suite-inventory.py` full tree → ok (21 suites;
+  hive backend suite 4805 identities).
+- Premature-closure scan: no fixes/closes/resolves keyword in any branch
+  commit message (grep exit 1) and the PR body says "Refs #2277" only.
+- Production surfaces re-read at this head: `services/workspace_agent.py`
+  (one write door, validation before lock, insert-once adoption),
+  `routes/workspaces.py` GET/PUT `/{workspace_id}/agent` (401/403/404/422
+  fail-closed), agent tool `services/chat_completion.py`
+  `_tool_set_workspace_agent_persona` (same service), UI
+  `WorkspaceAgentPersona.tsx` on the same `/v1/workspaces/{id}/agent` path,
+  mounted in `AppShell.tsx`.
