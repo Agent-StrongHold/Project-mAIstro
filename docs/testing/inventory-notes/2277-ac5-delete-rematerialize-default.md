@@ -171,3 +171,47 @@ except this note.
   `_tool_set_workspace_agent_persona` (same service), UI
   `WorkspaceAgentPersona.tsx` on the same `/v1/workspaces/{id}/agent` path,
   mounted in `AppShell.tsx`.
+
+## Independent verification (2026-11-28, head 6fe64448e7d5, develop base c07d15f31f merged in)
+
+Executed by the independent verifier at the merged head; ratchet folds and
+mandate base now c07d15f31fc2. No tree change beyond this note.
+
+- Driver deterministic checks (job b6ccdd8392fd): `uv sync --locked --extra
+  dev` ok; `ruff check .` / `ruff format --check .` clean;
+  `test_workspace_agent_identity.py` 17 passed;
+  `check-suite-inventory.py --suite packages/hive-conductor/backend/tests`
+  ok (4850 identities).
+- Targeted suites re-run here: `test_workspace_agent_identity.py` +
+  `test_workspace_agent_persona_routes.py` → 26 passed.
+- AC-5 red-check re-proven out-of-tree at this head: a temp-dir pytest plugin
+  monkeypatched `workspace_agent.DEFAULT_PERSONA_TEMPLATE_ID` to `pm_fleet`;
+  the pin test failed exactly at its default assertion
+  (`assert 'pm_fleet' == 'program_manager'`,
+  test_workspace_agent_identity.py:369); the unpatched control run passed.
+- CI-exact acceptance-state gate against Postgres (pgvector:pg18,
+  fresh `maistro_test` on 127.0.0.1:15432; `uv sync --locked --all-extras`,
+  `maistro-evolve` editable, `pytest-timeout`, `alembic upgrade head` → 074):
+  `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate
+  c07d15f31fc2275739ef05e637f2826b33c70b91` → exit 0;
+  `design coverage: 44.7934% over 167 taken decisions (87 at zero)` exactly on
+  the folded floor; `markers naming no criterion: 2` at ceiling; acceptance,
+  chain and decision mandates all OK; criteria added or newly claimed: 0.
+- Full hive backend suite with the same Postgres env → 4812 passed,
+  38 skipped (service-backed), 0 failed.
+- UI/API/agent parity gates re-run at this head, all exit 0:
+  `check-frontend-api-routes` (183 call sites → 262 routes),
+  `check-frontend-typed-client`, `check-api-route-contracts` (312 handlers,
+  0 canned), `check-route-permissions` (42 declared), `check-public-routes`
+  (11 unauthenticated paths declared), `check-shipped-surface-truth`.
+- `check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` → exit 0 (1217 = 1217, base c07d15f31fc2,
+  candidate 6fe64448e7d5).
+- Premature-closure scan at this head: no fixes/closes/resolves keyword in
+  c07d15f31f..HEAD commit subjects/bodies (grep exit 1); PR body "Refs
+  #2277" only.
+- Remote CI at head 6fe64448e7d5 (read-only `gh pr view 2562` refresh):
+  81 checks, 70 SUCCESS (incl. `Quality / Acceptance state`, `Quality / Mypy
+  strict`, `Quality / Vulture`), 3 SKIPPED, 0 FAILED, 7 IN_PROGRESS at read
+  time (integration-scope, coverage x2, test, container scan, e2e,
+  docker-build).
