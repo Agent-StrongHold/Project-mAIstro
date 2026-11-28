@@ -434,9 +434,10 @@ class TestPathsFilters:
     #: packages/ depth (its react bump lives in
     #: packages/hive-conductor/tests/e2e), #2485 the same npm metadata for
     #: package frontends (its @eslint/js bump lives in
-    #: packages/hive-conductor/frontend) -- each a PR surface class that
-    #: otherwise never triggered the producer and left its required row
-    #: permanently absent (rationale in mutation.yml itself).
+    #: packages/hive-conductor/frontend), #2568 the docs/ tree (its fleet
+    #: surface-cap policy page lives in docs/fleet/) -- each a PR surface
+    #: class that otherwise never triggered the producer and left its
+    #: required row permanently absent (rationale in mutation.yml itself).
     SHIPPED: ClassVar[dict[str, list[str]]] = {
         "Mutation gate (changed critical lines)": [
             "packages/**/*.py",
@@ -454,6 +455,7 @@ class TestPathsFilters:
             ".trivyignore.yaml",
             "packages/**/package.json",
             "packages/**/package-lock.json",
+            "docs/**",
         ]
     }
 
@@ -537,6 +539,35 @@ class TestPathsFilters:
                 matches([glob], "x")
             except ValueError as exc:  # pragma: no cover - failure path
                 raise AssertionError(f"unmodelable shipped glob: {glob}") from exc
+
+    def test_docs_pages_are_inside_the_mutation_producer_trigger(self, gate) -> None:
+        """Replay of the #2568 incident (head 8a9a7545bf11, the docs-only
+        fleet surface-cap policy page docs/fleet/surface-cap-policy.md).
+        The page matched no mutation.yml paths pattern, so the required row
+        `Mutation gate (changed critical lines)` had no check-run on the
+        candidate head and the gates-ran publisher stayed permanently
+        pending ("commit status not successful"): measured with the CI-exact
+        evaluator against the captured head payload -- 73/74 required checks
+        present, only the mutation row absent, exit 2. The filter must cover
+        the whole docs/ tree under GitHub's own match semantics (any depth,
+        files directly under docs/ included) while leaving the root README
+        and mutation-critical Python sources outside the docs class."""
+        globs = self.SHIPPED["Mutation gate (changed critical lines)"]
+        matches = self._gh_paths_filter_matches
+        for covered in (
+            "docs/fleet/surface-cap-policy.md",  # the #2568 incident envelope
+            "docs/README.md",  # directly under docs/, no intermediate dir
+            "docs/ci/REQUIRED-CHECKS.md",  # deeper nesting
+        ):
+            assert matches(globs, covered), covered
+        # Wrong-reason guards: the docs glob must not swallow neighbouring
+        # classes. A root README edit stays untriggered (the #2345 negative
+        # control), and a critical Python source is covered by the filter
+        # only via packages/**/*.py, never by the docs entry.
+        assert not matches(["docs/**"], "README.md")
+        assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches(["docs/**"], "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches(["docs/**"], "packages/hive-conductor/frontend/package.json")
 
     def test_every_filtered_check_is_a_collected_pr_check(self, gate) -> None:
         collected = {name for _workflow, name, _scope in gate.collect()}
