@@ -12,9 +12,9 @@ from typing import Any, Literal
 from fastapi import APIRouter, HTTPException, Request, status
 from pydantic import BaseModel, Field
 
-from maistro.security.sentinel.authz_types import Principal
+from maistro.security.sentinel.authz_types import Principal as SentinelPrincipal
 from maistro_server.api.auth import RequireAuth
-from maistro_server.api.principal import AuthenticatedPrincipal
+from maistro_server.api.principal import Principal
 
 router = APIRouter(tags=["strikes"])
 
@@ -36,12 +36,12 @@ class StrikeRecordView(BaseModel):
     disabled: bool
 
 
-def _acting_principal(auth: AuthenticatedPrincipal) -> Principal:
+def _acting_principal(auth: Principal) -> SentinelPrincipal:
     """Project the authenticated caller into the Sentinel principal for audit."""
-    return Principal(id=auth.user_id, kind="human", roles=tuple(sorted(auth.roles)))
+    return SentinelPrincipal(id=auth.user_id, kind="human", roles=tuple(sorted(auth.roles)))
 
 
-def _require_admin(auth: AuthenticatedPrincipal) -> None:
+def _require_admin(auth: Principal) -> None:
     """Reject non-admin callers before the service is even resolved."""
     if not auth.is_admin:
         raise HTTPException(
@@ -88,7 +88,7 @@ def _view(record: Any, *, user_id: str) -> StrikeRecordView:
 
 async def _recover(
     request: Request,
-    auth: AuthenticatedPrincipal,
+    auth: Principal,
     *,
     target_user_id: str,
     operation: Operation,

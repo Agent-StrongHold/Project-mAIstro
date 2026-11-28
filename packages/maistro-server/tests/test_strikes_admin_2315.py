@@ -8,11 +8,11 @@ import pytest
 from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
-from maistro.security.sentinel.authz_types import Principal
+from maistro.security.sentinel.authz_types import Principal as SentinelPrincipal
 from maistro.security.strikes import StrikeRecord
 from maistro_server.api import strikes
 from maistro_server.api.auth import verify_api_key
-from maistro_server.api.principal import AuthenticatedPrincipal
+from maistro_server.api.principal import Principal
 
 
 @pytest.fixture
@@ -36,7 +36,7 @@ def app_with_recovery() -> FastAPI:
     return app
 
 
-def _override(app: FastAPI, principal: AuthenticatedPrincipal) -> None:
+def _override(app: FastAPI, principal: Principal) -> None:
     app.dependency_overrides[verify_api_key] = lambda: principal
 
 
@@ -46,7 +46,7 @@ async def test_admin_unlock_reads_container_strike_recovery(
 ) -> None:
     _override(
         app_with_recovery,
-        AuthenticatedPrincipal(user_id="operator", token="t", roles=frozenset({"admin", "user"})),
+        Principal(user_id="operator", roles=frozenset({"admin", "user"})),
     )
     transport = ASGITransport(app=app_with_recovery)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -58,7 +58,7 @@ async def test_admin_unlock_reads_container_strike_recovery(
     service = app_with_recovery.state._strike_service
     service.unlock.assert_awaited_once()
     actor = service.unlock.await_args.args[0]
-    assert isinstance(actor, Principal)
+    assert isinstance(actor, SentinelPrincipal)
     assert actor.id == "operator"
     assert "admin" in actor.roles
 
@@ -67,7 +67,7 @@ async def test_admin_unlock_reads_container_strike_recovery(
 async def test_non_admin_is_forbidden(app_with_recovery: FastAPI) -> None:
     _override(
         app_with_recovery,
-        AuthenticatedPrincipal(user_id="operator", token="t", roles=frozenset({"user"})),
+        Principal(user_id="operator", roles=frozenset({"user"})),
     )
     transport = ASGITransport(app=app_with_recovery)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
@@ -84,7 +84,7 @@ async def test_missing_recovery_service_is_unavailable() -> None:
     app.state.container = container
     _override(
         app,
-        AuthenticatedPrincipal(user_id="operator", token="t", roles=frozenset({"admin"})),
+        Principal(user_id="operator", roles=frozenset({"admin"})),
     )
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
