@@ -362,14 +362,13 @@ async def test_an_aborted_envelope_append_leaves_no_sequence_gap_to_skip(pg_pool
         # An envelope append that allocates the next sequence inside a
         # transaction which then aborts.
         with pytest.raises(RuntimeError, match="abort"):
-            async with pg_pool.acquire() as conn:
-                async with conn.transaction():
-                    await conn.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                        f"canonical-stream:{stream_id}",
-                    )
-                    await conn.execute(
-                        """INSERT INTO canonical_event_stream_watermarks
+            async with pg_pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"canonical-stream:{stream_id}",
+                )
+                await conn.execute(
+                    """INSERT INTO canonical_event_stream_watermarks
                            (stream_id, last_sequence)
                            VALUES ($1, GREATEST(
                              COALESCE((SELECT MAX(sequence) FROM canonical_event_log
@@ -379,9 +378,9 @@ async def test_an_aborted_envelope_append_leaves_no_sequence_gap_to_skip(pg_pool
                                        WHERE stream_id = $1), 0)) + 1)
                            ON CONFLICT (stream_id) DO UPDATE SET
                              last_sequence = EXCLUDED.last_sequence""",
-                        stream_id,
-                    )
-                    raise RuntimeError("abort")
+                    stream_id,
+                )
+                raise RuntimeError("abort")
 
         projection = await wire_canonical_projection(event_store=store)
         # Registration precedes the appends, as the publisher does: the stream
