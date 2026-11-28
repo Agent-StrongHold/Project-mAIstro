@@ -3097,9 +3097,11 @@ export interface paths {
         put?: never;
         /**
          * Trigger Optimizer
-         * @description Run optimizer. When validate=True (default), proposals are tested
-         *     against the actual DAG before being surfaced. Only strictly-improving
-         *     mutations are proposed.
+         * @description Run optimizer. When validate=True (default), the incumbent and every
+         *     candidate are measured against the actual DAG and each proposal is
+         *     returned with its verdict; with apply_auto=true nothing is promoted
+         *     unless its own evaluation completed and strictly improved on the
+         *     incumbent.
          */
         post: operations["trigger_optimizer_v1_optimizer__dag_id__run_post"];
         delete?: never;
@@ -4838,6 +4840,13 @@ export interface paths {
         /**
          * List Persona Templates
          * @description Every persona a workspace-creation picker can offer.
+         *
+         *     #2549: templates gated by a disabled optional module (pm_fleet under
+         *     `pm_tooling`) are absent from this listing, so the standard first-run
+         *     workspace dialog never advertises the PM-demo preset. The per-template
+         *     routes below (agents/checklist/feedback) and workspace creation itself
+         *     stay template-agnostic: an existing pm_fleet Workspace keeps resolving,
+         *     and the setup wizard re-enables the persona by selecting `pm_tooling`.
          */
         get: operations["list_persona_templates_v1_workspaces_persona_templates_get"];
         put?: never;
