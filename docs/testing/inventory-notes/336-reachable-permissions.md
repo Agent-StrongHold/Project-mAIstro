@@ -559,3 +559,91 @@ matrix gate; synthetic `ui-*` elevation task IDs; `frontend/e2e` CI
 ownership). Hosted CI cannot report at `729ba64abd` because this lane cannot
 push; every file it differs from the green `786f4b52bd` run by is either
 frontend (re-proven live above) or this note.
+
+## Fourth develop sync (`70126dd6617d`, #2560 UAT slice A) at `f17838faa5f7`, 2026-11-28
+
+Merged `origin/develop` (`70126dd661`, persistent WorkspaceAgentDock in
+AppShell, `lib/setup.ts` extraction, PM-tooling optional module, onboarding
+copy rewrite) into the branch and resolved the one textual conflict.
+
+### Conflict resolution (quality ledgers)
+
+- `quality/frontend-typed-client-baseline.json` conflicted: our branch had
+deleted the #336 lib-refactor rows (96/26 -> 71/16) while #2560 deleted the
+six Setup.tsx rows it fixed (96/26 -> 92/24). Resolution is the union of both
+deletion sets: the merged `pages/Setup.tsx` was verified to genuinely no
+longer carry the debt (`grep -c "fetch("` -> 0, zero local type declarations,
+`Setup.tsx:3-4` imports `completeSetup`/`loginSession` and the four entity
+types from `lib/setup.ts`), so the 4 hand-typed + 2 raw_fetch Setup.tsx rows
+are deleted from our side too; summary becomes 67 hand-typed / 14 raw_fetch.
+The gate itself re-validated the resolution:
+`uv run python scripts/check-frontend-typed-client.py` -> exit 0, "14 raw
+fetch and 67 hand-typed declaration(s) tolerated, none new" (candidate tree
+scanned at the merged worktree).
+- `quality/shipped-surface-truth.json` auto-merged; checked for silent row
+loss per the `quality/*.json` merge hazard: multiset comparison against
+`origin/develop` shows all six list lengths identical (262 backend surfaces,
+65 frontend surfaces, ...) and the only key-set differences are the five
+intentional re-sourcings (`Evolution.tsx`->`lib/evolution.ts`,
+`RSI.tsx`->`lib/rsi.ts`) with identical method/route; the #2560
+`lib/setup.ts` rows (`POST /v1/auth/login`, `POST /v1/setup/complete`)
+survived the merge. `check-shipped-surface-truth.py` -> exit 0.
+- `quality/vulture-baseline.json` is byte-identical to both `origin/develop`
+and the pre-merge head — nothing to reconcile, no amendment made.
+
+### Semantic reconciliation of the new UI surface with the permission matrix
+
+#2560 adds a persistent chat dock (`WorkspaceAgentDock.tsx`) mounted in
+`AppShell` on every page. Chat turns are ordinary user surface, not a
+protected mutation: `/v1/chat/stream` is not in `PROTECTED_OPERATIONS`, and
+the admin-only chat block (`middleware/auth.py:209`, `_ADMIN_CHAT_BLOCKED:68`)
+remains the only chat restriction, so no `UI_MUTATIONS` row is required and
+none was added.
+`scripts/check-conductor-permission-matrix.py` -> exit 0 ("51 API entries,
+23 UI mutations") proving all 23 rows still name their permission + stable
+route in the merged hand-written frontend sources (scan includes the new
+`WorkspaceAgentDock.tsx` and `lib/setup.ts` automatically).
+
+### Evidence re-run at the merged head (all first-hand)
+
+Because the merge rewrote `pages/Setup.tsx` and added DOM to every page via
+the dock, the prior browser walks do not carry over and were re-executed:
+
+- Frontend build (semantic merge check across the #336 lib refactor and the
+dock/AppShell/Setup rewrite): `npm run build` (tsc strict both configs +
+vite) -> pass.
+- Live clean-setup walk, real browser + real backend: fresh `mktemp -d`
+`CONDUCTOR_DATA_DIR`, `SESSION_COOKIE_SECURE=false
+ALLOW_INSECURE_TRANSPORT=true`, throwaway uvicorn on :8114 serving the fresh
+dist, no LLM gateway -> `PLAYWRIGHT_BASE_URL=http://127.0.0.1:8114 npx
+playwright test e2e/setup.spec.ts` -> **8/8 passed** (first boot -> wizard
+-> Accounts -> Modules -> Confirm -> launch -> recovery-seed acknowledgement
+-> daily-user auto-login -> Live Operations).
+- `npx playwright test --config playwright.permissions.config.ts` -> **6/6
+passed** (elevation success, cancel-refusal without replay, daily-owner
+elevate+restore, wrong-password explicit cause with retry, membership denial
+not hidden by elevation) — the dock does not disturb the journeys.
+- Full backend package: `uv run pytest packages/hive-conductor/backend -q -x`
+-> **4677 passed, 120 skipped** (239s; +7 vs the prior round = #2560's
+test_pm_tooling_module_gate.py and workspaces/chat additions, all green).
+- Focused: `test_permission_policy.py` + `test_setup_guard.py` +
+`test_pm_tooling_module_gate.py` + `test_workspaces.py` +
+`test_chat_brief_interview.py` -> 126 passed;
+`tests/test_check_conductor_permission_matrix.py` +
+`tests/test_ci_quality_split.py` -> 100 passed.
+- CI-exact gates, all exit 0: `check-conductor-permission-matrix.py`,
+`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+'*/third_party/*'` (1217 = 1217 reviewed identities),
+`check-frontend-typed-client.py`, `check-shipped-surface-truth.py`,
+`check-route-permissions.py` (42 declared, none new),
+`check-principal-identity.py` (0 violations), `check-suite-inventory.py`
+(21 suites match — this round changes no pytest suite, the
+`inventory-delta` above is unchanged), `check-backlog-consistency.py`,
+`uv run ruff check .` + `uv run ruff format --check .` (3747 files clean).
+
+Residual unchanged: the literal per-role live-browser walk of all 23
+`UI_MUTATIONS` beyond the setup/authorization/permissions specs remains
+covered at the API/policy layer (backend suite + matrix gate + the two live
+suites above). Hosted CI has not reported at this head (this lane cannot
+push); the tree differs from the green `786f4b52bd` CI run by the #2560
+merge — every merged file is re-proven by the gates and walks above.
