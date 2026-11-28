@@ -41,12 +41,18 @@ export function WorkspaceAgentPersonaControl() {
     (async () => {
       setError(null);
       try {
+        // The Workspace persona's spawn-agent options are enrichment for the
+        // swap select, not the read itself: a default Workspace's persona
+        // ("personal") is deliberately not a shipped template, so its
+        // options route 404s. That refusal must degrade to an empty option
+        // list (the current persona stays selectable below) — it must not
+        // reject the whole load and leave the control dead.
         const [current, agents] = await Promise.all([
           apiGet<WorkspaceAgentPersona>(workspaceAgentPath(workspaceId)),
           personaId
             ? apiGet<PersonaAgentOption[]>(
                 `/v1/workspaces/persona-templates/${encodeURIComponent(personaId)}/agents`,
-              )
+              ).catch(() => [] as PersonaAgentOption[])
             : Promise.resolve([] as PersonaAgentOption[]),
         ]);
         if (cancelled) return;
@@ -135,6 +141,12 @@ export function WorkspaceAgentPersonaControl() {
           {!canEdit && (
             <p role="status" style={{ fontSize: 13, marginTop: 8 }}>
               Only a Workspace owner can swap the Agent persona.
+            </p>
+          )}
+          {agent && options.length === 0 && (
+            <p role="status" style={{ fontSize: 13, marginTop: 8 }}>
+              This Workspace's persona ({personaId ?? "none"}) has no swap targets; the Agent keeps
+              its current persona.
             </p>
           )}
           {error && (
