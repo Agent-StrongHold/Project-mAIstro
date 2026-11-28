@@ -515,6 +515,77 @@ class TestEvidenceOnlyPrSurfacesStillTrigger:
         assert not _paths_match(self._declared_paths(), ["README.md"])
 
 
+class TestDocsPrSurfacesStillTrigger:
+    """A PR whose diff touches exactly documentation under docs/ never
+    started this workflow, so its required "Mutation gate (changed critical
+    lines)" check-run never appeared on the candidate head and gates-ran
+    stayed pending forever — even though every producer had completed, so no
+    later publisher run could ever flip the verdict. Measured on #2568's
+    head 8a9a7545bf11 (the docs-only fleet surface-cap policy page,
+    docs/fleet/surface-cap-policy.md) with the CI-exact evaluator replayed
+    against the captured head payload (check-gates-ran.py
+    --require-complete --base-branch develop --event-name pull_request
+    --changed-files <measured envelope>): 73/74 required checks present,
+    the mutation gate absent -> exit 2 (PENDING). The same failure mode was
+    fixed for image pins (#2120), grant ledgers / inventory notes (#2371),
+    gate scripts (#2432), dev-tool requirements / repair notes (#2345),
+    Python lock/manifest metadata (#2450) and npm metadata (#2442, #2485);
+    this pins the docs/ tree class #2568 hit.
+    """
+
+    WORKFLOW: ClassVar[Path] = REPO / ".github" / "workflows" / "mutation.yml"
+    CRITICAL_LIST: ClassVar[Path] = REPO / "quality" / "mutation-critical-files.json"
+
+    def _declared_paths(self) -> list[str]:
+        """The workflow's declared pull_request paths patterns."""
+        import yaml
+
+        doc = yaml.safe_load(self.WORKFLOW.read_text(encoding="utf-8"))
+        triggers = doc.get(True, doc.get("on"))  # YAML 1.1 parses `on:` as True
+        paths = triggers["pull_request"]["paths"]
+        assert isinstance(paths, list) and all(isinstance(p, str) for p in paths)
+        return paths
+
+    def test_the_docs_surface_actually_exists(self):
+        """If it did not, the honest fix would be deleting the trigger
+        entry rather than adding a path filter for nothing."""
+        assert (REPO / "docs" / "fleet" / "surface-cap-policy.md").is_file()
+
+    def test_a_docs_page_pr_triggers_the_gate(self):
+        """The #2568 surface: the fleet surface-cap policy page — and any
+        other documentation page at any docs/ depth, including directly
+        under docs/ — must start the job."""
+        declared = self._declared_paths()
+        assert _paths_match(declared, ["docs/fleet/surface-cap-policy.md"])
+        assert _paths_match(declared, ["docs/README.md"])
+        assert _paths_match(declared, ["docs/ci/REQUIRED-CHECKS.md"])
+
+    def test_docs_surfaces_stay_zero_overlap_by_construction(self):
+        """The added trigger produces *evidence*, not mutation coverage:
+        every mutation-critical source is a .py file under packages/, and
+        the job's changed-file pathspec stays `-- packages`, so a docs-only
+        diff can never intersect the critical set and resolves to the
+        zero-overlap summary instead of mutating anything. If a docs path
+        ever became mutation-critical, the trigger addition above would
+        silently change gate semantics and this pin must be revisited.
+        """
+        import json
+
+        critical = json.loads(self.CRITICAL_LIST.read_text(encoding="utf-8"))
+        sources = [entry["source"] for entry in critical["entries"]]
+        assert sources, "critical list must not be empty"
+        assert all(source.startswith("packages/") for source in sources)
+        assert all(source.endswith(".py") for source in sources)
+        workflow = self.WORKFLOW.read_text(encoding="utf-8")
+        assert "-- packages" in workflow
+
+    def test_the_root_readme_stays_outside_the_docs_class(self):
+        """Negative control for the new class boundary: the docs/ trigger
+        covers the docs tree, not look-alike paths at the repo root (the
+        #2345 pin in TestEvidenceOnlyPrSurfacesStillTrigger still holds)."""
+        assert not _paths_match(self._declared_paths(), ["README.md"])
+
+
 # --- the inverse mapping: changed tests -> the sources they cover ------------
 #
 # A PR that only adds tests was invisible to the mutation gate: the workflow's
