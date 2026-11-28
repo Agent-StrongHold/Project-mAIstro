@@ -492,3 +492,70 @@ Residual (unchanged): the literal per-role live-browser walk of all 23
 covered at the API/policy layer; hosted CI has not yet reported at
 `e403c0d06ba` (this lane cannot push); the merge is byte-clean on every file
 the CI run at `786f4b52bd` exercised.
+
+## Independent verification round at the repair head (`729ba64abdbb`, 2026-11-28)
+
+No code changed in this round; every claim below was re-executed first-hand at
+`729ba64abd` (the `setup.spec.ts` crypto-identity repair on top of
+`e403c0d06ba`), because the prior round's browser evidence predated the spec
+edit it documents.
+
+- Git reconciliation: `git fetch origin` -> `origin/develop` is still
+  `9496f96de4`, and `git merge-base --is-ancestor origin/develop HEAD` holds
+  (merged as `e403c0d06ba`), so there is nothing left to merge and no conflict
+  is possible at this base. Read-only `gh pr view 2531` now reports
+  `mergeable=MERGEABLE`, `mergeStateStatus=CLEAN` (the earlier CONFLICTING
+  report is stale/resolved); GitHub's PR head remains `786f4b52bd` — this
+  lane cannot push `729ba64abd`.
+- Hosted CI at PR head `786f4b52bd` has now reported and is **fully green**:
+  read-only `gh pr checks 2531` -> 79 pass, 0 fail, 3 path-filtered skips
+  (incl. `test` 43m25s root producer and `security`), closing the prior
+  "pending/UNVERIFIED" finding. The only branch commit beyond that head
+  touches `frontend/e2e/setup.spec.ts` and this note only.
+- Live clean-setup walk re-run **at this head with the committed repaired
+  spec**: `npm run build` (tsc strict + vite, pass) served by a throwaway
+  backend (fresh `mktemp -d` `CONDUCTOR_DATA_DIR`, `SESSION_COOKIE_SECURE=false
+  ALLOW_INSECURE_TRANSPORT=true`, :8113, no LLM gateway) ->
+  `PLAYWRIGHT_BASE_URL=http://127.0.0.1:8113 npx playwright test
+  e2e/setup.spec.ts` -> **8/8 passed** (first boot -> wizard -> Accounts ->
+  Modules -> Confirm -> launch -> recovery-seed acknowledgement -> daily-user
+  auto-login -> Live Operations; specs 6 and 7 assert the shipped disabled
+  `role="switch"` named "Crypto Identity").
+- `npx playwright test --config playwright.permissions.config.ts` -> **6/6
+  passed** at this head (optimizer-door elevation + cancel-refusal,
+  daily-owner elevate+restore, wrong-password explicit cause with retry,
+  membership denial not hidden by elevation).
+- Full backend package: `uv run pytest packages/hive-conductor/backend/tests
+  -q --timeout=120` -> **4670 passed, 120 skipped** (239s).
+- Focused: `test_permission_policy.py` + `test_setup_guard.py` -> 28 passed;
+  `tests/test_check_conductor_permission_matrix.py` +
+  `tests/test_ci_quality_split.py` -> 100 passed.
+- CI-exact gates, all exit 0: `check-conductor-permission-matrix.py` ("51 API
+  entries, 23 UI mutations"; wired at `.github/workflows/quality.yml:1151`),
+  `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'` (1217 = 1217 reviewed identities, base `9496f96de4a1` —
+  no ledger amendment needed or made), `RATCHET_BASE_REV=origin/develop
+  check-frontend-typed-client.py` (16 raw fetch / 71 hand-typed tolerated,
+  none new), `check-shipped-surface-truth.py` (complete),
+  `check-route-permissions.py` (42 declared, none new),
+  `check-principal-identity.py` (0 violations), `check-suite-inventory.py`
+  (21 suites match), `ruff check .` + `ruff format --check .` (3742 files
+  clean).
+- `git diff --numstat origin/develop -- quality/` -> only the intentional
+  `frontend-typed-client-baseline.json` (2/37 debt elimination) and
+  `shipped-surface-truth.json` (7/7) deltas; no ledger row loss from any
+  merge.
+- Spot-checks against the shipped tree: `DAILY_USER_PERMISSIONS` is derived
+  from `UI_MUTATIONS` (`services/permission_policy.py:195-196`); the admin
+  chat block is intact (`middleware/auth.py:209`, `_ADMIN_CHAT_BLOCKED:68`,
+  `_is_chat:301`); the matrix gate itself proves every `UI_MUTATIONS` row
+  names its permission and stable route in hand-written frontend sources
+  (pages + `lib/*.ts`, generated `src/api/` excluded) and that
+  `middleware/auth._PROTECTED_OPS` equals `protected_ops_by_method()`.
+
+Residuals unchanged (per-role live-browser walk of all 23 UI mutations —
+API-layer covered by the backend suite, the permissions suites, and the
+matrix gate; synthetic `ui-*` elevation task IDs; `frontend/e2e` CI
+ownership). Hosted CI cannot report at `729ba64abd` because this lane cannot
+push; every file it differs from the green `786f4b52bd` run by is either
+frontend (re-proven live above) or this note.
