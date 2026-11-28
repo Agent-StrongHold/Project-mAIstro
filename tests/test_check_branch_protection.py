@@ -14,8 +14,8 @@ import importlib.util
 import json
 import re
 import sys
-import urllib.parse
 import typing
+import urllib.parse
 from pathlib import Path
 
 import pytest
