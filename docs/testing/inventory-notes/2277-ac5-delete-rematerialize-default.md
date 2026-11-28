@@ -215,3 +215,60 @@ mandate base now c07d15f31fc2. No tree change beyond this note.
   strict`, `Quality / Vulture`), 3 SKIPPED, 0 FAILED, 7 IN_PROGRESS at read
   time (integration-scope, coverage x2, test, container scan, e2e,
   docker-build).
+
+## Independent verification (2026-11-28, head b72f137eb4, repair round a251067d912e)
+
+The previous round's evidence was rejected on process only: the verification
+worktree changed mid-run when this note's docs commit moved the head
+(6fe64448e7 → b72f137eb4). This round re-captured every piece of evidence AT
+head b72f137eb4 with the head held stable; only this docs commit moves it
+afterward. No code change was needed or made.
+
+- Prior job's deterministic checks re-matched: `uv sync --locked --extra dev`
+  ok; `ruff check .` / `ruff format --check .` clean; targeted
+  `test_workspace_agent_identity.py` + `test_workspace_agent_persona_routes.py`
+  → 26 passed; `check-suite-inventory.py --suite
+  packages/hive-conductor/backend/tests` ok (4850 identities).
+- Production surfaces re-read at this head: `services/workspace_agent.py`
+  (`DEFAULT_PERSONA_TEMPLATE_ID = "program_manager"` read at call time in
+  `_existing_or_materialized`; `set_workspace_agent_persona` validates before
+  the lock and rewrites only `config.persona.template_id`),
+  `routes/workspaces.py:450-497` GET/PUT `/{workspace_id}/agent`
+  (404/403/422/409 fail-closed), agent tool
+  `services/chat_completion.py:2213` calling the same service, UI
+  `WorkspaceAgentPersona.tsx` on `/v1/workspaces/{id}/agent`, mounted in
+  `AppShell.tsx:317`.
+- AC-5 red-check re-proven out-of-tree at this head: a /tmp pytest plugin
+  (`-p ac5_mutation_plugin`, lazy import after conftest) monkeypatched
+  `workspace_agent.DEFAULT_PERSONA_TEMPLATE_ID` to `pm_fleet`; the pin test
+  failed exactly at its default assertion (`assert 'pm_fleet' ==
+  'program_manager'`, test_workspace_agent_identity.py:369); the unpatched
+  control run passed; `git status` clean afterward.
+- CI-exact acceptance-state gate against a **fresh** Postgres
+  (`auto2277-pg18`, pgvector:pg18, maistro/maistro/maistro_test dropped and
+  recreated, vector extension, `uv sync --locked --all-extras`,
+  `maistro-evolve` editable, `pytest-timeout`, `uv run alembic upgrade head`
+  → 074): `uv run python scripts/check-ac-state.py --run-tests --ratchet
+  --mandate c07d15f31fc2275739ef05e637f2826b33c70b91` → **exit 0**;
+  `design coverage: 44.7934% over 167 taken decisions (87 at zero)` exactly on
+  the folded floor; `markers naming no criterion: 2` at ceiling; acceptance,
+  chain and decision mandates all OK; criteria added or newly claimed: 0.
+  (`quality/ac-state.json` is gitignored; tree stayed clean.)
+- Full hive backend suite with the same Postgres env → 4812 passed,
+  38 skipped (service-backed), 0 failed.
+- Parity gates re-run at this head, all exit 0:
+  `check-frontend-api-routes` (183 call sites → 262 routes),
+  `check-frontend-typed-client`, `check-api-route-contracts` (312 handlers,
+  0 canned), `check-route-permissions` (42 declared), `check-public-routes`
+  (11 declared), `check-shipped-surface-truth`.
+- `check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` → exit 0 (1217 = 1217, base c07d15f31fc2,
+  candidate b72f137eb4f5).
+- Premature-closure scan at this head: closure-keyword grep over
+  c07d15f31f..HEAD subjects/bodies → exit 1 (none).
+- Remote CI (read-only `gh pr view 2562`, at PR head 6fe64448e7d5 — the
+  parent of this head, delta = this note series only): 77 SUCCESS,
+  3 SKIPPED, 0 FAILED, 1 IN_PROGRESS (`Coverage gate (publish-set floor +
+  diff coverage)`); `Quality / Acceptance state` COMPLETED / SUCCESS.
+  Checks at b72f137eb4 itself remain UNVERIFIED remotely (no push from this
+  lane); every gate was re-run locally at that head instead.
