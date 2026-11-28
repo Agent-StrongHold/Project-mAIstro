@@ -560,11 +560,21 @@ ownership). Hosted CI cannot report at `729ba64abd` because this lane cannot
 push; every file it differs from the green `786f4b52bd` run by is either
 frontend (re-proven live above) or this note.
 
-## Fourth develop sync (`70126dd6617d`, #2560 UAT slice A) at `f17838faa5f7`, 2026-11-28
+## Fourth develop sync (`70126dd661` + `5d802e89e4` + `524d910e07` + `01366b2f9d`) finalized at `47b802677457`, 2026-11-28
 
-Merged `origin/develop` (`70126dd661`, persistent WorkspaceAgentDock in
-AppShell, `lib/setup.ts` extraction, PM-tooling optional module, onboarding
-copy rewrite) into the branch and resolved the one textual conflict.
+Merged `origin/develop` into the branch in two merge commits because the
+develop tip advanced mid-round (background fetches in the shared clone):
+`06bee97ecd` brought `70126dd661` (#2560 UAT persistent-agent slice A:
+WorkspaceAgentDock in AppShell, `lib/setup.ts` extraction, PM-tooling
+optional module, onboarding copy rewrite) and `5d802e89e4` (#2565 SIGTERM
+drain, backend-only); `47b8026774` brought `524d910e07` (#2548 durable
+waiting-human NodeRuns) and `01366b2f9d` (#2567 Gitleaks restore). The
+second merge touched no frontend file, no `quality/` ledger, and none of
+`routes/setup.py` / `middleware/auth.py` / `services/permission_policy.py`,
+so the conflict resolution and browser walks below (executed at
+`06bee97ecd`) carry over byte-identically to the final head `47b802677457`.
+`git merge-base --is-ancestor origin/develop HEAD` holds at the end
+(39 ahead / 0 behind) — the PR-vs-develop CONFLICTING state is resolved.
 
 ### Conflict resolution (quality ledgers)
 
@@ -624,26 +634,31 @@ passed** (elevation success, cancel-refusal without replay, daily-owner
 elevate+restore, wrong-password explicit cause with retry, membership denial
 not hidden by elevation) — the dock does not disturb the journeys.
 - Full backend package: `uv run pytest packages/hive-conductor/backend -q -x`
--> **4677 passed, 120 skipped** (239s; +7 vs the prior round = #2560's
-test_pm_tooling_module_gate.py and workspaces/chat additions, all green).
-- Focused: `test_permission_policy.py` + `test_setup_guard.py` +
-`test_pm_tooling_module_gate.py` + `test_workspaces.py` +
-`test_chat_brief_interview.py` -> 126 passed;
+-> **4677 passed, 120 skipped** at `06bee97ecd` and **4684 passed, 120
+skipped** at the final head `47b802677457` (241s; +7 vs the prior round =
+#2560's test_pm_tooling_module_gate.py and workspaces/chat additions, then
++#7 from #2565/#2548's hive-conductor test additions, all green).
+- Focused (at `06bee97ecd`): `test_permission_policy.py` +
+`test_setup_guard.py` + `test_pm_tooling_module_gate.py` +
+`test_workspaces.py` + `test_chat_brief_interview.py` -> 126 passed;
 `tests/test_check_conductor_permission_matrix.py` +
-`tests/test_ci_quality_split.py` -> 100 passed.
-- CI-exact gates, all exit 0: `check-conductor-permission-matrix.py`,
+`tests/test_ci_quality_split.py` -> 100 passed;
+`check-backlog-consistency.py` -> OK (167 items).
+- CI-exact gates re-run at the final head `47b802677457`, all exit 0:
+`check-conductor-permission-matrix.py` ("51 API entries, 23 UI mutations"),
 `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
-'*/third_party/*'` (1217 = 1217 reviewed identities),
-`check-frontend-typed-client.py`, `check-shipped-surface-truth.py`,
-`check-route-permissions.py` (42 declared, none new),
-`check-principal-identity.py` (0 violations), `check-suite-inventory.py`
-(21 suites match — this round changes no pytest suite, the
-`inventory-delta` above is unchanged), `check-backlog-consistency.py`,
-`uv run ruff check .` + `uv run ruff format --check .` (3747 files clean).
+'*/third_party/*'` (1217 = 1217 reviewed identities, candidate
+`47b802677457`), `check-frontend-typed-client.py` (14/67, none new),
+`check-shipped-surface-truth.py` (complete), `check-route-permissions.py`
+(42 declared, none new), `check-principal-identity.py` (0 violations),
+`check-suite-inventory.py` (21 suites match — this round changes no pytest
+suite of this branch's own, the `inventory-delta` above is unchanged),
+`uv run ruff check .` + `uv run ruff format --check .` (3753 files clean).
 
 Residual unchanged: the literal per-role live-browser walk of all 23
 `UI_MUTATIONS` beyond the setup/authorization/permissions specs remains
 covered at the API/policy layer (backend suite + matrix gate + the two live
 suites above). Hosted CI has not reported at this head (this lane cannot
-push); the tree differs from the green `786f4b52bd` CI run by the #2560
-merge — every merged file is re-proven by the gates and walks above.
+push); the tree differs from the green `786f4b52bd` CI run by the
+#2560/#2565/#2548/#2567 merge — every merged file is re-proven by the gates
+and walks above.
