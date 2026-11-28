@@ -30,7 +30,14 @@ async def test_migrated_store_wires_and_restarts_without_schema_privileges(
     try:
         await admin.execute(f'CREATE ROLE "{role}" NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE')
         await admin.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO "{role}"')
+        # DML on exactly the two tables append writes, nothing more: no
+        # CREATE, no schema ownership, no migration stamp. The watermark
+        # (075) is part of every append transaction alongside the log row;
+        # its advance is an upsert, so UPDATE is part of the same ask.
         await admin.execute(f'GRANT SELECT, INSERT ON "{schema}".canonical_event_log TO "{role}"')
+        await admin.execute(
+            f'GRANT SELECT, INSERT, UPDATE ON "{schema}".canonical_event_stream_watermarks TO "{role}"'
+        )
 
         async def setup(conn):
             await conn.execute(f'SET ROLE "{role}"')
@@ -156,7 +163,8 @@ async def test_wrong_column_type_fails_readiness_before_append(
 
 
 @pytest.mark.parametrize(
-    "privileges", ["select_only", "partial_insert", "column_insert", "column_select"]
+    "privileges",
+    ["select_only", "partial_insert", "column_insert", "column_select", "no_watermark_grant"],
 )
 async def test_preflight_requires_only_insert_privileges_used_by_append(
     canonical_event_schema: str, privileges: str
@@ -194,6 +202,15 @@ async def test_preflight_requires_only_insert_privileges_used_by_append(
             await admin.execute(
                 f'GRANT INSERT ({names}) ON "{schema}".canonical_event_log TO "{role}"'
             )
+        # The column-grant leg proves readiness asks for exactly the
+        # privileges append uses -- and append uses the watermark table
+        # (075) beside the log. `no_watermark_grant` keeps that ask
+        # honest: full log DML without the watermark grant must refuse
+        # readiness, because the first append would die mid-transaction.
+        if privileges == "column_insert":
+            await admin.execute(
+                f'GRANT SELECT, INSERT, UPDATE ON "{schema}".canonical_event_stream_watermarks TO "{role}"'
+            )
 
         async def setup(conn):
             await conn.execute(f'SET ROLE "{role}"')
@@ -229,7 +246,13 @@ async def test_preflight_requires_only_insert_privileges_used_by_append(
             assert event.sequence == 1
             assert await publisher.store.get(event.event_id) == event
         else:
-            with pytest.raises(RuntimeError, match="requires INSERT privilege"):
+            # select_only/partial_insert refuse on the log's own privilege
+            # check; no_watermark_grant passes the log (every column granted)
+            # and must then refuse on the watermark grant instead: the first
+            # append would otherwise die mid-transaction at runtime.
+            with pytest.raises(
+                RuntimeError, match=r"requires (?:SELECT, INSERT and UPDATE|INSERT) privilege"
+            ):
                 await wire_canonical_events(pg_pool=pool, db_pool=object())
             assert await pool.fetchval("SELECT count(*) FROM canonical_event_log") == 0
     finally:

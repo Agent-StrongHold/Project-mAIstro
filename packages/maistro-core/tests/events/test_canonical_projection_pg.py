@@ -62,10 +62,21 @@ def _envelope(event_id: str, stream: str) -> EventEnvelope:
 
 
 @pytest.fixture
-async def pg_pool():
+async def pg_pool(canonical_event_schema):
     import asyncpg
 
-    pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=6)
+    # The suite runs against a migrated canonical schema (030 + 075 via the
+    # fixture), never against whatever an earlier run left in `public` — the
+    # runtime DDL this file once relied on for bootstrap is gone; Alembic is
+    # the schema authority (#1871). The legacy delivery tables these bridge
+    # scenarios poison and heal are provisioned per test by
+    # `ensure_event_schema` through this same search path.
+    pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=6,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
     try:
         yield pool
     finally:
@@ -129,6 +140,7 @@ async def _emit_and_fail(container, event_id: str, stream: str) -> EventEnvelope
 
 async def test_bridge_failure_after_canonical_commit_heals_across_two_containers(
     pg_pool,
+    canonical_event_schema,
 ) -> None:
     """Criterions 1 and 2: the failure shape, then two-container healing.
 
@@ -190,7 +202,12 @@ async def test_bridge_failure_after_canonical_commit_heals_across_two_containers
         await container_a.aclose()
         import asyncpg
 
-        pool_b = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+        pool_b = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         await _heal_event_log(pg_pool)
         container_b = await create_container(_config(), pg_pool=pool_b)
         containers.append(container_b)

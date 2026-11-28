@@ -36,6 +36,13 @@ class _FakeConnection:
     async def execute(self, sql: str, *args: Any) -> None:
         self._statements.append(sql)
 
+    async def fetchval(self, sql: str, *args: Any) -> bool:
+        # The watermark (075) privilege questions the readiness preflight
+        # asks; the double answers granted so the test stays about wiring
+        # having checked, not about catalogue state.
+        self._statements.append(sql)
+        return "has_table_privilege" in sql
+
     async def fetch(self, sql: str, *args: Any) -> list[dict[str, Any]]:
         self._statements.append(sql)
         if "FROM pg_attribute a" in sql:

@@ -426,7 +426,7 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         ids=["ticks-at-once", "a-day-between-ticks"],
     )
     async def test_a_hole_a_live_append_may_still_commit_holds_the_cursor(
-        self, pg_pool, wire, monkeypatch, elapsed_between_ticks
+        self, pg_pool, wire, monkeypatch, elapsed_between_ticks, canonical_event_schema
     ) -> None:
         """The issue's oracle is two containers ticking *after > grace*. The
         first parameterisation is the oracle as first written — every tick
@@ -444,15 +444,11 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        await pg_pool.execute(
-            # RESTART IDENTITY: the hole math below reads ids 1..3 off a
-            # fresh log, and a plain TRUNCATE leaves the BIGSERIAL sequence
-            # at whatever earlier tests in this file consumed.
-            "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-            "event_replay_cursors, consumer_cursors, canonical_event_log, "
-            "canonical_event_stream_watermarks, canonical_event_projection_streams, "
-            "canonical_projection_failures RESTART IDENTITY"
-        )
+        # No TRUNCATE: the `canonical_event_schema` fixture provisions a
+        # pristine schema per test, so the hole math below reads ids 1..3 off
+        # a fresh log whose BIGSERIAL sequences have never advanced — the
+        # freshness the removed `TRUNCATE ... RESTART IDENTITY` provided,
+        # now owned by the fixture instead of each test (#1871).
         clock = _WallClock()
         if elapsed_between_ticks:
             # The module's own `time` binding, not the global module, and
@@ -488,7 +484,13 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         )
 
         await container.durable_event_log.append("agent.created")  # id 1
-        holder = await asyncpg.connect(_require_postgres())
+        # The live-append holder joins the fixture's schema: a bare DSN
+        # resolves `event_log` through public, a database the test's stores
+        # never write (#1871's isolated-schema fixture).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
             await holder.execute("BEGIN")
             inflight_id = await holder.fetchval(
@@ -536,7 +538,9 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         assert delivered == [1, 3]
         assert await replica.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
 
-    async def test_a_rolled_back_hole_is_crossed_on_durable_evidence(self, pg_pool, wire) -> None:
+    async def test_a_rolled_back_hole_is_crossed_on_durable_evidence(
+        self, pg_pool, wire, canonical_event_schema
+    ) -> None:
         """The rollback half: bounded forward progress, from durable proof.
 
         The permanently absent id must not wedge the cursor forever — but
@@ -549,15 +553,8 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        await pg_pool.execute(
-            # RESTART IDENTITY: the hole math below reads ids 1..3 off a
-            # fresh log, and a plain TRUNCATE leaves the BIGSERIAL sequence
-            # at whatever earlier tests in this file consumed.
-            "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-            "event_replay_cursors, consumer_cursors, canonical_event_log, "
-            "canonical_event_stream_watermarks, canonical_event_projection_streams, "
-            "canonical_projection_failures RESTART IDENTITY"
-        )
+        # No TRUNCATE: the fixture's pristine schema is the fresh log the
+        # hole math reads; see the parametrised oracle above (#1871).
         container = await wire(_config(), pg_pool=pg_pool)
         delivered: list[int] = []
         container.handler_caller = self._ids_caller(delivered)
@@ -575,7 +572,12 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         )
 
         await container.durable_event_log.append("agent.created")  # id 1
-        holder = await asyncpg.connect(_require_postgres())
+        # The live-append holder joins the fixture's schema; see the
+        # parametrised oracle above (#1871).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
             await holder.execute("BEGIN")
             inflight_id = await holder.fetchval(
@@ -619,7 +621,7 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         return _caller
 
     async def test_a_lease_takeover_denies_the_old_replica_the_log_acknowledgement(
-        self, pg_pool, wire
+        self, pg_pool, wire, canonical_event_schema
     ) -> None:
         """Two replicas on two independent pools over one server. Replica A
         pauses mid-batch inside its handler; its lease lapses and replica B
@@ -633,12 +635,18 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        second_pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+        # The second replica's pool joins the fixture's schema: on the shared
+        # public database a bare pool was correct, but this suite isolates
+        # each test in its own schema (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
-            await pg_pool.execute(
-                "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-                "event_replay_cursors, consumer_cursors RESTART IDENTITY"
-            )
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
             replica_a = await wire(_config(), pg_pool=pg_pool)
             replica_b = await wire(_config(), pg_pool=second_pool)
             delivered_a: list[int] = []
@@ -730,7 +738,7 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
             await second_pool.close()
 
     async def test_a_takeover_between_the_advance_and_the_acknowledgement_publishes_the_authoritative_position(
-        self, pg_pool, wire
+        self, pg_pool, wire, canonical_event_schema
     ) -> None:
         """Replica B takes the lease over in the window between replica A's
         accepted primary advance and A's log acknowledgement. A acknowledges
@@ -744,12 +752,17 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        second_pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+        # The second replica's pool joins the fixture's schema; see the
+        # lease-takeover oracle above (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
-            await pg_pool.execute(
-                "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-                "event_replay_cursors, consumer_cursors RESTART IDENTITY"
-            )
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
             replica_a = await wire(_config(), pg_pool=pg_pool)
             replica_b = await wire(_config(), pg_pool=second_pool)
             delivered: list[int] = []

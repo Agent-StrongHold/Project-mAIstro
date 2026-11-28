@@ -494,9 +494,14 @@ class _SchemaConnection:
         return _event_schema_catalogue_rows(query)
 
     async def fetchval(self, query: str, *args: Any) -> Any:
-        # The approval schema reconciliation reads the live constraint
-        # catalog (#2405); this double answers "not the legacy shape" so
-        # the wiring test stays about wiring, not about DDL state.
+        # The readiness preflight asks the watermark (075) privilege
+        # questions through fetchval; the double answers granted. The
+        # approval schema reconciliation (#2405) reads the live constraint
+        # catalog through the same method -- this double answers "not the
+        # legacy shape" so the wiring test stays about wiring, not about
+        # DDL state.
+        if "has_table_privilege" in query:
+            return True
         return None
 
     def transaction(self) -> Any:
