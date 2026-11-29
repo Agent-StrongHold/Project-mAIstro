@@ -1,0 +1,9 @@
+[
+  {"slug": "m8m-harness-baseline", "title": "Shared experiment harness and single-agent baseline", "p": "P0"},
+  {"slug": "m8m-stopping-rules", "title": "Delegation stopping rules: when not to delegate", "p": "P1"},
+  {"slug": "m8m-ensemble-aggregation", "title": "Independent sampling then aggregation vs baseline", "p": "P1"},
+  {"slug": "m8m-topology-head-to-head", "title": "Hub-and-spoke vs peer/debate topology", "p": "P1"},
+  {"slug": "m8m-hierarchy-depth", "title": "Hierarchical delegation and depth economics", "p": "P2"},
+  {"slug": "m8m-composition-selection-context", "title": "Team composition, specialist selection, redundancy vs complementarity, shared context", "p": "P2"},
+  {"slug": "m8m-dispositions-closeout", "title": "Evidence synthesis and terminal dispositions", "p": "P3"}
+]
