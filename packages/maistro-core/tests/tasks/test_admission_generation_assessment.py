@@ -11,15 +11,15 @@ nothing there.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import dataclasses
 import json
 import logging
-import subprocess
-import sys
 import time
 import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from types import SimpleNamespace
 from typing import get_args
 
@@ -33,7 +33,7 @@ from maistro.runs.admission_identity import (
     LegacyAdmissionRecord,
     RootAdmissionEnvelope,
 )
-from maistro.tasks import admission_generation, idempotency, queue
+from maistro.tasks import admission_generation, idempotency, pg_admission, queue
 
 FP = "a" * 64
 FP_OTHER = "b" * 64
@@ -586,31 +586,46 @@ def test_new_variants_exist_only_on_the_new_path() -> None:
     )
 
 
-def test_existing_live_claim_flow_does_not_import_v2_classifier() -> None:
-    """Import spy: the live claim loop and the queue must not import the
-    inactive classifier — production activation belongs to the separately
-    reviewed #1845 integration change, and this test fails if any wiring
-    sneaks in through this leaf. The probe runs a fresh interpreter (this
-    test process has already imported the classifier itself, so only a
-    subprocess can observe the live modules' own transitive imports),
-    imports the live modules exactly as production does, and reports whether
-    the classifier landed in ``sys.modules``; the in-process namespace check
-    pins the same fact against the already-imported live modules."""
-    probe = (
-        "import json, sys"
-        "; import maistro.tasks.idempotency"
-        "; import maistro.tasks.queue"
-        "; print(json.dumps('maistro.tasks.admission_generation' in sys.modules))"
+def test_the_stage1_read_side_is_the_only_classifier_importer() -> None:
+    """Import spy, updated by the reviewed stage-1 consumption wiring.
+
+    The M1-B1 coordination contract (``docs/coordination/41-draft.md``, stage
+    1) made the live claim loop's read side the classifier's one runtime
+    consumer: ``tasks/idempotency.py`` imports it, decodes rows into the
+    #1851 record shapes, and consults it only where its verdicts govern the
+    live answers (inclusive expiry, payload mismatch, a bound row), deferring
+    everything else to the live assessment. The write side — takeover,
+    release, binding, expiry — still reads it nowhere, and neither do the
+    queue or the PG coordinator. This test fails if any module beyond that
+    one reviewed read side imports the classifier, so a third consumer
+    cannot sneak in without revisiting the contract here.
+    """
+    package_src = Path(__file__).resolve().parents[2] / "src" / "maistro"
+
+    def imports_classifier(node: ast.stmt) -> bool:
+        if isinstance(node, ast.ImportFrom):
+            return node.module == "maistro.tasks.admission_generation" or (
+                node.module == "maistro.tasks"
+                and any(alias.name == "admission_generation" for alias in node.names)
+            )
+        return isinstance(node, ast.Import) and any(
+            alias.name == "maistro.tasks.admission_generation" for alias in node.names
+        )
+
+    importers: list[Path] = []
+    for path in sorted(package_src.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if imports_classifier(node):
+                importers.append(path)
+    assert importers == [package_src / "tasks" / "idempotency.py"], (
+        "the #1852 classifier must keep exactly one production importer — the "
+        "stage-1 read side in tasks/idempotency.py; got "
+        + ", ".join(str(path.relative_to(package_src.parent)) for path in importers)
     )
-    imported = subprocess.run(
-        [sys.executable, "-c", probe],
-        capture_output=True,
-        text=True,
-        timeout=120,
-        check=True,
-    )
-    assert json.loads(imported.stdout.strip().splitlines()[-1]) is False
-    for live_module in (idempotency, queue):
+    # The namespace check still pins the modules it can see in-process: the
+    # queue and the PG coordinator name the classifier nowhere.
+    for live_module in (queue, pg_admission):
         assert "admission_generation" not in vars(live_module)
 
 

@@ -56,40 +56,23 @@ WORKFLOW_GLOB = ".github/workflows/*.yml"
 _EXCLUDED_PACKAGE_PYTHON = frozenset(
     {
         # Inactive contract leaves (not yet wired into any process entry point).
-        # `packages/maistro-core/src/maistro/runs/admission_identity.py` is an
-        # intentionally unreachable contract leaf (#1851): nothing imports it
-        # yet and a later, separately reviewed integration lands the runtime
-        # consumer. It is classified here rather than dispositioned unreachable
-        # because the reachability baseline may grow only behind a prior landed
-        # reachability authorization (two-merge rule); classifying it keeps the
-        # source-universe honest without expanding the ratchet baseline.
-        "packages/maistro-core/src/maistro/runs/admission_identity.py",
         # `packages/maistro-core/src/maistro/tasks/admission_codec.py` is an
         # intentionally unreachable contract leaf (#1893): nothing imports it
         # yet and a later, separately reviewed integration (the C consumer
-        # leaf) lands the runtime consumer. Classified here rather than
-        # dispositioned unreachable for the same two-merge-rule reason as
-        # admission_identity.py above.
-        "packages/maistro-core/src/maistro/tasks/admission_codec.py",
-        # `packages/maistro-core/src/maistro/tasks/admission_generation.py` is an
-        # intentionally unreachable contract leaf (#1852, parent #1845): the pure
-        # replay-generation classifier `_assess`, which nothing imports by design
-        # until the separately reviewed #1845 backend integration lands the
-        # runtime consumer. Classified here for the same two-merge-rule reason as
-        # admission_identity.py (#1851) and admission_codec.py (#1893) above —
-        # the two sibling leaves of the same parent, which merged with exactly
-        # this classification.
+        # leaf) lands the runtime consumer. It is classified here rather than
+        # dispositioned unreachable because the reachability baseline may grow
+        # only behind a prior landed reachability authorization (two-merge
+        # rule); classifying it keeps the source-universe honest without
+        # expanding the ratchet baseline.
         #
-        # This is a source-universe classification, not an activation claim and
-        # not a ratchet edit: no caller, re-export, whitelist row, baseline row
-        # or authorization is added, quality/*.json is untouched, and the module
-        # docstring, its suite and the #1852 staging note all still state the
-        # leaf is unwired. #1852's ban on suppressions added "to make this leaf
-        # independently green" is honoured in substance — nothing here asserts
-        # the classifier runs, and every *unclassified* new module still fails
-        # this gate closed. When the #1845 integration lands the consumer, that
-        # change should prune this entry so the graph reports the module again.
-        "packages/maistro-core/src/maistro/tasks/admission_generation.py",
+        # The sibling #1851 vocabulary leaf
+        # `packages/maistro-core/src/maistro/runs/admission_identity.py` was
+        # pruned from this set when the #41 stage-1 consumption wiring landed
+        # its first runtime consumer (the claim loop's read side imports the
+        # published names through `maistro.runs`), exactly as #1852's
+        # `admission_generation.py` was at the same commit; the entry returns
+        # here only if that consumer is reverted.
+        "packages/maistro-core/src/maistro/tasks/admission_codec.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",
