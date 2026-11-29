@@ -94,7 +94,7 @@ def test_the_build_smoke_still_pins_the_contract_version_and_identity() -> None:
     text = _dockerfile()
     assert "assert sys.version_info[:3] == (3, 13, 18)" in text
     for arg in (
-        "ARG BIP_UTILS_VERSION=2.12.2",
+        "ARG BIP_UTILS_VERSION=2.13.0",
         "ARG COINCURVE_VERSION=21.0.0",
         "ARG PYNACL_VERSION=1.6.2",
     ):
