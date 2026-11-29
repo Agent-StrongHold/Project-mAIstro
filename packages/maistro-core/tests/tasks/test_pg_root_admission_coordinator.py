@@ -12,8 +12,10 @@ release work for a successor. These tests pin, at the coordinator's own seam
   shared 409, a bound row replays without minting, an unbound row from
   another generation is refused without inserting or deleting;
 - the ambiguity rule: a connection failure inside the transaction is resolved
-  by rereading the durable row on a fresh connection — bound means replay,
-  unbound means the error stands (the caller's release stays honest);
+  by rereading the durable row on a fresh connection — the caller's own bound
+  generation means replay, a foreign or successor generation's binding is
+  never adopted and the error stands, as does an unbound row (the caller's
+  release stays honest);
 - the fenced release: only the caller's own unbound generation is deletable.
 
 These are decision tests, not PG durability proof: the statement shapes are
@@ -22,6 +24,7 @@ exercised, the server's transaction semantics are not re-implemented here.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -304,6 +307,61 @@ async def test_an_ambiguous_commit_rereads_and_replays_when_bound() -> None:
     assert len(pool.conns) == 2  # the reread is a new connection
 
 
+async def test_an_ambiguous_commit_never_replays_a_foreign_fingerprints_binding() -> None:
+    """The caller's COMMIT answer was lost — but the row the reread finds is a
+    new generation: the key's window expired and a different payload legally
+    bound it. Recovery must verify the caller's own generation before
+    replaying; a foreign Run/receipt is never this caller's answer (#1845 B)."""
+    pool = _Pool()
+    pool.reject_concurrent_acquire = True
+    inserts = _Inserts()
+    inserts.raise_after = 0
+    pool.row_results.append(_row(_claim()))
+    pool.execute_tags.append("INSERT 0 1")
+    generation_us = int(DEFAULT_REPLAY_WINDOW.total_seconds()) * _US
+    foreign = replace(
+        _claim(fingerprint="a-different-payload"),
+        claim_token="foreign-token",
+        task_id="t-foreign",
+        run_id="r-foreign",
+        completed_at_us=_T0_US + generation_us + 5 * _US,
+        created_at_us=_T0_US + generation_us + 4 * _US,
+        expires_at_us=_T0_US + 2 * generation_us + 4 * _US,
+        lease_expires_at_us=_T0_US
+        + generation_us
+        + 4 * _US
+        + int(PENDING_LEASE.total_seconds()) * _US,
+    )
+    pool.row_results.append(_row(foreign))
+
+    with pytest.raises(asyncpg.InterfaceError):
+        await _bind(pool, _claim(), inserts=inserts)
+    assert len(pool.conns) == 2  # the reread still ran, on a fresh connection
+
+
+async def test_an_ambiguous_commit_never_replays_a_successors_generation() -> None:
+    """Even the same payload bound by another generation is not this caller's
+    committed work: the caller's own transaction rolled back, and the bound
+    row carries a successor's token and stamps. The reread answers only the
+    caller's own commit — never another owner's binding under this key."""
+    pool = _Pool()
+    pool.reject_concurrent_acquire = True
+    inserts = _Inserts()
+    inserts.raise_after = 0
+    pool.row_results.append(_row(_claim()))
+    pool.execute_tags.append("INSERT 0 1")
+    successor_bound = replace(
+        _successor(),
+        task_id="t-successor",
+        run_id="r-successor",
+        completed_at_us=_T0_US + 3 * _US,
+    )
+    pool.row_results.append(_row(successor_bound))
+
+    with pytest.raises(asyncpg.InterfaceError):
+        await _bind(pool, _claim(), inserts=inserts)
+
+
 async def test_an_ambiguous_commit_with_an_unbound_row_reraises() -> None:
     pool = _Pool()
     inserts = _Inserts()
@@ -365,6 +423,24 @@ async def test_the_fenced_release_refuses_a_superseded_generation() -> None:
 
     # The DELETE's WHERE clause is the fence: with the successor's stamps
     # stored, the late owner's values match nothing, so the tag reports 0.
+    pool.execute_tags.append("DELETE 0")
+    assert await coordinator.release_claim("scope", _claim()) is False
+
+
+async def test_the_fenced_release_refuses_a_lease_rotated_successor() -> None:
+    """With generation-preserving takeovers the successor keeps created_at
+    and rotates the token and the lease; the fence must still refuse. The
+    lease stamp is part of the owner fence precisely so a takeover inside
+    the fixed window cannot be released by the owner it superseded."""
+    pool = _Pool()
+    coordinator = PgRootAdmissionCoordinator(pool, insert_run=_Inserts())
+    rotated = replace(
+        _claim(),
+        claim_token="successor-token",
+        lease_expires_at_us=_T0_US + 2 * int(PENDING_LEASE.total_seconds()) * _US,
+    )
+    pool.row_results.append(_row(rotated))
+
     pool.execute_tags.append("DELETE 0")
     assert await coordinator.release_claim("scope", _claim()) is False
 
