@@ -90,8 +90,10 @@ EXPECTED_TABLES = frozenset(
         # The canonical-Envelope -> durable-log projection (#2506, 074): the
         # per-stream replay cursor beside the canonical watermark table it
         # reads, and the bounded poison bookkeeping for events whose log
-        # append keeps failing.
+        # append keeps failing. 075 puts that watermark table itself in the
+        # chain: append allocates and advances it, so Alembic owns its DDL.
         "canonical_event_projection_streams",
+        "canonical_event_stream_watermarks",
         "canonical_projection_failures",
         "consumer_cursors",
         # The canonical execution spine (012) and the template registry it

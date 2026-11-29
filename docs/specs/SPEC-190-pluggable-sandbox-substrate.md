@@ -68,22 +68,29 @@ migration.
 ```python
 class SandboxHandle(Protocol):
     id: str
-    async def exec(self, argv: list[str], *, timeout_s: float, stdin: bytes | None = None) -> ExecResult: ...
+
+    async def exec(
+        self, argv: list[str], *, timeout_s: float, stdin: bytes | None = None
+    ) -> ExecResult: ...
     async def write_file(self, path: str, data: bytes) -> None: ...
     async def read_file(self, path: str) -> bytes: ...
     async def stop(self) -> None: ...
 
+
 class SandboxProtocol(Protocol):
     async def spawn(self, spec: SandboxSpec) -> SandboxHandle: ...
-    def capabilities(self) -> SandboxCapabilities: ...   # isolation level, kvm_required, max_mem, net policy
+    def capabilities(
+        self,
+    ) -> SandboxCapabilities: ...  # isolation level, kvm_required, max_mem, net policy
+
 
 @dataclass(frozen=True)
 class SandboxSpec:
-    image_ref: str                 # OCI ref or rootfs id
-    workspace: WorkspaceMount      # read-write scratch; host paths never bind-mounted raw
-    network: NetPolicy             # default DENY; explicit egress allowlist
-    limits: ResourceLimits         # cpu, mem, pids, wall-clock
-    env: Mapping[str, str]         # already passed through env_sanitize
+    image_ref: str  # OCI ref or rootfs id
+    workspace: WorkspaceMount  # read-write scratch; host paths never bind-mounted raw
+    network: NetPolicy  # default DENY; explicit egress allowlist
+    limits: ResourceLimits  # cpu, mem, pids, wall-clock
+    env: Mapping[str, str]  # already passed through env_sanitize
 ```
 
 `SandboxCapabilities.isolation` is an enum, ordered weakest → strongest:
@@ -176,3 +183,5 @@ environment; privilege boundaries follow SPEC-012.
   converged on the selector (`maistro.sandbox.backends.*` are the backends).
 - SPEC-011 (vault), SPEC-012 (privilege separation), SPEC-013 (reactor), SPEC-184 (capability platform).
 - Firecracker, Kata Containers, Cloud Hypervisor, Microsoft Hyperlight (substrate candidates).
+
+<!-- ac-state: decision-unproven SPEC-190 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->
