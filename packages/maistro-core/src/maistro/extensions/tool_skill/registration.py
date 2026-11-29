@@ -35,6 +35,7 @@ from importlib import import_module
 from typing import Any
 
 from maistro.capabilities.binding import Binding
+from maistro.capabilities.providers.extension_attribution import ExtensionAttribution
 from maistro.extensions.tool_skill.contracts import (
     ContractError,
     ExtensionContract,
@@ -93,11 +94,22 @@ class ToolAccessPolicy:
 
 @dataclass(frozen=True)
 class RegisteredExtensionTool:
-    """One registered third-party tool and everything policy needs about it."""
+    """One registered third-party tool and everything policy needs about it.
+
+    ``attribution`` (M9-I1, #976) is the host-asserted exact installed
+    identity — name, version, publisher, and both package and manifest
+    digests — built from the canonical install record, never from anything
+    the package declared about itself at call time. It is optional so hosts
+    that install through a seam without a digest-carrying record keep
+    working; when present, every evidence surface this seam produces (the
+    Binding snapshot, the Invocation record, the terminal audit event, and
+    the dispatch log line) names the exact package that caused the effect.
+    """
 
     contract: ExtensionContract
     entrypoint: ToolEntrypoint
     handler: Any  # the callable the entrypoint names; loaded by the host
+    attribution: ExtensionAttribution | None = None
 
     @property
     def tool_id(self) -> str:
@@ -159,6 +171,7 @@ class ExtensionToolCatalog:
         *,
         handler: Any,
         granted_permissions: Collection[str] | None = None,
+        attribution: ExtensionAttribution | None = None,
     ) -> RegisteredExtensionTool:
         """Register one tool-family package.
 
@@ -173,6 +186,15 @@ class ExtensionToolCatalog:
         is refused here, so runtime Bindings can never carry authority that
         was not presented at inspect/authorize. ``None`` skips the check
         for hosts that authorize through another seam.
+
+        ``attribution`` (M9-I1, #976) is the exact installed identity for
+        this package, built from the canonical install record (see
+        :func:`maistro.extensions.attribution.attribution_from_install_record`
+        and :func:`maistro.extensions.attribution.attribution_from_governed_install`).
+        It is validated fail-closed against the contract: a payload naming a
+        different id, version, publisher, or manifest digest is a registration
+        error, never silently narrowed into the evidence this registration
+        will produce.
         """
         if contract.family != ExtensionFamily.TOOL:
             raise RegistrationError(
@@ -191,14 +213,10 @@ class ExtensionToolCatalog:
                     f"{contract.extension_id}: contract requests authority the "
                     f"install record never granted: {', '.join(ungranted)}"
                 )
+        _require_matching_identity(contract, attribution)
         existing = self._tools.get(contract.extension_id)
         if existing is not None:
-            if (
-                existing.contract.version == contract.version
-                and existing.contract.manifest_sha256 == contract.manifest_sha256
-                and existing.entrypoint == entrypoint
-                and existing.handler is handler
-            ):
+            if _is_same_registration(existing, contract, entrypoint, handler, attribution):
                 return existing
             raise RegistrationError(
                 f"{contract.extension_id}: already registered as "
@@ -206,7 +224,10 @@ class ExtensionToolCatalog:
                 "install lifecycle, not a registration overwrite"
             )
         registered = RegisteredExtensionTool(
-            contract=contract, entrypoint=entrypoint, handler=handler
+            contract=contract,
+            entrypoint=entrypoint,
+            handler=handler,
+            attribution=attribution,
         )
         self._tools[registered.tool_id] = registered
         return registered
@@ -245,26 +266,98 @@ class ExtensionToolCatalog:
         The Binding carries the host classification in ``config["effect"]``
         and the manifest permissions in ``config["permissions"]``, so every
         downstream policy evaluator reasons from host-computed facts rather
-        than from anything the extension said at call time.
+        than from anything the extension said at call time. When the tool was
+        registered with an install-record attribution (M9-I1, #976), the
+        version-tagged ``extension_attribution`` payload rides beside them:
+        the governed seam snapshots it into the Invocation record and the
+        terminal audit event's ``provenance["extension"]``, next to the
+        canonical caller identity and never inside the correlation
+        namespace.
         """
+        config: dict[str, Any] = {
+            "extension": tool.tool_id,
+            "version": tool.contract.version,
+            "manifest_sha256": tool.contract.manifest_sha256,
+            "effect": tool.reversibility,
+            "permissions": {
+                "capabilities": list(tool.contract.capabilities),
+                "network_allow": list(tool.contract.network_allow),
+                "network_ports": list(tool.contract.network_ports),
+                "secret_refs": list(tool.contract.secret_refs),
+            },
+        }
+        if tool.attribution is not None:
+            config["extension_attribution"] = tool.attribution.to_payload()
         return Binding(
             workspace_id=workspace_id,
             project_id=project_id,
             node_id=node_id,
             capability=tool.capability,
-            config={
-                "extension": tool.tool_id,
-                "version": tool.contract.version,
-                "manifest_sha256": tool.contract.manifest_sha256,
-                "effect": tool.reversibility,
-                "permissions": {
-                    "capabilities": list(tool.contract.capabilities),
-                    "network_allow": list(tool.contract.network_allow),
-                    "network_ports": list(tool.contract.network_ports),
-                    "secret_refs": list(tool.contract.secret_refs),
-                },
-            },
+            config=config,
             policy_refs=policy_refs,
+        )
+
+
+def _is_same_registration(
+    existing: RegisteredExtensionTool,
+    contract: ExtensionContract,
+    entrypoint: ToolEntrypoint,
+    handler: Any,
+    attribution: ExtensionAttribution | None,
+) -> bool:
+    """Whether this registration is the idempotent re-registration of ``existing``.
+
+    The same installed identity re-registering is a no-op; anything else — a
+    different version, a different entrypoint or handler, or a different
+    attribution for the same contract — is an upgrade or a conflict, and
+    both go through the install lifecycle (#954), never a silent overwrite.
+    """
+    return (
+        existing.contract.version == contract.version
+        and existing.contract.manifest_sha256 == contract.manifest_sha256
+        and existing.entrypoint == entrypoint
+        and existing.handler is handler
+        and existing.attribution == attribution
+    )
+
+
+def _require_matching_identity(
+    contract: ExtensionContract, attribution: ExtensionAttribution | None
+) -> None:
+    """Refuse an attribution that does not name this contract's identity.
+
+    The attribution is the host's evidence that *this* package caused an
+    effect; a payload naming a different id, version, publisher, or manifest
+    digest would let one package's effects wear another's identity. Every
+    field the contract independently pins must agree — the manifest digest
+    only when the host snapshotted one (an empty contract digest means the
+    host did not, and the install record's digest is then the only digest
+    fact). ``None`` registers an unattributed tool and checks nothing.
+    """
+    if attribution is None:
+        return
+    mismatches: list[str] = []
+    if attribution.extension_id != contract.extension_id:
+        mismatches.append(
+            f"extension id {attribution.extension_id!r} != contract id {contract.extension_id!r}"
+        )
+    if attribution.version != contract.version:
+        mismatches.append(
+            f"version {attribution.version!r} != contract version {contract.version!r}"
+        )
+    if attribution.publisher != contract.publisher:
+        mismatches.append(
+            f"publisher {attribution.publisher!r} != contract publisher {contract.publisher!r}"
+        )
+    if contract.manifest_sha256 and attribution.manifest_sha256 != contract.manifest_sha256:
+        mismatches.append(
+            f"manifest digest {attribution.manifest_sha256!r} != contract digest "
+            f"{contract.manifest_sha256!r}"
+        )
+    if mismatches:
+        raise RegistrationError(
+            f"{contract.extension_id}: attribution does not match the registered "
+            "identity: " + "; ".join(mismatches)
         )
 
 
