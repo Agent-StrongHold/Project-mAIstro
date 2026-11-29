@@ -70,13 +70,23 @@ for (const [key, count] of findings) {
     newWarnings.push(`${key}: ${count} findings (baseline ${baseline.counts[key] || 0})`);
   }
 }
+// A decrease must be recorded in the same PR. Merely logging it leaves the
+// old allowance available for a later PR to reintroduce cleared warning debt.
+const staleBaselines = [];
 for (const [key, count] of Object.entries(baseline.counts)) {
-  if (!findings.has(key)) console.log(`ratchet: ${key} cleared (was ${count})`);
+  const actual = findings.get(key) || 0;
+  if (actual < count) {
+    staleBaselines.push(`${key}: ${actual} findings (baseline ${count})`);
+  }
 }
 
 for (const { key, message } of errors) {
   console.error(`${key}:${message.line}:${message.column} ${message.message}`);
 }
 for (const warning of newWarnings) console.error(`new warning: ${warning}`);
-if (errors.length || newWarnings.length) process.exit(1);
+for (const stale of staleBaselines) console.error(`stale baseline: ${stale}`);
+if (staleBaselines.length) {
+  console.error("Reduce cleared warning allowances with npm run lint -- --write-baseline and review the diff.");
+}
+if (errors.length || newWarnings.length || staleBaselines.length) process.exit(1);
 console.log(`Frontend ESLint clean; ${findings.size} baselined warning groups remain.`);

@@ -35,8 +35,13 @@ Both frontend workspaces use `eslint-plugin-jsx-a11y`,
 `eslint-plugin-no-unsanitized`, and the React dangerous-HTML rule. Existing
 warning debt is recorded per file/rule in each workspace's
 `accessibility-baseline.json`, owned by `frontend-platform`, and expires
-2026-12-31. `scripts/lint-frontend.mjs` fails when any warning group grows, so
-new warnings cannot replace cleared debt.
+2026-12-31. `scripts/lint-frontend.mjs` fails when any warning group grows or
+when a decrease is not recorded in the baseline. After fixing warnings, run
+`npm run lint -- --write-baseline` in that workspace and review/commit the
+reduced counts in the same PR; CI never rewrites them. This prevents later
+PRs from reusing a cleared allowance. Counts are per file/rule, not individual
+finding identities: replacing a warning within the same group still requires
+code review.
 
 Raw HTML has one reviewed Conductor wrapper:
 `packages/hive-conductor/frontend/src/components/SanitizedDeckMarkup.tsx`.
