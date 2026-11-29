@@ -70,19 +70,27 @@ def _require_postgres() -> str:
     pytest.skip("MAISTRO_TEST_DATABASE_URL is unset; wiring a real pool needs a real server")
 
 
-async def test_backend_context_injects_one_postgres_event_store() -> None:
+async def test_backend_context_injects_one_postgres_event_store(
+    canonical_event_schema: str,
+) -> None:
     """A supplied `pg_pool` selects the PostgreSQL canonical EventStore (#1133).
 
     Types alone would pass against a dead pool: the appended event must reach
     the server and read back with the Workspace sequence the server assigned,
     proving governed effects hold no private in-memory event authority on the
-    PostgreSQL backend either.
+    PostgreSQL backend either. The pool joins the fixture's officially
+    migrated schema — readiness preflights, it never creates tables (#1871).
     """
     import asyncpg
 
     from maistro.events.pg_envelope import PgEventStore
 
-    pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+    pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=4,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
     try:
         context = await new_backend_effect_context(pg_pool=pool)
         from uuid import uuid4
