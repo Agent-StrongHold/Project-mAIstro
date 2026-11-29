@@ -47,6 +47,7 @@ from maistro.observability.metrics import (
 from maistro.runs.cancellation import CancellationDisposition, CancellationReceipt
 from maistro.runs.model import RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE
+from maistro.runs.task_kinds import resolve_direct_work
 from maistro.security.task_policy import TaskAcceptancePolicy, TaskPolicyDenied
 from maistro.tasks.admission import (
     TASK_ID_KEY,
@@ -742,15 +743,23 @@ class TaskQueue:
         not an admission failure to clean up — nothing was created. The owner
         follows the same precedence the receipt records (the authenticated
         caller, then the request's own user field). The agent name is the
-        declared ``agent_id``; task-type-only submissions accept under the
-        empty agent, which a policy can deny by naming it.
+        canonical execution target — ``resolve_direct_work`` with the same
+        registry admission uses — not the raw request field: policy must
+        judge what will run, or ``" artificer "`` and a ``task_type`` alone
+        would route around a denial that names ``artificer``.
         """
         if self._acceptance_policy is None:
             return
         owner = user_id or request.user_id or ""
-        agent_name = request.agent_id or ""
-        if not self._acceptance_policy.check_task_creation(owner, agent_name):
-            raise TaskPolicyDenied(owner, agent_name)
+        intents = getattr(self._admitter, "_intents", None)
+        work = resolve_direct_work(
+            description=request.description,
+            task_type=request.task_type,
+            agent_id=request.agent_id,
+            registry=intents,
+        )
+        if not self._acceptance_policy.check_task_creation(owner, work.agent_name):
+            raise TaskPolicyDenied(owner, work.agent_name)
 
     async def _scope_binding(self, workspace_id: str | None) -> tuple[str, str]:
         """Return the effective Workspace and Project for key scoping.

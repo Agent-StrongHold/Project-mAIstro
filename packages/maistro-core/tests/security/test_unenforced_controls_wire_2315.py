@@ -95,10 +95,45 @@ async def test_request_user_field_is_the_policy_subject_fallback() -> None:
     """Unauthenticated submissions policy-check under the request's own user
     field, matching the owner precedence the receipt records."""
     policy = InMemoryTaskAcceptancePolicy()
-    policy.deny_agent("mallory", "")
+    policy.deny_agent("mallory", "artificer")
     queue = TaskQueue(acceptance_policy=policy)
-    with pytest.raises(TaskPolicyDenied):
+    with pytest.raises(TaskPolicyDenied) as denied:
         await queue.submit(TaskCreate(description="x", user_id="mallory"))
+    # Neither agent_id nor task_type: admission still resolves a target —
+    # the intent registry's default agent — and policy judges that agent.
+    assert denied.value.agent_name == "artificer"
+
+
+async def test_policy_judges_the_normalized_execution_target() -> None:
+    """The gate sees what admission will run, not the raw request field.
+
+    resolve_direct_work strips ``agent_id`` and falls back to the intent
+    registry for task-type-only submissions, so an unnormalized alias or a
+    bare task_type must not route around a denial of the canonical name.
+    """
+    policy = InMemoryTaskAcceptancePolicy()
+    policy.deny_agent("mallory", "artificer")
+    queue = TaskQueue(acceptance_policy=policy)
+
+    # Unnormalized agent_id: stripped before the policy sees it.
+    with pytest.raises(TaskPolicyDenied) as denied:
+        await queue.submit(
+            TaskCreate(description="ship it", agent_id=" artificer "),
+            user_id="mallory",
+        )
+    assert denied.value.agent_name == "artificer"
+
+    # Task-type-only submissions resolve through the same registry as
+    # admission: "code" routes to artificer, so the denial holds.
+    with pytest.raises(TaskPolicyDenied) as denied:
+        await queue.submit(
+            TaskCreate(description="ship it", task_type="code"),
+            user_id="mallory",
+        )
+    assert denied.value.agent_name == "artificer"
+
+    assert queue._tasks == {}
+    assert queue._pending.empty()
 
 
 # --- trust boundary grants on the sandbox tool path -------------------------

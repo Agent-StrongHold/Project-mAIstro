@@ -234,9 +234,7 @@ class TestStreamTaskEndpoint:
             auth_module, "build_auth_providers", lambda settings: [_CookieProvider()]
         )
         app = _make_app()
-        settings = Settings(
-            api_keys=["ops:secret"], cors_origins=["http://testserver"]
-        )
+        settings = Settings(api_keys=["ops:secret"], cors_origins=["http://testserver"])
         app.dependency_overrides[get_settings] = lambda: settings
         queue = TaskQueue()
         app.dependency_overrides[get_task_queue] = lambda: queue
@@ -281,9 +279,7 @@ class TestStreamTaskEndpoint:
             auth_module, "build_auth_providers", lambda settings: [_CookieProvider()]
         )
         app = _make_app()
-        settings = Settings(
-            api_keys=["ops:secret"], cors_origins=["http://testserver"]
-        )
+        settings = Settings(api_keys=["ops:secret"], cors_origins=["http://testserver"])
         app.dependency_overrides[get_settings] = lambda: settings
         client = TestClient(app)
         with (
