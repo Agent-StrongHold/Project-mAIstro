@@ -148,7 +148,7 @@ COPY extensions/ extensions/
 # so the test tools it carried (pytest, hypothesis) also leave the image.
 # setuptools stays an EXACT pin (the lock's own setuptools version, satisfying
 # the >= 78.1.1 security floor) — a pin, not a resolution.
-ARG BIP_UTILS_VERSION=2.12.2
+ARG BIP_UTILS_VERSION=2.13.0
 ARG COINCURVE_VERSION=21.0.0
 ARG PYNACL_VERSION=1.6.2
 RUN uv export --locked --package hive-conductor \
