@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "pack-lifecycle-installable-identity",
+    "title": "Bridge Workspace-scoped pack lifecycle to installable publisher-namespaced packs",
+    "p": "P1"
+  },
+  {
+    "slug": "pack-upgrade-lineage-schema-preflight",
+    "title": "Pack upgrade version lineage with asset-schema preflight and explicit incompatibility refusal",
+    "p": "P2"
+  },
+  {
+    "slug": "pack-lifecycle-durable-store",
+    "title": "Durable pack lifecycle and install-record store with restart-safe audited transitions",
+    "p": "P2"
+  },
+  {
+    "slug": "pack-governed-http-surface",
+    "title": "Governed HTTP surface for Workspace pack lifecycle and UI extension projection",
+    "p": "P2"
+  },
+  {
+    "slug": "pack-removal-historical-provenance",
+    "title": "Pack removal without corrupting historical Runs/artifacts via pinned pack provenance",
+    "p": "P2"
+  },
+  {
+    "slug": "m9f-adr-and-two-pack-proof",
+    "title": "M9-F ADR plus two-pack end-to-end lifecycle proof claiming domain/UI families in Gate E",
+    "p": "P2"
+  }
+]

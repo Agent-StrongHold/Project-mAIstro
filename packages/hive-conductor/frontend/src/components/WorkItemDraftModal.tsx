@@ -83,8 +83,13 @@ export function WorkItemDraftModal({
         } else if (workType) {
           // Same as the list: a draft is suggested *within* a workspace, so
           // the confirm has a roster to resolve its agent against later.
+          // Without one there is nothing to suggest against, so say so
+          // instead of sending an empty id (#1427).
+          if (!activeWorkspaceId) {
+            throw new Error("Select a workspace first: a draft is suggested within one.");
+          }
           const res = await apiPost<{ draft: WorkItemDraft }>(
-            `/v1/work-items/suggest?workspace_id=${encodeURIComponent(activeWorkspaceId ?? "")}`,
+            `/v1/work-items/suggest?workspace_id=${encodeURIComponent(activeWorkspaceId)}`,
             {
               work_type: workType,
               reason: reason ?? "",
@@ -108,12 +113,14 @@ export function WorkItemDraftModal({
     return () => {
       cancelled = true;
     };
-  }, [initialDraftId, workType, reason, hint, loadDraft, onClose, toast]);
+  }, [initialDraftId, workType, reason, hint, loadDraft, onClose, toast, activeWorkspaceId]);
 
   if (loading || !draft) {
     return (
       <ModalShell title="Jira work item" onClose={onClose}>
-        <div style={{ fontFamily: "var(--mono)", fontSize: 12, padding: 24 }}>Loading draft…</div>
+        <div role="status" style={{ fontFamily: "var(--mono)", fontSize: 12, padding: 24 }}>
+          Loading draft…
+        </div>
       </ModalShell>
     );
   }
@@ -199,14 +206,16 @@ export function WorkItemDraftModal({
             <div key={q.id} style={{ marginBottom: 10 }}>
               <label style={{ fontFamily: "var(--mono)", fontSize: 12, display: "block", marginBottom: 4 }}>
                 {q.question}
-                {q.required ? " *" : ""}
+                {q.required ? <span aria-hidden="true"> *</span> : null}
+                <input
+                  className="input-field"
+                  style={{ width: "100%", display: "block", marginTop: 4 }}
+                  value={answers[q.id] ?? q.answer}
+                  onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
+                  required={q.required}
+                  aria-required={q.required}
+                />
               </label>
-              <input
-                className="input-field"
-                style={{ width: "100%" }}
-                value={answers[q.id] ?? q.answer}
-                onChange={(e) => setAnswers((prev) => ({ ...prev, [q.id]: e.target.value }))}
-              />
             </div>
           ))}
           <button
@@ -348,27 +357,27 @@ function FieldRow({
     <div style={{ marginBottom: 10 }}>
       <label style={{ fontFamily: "var(--mono)", fontSize: 12, display: "block", marginBottom: 4 }}>
         {label}
+        {multiline ? (
+          <textarea
+            className="input-field"
+            rows={4}
+            style={{ width: "100%", display: "block", marginTop: 4 }}
+            value={local}
+            disabled={disabled}
+            onChange={(e) => setLocal(e.target.value)}
+            onBlur={() => onChange(local)}
+          />
+        ) : (
+          <input
+            className="input-field"
+            style={{ width: "100%", display: "block", marginTop: 4 }}
+            value={local}
+            disabled={disabled}
+            onChange={(e) => setLocal(e.target.value)}
+            onBlur={() => onChange(local)}
+          />
+        )}
       </label>
-      {multiline ? (
-        <textarea
-          className="input-field"
-          rows={4}
-          style={{ width: "100%" }}
-          value={local}
-          disabled={disabled}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={() => onChange(local)}
-        />
-      ) : (
-        <input
-          className="input-field"
-          style={{ width: "100%" }}
-          value={local}
-          disabled={disabled}
-          onChange={(e) => setLocal(e.target.value)}
-          onBlur={() => onChange(local)}
-        />
-      )}
     </div>
   );
 }

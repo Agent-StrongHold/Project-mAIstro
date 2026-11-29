@@ -1,0 +1,8 @@
+[
+  {"slug":"m9c-resolution-lock-closeout","title":"Prove deterministic resolution, cycle/conflict rejection, and reproducible lock state end to end","p":"P2"},
+  {"slug":"m9c-negotiation-deprecation-closeout","title":"Prove metadata-only contract negotiation, explicit degradation, and enforced deprecation timelines","p":"P2"},
+  {"slug":"m9c-upgrade-preflight-closeout","title":"Prove host-upgrade preflight from lock state with distinct warnings and strict-policy blockers","p":"P2"},
+  {"slug":"m9c-private-import-boundary-proof","title":"Prove compatibility never relies on private imports via the closed namespace gate","p":"P3"},
+  {"slug":"m9c-lifecycle-proof-compat-stages","title":"Add M9-C resolution/conflict/preflight stages to the end-to-end lifecycle proof","p":"P2"},
+  {"slug":"m9c-epic-convergence","title":"Consolidate executed acceptance evidence and reconcile residuals for epic closeout","p":"P3"}
+]

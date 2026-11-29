@@ -13,8 +13,10 @@ an individual component.
   desktop widths. The 320px layout must not require horizontal scrolling for
   ordinary forms or navigation.
 - **Typography:** body text is `1rem` (16px); secondary or metadata text is at
-  least `0.75rem` (12px). Text may scale to 200% without clipping or loss of
-  function. The source gate rejects numeric text declarations below 12px.
+  least `0.75rem` (12px) — the same floor the Workspace design tokens declare
+  (`--text-xs` / `--text-floor`). Text may scale to 200% without clipping or
+  loss of function. The source gate rejects numeric text declarations below
+  12px.
 - **Controls:** buttons, inputs, selects, textareas, and explicit button roles
   have a minimum 44px block dimension. Compact icon controls also provide a
   persistent accessible name.
@@ -43,11 +45,15 @@ PRs from reusing a cleared allowance. Counts are per file/rule, not individual
 finding identities: replacing a warning within the same group still requires
 code review.
 
-Raw HTML has one reviewed Conductor wrapper:
-`packages/hive-conductor/frontend/src/components/SanitizedDeckMarkup.tsx`.
-It calls the allowlist sanitizer before the React sink and is reserved for
-presentation-only deck markup. Product UI must render untrusted text as React
-text nodes instead.
+Raw HTML has one reviewed Conductor boundary: the #768 trust boundary in
+`packages/hive-conductor/frontend/src/lib/visualArtifactRenderer.tsx`. Its three
+sinks (`SanitizedVisualArtifact`, `writeSanitizedVisualArtifact`,
+`createSanitizedVisualArtifactFragment`) all pass untrusted markup through the
+two-pass allowlist sanitizer before any DOM insertion and document the trust
+decision at each site; `visual-artifact-boundary.spec.ts` fails any second
+boundary, and the source gate fails any sink outside the boundary. The legacy
+`deckSanitizer` API is a thin delegate to the same boundary. Product UI must
+render untrusted text as React text nodes instead.
 
 The CI workflow runs the source floor gate, both ESLint ratchets, component
 build/tests, and the representative Playwright suite. Browser journeys use

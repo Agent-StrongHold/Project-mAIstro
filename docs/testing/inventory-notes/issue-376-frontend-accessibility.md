@@ -15,3 +15,16 @@ Follow-up: these two cases now live in
 collects them. The original `scripts/tests/...` inventory key was not a
 registered suite and made the inventory gate fail; this note now names the
 existing `tests/` suite rather than adding a new collection authority.
+
+Develop-sync reconciliation (merge of origin/develop a231d3c08): the Conductor
+frontend was redesigned upstream and the one reviewed HTML boundary moved to
+`src/lib/visualArtifactRenderer.tsx` (#768 one-sink contract, enforced by
+`visual-artifact-boundary.spec.ts`). The retired `SanitizedDeckMarkup.tsx`
+wrapper is dropped in favor of that boundary and the source gate's allowlist
+names it; both workspaces' `accessibility-baseline.json` are regenerated against
+the merged tree (`--write-baseline`), so every warning group carried across the
+merge matches a real current finding. The floors land on the redesign in
+`src/index.css` (declared `--a11y-*` tokens, 44px control floor, visible focus)
+and sub-12px text the redesign itself had re-introduced (0.63rem/11px/0.6rem)
+was raised back to the 12px floor. No test counts change in this note: the
+gate/ratchet suites above are untouched (+2/+8 stand).

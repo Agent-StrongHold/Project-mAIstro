@@ -48,7 +48,11 @@ def check_frontend(frontend: Path) -> list[str]:
     if data.get("expires") != "2026-12-31":
         failures.append(f"{baseline.relative_to(ROOT)}: expiry must be 2026-12-31")
 
-    allowed_raw_html = frontend / "src/components/SanitizedDeckMarkup.tsx"
+    # The one reviewed HTML sink: the #768 trust boundary. Every sink form in
+    # this module sanitizes through sanitizeVisualArtifactMarkup and documents
+    # trust; visual-artifact-boundary.spec.ts fails any second boundary, and
+    # this gate fails any sink outside the boundary.
+    allowed_raw_html = frontend / "src/lib/visualArtifactRenderer.tsx"
     for path in (frontend / "src").rglob("*"):
         if path.suffix not in SOURCE_SUFFIXES:
             continue

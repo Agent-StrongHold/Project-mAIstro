@@ -29,33 +29,78 @@ export default function Memory() {
   async function createEntry() {
     if (!form.key.trim()) return;
     try {
-      await apiPost("/v1/memory/entries", { key: form.key.trim(), value: form.value, namespace: form.namespace, tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean) });
+      const created = await apiPost<Entry>("/v1/memory/entries", { key: form.key.trim(), value: form.value, namespace: form.namespace, tags: form.tags.split(",").map((t) => t.trim()).filter(Boolean) });
+      setEntries((prev) => [...prev, created]);
       setCreating(false);
       setForm({ key: "", value: "", namespace: "general", tags: "" });
-      await load();
       toast("Entry created", "ok");
     } catch { toast("Failed to create", "error"); }
   }
 
+  // Optimistic update (#1422): the edited fields are applied to local state
+  // and `sel` before the PUT resolves, reconciled with the server's record
+  // on success, and rolled back to the pre-edit entry on failure. Every
+  // write to `entries`/`sel` here is guarded by object identity against the
+  // exact `optimistic` snapshot this call created, so an in-flight request
+  // that resolves after a newer edit (or a delete) of the same entry can't
+  // clobber the newer state with its own stale one.
   async function updateEntry() {
     if (!sel) return;
+    const previous = sel;
+    const tags = editForm.tags ? editForm.tags.split(",").map((t) => t.trim()).filter(Boolean) : previous.tags;
+    const optimistic: Entry = { ...previous, key: editForm.key || previous.key, value: editForm.value || previous.value, tags };
+    setEntries((prev) => prev.map((e) => (e.id === previous.id ? optimistic : e)));
+    setSel(optimistic);
+    setEditing(false);
     try {
-      const updated = await apiPut<Entry>(`/v1/memory/entries/${sel.id}`, { key: editForm.key || undefined, value: editForm.value || undefined, tags: editForm.tags ? editForm.tags.split(",").map((t) => t.trim()).filter(Boolean) : undefined });
-      setSel(updated);
-      setEditing(false);
-      await load();
+      const updated = await apiPut<Entry>(`/v1/memory/entries/${previous.id}`, { key: editForm.key || undefined, value: editForm.value || undefined, tags: editForm.tags ? tags : undefined });
+      // `setEntries` cannot be conditioned on "is this still current" from out
+      // here: whether the updater above already ran is not observable
+      // synchronously, so the only reliable check is inside `setSel`'s own
+      // updater, which React always calls with the true current value.
+      setSel((current) => {
+        if (current !== optimistic) return current;
+        setEntries((prev) => prev.map((e) => (e === optimistic ? updated : e)));
+        return updated;
+      });
       toast("Entry updated", "ok");
-    } catch { toast("Failed to update", "error"); }
+    } catch {
+      setSel((current) => {
+        if (current !== optimistic) return current;
+        setEntries((prev) => prev.map((e) => (e === optimistic ? previous : e)));
+        setEditing(true);
+        return previous;
+      });
+      toast("Failed to update", "error");
+    }
   }
 
+  // Optimistic delete (#1422): the row and any matching `sel` are cleared
+  // before the DELETE resolves, and reinserted at their old index on
+  // failure. `sel` is only restored if it is still empty -- if the user
+  // picked a different entry while the DELETE was in flight, that newer
+  // selection is left alone.
   async function deleteEntry(id: string) {
+    const index = entries.findIndex((e) => e.id === id);
+    const removed = index !== -1 ? entries[index] : null;
+    const wasSelected = sel?.id === id;
+    setEntries((prev) => prev.filter((e) => e.id !== id));
+    if (wasSelected) setSel(null);
+    setDeleteTarget(null);
     try {
       await apiDelete(`/v1/memory/entries/${id}`);
-      if (sel?.id === id) setSel(null);
-      await load();
       toast("Entry deleted", "ok");
-    } catch { toast("Failed to delete", "error"); }
-    setDeleteTarget(null);
+    } catch {
+      if (removed) {
+        setEntries((prev) => {
+          const next = [...prev];
+          next.splice(Math.min(index, next.length), 0, removed);
+          return next;
+        });
+        if (wasSelected) setSel((current) => (current === null ? removed : current));
+      }
+      toast("Failed to delete", "error");
+    }
   }
 
   function startEdit(e: Entry) {
@@ -105,17 +150,17 @@ export default function Memory() {
         )}
 
         <div style={{ display: "flex", gap: 4, marginBottom: 10, flexWrap: "wrap" }}>
-          <span className={`hex-badge${!nsFilter ? " hex-badge-ok" : ""}`} style={{ cursor: "pointer" }} onClick={() => setNsFilter("")}>all ({entries.length})</span>
+          <button type="button" className={`hex-badge${!nsFilter ? " hex-badge-ok" : ""}`} aria-pressed={!nsFilter} style={{ cursor: "pointer", border: 0 }} onClick={() => setNsFilter("")}>all ({entries.length})</button>
           {namespaces.map((ns) => (
-            <span key={ns} className={`hex-badge${nsFilter === ns ? " hex-badge-ok" : ""}`} style={{ cursor: "pointer" }} onClick={() => setNsFilter(ns)}>
+            <button type="button" key={ns} className={`hex-badge${nsFilter === ns ? " hex-badge-ok" : ""}`} aria-pressed={nsFilter === ns} style={{ cursor: "pointer", border: 0 }} onClick={() => setNsFilter(ns)}>
               {ns} ({entries.filter((e) => e.namespace === ns).length})
-            </span>
+            </button>
           ))}
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           {filtered.map((e) => (
-            <div key={e.id} className="card" onClick={() => { setSel(e); setEditing(false); }} style={{ cursor: "pointer", borderColor: sel?.id === e.id ? "var(--accent)" : undefined }}>
+            <article key={e.id} className="card" style={{ borderColor: sel?.id === e.id ? "var(--accent)" : undefined }}>
               <div style={{ display: "grid", gridTemplateColumns: "1fr auto", gap: 8, alignItems: "center" }}>
                 <div>
                   <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--accent)" }}>{e.key}</div>
@@ -131,7 +176,10 @@ export default function Memory() {
                   {e.tags.map((t) => <Hex key={t} variant="">{t}</Hex>)}
                 </div>
               )}
-            </div>
+              <button type="button" className="btn" onClick={() => { setSel(e); setEditing(false); }} style={{ marginTop: 8, fontSize: 9, padding: "2px 8px" }} aria-label={`Open memory entry ${e.key}`}>
+                View entry
+              </button>
+            </article>
           ))}
           {filtered.length === 0 && <div style={{ fontFamily: "var(--hand)", fontSize: 16, color: "var(--pencil)", padding: 20 }}>no entries{search || nsFilter ? " match filter" : ""}</div>}
         </div>
@@ -144,7 +192,7 @@ export default function Memory() {
             <div style={{ display: "flex", gap: 4 }}>
               {!editing && <button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => startEdit(sel)}>edit</button>}
               <button className="btn" style={{ fontSize: 12, padding: "2px 8px", borderColor: "var(--danger)", color: "var(--danger)" }} onClick={() => setDeleteTarget(sel)}>delete</button>
-              <span className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setSel(null); setEditing(false); }}>close</span>
+              <button type="button" className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => { setSel(null); setEditing(false); }}>close</button>
             </div>
           </div>
 

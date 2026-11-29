@@ -32,7 +32,6 @@ history:
 
 # ADR-029: Networking & Identity Substrate — Pluggable transport layer
 
-**Status:** Proposed
 **Date:** 2026-05-07
 **Depends on:** ADR-024 (DID/VC Identity), ADR-028 (Privilege Separation)
 
@@ -121,6 +120,7 @@ Dashboard configures per-endpoint. **Defaults: nothing public.** Operator opts i
 
 ```python
 from typing import Protocol
+
 
 class Substrate(Protocol):
     def name(self) -> str: ...
