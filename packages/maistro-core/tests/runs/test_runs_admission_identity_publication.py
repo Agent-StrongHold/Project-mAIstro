@@ -10,13 +10,15 @@ These tests pin two properties of that publication:
 - the published names are the module's own objects (a re-export, not a copy
   or a shadowing definition), and they are declared in the package's
   ``__all__``;
-- the leaf is still a leaf. Exactly two production edges import the module:
-  the package's own ``__init__`` (the publication) and the inactive #1852
-  classifier (``tasks/admission_generation.py``), which reads the identity
-  types without anything consuming it in turn. The live claim loop imports
-  neither, so the reachability the import graph now reports is a published
-  library surface plus an unconsumed contract leaf — not a runtime consumer
-  that quietly consumes the types.
+- the leaf's consumer set is exactly the reviewed one. Every production edge
+  into the vocabulary is enumerated below and must stay on that list. Stage 1
+  of the M1-B1 coordination contract (``docs/coordination/41-draft.md``)
+  grew the first runtime consumer: the live claim loop's read side
+  (``tasks/idempotency.py``) decodes existing rows into the published record
+  shapes and consults the #1852 classifier through them, deferring every
+  verdict the classifier does not govern to the live assessment. The codec
+  (#1893) and the classifier remain read-only leaves; no writer, SQL path or
+  HTTP surface consumes the vocabulary yet.
 
 Nothing here grants authority: constructing a DTO is not admission, and these
 tests assert no admission decision.
@@ -30,6 +32,7 @@ from pathlib import Path
 import maistro.runs as runs_package
 import maistro.runs.admission_identity as admission_identity
 from maistro.runs import (
+    AdmissionAssessment,
     AdmissionBinding,
     AdmissionRecordV2,
     CanonicalJsonObject,
@@ -41,6 +44,7 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 PACKAGE_INIT = REPO_ROOT / "packages" / "maistro-core" / "src" / "maistro" / "runs" / "__init__.py"
 
 PUBLISHED_NAMES = (
+    "AdmissionAssessment",
     "AdmissionBinding",
     "AdmissionRecordV2",
     "CanonicalJsonObject",
@@ -50,13 +54,18 @@ PUBLISHED_NAMES = (
 
 
 def _imports_admission_identity(tree: ast.AST) -> bool:
-    """True when the module imports the admission identity leaf."""
+    """True when the module imports the admission identity leaf — either the
+    submodule itself or the published vocabulary names from ``maistro.runs``."""
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             if node.module == "maistro.runs.admission_identity":
                 return True
             if node.module == "maistro.runs" and any(
                 alias.name == "admission_identity" for alias in node.names
+            ):
+                return True
+            if node.module == "maistro.runs" and any(
+                alias.name in PUBLISHED_NAMES for alias in node.names
             ):
                 return True
         elif isinstance(node, ast.Import):
@@ -89,6 +98,7 @@ def test_runs_package_publishes_the_admission_identity_names() -> None:
 def test_published_names_are_importable_with_a_from_import() -> None:
     """A downstream product can `from maistro.runs import ...` the vocabulary."""
     imported = {
+        "AdmissionAssessment": AdmissionAssessment,
         "AdmissionBinding": AdmissionBinding,
         "AdmissionRecordV2": AdmissionRecordV2,
         "CanonicalJsonObject": CanonicalJsonObject,
@@ -100,38 +110,42 @@ def test_published_names_are_importable_with_a_from_import() -> None:
         assert value is getattr(runs_package, name)
 
 
-def test_the_package_publication_is_the_only_production_edge() -> None:
-    """The leaf stays a contract leaf: publishing it wires no runtime consumer.
+def test_the_reviewed_consumer_set_is_exactly_these_edges() -> None:
+    """The vocabulary's production edges are exactly the reviewed consumers.
 
-    The reachability gate now sees this module through the package's own
-    ``__init__``. Exactly two production importers are sanctioned, both
-    contract leaves and neither a runtime consumer:
+    Stage 1 of the M1-B1 coordination contract enumerated them; a new edge
+    beyond this list — above all a writer, a store backend or an HTTP surface
+    reading admission identity — means the #1845 integration grew another
+    consumer and must revisit this contract at this test, not grow silently.
 
-    - the package publication itself (``maistro/runs/__init__.py``), and
-    - the #1852 replay-generation classifier (``tasks/admission_generation.py``),
-      whose issue-specified API imports the identity types while staying
-      inactive — nothing imports the classifier, so no admission decision
-      path reads these names.
+    The sanctioned edges, in dependency order:
 
-    Any importer beyond exactly those two — above all the live claim loop in
-    ``tasks/idempotency.py`` or the queue — means the leaf has grown a runtime
-    consumer and its reachability disposition has to be revisited (the #1845
-    admission-backend integration) — that is a contract change, not a
-    refactor, and this test is where it surfaces.
+    - the package publication itself (``maistro/runs/__init__.py``);
+    - the #1852 replay-generation classifier
+      (``tasks/admission_generation.py``), the vocabulary's first reader;
+    - the #1893 row codec (``tasks/admission_codec.py``), which decodes
+      stored rows into these DTOs and is consumed by nobody in turn;
+    - the stage-1 read-side consumer (``tasks/idempotency.py``): the live
+      claim loop decodes existing rows into the published record shapes and
+      consults the classifier through them, deferring every verdict the
+      classifier does not govern to the live assessment (the fence repair
+      owns the write side);
+    - ``_vulture_whitelist.py``, scanner input that never executes and ships
+      in no wheel — enumerated so it cannot hide a future real edge.
     """
-    classifier = (
-        REPO_ROOT
-        / "packages"
-        / "maistro-core"
-        / "src"
-        / "maistro"
-        / "tasks"
-        / "admission_generation.py"
-    )
+    package_src = REPO_ROOT / "packages" / "maistro-core" / "src" / "maistro"
+    sanctioned = [
+        PACKAGE_INIT,
+        package_src / "tasks" / "admission_generation.py",
+        package_src / "tasks" / "admission_codec.py",
+        package_src / "tasks" / "idempotency.py",
+        REPO_ROOT / "packages" / "maistro-core" / "src" / "_vulture_whitelist.py",
+    ]
     importers = _production_importers()
-    assert importers == [PACKAGE_INIT, classifier], (
-        "the admission identity leaf must keep exactly two production edges — "
-        f"the package publication in {PACKAGE_INIT} and the inactive #1852 "
-        f"classifier {classifier}; got "
+    assert sorted(importers) == sorted(sanctioned), (
+        "the admission identity vocabulary must keep exactly its reviewed "
+        "production edges — the publication, the #1852 classifier, the #1893 "
+        "codec, the stage-1 read-side consumer in tasks/idempotency.py, and "
+        "the never-executed vulture whitelist; got "
         + ", ".join(str(path.relative_to(REPO_ROOT)) for path in importers)
     )
