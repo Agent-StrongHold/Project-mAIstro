@@ -9,6 +9,10 @@ evidence only.
 
 Verified 2026-11-29 against the dispatch snapshot (captured 2026-11-29T02:48Z) plus
 read-only `gh` state checks, at develop base `64551954045e1963f3bfaafd733c9b72fa61c902`.
+Re-verified 2026-11-29 at branch head `d677a000b0` (develop `2e3a93744b` merged in;
+both ledgers byte-identical since the base): `scripts/check_direct_effects.py` exits 0
+with the same 49-site counts, #1084/#1088 remain open, PR #1362 remains merged, and
+every file/test path cited below resolves on this tree.
 
 Direct children of #15 and their state at snapshot:
 
