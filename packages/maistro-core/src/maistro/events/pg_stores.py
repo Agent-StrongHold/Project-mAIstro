@@ -186,6 +186,16 @@ CREATE TABLE IF NOT EXISTS canonical_projection_failures (
     next_attempt_at DOUBLE PRECISION NOT NULL DEFAULT 0,
     failed_at DOUBLE PRECISION
 );
+
+-- The durable per-stream high-water mark (statement-for-statement twin of
+-- migration 075, the same arrangement migrations 074 and `_SCHEMA` above
+-- have for the projection tables): append allocates and advances it, so a
+-- database bootstrapped by this script orders events identically to one
+-- migrated by Alembic.
+CREATE TABLE IF NOT EXISTS canonical_event_stream_watermarks (
+    stream_id TEXT PRIMARY KEY,
+    last_sequence BIGINT NOT NULL
+);
 """
 
 
