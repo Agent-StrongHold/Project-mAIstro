@@ -1,0 +1,8 @@
+[
+  {"slug": "epic-15-d1-effect-path-adoption", "title": "Close #55 production adoption of the canonical effect path", "p": "P0"},
+  {"slug": "epic-15-d2-hive-agent-egress", "title": "Converge Hive chat/Agent model egress (#1084)", "p": "P0"},
+  {"slug": "epic-15-d2-evaluator-probe-egress", "title": "Govern evaluator/probe model egress (#1088)", "p": "P1"},
+  {"slug": "epic-15-direct-effect-ledger-closeout", "title": "Direct-effect inventory: zero unowned reachable bypasses", "p": "P1"},
+  {"slug": "epic-15-model-egress-ledger-closeout", "title": "Model-egress ledger dispositions and CI ratchet proof", "p": "P1"},
+  {"slug": "epic-15-seam-closeout-verification", "title": "Epic acceptance evidence and M2 seam-attachability proof", "p": "P0"}
+]
