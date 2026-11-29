@@ -837,13 +837,42 @@ class TaskQueue:
                     actor_kind=actor_kind,
                 )
             atomic = await self._atomic_admission(workspace_id)
+            foreign = not claim.admitted and claim.claim_token != outcome.token
+            if atomic is not None and foreign:
+                # The reread is evidence of the row's current state, never
+                # this caller's proof of ownership (#1845): ownership is the
+                # token ``_claim_until_resolved`` handed back. An unbound row
+                # under a different token is a successor's live claim — its
+                # stamps would happily verify against themselves in the
+                # coordinator's fences, letting this caller bind onto (or, on
+                # a preparation failure, release) a claim it never won. Bind
+                # nothing, release nothing, re-claim bounded.
+                await logger.awarning(
+                    "task_admission_row_changed",
+                    scope="task_idempotency",
+                    missing=False,
+                )
+                continue
             if atomic is None:
+                if foreign and not claim.begun:
+                    # Same substitution on a legacy tier: a fresh unbound
+                    # takeover would let ``begin`` succeed under the
+                    # successor's token, stamping the winner's row. A begun
+                    # row is different — the ambiguous window the queue
+                    # waits out (or resolves by discovery) below, and its
+                    # ``begin`` refuses a foreign token anyway.
+                    await logger.awarning(
+                        "task_admission_row_changed",
+                        scope="task_idempotency",
+                        missing=False,
+                    )
+                    continue
                 return await self._submit_legacy(
                     request,
                     key,
                     store=store,
                     scope_key=scope_key,
-                    claim_token=claim.claim_token,
+                    claim_token=outcome.token,
                     user_id=user_id,
                     workspace_id=workspace_id,
                     service_principal_id=service_principal_id,
