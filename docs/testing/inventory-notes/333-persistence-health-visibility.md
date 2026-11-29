@@ -1,7 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +14
-  packages/maistro-core/tests: +1
+  packages/hive-conductor/backend/tests: +16
 ---
 # 333-persistence-health-visibility
 
@@ -35,9 +34,11 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
 
 ## Tests
 
-- `packages/hive-conductor/backend/tests/test_persistence_health.py` (+14,
+- `packages/hive-conductor/backend/tests/test_persistence_health.py` (+16,
   new): health reports the actual backend when configured and `null` in
-  memory mode; a failed acknowledged model-store write is visible as its
+  memory mode; the descriptor is pinned to the wiring seam (the db_path the
+  live State was constructed with) even when configuration names another
+  file; a failed acknowledged model-store write is visible as its
   family's write failure and a later successful write reports `recovered`
   with the last error still visible as history; a refused settings write is
   recorded against its own family without touching the others; the witness
@@ -49,7 +50,12 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
   `maistro.state` import, and an unwritable state path each fail closed with
   the typed error recorded; a successful init clears a prior init failure;
   unbroken success stays `ok`, not `recovered`; the witness re-raises the
-  caller's typed failure.
+  caller's typed failure; and the store-snapshot fixture restores
+  `audit_log._data` as the indexed `_AuditRows` mapper (a suite-order
+  regression guard: rebinding it to a plain dict broke every later indexed
+  audit read with `'dict' object has no attribute 'select'`). Two of the +16
+  are that snapshot regression pair; the other +14 are the original health
+  contract tests.
 - `packages/maistro-core/tests/state/test_persisted_store.py`: no net change
   against the baseline — the descriptor test moved to the hive-conductor
   suite (the descriptor's owner is the wiring seam in hive-conductor, not the

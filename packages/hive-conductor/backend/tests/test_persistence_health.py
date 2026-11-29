@@ -66,7 +66,13 @@ def snapshot_stores():
     saved_persisted = stores._persisted
     yield
     for store, data in saved_data.items():
-        store._data = data
+        # Restore INTO the existing mapping, never rebind it: `audit_log`'s
+        # `_data` is audit_query's indexed `_AuditRows` mapper, not a plain
+        # dict, and rebinding it to the snapshot dict would downgrade every
+        # later indexed audit read (`page_rows` -> `.select`) to a dict with
+        # no `.select` — poisoning the rest of the suite, not just this file.
+        store._data.clear()
+        store._data.update(data)
     for store, attr in saved_attrs.items():
         store._persisted = attr
     stores._persisted = saved_persisted
@@ -159,6 +165,20 @@ def _settings_for(tmp_path: Path, db_path: str) -> Any:
 
 
 class TestHealthReportsTheActualBackend:
+    def test_the_store_snapshot_fixture_runs_to_completion(self, snapshot_stores: None) -> None:
+        """Runs snapshot_stores through its full teardown; the invariant its
+        restore must preserve is pinned by the test that follows this one."""
+
+    def test_the_audit_mapper_survives_the_store_snapshot(self) -> None:
+        """snapshot_stores must restore `audit_log._data` as audit_query's
+        indexed `_AuditRows` mapper — rebinding it to the snapshot dict would
+        downgrade every later indexed audit read (`page_rows` -> `.select`)
+        to a dict with no `.select`, poisoning the rest of the suite."""
+        from services.audit_query import IndexedAuditStore, _AuditRows
+
+        assert isinstance(stores.audit_log, IndexedAuditStore)
+        assert isinstance(stores.audit_log._data, _AuditRows)
+
     def test_a_configured_backend_is_described_not_inferred(
         self, sqlite_persistence: tuple[State, PersistedStore, Path], clean_health_state: None
     ) -> None:

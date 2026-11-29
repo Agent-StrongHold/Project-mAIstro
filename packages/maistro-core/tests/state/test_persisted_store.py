@@ -904,5 +904,3 @@ class TestUsernameUniquenessDatabaseBoundary:
             reader.close()
         assert found is not None
         state.close()
-
-
