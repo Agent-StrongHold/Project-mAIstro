@@ -16,7 +16,7 @@ blocked-by: []
 contracts:
   - boundary
 tests:
-  - tests/agents/recipes/test_registry.py
+  - packages/maistro-core/tests/agents/recipes/test_recipes_init.py
 layer: Foundation
 owners:
   - '@BlakeMatthews-dev'
@@ -29,7 +29,6 @@ history:
 
 # ADR-006: AgentRecipe + RecipeRegistry
 
-**Status:** Accepted
 **Date:** 2026-04-26
 **Tranche:** T1
 **Depends on:** ADR-004, ADR-005
@@ -48,12 +47,12 @@ Port `AgentRecipe` (Pydantic model) and `RecipeRegistry` (YAML loader + cache) i
 
 ```python
 class AgentRecipe(BaseModel):
-    name: str                           # e.g. "coder.generate"
+    name: str  # e.g. "coder.generate"
     role: AgentRole
     description: str = ""
     prompt_name: str
     prompt_variants: list[str] = ["production"]
-    result_schema: str | None = None    # dotted path into SCHEMA_REGISTRY
+    result_schema: str | None = None  # dotted path into SCHEMA_REGISTRY
     tools: list[str] = []
     min_tier: int = 2
     max_tier: int = 4
@@ -61,6 +60,7 @@ class AgentRecipe(BaseModel):
     max_tokens: int = 4096
     min_samples_before_selection: int = 20
     exploration_rate: float = 0.1
+
 
 class RecipeRegistry:
     def __init__(self, recipes_dir: str | Path | None = None) -> None: ...
@@ -98,6 +98,14 @@ Seeded YAMLs (one per role, minimal config):
 | `test_registry_programmatic_register` | register + get |
 | `test_registry_save_roundtrip` | save + get |
 | `test_recipe_result_schema_resolves` | dotted-path schema field is valid |
+
+The registry shipped at `maistro.agents.recipes` (maistro-core), not the
+monorepo-root `tests/agents/recipes/` path this ADR originally cited; that
+path never existed in this tree. Front-matter `tests:` points at the
+package suite that carries the RecipeRegistry coverage
+(`test_recipes_init.py`) — dispositioned while making cited test paths
+resolve (#812); the plan table above records intent, the front-matter
+entry records evidence.
 
 ## Out of scope
 

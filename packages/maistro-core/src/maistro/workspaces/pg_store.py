@@ -49,6 +49,7 @@ code carrying a promise it cannot keep.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, NotRequired, TypedDict
 
@@ -57,14 +58,17 @@ from maistro.runs.evidence_json import json_of, model_of
 from maistro.workspaces.model import (
     Workspace,
     WorkspaceAccessDenied,
+    WorkspaceDeleted,
     WorkspaceMembership,
     WorkspaceNotFound,
     WorkspaceRole,
+    creation_memberships,
 )
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import asyncpg
 
+    from maistro.personas.store import PersonaStore
     from maistro.projects.scope_store import ProjectScopeStore
 
 
@@ -79,7 +83,13 @@ class _WorkspaceCreateKwargs(TypedDict):
 class PgWorkspaceStore:
     """Durable Workspace identity and membership store."""
 
-    def __init__(self, pool: asyncpg.Pool, *, project_store: ProjectScopeStore) -> None:
+    def __init__(
+        self,
+        pool: asyncpg.Pool,
+        *,
+        project_store: ProjectScopeStore,
+        persona_store: PersonaStore | None = None,
+    ) -> None:
         if not isinstance(project_store, TransactionalProjectScopeStore):
             msg = (
                 "PgWorkspaceStore needs a Project store that can join its transaction "
@@ -89,6 +99,11 @@ class PgWorkspaceStore:
             raise TypeError(msg)
         self._pool = pool
         self._project_store: DurableProjectScopeStore = project_store
+        # Pairing is the composition point: bind the Project store to this
+        # Workspace store so scoped Project reads cannot run unauthorized
+        # (#1150).
+        self._project_store.bind_workspace_store(self)
+        self.persona_store = persona_store
 
     @property
     def project_store(self) -> ProjectScopeStore:
@@ -104,8 +119,9 @@ class PgWorkspaceStore:
         workspace_id: str | None = None,
         created_at: datetime | None = None,
         updated_at: datetime | None = None,
+        initial_memberships: Mapping[str, WorkspaceRole] | None = None,
     ) -> Workspace:
-        """Write the Workspace, its owner membership, and its Root Project.
+        """Write the Workspace, its initial memberships, and its Root Project.
 
         Ordinary callers omit the explicit identity/timestamps. Those values
         exist only for convergence imports so a durable legacy Workspace keeps
@@ -119,35 +135,79 @@ class PgWorkspaceStore:
         if updated_at is not None:
             workspace_kwargs["updated_at"] = updated_at
         workspace = Workspace(**workspace_kwargs)
-        owner = WorkspaceMembership(
-            workspace_id=workspace.workspace_id,
-            user_id=creator_user_id,
-            role=WorkspaceRole.OWNER,
-            added_at=workspace.created_at,
-        )
-        # One transaction for all three rows (#1121). The Root Project is
+        memberships = creation_memberships(workspace, creator_user_id, initial_memberships)
+        # One transaction for identity, the entire roster and Root (#37/#1121).
+        # No member is replayed after commit, when another client can revoke.
+        # The Root Project is
         # written *last* and read back on the same connection, so a failure
         # anywhere rolls the Workspace and membership back with it; there is
         # nothing to compensate.
         async with self._project_store.transaction() as conn:
+            # The tombstone check rides the same transaction as the insert,
+            # not a read before it (#37). There is no row to lock — the
+            # Workspace does not exist yet — so the serialization against a
+            # concurrent delete is the insert itself plus the re-check below:
+            #   * delete commits first → this check refuses before anything
+            #     is written, and the tombstone keeps refusing later;
+            #   * this insert lands first → the delete's row-delete blocks on
+            #     the uncommitted row and waits for this transaction;
+            #   * a delete commits between the two checks → the re-check
+            #     refuses an id the tombstone has already claimed, and the
+            #     rolled-back insert leaves nothing behind.
+            tombstoned = await conn.fetchval(
+                "SELECT 1 FROM canonical_workspace_deletions WHERE workspace_id = $1",
+                workspace.workspace_id,
+            )
+            if tombstoned is not None:
+                raise WorkspaceDeleted(workspace.workspace_id)
             await self._insert_workspace(conn, workspace)
-            await self._insert_membership(conn, owner)
+            tombstoned = await conn.fetchval(
+                "SELECT 1 FROM canonical_workspace_deletions WHERE workspace_id = $1",
+                workspace.workspace_id,
+            )
+            if tombstoned is not None:
+                raise WorkspaceDeleted(workspace.workspace_id)
+            for member in memberships:
+                await self._insert_membership(conn, member)
             await self._project_store.create_root_in(conn, workspace.workspace_id)
         return workspace
 
-    async def get(self, workspace_id: str) -> Workspace | None:
+    async def get(self, workspace_id: str, *, principal_id: str | None = None) -> Workspace | None:
         """Return the Workspace, or ``None`` when no record has that id."""
+        from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
+        from maistro.workspaces.store_boundary import is_blank_principal, require_workspace_view
+
         async with self._pool.acquire() as conn:
             payload = await conn.fetchval(
                 "SELECT payload FROM canonical_workspaces WHERE workspace_id = $1",
                 workspace_id,
             )
-        return model_of(Workspace, payload) if payload is not None else None
+        if payload is None:
+            return None
+        if principal_id is not None:
+            if is_blank_principal(principal_id):
+                raise WorkspaceAuthorizationDenied
+            await require_workspace_view(self, workspace_id, principal_id)
+        return model_of(Workspace, payload)
 
-    async def update(self, workspace: Workspace) -> Workspace:
-        """Persist a changed Workspace and stamp ``updated_at``."""
+    async def update(self, workspace: Workspace, *, principal_id: str | None = None) -> Workspace:
+        """Persist a changed Workspace and stamp ``updated_at``.
+
+        A supplied principal must administer the Workspace (#1150): renaming
+        or re-describing it is an owner mutation, not a member read.
+        """
+        from maistro.workspaces.store_boundary import authorize_workspace_administer
+
+        await authorize_workspace_administer(self, workspace.workspace_id, principal_id)
         updated = workspace.model_copy(update={"updated_at": datetime.now(UTC)})
-        async with self._pool.acquire() as conn:
+        from maistro.workspaces.authorization import WorkspaceAction
+        from maistro.workspaces.store_boundary import require_workspace_action_on
+
+        async with self._pool.acquire() as conn, conn.transaction():
+            await self._lock_workspace(conn, workspace.workspace_id)
+            await require_workspace_action_on(
+                self, conn, workspace.workspace_id, principal_id, WorkspaceAction.ADMINISTER
+            )
             status = await conn.execute(
                 """UPDATE canonical_workspaces
                       SET name = $2, updated_at = $3, payload = $4::text::jsonb
@@ -161,14 +221,47 @@ class PgWorkspaceStore:
             raise WorkspaceNotFound(workspace.workspace_id)
         return updated
 
-    async def delete(self, workspace_id: str) -> None:
-        """Remove the Workspace, its memberships, and its Projects."""
+    async def delete(self, workspace_id: str, *, principal_id: str | None = None) -> None:
+        """Remove the Workspace, its memberships, and its Projects.
+
+        A supplied principal must administer the Workspace (#1150). The
+        check runs before the write opens, so an outsider's attempt does not
+        touch the rows even if it races a membership change, and is re-read
+        on the locked connection inside the transaction, so a demotion that
+        commits in between still refuses (#1150).
+        """
+        from maistro.workspaces.authorization import WorkspaceAction
+        from maistro.workspaces.store_boundary import (
+            authorize_workspace_administer,
+            require_workspace_action_on,
+        )
+
+        await authorize_workspace_administer(self, workspace_id, principal_id)
         # Purge first, then the Workspace row, in one transaction (#1121).
         # `WorkspaceNotFound` from the row delete rolls the purge back with
-        # it, so deleting an absent Workspace touches nothing.
+        # it, so deleting an absent Workspace touches nothing. The live
+        # Persona leaves through its canonical store in the same window, so a
+        # Persona or Project failure rolls the whole delete back.
         async with self._project_store.transaction() as conn:
+            await self._lock_workspace(conn, workspace_id)
+            await require_workspace_action_on(
+                self, conn, workspace_id, principal_id, WorkspaceAction.ADMINISTER
+            )
             await self._project_store.purge_workspace_in(conn, workspace_id)
+            if self.persona_store is not None:
+                await self.persona_store.delete_for_workspace_in(conn, workspace_id)
             await self._delete_workspace_row(conn, workspace_id)
+            # The tombstone commits with the delete or not at all (#37): a
+            # rolled-back delete leaves the id re-creatable, because the
+            # Workspace it names is still there.
+            await conn.execute(
+                """INSERT INTO canonical_workspace_deletions
+                       (workspace_id, deleted_at)
+                   VALUES ($1, $2)
+                   ON CONFLICT (workspace_id) DO NOTHING""",
+                workspace_id,
+                datetime.now(UTC),
+            )
 
     async def list_for_user(self, user_id: str) -> list[Workspace]:
         """Workspaces the user is a member of, newest first."""
@@ -184,8 +277,16 @@ class PgWorkspaceStore:
             )
         return [model_of(Workspace, row["payload"]) for row in rows]
 
-    async def list_memberships(self, workspace_id: str) -> list[WorkspaceMembership]:
-        """Every membership in the Workspace, ordered by (added_at, user_id)."""
+    async def list_memberships(
+        self, workspace_id: str, *, principal_id: str | None = None
+    ) -> list[WorkspaceMembership]:
+        """Every membership in the Workspace, ordered by (added_at, user_id).
+
+        A supplied principal must be able to view the Workspace (#1150).
+        """
+        from maistro.workspaces.store_boundary import authorize_workspace_view
+
+        await authorize_workspace_view(self, workspace_id, principal_id)
         async with self._pool.acquire() as conn:
             await self._require_workspace(conn, workspace_id)
             rows = await conn.fetch(
@@ -201,8 +302,15 @@ class PgWorkspaceStore:
         workspace_id: str,
         *,
         user_id: str,
+        principal_id: str | None = None,
     ) -> WorkspaceMembership | None:
-        """One user's membership, or ``None`` when they are not a member."""
+        """One user's membership, or ``None`` when they are not a member.
+
+        A supplied principal must be able to view the Workspace (#1150).
+        """
+        from maistro.workspaces.store_boundary import authorize_workspace_view
+
+        await authorize_workspace_view(self, workspace_id, principal_id)
         async with self._pool.acquire() as conn:
             await self._require_workspace(conn, workspace_id)
             payload = await conn.fetchval(
@@ -219,10 +327,28 @@ class PgWorkspaceStore:
         *,
         user_id: str,
         role: WorkspaceRole,
+        principal_id: str | None = None,
     ) -> WorkspaceMembership:
-        """Create or re-role a membership, refusing to strip the last owner."""
+        """Create or re-role a membership, refusing to strip the last owner.
+
+        A supplied principal must administer the Workspace (#1150) -- first
+        as a fast refusal before any lock, then re-read on the locked
+        connection inside the transaction, so an owner demoted between the
+        two reads refuses here rather than writing with stale authority
+        (#1150).
+        """
+        from maistro.workspaces.authorization import WorkspaceAction
+        from maistro.workspaces.store_boundary import (
+            authorize_workspace_administer,
+            require_workspace_action_on,
+        )
+
+        await authorize_workspace_administer(self, workspace_id, principal_id)
         async with self._pool.acquire() as conn, conn.transaction():
             await self._lock_workspace(conn, workspace_id)
+            await require_workspace_action_on(
+                self, conn, workspace_id, principal_id, WorkspaceAction.ADMINISTER
+            )
             existing_payload = await conn.fetchval(
                 """SELECT payload FROM canonical_workspace_memberships
                     WHERE workspace_id = $1 AND user_id = $2""",
@@ -250,10 +376,29 @@ class PgWorkspaceStore:
             await self._insert_membership(conn, membership, on_conflict_update=True)
         return membership
 
-    async def remove_membership(self, workspace_id: str, *, user_id: str) -> None:
-        """Drop a membership, refusing to strip the last owner."""
+    async def remove_membership(
+        self, workspace_id: str, *, user_id: str, principal_id: str | None = None
+    ) -> None:
+        """Drop a membership, refusing to strip the last owner.
+
+        A supplied principal must administer the Workspace, or be the member
+        removing themselves (#1150) -- fast refusal first, then the same
+        rule re-decided on the locked connection inside the transaction, so
+        a concurrent demotion still refuses (#1150).
+        """
+        from maistro.workspaces.store_boundary import (
+            authorize_membership_removal,
+            require_membership_removal_on,
+        )
+
+        await authorize_membership_removal(
+            self, workspace_id, user_id=user_id, principal_id=principal_id
+        )
         async with self._pool.acquire() as conn, conn.transaction():
             await self._lock_workspace(conn, workspace_id)
+            await require_membership_removal_on(
+                self, conn, workspace_id, user_id=user_id, principal_id=principal_id
+            )
             role = await conn.fetchval(
                 """SELECT role FROM canonical_workspace_memberships
                     WHERE workspace_id = $1 AND user_id = $2""",
@@ -322,6 +467,25 @@ class PgWorkspaceStore:
             membership.added_at,
             json_of(membership),
         )
+
+    async def lock_and_read_membership(
+        self, conn: Any, workspace_id: str, *, user_id: str
+    ) -> WorkspaceMembership | None:
+        """One membership, on the connection the caller already holds (#1150).
+
+        A durable write calls this after taking the Workspace row lock
+        (`SELECT ... FOR UPDATE`), so the read that decides authority is
+        serialized with a revocation that commits before the lock was
+        granted -- the property a pre-write check on a second pooled
+        connection cannot have.
+        """
+        payload = await conn.fetchval(
+            """SELECT payload FROM canonical_workspace_memberships
+                WHERE workspace_id = $1 AND user_id = $2""",
+            workspace_id,
+            user_id,
+        )
+        return model_of(WorkspaceMembership, payload) if payload is not None else None
 
     async def _lock_workspace(self, conn: Any, workspace_id: str) -> None:
         """Serialise membership writes for one Workspace, or refuse."""

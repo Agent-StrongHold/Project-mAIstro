@@ -31,6 +31,11 @@ async def test_two_admitters_concurrently_claim_each_due_occurrence_once(
 
     workspace = f"issue-220-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    from maistro.testing.postgres import provision_workspace
+
+    await provision_workspace(pg_pool, workspace)
     root = await projects.create_root(workspace)
     project = await projects.create(
         workspace_id=workspace,
@@ -53,6 +58,7 @@ async def test_two_admitters_concurrently_claim_each_due_occurrence_once(
         project_id=project.project_id,
         cron="0 * * * *",
         graph_template_id="issue-220-template",
+        actor_principal_id="test-actor-principal",
         overlap_policy=OverlapPolicy.ALLOW,
         catchup_window_seconds=6 * 3600,
         created_at=NOON - timedelta(days=1),
@@ -120,6 +126,11 @@ async def test_admitters_on_opposite_sides_of_a_timezone_edit_claim_each_instant
 
     workspace = f"issue-850-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    from maistro.testing.postgres import provision_workspace
+
+    await provision_workspace(pg_pool, workspace)
     root = await projects.create_root(workspace)
     project = await projects.create(
         workspace_id=workspace,
@@ -142,6 +153,7 @@ async def test_admitters_on_opposite_sides_of_a_timezone_edit_claim_each_instant
         project_id=project.project_id,
         cron="0 * * * *",
         graph_template_id="issue-850-template",
+        actor_principal_id="test-actor-principal",
         overlap_policy=OverlapPolicy.ALLOW,
         catchup_window_seconds=6 * 3600,
         created_at=NOON - timedelta(days=1),

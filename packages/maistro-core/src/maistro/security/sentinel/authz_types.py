@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Literal
 
+from maistro.security.sentinel.integrity import DecisionSignature
+
 
 class Tier(StrEnum):
     OPEN = "open"
@@ -26,6 +28,12 @@ class Principal:
     scopes: tuple[str, ...] = ()
     owner: str | None = None  # required when kind == "agent"
 
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("Principal.id must be non-empty")
+        if self.kind == "agent" and not self.owner:
+            raise ValueError("agent Principals require an owner")
+
 
 @dataclass(frozen=True)
 class AuthzDecision:
@@ -36,3 +44,4 @@ class AuthzDecision:
     within_budget: bool
     rlphd: Any | None
     reason: str
+    integrity: DecisionSignature | None = None
