@@ -6,7 +6,10 @@ follow, and both are asserted:
 
 - One listing route, one uniform entry shape. There is no
   `/design/packs/{pack_id}` route and no route naming a specific pack —
-  product/game/book are bundles of one loop, not products of the API.
+  product/game/book and the M7-A15 cohort (#1614: website, novel,
+  training_program, interactive, small_business) are bundles of one loop,
+  not products of the API. Adding a pack adds a listing entry, never a
+  route (#990).
 - `canvas` appears only under `execute_backends` (a binding), never as a
   `pack_id`.
 """
@@ -19,7 +22,16 @@ from main import app
 from services import design_service
 
 PATH = "/v1/design/packs"
-PACK_IDS = {"product", "game", "book"}
+PACK_IDS = {
+    "product",
+    "game",
+    "book",
+    "website",
+    "novel",
+    "training_program",
+    "interactive",
+    "small_business",
+}
 
 
 @pytest.fixture
@@ -49,7 +61,7 @@ async def client(monkeypatch):
 
 
 class TestTheSelectorListing:
-    def test_it_lists_exactly_the_three_shipped_packs(self, client) -> None:
+    def test_it_lists_exactly_the_eight_shipped_packs(self, client) -> None:
         body = client.get(PATH)
         assert body.status_code == 200
         entries = body.json()
