@@ -22,6 +22,8 @@ from maistro.tasks.queue import TaskQueue
 from maistro.tools.sandbox import server as sandbox_server
 from maistro.tools.sandbox.server import (
     sandbox_exec,
+    sandbox_glob,
+    sandbox_grep,
     sandbox_read,
     sandbox_write,
 )
@@ -172,6 +174,9 @@ async def test_expired_grant_denies_fail_closed() -> None:
     assert (await sandbox_exec("/ws", "uv run pytest")) == sandbox_server._permission_denied_result(
         Action.EXECUTE
     )
+    # Read-shaped tools gate on the same grant: glob and grep refuse too.
+    assert (await sandbox_glob("/ws", "**/*.py")) == denied
+    assert (await sandbox_grep("/ws", "TODO", "src")) == denied
     # Nothing was executed: the denial precedes the container call.
     assert container.reads == [] and container.writes == [] and container.exec_calls == []
 
