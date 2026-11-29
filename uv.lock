@@ -662,12 +662,11 @@ wheels = [
 
 [[package]]
 name = "bip-utils"
-version = "2.12.2"
+version = "2.13.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "cbor2" },
     { name = "coincurve" },
-    { name = "crcmod" },
     { name = "ecdsa" },
     { name = "ed25519-blake2b-fork" },
     { name = "py-sr25519-bindings" },
@@ -676,9 +675,9 @@ dependencies = [
     { name = "pytoniq-core-fork" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/45/fb/c0455b7597fb7b02261af7676fafc4e611601c6cf7ce417d21933e57730b/bip_utils-2.12.2.tar.gz", hash = "sha256:385ecd943f74117c76c1fbb48dc15ec2a6ee8f425495dea3d43cc09cf0144b66", size = 608866, upload-time = "2026-08-13T22:01:08.062Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/96/d4/6808656c8cca3663dbf066688efc817682943fcae6c9967fc7ba7fa174f6/bip_utils-2.13.0.tar.gz", hash = "sha256:faa66401cae7d449f8742373287d49c6209f18765e82ea79e987045672269261", size = 622814, upload-time = "2026-11-22T15:49:31.205Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/da/2a/2101f9f60034df27df44ef7f64bef601e9187fac311088de9170837de41b/bip_utils-2.12.2-py3-none-any.whl", hash = "sha256:638856b9f40ee684c313bd4c7f00a16f322d25cb9236bd50f9e9f5751734dd97", size = 634651, upload-time = "2026-08-13T22:01:05.961Z" },
+    { url = "https://files.pythonhosted.org/packages/3b/65/2304ab6f792d6caeff81fa827cd9760b30fc482de67d5ee4619d296608dd/bip_utils-2.13.0-py3-none-any.whl", hash = "sha256:6329448fc4def95ebd3140913256fd8a2545201b08b25c2daa6e7bef7c9b043f", size = 643001, upload-time = "2026-11-22T15:49:29.337Z" },
 ]
 
 [[package]]
@@ -1280,12 +1279,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/09/87/557da42d3a924aed77d8578274938e3f4174504fa433c16fbe3ea73b0715/coverage-7.17.5-cp315-cp315t-win_arm64.whl", hash = "sha256:f6a8e268767e8bd3fbe5cc91f727fd347ca96b5e4b46016f112786b9048aa91d", size = 232919, upload-time = "2026-11-23T13:54:55.674Z" },
     { url = "https://files.pythonhosted.org/packages/6e/df/233499b340a1ddbd177ef662e3f98d20989b4ebe76e0ab676afc4541a400/coverage-7.17.5-py3-none-any.whl", hash = "sha256:6365cc9f34508faeaaf59ff82b45f6bbda0c823c731039edabc2bd8e774879a7", size = 221196, upload-time = "2026-11-23T13:54:56.763Z" },
 ]
-
-[[package]]
-name = "crcmod"
-version = "1.7"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/6b/b0/e595ce2a2527e169c3bcd6c33d2473c1918e0b7f6826a043ca1245dd4e5b/crcmod-1.7.tar.gz", hash = "sha256:dc7051a0db5f2bd48665a990d3ec1cc305a466a77358ca4492826f41f283601e", size = 89670, upload-time = "2010-06-27T14:35:29.538Z" }
 
 [[package]]
 name = "crosshair-tool"
