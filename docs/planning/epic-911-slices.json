@@ -1,0 +1,42 @@
+[
+  {
+    "slug": "evolutionary-graph-prompt-search",
+    "title": "Evolutionary Graph/Prompt Search",
+    "p": "P0"
+  },
+  {
+    "slug": "bayesian-blackbox-optimization",
+    "title": "Bayesian / Black-Box Optimization",
+    "p": "P1"
+  },
+  {
+    "slug": "program-prompt-synthesis",
+    "title": "Program / Prompt Synthesis",
+    "p": "P2"
+  },
+  {
+    "slug": "rl-preference-optimization",
+    "title": "RL / Preference Optimization from Run Outcomes",
+    "p": "P1"
+  },
+  {
+    "slug": "multi-objective-optimization",
+    "title": "Multi-Objective Optimization (Quality/Cost/Latency)",
+    "p": "P1"
+  },
+  {
+    "slug": "search-tool-delegation-policies",
+    "title": "Search Over Tool/Delegation Policies",
+    "p": "P2"
+  },
+  {
+    "slug": "archive-novelty-methods",
+    "title": "Archive / Novelty Methods",
+    "p": "P1"
+  },
+  {
+    "slug": "transfer-across-task-families",
+    "title": "Transfer of Improvements Across Task Families",
+    "p": "P2"
+  }
+]
