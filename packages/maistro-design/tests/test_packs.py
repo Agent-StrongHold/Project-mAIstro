@@ -232,6 +232,7 @@ class TestOneRegistry:
             assert pack.name
             assert pack.summary
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_every_pack_id_member_has_a_manifest(self) -> None:
@@ -332,6 +333,7 @@ class TestPackExtensionRule:
     pack — every rejection below is the loud, fail-closed proof.
     """
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_a_pack_missing_a_rubric_catalog_is_rejected(self) -> None:
@@ -345,6 +347,7 @@ class TestPackExtensionRule:
         with pytest.raises(ValidationError, match="rubric_dimensions"):
             DomainPack.model_validate(pack)
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_a_pack_missing_a_graph_template_is_rejected(self) -> None:
@@ -393,6 +396,7 @@ class TestPackExtensionRule:
         with pytest.raises(ValidationError):
             DomainPack.model_validate(pack)
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_cohort_backends_match_the_issue_contract(self, registry: PackRegistry) -> None:
@@ -419,6 +423,7 @@ class TestPackExtensionRule:
         for pack_id, backends in expected.items():
             assert set(registry.get(pack_id).execute_backends) == backends
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_foreign_harness_binding_is_not_a_missing_backend(self) -> None:
@@ -440,6 +445,7 @@ class TestPackExtensionRule:
             {backend.value for backend in ExecuteBackend}
         )
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_cohort_payload_kinds_are_named_and_registered(self, registry: PackRegistry) -> None:
@@ -653,6 +659,7 @@ class TestCohortSharesGoalIdentity:
     #793 proof uses).
     """
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("integration")
     async def test_one_goal_under_website_and_small_business(self, registry: PackRegistry) -> None:

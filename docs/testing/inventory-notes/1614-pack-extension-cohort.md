@@ -47,3 +47,28 @@ The vulture scan input grew with the new payload fields; the new names are
 carried in the established in-source whitelist
 (`maistro_design/packs/__init__.py`, the #985 pattern) so the per-identity
 ledger is untouched — no `quality/*.json` rows were added or amended.
+
+## CI-repair round: AC-state decision mandate (no test-count delta)
+
+The merge-queue evaluation failed `Quality / Acceptance state` on the
+decision mandate: this change materially rewrote SPEC-093026-7a90's Decision
+section (extension rule + novel identity supersession) without closing the
+evidence gap the mandate demands. Reproduced locally with CI's exact
+invocation (`check-ac-state.py --run-tests --ratchet --mandate efa17c26…`)
+against a migrated pg18 schema: exit 1, `decisions materially touched: 9,
+unproven and not declared so: 9` — one of them (SPEC-093026-7a90) genuinely
+this change's edit; the other eight are code-fence reflows that landed on
+develop after this branch's base (commit 87d4327bd3's doc reflow), which a
+merge with the queue base dissolves.
+
+Repair — owned evidence, the mandate's first-listed closure: the spec now
+declares **AC-11** (extension rule: fail-closed manifest metadata + cohort
+loads through the one registry + shared canonical identity, no pack-owned
+identity), anchored at `ac-modules: AC-11: 'maistro_design.packs'` and proven
+by `@pytest.mark.ac("SPEC-093026-7a90/AC-11")` on seven existing tests in
+`packages/maistro-design/tests/test_packs.py` (rubric-catalog and graph
+fail-closed rejections, enum+manifest pairing, cohort backends, the #1613
+harness-seam proof, named payload schemas, and the website/small_business
+shared-identity Run proof). No test was added, removed, or renamed — the
+seven carry new markers only — so this note's `inventory-delta` above is
+unchanged and both suites' recorded counts still match.

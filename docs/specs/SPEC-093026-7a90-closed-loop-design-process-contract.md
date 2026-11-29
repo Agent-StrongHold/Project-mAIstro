@@ -21,7 +21,10 @@ supersedes: []
 blocks: []
 blocked-by: []
 contracts: []      # kinds declared here once #791-#796 land the marked tests (ADR-032 cross-check)
-tests: []
+tests:
+  - packages/maistro-design/tests/test_packs.py
+ac-modules:
+  AC-11: 'maistro_design.packs'
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -224,6 +227,24 @@ criterion, per `check-ac-state.py --mandate`).
   canonical records (no private projection is authoritative) and exhibits:
   Goal → Rubric version → pack Run → eval records → fence action → refine
   lineage.
+
+AC-11 is the extension-rule criterion M7-A15 (#1614) proves in the same change
+that amended the Decision above. It carries no `unproven` marker because its
+rung is measured, not asserted: the fail-closed manifest proofs and the
+shared-identity Run proof live in the `tests:` file anchored at
+`maistro_design.packs`.
+
+- [x] **AC-11** (boundary + behavioral): a pack is admitted only when its
+  manifest declares a stable pack id, a default Rubric dimension catalog, a
+  Graph template for explore → execute → evaluate → refine, its allowed
+  execute backends, artifact kinds, and fence points, and the registry refuses
+  any manifest missing that metadata; the open cohort (`website`, `novel`,
+  `training_program`, `interactive`, `small_business`) loads through the one
+  `maistro_design.packs` registry next to product/game/book, binds only
+  backends that exist in-tree, and runs one Goal under `website` and under
+  `small_business` on the canonical Workspace → Project → Goal → Graph → Run
+  → NodeRun → Attempt identity scheme with no pack-owned identity (extends
+  #990).
 
 ## Open questions (decided before this spec leaves Proposed)
 
