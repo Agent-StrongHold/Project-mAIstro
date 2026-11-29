@@ -311,12 +311,19 @@ def _reactor_persistence_family() -> str:
 
 
 def _persistence_status() -> dict:
-    """Per-family durability/ack mode (#333, #1179, #1178).
+    """Per-family durability/ack mode plus actual backend, errors, recovery (#333, #1179, #1178).
 
     Every Conductor mutation path acknowledges at the State writer's commit —
     the write APIs raise instead of accepting a command into the queue — so
     the mode a family reports is `durable-ack` (survives restart; 2xx means
     committed) or `ephemeral`/`memory` (process-lifetime, labelled as such).
+    Alongside the mode, health reports what has *actually happened*: the
+    storage engine each family rides (the descriptor recorded at the wiring
+    seam that bound the live backend — never re-read from configuration), the
+    last initialization/write failures as outcome records
+    (exception class and time — never refusal text, which can echo payloads),
+    and each family's recovery state (`ok`/`init-failed`/`write-failed`/
+    `recovered`).
     The Reactor is the one family that is not a user-visible mutation surface
     but does have a persistence authority of its own (#1178): it reports the
     mode the persistence map gives it, so an operator reads one map instead of
@@ -326,13 +333,16 @@ def _persistence_status() -> dict:
     durable.
     """
     try:
-        from services import profile_store, settings_store
+        from services import persistence_health, profile_store, settings_store
         from services.registration_policy import durable as registration_durable
-        from stores import persistence_backend
+        from stores import persistence_backend, persistence_backend_descriptor
 
-        configured = persistence_backend() is not None
+        backend = persistence_backend()
+        configured = backend is not None
+        descriptor = persistence_backend_descriptor()
         return {
             "ack": "state-commit" if configured else "process-memory",
+            "backend": dict(descriptor) if descriptor is not None else None,
             "families": {
                 "model_json_stores": "durable-ack" if configured else "memory",
                 "settings": "durable-ack" if settings_store.durable() else "ephemeral",
@@ -344,10 +354,18 @@ def _persistence_status() -> dict:
                 # no store to write through.
                 "reactor": _reactor_persistence_family(),
             },
+            "errors": persistence_health.error_report(),
+            "recovery": persistence_health.recovery_report(),
         }
     except Exception:
         # A persistence map that cannot be read must not claim durability.
-        return {"ack": "unknown", "families": {}}
+        return {
+            "ack": "unknown",
+            "backend": None,
+            "families": {},
+            "errors": {},
+            "recovery": {},
+        }
 
 
 @router.get("/health")
