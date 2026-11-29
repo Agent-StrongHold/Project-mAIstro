@@ -25,7 +25,7 @@ permits a release merge commit as an explicit promotion marker and therefore
 does not require linear history.
 
 `autonomous-merge-admissibility` is not declared in this file's required sets. The
-repository owner decided (#564, 2026-10-26) that it stays advisory pending #562:
+repository owner decided (#564, 2026-08-29) that it stays advisory pending #562:
 requiring it froze every ledger-banking agent-authored PR, several of them red on
 it by design, so an apply of the declared ruleset must be the direction that
 *removes* the requirement, not the one that creates it. The live `main` ruleset
@@ -145,7 +145,10 @@ subject, below.
 
 ## Live read-back (measured, not inferred)
 
-Read through the Rulesets API on **2026-11-26** — ruleset `21421373` "Pr merge"
+Read through the Rulesets API on **2026-11-25** — the `read_at` recorded in
+[`.github/live-merge-boundary.json`](../../.github/live-merge-boundary.json), the
+read-back this section tabulates, re-confirmed live by `--verify-rulesets` on
+2026-11-26 — ruleset `21421373` "Pr merge"
 (controls `~DEFAULT_BRANCH` = `develop`) and `21701487` "Main merge" (controls
 `refs/heads/main`), both `active`, default branch `develop`. Required contexts,
 strictness, and queue posture are the values the API returned, and the delta
