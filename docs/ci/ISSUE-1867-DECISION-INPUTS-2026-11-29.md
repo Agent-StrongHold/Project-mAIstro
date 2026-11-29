@@ -37,12 +37,65 @@ After an owner-approved contract is linked, add tests through the real Evolution
 
 Independent re-check of the blocked disposition, executed against the tree and a fresh GitHub snapshot captured 2026-11-29T22:07Z plus a live `git fetch origin`:
 
-- Issue-thread census: all 502 comments on #1867 are `maistro-progress` bot notices from a single account; no comment by any other author, and no accepted owner decision, exists in the thread.
+- Issue-thread census reported 502 `maistro-progress` notices. These are automation-marked bodies, not evidence that their author account is a bot; see the frozen-snapshot correction below.
 - Upstream movement: `origin/develop` still resolves to the develop base `a231d3c08aa393c79f0d3fe0db7d58bae11335c7` (fetch performed this round); no new ADR, spec, or decision commit landed. Open PRs on develop include none that carries an Evolution background-actor contract (the ADR/spec registry has no accepted ADR defining unattended Evolution authority).
 - ADR re-read at this tree: `docs/adr/ADR-088-maistro-evolve-experimental.md` is `status: Accepted` but self-describes maistro-evolve as EXPERIMENTAL with no stability contract and "a direction record, not a contract"; it contains no cadence, actor, or unattended-authority text. `docs/adr/ADR-068-unified-authorization-and-elevation.md` grounds every action in a principal and scope and gives agents only a subset of an owning human's authority; it defines no Evolution background principal. No other accepted ADR answers the issue's six deliverables.
 - Source citations above re-verified at this tree: `_refresh_execution_availability` (evolution.py:413-448), `run_loop` cadence gate (764-780), actor-optional cycle entry forwarding `actor_principal_id` into canonical admission (799-860, forward at 859), and the single combined availability/status view (926-945) all match the described behavior.
-- Focused validation executed this round (uv, hive-conductor backend): `tests/test_evolution_recovery_cadence.py` 6 passed; adjacent set `test_evolution_recovery.py + test_evolution_service.py` 53 passed; full local Evolution set (cadence, recovery, service, canonical edge cases, canonical graph, startup wiring, restart replay) 132 passed / 13 skipped. Note: an earlier round recorded "74 passed" for the cadence file; that figure does not reproduce (6 measured) and the counts above supersede it. `scripts/check-doc-links.py`: 0 broken links; `ruff check packages/hive-conductor/backend`: clean.
+- Focused validation executed this round (uv, hive-conductor backend): `tests/test_evolution_recovery_cadence.py` 6 passed; adjacent set `test_evolution_recovery.py + test_evolution_service.py` 53 passed; full local Evolution set (cadence, recovery, service, canonical edge cases, canonical graph, startup wiring, restart replay) 132 passed / 13 skipped. Note: the supplied earlier result recorded "focused existing tests: 74 passed" without identifying the command; it did not attribute that count to the cadence file. That earlier count is not independently verified; the explicit commands/counts above are the second round's evidence. `scripts/check-doc-links.py`: 0 broken links; `ruff check packages/hive-conductor/backend`: clean.
 - Disposition unchanged: the gate stays closed. This note still records no decision; it only refreshes the evidence that none exists yet.
+
+## Frozen-snapshot validation (job f3b80e6a, starting HEAD d9af92172)
+
+Scope is issue #1867 only, using the supplied dispatch snapshot captured at
+2026-11-29T22:28:57Z; no live GitHub enumeration or upstream freshness claim is
+made this round. The clean starting tree already contains the two documentation
+commits above. Prior supplied results remain blocked on an external owner
+decision, not a code defect that authorizes choosing a principal.
+
+The snapshot contains 504 comments, all authored by `BlakeMatthews-dev` and all
+beginning with `<!-- maistro-progress:`. The notices do not constitute owner
+approval. Linked PR #1955's body explicitly preserves the #1867 owner-decision
+hold and says no service actor is selected and readiness/cadence policy is
+unchanged. ADR-068 and ADR-088 were read again: neither supplies that missing
+background-authority contract. ADR-088's recovery contract still requires the
+canonical Graph/Run/NodeRun/Attempt authority; its experimental label does not
+waive this contract. ROADMAP.md:53,78 places Evolution UI at v1.2; no release
+scope is changed here.
+
+Production paths rechecked: `run_loop()` calls `_run_one_cycle()` without an
+actor (`evolution.py:781`); availability remains engine/domain based
+(`413-448`, `926-945`); the manual route forwards its request actor
+(`routes/evolution.py:12-17,175`); canonical cycle admission forwards that actor
+into `owner.run_store.create_run` (`services/evolution_graph.py:1470-1474`).
+`require_admitted_actor` still rejects absent/blank identity
+(`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`). These are
+source checks, not a fresh real-Container cadence reproduction.
+
+Executed validation (all exit 0; logs retained in the job directory):
+
+- `uv run ruff check .`: passed, with existing invalid-`noqa` warnings in unrelated discovery nodes.
+- `uv run ruff format --check .`: 7521 files already formatted.
+- `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py packages/hive-conductor/backend/tests/test_evolution_service.py packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -x -q`: 60 passed.
+- `uv run python scripts/check-doc-links.py`: 3743 Markdown files scanned, zero broken relative links.
+
+No driver `check-*.log` files were supplied in this job directory. Existing tests
+are regression checks only: recovery-cadence tests replace recovery seams, and
+canonical manual-route tests stamp a request actor in their local app. Neither
+proves authorization of an unattended actor. No tests were added or changed,
+so there is no suite-inventory delta. No runtime, security policy, grant, or
+ledger edits were made.
+
+| Issue acceptance | Evidence and remaining gap |
+|---|---|
+| Accountable owner, accepted decision, actor/authority/release scope | **UNVERIFIED**: no accepted decision supplied; ADR ownership is not approval of a background identity. |
+| Unambiguous manual/cadence/API/status/UI decision table | Required cases are listed above; **UNVERIFIED** as accepted semantics, including any manual-only control behavior. |
+| Prospective real-path test plan | Documented above; approval and supported-background scope/provenance/recovery behavior remain **UNVERIFIED**. Existing passing tests do not establish these. |
+| No actor-injecting autouse fixtures, bypasses, invented principals, or task-service identity reuse as authorization proof | Explicitly forbidden by the plan; this branch adds no fixtures or runtime changes. |
+| Bounded follow-on blocked on decision, separate from #1066/#1331 | Gate below preserved; naming the implementation owner and accepting the bounded follow-on remain **UNVERIFIED**. |
+
+Disposition: **BLOCKED**. Do not dispatch another implementation attempt without
+the accepted contract and accountable owner; passing regression checks cannot
+satisfy that prerequisite.
 
 ## Gate and next action
 
