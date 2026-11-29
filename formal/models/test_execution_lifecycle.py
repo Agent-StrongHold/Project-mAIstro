@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import pytest
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
-
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from maistro.graph.definitions import Graph, Node
 from maistro.runs.lifecycle import (
     RUN_TRANSITIONS,
@@ -13,10 +12,10 @@ from maistro.runs.lifecycle import (
     transition_run,
 )
 from maistro.runs.model import (
+    TERMINAL_RUN_STATUSES,
     GraphSnapshot,
     Run,
     RunStatus,
-    TERMINAL_RUN_STATUSES,
 )
 
 
@@ -85,4 +84,3 @@ TestExecutionLifecycleMachine = ExecutionLifecycleMachine.TestCase
 
 def test_execution_lifecycle_placeholder() -> None:
     """Placeholder test to ensure the module is not empty."""
-    pass
