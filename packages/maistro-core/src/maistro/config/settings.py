@@ -299,6 +299,31 @@ class Settings(BaseSettings):
         default=True,
         description="Refuse to start without API keys. Set REQUIRE_AUTH=false for local dev only.",
     )
+    # OIDC bearer-token backend (#2315). When all three are configured the
+    # server's canonical auth dependency validates JWTs through
+    # ``maistro.security.auth_jwt.JWTAuthProvider`` (optionally via the
+    # HttpOnly session cookie wrapper). The API-key index classifies its own
+    # credentials first; every other bearer is judged by the issuer, and a
+    # credential the issuer rejects fails its request. The demo cookie
+    # backend is NOT selectable here: a session cookie names a browser BFF
+    # deployment, and this server ships none.
+    auth_jwks_url: str = Field(
+        default="",
+        description="JWKS endpoint of the OIDC issuer whose JWTs authenticate API callers",
+    )
+    auth_jwt_issuer: str = Field(default="", description="Expected JWT `iss` claim")
+    auth_jwt_audience: str = Field(default="", description="Expected JWT `aud` claim")
+    auth_jwt_role_claim: str = Field(
+        default="realm_access.roles",
+        description="Claim (dotted path) carrying the caller's roles",
+    )
+    auth_session_cookie: str = Field(
+        default="",
+        description=(
+            "HttpOnly session cookie carrying the OIDC JWT (BFF deployments). "
+            "Empty keeps auth bearer-only; the demo cookie backend is never selected."
+        ),
+    )
     github_webhook_secret: str = ""
     ci_webhook_secret: str = ""
     require_webhook_secrets: bool = Field(

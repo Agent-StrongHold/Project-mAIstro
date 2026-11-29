@@ -28,7 +28,7 @@
       "id": "governance-conformance",
       "subsystem": "Authorization, privilege, governance",
       "disposition": "CONNECT",
-      "rationale": "#2322 post-v1 park: SPEC-206 policy-conformance engine stays CONNECT with no Sentinel caller until the ADR-068 approver matrix (#60) lands. Named owner for the tag is #2322 \u2014 do not block v1.0.0; do not invent a Sentinel wire early. Package initializer already left this list when the canonical promotion contract landed under maistro.governance.",
+      "rationale": "#2322 post-v1 park: SPEC-206 policy-conformance engine stays CONNECT with no Sentinel caller until the ADR-068 approver matrix (#60) lands. Named owner for the tag is #2322 — do not block v1.0.0; do not invent a Sentinel wire early. Package initializer already left this list when the canonical promotion contract landed under maistro.governance.",
       "root": "maistro.security.sentinel policy evaluation after #60 / ADR-068 (#2322)",
       "modules": [
         "maistro.governance.conformance",
@@ -49,7 +49,7 @@
       "id": "collaboration",
       "subsystem": "Collaboration",
       "disposition": "CONNECT",
-      "rationale": "Multi-actor editing sessions with no product surface (#2323). Parked until A2UI (ADR-070426-3a1f) \u2014 not a v1.0 Workspaces mount. No silent dead UI entry.",
+      "rationale": "Multi-actor editing sessions with no product surface (#2323). Parked until A2UI (ADR-070426-3a1f) — not a v1.0 Workspaces mount. No silent dead UI entry.",
       "root": "A2UI-backed collaboration surface (ADR-070426-3a1f; #2323)",
       "modules": [
         "maistro.collaboration",
@@ -61,7 +61,7 @@
       "id": "cli-container-runtimes",
       "subsystem": "Core CLI",
       "disposition": "CONNECT",
-      "rationale": "Docker/Podman runtime selection with no Typer subcommand reaching it (#2324). Stays CONNECT under #2280 Decision A (CLI operator-lifecycle only for v1.0; no product CRUD). ADR-093 sandbox isolation is the eventual consumer \u2014 not Workspace UI.",
+      "rationale": "Docker/Podman runtime selection with no Typer subcommand reaching it (#2324). Stays CONNECT under #2280 Decision A (CLI operator-lifecycle only for v1.0; no product CRUD). ADR-093 sandbox isolation is the eventual consumer — not Workspace UI.",
       "root": "a named operator-lifecycle maistro.cli subcommand or ADR-093 sandbox path (#2324)",
       "modules": [
         "maistro.cli._container",
@@ -167,13 +167,11 @@
       "id": "security-auth-backends",
       "subsystem": "Warden / Sentinel / Gate",
       "disposition": "CONNECT",
-      "rationale": "Interchangeable auth backends \u2014 JWT, static, cookie, demo cookie and the composite that selects among them. Products wire their own auth instead, so none is selected here. #2315 leaves this group unchanged: product auth selector still chooses among these backends; demo cookie stays quarantined until the live selector ships.",
-      "root": "maistro.container auth wiring, or maistro_server middleware",
+      "rationale": "OIDC selection is live (#2315): maistro-server's canonical auth dependency selects JWTAuthProvider from configuration (AUTH_JWKS_URL/issuer/audience), wraps it in the HttpOnly cookie backend for BFF deployments, and maps the identity onto the canonical Principal. Remaining parked: auth_static (its single SYSTEM_AUTH key is superseded by the per-principal key index — #843 named it the legacy form), auth_composite (the server selector orders index-then-issuer explicitly; a provider family that returned CredentialNotApplicable for non-JWT bearers would adopt it), and auth_demo_cookie (quarantined: a demo session backend has no production selector outcome — build_auth_providers has no construction path to it, pinned by test).",
+      "root": "maistro_server/api/auth.py build_auth_providers (#2315); static/composite/demo-cookie parks need a product selector decision",
       "modules": [
         "maistro.security.auth_composite",
-        "maistro.security.auth_cookie",
         "maistro.security.auth_demo_cookie",
-        "maistro.security.auth_jwt",
         "maistro.security.auth_static"
       ]
     },
@@ -181,11 +179,9 @@
       "id": "security-unenforced-controls",
       "subsystem": "Warden / Sentinel / Gate",
       "disposition": "CONNECT",
-      "rationale": "#2315 partial: ToolGuardrail is on the Workspace Agent tool path (Agent._authorize_and_invoke) and StrikeRecoveryService is read by maistro-server /v1/admin/strikes/*. Remaining: task_policy (correct caller is tasks.queue admission, not chat), trust_boundary (no FS/exec grant caller beside Sentinel yet), and flag_response (conflicts with current fail-closed tool_result blocking). Parked post-v1 until those callers/policy land \u2014 do not invent Conduit mounts.",
-      "root": "task admission / sandbox grant path / Sentinel warn-class policy (#2315); guardrail+strike_recovery already connected",
+      "rationale": "#2315 continued: ToolGuardrail on the Agent tool path and StrikeRecoveryService read by /v1/admin/strikes/* (prior round); task_policy now gates TaskQueue.submit before any claim/receipt/Run (403 via /tasks), and trust_boundary PermissionGrants now gate every sandbox tool op (read/write path scope, execute authority, grant TTL bound to the sandbox lifecycle). Remaining park: flag_response — its warn-and-show contract conflicts with the shipped fail-closed tool_result blocking (Sentinel refuses the content outright); wiring it would weaken containment, so it stays parked until a Sentinel warn-class policy lands by an accepted decision. Do not invent Conduit mounts.",
+      "root": "task admission / sandbox grant path (#2315); guardrail+strike_recovery already connected; flag_response awaits a Sentinel warn-class policy",
       "modules": [
-        "maistro.security.task_policy",
-        "maistro.security.trust_boundary",
         "maistro.security.warden.flag_response"
       ]
     },
@@ -193,7 +189,7 @@
       "id": "hive-dag-and-artifact-optimisation",
       "subsystem": "Agent Conductor services",
       "disposition": "RETIRE",
-      "rationale": "#2309: Live DAG optimisation already ships via services.optimizer / routes.optimizer (Attention projects proposals; OptimizerInbox UI retired #1049). hill_climber, skill_optimizer, and the ui_* microVM climb loop are unfinished extensions with no Workspaces caller \u2014 not a second RSI system, but also not in the v1.0 ship set. Do not invent optimizer imports for the tag. Evolution remains hidden (#2275). Physical deletion waits on #35.",
+      "rationale": "#2309: Live DAG optimisation already ships via services.optimizer / routes.optimizer (Attention projects proposals; OptimizerInbox UI retired #1049). hill_climber, skill_optimizer, and the ui_* microVM climb loop are unfinished extensions with no Workspaces caller — not a second RSI system, but also not in the v1.0 ship set. Do not invent optimizer imports for the tag. Evolution remains hidden (#2275). Physical deletion waits on #35.",
       "modules": [
         "@flat/hive-conductor/services.hill_climber",
         "@flat/hive-conductor/services.skill_optimizer",
@@ -217,7 +213,7 @@
       "id": "mutation-testing-tooling",
       "subsystem": "Repo tooling",
       "disposition": "CONNECT",
-      "rationale": "The mutation-testing pillar's scripts still unreachable after the #330 restoration. The parked workflow stub was replaced (#330) and eight of these ten became reachable through the live mutation gate and were pruned from the reachability baseline; the two that remain are invoked only dynamically (subprocess with sys.executable), so the static import graph still cannot see them. They become reachable the same way the other eight did \u2014 a workflow or gate script referencing them by path \u2014 and the restoration decision recorded in ADR-082526-aef8 covers them.",
+      "rationale": "The mutation-testing pillar's scripts still unreachable after the #330 restoration. The parked workflow stub was replaced (#330) and eight of these ten became reachable through the live mutation gate and were pruned from the reachability baseline; the two that remain are invoked only dynamically (subprocess with sys.executable), so the static import graph still cannot see them. They become reachable the same way the other eight did — a workflow or gate script referencing them by path — and the restoration decision recorded in ADR-082526-aef8 covers them.",
       "root": "the PR mutation gate or nightly packet runner invoking scripts/mutation_filter_annotations.py and scripts/mutation_viability.py from a statically visible entry point",
       "modules": [
         "@tool/mutation_filter_annotations",
@@ -240,7 +236,7 @@
       "id": "rsi-containment-review-simulations",
       "subsystem": "Repo tooling",
       "disposition": "LIBRARY",
-      "rationale": "Supporting artifacts for docs/reviews/2026-07-29-rsi-containment-review.md section 9.6, which they are cited by name in. They demonstrate the RLPHD uncertainty band shrinking as an operator rules; they compute nothing the product depends on and assert nothing CI could check. A simulation whose output is a figure in a review document is reachable from that document, which is the only root it needs \u2014 running them in CI would spend minutes to reproduce a number already written down.",
+      "rationale": "Supporting artifacts for docs/reviews/2026-07-29-rsi-containment-review.md section 9.6, which they are cited by name in. They demonstrate the RLPHD uncertainty band shrinking as an operator rules; they compute nothing the product depends on and assert nothing CI could check. A simulation whose output is a figure in a review document is reachable from that document, which is the only root it needs — running them in CI would spend minutes to reproduce a number already written down.",
       "modules": [
         "@tool/rlphd_band_sim",
         "@tool/rlphd_cold_start_sim",

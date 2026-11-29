@@ -116,6 +116,7 @@ from maistro.security._types import ANONYMOUS_AUTH
 from maistro.security.gate import Gate
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
 from maistro.security.sentinel.authz_types import Principal
+from maistro.security.task_policy import InMemoryTaskAcceptancePolicy
 from maistro.security.warden.detector import Warden
 from maistro.sessions.store import InMemorySessionStore
 from maistro.tasks.admission import WorkspaceRoutingAdmitter
@@ -387,6 +388,12 @@ class Container:
     #: a Container built by hand that never wired it — submission then behaves
     #: exactly as before, minting a receipt per call.
     task_idempotency: TaskIdempotencyStore | None = None
+    #: Task acceptance policy (#2315). Consulted by ``TaskQueue.submit`` before
+    #: any claim, receipt or Run exists; ``deny_agent`` is how an operator
+    #: names a (user, agent) pair that may not submit work. Wired as the
+    #: in-memory policy so the control is live on the admission path; a
+    #: deployment swaps in a durable backend at this one field.
+    task_acceptance_policy: Any = field(default_factory=lambda: None)
     #: Delegation dependencies (#147). Read by `build_node_resolver`, which is
     #: what makes them admissible under ADR-082426-6201 — that ADR retired
     #: `a2a_broker` for having no reader, and check-wiring-reads.py enforces the
@@ -3036,6 +3043,12 @@ async def create_container(
         # Same backend the spine just chose (#1176): claims beside the Runs they
         # reconcile, or the tiers cannot answer a restart the same way.
         task_idempotency = await wire_task_idempotency(db_pool, pg_pool=pg_pool)
+        # Task acceptance policy (#2315): the in-memory policy ships live on
+        # the admission path — every submission consults it, and an operator
+        # denies a (user, agent) pair by mutating the Container field's
+        # ``deny_agent``. A deployment with a durable backend replaces this
+        # one field; the queue never learns the difference.
+        task_acceptance_policy = InMemoryTaskAcceptancePolicy()
         schedule_admitter = _wire_schedule_admission(
             run_store, graph_template_store, schedule_store
         )
@@ -3453,6 +3466,7 @@ async def create_container(
             schedule_store=schedule_store,
             schedule_admitter=schedule_admitter,
             task_idempotency=task_idempotency,
+            task_acceptance_policy=task_acceptance_policy,
             context_assembly_policy=context_assembly_policy,
             working_memory=working_memory,
             agents=agents,

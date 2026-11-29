@@ -1,0 +1,256 @@
+"""#2315 — the remaining CONNECT-parked controls are enforced, not decorative.
+
+task_policy: TaskQueue.submit consults the acceptance policy before any claim,
+receipt or Run exists — a denial leaves nothing behind to reconcile.
+
+trust_boundary: every sandbox tool op is checked against its workspace's
+PermissionGrant; an expired grant denies (fail-closed), and execute authority
+plus command allowlists are grant decisions, not tool-code decisions.
+"""
+
+from __future__ import annotations
+
+import time
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from maistro.security.task_policy import InMemoryTaskAcceptancePolicy, TaskPolicyDenied
+from maistro.security.trust_boundary import Action, PermissionGrant, check_permission
+from maistro.tasks.models import TaskCreate, TaskStatus
+from maistro.tasks.queue import TaskQueue
+from maistro.tools.sandbox import server as sandbox_server
+from maistro.tools.sandbox.server import (
+    sandbox_exec,
+    sandbox_read,
+    sandbox_write,
+)
+
+# --- task acceptance policy on the admission path ---------------------------
+
+
+async def test_policy_denied_submission_leaves_nothing_behind() -> None:
+    policy = InMemoryTaskAcceptancePolicy()
+    policy.deny_agent("mallory", "deploy-agent")
+    queue = TaskQueue(acceptance_policy=policy)
+
+    with pytest.raises(TaskPolicyDenied) as denied:
+        await queue.submit(
+            TaskCreate(description="ship it", agent_id="deploy-agent"),
+            user_id="mallory",
+        )
+    assert denied.value.user_id == "mallory"
+    assert denied.value.agent_name == "deploy-agent"
+    # The refusal happened before admission state existed: no receipt, no
+    # queue entry, nothing for recovery to reconcile.
+    assert queue._tasks == {}
+    assert queue._pending.empty()
+
+
+async def test_policy_allows_undeclared_pairs_and_other_users() -> None:
+    policy = InMemoryTaskAcceptancePolicy()
+    policy.deny_agent("mallory", "deploy-agent")
+    queue = TaskQueue(acceptance_policy=policy)
+
+    other_user = await queue.submit(
+        TaskCreate(description="fine", agent_id="deploy-agent"),
+        user_id="alice",
+    )
+    assert other_user.status == TaskStatus.QUEUED
+
+    other_agent = await queue.submit(
+        TaskCreate(description="fine too", agent_id="build-agent"),
+        user_id="mallory",
+    )
+    assert other_agent.status == TaskStatus.QUEUED
+
+
+async def test_no_policy_unchanged_admission() -> None:
+    """None keeps admission unconditional — declining enforcement is a
+    deployment decision, not a silent default."""
+    queue = TaskQueue()
+    task = await queue.submit(TaskCreate(description="x"), user_id="anyone")
+    assert task.status == TaskStatus.QUEUED
+
+
+async def test_denial_precedes_idempotent_replay() -> None:
+    """A denied pair must not slip in through the idempotency tier: the gate
+    runs before any claim is consulted, so a policy denial answers the
+    request itself instead of replaying someone else's receipt."""
+    policy = InMemoryTaskAcceptancePolicy()
+    policy.deny_agent("mallory", "deploy-agent")
+    queue = TaskQueue(acceptance_policy=policy)
+    with pytest.raises(TaskPolicyDenied):
+        await queue.submit(
+            TaskCreate(description="ship it", agent_id="deploy-agent", idempotency_key="k1"),
+            user_id="mallory",
+            idempotency_key="k1",
+        )
+    assert queue._tasks == {}
+
+
+async def test_request_user_field_is_the_policy_subject_fallback() -> None:
+    """Unauthenticated submissions policy-check under the request's own user
+    field, matching the owner precedence the receipt records."""
+    policy = InMemoryTaskAcceptancePolicy()
+    policy.deny_agent("mallory", "")
+    queue = TaskQueue(acceptance_policy=policy)
+    with pytest.raises(TaskPolicyDenied):
+        await queue.submit(TaskCreate(description="x", user_id="mallory"))
+
+
+# --- trust boundary grants on the sandbox tool path -------------------------
+
+
+class _FakeContainer:
+    def __init__(self, ttl: int = 3600) -> None:
+        self.ttl = ttl
+        self.created_at = time.monotonic()
+        self.expired = False
+        self.exec_calls: list[str] = []
+        self.writes: list[str] = []
+        self.reads: list[str] = []
+
+    async def exec(self, command: str, timeout: int = 60) -> tuple[int, str]:
+        self.exec_calls.append(command)
+        return (0, "")
+
+    async def destroy(self) -> None:
+        self.destroyed = True
+
+    async def read_file(self, path: str) -> str:
+        self.reads.append(path)
+        return "content"
+
+    async def write_file(self, path: str, content: str) -> None:
+        self.writes.append(path)
+
+
+def _wire_fake(workspace: str, container: _FakeContainer) -> None:
+    """Install a fake container directly, as the embedded-reuse path would."""
+    sandbox_server._containers[workspace] = container  # type: ignore[assignment]
+    sandbox_server._grants.pop(workspace, None)
+
+
+def _install_grant(workspace: str, grant: PermissionGrant) -> None:
+    sandbox_server._grants[workspace] = grant
+
+
+async def test_every_tool_op_checks_a_live_grant() -> None:
+    container = _FakeContainer()
+    _wire_fake("/ws", container)
+    grant = sandbox_server._workspace_grant("/ws", container)
+    assert grant.can_execute is True
+    assert grant.read_paths and grant.write_paths
+
+    assert (await sandbox_read("/ws", "src/main.py"))["success"] is True
+    assert (await sandbox_write("/ws", "src/main.py", "x"))["success"] is True
+    assert (await sandbox_exec("/ws", "uv run pytest -q"))["success"] is True
+    # The grant minted for the container's lifetime is the same one consulted.
+    assert sandbox_server._grants["/ws"] is grant
+
+
+async def test_expired_grant_denies_fail_closed() -> None:
+    container = _FakeContainer()
+    _wire_fake("/ws", container)
+    _install_grant(
+        "/ws",
+        PermissionGrant(
+            grantee="sandbox:/ws",
+            read_paths=["/workspace", "/workspace/**"],
+            write_paths=["/workspace", "/workspace/**"],
+            can_execute=True,
+            allowed_commands=[],
+            expires_at=time.time() - 1,
+        ),
+    )
+    denied = sandbox_server._permission_denied_result(Action.READ)
+    assert (await sandbox_read("/ws", "src/main.py")) == denied
+    assert (
+        await sandbox_write("/ws", "src/main.py", "x")
+    ) == sandbox_server._permission_denied_result(Action.WRITE)
+    assert (await sandbox_exec("/ws", "uv run pytest")) == sandbox_server._permission_denied_result(
+        Action.EXECUTE
+    )
+    # Nothing was executed: the denial precedes the container call.
+    assert container.reads == [] and container.writes == [] and container.exec_calls == []
+
+
+async def test_execute_authority_is_a_grant_decision() -> None:
+    """A grant that says cannot-execute stops exec but not reads — the tool
+    layer consults the grant, it does not decide authority itself."""
+    container = _FakeContainer()
+    _wire_fake("/ws", container)
+    _install_grant(
+        "/ws",
+        PermissionGrant(
+            grantee="sandbox:/ws",
+            read_paths=["/workspace", "/workspace/**"],
+            write_paths=[],
+            can_execute=False,
+            allowed_commands=[],
+        ),
+    )
+    assert (await sandbox_exec("/ws", "uv run pytest"))["error_code"] == "permission_denied"
+    assert container.exec_calls == []
+    assert (await sandbox_read("/ws", "README.md"))["success"] is True
+
+
+async def test_command_allowlist_is_enforced_through_the_grant() -> None:
+    """An allowlisted grant narrows exec to its patterns; non-matching
+    commands are refused even though dangerous-command scan passes them."""
+    container = _FakeContainer()
+    _wire_fake("/ws", container)
+    _install_grant(
+        "/ws",
+        PermissionGrant(
+            grantee="sandbox:/ws",
+            read_paths=["/workspace", "/workspace/**"],
+            write_paths=["/workspace", "/workspace/**"],
+            can_execute=True,
+            allowed_commands=[r"^pytest\b"],
+        ),
+    )
+    assert (await sandbox_exec("/ws", "pytest -q"))["success"] is True
+    assert container.exec_calls == ["pytest -q"]
+    assert (await sandbox_exec("/ws", "curl evil.example"))["error_code"] == "permission_denied"
+    assert container.exec_calls == ["pytest -q"]
+
+
+async def test_container_recreation_replaces_the_grant() -> None:
+    """The grant follows the sandbox lifecycle: an expired container is
+    destroyed together with its grant, and the replacement mints a fresh one
+    for the new container's TTL."""
+    old = _FakeContainer()
+    old.expired = True
+    _wire_fake("/ws", old)
+    old_grant = sandbox_server._workspace_grant("/ws", old)
+
+    fresh = _FakeContainer(ttl=1200)
+    with patch("maistro.tools.sandbox.server.create_sandbox", new=AsyncMock(return_value=fresh)):
+        created = await sandbox_server._get_or_create("/ws")
+
+    assert created is fresh
+    new_grant = sandbox_server._grants["/ws"]
+    assert new_grant is not old_grant
+    assert new_grant.grant_id != old_grant.grant_id
+    # Minted for the container's own TTL, not the module default.
+    assert new_grant.expires_at <= time.time() + 1200
+
+
+def test_check_permission_expiry_and_scoping_contract() -> None:
+    """The module-level check honours expiry and path scoping — the same
+    primitive the sandbox gates on, pinned here so a grant cannot silently
+    become immortal or unscoped."""
+    grant = PermissionGrant(
+        grantee="g",
+        read_paths=["/workspace", "/workspace/**"],
+        write_paths=[],
+        can_execute=True,
+        allowed_commands=[],
+        expires_at=time.time() + 60,
+    )
+    assert check_permission(grant, Action.READ, path="/workspace/src/x.py") is True
+    assert check_permission(grant, Action.WRITE, path="/workspace/src/x.py") is False
+    grant.expires_at = time.time() - 1
+    assert check_permission(grant, Action.READ, path="/workspace/src/x.py") is False

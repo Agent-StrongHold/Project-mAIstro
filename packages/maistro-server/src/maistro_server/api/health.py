@@ -16,7 +16,7 @@ import maistro.agents.circuit_breaker as circuit_breaker
 from maistro.config.settings import Settings, get_settings
 from maistro.http import shared_client_stats
 from maistro.security.container_limits import CGROUP_V2_ROOT, read_effective_container_limits
-from maistro_server.api.auth import resolve_token_principal, security_scheme
+from maistro_server.api.auth import auth_enabled, resolve_principal, security_scheme
 from maistro_server.startup import StartupPhase, get_startup_phase
 
 router = APIRouter(tags=["health"])
@@ -67,7 +67,7 @@ def _run_concurrency_ceilings(settings: Settings) -> dict[str, int | None]:
     }
 
 
-def _admin_diagnostics_authorized(
+async def _admin_diagnostics_authorized(
     credentials: HTTPAuthorizationCredentials | None, settings: Settings
 ) -> bool:
     """Detailed readiness diagnostics are operational configuration (#365).
@@ -79,20 +79,20 @@ def _admin_diagnostics_authorized(
     facts (backend/durable per store family) ride the same gate: they are
     operator diagnostics, not public surface.
     """
-    if not settings.api_keys and not settings.admin_api_keys:
+    if not auth_enabled(settings):
         return False
     token = credentials.credentials if credentials is not None else ""
-    principal = resolve_token_principal(token, settings)
+    principal = await resolve_principal(token, settings)
     return principal is not None and principal.is_admin
 
 
-def _container_limits_for(
+async def _container_limits_for(
     credentials: HTTPAuthorizationCredentials | None, settings: Settings
 ) -> dict[str, int | float | str] | None:
     """Deployment capacity helps size a resource-exhaustion attack, and the
     `/health` prefix is public and rate-limit exempt, so only an admin sees it."""
     token = credentials.credentials if credentials is not None else ""
-    principal = resolve_token_principal(token, settings)
+    principal = await resolve_principal(token, settings)
     if principal is None or not principal.is_admin:
         return None
     return read_effective_container_limits(CGROUP_ROOT).as_dict()
@@ -286,8 +286,8 @@ async def readiness(
         "http_pool": http_pool_result,
     }
     all_ok = all(c.status == "ok" for c in checks.values())
-    detailed = _admin_diagnostics_authorized(credentials, settings)
-    container_limits = _container_limits_for(credentials, settings) if detailed else None
+    detailed = await _admin_diagnostics_authorized(credentials, settings)
+    container_limits = await _container_limits_for(credentials, settings) if detailed else None
     result = (
         DetailedHealthResponse(
             status="ok" if all_ok else "degraded",

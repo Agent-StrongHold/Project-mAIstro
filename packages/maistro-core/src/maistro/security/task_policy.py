@@ -2,6 +2,13 @@
 
 Evaluates: (user, agent, "task_create") -> allow/deny
 Budget rules: (user, budget_tier, "budget") -> allow/deny
+
+#2315: the enforcement point is task *admission* (``TaskQueue.submit``), not
+chat -- a task is a queued unit of work with its own budget tiers, so its
+acceptance policy sits where that work is accepted. ``check_task_creation``
+runs on every admission; ``check_budget`` activates when a caller declares
+token/cost/wall-clock budget facts (``TaskCreate`` carries none today -- the
+deadline work owns giving tasks a real one).
 """
 
 from __future__ import annotations
@@ -11,6 +18,20 @@ import math
 from typing import Protocol, runtime_checkable
 
 logger = logging.getLogger("maistro.security.task_policy")
+
+
+class TaskPolicyDenied(Exception):
+    """Admission refused by the task acceptance policy.
+
+    Raised by the wired enforcement point before any receipt or Run is minted,
+    so a denied task never enters the queue and leaves no execution identity
+    to clean up.
+    """
+
+    def __init__(self, user_id: str, agent_name: str) -> None:
+        self.user_id = user_id
+        self.agent_name = agent_name
+        super().__init__(f"Task acceptance denied by policy: user={user_id!r} agent={agent_name!r}")
 
 
 @runtime_checkable

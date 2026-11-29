@@ -1,0 +1,212 @@
+"""#2315 — the live OIDC auth selector on the server's canonical auth path.
+
+The demo cookie backend is quarantined by construction: no Settings shape can
+make ``build_auth_providers`` return one. The JWT backend is selected by
+configuration, maps its identity onto the canonical ``Principal``, and the
+API-key index classifies its own credentials before the issuer sees them.
+"""
+
+from __future__ import annotations
+
+import pytest
+from fastapi import HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
+from starlette.requests import Request
+
+from maistro.config.settings import Settings
+from maistro.security.auth_cookie import CookieAuthProvider
+from maistro.security.auth_demo_cookie import DemoCookieAuthProvider
+from maistro.security.auth_jwt import JWTAuthProvider
+from maistro_server.api import auth as auth_module
+from maistro_server.api.auth import (
+    auth_enabled,
+    build_auth_providers,
+    resolve_principal,
+    verify_api_key,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset_providers() -> None:
+    # The chain cache is module-private state; tests clear it directly rather
+    # than shipping a production helper no production code calls.
+    auth_module._PROVIDER_CHAINS.clear()
+
+
+def _bare_request(cookie: str | None = None) -> Request:
+    headers = [(b"cookie", cookie.encode())] if cookie else []
+    return Request({"type": "http", "headers": headers})
+
+
+def _jwt_settings(**overrides: str) -> Settings:
+    values = {
+        "auth_jwks_url": "https://idp.example/jwks",
+        "auth_jwt_issuer": "https://idp.example",
+        "auth_jwt_audience": "maistro-api",
+    }
+    values.update(overrides)
+    return Settings(api_keys=["ops:index-secret"], **values)
+
+
+def _creds(token: str) -> HTTPAuthorizationCredentials:
+    return HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
+
+
+def _fake_decode(claims: dict[str, object]):
+    async def decode(token: str) -> dict[str, object]:
+        return claims
+
+    return decode
+
+
+# --- selection ---------------------------------------------------------------
+
+
+def test_no_oidc_configuration_selects_nothing() -> None:
+    assert build_auth_providers(Settings(api_keys=["ops:s"])) == []
+    assert build_auth_providers(Settings(auth_jwks_url="https://idp/jwks")) == []
+    # An issuer without an audience is not a usable OIDC selection: every JWT
+    # must be validated against both.
+    assert (
+        build_auth_providers(
+            Settings(auth_jwks_url="https://idp/jwks", auth_jwt_issuer="https://idp")
+        )
+        == []
+    )
+
+
+def test_jwt_configuration_selects_the_jwt_backend() -> None:
+    chain = build_auth_providers(_jwt_settings())
+    assert len(chain) == 1
+    assert isinstance(chain[0], JWTAuthProvider)
+
+
+def test_cookie_name_wraps_the_jwt_backend_for_bff_deployments() -> None:
+    chain = build_auth_providers(_jwt_settings(auth_session_cookie="maistro_session"))
+    assert isinstance(chain[0], CookieAuthProvider)
+    assert isinstance(chain[1], JWTAuthProvider)
+
+
+def test_demo_cookie_backend_is_never_selected() -> None:
+    """Every selector outcome — with and without cookie auth — excludes the
+    demo session backend: quarantine is structural, not a convention."""
+    for settings in (
+        _jwt_settings(),
+        _jwt_settings(auth_session_cookie="maistro_session"),
+        _jwt_settings(auth_session_cookie="demo_session"),
+        Settings(api_keys=[]),
+    ):
+        chain = build_auth_providers(settings)
+        assert not any(isinstance(p, DemoCookieAuthProvider) for p in chain)
+
+
+def test_provider_chain_is_cached_per_configuration() -> None:
+    settings = _jwt_settings()
+    first = build_auth_providers(settings)
+    assert build_auth_providers(settings) is first
+    assert build_auth_providers(_jwt_settings(auth_session_cookie="c")) is not first
+    auth_module._PROVIDER_CHAINS.clear()
+    assert build_auth_providers(settings) is not first
+
+
+def test_auth_enabled_covers_all_production_backends() -> None:
+    assert auth_enabled(Settings(api_keys=["ops:s"])) is True
+    assert auth_enabled(Settings(admin_api_keys=["ops:s"])) is True
+    assert auth_enabled(_jwt_settings()) is True
+    assert auth_enabled(Settings(api_keys=[], admin_api_keys=[])) is False
+
+
+# --- identity mapping --------------------------------------------------------
+
+
+async def test_jwt_claims_map_onto_the_canonical_principal() -> None:
+    settings = _jwt_settings()
+    (provider,) = build_auth_providers(settings)
+    provider._decode_token = _fake_decode(  # type: ignore[method-assign]
+        {
+            "sub": "alice@idp.example",
+            "preferred_username": "alice",
+            "realm_access": {"roles": ["admin"]},
+        }
+    )
+    principal = await resolve_principal("jwt-token", settings)
+    assert principal is not None
+    assert principal.user_id == "alice@idp.example"
+    assert principal.username == "alice"
+    # The issuer's signed role claim is the authority statement; the implicit
+    # user role keeps the every-authenticated-caller baseline.
+    assert principal.roles == frozenset({"admin", "user"})
+
+
+async def test_invalid_jwt_credential_fails_without_falling_through() -> None:
+    """A credential the issuer rejects must not re-enter the key index it
+    already missed — the answer is no identity, not a second opinion."""
+    settings = _jwt_settings()
+    principal = await resolve_principal("index-secret", settings)
+    # The index credential resolves statically (first), never via the issuer.
+    assert principal is not None and principal.user_id == "ops"
+    unknown = await resolve_principal("garbage-token", settings)
+    assert unknown is None
+
+
+async def test_verify_api_key_returns_the_jwt_identity() -> None:
+    settings = _jwt_settings()
+    (provider,) = build_auth_providers(settings)
+    provider._decode_token = _fake_decode(  # type: ignore[method-assign]
+        {"sub": "bob", "realm_access": {"roles": ["user"]}}
+    )
+    principal = await verify_api_key(_bare_request(), _creds("jwt"), settings)
+    assert principal is not None
+    assert principal.user_id == "bob"
+
+
+async def test_verify_api_key_index_credentials_short_circuit() -> None:
+    """Configured keys keep authenticating beside a live issuer — the index
+    classifies its own credentials before the provider chain runs."""
+    settings = _jwt_settings()
+    principal = await verify_api_key(_bare_request(), _creds("index-secret"), settings)
+    assert principal is not None
+    assert principal.user_id == "ops"
+    assert principal.is_admin is False
+
+
+async def test_verify_api_key_rejects_issuer_rejected_credentials_with_401() -> None:
+    settings = _jwt_settings()
+    with pytest.raises(HTTPException) as raised:
+        await verify_api_key(_bare_request(), _creds("not-a-valid-jwt"), settings)
+    assert raised.value.status_code == 401
+
+
+async def test_verify_api_key_accepts_session_cookie_credentials() -> None:
+    """BFF deployments authenticate the HttpOnly cookie through the same
+    canonical dependency — no second auth path."""
+    settings = _jwt_settings(auth_session_cookie="maistro_session")
+    cookie_provider, jwt_provider = build_auth_providers(settings)
+    jwt_provider._decode_token = _fake_decode(  # type: ignore[method-assign]
+        {"sub": "carol", "realm_access": {"roles": []}}
+    )
+    principal = await verify_api_key(
+        _bare_request(cookie="maistro_session=cookie-jwt"), None, settings
+    )
+    assert principal is not None
+    assert principal.user_id == "carol"
+    assert cookie_provider is not None
+
+
+async def test_jwt_only_deployment_never_yields_the_dev_principal() -> None:
+    """A configured issuer means auth is ON: an anonymous caller is refused,
+    and the auth-disabled sentinel has no jurisdiction."""
+    settings = Settings(
+        api_keys=[],
+        admin_api_keys=[],
+        auth_jwks_url="https://idp.example/jwks",
+        auth_jwt_issuer="https://idp.example",
+        auth_jwt_audience="maistro-api",
+    )
+    (provider,) = build_auth_providers(settings)
+    provider._decode_token = _fake_decode({"sub": "dan"})  # type: ignore[method-assign]
+    assert (await verify_api_key(_bare_request(), _creds("jwt"), settings)).user_id == "dan"
+    with pytest.raises(HTTPException) as raised:
+        await verify_api_key(_bare_request(), None, settings)
+    assert raised.value.status_code == 401
+    assert await resolve_principal("", settings) is None

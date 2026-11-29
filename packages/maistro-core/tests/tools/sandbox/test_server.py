@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
@@ -25,14 +26,20 @@ from maistro.tools.sandbox.server import (
 @pytest.fixture(autouse=True)
 def _reset_containers() -> Any:
     server._containers.clear()
+    server._grants.clear()
     yield
     server._containers.clear()
+    server._grants.clear()
 
 
 class _FakeContainer:
     def __init__(self, expired: bool = False) -> None:
         self.expired = expired
         self.destroyed = False
+        # Sandbox grant minting (#2315) sizes the workspace grant from the
+        # container's own TTL, so the double carries the two fields it reads.
+        self.ttl = 3600
+        self.created_at = time.monotonic()
         self.exec_calls: list[tuple[str, int]] = []
         self.exec_result: tuple[int, str] = (0, "")
         self.read_result: str | Exception = "content"

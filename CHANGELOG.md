@@ -79,6 +79,22 @@ or placeholder-only section.
 
 ### Security
 
+- **Task admission policy, sandbox grants, and the OIDC auth selector are live (#2315).**
+  `InMemoryTaskAcceptancePolicy` is wired as `Container.task_acceptance_policy` and
+  consulted by `TaskQueue.submit` before any claim, receipt or Run exists — a denied
+  (user, agent) pair answers `403` on `POST /tasks` with nothing admitted. Every
+  sandbox tool operation (`exec`/`read`/`write`/`glob`/`grep`) is checked against a
+  per-workspace `PermissionGrant` (read/write path scoping, execute authority, TTL
+  bound to the sandbox lifecycle; an expired grant denies fail-closed). The server's
+  canonical auth dependency selects `JWTAuthProvider` from configuration
+  (`AUTH_JWKS_URL`/`AUTH_JWT_ISSUER`/`AUTH_JWT_AUDIENCE`, optional
+  `AUTH_SESSION_COOKIE` for BFF deployments) and maps the issuer's identity onto the
+  canonical `Principal`; the API-key index classifies its own credentials first, the
+  demo cookie backend has no construction path, and WS/health/rate-limit resolution
+  share the same resolver. `flag_response` stays CONNECT-parked — its warn-and-show
+  contract conflicts with the shipped fail-closed tool-result blocking until a
+  Sentinel warn-class policy is accepted.
+
 - **Partial wire of unenforced security controls (#2315).** `ToolGuardrail`
   now runs on the Workspace Agent tool path (block exact-repeat loops before
   dispatch). Admin strike recovery is reachable via

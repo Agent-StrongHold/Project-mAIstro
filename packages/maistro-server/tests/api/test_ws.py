@@ -132,27 +132,27 @@ class TestIsTerminal:
 class TestWsOwnerId:
     def test_no_api_keys_returns_dev(self) -> None:
         settings = Settings(api_keys=[])
-        assert _ws_owner_id(None, settings) == "dev"
-        assert _ws_owner_id("anything", settings) == "dev"
+        assert asyncio.run(_ws_owner_id(None, settings)) == "dev"
+        assert asyncio.run(_ws_owner_id("anything", settings)) == "dev"
 
     def test_no_token_with_keys_returns_none(self) -> None:
         settings = Settings(api_keys=["ops:secret"])
-        assert _ws_owner_id(None, settings) is None
+        assert asyncio.run(_ws_owner_id(None, settings)) is None
 
     def test_invalid_token_returns_none(self) -> None:
         settings = Settings(api_keys=["ops:secret"])
-        assert _ws_owner_id("wrong", settings) is None
+        assert asyncio.run(_ws_owner_id("wrong", settings)) is None
 
     def test_valid_token_returns_user_id(self) -> None:
         settings = Settings(api_keys=["alice:secret"])
-        assert _ws_owner_id("secret", settings) == "alice"
+        assert asyncio.run(_ws_owner_id("secret", settings)) == "alice"
 
     def test_legacy_plain_key_fails_closed_on_ws_too(self) -> None:
         """#843: a plain key never resolves — the WS path shares the same
         canonical resolver, so no endpoint family keeps the invented
         ``default`` identity."""
         settings = Settings(api_keys=["legacy-plain"])
-        assert _ws_owner_id("legacy-plain", settings) is None
+        assert asyncio.run(_ws_owner_id("legacy-plain", settings)) is None
 
     def test_admin_only_deployment_is_auth_enabled(self) -> None:
         """#1095: ``API_KEYS=[]`` with ``ADMIN_API_KEYS`` set is auth-enabled,
@@ -164,9 +164,9 @@ class TestWsOwnerId:
         (``if not settings.api_keys`` -> ``"dev"``), under which every
         assertion here would return ``"dev"`` instead."""
         settings = Settings(api_keys=[], admin_api_keys=["ops:secret"])
-        assert _ws_owner_id("secret", settings) == "ops"
-        assert _ws_owner_id("wrong", settings) is None
-        assert _ws_owner_id(None, settings) is None
+        assert asyncio.run(_ws_owner_id("secret", settings)) == "ops"
+        assert asyncio.run(_ws_owner_id("wrong", settings)) is None
+        assert asyncio.run(_ws_owner_id(None, settings)) is None
 
 
 class TestStreamTaskEndpoint:
