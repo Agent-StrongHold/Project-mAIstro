@@ -1,0 +1,8 @@
+[
+  {"slug": "gallery-driven-lifecycle-proof", "title": "Drive the M9-J lifecycle proof through the reference-gallery snapshot", "p": "P1"},
+  {"slug": "provider-ui-canonical-execution", "title": "Prove provider and UI families executing through canonical Run seams", "p": "P1"},
+  {"slug": "public-catalog-contract", "title": "Optional public catalog/discovery contract beside private org catalogs", "p": "P2"},
+  {"slug": "activation-restart-durability", "title": "Durable activation state across restart or ADR-scoped boundary", "p": "P2"},
+  {"slug": "lifecycle-proof-closeout", "title": "Reconcile the proof document and lineage with landed reality", "p": "P2"},
+  {"slug": "clean-install-repro-docs", "title": "Fresh-install reproducibility runbook and external developer docs", "p": "P3"}
+]
