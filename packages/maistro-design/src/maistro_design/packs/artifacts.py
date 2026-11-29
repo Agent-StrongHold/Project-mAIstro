@@ -1,11 +1,14 @@
-"""Pack artifact kinds and payload schemas (M7-A9, #985).
+"""Pack artifact kinds and payload schemas (M7-A9, #985; cohort M7-A15, #1614).
 
 #793 made a pack's `artifact_kinds` free-form names. This module gives the
-three shipped packs payload schemas thick enough to be *judged*: the
-`product` pack's judged artifact is a `ProductSpec` (`job`, `metrics[]`,
-`surfaces[]`, `nonGoals[]`), the `game` pack's is a `GameLoop` (`verb`,
-`loop`, `session`, `fail`, `feel[]`), and the `book` pack's is `BookPages`
-(ordered spreads `{n, text, art, turn?}`).
+shipped packs payload schemas thick enough to be *judged*: the `product`
+pack's judged artifact is a `ProductSpec` (`job`, `metrics[]`, `surfaces[]`,
+`nonGoals[]`), the `game` pack's is a `GameLoop` (`verb`, `loop`, `session`,
+`fail`, `feel[]`), and the `book` pack's is `BookPages` (ordered spreads
+`{n, text, art, turn?}`). The M7-A15 open cohort (#1614) adds five more under
+the same rule: `SiteSpec` (`website`), `NovelOutline` (`novel`),
+`Curriculum` (`training_program`), `InteractionLoop` (`interactive`), and
+`OperationsPlan` (`small_business`).
 
 What these are, and deliberately are not:
 
@@ -44,12 +47,17 @@ from maistro_design.packs.types import DomainPack, PackId
 __all__ = [
     "BookPages",
     "BookSpread",
+    "Curriculum",
     "ForeignArtifactKindError",
     "GameLoop",
+    "InteractionLoop",
+    "NovelOutline",
+    "OperationsPlan",
     "PackArtifactError",
     "PackArtifactKind",
     "PackArtifactRecord",
     "ProductSpec",
+    "SiteSpec",
     "parse_pack_artifact",
     "parse_thesis_artifact",
     "payload_model",
@@ -68,6 +76,12 @@ class PackArtifactKind(StrEnum):
     PRODUCT_SPEC = "product_spec"
     GAME_LOOP = "game_loop"
     BOOK_PAGES = "book_pages"
+    # --- M7-A15 open cohort (#1614) --------------------------------------
+    SITE_SPEC = "site_spec"
+    NOVEL_OUTLINE = "novel_outline"
+    CURRICULUM = "curriculum"
+    INTERACTION_LOOP = "interaction_loop"
+    OPERATIONS_PLAN = "operations_plan"
 
 
 class ProductSpec(BaseModel):
@@ -143,6 +157,99 @@ class BookPages(BaseModel):
         return self
 
 
+class SiteSpec(BaseModel):
+    """The `website` pack's judged artifact (M7-A15, #1614): the site spec.
+
+    `job_to_be_done` names the job a visitor hires the site for;
+    `constraints` are the hard fences the build must respect; `sections` is
+    the information architecture; `accessibility` names the conformance the
+    site commits to; `conversion_claims` pairs each conversion claim with the
+    evidence a visitor can check.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    job_to_be_done: str = Field(min_length=1)
+    constraints: tuple[str, ...] = Field(min_length=1)
+    sections: tuple[str, ...] = Field(min_length=1)
+    accessibility: tuple[str, ...] = Field(min_length=1)
+    conversion_claims: tuple[str, ...] = Field(min_length=1)
+
+
+class NovelOutline(BaseModel):
+    """The `novel` pack's judged artifact (M7-A15, #1614): the novel outline.
+
+    `premise`, `audience` and `length_target` are the Goal shape the issue
+    names; `structure` is the ordered beat/chapter plan; `promise` and
+    `payoff` name the promise the opening makes and where the structure pays
+    it — the promise-to-payoff dimension the pack is judged on.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    premise: str = Field(min_length=1)
+    audience: str = Field(min_length=1)
+    length_target: str = Field(min_length=1)
+    structure: tuple[str, ...] = Field(min_length=1)
+    promise: str = Field(min_length=1)
+    payoff: str = Field(min_length=1)
+
+
+class Curriculum(BaseModel):
+    """The `training_program` pack's judged artifact (M7-A15, #1614).
+
+    `objective` is the measurable skill outcome; `audience` and `hours` are
+    who it is for and the time budget it commits to; `modules` is the ordered
+    sequence; `assessments` names how each module's objective is measured —
+    an assessment fits only if it measures the objective it follows.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    objective: str = Field(min_length=1)
+    audience: str = Field(min_length=1)
+    hours: int = Field(ge=1)
+    modules: tuple[str, ...] = Field(min_length=1)
+    assessments: tuple[str, ...] = Field(min_length=1)
+
+
+class InteractionLoop(BaseModel):
+    """The `interactive` pack's judged artifact (M7-A15, #1614).
+
+    One readable participant loop, not a runtime: `participant` names who is
+    in the loop (player, learner, caller); `loop` is the turn shape;
+    `failure_recovery` is what happens when a turn fails or the participant
+    derails; `conversation_contract` is what the work promises its
+    participant — the contract a harness node must keep, not invent.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    participant: str = Field(min_length=1)
+    loop: str = Field(min_length=1)
+    failure_recovery: str = Field(min_length=1)
+    conversation_contract: tuple[str, ...] = Field(min_length=1)
+
+
+class OperationsPlan(BaseModel):
+    """The `small_business` pack's judged artifact (M7-A15, #1614).
+
+    Ops *design*, not a bookkeeping suite: `offer` is what the business sells
+    and to whom; `owner_time_budget` is the hours-per-week commitment the
+    plan must respect; `weekly_cadence` is the operating rhythm;
+    `customer_path` is the path a customer walks; `next_actions` are the
+    specific next actions the plan leaves the owner holding.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    offer: str = Field(min_length=1)
+    owner_time_budget: str = Field(min_length=1)
+    weekly_cadence: tuple[str, ...] = Field(min_length=1)
+    customer_path: tuple[str, ...] = Field(min_length=1)
+    next_actions: tuple[str, ...] = Field(min_length=1)
+
+
 #: The one payload schema per artifact kind. A manifest may *declare* the
 #: kind; only a registered schema can validate its payloads — a kind declared
 #: here without a model fails closed at emission, never silently.
@@ -150,6 +257,11 @@ _PAYLOAD_MODELS: Mapping[PackArtifactKind, type[BaseModel]] = {
     PackArtifactKind.PRODUCT_SPEC: ProductSpec,
     PackArtifactKind.GAME_LOOP: GameLoop,
     PackArtifactKind.BOOK_PAGES: BookPages,
+    PackArtifactKind.SITE_SPEC: SiteSpec,
+    PackArtifactKind.NOVEL_OUTLINE: NovelOutline,
+    PackArtifactKind.CURRICULUM: Curriculum,
+    PackArtifactKind.INTERACTION_LOOP: InteractionLoop,
+    PackArtifactKind.OPERATIONS_PLAN: OperationsPlan,
 }
 
 
