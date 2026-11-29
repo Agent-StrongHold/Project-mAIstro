@@ -1,0 +1,6 @@
+[
+  {"slug": "m9i1-extension-attribution-seams", "title": "Propagate extension attribution through tool, connector, and Agent delegation seams", "p": "P0"},
+  {"slug": "m9i3-extension-health-postgres-durability", "title": "Durable PostgreSQL extension health store with truthful backend selection", "p": "P1"},
+  {"slug": "m9i-epic-closeout-proof", "title": "Epic closeout proof: composed attribution, metering, health acceptance", "p": "P1"},
+  {"slug": "m9i2-extension-metering-postgres-parity", "title": "PostgreSQL backend parity for extension metering and quota enforcement", "p": "P2"}
+]
