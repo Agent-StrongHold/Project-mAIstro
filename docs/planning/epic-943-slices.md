@@ -129,9 +129,10 @@ closes the epic and must land last.
 **Closes epic criterion A5 for installable packs.** **Depends on:** S1.
 
 **Scope**
-- Asset-level upgrade preflight for installable packs: for every `(asset_id)` present in both
-  the activated release and the target release, diff the canonical payload (Graph nodes/edges/
-  entry, Persona surfaces, Rubric dimensions/scales/veto ids) and classify the change.
+- Asset-level upgrade preflight for installable packs: compare the activated and target
+  releases' asset-id sets per kind, then for every `(asset_id)` present in both releases, diff
+  the canonical payload (Graph nodes/edges/entry, Persona surfaces, Rubric dimensions/scales/
+  veto ids) and classify the change.
 - Additive changes (new asset, new optional dimension, new node) are **compatible**; removals,
   renames, scale-type changes (`numeric`↔`pass_fail`), and dropped veto dimensions are
   **incompatible** and block with `PackUpgradeBlocked` naming the pack, asset id, and the exact
@@ -151,6 +152,9 @@ closes the epic and must land last.
 - Upgrade `1.0.0 → 2.0.0` declaring an `api_version` the host's `CONTRACT_VERSION` range
   excludes is refused by `evaluate_pack_compatibility` **before** any asset diff runs
   (assert via a spy/double that the diff is never invoked).
+- Upgrade `1.0.0 → 2.0.0` removing an entire Graph asset is refused with `PackUpgradeBlocked`
+  naming the absent asset id (caught by the asset-id set comparison, not the payload diff);
+  the Workspace record, snapshot digest, and transition count are unchanged after the refusal.
 - An object instantiated from the 1.0.0 release keeps `PackProvenance(version="1.0.0")` after
   the Workspace upgrades; no store write touches it.
 
