@@ -72,14 +72,27 @@ without network or PIL via a `FakeImageGenClient`, registered alongside
 
 ```python
 class AssetExecutor:
-    def __init__(self, store: AssetStore, image_gen: ImageGenClient, *, sheet_size=(1024, 1024)) -> None: ...
+    def __init__(
+        self, store: AssetStore, image_gen: ImageGenClient, *, sheet_size=(1024, 1024)
+    ) -> None: ...
     async def register_definition(self, defn: AssetDefinition) -> AssetDefinition: ...
     async def upsert_instance(self, instance: AssetInstance) -> AssetInstance: ...
     async def remove_instance(self, instance_id: str) -> None: ...
     async def generate_sheet(self, *, asset_id, refs, prompt, params=None) -> AssetSheet: ...
     async def regenerate_sheet(self, *, asset_id, prompt, refs=None, params=None) -> AssetSheet: ...
-    async def plan(self, *, canvas_id, world_style, style_volumes=(), page_index=None, render_style=None, profile_id=None) -> RenderPlan: ...
-    async def render_page(self, *, canvas_id, plan, size=(1024, 1024)) -> tuple[PlannedRender, list[ImageData]]: ...
+    async def plan(
+        self,
+        *,
+        canvas_id,
+        world_style,
+        style_volumes=(),
+        page_index=None,
+        render_style=None,
+        profile_id=None,
+    ) -> RenderPlan: ...
+    async def render_page(
+        self, *, canvas_id, plan, size=(1024, 1024)
+    ) -> tuple[PlannedRender, list[ImageData]]: ...
 ```
 
 `packages/maistro-canvas/src/maistro_canvas/canvas/asset_tool.py`:
@@ -87,6 +100,7 @@ class AssetExecutor:
 ```python
 class AssetTool:
     name: str = "canvas_asset"
+
     def __init__(self, executor: AssetExecutor) -> None: ...
     async def call(self, action: str, args: dict[str, Any]) -> dict[str, Any]: ...
 ```
@@ -138,3 +152,5 @@ Covered by
 - [SPEC-220: Canvas asset store](SPEC-220-canvas-asset-store.md)
 - `packages/maistro-canvas/src/maistro_canvas/canvas/asset_executor.py`
 - `packages/maistro-canvas/src/maistro_canvas/canvas/asset_tool.py`
+
+<!-- ac-state: decision-unproven SPEC-221 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->
