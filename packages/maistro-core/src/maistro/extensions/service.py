@@ -21,7 +21,9 @@ One service owns every transition. The contract, in order:
    only after authorization — and swaps the scope's active pointer once, after
    every check has passed. Failure is recorded truthfully (``FAILED`` with the
    reason) and the same bound artifact can be presented again to recover.
-   Retries never duplicate install records and never widen the grant.
+   Retries never duplicate install records and never widen the grant. Task
+   cancellation during the loader is recorded as ``FAILED`` before propagating
+   cancellation; it does not strand the record in ``INSTALLING``.
 4. The post-install lifecycle (#954) operates on live records without ever
    re-granting authority by side door:
 
@@ -943,6 +945,18 @@ class ExtensionInstallService:
 
         try:
             loaded = await self._loader.load(record, payload)
+        except asyncio.CancelledError:
+            # Cancellation belongs to the caller's task/runtime. Record the
+            # interrupted activation without swallowing that delivery or
+            # changing the prior active pointer; the same grant can be retried.
+            await self._transition(
+                record,
+                ExtensionState.FAILED,
+                actor=actor,
+                reason="activation cancelled during loading",
+                now=self._clock(),
+            )
+            raise
         except Exception as exc:
             await self._transition(
                 record,
