@@ -30,7 +30,6 @@ history:
 
 # ADR-078: Configuration Management — DB source of truth, RBAC online edit, file export
 
-**Status:** Accepted
 **Date:** 2026-05-30
 **Defines the engine config model** that ADR-073 already assumes ("policy tunables live in the DB,
 RBAC-gated online-editable, exported to human-readable form") but never specified centrally.
@@ -104,8 +103,10 @@ are read back only by an explicit restore, never silently on boot.
 ```python
 class ConfigStore(Protocol):
     async def get(self, key: str) -> ConfigValue: ...
-    async def set(self, key: str, value: ConfigValue, *, principal: Principal) -> None: ...  # RBAC + audit
-    async def export(self) -> bytes: ...   # human-readable YAML/JSON snapshot for backup / git
+    async def set(
+        self, key: str, value: ConfigValue, *, principal: Principal
+    ) -> None: ...  # RBAC + audit
+    async def export(self) -> bytes: ...  # human-readable YAML/JSON snapshot for backup / git
 ```
 
 ## Acceptance criteria

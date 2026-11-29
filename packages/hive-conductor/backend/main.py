@@ -34,11 +34,14 @@ from routes import (
     dag_runs,
     dags,
     dashboard_layout,
+    discovery,
     eval_judge,
     feedback,
+    goals,
     harness,
     health,
     hitl,
+    home,
     install,
     mcp,
     memory,
@@ -46,8 +49,10 @@ from routes import (
     missions,
     profile,
     program,
+    projects,
     providers,
     quotas,
+    rum,
     schedules,
     setup,
     setup_checklist,
@@ -106,7 +111,10 @@ def _include_optional_router(
         module = import_module(module_name)
         app.include_router(module.router, prefix=prefix)
     except Exception as exc:
-        state[module_name] = f"{type(exc).__name__}: {exc}"
+        # /health returns this string to browsers (CodeQL
+        # py/stack-trace-exposure). Keep the kind only; full import text
+        # stays in the warning log and audit detail below.
+        state[module_name] = f"{type(exc).__name__}: router failed to mount; see server logs"
         _log.warning(
             "optional_router_unavailable: module=%s error=%s",
             module_name,
@@ -126,7 +134,10 @@ def _include_optional_router(
                 "optional_router_degraded",
                 "system",
                 target=module_name,
-                detail={"error": state[module_name]},
+                detail={
+                    "error": state[module_name],
+                    "cause": f"{type(exc).__name__}: {exc}",
+                },
                 severity="warning",
             )
         except Exception as audit_exc:
@@ -242,6 +253,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         start_scheduler()
     except Exception as exc:
         _lifespan_log.warning("scheduler_start_failed: %s", exc, exc_info=True)
+    try:
+        # #1823: a crash between the Goal and brief writes (or after the
+        # durable commit but before its response) leaves a resumable commit
+        # record behind. Recovery is deterministic — the record carries the
+        # pre-minted identities — so startup completes each interrupted pair
+        # instead of leaving a half-complete intake behind.
+        from services.brief_commit import recover_pending_commits
+
+        recovered = await recover_pending_commits()
+        if recovered:
+            _lifespan_log.info(
+                "brief_commit_recovery: %d interrupted commit(s) resumed",
+                len(recovered),
+            )
+    except Exception as exc:
+        _lifespan_log.warning("brief_commit_recovery_failed: %s", exc, exc_info=True)
     try:
         # SPEC-080126-9e42: the episodic decay cadence. A process-lifetime task,
         # not a /v1/schedules record — decay is a system cadence and should live
@@ -378,10 +405,19 @@ def create_app() -> FastAPI:
     app.include_router(skills.router, prefix="/v1/skills")
     app.include_router(agents.router, prefix="/v1/agents")
     app.include_router(program.router, prefix="/v1/program")
+    # Project onboarding wizard (intake → scan → deploy). Distinct from
+    # maistro.projects Workspace/Project *scope* — see disposition
+    # hive-project-onboarding. Router already declares prefix=/v1/projects.
+    app.include_router(projects.router)
     app.include_router(work_items.router, prefix="/v1/work-items")
     app.include_router(backlog.router)
     app.include_router(workspaces.router, prefix="/v1/workspaces")
     app.include_router(attention.router, prefix="/v1/workspaces")
+    app.include_router(discovery.router, prefix="/v1/workspaces")
+    # Workspace Home (#1048): same /v1/workspaces prefix as Attention, so the
+    # route-permissions registry's existing entry covers it — no new prefix,
+    # no new exemption.
+    app.include_router(home.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
@@ -398,6 +434,13 @@ def create_app() -> FastAPI:
     app.include_router(dags.router, prefix="/v1/dags")
     app.include_router(dashboard_layout.router)
     app.include_router(dag_runs.router, prefix="/v1/dag-runs")
+    # M3 #65: the Goal-centric inspection layer, mounted under the already-
+    # declared /v1/workspaces prefix (the Home #1048 / Attention #1049 mount)
+    # rather than a new /v1/goals prefix the route-permission registry would
+    # have to re-review. Read-only — runs listed, identified, and controlled
+    # only through the /v1/dag-runs seam above, so the Goal view can never
+    # become a second run or Goal authority.
+    app.include_router(goals.router, prefix="/v1/workspaces")
     # Phase 5 Signal #4: thumbs feedback piggybacks on /v1/dag-runs path
     # space so the SSE stream + feedback live together for the client.
     app.include_router(feedback.router, prefix="/v1/dag-runs")
@@ -415,8 +458,23 @@ def create_app() -> FastAPI:
     # Phase 7 — topology variant comparison.
     app.include_router(topology.router, prefix="/v1/topology")
     app.include_router(messages.router, prefix="/v1/messages")
+    # #1049 MERGE: Attention projects unread messages without gaining a
+    # retirement-ledger importer edge on routes.messages / stores.messages —
+    # main already imports both; wire the list door here.
+    from services import attention as attention_service
+
+    attention_service.set_message_rows_provider(messages.list_messages)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
+    # Perceived-load telemetry collector (#1420). The route exists even when
+    # ingest is disabled so an enabled client gets a bounded 202 instead of a
+    # 404 churn loop; services/rum_store.py decides whether anything is kept.
+    app.include_router(rum.router, prefix="/v1/rum")
+    # The ingest handler reads its body manually (byte cap before parsing),
+    # so the OpenAPI document needs the router's help to keep describing it;
+    # without this the generated client types silently lose the contract
+    # (#1048 drift gate).
+    rum.ensure_openapi_contract(app)
     # Optional feature slices degrade explicitly: a missing dependency may keep
     # the base API available, but it must never make an entire route family
     # disappear without an actionable startup log.

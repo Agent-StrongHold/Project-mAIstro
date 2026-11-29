@@ -28,7 +28,6 @@ history:
 
 # ADR-079: LLM Provider / Model Registry, Routing, and Embeddings
 
-**Status:** Proposed
 **Date:** 2026-05-30
 **Specifies** how the engine knows which models exist, how it picks one per task, and how it produces
 the embeddings that ADR-012 stores — the model-selection substrate the ADR-007 scoring formula
@@ -70,9 +69,11 @@ circuit-broken models skipped).
 class ModelRegistry(Protocol):
     def candidates(self, *, use_case: str | None = None) -> list[ModelEntry]: ...
 
+
 class Router(Protocol):
-    def pick(self, task: Task) -> ModelEntry: ...        # default optimise cost × latency × fit
-    def fallback_chain(self, task: Task) -> list[ModelEntry]: ...   # ADR-038
+    def pick(self, task: Task) -> ModelEntry: ...  # default optimise cost × latency × fit
+    def fallback_chain(self, task: Task) -> list[ModelEntry]: ...  # ADR-038
+
 
 class ModelEntry(BaseModel):
     id: str
@@ -96,11 +97,12 @@ vectors inline; instead it triggers a background **batch re-embed**, run **overn
 
 ```python
 class Embedder(Protocol):
-    def embed(self, text: str) -> Embedding: ...         # LiteLLM, else local sentence-transformer
+    def embed(self, text: str) -> Embedding: ...  # LiteLLM, else local sentence-transformer
+
 
 class Embedding(BaseModel):
     vector: list[float]
-    model_version: str                                   # stamped; drives batch re-embed
+    model_version: str  # stamped; drives batch re-embed
 ```
 
 ## Acceptance criteria

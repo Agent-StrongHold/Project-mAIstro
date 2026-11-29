@@ -100,7 +100,21 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from maistro.observability.metrics import registry
+from maistro.observability.metrics import (
+    PostgresFetchRow,
+    postgres_table_sample,
+    publish_retention_table_health,
+    registry,
+    retention_health_probe_due,
+    sqlite_table_sample,
+)
+from maistro.runs import (
+    AdmissionAssessment,
+    AdmissionBinding,
+    CanonicalJsonObject,
+    LegacyAdmissionRecord,
+)
+from maistro.tasks import admission_generation
 from maistro.tasks.models import TaskCreate
 from maistro.types.errors import ConfigError
 
@@ -309,8 +323,9 @@ class AdmissionRecord:
     replay reconstruct the original receipt after a restart has emptied the
     queue's in-memory tasks. ``claim_token`` fences the claimant-owned writes;
     ``task_id`` is announced by ``begin`` *before* the Run is minted, and
-    ``completed_at_us`` is stamped once by ``complete`` — its presence, not
-    ``task_id``'s, is what makes an outcome final and replayable.
+    ``completed_at_us`` is stamped once by an outcome writer — ``complete``,
+    ``resolve_run``, or the joint-commit bind — its presence, not ``task_id``'s,
+    is what makes an outcome final and replayable.
     """
 
     claim_token: str
@@ -337,9 +352,11 @@ class AdmissionRecord:
     def admitted(self) -> bool:
         """Whether the admission this claim reserves has produced its outcome.
 
-        ``completed_at_us`` is written only by ``complete``, so its presence is
-        the claim's own record that the outcome is final and replayable — a
-        receipt (``task_id``) and, when the spine is wired, the Run behind it.
+        ``completed_at_us`` is written only by the outcome writers —
+        ``complete``, ``resolve_run``, and the joint-commit bind — so its
+        presence is the claim's own record that the outcome is final and
+        replayable — a receipt (``task_id``) and, when the spine is wired, the
+        Run behind it.
         """
         return self.completed_at_us != 0
 
@@ -414,6 +431,74 @@ def _assess(record: AdmissionRecord, *, fingerprint: str, now_us: int) -> _Asses
         # caller must resolve that by discovery, not by takeover.
         return "ambiguous" if record.begun else "takeover"
     return "pending"
+
+
+def _generation_read_verdict(
+    record: AdmissionRecord, *, fingerprint: str, now_us: int
+) -> _AssessmentKind | None:
+    """The #1852 replay-generation classifier's verdict for one live claim row.
+
+    Stage-1 consumption wiring of the M1-B1 coordination contract
+    (``docs/coordination/41-draft.md``): the identity vocabulary published from
+    :mod:`maistro.runs` (#1851) and the read-side classifier in
+    :mod:`maistro.tasks.admission_generation` (#1852) become the claim loop's
+    first reader of an existing row, without changing one live decision. The
+    row is decoded into the exact :class:`LegacyAdmissionRecord` shape — every
+    shipped claim is a pre-generation row, so the classifier sees the legacy
+    record it governs — and its verdict is returned only where it provably
+    coincides with :func:`_assess`:
+
+    - ``REPLACE_EXPIRED`` (inclusive expiry, whatever the payload) is the live
+      ``"takeover"``: the write-side guard owns the takeover, the classifier
+      only agrees the row is over;
+    - ``MISMATCH`` (unexpired, different payload) is the live 409 class;
+    - ``REPLAYED`` (unexpired, matching payload, ``task_id``/``run_id`` pair)
+      is the live ``"replayed"``: every writer that completes that pair —
+      ``complete``, ``resolve_run``, and the joint-commit bind
+      (``pg_admission``'s ``_BIND_SQL``) — stamps ``completed_at`` in the same
+      write, so a decoded bound row is exactly the row ``_assess`` calls
+      admitted.
+
+    Everything else — ``None`` here — defers to :func:`_assess`. The legacy
+    lease-state domain (pending, lapsed unbound, begun ambiguous) stays the
+    live flow's until the #1845 fence repair makes unbound rows
+    generation-fenced; the classifier deliberately answers
+    ``LEGACY_UNRESOLVED`` there, which today must not change any verdict. A
+    row the exact DTO constructors refuse (a shape #1851 does not describe,
+    e.g. a request string that is not one JSON object) also defers: the claim
+    flow gains no new failure mode from a row it already serves. Only the
+    classifier's documented ``ValueError`` is caught; anything else is a bug
+    and surfaces.
+
+    This is a read-side thread only. No takeover, release, binding or expiry
+    write consults this function, no generation or owner token is minted or
+    compared here, and the canonical Run remains the authoritative
+    post-admission state.
+    """
+    try:
+        binding: AdmissionBinding | None = None
+        if record.task_id is not None and record.run_id is not None:
+            binding = AdmissionBinding(run_id=record.run_id, receipt_id=record.task_id)
+        legacy = LegacyAdmissionRecord(
+            fingerprint=record.fingerprint,
+            request_snapshot=CanonicalJsonObject(record.request),
+            created_at_us=record.created_at_us,
+            expires_at_us=record.expires_at_us,
+            lease_expires_at_us=record.lease_expires_at_us,
+            binding=binding,
+        )
+        assessment = admission_generation._assess(legacy, fingerprint=fingerprint, now_us=now_us)
+    except ValueError:
+        # Not a row the #1851 vocabulary describes, or input the classifier's
+        # contract refuses: the live assessment is the only authority here.
+        return None
+    if assessment is AdmissionAssessment.REPLACE_EXPIRED:
+        return "takeover"
+    if assessment is AdmissionAssessment.MISMATCH:
+        return "mismatch"
+    if assessment is AdmissionAssessment.REPLAYED:
+        return "replayed"
+    return None
 
 
 def _takeover_guard_holds(record: AdmissionRecord, now_us: int) -> bool:
@@ -637,9 +722,14 @@ class _ClaimFlow:
 
         The one assessment this does not answer is ``takeover`` — that verdict
         belongs to the write-side guard, so it returns ``None`` and the caller
-        proceeds to ``_take_over``.
+        proceeds to ``_take_over``. The #1852 generation classifier reads the
+        row first (_generation_read_verdict); where it governs the row its
+        verdict is the live one, and everything it defers is answered exactly
+        as before.
         """
-        kind = _assess(record, fingerprint=fingerprint, now_us=now_us)
+        kind = _generation_read_verdict(record, fingerprint=fingerprint, now_us=now_us)
+        if kind is None:
+            kind = _assess(record, fingerprint=fingerprint, now_us=now_us)
         if kind == "mismatch":
             raise IdempotencyKeyMismatch(
                 "this idempotency key already admitted a different request payload; "
@@ -1084,7 +1174,26 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             )
             changed = int(cursor.rowcount)
             await self._conn.commit()
-            return changed
+        await self._publish_table_health()
+        return changed
+
+    async def _publish_table_health(self) -> None:
+        """Publish the claim table's stored volume after a purge (#325).
+
+        The replay window is swept by every claim, so a stalled sweeper here
+        is invisible in delete counts — claims stop, deletes stop, and the
+        rate looks healthy. The stored level is what still shows the table
+        holding every claim ever made. Throttled per store by the publisher.
+        """
+        if not retention_health_probe_due("idempotency:sqlite"):
+            return
+        sample = await sqlite_table_sample(
+            self._conn, "task_idempotency", "created_at", oldest_unit="unix_us"
+        )
+        if sample is not None:
+            publish_retention_table_health(
+                "idempotency:sqlite", "sqlite", [sample], min_interval_s=0.0
+            )
 
 
 def _row_of(row: Any) -> AdmissionRecord:
@@ -1340,7 +1449,26 @@ class PgTaskIdempotencyStore(_ClaimFlow):
                 _to_us(now),
                 limit,
             )
+        await self._publish_table_health()
         return int(tag.rsplit(" ", 1)[-1])
+
+    async def _publish_table_health(self) -> None:
+        """Publish the claim table's stored volume after a purge (#325).
+
+        Same contract as the SQLite tier's probe, plus the table size only
+        PostgreSQL can measure. Throttled per store by the publisher.
+        """
+        if not retention_health_probe_due("idempotency:postgres"):
+            return
+        async with self._pool.acquire() as conn:
+            fetchrow: PostgresFetchRow = conn.fetchrow
+            sample = await postgres_table_sample(
+                fetchrow, "task_idempotency", "created_at", oldest_unit="unix_us"
+            )
+        if sample is not None:
+            publish_retention_table_health(
+                "idempotency:postgres", "postgres", [sample], min_interval_s=0.0
+            )
 
 
 async def wire_task_idempotency(conn: Any, *, pg_pool: Any = None) -> TaskIdempotencyStore:

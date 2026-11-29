@@ -7,6 +7,16 @@ adding a pack is one enum member plus one manifest, never a new package
 identity. Design Studio lists packs through `summaries()`; the uniform
 summary shape is the selector contract, deliberately identical for every
 pack so no pack can grow product identity through its listing.
+
+The extension rule (M7-A15, #1614): a new pack is allowed when it can
+declare, in-repo and without a new package identity, a stable pack id, a
+default Rubric dimension catalog, a Graph template for
+explore → execute → evaluate → refine, its execute backends, artifact kinds,
+and fence points — a domain that cannot name a rubric is a prompt, and the
+manifest contract fails closed on a missing catalog or template (pinned by
+`TestPackExtensionRule`). The open cohort `website`, `novel`,
+`training_program`, `interactive`, `small_business` landed through exactly
+this path; see `types.py` for the recorded `novel` identity decision.
 """
 
 from __future__ import annotations

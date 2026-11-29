@@ -39,6 +39,17 @@ _CONTAINER_ATTRIBUTE = {
     "effect_context": "capability_effects",
     "provider_registry": "provider_registry",
     "llm_router": "llm_router",
+    # Inbound A2A content policy and its audit trail (#1137): both are
+    # Container-owned instances the resolver hands the delegate node.
+    "warden": "warden",
+    "audit_log": "audit_log",
+    # Per-cycle bounded-discovery context (#1051): a Container-owned provider
+    # the host wires at creation; the composition root passes it through.
+    "discovery_context": "discovery_context",
+    # Capability slot registry (#2405): the Container-owned registry the
+    # reconstructible infra.approval_gated_action node resolves its provider
+    # from on resume.
+    "capability_registry": "capabilities",
 }
 
 

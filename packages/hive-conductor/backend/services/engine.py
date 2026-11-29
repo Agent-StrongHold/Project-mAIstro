@@ -35,6 +35,7 @@ __all__ = [
     "TaskRecord",
     "engine_health",
     "get_engine",
+    "process_warden",
     "start_engine",
     "stop_engine",
 ]
@@ -45,27 +46,16 @@ __all__ = [
 #: optional component.
 EngineState = Literal["not_started", "starting", "ready", "degraded", "startup_failed", "stopped"]
 
-#: Health/JSON surfaces carry a bounded, type-qualified failure cause — never
-#: a raw traceback, and no settings value is ever interpolated into one (#1181).
-#: Text is also passed through the ADR-064 redactor before retention: startup
-#: dependency errors (DSNs, tokens, connection strings) reach the unauthenticated
-#: /health as `cause`/`degradations`, so truncation alone is not enough.
-_CAUSE_MAX_CHARS = 300
 
-
+#: Health/JSON surfaces carry the exception *kind* only — never its message
+#: and never a traceback (#1181). Startup dependency errors (DSNs, tokens,
+#: connection strings) used to be redacted and truncated into /health; CodeQL
+#: py/stack-trace-exposure still treats any exception-message flow into the
+#: unauthenticated probe as exposure, so the public cause is type-qualified
+#: fixed text and the real detail stays in the server log.
 def _sanitize_cause(exc: BaseException) -> str:
-    """One bounded, redacted, type-qualified line for /health and structured logs."""
-    try:
-        from maistro.security.redact import redact
-
-        text = redact(f"{type(exc).__name__}: {exc}")
-    except Exception:
-        # Fail closed: if the redactor itself is unavailable we cannot vouch
-        # for the message body, so publish the exception type only.
-        text = type(exc).__name__
-    if len(text) > _CAUSE_MAX_CHARS:
-        text = text[:_CAUSE_MAX_CHARS] + "…"
-    return text
+    """The failure kind /health may show: exception type, never its message."""
+    return f"{type(exc).__name__}: startup failed; see server logs"
 
 
 async def _unwind_agent_port(bridge: Any) -> None:
@@ -125,9 +115,9 @@ class EngineService:
         in flight), `ready` (all required steps succeeded), `degraded`
         (serving, but a documented optional component failed),
         `startup_failed` (a required step failed and startup was rolled
-        back), and `stopped`. `cause` is the sanitized startup failure;
-        `degradations` lists the optional-component failures this start
-        absorbed. Component entries are type names only.
+        back), and `stopped`. `cause` is the exception kind only (never its
+        message); `degradations` lists optional-component failures this start
+        absorbed, each as ``component: <Type>: startup failed; see server logs``.
         """
         return {
             "state": self._state,
@@ -136,6 +126,10 @@ class EngineService:
             "agent_port": type(self._agent_port).__name__ if self._agent_port is not None else None,
             "task_backend": type(self._backend).__name__ if self._backend is not None else None,
             "bridge_configured": self._configured,
+            # Stub/read-only surfaces may remain usable without execution authority.
+            "graph_execution_available": (
+                self.run_store is not None and self.graph_run_store is not None
+            ),
         }
 
     def _record_degradation(self, component: str, exc: BaseException) -> None:
@@ -203,6 +197,12 @@ class EngineService:
         return getattr(container, "run_store", None)
 
     @property
+    def project_scope_store(self) -> Any:
+        """The canonical Workspace/Project scope store, or None in degraded mode."""
+        container = getattr(self._agent_port, "container", None)
+        return getattr(container, "project_scope_store", None)
+
+    @property
     def run_reader(self) -> Any:
         """The core Container's Workspace-scoped Run reader, or None (#1152).
 
@@ -211,6 +211,17 @@ class EngineService:
         """
         container = getattr(self._agent_port, "container", None)
         return getattr(container, "run_reader", None)
+
+    @property
+    def goal_reader(self) -> Any:
+        """The core Container's Workspace-scoped Goal reader, or None (#1572).
+
+        Goal inspection uses this principal-carrying seam rather than reading
+        the raw Goal store, just as Run inspection uses ``run_reader``.  It is
+        absent only when this process has no embedded core Container.
+        """
+        container = getattr(self._agent_port, "container", None)
+        return getattr(container, "goal_reader", None)
 
     @property
     def graph_run_store(self) -> Any:
@@ -240,9 +251,9 @@ class EngineService:
         """The core Container's schedule admission seam, or None.
 
         None for the same reason as `schedule_store`: without the bridge there
-        is no canonical spine in this process, and the scheduler then keeps the
-        behavior it had — evaluate locally and run the registered DAG — rather
-        than failing every tick. With the bridge, this is what makes a firing
+        is no canonical spine in this process, so registered Graph execution
+        refuses rather than creating process-local work (#1113). With the
+        bridge, this is what makes a firing
         and its Run one act instead of two (#231).
         """
         container = getattr(getattr(self, "_agent_port", None), "container", None)
@@ -778,6 +789,11 @@ _failed_startup: EngineService | None = None
 #: `/health/ready` that ADR-100126-f9d6 excludes for `starting` (#1181).
 _booting: EngineService | None = None
 
+#: Stand-in detector for a process with no core Container (stub/dev mode, or
+#: before `start_engine`). Kept beside the singleton because the point of
+#: `process_warden` is that there is exactly one answer per process.
+_process_warden: Any = None
+
 
 def get_engine() -> EngineService:
     if _singleton is None:
@@ -813,6 +829,39 @@ def engine_health() -> dict[str, Any]:
             "bridge_configured": False,
         }
     return engine.health()
+
+
+def process_warden() -> Any:
+    """The one Warden this Conductor judges untrusted content with (#66/#1171).
+
+    Conductor chat, voice, HITL definition writes and the inbound harness
+    surface each reach a Warden through `services.agent_materialization` or
+    `routes.harness`. Resolving it here means those surfaces share the core
+    Container's composed detector instead of constructing route-local
+    `Warden()` instances: a second detector is exactly how "what counts as
+    hostile" drifts between neighbouring surfaces, and it would stay
+    pattern-only forever if canonical composition ever gains layers (the
+    LLM-judge tier) or a different policy version.
+
+    No container means a process-wide standalone detector, not no detector.
+    `get_engine()` raises when the engine never started, and a security
+    boundary is the wrong place to turn a boot-order accident into an
+    unscanned path. The fallback is cached so "the Warden refused it" still
+    names one detector for the life of the process.
+    """
+    global _process_warden
+    container = getattr(getattr(_singleton, "agent_port", None), "container", None)
+    canonical = getattr(container, "warden", None)
+    if canonical is not None:
+        return canonical
+    if _process_warden is None:
+        # Imported here rather than at module scope: this module is on the app
+        # boot path (`main` imports it before any core runtime is built), and
+        # the detector drags in the pattern/heuristic stack.
+        from maistro.security.warden.detector import Warden
+
+        _process_warden = Warden()
+    return _process_warden
 
 
 async def start_engine(settings: Settings) -> EngineService:

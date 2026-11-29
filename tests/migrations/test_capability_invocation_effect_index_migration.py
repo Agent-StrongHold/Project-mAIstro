@@ -35,9 +35,14 @@ sync then lands its ``043_invocation_quota_door`` (#1196/#718) on that
 develop's ``054`` and ``055`` as ``056`` in their own two collisions — revise
 the quota door; #863's planner-stability revision — numbered ``052`` when
 written, re-parented onto each tip in the earlier collisions — follows the
-``056_user_model_facts`` tip as ``057``, so the planner-stability revision follows it. The incoming Gauntlet provenance
-revision continues that chain as ``058_learning_validation_provenance``,
-so the single linear head is ``058``.
+``056_user_model_facts`` tip as ``057``, so the planner-stability revision follows it. The Gauntlet provenance
+revision continues that chain as ``058_learning_validation_provenance``;
+the backlog pair (#98/#102) claims the next two slots as ``059``/``060``;
+and #1109's pause-kind projection — ``059`` when written on that same
+``058`` tip — landed on develop as ``061_hitl_pause_kind_index``. Develop's
+#358 audit cursor indexes then appended past it as ``062``, and the
+canonical Goal store appends as ``063`` without reassigning any of those
+merged identities.
 """
 
 from __future__ import annotations
@@ -176,8 +181,6 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     config.set_main_option("script_location", str(ROOT / "alembic"))
     directory = ScriptDirectory.from_config(config)
 
-    assert directory.get_heads() == ["060"]
-    walked = {item.revision for item in directory.walk_revisions("base", "060")}
     # The claim chain this branch folded the #1194 corrections into, and every
     # develop collision the chronicle above records, must stay on the one
     # linear path to the head. Develop's #1756 learning-applicability
@@ -186,16 +189,52 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
     # `054_task_admission_generations` — itself re-parented onto this
     # chain's `053` tip at the previous develop sync — to `055`; the
     # develop #55 effect-path sync added `043_invocation_quota_door`
-    # (#1196/#718) on that tip; this sync's #1047 user-model tables —
-    # re-parented past develop's `054` and `055` as `056` in their own
-    # two collisions — revise the quota door; and #863's planner-stability
-    # revision — numbered `052` when written, re-parented onto each tip in
-    # the earlier collisions — follows develop's `056_user_model_facts` tip
-    # as `057`. Develop's Gauntlet provenance ledger (#118, M4-B2) follows
-    # that as `058_learning_validation_provenance`; the backlog work-source
-    # migration (#98) and the authority-cutover ledger (#102) — which took
-    # `058`/`059` in the previous sync — re-parent past it as `059`/`060`,
-    # the single linear head this sync lands.
+    # (#1196/#718) on that tip; the #1047 user-model tables — re-parented
+    # past develop's `054` and `055` as `056` in their own two collisions —
+    # revise the quota door; #863's planner-stability revision — numbered
+    # `052` when written, re-parented onto each tip in the earlier
+    # collisions — follows develop's `056_user_model_facts` tip as `057`;
+    # the Gauntlet provenance ledger (#118, M4-B2) follows that as
+    # `058_learning_validation_provenance`; and the backlog work-source
+    # migration (#98) and the authority-cutover ledger (#102) re-parent
+    # past it as `059`/`060`. Develop's M1-B2 work (#1326) then deleted the
+    # superseded standalone `043`/`045` revisions — the effect-index reshape
+    # and logical-effect discriminator lost to the 035 fold and the
+    # `effect_scope` design at the 55be1459 sync — so the chain runs 044 ->
+    # 046 directly. #1109's pause-kind projection (M1-B8) — `059` when
+    # written on that same `058` tip — renumbers past the backlog pair (a
+    # landed trunk migration never moves; 046 records the convention),
+    # re-parenting onto develop's `060` as `061_hitl_pause_kind_index`, and
+    # develop's #358 audit cursor indexes follow that landed revision as
+    # `062`. The Goal migration appends as `063`; installed-base upgrade
+    # tests cover the preserved 056/057/061 identities and forward upgrade.
+    # #1095's legacy-principal ownership migration appends after develop's
+    # landed tip: `064_canonical_personas`, `065_event_replay_cursors`,
+    # `066_durable_delivery_receipts` and `067_delegation_grants` keep the
+    # merged identities develop already shipped — a landed trunk migration
+    # never moves, and redrawing them would leave databases stamped at
+    # develop's `066` never executing the new revision — so it takes `068`,
+    # #1064's Evolve domain publications renumber past that landed run as `070`,
+    # keeping one linear head. The Schedule deletion-marker table (#2467) —
+    # `064` when written on this branch's previous tip — renumbers past that
+    # landed run as `069` under the same convention; #69's Sentinel
+    # decision-integrity revision appends past the Evolve pair as `071`, the
+    # per-Workspace working log (#301, M4-H; #105) appends past that as
+    # `072`, #37's tombstone/Project-FK fences renumber past that landed
+    # revision as `073`, the canonical-Envelope -> durable-log projection
+    # (#2506) appends past that as `074`, and the durable per-stream
+    # high-water mark its projector reads appends past that as `075`.
+    assert directory.get_heads() == ["075"]
+    assert directory.get_revision("064").down_revision == "063"
+    assert directory.get_revision("065").down_revision == "064"
+    assert directory.get_revision("066").down_revision == "065"
+    assert directory.get_revision("067").down_revision == "066"
+    assert directory.get_revision("068").down_revision == "067"
+    assert directory.get_revision("069").down_revision == "068"
+    assert directory.get_revision("070").down_revision == "069"
+    assert directory.get_revision("071").down_revision == "070"
+    assert directory.get_revision("072").down_revision == "071"
+    walked = {item.revision for item in directory.walk_revisions("base", "062")}
     assert {
         "034_canonical_run_effect_claim",
         "034",
@@ -218,7 +257,45 @@ def test_effect_claim_revision_follows_the_chain_tip() -> None:
         "058",
         "059",
         "060",
+        "061",
+        "062",
     } <= walked
+    assert directory.get_revision("055").down_revision == "054"
+    assert directory.get_revision("043_invocation_quota_door").down_revision == "055"
+    assert directory.get_revision("056").down_revision == "043_invocation_quota_door"
+    assert directory.get_revision("057").down_revision == "056"
+    assert directory.get_revision("058").down_revision == "057"
+    assert directory.get_revision("059").down_revision == "058"
+    assert directory.get_revision("060").down_revision == "059"
+    assert directory.get_revision("061").down_revision == "060"
+    assert directory.get_revision("062").down_revision == "061"
+    assert Path(directory.get_revision("056").path).name == "056_user_model_facts.py"
+    assert Path(directory.get_revision("057").path).name == "057_run_store_planner_stability.py"
+    assert Path(directory.get_revision("058").path).name == "058_learning_validation_provenance.py"
+    assert Path(directory.get_revision("059").path).name == "059_backlog_work_source.py"
+    assert Path(directory.get_revision("060").path).name == "060_backlog_authority_cutover.py"
+    assert Path(directory.get_revision("061").path).name == "061_hitl_pause_kind_index.py"
+    assert Path(directory.get_revision("062").path).name == "062_audit_cursor_indexes.py"
+    assert directory.get_revision("063").down_revision == "062"
+    assert Path(directory.get_revision("063").path).name == "063_canonical_goals.py"
+    assert Path(directory.get_revision("064").path).name == "064_canonical_personas.py"
+    assert Path(directory.get_revision("065").path).name == "065_event_replay_cursors.py"
+    assert Path(directory.get_revision("066").path).name == "066_durable_delivery_receipts.py"
+    assert Path(directory.get_revision("067").path).name == "067_delegation_grants.py"
+    assert Path(directory.get_revision("068").path).name == "068_legacy_principal_ownership.py"
+    assert directory.get_revision("069").down_revision == "068"
+    assert Path(directory.get_revision("069").path).name == "069_schedule_deletions.py"
+    assert directory.get_revision("070").down_revision == "069"
+    assert Path(directory.get_revision("070").path).name == "070_evolve_domain_publications.py"
+    assert directory.get_revision("071").down_revision == "070"
+    assert Path(directory.get_revision("071").path).name == "071_sentinel_decision_integrity.py"
+    assert directory.get_revision("072").down_revision == "071"
+    assert Path(directory.get_revision("072").path).name == "072_workspace_working_log.py"
+    assert directory.get_revision("073").down_revision == "072"
+    assert (
+        Path(directory.get_revision("073").path).name
+        == "073_workspace_tombstones_and_project_fk.py"
+    )
     # The superseded standalone revisions must stay gone: resurrecting either
     # re-forks the chain (a second head) or re-applies DDL no store declares —
     # the exact collision the 55be1459 resolution removed them for. Develop's

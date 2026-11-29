@@ -85,6 +85,31 @@ def _isolate_persona_authoring_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
 
 @pytest.fixture(autouse=True)
+def _isolate_schedule_projection_ledger():
+    """Give each test a fresh schedule-projection ledger (#2467).
+
+    The migration marker, tombstones, and pending-create markers are
+    process-global product state (``services.schedule_projection``'s
+    ``schedule_migration`` store), so a test that completes the legacy import
+    would otherwise flip every later test's startup reconciliation into repair
+    mode and silently change what its direct ``backfill`` calls mean. Snapshot
+    and restore in place, the same way the username-claim index is isolated.
+    """
+    import copy
+
+    from services import schedule_projection
+
+    ledger_store = schedule_projection.schedule_migration
+    snapshot = copy.deepcopy(dict(ledger_store.items()))
+    schedule_projection.reset_projection_health()
+    yield
+    ledger_store.clear()
+    for key, value in snapshot.items():
+        ledger_store[key] = value
+    schedule_projection.reset_projection_health()
+
+
+@pytest.fixture(autouse=True)
 def _isolate_username_claims():
     """Give each test its own username-claim index.
 
@@ -138,11 +163,19 @@ def _no_inherited_database(monkeypatch: pytest.MonkeyPatch):
 @pytest.fixture(autouse=True)
 def _isolate_workspace_authority():
     """Do not let the canonical fallback/presentation adapter leak across tests."""
+    from services import default_workspace
     from services.workspace_authority import reset_for_tests
 
     reset_for_tests()
+    # The claim ledger is process-local state bound to the authority's
+    # composition: `reset_for_tests` clears the presentation records a
+    # resolved default needs, so a claim that outlives them is exactly the
+    # "exists but its presentation is not loaded here" refusal — reset the
+    # claims with the same adapter state they belong to.
+    default_workspace.reset_for_tests()
     yield
     reset_for_tests()
+    default_workspace.reset_for_tests()
 
 
 @pytest.fixture(autouse=True)
@@ -253,9 +286,19 @@ def _legacy_registration_implementation_tests(request: pytest.FixtureRequest):
 def _chat_spine_container():
     from maistro.container import create_container
     from maistro.types import AgentConfig
+    from maistro.types.config import SecurityConfig
 
     return asyncio.run(
-        create_container(AgentConfig(router_api_key="test-key", database_url="memory://"))
+        create_container(
+            AgentConfig(
+                router_api_key="test-key",
+                database_url="memory://",
+                security=SecurityConfig(
+                    permission_preset="none",
+                    permissions={"graph.node.execute": ["admin", "user"]},
+                ),
+            )
+        )
     )
 
 
@@ -264,8 +307,15 @@ def chat_run_spine(_chat_spine_container, monkeypatch: pytest.MonkeyPatch):
     """Give the engine a canonical Run spine, so model-reaching chat and voice
     turns are admitted as Runs rather than refused with a 503 (#1037).
 
-    Only the spine is exposed: the Container's Workspace store stays unbound so
-    Workspace authority keeps its per-test canonical fallback.
+    The Container's Workspace store is exposed alongside the spine (#37): the
+    admission fence verifies that a Workspace exists canonically before it
+    mints a Root, so the authorization authority and the Run spine must read
+    the same canonical store — the one-store-per-process rule the shipped
+    stack runs under (ADR-092326-97c4). The fixture used to withhold it, which
+    let Workspace authority and the spine compose two disjoint in-memory
+    stores: a default Workspace the authority created was invisible to the
+    spine's fence, and admission 503'd. That split is the defect, not the
+    fence.
     """
     from types import SimpleNamespace
 
@@ -276,9 +326,11 @@ def chat_run_spine(_chat_spine_container, monkeypatch: pytest.MonkeyPatch):
     spine = SimpleNamespace(
         run_store=c.run_store,
         project_scope_store=c.project_scope_store,
+        workspace_store=c.workspace_store,
         intent_registry=c.intent_registry,
         _close_chat_run=c._close_chat_run,
         _cancel_incomplete_admission=c._cancel_incomplete_admission,
+        sentinel=getattr(c, "sentinel", None),
     )
     monkeypatch.setattr(get_engine(), "_agent_port", SimpleNamespace(container=spine))
     chat_runs.reset_for_tests()
@@ -356,3 +408,162 @@ def _isolate_vault_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
         "_vault_paths",
         lambda: (str(tmp_path / "secrets.age"), str(tmp_path / "admin.key")),
     )
+
+
+@pytest.fixture
+def canonical_graph_spine(monkeypatch: pytest.MonkeyPatch):
+    """Explicit canonical in-memory owners for hermetic Graph execution tests.
+
+    Test fixtures may use in-memory canonical stores. Product code must never
+    silently create a separate document-shaped lifecycle when the bridge is absent.
+    """
+    from types import SimpleNamespace
+
+    from services import workspace_authority
+    from services.engine import get_engine
+
+    from maistro.capabilities.effect_context import new_in_memory_effect_context
+    from maistro.graph.durable_runs import CanonicalDurableRunStore, InMemoryGraphContinuationStore
+    from maistro.providers.registry import InMemoryProviderRegistry
+    from maistro.providers.router import CostAwareRouter
+    from maistro.runs.store import InMemoryRunStore
+
+    projects = workspace_authority.canonical_store_for_tests().project_store
+    # Provision the Workspace through the canonical authority before minting
+    # its Root (#37): the Project store verifies Workspace existence, so a
+    # fixture that skips this step no longer gets free scope for an id
+    # nothing owns.
+    authority = workspace_authority.canonical_store_for_tests()
+    if asyncio.run(authority.get("test-workspace")) is None:
+        asyncio.run(
+            authority.create(
+                creator_user_id="test-user",
+                name="test-workspace",
+                workspace_id="test-workspace",
+            )
+        )
+    project = asyncio.run(projects.create_root("test-workspace"))
+    runs = InMemoryRunStore(project_store=projects)
+    providers = InMemoryProviderRegistry()
+
+    # Host user record for the acting principal (role intersection, #60/#845).
+    import datetime as _dt
+
+    import stores as _stores
+
+    _stores.users["test-user"] = _stores.users._model_class(
+        id="test-user",
+        username="test-user",
+        password_hash="unused",
+        role="user",
+        is_active=True,
+        permissions=[],
+        created_at=_dt.datetime.now(_dt.UTC),
+    )
+
+    # Sentinel with the shipped graph-node grant, so ordinary (reversible)
+    # nodes run inline and world-reaching nodes sandbox -- the floors a shipped
+    # deployment produces. Containers without a Sentinel stay fail-closed.
+    from maistro.capabilities.bootstrap import default_capability_registry
+    from maistro.security.permission_policy import build_permission_table
+    from maistro.security.sentinel.delegation import InMemoryDelegationAuthority
+    from maistro.security.sentinel.permission_source import CapabilityPermissionSource
+    from maistro.security.sentinel.policy import Sentinel
+    from maistro.security.warden.detector import Warden
+
+    _table = build_permission_table(
+        preset="none", permissions={"graph.node.execute": ["admin", "user"]}
+    )
+    sentinel = Sentinel(
+        warden=Warden(),
+        permission_table=_table,
+        permission_source=CapabilityPermissionSource(
+            base=_table, capabilities=default_capability_registry()
+        ),
+        tier_policy={},
+        delegation_authority=InMemoryDelegationAuthority(),
+    )
+
+    container = SimpleNamespace(
+        run_store=runs,
+        graph_run_store=CanonicalDurableRunStore(runs, InMemoryGraphContinuationStore()),
+        project_scope_store=projects,
+        project_id=project.project_id,
+        workspace_id=project.workspace_id,
+        a2a_delegator=None,
+        guest_peers=None,
+        harness_adapters={},
+        event_bus=None,
+        capability_effects=new_in_memory_effect_context(),
+        provider_registry=providers,
+        llm_router=CostAwareRouter(providers),
+        sentinel=sentinel,
+        # Per-cycle discovery context (#1051): the default Container owns one;
+        # the fixture models the contract with the bare no-op.
+        discovery_context=None,
+    )
+    monkeypatch.setattr(get_engine(), "_agent_port", SimpleNamespace(container=container))
+    yield container
+    _stores.users.pop("test-user", None)
+
+
+@pytest.fixture
+def shipped_deployment_security():
+    """The Sentinel authority the shipped Conductor profile states (#60, #845).
+
+    Read from the shipped profile instead of restated here: the profile IS the
+    deployment's authority statement, and a test that hard-codes the grant
+    would keep proving an authority the product no longer ships. A profile
+    that states no graph-node grant fails the DAG-execution proofs loudly (the
+    node is blocked), which is the alarm the deployment contract wants.
+    """
+    import json
+
+    import yaml
+
+    from maistro.types.config import SecurityConfig
+
+    profile_path = Path(__file__).resolve().parents[2] / "docker-compose.yml"
+    profile = yaml.safe_load(profile_path.read_text(encoding="utf-8"))
+    environment = profile["services"]["hive-conductor"]["environment"]
+    stated = dict(item.split("=", 1) for item in environment if "=" in item)
+    return SecurityConfig(
+        permission_preset=stated.get("MAISTRO_PERMISSION_PRESET", "none"),
+        permissions=json.loads(stated.get("MAISTRO_PERMISSIONS", "{}")),
+    )
+
+
+@pytest.fixture
+def host_user_actor():
+    """Register the acting user as the host knows it, for one test.
+
+    The node adapter's Sentinel gate resolves the principal's roles from the
+    host's user store (``services.canonical_dag_runner._host_principal_roles``),
+    so a DAG run needs an actor the host can resolve a role for -- exactly
+    what an authenticated Conductor session provides in production. The record
+    is removed again so the session-scoped store keeps the shape other tests
+    see.
+    """
+    import stores
+
+    registered: list[str] = []
+
+    def _register(user_id: str, *, role: str = "user") -> str:
+        from datetime import UTC, datetime
+
+        stores.users[user_id] = stores.users._model_class(
+            id=user_id,
+            username=user_id,
+            password_hash="unused",
+            role=role,
+            is_active=True,
+            permissions=[],
+            created_at=datetime.now(UTC),
+        )
+        registered.append(user_id)
+        return user_id
+
+    yield _register
+
+    for user_id in registered:
+        stores.users.pop(user_id, None)

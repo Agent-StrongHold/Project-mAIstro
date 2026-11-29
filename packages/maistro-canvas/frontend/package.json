@@ -20,7 +20,7 @@
     "cors": "^2.8.6",
     "express": "^5.2.1",
     "express-rate-limit": "^8.2.1",
-    "konva": "^10.2.5",
+    "konva": "^10.10.0",
     "pg": "^8.20.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
@@ -36,7 +36,7 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.5.0",
     "jsdom": "^29.1.0",
-    "vite": "^8.0.10",
-    "vitest": "^5.0.0"
+    "vite": "^8.1.6",
+    "vitest": "^5.1.1"
   }
 }

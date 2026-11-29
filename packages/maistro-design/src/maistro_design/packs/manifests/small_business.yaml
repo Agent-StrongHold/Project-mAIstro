@@ -1,0 +1,108 @@
+# Domain pack: small_business (M7-A15, #1614). Operating-goal work — offer,
+# weekly cadence, customer path — explored before produce; Builders plus
+# artifact writers as execute backends (the harness binding stays "later",
+# per the cohort contract — no missing backend is advertised as executable).
+# This is ops *design* judged on the same Run, not multi-tenant Stronghold
+# and not a bookkeeping suite: the pack designs and judges operating
+# artifacts (offer, cadence, scripts, trackers); persistent Workspace Agent
+# consumption of those Goals stays M3.
+pack_id: small_business
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Small Business Ops Pack
+summary: >-
+  Operating goal — offer, ops cadence, customer path — explored before
+  produce; offers, scripts, and trackers produced through Builders and
+  artifact writers on the same canonical loop, evaluated on offer clarity,
+  owner time budget, and next-action specificity.
+explore_focus:
+  - operating_goal
+  - ops_cadence
+  - customer_path
+execute_backends:
+  - builders
+  - file_artifact_writer
+artifact_kinds:
+  - offer_statement
+  - ops_cadence
+  - customer_path_map
+  - operations_plan
+  - script
+  - simple_tracker
+# The judged artifact: the operations plan (M7-A15, #1614). Trackers and
+# scripts are artifact-tree rows; the plan is the judged object.
+artifact_payload_kind: operations_plan
+rubric_dimensions:
+  # Ops design v1 (#1614). Weights sum to exactly 1; the scale is 1-5 with
+  # the named low/high anchors below; the method defaults to model_judge —
+  # a dimension marked `human` or `deterministic` says so.
+  - dimension_id: offer
+    name: Offer clarity
+    description: What the business sells, to whom, and for what, is named in one breath.
+    weight: 0.24
+    low_anchor: Vague ambition
+    high_anchor: Named offer
+  - dimension_id: time_budget
+    name: Owner time budget
+    description: The plan fits the owner's real weekly hours, not a fantasy calendar.
+    weight: 0.20
+    low_anchor: Fantasy calendar
+    high_anchor: Fits the week
+  - dimension_id: next_action
+    name: Next-action specificity
+    description: The plan leaves the owner holding named next actions, not a vision board.
+    weight: 0.18
+    low_anchor: Vision board
+    high_anchor: Named next action
+  - dimension_id: cadence
+    name: Operating cadence
+    description: A weekly rhythm the owner can actually repeat, not a launch spike.
+    weight: 0.14
+    low_anchor: Launch spike
+    high_anchor: Repeatable week
+  - dimension_id: customer_path
+    name: Customer path
+    description: The path a customer walks is drawn end to end, not assumed.
+    weight: 0.14
+    low_anchor: Assumed
+    high_anchor: Drawn end to end
+  - dimension_id: tracker
+    name: Tracker honesty
+    description: The trackers measure what the plan decides on, not vanity counts.
+    weight: 0.10
+    low_anchor: Vanity counts
+    high_anchor: Decision-grade
+fence_points:
+  - evaluate.accept
+  - refine.accept
+graph:
+  name: small-business-loop
+  entry_node: explore.operating_goal
+  nodes:
+    - node_id: explore.operating_goal
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.ops_cadence
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.customer_path
+      kind: pack.explore
+      phase: explore
+    - node_id: execute.produce
+      kind: pack.execute
+      phase: execute
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+      fenced: true
+  edges:
+    - [explore.operating_goal, explore.ops_cadence]
+    - [explore.ops_cadence, explore.customer_path]
+    - [explore.customer_path, execute.produce]
+    - [execute.produce, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]

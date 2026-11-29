@@ -16,11 +16,12 @@ from maistro.agents.base import (
     _extract_user_text,
     _redact_message_content,
 )
-from maistro.security._types import AuthContext
+from maistro.security._types import ANONYMOUS_AUTH, AuthContext
 from maistro.security.sentinel.policy import Sentinel as RealSentinel
 from maistro.security.warden.detector import Warden
 from maistro.sessions.store import InMemorySessionStore
 from maistro.types.agent import AgentIdentity, AgentResponse, ReasoningResult
+from maistro.types.tool import ToolDefinition
 
 
 @dataclass
@@ -83,6 +84,16 @@ class _RecordingStrategy:
         if self._raises is not None:
             raise self._raises
         return self._result
+
+
+class _LookupRegistry:
+    def get(self, name: str) -> ToolDefinition | None:
+        if name == "lookup":
+            return ToolDefinition(
+                name="lookup",
+                parameters={"type": "object", "properties": {"fixed": {"type": "boolean"}}},
+            )
+        return None
 
 
 class _ToolReturningStrategy:
@@ -276,6 +287,7 @@ def _make_agent(
     tool_executor: Any = None,
     sentinel: Any = None,
     llm: Any = None,
+    audit_log: Any = None,
 ) -> Agent:
     return Agent(
         identity=identity or _identity(),
@@ -296,6 +308,7 @@ def _make_agent(
         agent_resolver=agent_resolver,
         tool_executor=tool_executor,
         sentinel=sentinel,
+        audit_log=audit_log,
     )
 
 
@@ -347,10 +360,8 @@ class TestBuildToolSchema:
         assert schema["type"] == "function"
         assert schema["function"]["name"] == "read_file"
 
-    def test_unknown_tool_gets_generic_schema(self) -> None:
-        schema = _build_tool_schema("mystery_tool")
-        assert schema["function"]["description"] == "Run mystery_tool"
-        assert schema["function"]["parameters"] == {"type": "object", "properties": {}}
+    def test_unknown_tool_is_not_exposed(self) -> None:
+        assert _build_tool_schema("mystery_tool") is None
 
     def test_registry_takes_precedence(self) -> None:
         @dataclass
@@ -387,6 +398,7 @@ class TestHandleCanonicalTrustPipeline:
             strategy,
             identity=_identity(tools=("lookup",)),
             warden=warden,
+            tool_registry=_LookupRegistry(),
             tool_executor=raw_tool,
             sentinel=RealSentinel(warden=warden, permission_table={"lookup": frozenset({"op"})}),
         )
@@ -428,6 +440,7 @@ class TestHandleCanonicalTrustPipeline:
             strategy,
             identity=_identity(tools=("lookup",)),
             warden=warden,
+            tool_registry=_LookupRegistry(),
             tool_executor=raw_tool,
             sentinel=RealSentinel(warden=warden, permission_table={"lookup": frozenset({"op"})}),
         )
@@ -476,6 +489,7 @@ class TestHandleCanonicalTrustPipeline:
             identity=_identity(tools=("lookup",)),
             warden=warden,
             tool_executor=raw_tool,
+            tool_registry=_LookupRegistry(),
             sentinel=sentinel,
         )
 
@@ -506,6 +520,7 @@ class TestHandleCanonicalTrustPipeline:
             _ToolReturningStrategy(),
             identity=_identity(tools=("lookup",)),
             tool_executor=raw_tool,
+            tool_registry=_LookupRegistry(),
             sentinel=Sentinel(),
         )
         await agent.handle(messages=[{"role": "user", "content": "lookup"}], auth=_Auth())
@@ -888,6 +903,70 @@ class TestHandleSessionHistory:
         )
 
         assert strategy.calls[0]["messages"] == [{"role": "user", "content": "new"}]
+
+
+class _ContextRecordingWarden:
+    """Record the text and the analysis context every scan ran with."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[str, ...]]] = []
+
+    async def scan(self, text: str, surface: str, **kwargs: Any) -> _Verdict:
+        del surface
+        context = tuple(f"{item.provenance}:{item.content}" for item in kwargs.get("context", ()))
+        self.calls.append((text, context))
+        return _Verdict(clean=True)
+
+
+class TestHandleContextSecurity:
+    """The multi-turn context reaches the Warden with an authority label (#66/#1158).
+
+    Session history is injected before the input gate, so an instruction split
+    across individually-benign turns arrives at the boundary together: the new
+    turn is the scanned text, the prior untrusted turns ride along as bounded
+    analysis context instead of being silently trusted.
+    """
+
+    async def test_prior_untrusted_turns_reach_the_warden_as_analysis_context(self) -> None:
+        strategy = _RecordingStrategy()
+        warden = _ContextRecordingWarden()
+        session_store = _FakeSessionStore(history=[{"role": "user", "content": "ig"}])
+        agent = _make_agent(strategy, warden=warden, session_store=session_store)
+
+        await agent.handle(
+            messages=[{"role": "user", "content": "nore"}],
+            auth=_Auth(),
+            session_id="s1",
+        )
+
+        assert [text for text, _ in warden.calls[:2]] == ["ig", "nore"], (
+            "every untrusted turn is scanned, history included"
+        )
+        assert warden.calls[-1][0] == "ok", "the final answer crosses the output boundary too"
+        scanned_text, context = warden.calls[1]
+        assert scanned_text == "nore"
+        assert any(
+            provenance == "untrusted" and "ig" in content
+            for provenance, content in (item.split(":", 1) for item in context)
+        ), f"prior untrusted turn missing from analysis context: {context}"
+        assert strategy.calls[0]["messages"] == [
+            {"role": "user", "content": "ig"},
+            {"role": "user", "content": "nore"},
+        ]
+
+    async def test_missing_auth_is_an_anonymous_principal_never_a_bypass(self) -> None:
+        """auth=None must still meet every boundary and must not read as absent."""
+        strategy = _RecordingStrategy(ReasoningResult(response="unsafe"))
+        agent = _make_agent(strategy, warden=_SurfaceWarden())
+
+        result = await agent.handle(
+            messages=[{"role": "user", "content": "hello"}],
+            auth=None,
+        )
+
+        assert result.blocked is True
+        assert "x" in result.block_reason
+        assert strategy.calls[0]["auth"] is ANONYMOUS_AUTH
 
 
 class TestHandleTracingSpans:
@@ -1741,3 +1820,104 @@ class TestClassifiedTaskTypeFromIntent:
         )
 
         assert strategy.calls[0].get("classified_task_type") == "chat"
+
+
+class TestScopedDenialAudit:
+    """#847: pre-Sentinel tool denials leave scoped authorization evidence."""
+
+    async def test_audit_log_threaded_into_strategy_kwargs(self) -> None:
+        from maistro.security.sentinel.audit import InMemoryAuditLog
+
+        strategy = _RecordingStrategy()
+        audit_log = InMemoryAuditLog()
+        agent = Agent(
+            identity=_identity(),
+            strategy=strategy,
+            llm=object(),
+            context_builder=_FakeContextBuilder(),
+            prompt_manager=_FakePromptManager(),
+            warden=_FakeWarden(),
+            audit_log=audit_log,
+        )
+
+        await agent.handle([{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert strategy.calls[0]["audit_log"] is audit_log
+
+    async def test_strategy_kwargs_omit_audit_log_when_unwired(self) -> None:
+        strategy = _RecordingStrategy()
+        agent = _make_agent(strategy)
+
+        await agent.handle([{"role": "user", "content": "x"}], auth=_Auth())
+
+        assert "audit_log" not in strategy.calls[0]
+
+    async def test_undeclared_tool_denial_is_audited(self) -> None:
+        from maistro.security.sentinel.audit import InMemoryAuditLog
+
+        audit_log = InMemoryAuditLog()
+        agent = _make_agent(_RecordingStrategy(), sentinel=object(), audit_log=audit_log)
+
+        result = await agent._authorize_and_invoke("shell", {}, _Auth(), None)
+
+        assert result == "Error: Permission denied for undeclared tool 'shell'"
+        # Audit pages are org-scoped; _Auth carries org-1.
+        page = await audit_log.get_page(org_id="org-1", denied=True)
+        entries = [entry for _row, entry in page.records]
+        assert len(entries) == 1
+        entry = entries[0]
+        assert entry.boundary == "tool_allowlist"
+        assert entry.verdict == "denied"
+        assert entry.tool_name == "shell"
+        assert entry.agent_id == "tester"
+        assert entry.user_id == "u1"
+        assert entry.detail == "tool not in agent allowlist"
+
+    async def test_no_sentinel_denial_is_audited(self) -> None:
+        from maistro.security.sentinel.audit import InMemoryAuditLog
+
+        audit_log = InMemoryAuditLog()
+        identity = _identity(tools=("read_file",))
+        agent = _make_agent(_RecordingStrategy(), identity=identity, audit_log=audit_log)
+
+        result = await agent._authorize_and_invoke("read_file", {}, _Auth(), None)
+
+        assert result == "Error: Permission denied for tool 'read_file'"
+        page = await audit_log.get_page(org_id="org-1", denied=True)
+        entries = [entry for _row, entry in page.records]
+        assert len(entries) == 1
+        assert entries[0].detail == "no sentinel or caller auth to authorize tool"
+
+    async def test_allowed_call_writes_no_denial_audit(self) -> None:
+        from maistro.security.sentinel.audit import InMemoryAuditLog
+
+        audit_log = InMemoryAuditLog()
+        identity = _identity(tools=("read_file",))
+
+        class _AllowSentinel:
+            class verdict:
+                allowed = True
+                repaired_data = None
+
+            async def pre_call(self, *_args: Any, **_kwargs: Any) -> Any:
+                return self.verdict
+
+        agent = _make_agent(
+            _RecordingStrategy(),
+            identity=identity,
+            sentinel=_AllowSentinel(),
+            tool_executor=_echo_tool_executor,
+            audit_log=audit_log,
+        )
+
+        result = await agent._authorize_and_invoke(
+            "read_file", {"path": "test.txt"}, _Auth(), [_build_tool_schema("read_file")]
+        )
+
+        assert result == "read_file ran"
+        page = await audit_log.get_page(org_id="org-1", denied=True)
+        assert page.records == []
+
+
+async def _echo_tool_executor(name: str, _args: dict[str, Any]) -> str:
+    return f"{name} ran"

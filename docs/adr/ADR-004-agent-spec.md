@@ -27,10 +27,18 @@ history:
 
 # ADR-004: AgentSpec + AgentOutput envelopes
 
-**Status:** Accepted  
 **Date:** 2026-04-26  
 **Tranche:** T1  
 **Depends on:** ADR-002
+
+> **Amendment (2026-10-19, #847):** the `tools_allowed`/`write_scopes`
+> fields and the `DEFAULT_TOOLS` map this ADR specced were removed from
+> `AgentSpec`. They were auto-populated declarations with no production
+> reader — security-looking configuration that never enforced anything. The
+> effective capability/write envelope is the host-owned intersection at the
+> governed Invocation boundary (`AgentIdentity.tools` -> the Agent allowlist
+> gate -> Sentinel), never a spec-side declaration. Everything else in this
+> ADR stands.
 
 ---
 
@@ -53,9 +61,11 @@ Extend existing `src/maistro/agents/types.py:AgentRole` by replacing the `CONDUC
 ```python
 # src/maistro/agents/spec/agent_spec.py
 
+
 class Lane(StrEnum):
     LIVE = "live-chat"
     BACKGROUND = "background-task"
+
 
 class AgentRole(StrEnum):
     PLANNER = "planner"
@@ -69,6 +79,7 @@ class AgentRole(StrEnum):
     ARTIFACT = "artifact"
     CONVERSATION = "conversation"
 
+
 class ErrorType(StrEnum):
     TIMEOUT = "timeout"
     PARSE_FAILURE = "parse_failure"
@@ -78,11 +89,13 @@ class ErrorType(StrEnum):
     TOOL_VIOLATION = "tool_violation"
     DEPENDENCY_FAILED = "dependency_failed"
 
+
 RECOVERABLE_ERRORS: frozenset[ErrorType]
 DEFAULT_TOOLS: dict[AgentRole, list[str]]
 
+
 class AgentSpec(BaseModel):
-    agent_id: str               # auto-generated hex-8
+    agent_id: str  # auto-generated hex-8
     role: AgentRole
     task_id: str
     subtask_id: str
@@ -109,6 +122,7 @@ class AgentSpec(BaseModel):
 
     def with_defaults(self) -> AgentSpec: ...  # fills tools_allowed + prompt_name from role
 
+
 class AgentOutput(BaseModel):
     agent_id: str
     role: AgentRole
@@ -132,7 +146,9 @@ class AgentOutput(BaseModel):
     langfuse_span_id: str | None = None
 
     def mark_complete(self) -> None: ...
-    def mark_error(self, error: str, error_type: ErrorType, *, escalation_reason: str | None = None) -> None: ...
+    def mark_error(
+        self, error: str, error_type: ErrorType, *, escalation_reason: str | None = None
+    ) -> None: ...
 ```
 
 ## Acceptance criteria

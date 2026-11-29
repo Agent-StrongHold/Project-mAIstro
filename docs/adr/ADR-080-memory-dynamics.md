@@ -34,7 +34,6 @@ history:
 
 # ADR-080: Memory Dynamics
 
-**Status:** Accepted
 **Date:** 2026-05-30
 **Specifies the behavioral dynamics** of the ADR-013/016 memory tiers — how weight decays and is
 reinforced, how memories consolidate, and how they cross scope boundaries — that the tier model
@@ -68,16 +67,20 @@ never decay to zero** — they have a permanent weight floor (per ADR-016 `WEIGH
 
 ```python
 def on_access(m: Memory) -> None:
-    m.decay_timer = now()                                # access refreshes
+    m.decay_timer = now()  # access refreshes
+
 
 def on_feedback(m: Memory, signal: Literal["up", "down"]) -> None:
     if signal == "up":
-        m.weight *= BOOST; m.decay_rate *= SLOW          # boost + slow decay
+        m.weight *= BOOST
+        m.decay_rate *= SLOW  # boost + slow decay
     else:
-        m.weight *= DROP;  m.decay_rate *= FAST           # drop + speed decay
-    m.tier = reclassify(m.cumulative_feedback)            # may promote→WISDOM / demote→REGRET
+        m.weight *= DROP
+        m.decay_rate *= FAST  # drop + speed decay
+    m.tier = reclassify(m.cumulative_feedback)  # may promote→WISDOM / demote→REGRET
 
-WEIGHT_FLOOR = {"REGRET": 0.6, "WISDOM": 0.9}            # ADR-016 WEIGHT_BOUNDS; never decays below
+
+WEIGHT_FLOOR = {"REGRET": 0.6, "WISDOM": 0.9}  # ADR-016 WEIGHT_BOUNDS; never decays below
 ```
 
 ### (B) Consolidation
@@ -100,9 +103,36 @@ the memory widens.
 Reads are **your own scope + anything explicitly shared at-or-above you**. A **cross-agent read
 requires the owner to mark the memory shareable** — nothing leaks across the agent boundary by default.
 
+One boundary, not two: **cross-agent sharing to another principal** and **an authorized Workspace
+Agent reading canonical user-scope memory for the same authenticated user** are different cases,
+and only the first trips the shareable rule. A Workspace Agent authorized as user *U* reads *U*'s
+USER-scope memory as *U*'s own scope (the reader principal carries the canonical `user_id`), needs
+no consent task and no shareable marker, and widens nothing: the memory stays unshared for every
+other principal. Handing memory to a **different principal** — another user's USER-scope record,
+or another agent's AGENT-scope record, even the same user's other agent — still requires the owner
+to mark it shareable, and widening to another user follows the consent flow
+([SPEC-242](../specs/SPEC-242-memory-cross-scope-consent.md); same-user promotion semantics in
+[ADR-092526-4391](ADR-092526-4391-same-user-user-model-promotion-is-self-consented.md)). Durable
+cross-Workspace reuse itself happens only through canonical PostgreSQL/pgvector user-model state,
+never by traversing another Workspace's working graph.
+
 ```python
+def is_own_memory(reader: Principal, m: Memory) -> bool:
+    # Matching scope is necessary but not sufficient: the principal must own the
+    # record on the owner axis (USER-scope compares the canonical `user_id`,
+    # AGENT-scope compares `agent_id`). GLOBAL/ORG/TEAM have no owner axis.
+    if m.scope != reader.scope:
+        return False
+    if m.scope == Scope.AGENT:
+        return m.agent_id == reader.agent_id
+    if m.scope == Scope.USER:
+        return m.user_id == reader.user_id
+    return True
+
+
 def can_read(reader: Principal, m: Memory) -> bool:
-    return m.scope == reader.scope or (m.shared and m.scope >= reader.scope)
+    return is_own_memory(reader, m) or (m.shared and m.scope >= reader.scope)
+
 
 def propose_widen(m: Memory, target: Scope) -> ConsentTask:
     return ConsentTask(prompt=f"You learned {m.summary}; share with {target}?", approver=m.owner)
@@ -160,3 +190,5 @@ maistro-engine#SPEC-062126-5d56 resolves the decay curve as a pluggable `DecaySt
 auto-resolution gated by a confidence threshold that starts unreachable and decays toward
 a tunable `median(resolution_confidence) + admin_offset` asymptote — the same cold-start
 shape already used by RLPHD's theta schedule (maistro-engine#SPEC-248).
+
+<!-- ac-state: decision-unproven ADR-080 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

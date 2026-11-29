@@ -22,6 +22,14 @@ from maistro_turing.bridge import (
 
 logger = logging.getLogger("maistro_turing.runtime")
 
+#: Bounded per-session history (#859). A session's state writes must be
+#: bounded: the turn window fed to the model is already sliced, and the
+#: stored history is trimmed to the same declared bound so a long-lived
+#: session cannot grow process memory without limit. Oldest turns fall off
+#: first; the durable trace of a conversation is the episodic chat capture,
+#: not this in-memory list.
+MAX_HISTORY_TURNS = 40
+
 
 # ---------------------------------------------------------------- config -----
 
@@ -36,7 +44,7 @@ class TuringConfig:
     litellm_virtual_key: str | None = None
     pools_config_path: str | None = None
     chat_port: int | None = None
-    chat_bind: str = "127.0.0.1"
+    chat_bind: str = "127.0.0.1"  # DevSkim: ignore DS162092 until 2027-12-31
     base_prompt: str | None = None
     voice_self_edit_enabled: bool = True
 
@@ -172,12 +180,23 @@ class TuringChatSession:
         classifier: TuringClassifierBridge,
         security: TuringSecurityBridge,
         self_id: str,
+        user_id: str = "",
+        workspace_id: str = "",
+        project_id: str = "",
     ) -> None:
         self._memory = memory
         self._provider = provider
         self._classifier = classifier
         self._security = security
         self._self_id = self_id
+        # Canonical scope of the authenticated caller that owns this session
+        # (#859): the episodic chat capture persists with this provenance so
+        # one principal's captures are never indistinguishable from another's
+        # in a shared episodic store. Blank (unscoped sessions in tests and
+        # tooling) keeps the previous unscoped-capture behavior.
+        self._user_id = user_id
+        self._workspace_id = workspace_id
+        self._project_id = project_id
         self._history: list[dict[str, str]] = []
 
     async def handle_message(self, message: str) -> str:
@@ -204,14 +223,17 @@ class TuringChatSession:
         if scan.get("verdict") != "allowed":
             raise TuringContentBlocked("user input refused by Warden")
 
-        self._history.append({"role": "user", "content": message})
-
+        # Stage the bounded prompt window without mutating completed history.
+        # Cancellation is not an Exception, and trimming then popping on an
+        # error cannot restore an evicted turn when history is already full.
+        user_turn = {"role": "user", "content": message}
+        history = [*self._history, user_turn][-MAX_HISTORY_TURNS:]
         await self._classifier.classify_message(message)
 
         prompt_parts = [f"User: {message}"]
-        if self._history[:-1]:
+        if history[:-1]:
             prompt_parts.insert(0, "Previous context:")
-            for turn in self._history[-6:]:
+            for turn in history[-6:]:
                 prompt_parts.insert(
                     len(prompt_parts) - 1, f"  {turn['role']}: {turn['content'][:200]}"
                 )
@@ -225,13 +247,38 @@ class TuringChatSession:
         )
         result_scan = await self._security.scan_tool_result(reply, tool_name="turing-model")
         if result_scan.get("verdict") != "allowed":
-            # Do not append or persist a model result until Warden has cleared
-            # it; provider choice must not change the trust boundary.
-            self._history.pop()
+            # Do not append or persist a model result until Warden has
+            # cleared it; provider choice must not change the trust
+            # boundary.
             raise TuringContentBlocked("model result refused by Warden")
 
-        self._history.append({"role": "assistant", "content": reply})
+        # Commit a complete, cleared pair without an intervening await. Failed
+        # or cancelled work leaves no unanswered input or partial eviction.
+        self._history.extend([user_turn, {"role": "assistant", "content": reply}])
+        self._trim_history()
 
+        await self._capture_chat_episode(message, reply)
+
+        return reply
+
+    def _trim_history(self) -> None:
+        """Hold the stored history to the declared bound.
+
+        Oldest turns fall off first. The durable trace of a conversation is
+        the episodic chat capture, not this in-memory list (#859).
+        """
+        if len(self._history) > MAX_HISTORY_TURNS:
+            del self._history[:-MAX_HISTORY_TURNS]
+
+    async def _capture_chat_episode(self, message: str, reply: str) -> None:
+        """Persist the turn as an episodic chat capture (best-effort).
+
+        The capture carries the owning caller's canonical provenance (#859):
+        user/project ride on the persisted row so one principal's captures are
+        never indistinguishable from another's in a shared episodic store. A
+        failed capture never fails the turn — the conversation itself is the
+        product here, the trace is auxiliary.
+        """
         try:
             await self._memory.store_episode(
                 content=f"User said: {message[:200]}; I replied: {reply[:200]}",
@@ -239,8 +286,8 @@ class TuringChatSession:
                 source="i_did",
                 weight=0.1,
                 intent="chat-capture",
+                user_id=self._user_id or None,
+                project_id=self._project_id or None,
             )
         except Exception:
             logger.debug("chat capture failed", exc_info=True)
-
-        return reply

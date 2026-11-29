@@ -26,7 +26,7 @@ from models.schemas import (
     ChatMessage,
     ChatSession,
     Container,
-    HiveUser,
+    HiveAccount,
     MCPServer,
     MCPTool,
     MemoryEntry,
@@ -36,6 +36,7 @@ from models.schemas import (
     Skill,
 )
 from models.workspace import Workspace
+from services.audit_query import IndexedAuditStore
 from services.model_store import JsonStore, ModelStore
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,13 @@ def now() -> datetime:
 
 
 _persisted: Any | None = None
+
+# The engine/path descriptor of the backend recorded at the wiring seam
+# (`configure_persistence`), never re-derived from settings (#333): the only
+# writer is the same call that binds the store, so the descriptor and the
+# binding cannot disagree — a half-started or unwired state has no descriptor
+# to report, and an unwound one restores exactly what it found.
+_backend_descriptor: dict[str, str] | None = None
 
 
 def _mission(
@@ -104,14 +112,14 @@ backlog_items: ModelStore = ModelStore("backlog_items", BacklogItem)
 # write-through wrapper could have observed. See ADR-082926-0b72.
 chat_sessions: ModelStore = ModelStore("chat_sessions", ChatSession)
 cli_sessions: JsonStore = JsonStore("cli_sessions")
-users: ModelStore = ModelStore("users", HiveUser, unique_fields=("username",))
+users: ModelStore = ModelStore("users", HiveAccount, unique_fields=("username",))
 sessions: JsonStore = JsonStore("sessions")
 program_contexts: JsonStore = JsonStore("program_contexts")
 brief_interviews: JsonStore = JsonStore("brief_interviews")
 work_item_drafts: JsonStore = JsonStore("work_item_drafts")
 dags: JsonStore = JsonStore("dags")
 messages: JsonStore = JsonStore("messages")
-audit_log: JsonStore = JsonStore("audit_log")
+audit_log: JsonStore = IndexedAuditStore("audit_log")
 # Phase 5 Signal #3 — eval-judge verdicts keyed by run_id.
 eval_verdicts: JsonStore = JsonStore("eval_verdicts")
 # Phase 6 — optimizer proposals keyed by proposal_id.
@@ -126,9 +134,9 @@ user_provider_config: JsonStore = JsonStore("user_provider_config")
 dashboard_layouts: JsonStore = JsonStore("dashboard_layouts")
 #: Stable OIDC identity links. Records contain no provider token or email.
 oauth_identity_links: JsonStore = JsonStore("oauth_identity_links")
-#: DAG run history — the records behind the "Live DAG Runs" page. In-memory
-#: until #697; the page presented a 100-entry deque as history, empty after
-#: every restart.
+#: DAG run history — the records behind the "Live DAG Runs" page. The
+#: projection is bounded and uses the same state database as the other Hive
+#: projections; canonical lifecycle truth remains in maistro-core's Run spine.
 dag_runs: JsonStore = JsonStore("dag_runs")
 #: Registration invitations (#313) — insert-only records under
 #: ``inv:<sha256(token)>`` plus the ``used:<sha256(token)>`` redemption marker
@@ -138,7 +146,6 @@ registration_invitations: JsonStore = JsonStore("registration_invitations")
 #: Canonical case-folded username -> user-id claims. Account creation writes
 #: this index and the user row in one durable transaction.
 username_claims: JsonStore = JsonStore("username_claims")
-
 _all_model_stores: list[ModelStore] = [
     missions,
     schedules,
@@ -175,10 +182,47 @@ _all_json_stores: list[JsonStore] = [
 ]
 
 
-def configure_persistence(persisted_store: Any) -> None:
-    """Wire a PersistedStore into all mutable stores."""
-    global _persisted
+def register_json_store(store: JsonStore) -> JsonStore:
+    """Adopt a service-owned durable store into the central persistence wiring.
+
+    New durable state does not belong in this module: every `stores.py` store
+    is a row in the cutover retirement ledger (#1046) and a retiring surface
+    may not gain consumers, so a store added today would be born unable to
+    name a reader. Service-owned stores — `services.settings_store` since
+    #334, `services.home_layouts` and `services.home_projections` since
+    #1048 — declare their own `JsonStore` beside the only code that writes
+    it, and register here so `configure_persistence` and `initialize_stores`
+    still reach it: a store that missed the deployment's persistence
+    configuration would silently stop surviving a restart.
+
+    Registration is idempotent and ordered: before `configure_persistence`, an
+    append is enough because the central wiring runs later; after it, the
+    store is wired and initialized immediately so the caller's next write is
+    durable without waiting for a restart that will not come.
+    """
+    if any(existing is store for existing in _all_json_stores):
+        return store
+    _all_json_stores.append(store)
+    if _persisted is not None:
+        store._persisted = _persisted
+        store.initialize()
+    return store
+
+
+def configure_persistence(
+    persisted_store: Any, backend_descriptor: dict[str, str] | None = None
+) -> None:
+    """Wire a PersistedStore into all mutable stores.
+
+    ``backend_descriptor`` is the engine/path descriptor of the store being
+    wired (#333 health contract) and travels with the binding: the caller
+    derives it from the same ``db_path`` it handed the live ``State`` in the
+    same initialization step, so a store bound to one file cannot be described
+    as riding another, and clearing the binding clears the descriptor with it.
+    """
+    global _persisted, _backend_descriptor
     _persisted = persisted_store
+    _backend_descriptor = dict(backend_descriptor) if backend_descriptor else None
     for store in _all_model_stores:
         store._persisted = persisted_store
     for store in _all_json_stores:
@@ -194,6 +238,18 @@ def persistence_backend() -> Any | None:
     returns only after the State writer commits.
     """
     return _persisted
+
+
+def persistence_backend_descriptor() -> dict[str, str] | None:
+    """The engine/path the wired backend actually rides, or None without one.
+
+    Recorded at the same seam that binds the backend (`configure_persistence`),
+    so /health can report the actual file rather than what configuration
+    claims (#333); an unwired or unwound state reports no backend at all.
+    """
+    if _persisted is None:
+        return None
+    return _backend_descriptor
 
 
 def purge_all_sessions() -> int:
@@ -215,7 +271,11 @@ def purge_all_sessions() -> int:
 
 
 def initialize_stores() -> None:
-    """Load persisted data, then seed if empty."""
+    """Migrate before serving requests, load persisted data, then seed if empty."""
+    if _persisted is not None:
+        from services.audit_query import ensure_audit_index
+
+        ensure_audit_index(_persisted)
     for store in _all_model_stores:
         store.initialize()
     for store in _all_json_stores:
@@ -485,7 +545,10 @@ def _seed_mcp_servers() -> None:
             id="mcp-1",
             name="Filesystem",
             description="Local workspace tools",
-            url="http://127.0.0.1:9999/mcp",
+            # Loopback is the truthful origin for a fabricated "Local workspace
+            # tools" row; the health check that may dial it goes through the
+            # outbound guard and records the connection failure harmlessly.
+            url="http://127.0.0.1:9999/mcp",  # devskim: ignore DS162092 until 2027-12-31 -- fabricated demo seed row, never a production origin
             status="connected",
             tools_count=6,
             last_ping=t,

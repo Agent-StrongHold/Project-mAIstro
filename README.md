@@ -74,6 +74,16 @@ replicas cannot race the schema. A migration failure keeps readiness down and
 terminates the container with a non-zero status. Do not shell-source `.env`:
 Compose reads it directly, preserving the JSON representation of `API_KEYS`.
 
+**Building under a restrictive umask (issue #2546):** `COPY` in a Dockerfile
+preserves the host files' permission modes. A repo checkout made under e.g.
+`umask 077` carries mode-600 files into the build context; the shipped images
+normalize their `/app` trees (`RUN chmod -R a+rX`) before dropping to the
+non-root runtime user, so the image itself is unaffected. Bind-mounted files
+keep their host modes regardless — if you bind-mount repo files (e.g.
+`./init-db.sql` into the Postgres first-boot init, or a `maistro.yaml`
+override), make them readable on the host (`chmod a+r init-db.sql`) or the
+container's runtime user cannot open them.
+
 Alembic and the application resolve that URL through the same function
 (`require_database_url`, [#187](https://github.com/Agent-StrongHold/Project-mAIstro/issues/187)),
 so `DATABASE_URL` and the `DB_*` variables both work and mean the same thing.
@@ -192,9 +202,9 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Feature | Status | Notes |
 |---|---|---|
 | `curl \| bash` installer (`get.sh`, `install.sh`, `get.ps1`) | **Complete** | Includes WSL2 setup on Windows. |
-| `maistro install` / `launch server` / `builders` / `approvals` | **Complete** | |
+| `maistro install` / `launch server` / `builders` / `approvals` / `portability` | **Complete** | |
 | `maistro-install`, `maistro-registry` | **Complete** | |
-| `maistro-rsi`, `maistro-rsi-autorun` | **Complete** | The real RSI product is the CLI, not the UI page. |
+| `maistro-rsi`, `maistro-rsi-autorun`, `maistro-rsi-campaign` | **Complete** | The real RSI product is the CLI, not the UI page. `maistro-rsi-campaign` runs a bounded frontier-vs-baseline objective-pool experiment through the gateway (#114). |
 | `maistro upgrade` | **Partial** | `git pull` + `uv sync`. Does nothing useful for a tarball install. |
 | `maistro launch tui` | **TODO** | Prints "coming soon". |
 | `maistro-core`, `-server`, `-evolve`, `-registry`, `-bootstrap`, `-design` | **Complete** | |
@@ -210,9 +220,12 @@ constructs them, so they do nothing in a running system. They are not v1 feature
 advertised as working.
 
 *Whole subsystems:* `maistro.builders`, `ontology`, `governance`, `delivery`,
-`portability`, `repertoire`, `collaboration`, `code_registry`, `sandbox`, `integrations`.
+`repertoire`, `collaboration`, `code_registry`, `sandbox`, `integrations`.
 (`maistro.scheduling` left this list: the Conductor's background runner constructs its
-admitter and evaluation from app lifespan — see the Schedules row above.)
+admitter and evaluation from app lifespan — see the Schedules row above.
+`maistro.portability` left it too: the ADR-101 adapters now ship through the
+`maistro portability` CLI subcommand — see the Portability row of the convergence
+matrix.)
 
 *Individual capabilities inside subsystems that otherwise do work* — these are the harder ones
 to spot, because the package around them is live:

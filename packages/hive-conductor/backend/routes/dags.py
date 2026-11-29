@@ -15,22 +15,67 @@ from services.dag_execution_scope import (
 from services.edit_lock import diff_dag_snapshots, mark_edited
 from services.request_principal import optional_actor_id
 
+from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S
+from maistro.runs.concurrency import RunConcurrencyExceeded
 from routes.audit import log_audit
 
 
 def _public_failure(exc: BaseException) -> str:
     """What a caller may learn about an unexpected failure: the kind, not the text.
 
-    Exception messages carry file paths, connection strings, and provider
-    replies; the full detail is in the server log with the traceback, and the
-    response names only the exception class so a client can still tell a
-    timeout from a type error.
+    Delegates to the shared ``safe_projection`` policy so HTTP, WebSocket and
+    the nested result projection all answer from one contract (kind-only,
+    with the ALLOW_STUB_LLM remediation preserved).
     """
-    return f"{type(exc).__name__}: execution failed; see server logs"
+    from services.safe_projection import public_failure
+
+    return public_failure(exc)
+
+
+def _public_result(result: dict[str, Any]) -> dict[str, Any]:
+    """Project a settled DAG result for a public receipt body (#2465).
+
+    The canonical executor already projects its result through the shared
+    policy; this re-application is the HTTP boundary's own explicit contract,
+    so a receipt is safe even when the result in hand came from a caller
+    that bypassed the projection (a stub, a replayed exception, a future
+    producer). Idempotent; see ``services.safe_projection``.
+    """
+    from services.safe_projection import safe_dag_result
+
+    return safe_dag_result(result)
 
 
 router = APIRouter(tags=["dags"])
 logger = logging.getLogger("hive.dags")
+
+# OpenAPI contract for canonical admission backpressure (#1182): the shape of
+# the HTTPException raised by `run_dag` and `run_champion` when a concurrency
+# ceiling is reached. Declared on both routes so generated clients can type
+# the retry path, including the `Retry-After` header they must honor.
+_ADMISSION_429_RESPONSES: dict[int | str, dict[str, Any]] = {
+    429: {
+        "description": (
+            "Admission backpressure: too many active runs for this scope; "
+            "retry after the interval named by Retry-After"
+        ),
+        "headers": {
+            "Retry-After": {
+                "description": "Seconds to wait before retrying the request",
+                "schema": {"type": "integer"},
+            }
+        },
+        "content": {
+            "application/json": {
+                "schema": {
+                    "type": "object",
+                    "properties": {"detail": {"type": "string"}},
+                    "required": ["detail"],
+                }
+            }
+        },
+    }
+}
 
 
 class DAGNode(BaseModel):
@@ -140,16 +185,20 @@ async def _record_run_projection(*, dag_id: str, user_id: str, result: dict[str,
                     "response": node_result.get("response", "")[:2000],
                 },
             )
-        # Terminal only (#1877): `finish_run` stamps the row's `finished_at`,
-        # so calling it for a nonterminal Run would publish a completion time
-        # the canonical Run does not have. A nonterminal Run leaves the row
-        # open at the store's in-flight default; the read overlay (or the
-        # eventual terminal transition) is what gives it its real status.
+        # #1036 terminality contract: terminal → finish_run; nonterminal →
+        # record_status (exact canonical value, finished_at stays null). Never
+        # leave the row stuck at the store's default "running".
         if status in TERMINAL_RUN_STATUSES:
             await store.finish_run(
                 run_id,
                 status=status.value,
                 result=result,
+            )
+        else:
+            await store.record_status(
+                run_id,
+                status=status.value,
+                canonical_run_id=run_id,
             )
     except Exception:
         logger.warning(
@@ -180,7 +229,7 @@ class CreateDAGBody(BaseModel):
 
 
 @router.post("", status_code=201)
-def create_dag(body: CreateDAGBody) -> dict:
+def create_dag(body: CreateDAGBody, request: Request) -> dict:
     t = _now()
     entry_id = str(uuid4())
     worker_id = str(uuid4())
@@ -203,7 +252,15 @@ def create_dag(body: CreateDAGBody) -> dict:
         updated_at=t,
     )
     stores.dags[dag_id] = dag.model_dump(mode="json")
-    log_audit("dag_create", "system", target=dag_id, detail={"name": body.name})
+    # Attribute the write to the initiating principal, not "system": the
+    # non-admin audit scope only retains entries naming the principal, so a
+    # "system" actor would hide the user's own create from their audit page.
+    log_audit(
+        "dag_create",
+        _actor(request),
+        target=dag_id,
+        detail={"name": body.name},
+    )
     return dag.model_dump(mode="json")
 
 
@@ -259,13 +316,13 @@ def delete_dag(dag_id: str) -> None:
 
 
 @router.post("/{dag_id}/activate")
-def activate_dag(dag_id: str) -> dict:
+def activate_dag(dag_id: str, request: Request) -> dict:
     if dag_id not in stores.dags:
         raise HTTPException(status_code=404, detail="dag not found")
     dag = DAGFile(**stores.dags[dag_id])
     dag = dag.model_copy(update={"status": "active", "updated_at": _now()})
     stores.dags[dag_id] = dag.model_dump(mode="json")
-    log_audit("dag_activate", "system", target=dag_id)
+    log_audit("dag_activate", _actor(request), target=dag_id)
     return dag.model_dump(mode="json")
 
 
@@ -356,7 +413,7 @@ def remove_edge(dag_id: str, edge_id: str) -> dict:
     return removed[0].model_dump(mode="json")
 
 
-@router.post("/{dag_id}/run")
+@router.post("/{dag_id}/run", responses=_ADMISSION_429_RESPONSES)
 async def run_dag(
     dag_id: str,
     request: Request,
@@ -389,32 +446,47 @@ async def run_dag(
             scope=scope,
             execution_mode="interactive",
         )
+    except RunConcurrencyExceeded as exc:
+        # Canonical admission backpressure (#1182), not a DAG failure: the
+        # RunStore refused a new root before any execution existed, so there
+        # is no run receipt to return and the same request is admissible once
+        # a slot frees. Same contract as the chat transport's 429: scoped
+        # detail (the ceiling kind, never the exception text) and Retry-After.
+        raise HTTPException(
+            status_code=429,
+            detail=f"too many active runs for this {exc.scope}; retry shortly",
+            headers={"Retry-After": str(CHAT_TURN_RETRY_AFTER_S)},
+        ) from exc
     except CanonicalDagExecutionError as exc:
-        result = exc.result
+        result = _public_result(exc.result)
         await _record_run_projection(dag_id=dag_id, user_id=actor, result=result)
         run_id = result.get("run_id")
+        # Exception text mirrors result["error"] and can carry node/provider
+        # detail; the browser gets the kind only, and the whole body — every
+        # nested field included — passes the shared #2465 projection policy.
+        logger.warning("Canonical DAG execution failed: %s", exc, exc_info=exc)
         return {
             "status": result.get("status", "failed"),
             "execution_id": run_id,
             "run_id": run_id,
-            "error": str(exc),
+            "error": _public_failure(exc),
             "result": result,
         }
     except Exception as exc:
         logger.warning("Graph execution failed", exc_info=exc)
         return {"status": "failed", "error": _public_failure(exc)}
 
-    await _record_run_projection(dag_id=dag_id, user_id=actor, result=result)
+    await _record_run_projection(dag_id=dag_id, user_id=actor, result=_public_result(result))
     run_id = result["run_id"]
     return {
         "status": result["status"],
         "execution_id": run_id,
         "run_id": run_id,
-        "result": result,
+        "result": _public_result(result),
     }
 
 
-@router.post("/run-champion")
+@router.post("/run-champion", responses=_ADMISSION_429_RESPONSES)
 async def run_champion(
     request: Request,
     body: DagRunRequest | None = None,
@@ -433,7 +505,16 @@ async def run_champion(
 
         result = await execute_champion(scope=scope)
         run_id = result.get("run_id")
-        return {"execution_id": run_id, "run_id": run_id, "result": result}
+        return {"execution_id": run_id, "run_id": run_id, "result": _public_result(result)}
+    except RunConcurrencyExceeded as exc:
+        # Same canonical admission backpressure mapping as `run_dag` (#1182):
+        # the champion never reached a Run, so a retryable 429 -- not a
+        # success-shaped receipt -- is the truthful answer.
+        raise HTTPException(
+            status_code=429,
+            detail=f"too many active runs for this {exc.scope}; retry shortly",
+            headers={"Retry-After": str(CHAT_TURN_RETRY_AFTER_S)},
+        ) from exc
     except Exception as exc:
         logger.warning("Champion execution failed", exc_info=exc)
         return {"status": "failed", "error": _public_failure(exc)}

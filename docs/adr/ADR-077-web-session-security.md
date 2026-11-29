@@ -31,7 +31,6 @@ history:
 
 # ADR-077: Web and Session Security
 
-**Status:** Accepted
 **Date:** 2026-05-30
 **Formalises the existing `hive_session`** mechanism and binds the web edge to the ADR-068
 authorization model, which is dynamic and therefore cannot be carried in a self-contained token.
@@ -138,6 +137,7 @@ async def session_middleware(request, call_next):
         return forbidden()
     request.state.principal = await resolver.resolve(sess.principal_id)  # ADR-068, live
     return await call_next(request)
+
 
 # WebSocket path: middleware does NOT run — authorize() in the handler.
 async def ws_handler(ws):

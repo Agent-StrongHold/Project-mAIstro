@@ -8,16 +8,19 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Protocol, runtime_checkable
+from typing import Protocol, cast, runtime_checkable
+from urllib.parse import quote
 
 from maistro.a2a.delegation_context import (
     DelegationContext,
     DelegationContextError,
     validate_goal_binding,
 )
+from maistro.a2a.inbound import InboundWarden, default_warden, scan_inbound
 from maistro.http import shared_client
 
 logger = logging.getLogger("maistro.a2a.guest_peers")
+_WARDEN_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -102,9 +105,20 @@ class InMemoryAuditLogger:
 class GuestPeerManager:
     """Registry of trusted external A2A peers with secure delegation."""
 
-    def __init__(self, audit: AuditLogger | None = None) -> None:
+    def __init__(
+        self,
+        audit: AuditLogger | None = None,
+        *,
+        warden: InboundWarden | object | None = _WARDEN_UNSET,
+    ) -> None:
         self._peers: dict[str, PeerTrust] = {}
         self._audit = audit or InMemoryAuditLogger()
+        # A peer response is untrusted even after transport authentication. The
+        # default is the canonical detector; an explicitly unavailable policy
+        # is handled fail-closed by scan_inbound.
+        self._warden = (
+            default_warden() if warden is _WARDEN_UNSET else cast(InboundWarden | None, warden)
+        )
         # This is a process-local receipt cache only. The key is still sent to
         # the peer so a peer that supports idempotent admission remains safe
         # across replicas; a cache must never be mistaken for remote truth.
@@ -121,6 +135,46 @@ class GuestPeerManager:
 
     def list_peers(self) -> list[PeerTrust]:
         return [p for p in self._peers.values() if p.active]
+
+    async def poll_result(self, peer_name: str, task_id: str) -> DelegationResult | None:
+        """Read a terminal result from a peer, or ``None`` while it runs.
+
+        Cross-instance delegation has no in-process task receipt to callback
+        into. The recovery tick therefore uses the peer's task-status resource
+        as its timer waker. A transport error is deliberately not a failed
+        delegation: the task may still be running, so the next tick must be
+        allowed to try again.
+        """
+        if not task_id:
+            return None
+        peer = self.get_peer(peer_name)
+        if peer is None or not peer.active:
+            return None
+        try:
+            async with shared_client(timeout=30.0) as client:
+                response = await client.get(
+                    f"{peer.peer_url.rstrip('/')}/a2a/tasks/{quote(task_id, safe='')}",
+                    headers=self._peer_auth_headers(peer),
+                )
+                if response.status_code == 404:
+                    return DelegationResult("", peer_name, "not_found")
+                response.raise_for_status()
+                payload = response.json()
+            status = str(payload.get("status") or "")
+            if status not in {"completed", "failed", "cancelled"}:
+                return None
+            return DelegationResult(
+                task_id=str(payload.get("task_id") or task_id),
+                peer_name=peer_name,
+                status=status,
+                result=payload.get("result"),
+                error=payload.get("error"),
+            )
+        except Exception:
+            # Uncertain transport: the task may still be running on the peer,
+            # so the next recovery tick polls again instead of failing the
+            # delegation.
+            return None
 
     @staticmethod
     def _peer_auth_headers(peer: PeerTrust) -> dict[str, str]:
@@ -378,6 +432,25 @@ class GuestPeerManager:
                 )
                 resp.raise_for_status()
                 data = resp.json()
+
+            # A peer response is untrusted even after transport authentication
+            # (issue #1137): Warden scans the exact representation before it
+            # can reach trusted context; an unavailable policy fails closed.
+            verdict = await scan_inbound(self._warden, data)
+            if not verdict.clean:
+                await self._audit.log_delegation(
+                    peer.peer_name,
+                    agent_id,
+                    "warden refused a2a response",
+                )
+                return DelegationResult(
+                    task_id="",
+                    peer_name=peer.peer_name,
+                    status="rejected",
+                    error="inbound A2A response refused by Warden",
+                    peer_url=peer.peer_url,
+                )
+
         except Exception as exc:
             await self._audit.log_delegation(peer.peer_name, agent_id, str(exc))
             return DelegationResult(
