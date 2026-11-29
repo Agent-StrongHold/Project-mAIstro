@@ -32,9 +32,33 @@ contract encodes:
   `pack_id: canvas` fails enum validation, and the disjointness itself is
   pinned by test (AC-5), so no validator-side collision check is needed.
 
+The **extension rule** (M7-A15, #1614; recorded through the A1 pack contract,
+ADR-092926-7a01 / SPEC-093026-7a90): a new pack is allowed when it can
+declare, in-repo, without a new package identity — a stable pack id, a default
+Rubric dimension catalog, a Graph template for
+explore → execute → evaluate → refine, its allowed execute backends, its
+artifact kinds, and its fence points. A requested domain that cannot name a
+rubric is a prompt, not a pack: the manifest contract below fails closed on a
+missing catalog or Graph template. Forbidden: a new Run identity, a new Design
+Studio, a new eval authority, pack-specific persistence, or a
+`packages/maistro-<pack>` product. The open cohort shipped under this rule:
+`website`, `novel`, `training_program`, `interactive`, `small_business` —
+ops design judged on the same Run, never a CMS, LMS, publisher, game runtime,
+or bookkeeping suite.
+
+**Identity decision recorded (novel).** #985 had restricted long-form work to
+the `book` pack ("never `pack_id: novel`"). M7-A15 supersedes that
+restriction explicitly, as its issue requires recorded through the A1 pack
+contract: `novel` is a distinct pack whose catalog (premise, voice,
+structure, promise-to-payoff) genuinely differs from `book`'s picture-book
+read-aloud catalog, which ships unchanged. This is not both authorities
+silently — the supersession is this paragraph, and #985 remains open to
+revise its own catalog guidance.
+
 Placement (the A1 documentation hook): this contract lives in ONE place,
-`maistro_design.packs`, because Design Studio hosts all three packs and
-`maistro-design` is its substrate package (ADR-061) which already depends on
+`maistro_design.packs`, because Design Studio hosts every pack through this
+one registry and `maistro-design` is its substrate package (ADR-061), which
+already depends on
 `maistro-core` for canonical Graph/Goal semantics (ADR-081226-034b direction).
 M7-A1 has since landed as ADR-092926-7a01 / SPEC-093026-7a90 and does not
 move it: packs there are data under registry/repertoire supply chains that
@@ -136,15 +160,25 @@ class RubricDimension(BaseModel):
 class PackId(StrEnum):
     """Closed enum of shipped domain packs.
 
-    Extension rule (#793): adding a pack means adding one member here and one
-    YAML manifest under `maistro_design/packs/manifests/`. It must never mean
-    a new package identity — the pack registry is the single place a pack is
-    declared, loaded, and listed.
+    Extension rule (#793, cohort M7-A15 #1614): adding a pack means adding
+    one member here and one YAML manifest under
+    `maistro_design/packs/manifests/`. It must never mean a new package
+    identity — the pack registry is the single place a pack is declared,
+    loaded, and listed. The M7-A15 cohort (`website`, `novel`,
+    `training_program`, `interactive`, `small_business`) landed through
+    exactly that rule; see the module docstring for the recorded `novel`
+    identity decision.
     """
 
     PRODUCT = "product"
     GAME = "game"
     BOOK = "book"
+    # --- M7-A15 open cohort (#1614) --------------------------------------
+    WEBSITE = "website"
+    NOVEL = "novel"
+    TRAINING_PROGRAM = "training_program"
+    INTERACTIVE = "interactive"
+    SMALL_BUSINESS = "small_business"
 
 
 class ExecuteBackend(StrEnum):
@@ -161,6 +195,11 @@ class ExecuteBackend(StrEnum):
     FILE_ARTIFACT_WRITER = "file_artifact_writer"
     TEXT_ARTIFACT_TREE = "text_artifact_tree"
     MEDIA = "media"
+    # Landed with #1613 (M1-D): a governed foreign-harness node is a real
+    # execute backend — the `harness_runner` capability slot and the
+    # `agent_spawn_harness` graph node exist in-tree, so a manifest binding
+    # `foreign_harness` does not advertise a missing backend as executable.
+    FOREIGN_HARNESS = "foreign_harness"
 
 
 class FencePoint(StrEnum):
