@@ -17,14 +17,19 @@ late-owner rules — no release for a successor, retryability after a refusal.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
 from maistro.tasks.idempotency import (
     DERIVED_KEY_PREFIX,
+    PENDING_LEASE,
     TASK_SUBMIT_ACTION,
+    Claimed,
     InMemoryTaskIdempotencyStore,
     admission_scope_key,
     request_fingerprint,
@@ -86,6 +91,7 @@ class _StubCoordinator:
     def __init__(self, store: InMemoryTaskIdempotencyStore) -> None:
         self.store = store
         self.inserts: list[tuple[str, str]] = []  # (task_id, run_id)
+        self.bound_claims: list[AdmissionRecord] = []  # the claim each bind saw
         self.releases: list[AdmissionRecord] = []
         self.prepare_failures: list[Exception] = []
 
@@ -94,6 +100,7 @@ class _StubCoordinator:
     ) -> Any:
         if self.prepare_failures:
             raise self.prepare_failures.pop(0)
+        self.bound_claims.append(claim)
         run_id = f"run-{len(self.inserts) + 1}"
         # The joint commit: the insert and the binding are one fact.
         self.inserts.append((task_id, run_id))
@@ -273,3 +280,125 @@ async def test_the_legacy_path_survives_where_no_coordinator_is_wired() -> None:
     with pytest.raises(RuntimeError):
         await _submit(queue)
     assert await store.get(_scope_key()) is None  # released: the retry mints fresh
+
+
+# ── caller ownership survives the claim→reread await (#1845 A) ────
+
+
+async def _stage_successor_takeover(
+    store: InMemoryTaskIdempotencyStore, scope_key: str
+) -> tuple[asyncio.Task[None], dict[str, str]]:
+    """The issue's interleaving, deterministic: A wins ``Claimed(token_A)``;
+    before A's reread, its lease lapses and B claims the row over — through
+    the store's own claim path, not a hand-baked row — then B dies
+    mid-admission so A's bounded re-claim can win the row back without a
+    wall-clock wait. The caller's reread blocks on the barrier until B is
+    done. Returns B's driver task and a holder for B's token."""
+    original_get = store.get
+    original_claim = store.claim
+    captured: dict[str, str] = {}
+    b_token: dict[str, str] = {}
+    first_token: dict[str, str] = {}
+    a_at_reread = asyncio.Event()
+    b_done = asyncio.Event()
+
+    async def spying_claim(scope: str, **kw: Any) -> Any:
+        outcome = await original_claim(scope, **kw)
+        if isinstance(outcome, Claimed):
+            first_token.setdefault("token", outcome.token)
+            if not captured:
+                captured["fingerprint"] = kw["fingerprint"]
+                captured["request"] = kw["request"]
+        return outcome
+
+    async def spying_get(scope: str) -> Any:
+        row = await original_get(scope)
+        if row is not None and row.claim_token == first_token.get("token") and not b_done.is_set():
+            a_at_reread.set()
+            await b_done.wait()
+            row = await original_get(scope)
+        return row
+
+    store.claim = spying_claim  # type: ignore[method-assign]
+    store.get = spying_get  # type: ignore[method-assign]
+
+    async def successor() -> None:
+        await a_at_reread.wait()
+        later = datetime.now(UTC) + PENDING_LEASE + timedelta(seconds=1)
+        outcome = await original_claim(
+            scope_key,
+            fingerprint=captured["fingerprint"],
+            request=captured["request"],
+            now=later,
+        )
+        assert isinstance(outcome, Claimed)
+        b_token["token"] = outcome.token
+        row = await original_get(scope_key)
+        assert row is not None
+        # B dies mid-admission: its lease lapses at once (the crash class the
+        # bounded re-claim exists for), so the test never waits out a live
+        # 30-second lease a CI timeout would kill.
+        store._rows[scope_key] = replace(row, lease_expires_at_us=1)
+        b_done.set()
+
+    task = asyncio.create_task(successor())
+    return task, b_token
+
+
+async def _finish(task: asyncio.Task[None]) -> None:
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+async def test_a_takeover_between_claim_and_reread_never_binds_the_successors_claim() -> None:
+    """The reread is evidence of the row's current state, never proof of
+    ownership: ownership is the token ``_claim_until_resolved`` handed back.
+    After B's takeover, A's reread returns B's record — which the fences
+    would happily compare to itself — so the queue must refuse to pass it to
+    the coordinator as A's own generation and re-claim instead."""
+    store = InMemoryTaskIdempotencyStore()
+    coordinator = _StubCoordinator(store)
+    queue = _queue(store, coordinator)
+    barrier, b_token = await _stage_successor_takeover(store, _scope_key())
+
+    task = await _submit(queue)
+    await _finish(barrier)
+
+    successor = b_token["token"]
+    assert task.run_id == "run-1"
+    assert len(coordinator.inserts) == 1  # exactly one canonical Run
+    # No bind ever saw the successor's claim as this caller's own.
+    assert [c.claim_token for c in coordinator.bound_claims] != []
+    assert all(claim.claim_token != successor for claim in coordinator.bound_claims)
+    assert coordinator.releases == []
+
+
+async def test_a_failed_preparation_never_releases_a_successors_claim() -> None:
+    """Under the substitution, A's preparation failure would fence its
+    release against B's own stamps — and delete B's live claim. A's original
+    token is its only release authority: the round with the substituted row
+    never starts, so the refusal releases only a generation this caller
+    actually won, and the retry mints fresh."""
+    store = InMemoryTaskIdempotencyStore()
+    coordinator = _StubCoordinator(store)
+    coordinator.prepare_failures.append(RuntimeError("scope refused"))
+    queue = _queue(store, coordinator)
+    barrier, b_token = await _stage_successor_takeover(store, _scope_key())
+
+    with pytest.raises(RuntimeError):
+        await _submit(queue)
+    await _finish(barrier)
+    successor = b_token["token"]
+    # The refusal released something — but only what this caller had won by
+    # then; the successor's claim was never bound nor released.
+    assert all(claim.claim_token != successor for claim in coordinator.bound_claims)
+    assert all(claim.claim_token != successor for claim in coordinator.releases)
+    assert coordinator.inserts == []
+
+    # The retry mints fresh, with no residue of the failed attempt.
+    task = await _submit(queue)
+    assert task.run_id == "run-1"
+    assert len(coordinator.inserts) == 1
+    assert all(claim.claim_token != successor for claim in coordinator.bound_claims)
+    assert all(claim.claim_token != successor for claim in coordinator.releases)

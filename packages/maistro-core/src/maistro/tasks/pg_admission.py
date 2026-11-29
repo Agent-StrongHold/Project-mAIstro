@@ -183,6 +183,36 @@ def _same_generation(row: AdmissionRecord, claim: AdmissionRecord) -> bool:
     )
 
 
+def _own_committed_row(row: AdmissionRecord, claim: AdmissionRecord) -> bool:
+    """Whether an admitted row is the caller's own committed generation.
+
+    The ambiguous-COMMIT reread's fence (#1845): this caller's joint commit
+    stamped the binding onto its own claim row — every generation field is
+    still the ticket's (the bind writes only ``task_id``/``run_id``/the
+    completion stamp; a takeover rotates the token and the lease, and a
+    genuinely expired window opens a new generation). So the completion stamp
+    is the one field compared loosely — the caller's ticket carries 0 — and
+    everything else must match exactly. A foreign or successor generation's
+    binding is somebody else's canonical Run; replaying it here would hand
+    this caller a receipt it did not earn, so it re-raises instead.
+    """
+    return (
+        row.claim_token,
+        row.fingerprint,
+        row.request,
+        row.created_at_us,
+        row.expires_at_us,
+        row.lease_expires_at_us,
+    ) == (
+        claim.claim_token,
+        claim.fingerprint,
+        claim.request,
+        claim.created_at_us,
+        claim.expires_at_us,
+        claim.lease_expires_at_us,
+    )
+
+
 def _connection_errors() -> tuple[type[BaseException], ...]:
     """The asyncpg failures that leave a transaction's commit outcome unknown.
 
@@ -221,8 +251,10 @@ class PgRootAdmissionCoordinator:
         :class:`IdempotencyKeyMismatch` on the scope's 409 and re-raises any
         storage error whose commit outcome could be read as "not admitted" —
         ambiguous connection failures are resolved first by rereading the
-        durable row on a fresh connection, and only a row still unbound is
-        reported upward as a failure the caller may release.
+        durable row on a fresh connection, and only the caller's *own*
+        generation, found bound, is reported as a replay; a bound row of a
+        foreign or successor generation is never adopted, and a row still
+        unbound is reported upward as a failure the caller may release.
         """
         run = await prepare_run()
         try:
@@ -246,7 +278,13 @@ class PgRootAdmissionCoordinator:
             # `_read` now necessarily acquires a fresh connection rather than
             # reusing a connection whose transaction outcome is unknown.
             reread = await self._read(scope_key)
-            if reread is not None and reread.admitted:
+            # Only this caller's own committed generation replays. A bound row
+            # of a foreign or successor generation is somebody else's canonical
+            # Run: reporting it as this caller's admission would hand over a
+            # Run/receipt it did not earn, so the connection error stands and
+            # the caller's fenced release (which refuses any row its ticket
+            # does not match) stays honest.
+            if reread is not None and reread.admitted and _own_committed_row(reread, claim):
                 return AdmissionAlreadyBound(reread)
             raise
         # Unreachable: every path above returns or raises.
