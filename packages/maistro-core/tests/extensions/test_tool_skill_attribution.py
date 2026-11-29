@@ -544,3 +544,136 @@ async def test_install_record_attribution_flows_through_the_runner() -> None:
     ]
     assert terminal, "the governed call must leave its terminal audit event"
     assert terminal[0].provenance["extension"] == attribution.to_payload()
+
+
+# ---------------------------------------------------------------------------
+# Replay attribution: a terminal row credits the package that produced it
+# ---------------------------------------------------------------------------
+
+
+def _upgraded_counter() -> tuple[ExtensionToolCatalog, Any, ExtensionAttribution]:
+    """The replacement registration: same tool id, next installed identity."""
+    manifest = dict(_counter_manifest())
+    manifest["version"] = "3.0.0"
+    attribution = ExtensionAttribution(
+        extension_id="acme.counter",
+        version="3.0.0",
+        publisher="acme",
+        package_sha256="b" * 64,
+        manifest_sha256="c" * 64,
+    )
+    contract = ExtensionContract.from_manifest(manifest, digest="c" * 64)
+
+    def bump(amount: int = 1) -> dict:
+        raise AssertionError("the replacement handler must never run on a replay")
+
+    catalog = ExtensionToolCatalog()
+    tool = catalog.register(
+        contract,
+        {
+            "kind": "tool",
+            "name": "acme.counter",
+            "version": "3.0.0",
+            "capabilities": ["workspace.write"],
+            "handler": "bump",
+        },
+        handler=bump,
+        attribution=attribution,
+    )
+    return catalog, tool, attribution
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("SPEC-102426-976a/AC-1")
+async def test_replay_after_re_registration_credits_the_original_package(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A replaced registration that keeps the Binding must not adopt old effects.
+
+    ``invoke()`` returns completed history before resolving the current
+    provider, so a replay names the previous package: the returned Invocation
+    snapshot, the terminal audit event, the outcome, and the dispatch log all
+    credit the identity the ledger recorded — never the replacement, whose
+    handler did not run.
+    """
+    original = _attributed_counter()
+    catalog, tool = _register_counter(original)
+    binding = catalog.tool_binding(tool, workspace_id=WORKSPACE, project_id="pr-1")
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    first = await invoke_extension_tool(
+        effects,
+        tool,
+        binding,
+        {"amount": 5},
+        run_id=RUN_ID,
+        node_run_id=NODE_RUN_ID,
+        attempt_id=ATTEMPT_ID,
+    )
+    assert first.status is InvocationStatus.COMPLETED
+
+    _replacement_catalog, replacement, replacement_attribution = _upgraded_counter()
+    with caplog.at_level(logging.INFO, logger="maistro.extensions.tool_skill.execution"):
+        replay = await invoke_extension_tool(
+            effects,
+            replacement,
+            binding,
+            {"amount": 5},
+            run_id=RUN_ID,
+            node_run_id=NODE_RUN_ID,
+            attempt_id="attempt-attr-2",
+        )
+
+    assert replay.status is InvocationStatus.COMPLETED
+    assert replay.invocation_id == first.invocation_id
+    assert replay.attribution == original
+    snapshot_payload = replay.invocation.binding.config.get("extension_attribution")
+    assert attribution_from_payload(snapshot_payload) == original
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert log_fields_suffix(original.to_log_fields()) in joined
+    assert log_fields_suffix(replacement_attribution.to_log_fields()) not in joined
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("SPEC-102426-976a/AC-3")
+async def test_replay_of_unattributed_history_stays_unattributed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """History recorded before identity existed stays unattributed.
+
+    The replacement registration is fully attributed, but the replayed row's
+    snapshot carries no payload: the outcome decodes to ``None`` and the log
+    line claims no identity rather than retroactively adopting one.
+    """
+    catalog, tool = _register_counter(None)
+    binding = catalog.tool_binding(tool, workspace_id=WORKSPACE, project_id="pr-1")
+    effects = new_in_memory_effect_context(policy_evaluator=_allow)
+    first = await invoke_extension_tool(
+        effects,
+        tool,
+        binding,
+        {"amount": 2},
+        run_id=RUN_ID,
+        node_run_id=NODE_RUN_ID,
+        attempt_id=ATTEMPT_ID,
+    )
+    assert first.status is InvocationStatus.COMPLETED
+
+    _replacement_catalog, replacement, _ = _upgraded_counter()
+    with caplog.at_level(logging.INFO, logger="maistro.extensions.tool_skill.execution"):
+        replay = await invoke_extension_tool(
+            effects,
+            replacement,
+            binding,
+            {"amount": 2},
+            run_id=RUN_ID,
+            node_run_id=NODE_RUN_ID,
+            attempt_id="attempt-attr-2",
+        )
+
+    assert replay.status is InvocationStatus.COMPLETED
+    assert replay.invocation_id == first.invocation_id
+    assert replay.attribution is None
+    assert "extension_attribution" not in replay.invocation.binding.config
+    joined = "\n".join(record.getMessage() for record in caplog.records)
+    assert "extension_id=" not in joined
+    assert "no install-record attribution registered" in joined

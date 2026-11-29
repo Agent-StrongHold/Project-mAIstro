@@ -62,6 +62,8 @@ from maistro.capabilities.invocation import (
 )
 from maistro.capabilities.providers.extension_attribution import (
     ExtensionAttribution,
+    InvalidAttribution,
+    attribution_from_payload,
     log_fields_suffix,
 )
 from maistro.extensions.tool_skill.contracts import (
@@ -211,19 +213,22 @@ def effect_key_for(tool_id: str, arguments: Mapping[str, Any]) -> str:
     return f"{TOOL_CAPABILITY_PREFIX}:{tool_id}:{digest}"
 
 
-def _log_outcome(tool: RegisteredExtensionTool, outcome: ExtensionToolOutcome) -> None:
+def _log_outcome(outcome: ExtensionToolOutcome) -> None:
     """Emit the dispatch's structured log line with the installed identity.
 
     M9-I1 (#976): one line per terminal dispatch, carrying the exact
-    extension/version/publisher/digest fields from the registration's
-    install-record attribution (identity only — no request, payload, or
-    credential material). The fields render into the message via
+    extension/version/publisher/digest fields from the outcome's
+    attribution (identity only — no request, payload, or credential
+    material). The fields render into the message via
     :func:`log_fields_suffix` because the shipped stdlib formatter emits
     ``%(message)s``; ``extra=`` alone never reaches the line a reader sees.
-    A tool registered without an install identity logs without the fields:
-    telemetry never claims an identity the host cannot prove.
+    The outcome's attribution — never the live registration's — is the
+    authority here: a replayed terminal row was produced by the package the
+    ledger names, so the log credits that package even when the registration
+    was replaced since. No attribution (historical or current) logs without
+    the fields: telemetry never claims an identity the host cannot prove.
     """
-    if tool.attribution is None:
+    if outcome.attribution is None:
         logger.info(
             "extension tool %s -> %s (no install-record attribution registered)",
             outcome.tool_id,
@@ -234,7 +239,7 @@ def _log_outcome(tool: RegisteredExtensionTool, outcome: ExtensionToolOutcome) -
         "extension tool %s -> %s %s",
         outcome.tool_id,
         outcome.status.value,
-        log_fields_suffix(tool.attribution.to_log_fields()),
+        log_fields_suffix(outcome.attribution.to_log_fields()),
     )
 
 
@@ -366,7 +371,7 @@ async def invoke_extension_tool(
             effect=tool.contract.effect_floor,
             attribution=tool.attribution,
         )
-        _log_outcome(tool, outcome)
+        _log_outcome(outcome)
         return outcome
 
     resolver, executor = _dispatch_pair(tool, effects, arguments, timeout_s)
@@ -411,7 +416,7 @@ async def invoke_extension_tool(
             error_code=ERROR_CODE_TIMEOUT,
             error=f"tool invocation exceeded the {timeout_s}s deadline",
         )
-        _log_outcome(tool, outcome)
+        _log_outcome(outcome)
         raise ExtensionToolCancellation(outcome) from exc
     except asyncio.CancelledError as exc:
         # The Invocation service has already terminalized the interrupted
@@ -433,7 +438,7 @@ async def invoke_extension_tool(
             error_code=ERROR_CODE_CANCELLED,
             error="tool invocation cancelled",
         )
-        _log_outcome(tool, cancelled_outcome)
+        _log_outcome(cancelled_outcome)
         exc.outcome = cancelled_outcome  # type: ignore[attr-defined]
         raise
     except Exception as exc:
@@ -461,7 +466,7 @@ async def invoke_extension_tool(
             effect=effect or tool.contract.effect_floor,
             attribution=tool.attribution,
         )
-        _log_outcome(tool, outcome)
+        _log_outcome(outcome)
         return outcome
 
     outcome = _completed_outcome(
@@ -472,7 +477,7 @@ async def invoke_extension_tool(
         node_run_id=node_run_id,
         attempt_id=attempt_id,
     )
-    _log_outcome(tool, outcome)
+    _log_outcome(outcome)
     return outcome
 
 
@@ -590,6 +595,31 @@ async def _cancellation_outcome(
     )
 
 
+def _snapshot_attribution(invocation: Invocation) -> ExtensionAttribution | None:
+    """The installed identity the returned Invocation snapshot names.
+
+    A terminal row's resolved Binding carries the attribution payload stamped
+    by whoever actually dispatched the effect (M9-I1, #976). A replay returns
+    that history untouched, so the outcome and its log line credit the
+    package the ledger names — never whichever registration happens to be
+    active now (its handler did not run). Decode fails soft: a malformed
+    historical payload claims no identity instead of poisoning the outcome.
+    """
+    raw = invocation.binding.config.get("extension_attribution")
+    if raw is None:
+        return None
+    try:
+        return attribution_from_payload(raw)
+    except InvalidAttribution as exc:
+        logger.warning(
+            "invocation %s carries a malformed extension attribution; "
+            "treating it as unattributed: %s",
+            invocation.invocation_id,
+            exc,
+        )
+        return None
+
+
 def _completed_outcome(
     tool: RegisteredExtensionTool,
     invocation: Invocation,
@@ -599,7 +629,13 @@ def _completed_outcome(
     node_run_id: str,
     attempt_id: str,
 ) -> ExtensionToolOutcome:
-    """Interpret one terminal Invocation into the canonical outcome."""
+    """Interpret one terminal Invocation into the canonical outcome.
+
+    Attribution decodes from the returned snapshot: ``invoke()`` may hand
+    back a completed (or failed) row the current registration never ran, so
+    the ledger's identity — not ``tool.attribution`` — is the truth about
+    which package caused the effect.
+    """
     if invocation.status is not InvocationStatus.COMPLETED:
         # Only a prior FAILED record is dispatchable, and replays return
         # COMPLETED; anything else reaching here is a ledger state the
@@ -614,7 +650,7 @@ def _completed_outcome(
             error_code=ERROR_CODE_UNKNOWN,
             error=invocation.error or f"invocation {invocation.status.value}",
             effect=effect or tool.contract.effect_floor,
-            attribution=tool.attribution,
+            attribution=_snapshot_attribution(invocation),
         )
     return ExtensionToolOutcome(
         status=InvocationStatus.COMPLETED,
@@ -625,7 +661,7 @@ def _completed_outcome(
         invocation=invocation,
         result=invocation.result,
         effect=effect or tool.contract.effect_floor,
-        attribution=tool.attribution,
+        attribution=_snapshot_attribution(invocation),
     )
 
 
