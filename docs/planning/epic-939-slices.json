@@ -1,0 +1,7 @@
+[
+  {"slug": "durable-lifecycle-state-store", "title": "Durable extension lifecycle state store: states, active pointers, and transitions survive restart", "p": "P1"},
+  {"slug": "publisher-key-rotation", "title": "Governed publisher signing-key rotation with auditable, fail-closed transitions", "p": "P2"},
+  {"slug": "public-catalog-support", "title": "Optional public/curated catalog seam with per-org opt-in and snapshot-digest provenance", "p": "P2"},
+  {"slug": "registry-admin-surface", "title": "Governed registry administration API over existing core services", "p": "P3"},
+  {"slug": "lifecycle-reproof-closeout", "title": "Extend the executed lifecycle proof and lifecycle-proof.md to the new seams", "p": "P2"}
+]
