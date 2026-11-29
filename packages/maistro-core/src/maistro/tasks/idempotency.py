@@ -323,8 +323,9 @@ class AdmissionRecord:
     replay reconstruct the original receipt after a restart has emptied the
     queue's in-memory tasks. ``claim_token`` fences the claimant-owned writes;
     ``task_id`` is announced by ``begin`` *before* the Run is minted, and
-    ``completed_at_us`` is stamped once by ``complete`` — its presence, not
-    ``task_id``'s, is what makes an outcome final and replayable.
+    ``completed_at_us`` is stamped once by an outcome writer — ``complete``,
+    ``resolve_run``, or the joint-commit bind — its presence, not ``task_id``'s,
+    is what makes an outcome final and replayable.
     """
 
     claim_token: str
@@ -351,9 +352,11 @@ class AdmissionRecord:
     def admitted(self) -> bool:
         """Whether the admission this claim reserves has produced its outcome.
 
-        ``completed_at_us`` is written only by ``complete``, so its presence is
-        the claim's own record that the outcome is final and replayable — a
-        receipt (``task_id``) and, when the spine is wired, the Run behind it.
+        ``completed_at_us`` is written only by the outcome writers —
+        ``complete``, ``resolve_run``, and the joint-commit bind — so its
+        presence is the claim's own record that the outcome is final and
+        replayable — a receipt (``task_id``) and, when the spine is wired, the
+        Run behind it.
         """
         return self.completed_at_us != 0
 
@@ -450,9 +453,11 @@ def _generation_read_verdict(
       only agrees the row is over;
     - ``MISMATCH`` (unexpired, different payload) is the live 409 class;
     - ``REPLAYED`` (unexpired, matching payload, ``task_id``/``run_id`` pair)
-      is the live ``"replayed"``: both writers of that pair (``complete``,
-      ``resolve_run``) stamp ``completed_at`` too, so a decoded bound row is
-      exactly the row ``_assess`` calls admitted.
+      is the live ``"replayed"``: every writer that completes that pair —
+      ``complete``, ``resolve_run``, and the joint-commit bind
+      (``pg_admission``'s ``_BIND_SQL``) — stamps ``completed_at`` in the same
+      write, so a decoded bound row is exactly the row ``_assess`` calls
+      admitted.
 
     Everything else — ``None`` here — defers to :func:`_assess`. The legacy
     lease-state domain (pending, lapsed unbound, begun ambiguous) stays the

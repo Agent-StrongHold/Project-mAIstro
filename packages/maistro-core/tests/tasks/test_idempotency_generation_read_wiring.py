@@ -13,26 +13,37 @@ shape:
   assessment — the deferral is the inertness contract;
 - the thread is load-bearing: the claim flow really calls the classifier with
   the decoded record, a fresh INSERT consults nobody, and a classifier crash
-  surfaces instead of silently degrading to the local answer.
+  surfaces instead of silently degrading to the local answer;
+- the thread's soundness rests on one writer invariant — any write that
+  completes the ``task_id``/``run_id`` pair stamps ``completed_at`` in the
+  same write — pinned behaviorally over the backends CI drives and
+  source-level over the PG statements and the joint-commit bind, with the
+  one divergent (pair-without-stamp) shape shown writer-unreachable.
 """
 
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import aiosqlite
 import pytest
 
 from maistro.runs import LegacyAdmissionRecord
-from maistro.tasks import admission_generation
+from maistro.tasks import admission_generation, idempotency, pg_admission
 from maistro.tasks.idempotency import (
     AdmissionRecord,
     Ambiguous,
+    Claimed,
     IdempotencyKeyMismatch,
     InMemoryTaskIdempotencyStore,
     Pending,
     Replayed,
+    SqliteTaskIdempotencyStore,
+    TaskIdempotencyStore,
     _assess,
     _generation_read_verdict,
 )
@@ -210,6 +221,10 @@ def test_classifier_verdicts_never_diverge_from_the_live_assessment() -> None:
     interesting observation instant, at and around each boundary. A verdict
     from the thread must equal the live ``_assess`` verdict; ``None`` defers
     and the mapped outcome must equal the unthreaded oracle's.
+
+    The one shape the sweep omits is the pair without the stamp — the single
+    shape where the two answers may diverge — shown writer-unreachable by the
+    invariant section below.
     """
     rows = [
         _row(),  # pending lease
@@ -317,3 +332,211 @@ def test_replay_window_matches_the_store_constant() -> None:
     from maistro.tasks.idempotency import DEFAULT_REPLAY_WINDOW
 
     assert timedelta(microseconds=WINDOW_US) == DEFAULT_REPLAY_WINDOW
+
+
+# ---------------------------------------------------------------------------
+# Why REPLAYED-on-pair is sound: the pair-implies-stamp writer invariant.
+# ---------------------------------------------------------------------------
+
+
+def test_the_pair_without_a_stamp_is_the_one_divergent_shape_no_writer_makes() -> None:
+    """The thread reads the pair; the live assessment reads the stamp.
+
+    A row carrying the ``task_id``/``run_id`` pair with ``completed_at == 0``
+    is the one shape where the thread's verdict and the live ``_assess``
+    answer differ: wired, ``replayed`` either way; unwired, ``pending``
+    inside the lease and ``ambiguous`` past it. No writer can produce that
+    row — every statement that completes the pair stamps ``completed_at`` in
+    the same write, and both resets clear pair and stamp together (pinned in
+    the two invariant tests below) — so on every reachable row the thread
+    echoes the live answer, which the whole-domain sweep proves by carrying
+    no such row.
+    """
+    unstamped_pair = _row(task_id=RECEIPT, run_id=RUN)  # completed_at_us = 0
+    inside = CREATED_US + 1
+    outside = CREATED_US + LEASE_US + 1
+    assert _generation_read_verdict(unstamped_pair, fingerprint=FP, now_us=inside) == "replayed"
+    assert _assess(unstamped_pair, fingerprint=FP, now_us=inside) == "pending"
+    assert _generation_read_verdict(unstamped_pair, fingerprint=FP, now_us=outside) == "replayed"
+    assert _assess(unstamped_pair, fingerprint=FP, now_us=outside) == "ambiguous"
+
+
+async def _checked_row(store: TaskIdempotencyStore, scope: str) -> AdmissionRecord | None:
+    """The row after one writer step, with the invariant asserted on it."""
+    row = await store.get(scope)
+    if row is not None:
+        assert row.task_id is None or row.run_id is None or row.completed_at_us != 0, (
+            "pair-implies-stamp: a row carrying the task_id/run_id pair must "
+            "carry the completed_at stamp"
+        )
+    return row
+
+
+async def _drive_every_writer(store: TaskIdempotencyStore) -> None:
+    """Drive every shipped writer once; assert the invariant after each step."""
+    now = _now(CREATED_US)
+
+    # claim/_insert: a fresh row carries neither pair nor stamp.
+    claimed = await store.claim("scope-claim", fingerprint=FP, request=REQUEST, now=now)
+    assert isinstance(claimed, Claimed)
+    row = await _checked_row(store, "scope-claim")
+    assert row is not None and row.completed_at_us == 0
+
+    # begin: announces the receipt — half a pair, no stamp, therefore no pair.
+    assert await store.begin("scope-claim", token=claimed.token, task_id=RECEIPT, now=now)
+    row = await _checked_row(store, "scope-claim")
+    assert row is not None and row.task_id == RECEIPT and row.run_id is None
+
+    # resolve_run (discovery's write): completes the pair — stamped in the
+    # same write.
+    assert await store.resolve_run("scope-claim", task_id=RECEIPT, run_id=RUN)
+    row = await _checked_row(store, "scope-claim")
+    assert row is not None and row.run_id == RUN and row.completed_at_us != 0
+
+    # complete: forms the pair on a fresh generation — stamped in the same
+    # write. The successor claim comes from take_over_resolved on a begun row
+    # whose lease lapsed, and that reset clears pair and stamp together.
+    begun = await store.claim("scope-bind", fingerprint=FP, request=REQUEST, now=now)
+    assert isinstance(begun, Claimed)
+    assert await store.begin("scope-bind", token=begun.token, task_id=RECEIPT, now=now)
+    successor = await store.take_over_resolved(
+        "scope-bind",
+        task_id=RECEIPT,
+        fingerprint=FP,
+        request=REQUEST,
+        now=_now(CREATED_US + 3 * LEASE_US),
+    )
+    assert isinstance(successor, Claimed)
+    row = await _checked_row(store, "scope-bind")
+    assert row is not None and row.task_id is None and row.run_id is None
+    assert row.completed_at_us == 0
+    assert await store.complete("scope-bind", token=successor.token, task_id=RECEIPT, run_id=RUN)
+    row = await _checked_row(store, "scope-bind")
+    assert row is not None and row.run_id == RUN and row.completed_at_us != 0
+
+    # complete without a run id: a one-sided outcome — stamped, but never a
+    # pair, so the read side's pair test cannot fire on it.
+    lone = await store.claim("scope-onesided", fingerprint=FP, request=REQUEST, now=now)
+    assert isinstance(lone, Claimed)
+    assert await store.complete("scope-onesided", token=lone.token, task_id=RECEIPT, run_id=None)
+    row = await _checked_row(store, "scope-onesided")
+    assert row is not None and row.task_id == RECEIPT and row.run_id is None
+    assert row.completed_at_us != 0
+
+    # The flow's takeover of a lapsed unbound claim: a fresh Claimed on a row
+    # that still carries neither pair nor stamp.
+    stalled = await store.claim("scope-takeover", fingerprint=FP, request=REQUEST, now=now)
+    assert isinstance(stalled, Claimed)
+    taken = await store.claim(
+        "scope-takeover",
+        fingerprint=FP,
+        request=REQUEST,
+        now=_now(CREATED_US + 3 * LEASE_US),
+    )
+    assert isinstance(taken, Claimed) and taken.token != stalled.token
+    row = await _checked_row(store, "scope-takeover")
+    assert row is not None and row.task_id is None and row.run_id is None
+    assert row.completed_at_us == 0
+
+
+async def test_every_shipped_writer_that_forms_the_pair_stamps_it_in_the_same_write(
+    tmp_path: Path,
+) -> None:
+    """Driven proof of the writer invariant over the backends CI runs.
+
+    The read side answers REPLAYED from the ``task_id``/``run_id`` pair
+    alone, so the thread's soundness rests on exactly one property of the
+    writers: any write that completes the pair stamps ``completed_at`` in the
+    same write, and any write that clears a member of the pair clears the
+    other member and the stamp with it. Every writer the in-memory store
+    (the Python writers) and the SQLite store (the statements CI can
+    execute) ship is driven above, and no reachable row ever carries the
+    pair without the stamp. The PG store's statements and the joint-commit
+    bind need a live pool this suite does not assume; the source-level
+    invariant test below pins those.
+    """
+    conn = await aiosqlite.connect(tmp_path / "idempotency.db")
+    sqlite_store = SqliteTaskIdempotencyStore(conn)
+    await sqlite_store.ensure_schema()
+    try:
+        for store in (InMemoryTaskIdempotencyStore(), sqlite_store):
+            await _drive_every_writer(store)
+    finally:
+        await conn.close()
+
+
+def _update_task_idempotency_statements(path: Path) -> list[str]:
+    """Every shipped ``UPDATE task_idempotency`` statement literal in a source."""
+    statements: list[str] = []
+    for literal in re.findall(r'"""(.*?)"""', path.read_text(encoding="utf-8"), re.S):
+        if re.search(r"\bUPDATE\s+task_idempotency\b", literal):
+            statements.append(literal)
+    return statements
+
+
+def _set_targets(statement: str) -> dict[str, str]:
+    """One UPDATE's SET clause as ``{column: assigned text}``.
+
+    Commas inside parentheses (the bind's ``clock_timestamp`` expression) do
+    not split assignments.
+    """
+    set_clause = statement.split("SET", 1)[1].split("WHERE", 1)[0]
+    targets: dict[str, str] = {}
+    depth = 0
+    pieces: list[str] = []
+    current: list[str] = []
+    for ch in set_clause:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        if ch == "," and depth == 0:
+            pieces.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    pieces.append("".join(current))
+    for piece in pieces:
+        if "=" not in piece:
+            continue
+        target, value = piece.split("=", 1)
+        targets[target.strip().lower()] = value.strip()
+    return targets
+
+
+def test_every_sql_writer_that_forms_the_pair_stamps_it_in_the_same_statement() -> None:
+    """Source-level pin of the writer invariant over the SQL CI cannot drive.
+
+    The SQLite statements are re-proven for real above; this test pins the
+    same invariant over the PG store's statements and the joint-commit bind
+    (``pg_admission._BIND_SQL``), which this suite cannot execute without a
+    pool. A stage-2 writer rewrite that breaks the shape — a bind that sets
+    the pair without the stamp, or a reset that clears one member without the
+    other — fails here before it can make the classifier replay a row the
+    live assessment would not call admitted.
+    """
+    statements = _update_task_idempotency_statements(Path(idempotency.__file__))
+    bind = _update_task_idempotency_statements(Path(pg_admission.__file__))
+    # Non-vacuous: each idempotency backend ships five UPDATE writers (take
+    # over, begin, complete, resolve_run, take_over_resolved), and the
+    # joint-commit bind is the one row-writer pg_admission owns.
+    assert len(statements) >= 10, "the writer inventory itself moved; re-pin"
+    assert len(bind) == 1, "pg_admission grew a row writer; re-pin the invariant"
+    for statement in (*statements, *bind):
+        targets = _set_targets(statement)
+        run_id = targets.get("run_id")
+        task_id = targets.get("task_id")
+        completed_at = targets.get("completed_at")
+        if run_id is not None and run_id.upper() != "NULL":
+            # Completing the pair stamps the outcome in the same statement.
+            assert completed_at is not None and completed_at.upper() not in ("0", "NULL"), (
+                f"a writer completes the pair without stamping it:\n{statement}"
+            )
+        if task_id is not None and task_id.upper() == "NULL":
+            # A reset clears pair and stamp together.
+            assert run_id is not None and run_id.upper() == "NULL", (
+                f"a reset clears task_id without clearing run_id:\n{statement}"
+            )
+            assert completed_at is not None and completed_at.strip() == "0", (
+                f"a reset clears the pair without clearing the stamp:\n{statement}"
+            )

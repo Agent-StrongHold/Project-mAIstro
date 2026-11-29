@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +11
+  packages/maistro-core/tests: +14
 ---
 # 41 — stage-1 classifier read wiring (M1-B1 consumption wiring)
 
@@ -19,7 +19,16 @@ classifier into the live claim loop without changing any live decision.
   the thread can only echo the live answer); and the thread is load-bearing —
   a seeded claim row reaches the classifier as a decoded
   `LegacyAdmissionRecord`, a fresh INSERT consults nobody, and a classifier
-  crash surfaces instead of silently degrading.
+  crash surfaces instead of silently degrading. The REPLAYED-on-pair verdict
+  rests on the pair-implies-stamp writer invariant, so the suite also pins
+  that invariant — behaviorally, by driving every writer the in-memory and
+  SQLite stores ship (no reachable row ever carries the pair without the
+  stamp), and source-level over the PG store's statements and the
+  joint-commit bind (`pg_admission._BIND_SQL`), which the suite cannot drive
+  without a pool — and pins the one divergent shape (pair set, stamp 0:
+  wired = Replayed, unwired = pending/ambiguous) as writer-unreachable.
+  Mutation-checked: a resolve_run or bind statement that loses its stamp
+  fails both invariant tests.
 - `packages/maistro-core/tests/tasks/test_admission_generation_assessment.py`
   replaces the leaf's "live loop must not import the classifier" sentinel
   with its reviewed stage-1 successor: the read side in
