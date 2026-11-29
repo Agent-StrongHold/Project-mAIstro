@@ -31,6 +31,8 @@ from maistro.observability.metrics import (
     maistro_request_duration_seconds,
 )
 from maistro.tasks.http_contract import DELEGATION_HEADER, sign_delegation_context
+from maistro_server.api import auth as auth_module
+from maistro_server.api.auth import build_auth_providers
 from maistro_server.api.rate_limit import RateLimitMiddleware
 
 
@@ -714,3 +716,77 @@ class TestAdminOnlyDeployment:
         # (Old gate: it shares the exhausted ``ip:`` bucket -> 429.)
         valid = {"Authorization": "Bearer secret"}
         assert client.get("/thing", headers=valid).status_code == 200
+
+
+class TestSessionCookieIdentityKeying:
+    """#2315: cookie-only requests resolve through the same provider chain
+    the endpoint dependency uses, so an authenticated BFF user gets their
+    principal's quota instead of sharing the pre-auth ``ip:`` bucket with
+    every other user behind the same proxy."""
+
+    @pytest.fixture(autouse=True)
+    def _reset_providers(self) -> None:
+        # The auth provider chain is cached per settings in module-private
+        # state; clear it so each test rebuilds the chain from its own env.
+        auth_module._PROVIDER_CHAINS.clear()
+
+    @pytest.fixture()
+    def cookie_carol(self, tight_limits: None, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+        """BFF-style deployment: JWT issuer + session cookie, key index also
+        configured. The issuer's decode is stubbed to a fixed carol claims
+        set — this test concerns bucket identity, not JWT verification."""
+        monkeypatch.setenv("API_KEYS", json.dumps(["ops:index-secret"]))
+        monkeypatch.setenv("AUTH_JWKS_URL", "https://idp.example/jwks")
+        monkeypatch.setenv("AUTH_JWT_ISSUER", "https://idp.example")
+        monkeypatch.setenv("AUTH_JWT_AUDIENCE", "maistro-api")
+        monkeypatch.setenv("AUTH_SESSION_COOKIE", "maistro_session")
+        get_settings.cache_clear()
+        settings = get_settings()
+        _cookie_provider, jwt_provider = build_auth_providers(settings)
+        assert jwt_provider is not None
+
+        async def decode(token: str) -> dict[str, object]:
+            return {"sub": "carol", "realm_access": {"roles": []}}
+
+        jwt_provider._decode_token = decode  # type: ignore[method-assign]
+        return TestClient(_make_app())
+
+    def test_cookie_only_requests_key_the_principal_bucket(self, cookie_carol: TestClient) -> None:
+        cookie = {"Cookie": "maistro_session=cookie-jwt"}
+        # Two cookie-only requests fill carol's principal bucket (limit 2).
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
+
+    def test_exhausted_cookie_user_does_not_drain_the_ip_bucket(
+        self, cookie_carol: TestClient
+    ) -> None:
+        """Regression gate: cookie users behind a shared proxy keep their own
+        quota — exhausting carol's principal bucket leaves the connecting
+        address's pre-auth bucket untouched."""
+        cookie = {"Cookie": "maistro_session=cookie-jwt"}
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
+        # Same TestClient address as carol's requests — still 200 because the
+        # anonymous traffic keys to the ip: bucket carol never drew from.
+        assert cookie_carol.get("/thing").status_code == 200
+
+    def test_cookie_and_bearer_share_one_bucket_per_principal(
+        self, cookie_carol: TestClient
+    ) -> None:
+        """The same principal is one bucket regardless of credential form —
+        switching between cookie-only and bearer requests cannot mint a
+        second, separate quota."""
+        cookie = {"Cookie": "maistro_session=cookie-jwt"}
+        bearer = {"Authorization": "Bearer cookie-jwt"}
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 200
+        # The same issuer identity, presented as a bearer — same bucket.
+        assert cookie_carol.get("/thing", headers=bearer).status_code == 200
+        # Third request as the same principal, whichever form, is denied:
+        # the two credential forms never summed into two fresh quotas.
+        assert cookie_carol.get("/thing", headers=cookie).status_code == 429
+        assert cookie_carol.get("/thing", headers=bearer).status_code == 429
+        # The anonymous bucket stayed fresh: recognized credentials never
+        # drew from it.
+        assert cookie_carol.get("/thing").status_code == 200
