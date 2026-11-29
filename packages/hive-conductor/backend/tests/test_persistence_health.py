@@ -357,7 +357,15 @@ class TestPartialInitializationLeavesNoMixedAuthorities:
         persistence = client.get("/health").json()["persistence"]
         assert persistence["ack"] == "process-memory"
         assert persistence["backend"] is None
-        assert set(persistence["families"].values()) == {"memory", "ephemeral"}
+        # #1178 (merged from develop) adds the Reactor's own family: with no
+        # State bound it reads `unavailable` — a refusal to claim durability,
+        # not a durability mode. No family may wear a durable label.
+        assert set(persistence["families"].values()) == {
+            "memory",
+            "ephemeral",
+            "unavailable",
+        }
+        assert not any(str(mode).startswith("durable") for mode in persistence["families"].values())
         assert persistence["errors"]["initialization"][-1]["error_class"] == "RuntimeError"
         assert set(persistence["recovery"].values()) == {"init-failed"}
 
