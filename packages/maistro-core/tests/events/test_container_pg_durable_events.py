@@ -97,10 +97,17 @@ async def wire():
 
 
 @pytest.fixture
-async def pg_pool():
+async def pg_pool(canonical_event_schema: str):
     import asyncpg
 
-    pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+    # Canonical Events require the official migration even while this suite
+    # still exercises runtime setup for the separate legacy delivery tables.
+    pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=4,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
     try:
         yield pool
     finally:
@@ -119,14 +126,11 @@ class TestPoolSelectsThePostgresStores:
 
     async def test_the_wired_stores_reach_the_server(self, pg_pool, wire):
         """Types alone would pass against a store holding a dead pool."""
-        # The canonical projection state (#2506) is part of durable-event freshness:
-        # a surviving stream registration would re-project its canonical Event
-        # as a fresh event_log row on this file's next tick.
-        await pg_pool.execute(
-            "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-            "canonical_event_log, canonical_event_stream_watermarks, "
-            "canonical_event_projection_streams, canonical_projection_failures"
-        )
+        # No TRUNCATE here: the `canonical_event_schema` fixture provisions a
+        # pristine schema per test (revision 030 via Alembic, the schema
+        # authority this branch establishes), so every table this test
+        # touches starts empty. The legacy delivery tables do not even exist
+        # until `wire`'s runtime setup creates them below (#1871).
         container = await wire(_config(), pg_pool=pg_pool)
 
         appended = await container.durable_event_log.append("task.created", entity_id="e1")
@@ -137,14 +141,27 @@ class TestPoolSelectsThePostgresStores:
         ]
 
     async def test_wiring_creates_the_schema_it_needs(self, pg_pool, wire):
-        """A container wired against a database that has never run migrations
-        004 and 036 must still come up: `_wire_pg_durable_events` calls
-        `ensure_event_schema` once for all four stores."""
-        await pg_pool.execute(
-            "DROP TABLE IF EXISTS "
-            "handler_invocations, trigger_definitions, event_log, consumer_cursors"
+        """Legacy delivery setup remains unchanged by the canonical Event cut.
+
+        Revision 030 is already applied by the pool fixture. The separate
+        legacy delivery tables still use `_wire_pg_durable_events`' runtime
+        setup until their own migration-authority cut is completed.
+        """
+        legacy_tables = [
+            "handler_invocations",
+            "trigger_definitions",
+            "event_log",
+            "consumer_cursors",
+        ]
+        catalogue_query = (
+            "SELECT tablename FROM pg_tables "
+            "WHERE schemaname = current_schema() AND tablename = ANY($1::text[])"
         )
+        assert not await pg_pool.fetch(catalogue_query, legacy_tables)
         container = await wire(_config(), pg_pool=pg_pool)
+        assert {
+            row["tablename"] for row in await pg_pool.fetch(catalogue_query, legacy_tables)
+        } == set(legacy_tables)
 
         await container.handler_invocation_store.get_or_create("t1", 1)
         assert len(await container.handler_invocation_store.list_for_event(1)) == 1
@@ -199,7 +216,9 @@ class TestTheAuditStoreComesUpToo:
     where the audit half of the wiring contract is proved.
     """
 
-    async def test_wiring_creates_the_audit_table_it_needs(self, pg_pool, wire):
+    async def test_wiring_creates_the_audit_table_it_needs(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """Wiring must create the schema it needs, for the audit store too.
 
         The Container wires the PostgreSQL audit store on the pool (#122) and
@@ -211,7 +230,11 @@ class TestTheAuditStoreComesUpToo:
         from maistro.persistence.pg_audit import PgAuditLog
         from maistro.types.security import AuditEntry
 
-        await pg_pool.execute("DROP TABLE IF EXISTS audit_log")
+        # The reset must name the fixture's schema explicitly. Unqualified, the
+        # name resolves along the pool's search_path past the fresh canonical
+        # schema into the shared public one, dropping the migrated table every
+        # later suite in this pytest process truncates through tests/conftest.
+        await pg_pool.execute(f'DROP TABLE IF EXISTS "{canonical_event_schema}".audit_log')
         container = await wire(_config(), pg_pool=pg_pool)
 
         assert isinstance(container.audit_log, PgAuditLog)
@@ -257,11 +280,15 @@ class TestTheAuditStoreComesUpToo:
         }
         assert expected <= present
 
-    async def test_the_audit_table_is_readable_after_the_wiring(self, pg_pool, wire):
+    async def test_the_audit_table_is_readable_after_the_wiring(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """The store reads back what it wrote, on the table it just created."""
         from maistro.types.security import AuditEntry
 
-        await pg_pool.execute("DROP TABLE IF EXISTS audit_log")
+        # Schema-qualified for the same reason as the test above: an
+        # unqualified drop would fall through to the shared public schema.
+        await pg_pool.execute(f'DROP TABLE IF EXISTS "{canonical_event_schema}".audit_log')
         container = await wire(_config(), pg_pool=pg_pool)
 
         await container.audit_log.log(
@@ -336,7 +363,9 @@ class TestTheOtherTwoBackendsAreUnchanged:
 
         assert isinstance(container.durable_event_log, PgEventLog)
 
-    async def test_wiring_a_bare_pool_also_creates_the_goal_schema(self, pg_pool, wire):
+    async def test_wiring_a_bare_pool_also_creates_the_goal_schema(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """The Container composes Goals on the pool too (#1572), and a Goal
         store that refused a database without migration 063 used to kill the
         whole Container before the event schema existed — every test in this
@@ -347,11 +376,16 @@ class TestTheOtherTwoBackendsAreUnchanged:
         from maistro.goals import GoalRevisionDraft
         from maistro.goals.pg_store import PgGoalStore
 
-        # Put the pool's database back to bare first: earlier tests in this
-        # file wired Containers, and wiring now creates the Goal tables.
+        # Reset to bare inside the fixture's schema: each test starts from one
+        # fresh canonical schema, so the qualified drop re-states the premise
+        # (wiring, not the fixture, creates the Goal tables) without the
+        # unqualified names falling through search_path into the shared public
+        # schema and taking out the migrated Goal tables for later suites.
         await pg_pool.execute(
-            "DROP TABLE IF EXISTS "
-            "canonical_goal_transitions, canonical_goal_revisions, canonical_goals"
+            f"DROP TABLE IF EXISTS "
+            f'"{canonical_event_schema}".canonical_goal_transitions, '
+            f'"{canonical_event_schema}".canonical_goal_revisions, '
+            f'"{canonical_event_schema}".canonical_goals'
         )
 
         container = await wire(_config(), pg_pool=pg_pool)
@@ -392,7 +426,7 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         ids=["ticks-at-once", "a-day-between-ticks"],
     )
     async def test_a_hole_a_live_append_may_still_commit_holds_the_cursor(
-        self, pg_pool, wire, monkeypatch, elapsed_between_ticks
+        self, pg_pool, wire, monkeypatch, elapsed_between_ticks, canonical_event_schema
     ) -> None:
         """The issue's oracle is two containers ticking *after > grace*. The
         first parameterisation is the oracle as first written — every tick
@@ -410,15 +444,11 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        await pg_pool.execute(
-            # RESTART IDENTITY: the hole math below reads ids 1..3 off a
-            # fresh log, and a plain TRUNCATE leaves the BIGSERIAL sequence
-            # at whatever earlier tests in this file consumed.
-            "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-            "event_replay_cursors, consumer_cursors, canonical_event_log, "
-            "canonical_event_stream_watermarks, canonical_event_projection_streams, "
-            "canonical_projection_failures RESTART IDENTITY"
-        )
+        # No TRUNCATE: the `canonical_event_schema` fixture provisions a
+        # pristine schema per test, so the hole math below reads ids 1..3 off
+        # a fresh log whose BIGSERIAL sequences have never advanced — the
+        # freshness the removed `TRUNCATE ... RESTART IDENTITY` provided,
+        # now owned by the fixture instead of each test (#1871).
         clock = _WallClock()
         if elapsed_between_ticks:
             # The module's own `time` binding, not the global module, and
@@ -454,7 +484,13 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         )
 
         await container.durable_event_log.append("agent.created")  # id 1
-        holder = await asyncpg.connect(_require_postgres())
+        # The live-append holder joins the fixture's schema: a bare DSN
+        # resolves `event_log` through public, a database the test's stores
+        # never write (#1871's isolated-schema fixture).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
             await holder.execute("BEGIN")
             inflight_id = await holder.fetchval(
@@ -502,7 +538,9 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         assert delivered == [1, 3]
         assert await replica.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
 
-    async def test_a_rolled_back_hole_is_crossed_on_durable_evidence(self, pg_pool, wire) -> None:
+    async def test_a_rolled_back_hole_is_crossed_on_durable_evidence(
+        self, pg_pool, wire, canonical_event_schema
+    ) -> None:
         """The rollback half: bounded forward progress, from durable proof.
 
         The permanently absent id must not wedge the cursor forever — but
@@ -515,15 +553,8 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        await pg_pool.execute(
-            # RESTART IDENTITY: the hole math below reads ids 1..3 off a
-            # fresh log, and a plain TRUNCATE leaves the BIGSERIAL sequence
-            # at whatever earlier tests in this file consumed.
-            "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-            "event_replay_cursors, consumer_cursors, canonical_event_log, "
-            "canonical_event_stream_watermarks, canonical_event_projection_streams, "
-            "canonical_projection_failures RESTART IDENTITY"
-        )
+        # No TRUNCATE: the fixture's pristine schema is the fresh log the
+        # hole math reads; see the parametrised oracle above (#1871).
         container = await wire(_config(), pg_pool=pg_pool)
         delivered: list[int] = []
         container.handler_caller = self._ids_caller(delivered)
@@ -541,7 +572,12 @@ class TestTheDurableCursorNeverSkipsALateCommit:
         )
 
         await container.durable_event_log.append("agent.created")  # id 1
-        holder = await asyncpg.connect(_require_postgres())
+        # The live-append holder joins the fixture's schema; see the
+        # parametrised oracle above (#1871).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
             await holder.execute("BEGIN")
             inflight_id = await holder.fetchval(
@@ -585,7 +621,7 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         return _caller
 
     async def test_a_lease_takeover_denies_the_old_replica_the_log_acknowledgement(
-        self, pg_pool, wire
+        self, pg_pool, wire, canonical_event_schema
     ) -> None:
         """Two replicas on two independent pools over one server. Replica A
         pauses mid-batch inside its handler; its lease lapses and replica B
@@ -599,12 +635,18 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        second_pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+        # The second replica's pool joins the fixture's schema: on the shared
+        # public database a bare pool was correct, but this suite isolates
+        # each test in its own schema (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
-            await pg_pool.execute(
-                "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-                "event_replay_cursors, consumer_cursors RESTART IDENTITY"
-            )
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
             replica_a = await wire(_config(), pg_pool=pg_pool)
             replica_b = await wire(_config(), pg_pool=second_pool)
             delivered_a: list[int] = []
@@ -696,7 +738,7 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
             await second_pool.close()
 
     async def test_a_takeover_between_the_advance_and_the_acknowledgement_publishes_the_authoritative_position(
-        self, pg_pool, wire
+        self, pg_pool, wire, canonical_event_schema
     ) -> None:
         """Replica B takes the lease over in the window between replica A's
         accepted primary advance and A's log acknowledgement. A acknowledges
@@ -710,12 +752,17 @@ class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
         from maistro.events.invocations import ReplaySafety
         from maistro.events.trigger_store import TriggerDefinition
 
-        second_pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+        # The second replica's pool joins the fixture's schema; see the
+        # lease-takeover oracle above (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
         try:
-            await pg_pool.execute(
-                "TRUNCATE handler_invocations, trigger_definitions, event_log, "
-                "event_replay_cursors, consumer_cursors RESTART IDENTITY"
-            )
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
             replica_a = await wire(_config(), pg_pool=pg_pool)
             replica_b = await wire(_config(), pg_pool=second_pool)
             delivered: list[int] = []

@@ -616,6 +616,155 @@ async def test_a_postgres_purge_publishes_the_event_log_stored_volume(
     assert sizes and sizes[-1] > 0
 
 
+async def test_a_postgres_purge_rejects_a_nonpositive_limit(pg_pool: Any) -> None:
+    """The PG leg of the bounded-batch guard: a nonpositive limit is a broken
+    sweep loop, refused before any pool I/O and before any row is touched —
+    the same contract the SQLite store enforces."""
+    from uuid import uuid4
+
+    from maistro.events.pg_envelope import PgEventStore
+
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    store = PgEventStore(pg_pool)
+    await store.ensure_schema()
+    workspace = f"ws-pg-guard-{uuid4().hex}"
+    stream = f"workspace:{workspace}"
+    try:
+        await store.append(
+            EventEnvelope(
+                type="x",
+                workspace_id=workspace,
+                run_id="r-guard",
+                attempt_id="a-guard",
+                timestamp=time.time() - 10_000,
+            )
+        )
+        with pytest.raises(ValueError, match="limit must be positive"):
+            await store.purge_expired(before=time.time() + 1, limit=0)
+        # The refusal is a guard, not a purge of everything else: the expired
+        # row is still there for a correctly-bounded sweep.
+        assert [event.workspace_id for event in await store.list_stream(stream)] == [workspace]
+    finally:
+        await pg_pool.execute("DELETE FROM canonical_event_log WHERE stream_id = $1", stream)
+
+
+async def test_a_postgres_purge_honors_legal_hold_workspaces(pg_pool: Any) -> None:
+    """The PG leg of the deletion-authority contract (#325): rows in a held
+    Workspace survive a purge that removes their equally expired neighbors,
+    through the `workspace_id <> ALL($2::text[])` predicate — the branch that
+    binds the hold list parameter and the `$3` limit marker."""
+    from uuid import uuid4
+
+    from maistro.events.pg_envelope import PgEventStore
+
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    store = PgEventStore(pg_pool)
+    await store.ensure_schema()
+    # canonical_event_log is shared across this process's PG tests and is not
+    # in the fixture's truncate list: clear it so the purge's returned count
+    # is this test's own rows, not a mixture (same isolation rule the
+    # stored-volume probe test below applies with its DELETE).
+    await pg_pool.execute("DELETE FROM canonical_event_log")
+    held = f"ws-pg-held-{uuid4().hex}"
+    free = f"ws-pg-free-{uuid4().hex}"
+    old = time.time() - 10_000
+    try:
+        await store.append(
+            EventEnvelope(
+                type="e.held",
+                workspace_id=held,
+                run_id="r-held",
+                attempt_id="a-held",
+                timestamp=old,
+            )
+        )
+        await store.append(
+            EventEnvelope(
+                type="e.free",
+                workspace_id=free,
+                run_id="r-free",
+                attempt_id="a-free",
+                timestamp=old,
+            )
+        )
+
+        removed = await store.purge_expired(
+            before=time.time() + 1,
+            limit=10,
+            legal_hold_workspace_ids=(held,),
+        )
+
+        assert removed == 1
+        assert [event.workspace_id for event in await store.list_stream(f"workspace:{held}")] == [
+            held
+        ]
+        assert await store.list_stream(f"workspace:{free}") == []
+    finally:
+        await pg_pool.execute(
+            "DELETE FROM canonical_event_log WHERE stream_id = ANY($1::text[])",
+            [f"workspace:{held}", f"workspace:{free}"],
+        )
+
+
+async def test_a_postgres_purge_throttles_the_stored_volume_probe(
+    pg_pool: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The PG leg of the probe throttle (#325): two purges inside one probe
+    interval sample PostgreSQL once. The throttle consult happens before any
+    connection is acquired, so the second purge's health probe early-returns
+    instead of paying the per-table scan again."""
+    from uuid import uuid4
+
+    import maistro.events.pg_envelope as pg_envelope_module
+    from maistro.events.pg_envelope import PgEventStore
+    from maistro.observability import metrics as retention_health
+
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    retention_health._LAST_PROBE.clear()
+    samples: list[str] = []
+    real_sample = pg_envelope_module.postgres_table_sample
+
+    async def counting_sample(fetchrow: Any, table: str, *args: Any, **kwargs: Any) -> Any:
+        samples.append(table)
+        return await real_sample(fetchrow, table, *args, **kwargs)
+
+    monkeypatch.setattr(pg_envelope_module, "postgres_table_sample", counting_sample)
+
+    store = PgEventStore(pg_pool)
+    await store.ensure_schema()
+    # Same shared-table isolation rule as the legal-hold test: the returned
+    # purge counts must belong to this test's rows alone.
+    await pg_pool.execute("DELETE FROM canonical_event_log")
+    workspace = f"ws-pg-probe-{uuid4().hex}"
+    stream = f"workspace:{workspace}"
+    try:
+        # First purge: the probe is due, the sample runs.
+        assert await store.purge_expired(before=time.time() + 1) == 0
+        assert samples == ["canonical_event_log"]
+
+        # Second purge inside the interval: the sweep still runs (the expired
+        # row is deleted), the probe does not.
+        await store.append(
+            EventEnvelope(
+                type="x",
+                workspace_id=workspace,
+                run_id="r-probe",
+                attempt_id="a-probe",
+                timestamp=time.time() - 10_000,
+            )
+        )
+        assert await store.purge_expired(before=time.time() + 1) == 1
+        assert samples == ["canonical_event_log"]
+        assert await store.list_stream(stream) == []
+    finally:
+        monkeypatch.undo()
+        retention_health._LAST_PROBE.clear()
+        await pg_pool.execute("DELETE FROM canonical_event_log WHERE stream_id = $1", stream)
+
+
 async def test_sequence_continues_after_a_purge_empties_the_stream(store: EventStore) -> None:
     """Retention deletes event rows (#325); the stream cursor must not rewind.
 
