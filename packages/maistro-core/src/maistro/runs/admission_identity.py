@@ -514,10 +514,16 @@ CompletionResult = Acknowledged | AlreadyAcknowledged | StaleOwner | BindingMism
 
 
 class AdmissionAssessment(StrEnum):
-    """Prospective classifier values for the not-yet-wired C2 assessor.
+    """The #1852 replay-generation classifier's verdict vocabulary.
 
-    These do not replace the live ``_AssessmentKind`` values in
-    :mod:`maistro.tasks.idempotency` in this leaf; nothing consumes them yet.
+    :func:`maistro.tasks.admission_generation._assess` returns these values,
+    and the claim loop's read side (``_generation_read_verdict`` in
+    :mod:`maistro.tasks.idempotency`) already consumes the three verdicts the
+    classifier governs — ``REPLACE_EXPIRED``, ``MISMATCH`` and ``REPLAYED`` —
+    mapping each onto the live ``_AssessmentKind`` outcome. ``PENDING``,
+    ``TAKEOVER`` and ``LEGACY_UNRESOLVED`` defer to the live flow there: the
+    legacy lease-state domain stays the live flow's until the #1845 fence
+    repair makes unbound rows generation-fenced.
     """
 
     MISMATCH = "mismatch"
