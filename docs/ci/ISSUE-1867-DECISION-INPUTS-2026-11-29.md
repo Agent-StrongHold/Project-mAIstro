@@ -97,6 +97,57 @@ Disposition: **BLOCKED**. Do not dispatch another implementation attempt without
 the accepted contract and accountable owner; passing regression checks cannot
 satisfy that prerequisite.
 
+## Verifier/writer re-validation (job 782fd4c7, starting HEAD e1bd9ffc4)
+
+Verifier+writer round against the supplied frozen snapshot captured
+2026-11-29T22:46:57Z (68 API calls); no live GitHub enumeration this round. No
+driver `check-*.log` files were supplied in this job directory either; every
+result below was executed directly in the worktree.
+
+- Comment census: 506 comments, all authored by `BlakeMatthews-dev`, all
+  beginning with `<!-- maistro-progress:`. The only delta versus the prior
+  round (504) is the previous attempt's own started/blocked notices (ids
+  7263707885, 7263739515). Still no owner decision, decision table, or
+  implementation-owner naming anywhere in the thread.
+- Linked PR #1955 (closed, `a5a90e1e`) body re-confirmed from the snapshot:
+  "#1867 remains an owner-decision hold: no service actor is selected,
+  unattended cadence is not enabled, and readiness/cadence policy is
+  unchanged." PRs #1841/#1954 are also closed; none carries an accepted
+  background-authority contract.
+- Upstream movement: this job's declared base `721da486d` is **not** an
+  ancestor of the branch; `develop` advanced by exactly one commit
+  (`721da486d`, stage-2 admission fence repair, #2606, touching
+  `packages/maistro-core` tasks idempotency/admission plus its tests). It
+  contains no ADR, spec, or Evolution-authority decision, and it was
+  deliberately not merged here: the prior block was not a develop-sync
+  conflict, and unrelated behavioral fence-repair work must not ride this
+  decision-gated branch. ADR-068/ADR-088 remain the accepted ADRs; neither
+  answers the issue's six deliverables (`ROADMAP.md:53,78` still places
+  Evolution UI at v1.2).
+- Source citations re-verified at this tree, unchanged:
+  `evolution.py:413-448` (availability from canonical execution owner +
+  initialized domain, no authority check), `764-781` (`run_loop` calls
+  `_run_one_cycle()` with no actor), `799-860` (actor-optional cycle entry
+  forwarding `actor_principal_id`), `926-945` (single combined status view);
+  `routes/evolution.py:12-17,175` (manual route request actor);
+  `services/evolution_graph.py:1470-1474` (`owner.run_store.create_run`
+  admission); `runs/store_boundary.py:83-86` (`require_admitted_actor` fails
+  closed).
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — passed.
+  - `uv run ruff format --check .` — 7521 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py packages/hive-conductor/backend/tests/test_evolution_service.py packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q` — 60 passed.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution` — 165 passed, 16 skipped.
+  - `uv run python scripts/check-doc-links.py` — 3743 Markdown files, 0 broken.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (existing suites are regression
+coverage only and do not establish unattended-actor authorization), so there is
+no suite-inventory delta and no `docs/testing/inventory-notes/` entry is
+required. No runtime, security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: **BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
