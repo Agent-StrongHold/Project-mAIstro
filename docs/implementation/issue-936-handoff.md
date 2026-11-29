@@ -68,3 +68,71 @@ These are local executed results, not issue closure or integration approval.
 Explicit limits: cleanup assumes one cancellation delivery and a functioning activation store. Repeated cancellation/process death, loader-side-effect rollback, and atomic persistent activation are not proven or introduced. The default container intentionally has no activation loader; this repair governs hosts supplying one, not a new product activation route. No full-tree pytest run (service-dependent collection outside scope), no Docker/services required, no remote mutations, no ledger/grant changes.
 
 Next: the milestone owner must integrate and prove the missing family/install and post-install lifecycle surfaces through canonical contracts. Verdict for the whole milestone remains NEEDS-REPAIR, even though this bounded repair is validated and committed locally.
+
+## Develop-sync resolution addendum (this round, branch `auto-936`)
+
+The preserved develop sync conflict was resolved before verification: `origin/develop`
+(`a231d3c08`) was merged into `auto-936` with the four conflicted paths resolved in
+place (merge commit `ebaa004bf`). Resolutions: `CHANGELOG.md` keeps the #936
+cancelled-install entry (develop had relocated the #1333/#338 entries later in the
+same section); `extensions/service.py` unions the #936 cancellation-attribution
+sentence with develop's #954 post-install lifecycle contract; the two CLI test
+files keep this branch's `flat()` wrap-independent assertions and adopt develop's
+extra lock-diagnostic assertions. The three NEEDS-REPAIR findings were then
+re-audited against the merged tree with executed evidence:
+
+1. **`docs/extensions/lifecycle-proof.md` remove/disable/rollback exclusion — RESOLVED by the sync.**
+   The #954 post-install lifecycle landed on develop. The proof now drives all four
+   operator verbs: `scripts/extension_lifecycle_proof.py` stage `disable-rollback-remove`
+   (10 checks) plus `durable-restart` (5 checks) ran green in the full proof
+   (13/13 stages, 62/62 checks, exit 0, `/tmp/issue-936-verify/lineage.json`), and
+   `packages/maistro-core/tests/extensions/test_post_install_lifecycle.py`
+   (39 tests) plus `test_lifecycle_proof.py` pass in the extension battery.
+2. **`container.py` default activation loader "unwired" — VERIFIED AS DELIBERATE, not a defect.**
+   `ensure_extension_install_service` composes `UnwiredExtensionLoader` on purpose:
+   a deployment without an activation substrate must fail closed at activation
+   ("installation fails closed ... instead of improvising code execution"), which
+   matches M9 platform invariant 5. Hosts that own activation wire a real loader
+   without core edits — the shipped `InProcessExtensionLoader`
+   (`maistro/extensions/isolation.py`) is the trusted-tier loader keyed to an
+   authorized publisher profile — and the lifecycle proof's `authorize-install` /
+   `invoke-observe` stages prove install → invoke succeeds over a host-supplied
+   loader. No repair made; the fail-closed default is the architecture.
+3. **`maistro_ext_sdk/manifest.py` family vocabulary "lacks Agent/Graph/domain" — VERIFIED AS COVERED BY THE PACK CONTRACT, not a gap.**
+   The closed `EXTENSION_FAMILIES` enum is the M9-A2 (#950) lifecycle vocabulary;
+   each family must be bound to a lifecycle contract, so inventing enum values
+   without contracts would violate the enum's own rule. Domain/Graph/Persona packs
+   are the asset-bearing subtype that installs through the same governed machinery
+   via `maistro.extensions.packs` (#966, 71 tests in `test_pack_contracts.py`,
+   `pack_extension_view` → shared `evaluate_compatibility`), UI packs are the
+   `renderer-plugin` family plus the M9-J2 reference gallery (root
+   `tests/test_reference_gallery.py`: 20 passed, including
+   `gallery-renderer-pack`), and provider/connector/tool external-style packages
+   install independently per `test_m9e_family_install.py` (M9-E, #942). Exit
+   condition "provider, connector/tool, Agent/Graph pack and UI/domain pack"
+   reads as satisfied for the families the M9-F epic (#943) actually scopes
+   (domain, Graph, Persona, UI); no separate Agent-pack family exists in the epic.
+
+Executed validation on the merged head `ebaa004bf` (all green):
+
+- `uv run ruff check .` / `uv run ruff format --check .`
+- `uv run pytest packages/maistro-core/tests/extensions -q`: **1348 passed, 5 skipped**
+- `uv run pytest packages/maistro-ext-sdk/tests packages/maistro-ext-harness/tests -q`: **420 passed**
+- `uv run python scripts/extension_lifecycle_proof.py --out /tmp/issue-936-verify`: **PROVED 13/13 stages, 62/62 checks**
+- `uv run python scripts/check-extension-imports.py`: ok (public-SDK-only imports)
+- `uv run python scripts/check-reference-extension.py`: ok (clean-environment wheel gate)
+- `uv run python scripts/check-suite-inventory.py`: ok, 21 suites match the recorded inventory
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: ok, 1210 identities
+- `uv run python scripts/check-radon-baseline.py`: ok, 124 blocks
+- `uv run mypy packages/maistro-core/src/maistro/extensions/`: no issues (39 files)
+- `uv run pytest packages/maistro-core/tests/capabilities/test_container_wiring.py -q`: 5 passed
+- `uv run pytest tests/test_reference_gallery.py -q`: 20 passed
+- `uv run python scripts/check-execution-lifecycles.py`: 19/19 classified
+- `uv run python scripts/check-doc-links.py`: all relative links resolve
+
+Environment note: the inventory gate initially reported a gallery-suite collection
+error (`ModuleNotFoundError: gallery_renderer_pack`) — the merged workspace added
+the four gallery packages as members and a stale worktree venv lacked them;
+`uv sync --locked --extra dev` installed them and the gate then passed. No test or
+inventory edits were needed this round (no tests added; the merged baseline already
+matches actual collection).
