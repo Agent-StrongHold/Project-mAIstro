@@ -17,7 +17,7 @@ Every slice below operates inside these constraints, restated from #912 and init
 4. **Terminal disposition per leaf:** GRADUATE / INCUBATE / REJECT / WATCH. GRADUATE never adopts inside M8; it routes production implementation to the Agent/orchestrator/delegation owners as normal canonical work under the earliest owning milestone.
 5. **Research code stays separated** from shipped product code unless an existing test/research seam is deliberately used (initiative guardrail 2); negative findings are first-class results (guardrail 3); no benchmark-only adoption (guardrail 5).
 
-## Seam inventory (verified at head `6455195404`)
+## Seam inventory (verified at develop `2b35a4bc01`)
 
 The slices reference only machinery confirmed present and tested at the plan's base commit:
 
@@ -52,7 +52,7 @@ The slices reference only machinery confirmed present and tested at the plan's b
 
 ### S2 — `m8m-stopping-rules` (P1)
 
-**Title:** Delegation stopping rules — when not to delegate.
+**Title:** Delegation stopping rules: when not to delegate.
 
 **Scope.** First comparative leaf, chosen first because its safety controls already ship. Using the S1 harness, measure delegate-vs-execute-in-line on representative workloads under the existing controls: `MAX_NODE_VISITS`, ADR-100126-b118 declared DAG budgets (`max_cycles`, per-node `timeout_s`), `security/dag_shape/` width proportionality (advisory), and `security/delegability/evaluator.py`'s planning-shaped answer (execute vs what-would-unlock-more). Produce evidence for when delegation improves quality-per-unit-cost and when it does not.
 
@@ -113,7 +113,7 @@ The slices reference only machinery confirmed present and tested at the plan's b
 
 ### S6 — `m8m-composition-selection-context` (P2)
 
-**Title:** Team composition, specialist selection, redundancy vs complementarity, and shared context.
+**Title:** Team composition, specialist selection, redundancy vs complementarity, shared context.
 
 **Scope.** The composition cluster, measured together because they share the S1 metrics and the S3 aggregation machinery: (a) specialist team size and composition via recipes/personas (ADR-060 persona-as-seed) through the single spawn funnel; (b) dynamic specialist selection via `VariantSelector` Thompson sampling (ADR-007) and roster-first capability matching (#221); (c) redundant (ensemble `ResultComparator`) vs complementary (DAG multi-node) roles, reporting diversity and correlated failure; (d) communication compression and shared context: `ContextCompactor` defaults against multi-agent workloads and graded co-ownership in `session_collab.py`.
 
