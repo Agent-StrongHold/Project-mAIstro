@@ -148,8 +148,13 @@ test.describe("Shared modal dialog semantics", () => {
     // Keep the complete axe rule set here, including color contrast. The light
     // theme status and muted-text tokens are held to the product contrast floor
     // in index.css rather than excluding palette findings from the scan.
-    const results = await new AxeBuilder({ page }).include("dialog[open]").analyze();
-
-    expect(results.violations).toEqual([]);
+    // Selected strategy labels used decorative badge colors, including a
+    // green with only 3.26:1 contrast. Exercise each selected state: the
+    // default alone cannot prove the other radio labels stay readable.
+    for (const strategy of ["ReAct", "Plan & Execute", "Direct", "Delegate"]) {
+      await page.getByRole("radio", { name: strategy, exact: true }).check();
+      const results = await new AxeBuilder({ page }).include("dialog[open]").analyze();
+      expect(results.violations, `Selected strategy: ${strategy}`).toEqual([]);
+    }
   });
 });

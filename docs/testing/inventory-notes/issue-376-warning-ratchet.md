@@ -22,3 +22,13 @@ No checked-in debt baseline or grant is changed. This fixes cross-PR count
 ratcheting, not same-file/rule replacement detection; individual finding
 identity remains a review limitation. Browser conformance is separate from
 these gate regressions.
+
+Executed browser follow-up: the existing modal axe check failed because the
+selected ReAct label used decorative `#5a9a4a` text on `#fafafa` (3.26:1,
+required 4.5:1). Selected strategy text now uses the theme accent token. The
+existing browser axe test iterates all four strategy selections with contrast
+enabled; no browser test node was added. Credential and sanitizer journeys
+remain separate checks of the actual shipped UI / real component boundary.
+The rebuilt isolated Compose app passed all 16 Chromium credential, modal, and
+sanitizer checks after the repair. This does not prove whole-product 320px /
+200% zoom, both-theme, touch-target, or Canvas browser conformance.

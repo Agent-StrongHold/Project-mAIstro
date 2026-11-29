@@ -715,7 +715,7 @@ export default function Agents() {
                 <label key={s.key} style={{
                   display: "inline-flex", alignItems: "center", gap: 4, cursor: "pointer",
                   fontFamily: "var(--mono)", fontSize: 12,
-                  color: cStrat === s.key ? STRATEGY_COLORS[s.key] : "var(--pencil)",
+                  color: cStrat === s.key ? "var(--accent)" : "var(--pencil)",
                   fontWeight: cStrat === s.key ? 600 : 400,
                 }}>
                   <input type="radio" name="strategy" checked={cStrat === s.key} onChange={() => setCStrat(s.key)} />
