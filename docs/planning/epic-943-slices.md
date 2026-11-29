@@ -29,7 +29,8 @@ structural gap, not by tracker hygiene alone:
 The epic body's child checkboxes (`- [ ] #966/#967/#968`) are also stale — all three are
 closed. That is a tracker correction for the owner; it is not addressed by this plan.
 
-## Evidence baseline (executed at head `4cbbf425`, 2026-11-29)
+## Evidence baseline (executed at head `4cbbf425`, 2026-11-29; re-executed green at
+`ae1fe8ffec`, 2026-11-29)
 
 | Check | Command | Result |
 |---|---|---|
@@ -38,7 +39,7 @@ closed. That is a tracker correction for the owner; it is not addressed by this 
 | Out-of-tree id refused by the lifecycle's identity | `PackId("acme.sprint")` | `ValueError: 'acme.sprint' is not a valid PackId` |
 | Installable registry disable scope | `inspect.signature(InstallablePackRegistry.disable)` | `(pack_id, version, note)` — **no `workspace_id`** |
 | Installable registry lifecycle vocabulary | `dir(InstallablePackRegistry)` | lacks `upgrade`, `remove`, `configure`, `preflight_upgrade`, `transitions` |
-| Production wiring | `grep -rn 'extensions\.(packs\|ui)\|InstallablePackRegistry\|UiProjectionService\|PackLifecycleService' packages/maistro-server/src packages/hive-conductor` | **no matches** (only `PackRegistry.builtin()` for the in-repo selector list in `hive-conductor/backend/routes/design.py:33`) |
+| Production wiring | `grep -rn 'extensions\.(packs\|ui)\|InstallablePackRegistry\|UiProjectionService\|PackLifecycleService' packages/maistro-server/src packages/hive-conductor` | **no matches** (only `PackRegistry.builtin()` for the in-repo selector list in `hive-conductor/backend/routes/design.py` — `design.py:370` at `ae1fe8ffec`) |
 
 ## Epic acceptance → current evidence → owning slice
 
@@ -56,9 +57,13 @@ closed. That is a tracker correction for the owner; it is not addressed by this 
 Accepted ADRs override conflicting issue text; the slices are shaped to comply:
 
 - **ADR-100526-9c55** (contract versioning is host-enforced metadata): pack upgrade
-  compatibility *must* be decided by `maistro.extensions.compat.evaluate_compatibility` over
-  the pack's extension view (`packs.pack_extension_view`). S2 adds an **asset-schema** diff on
-  top of that verdict; it introduces no second resolver and no private compatibility axis.
+  compatibility uses the two existing evaluators, in `negotiate()`'s order: the contract gate
+  (`maistro.extensions.compat.negotiate` over the pack's contract metadata — `CONTRACT_VERSION`
+  range, required/optional features) short-circuits first; only then does
+  `maistro.extensions.compatibility.evaluate_compatibility` (via `packs.evaluate_pack_compatibility`
+  over `packs.pack_extension_view`) resolve API major versions and dependencies. S2 adds an
+  **asset-schema** diff on top of those verdicts; it introduces no second resolver and no private
+  compatibility axis.
 - **ADR-070426-3a1f** (A2UI declarative UI): UI pack components are declarative data rendered
   client-side; the server owns state. S4 routes `UiProjectionService.dispatch` through the
   canonical seams it already pins (`GOVERNED_ROUTES`) and never widens that vocabulary by
@@ -137,8 +142,11 @@ closes the epic and must land last.
   renames, scale-type changes (`numeric`↔`pass_fail`), and dropped veto dimensions are
   **incompatible** and block with `PackUpgradeBlocked` naming the pack, asset id, and the exact
   incompatible change.
-- Run `evaluate_pack_compatibility` first (ADR-100526-9c55); an incompatible *contract* verdict
-  short-circuits before the asset diff, mirroring `negotiate()`'s ordering.
+- Run `compat.negotiate` first (ADR-100526-9c55); an incompatible *contract* verdict
+  (contract range or feature gate) short-circuits before the asset diff and before API/dependency
+  resolution, mirroring `negotiate()`'s own ordering. Only on a compatible/degraded verdict does
+  `evaluate_pack_compatibility` resolve API majors and dependencies; both verdicts gate the asset
+  diff.
 - Record the lineage `(from_version → to_version, preflight digest, actor)` on the Workspace
   record's transition; an unupgraded Workspace keeps materialising its activated release
   (the existing snapshot invariant, extended to installable manifests).
@@ -149,9 +157,11 @@ closes the epic and must land last.
 - Upgrade `1.1.0 → 2.0.0` removing a dimension is refused with `PackUpgradeBlocked` whose
   message names the asset id and the removed dimension; the Workspace record, snapshot digest,
   and transition count are unchanged after the refusal.
-- Upgrade `1.0.0 → 2.0.0` declaring an `api_version` the host's `CONTRACT_VERSION` range
-  excludes is refused by `evaluate_pack_compatibility` **before** any asset diff runs
-  (assert via a spy/double that the diff is never invoked).
+- Upgrade `1.0.0 → 2.0.0` whose contract range excludes the host's `CONTRACT_VERSION` is refused
+  by `compat.negotiate` **before** any asset diff runs (assert via a spy/double that the diff is
+  never invoked); a same-major contract-floor exclusion is refused by the same gate.
+- Upgrade `1.0.0 → 2.0.0` declaring an `api_version` whose major the host's platform API version
+  excludes is refused by `evaluate_pack_compatibility` before any asset diff runs.
 - Upgrade `1.0.0 → 2.0.0` removing an entire Graph asset is refused with `PackUpgradeBlocked`
   naming the absent asset id (caught by the asset-id set comparison, not the payload diff);
   the Workspace record, snapshot digest, and transition count are unchanged after the refusal.
@@ -215,10 +225,15 @@ A4.** **Depends on:** S1, S3.
   install into one server instance via the governed path; `GET …/packs` lists all three with
   publisher/version/digest provenance. No file under `packages/` changed to admit them (the
   test builds them as scratch bytes, as `extension_lifecycle_proof.py` does).
-- `POST …/workspaces/{A}/packs/{id}/enable` then `…/{B}/packs/{id}/disable`: A can instantiate
-  a Graph from the pack (200, canonical `GraphTemplate` id minted), B is refused with the
-  typed `PackNotEnabled`; `GET …/transitions` shows exactly the two audited rows with the
-  server-derived actor.
+- `POST …/workspaces/{A}/packs/{id}/enable`, then the same enable on B, then
+  `…/{B}/packs/{id}/disable`: A can instantiate a Graph from the pack (200, canonical
+  `GraphTemplate` id minted); B's new use after its disable is refused with the typed
+  `PackNotEnabled`; `GET …/transitions` shows exactly the three audited rows with the
+  server-derived actor — `[ENABLE]` on A's trail, `[ENABLE, DISABLE]` on B's. Disable
+  requires an ENABLED record (`_require_state`), so B is activated before its disable,
+  mirroring `TestSamePackEnabledHereDisabledThere.test_disabled_in_b_while_enabled_in_a`.
+- With B never activated, any configure or disable of the pack against B is refused with the
+  typed `PackNotEnabled` and appends no transition row.
 - A UI component whose rendered metadata was tampered to `available: true` for a disabled pack
   is refused at `dispatch` (403/409-typed), and no route in the router accepts a Run/Goal
   status transition (assert by scanning the registered routes for the governed vocabulary).
