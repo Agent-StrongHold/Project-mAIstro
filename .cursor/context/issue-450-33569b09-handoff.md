@@ -580,6 +580,7 @@ Executed diagnostic (exit **1** at the retention assertion):
 import asyncio
 from maistro.container import _wire_working_memory_backend
 
+
 async def main():
     first = await _wire_working_memory_backend(None)
     await first.observe("issue-450-repro", cycle=1, text="retained observation")
@@ -589,6 +590,7 @@ async def main():
     print(type(first.store).__name__, type(second.store).__name__)
     print(len(before), len(after))
     assert len(after) == len(before)
+
 
 asyncio.run(main())
 ```
