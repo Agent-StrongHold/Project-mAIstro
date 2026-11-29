@@ -47,6 +47,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from services.persistence_health import FAMILY_REGISTRATION_POLICY, writing
+
 logger = logging.getLogger("hive.registration_policy")
 
 #: One namespace, one key: the policy is a single document.
@@ -321,11 +323,15 @@ def _write_record(mode: str, *, actor: str) -> None:
         "updated_by": actor,
     }
     document = json.dumps(record, sort_keys=True)
-    _store.write(document)
-    if _store.read() != document:
-        raise RegistrationPolicyError(
-            f"registration policy write was not observed (intended mode {mode!r})"
-        )
+    # The acknowledgement spans the write AND its read-back comparison (#333):
+    # a store that loses or alters the document is a failed durable write,
+    # and health must say so rather than keep reporting the family healthy.
+    with writing(FAMILY_REGISTRATION_POLICY):
+        _store.write(document)
+        if _store.read() != document:
+            raise RegistrationPolicyError(
+                f"registration policy write was not observed (intended mode {mode!r})"
+            )
 
 
 def set_mode(mode: str, *, actor: str) -> dict[str, Any]:
