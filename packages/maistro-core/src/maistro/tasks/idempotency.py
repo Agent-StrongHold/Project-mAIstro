@@ -843,7 +843,23 @@ class InMemoryTaskIdempotencyStore(_ClaimFlow):
             existing = self._rows.get(scope_key)
             if existing is None or not _takeover_guard_holds(existing, now_us):
                 return False
-            self._rows[scope_key] = record
+            if existing.expires_at_us <= now_us:
+                # A genuinely expired replay window opens a new generation:
+                # the arriving claim's stamps are the new one's.
+                self._rows[scope_key] = record
+            else:
+                # Inside the fixed window a takeover rotates the owner fence
+                # only (#1845): the generation's created_at, expiry,
+                # fingerprint and request stay the original claim's; the
+                # outcome columns reset and the new owner gets its own lease.
+                self._rows[scope_key] = replace(
+                    existing,
+                    claim_token=record.claim_token,
+                    task_id=None,
+                    run_id=None,
+                    completed_at_us=0,
+                    lease_expires_at_us=record.lease_expires_at_us,
+                )
             return True
 
     async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
@@ -914,15 +930,20 @@ class InMemoryTaskIdempotencyStore(_ClaimFlow):
                 or existing.lease_expires_at_us > now_us
             ):
                 return None
+            expired = existing.expires_at_us <= now_us
             fresh = AdmissionRecord(
                 claim_token=uuid.uuid4().hex,
-                fingerprint=fingerprint,
-                request=request,
+                # A lease takeover inside the unexpired window rotates the
+                # owner only (#1845): the announced generation's window and
+                # stored request survive; past the window this is a new
+                # generation and the arriving stamps apply.
+                fingerprint=fingerprint if expired else existing.fingerprint,
+                request=request if expired else existing.request,
                 task_id=None,
                 run_id=None,
                 completed_at_us=0,
-                created_at_us=now_us,
-                expires_at_us=_to_us(now + replay_window),
+                created_at_us=now_us if expired else existing.created_at_us,
+                expires_at_us=_to_us(now + replay_window) if expired else existing.expires_at_us,
                 lease_expires_at_us=_to_us(now + PENDING_LEASE),
             )
             self._rows[scope_key] = fresh
@@ -1031,21 +1052,33 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
         # Guard = expired window, or a claim whose lease lapsed with no outcome
         # recorded. A begun row passes this guard too; safety for that case is
         # the caller's discovery resolution, which this statement cannot run.
+        # Inside the unexpired window the SET rotates the owner fence only
+        # (#1845): the row's own created_at, expiry, fingerprint and request
+        # survive (the CASEs fall to the row's columns); past the window the
+        # arriving claim's stamps open the new generation.
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
                 UPDATE task_idempotency
-                SET claim_token = ?, fingerprint = ?, request = ?,
+                SET claim_token = ?,
+                    fingerprint = CASE WHEN expires_at <= ? THEN ? ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= ? THEN ? ELSE request END,
                     task_id = NULL, run_id = NULL, completed_at = 0,
-                    created_at = ?, expires_at = ?, lease_expires_at = ?
+                    created_at = CASE WHEN expires_at <= ? THEN ? ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END,
+                    lease_expires_at = ?
                 WHERE scope_key = ?
                   AND (expires_at <= ? OR (completed_at = 0 AND lease_expires_at <= ?))
                 """,
                 (
                     record.claim_token,
+                    now_us,
                     record.fingerprint,
+                    now_us,
                     record.request,
+                    now_us,
                     record.created_at_us,
+                    now_us,
                     record.expires_at_us,
                     record.lease_expires_at_us,
                     scope_key,
@@ -1125,22 +1158,32 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
     ) -> Claimed | None:
         # Fenced on the announced receipt: the caller resolved this exact begun
         # claim by discovery (no Run names it), so the takeover must not land
-        # on a row that has meanwhile moved to a different announcement.
+        # on a row that has meanwhile moved to a different announcement. The
+        # SET keeps the announced generation's window and request while the
+        # window stands (#1845); past it, the arriving stamps apply.
         now_us = _to_us(now)
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
                 UPDATE task_idempotency
-                SET claim_token = ?, fingerprint = ?, request = ?,
+                SET claim_token = ?,
+                    fingerprint = CASE WHEN expires_at <= ? THEN ? ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= ? THEN ? ELSE request END,
                     task_id = NULL, run_id = NULL, completed_at = 0,
-                    created_at = ?, expires_at = ?, lease_expires_at = ?
+                    created_at = CASE WHEN expires_at <= ? THEN ? ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END,
+                    lease_expires_at = ?
                 WHERE scope_key = ? AND task_id = ?
                   AND completed_at = 0 AND lease_expires_at <= ?
                 """,
                 (
                     uuid.uuid4().hex,
+                    now_us,
                     fingerprint,
+                    now_us,
                     request,
+                    now_us,
+                    now_us,
                     now_us,
                     _to_us(now + replay_window),
                     _to_us(now + PENDING_LEASE),
@@ -1304,12 +1347,20 @@ class PgTaskIdempotencyStore(_ClaimFlow):
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 # Guard = expired window, or a lease-lapsed claim with no
                 # outcome. A begun row passes; the caller's discovery resolved
-                # that case before reaching here.
+                # that case before reaching here. Inside the unexpired window
+                # the SET rotates the owner fence only (#1845): the row's own
+                # created_at, expiry, fingerprint and request survive (the
+                # CASEs fall to the row's columns); past the window the
+                # arriving claim's stamps open the new generation.
                 """
                 UPDATE task_idempotency
-                SET claim_token = $2, fingerprint = $3, request = $4,
+                SET claim_token = $2,
+                    fingerprint = CASE WHEN expires_at <= $8 THEN $3 ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= $8 THEN $4 ELSE request END,
                     task_id = NULL, run_id = NULL, completed_at = 0,
-                    created_at = $5, expires_at = $6, lease_expires_at = $7
+                    created_at = CASE WHEN expires_at <= $8 THEN $5 ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= $8 THEN $6 ELSE expires_at END,
+                    lease_expires_at = $7
                 WHERE scope_key = $1
                   AND (expires_at <= $8 OR (completed_at = 0 AND lease_expires_at <= $8))
                 """,
@@ -1399,16 +1450,22 @@ class PgTaskIdempotencyStore(_ClaimFlow):
     ) -> Claimed | None:
         # Fenced on the announced receipt: the caller resolved this exact begun
         # claim by discovery (no Run names it), so the takeover must not land
-        # on a row that has meanwhile moved to a different announcement.
+        # on a row that has meanwhile moved to a different announcement. The
+        # SET keeps the announced generation's window and request while the
+        # window stands (#1845); past it, the arriving stamps apply.
         now_us = _to_us(now)
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 """
                 UPDATE task_idempotency
-                SET claim_token = $2, fingerprint = $3, request = $4,
+                SET claim_token = $2,
+                    fingerprint = CASE WHEN expires_at <= $9 THEN $3 ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= $9 THEN $4 ELSE request END,
                     task_id = NULL, run_id = NULL, completed_at = 0,
-                    created_at = $5, expires_at = $6, lease_expires_at = $7
+                    created_at = CASE WHEN expires_at <= $9 THEN $5 ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= $9 THEN $6 ELSE expires_at END,
+                    lease_expires_at = $7
                 WHERE scope_key = $1 AND task_id = $8
                   AND completed_at = 0 AND lease_expires_at <= $9
                 """,
