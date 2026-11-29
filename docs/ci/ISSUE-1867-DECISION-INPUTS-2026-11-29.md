@@ -148,6 +148,63 @@ required. No runtime, security-policy, grant, or ledger edits were made.
 
 Disposition unchanged: **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation (job b272d61a, starting HEAD 85d651de5)
+
+Verifier+writer round against the supplied frozen snapshot captured
+2026-11-29T23:09:07Z (51 sources, `complete_for_scope: true`); no live GitHub
+enumeration this round. No driver `check-*.log` files were supplied in this job
+directory (`manifest.json` has `checks: []`); every result below was executed
+directly in the worktree.
+
+- Comment census: 508 comments, all authored by `BlakeMatthews-dev`, all
+  `maistro-progress` markers; keyword scan for acceptance/decision language
+  returned zero matches. The delta versus the prior round (506) is the previous
+  attempt's own started/blocked notices. The issue `updated_at`
+  (2026-11-29T22:52:05Z) precedes the snapshot capture, so the snapshot is
+  complete as of capture. Linked PRs: #1841 and #1954 merged but unrelated to
+  background authority; #1955 (merged, `a5a90e1e`) body re-confirmed verbatim:
+  "#1867 remains an owner-decision hold: no service actor is selected,
+  unattended cadence is not enabled, and readiness/cadence policy is
+  unchanged." Timeline cross-references (#51, #14, #446, #1064, #1069, #55,
+  #1954, #1955) carry no accepted decision.
+- Upstream movement: this job's declared base `faa59d58d` is **not** an
+  ancestor of the branch (merge-base `a231d3c08`); `develop` advanced by two
+  commits — `721da486d` (#2606 stage-2 admission fence repair, behavioral,
+  `maistro-core` tasks admission/idempotency + tests) and `faa59d58d`
+  (express-rate-limit bump). Neither carries an ADR, spec, or
+  Evolution-authority decision, and neither was merged here: the prior block
+  was not a develop-sync conflict, and unrelated behavioral fence-repair must
+  not ride this decision-gated docs-only branch. Branch diff vs its fork base
+  `a231d3c08` remains exactly this one document (+153 lines).
+- ADRs re-read at this tree: ADR-088 `status: Accepted` but "EXPERIMENTAL — no
+  stability contract", "a direction record, not a contract"; ADR-068 grounds
+  every action in a principal and scope; `grep` over `docs/adr/` for
+  background/cadence actor authority finds no accepted contract.
+  `ROADMAP.md:53,78` still places Evolution UI at v1.2.
+- Source citations re-verified at this tree, unchanged: `run_loop` cadence
+  calls `_run_one_cycle()` with no actor (`evolution.py:781`); availability
+  gates only on canonical execution owner + initialized domain
+  (`evolution.py:413-448`); single combined status view (`926-945`); manual
+  route forwards the request actor (`routes/evolution.py:12-17,175`); canonical
+  admission forwards `actor_principal_id` into `owner.run_store.create_run`
+  (`services/evolution_graph.py:1470-1474`); `require_admitted_actor` raises
+  on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`).
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — all checks passed.
+  - `uv run ruff format --check .` — 7521 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py packages/hive-conductor/backend/tests/test_evolution_service.py packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q` — 60 passed.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution` — 165 passed, 16 skipped.
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative links.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (existing suites are regression
+coverage only and do not establish unattended-actor authorization), so there is
+no suite-inventory delta and no `docs/testing/inventory-notes/` entry is
+required. No runtime, security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: **BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
