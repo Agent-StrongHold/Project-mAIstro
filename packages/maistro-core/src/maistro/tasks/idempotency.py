@@ -475,10 +475,10 @@ def _generation_read_verdict(
     compared here, and the canonical Run remains the authoritative
     post-admission state.
     """
-    binding: AdmissionBinding | None = None
-    if record.task_id is not None and record.run_id is not None:
-        binding = AdmissionBinding(run_id=record.run_id, receipt_id=record.task_id)
     try:
+        binding: AdmissionBinding | None = None
+        if record.task_id is not None and record.run_id is not None:
+            binding = AdmissionBinding(run_id=record.run_id, receipt_id=record.task_id)
         legacy = LegacyAdmissionRecord(
             fingerprint=record.fingerprint,
             request_snapshot=CanonicalJsonObject(record.request),

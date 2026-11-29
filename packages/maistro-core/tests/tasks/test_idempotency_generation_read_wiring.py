@@ -205,6 +205,13 @@ def test_rows_the_exact_dto_constructors_refuse_defer_unchanged() -> None:
         _row(request="[]"),
         _row(fingerprint="not-hex"),
         _row(expires_at_us=CREATED_US),  # zero window: constructor refuses
+        # Identity strings the AdmissionBinding constructor refuses (the
+        # store writers accept them, so a persisted row can carry them): the
+        # binding build is inside the guarded block, so these defer to the
+        # live assessment instead of raising past the claim flow.
+        _row(task_id="", run_id=RUN, completed_at_us=CREATED_US + 5),
+        _row(task_id=RECEIPT, run_id="  ", completed_at_us=CREATED_US + 5),
+        _row(task_id=" padded ", run_id=RUN, completed_at_us=CREATED_US + 5),
     ]
     now_us = CREATED_US + 1
     for record in cases:
