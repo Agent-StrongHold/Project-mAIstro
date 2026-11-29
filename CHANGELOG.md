@@ -129,6 +129,11 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Cancelled extension loading no longer strands an install in `INSTALLING`
+  (#936).** The install service records an attributed `FAILED` transition and
+  re-raises task cancellation, leaving the prior active version untouched.
+  The inspected artifact can be retried with its existing frozen grant.
+
 - **A full Recent Runs page no longer waits on one serialized canonical Run
   read per row (#1333).** Conductor's Recent Runs list overlays canonical
   lifecycle truth through one batched, Workspace-scoped reader call, but the
