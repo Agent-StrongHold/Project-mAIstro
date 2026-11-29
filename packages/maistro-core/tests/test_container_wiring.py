@@ -8,13 +8,17 @@ connected, and reachable on the container.
 
 from __future__ import annotations
 
+import base64
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from maistro.container import Container, create_container
 from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
+from maistro.persistence.decision_evidence import DECISION_COLUMNS
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
@@ -26,6 +30,21 @@ async def _container(**overrides: object) -> Container:
 
 
 # --- Exposure ---------------------------------------------------------------
+
+
+async def _provisioned_root(container, workspace_id: str) -> str:
+    """A scratch Workspace provisioned through the canonical authority (#37).
+
+    The container's Project store verifies Workspace existence before minting
+    a Root, so test scaffolding provisions the Workspace the same way the
+    product does — through `workspace_store.create` — instead of asking the
+    scope store to mint scope for an id nothing owns.
+    """
+    if await container.workspace_store.get(workspace_id) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace_id, workspace_id=workspace_id
+        )
+    return (await container.project_scope_store.create_root(workspace_id)).project_id
 
 
 async def test_container_exposes_all_new_subsystems() -> None:
@@ -179,8 +198,8 @@ async def test_context_assembly_uses_the_canonical_scope_store() -> None:
     container = await _container(database_url="sqlite://")
 
     assert container.project_store is container.project_scope_store
-    root = await container.project_scope_store.create_root("context-wiring")
-    assert await container.context_assembly_policy.layer0(root.project_id) == ""
+    root_project_id = await _provisioned_root(container, "context-wiring")
+    assert await container.context_assembly_policy.layer0(root_project_id) == ""
 
 
 async def test_aclose_releases_working_memory_projections_but_never_the_log() -> None:
@@ -201,6 +220,110 @@ async def test_aclose_releases_working_memory_projections_but_never_the_log() ->
     await container.aclose()
 
     assert manager.hot("ws-shutdown") is None
+
+
+async def test_sentinel_decision_reaches_durable_policy_decision_topic() -> None:
+    """The product composition root emits ADR-037 `policy.decision` events.
+
+    `create_container` must attach the same durable event log the rest of the
+    engine uses, and the event must carry the signature public material the
+    audit record carries.
+    """
+    from maistro.security.sentinel.authz_types import Principal
+    from maistro.types.config import SecurityConfig
+
+    container = await _container(
+        security=SecurityConfig(permissions={"deploy": frozenset({"admin"})})
+    )
+    decision = await container.sentinel.authorize(
+        "deploy", Principal("owner-1", "human", ("admin",)), args={"change": "42"}
+    )
+    assert decision.integrity is not None
+
+    events = await container.durable_event_log.query(event_type="policy.decision")
+    assert len(events) == 1
+    payload = events[0].payload
+    assert payload["decision"] == "allowed"
+    assert payload["integrity"]["key_id"] == decision.integrity.key_id
+    assert payload["integrity"]["signature"] == decision.integrity.signature
+    assert payload["integrity"]["public_key"] == decision.integrity.public_key
+
+
+async def test_container_reloads_stable_sentinel_signing_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A configured signing seed is the same key across container creations."""
+    from maistro.types.config import SecurityConfig
+
+    seed = base64.urlsafe_b64encode(b"\x02" * 32).rstrip(b"=").decode("ascii")
+    monkeypatch.setenv("MAISTRO_SENTINEL_SIGNING_KEY", seed)
+    first = await _container(security=SecurityConfig())
+    second = await _container(security=SecurityConfig())
+
+    assert first.sentinel.verification_keyring == second.sentinel.verification_keyring
+    assert len(first.sentinel.verification_keyring) == 1
+
+
+async def test_signed_tool_decisions_survive_container_restart_with_scope(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wired tool-call boundary retains both verdicts and canonical events."""
+    from dataclasses import replace
+
+    from maistro.security._types import AuthContext
+    from maistro.security.sentinel.integrity import verify_decision
+    from maistro.types.config import SecurityConfig
+
+    seed = base64.urlsafe_b64encode(bytes(range(32))).decode("ascii")
+    monkeypatch.setenv("MAISTRO_SENTINEL_SIGNING_KEY", seed)
+    monkeypatch.setenv("MAISTRO_AUDIT_SIGNING_KEY", seed)
+    config = {
+        "database_url": f"sqlite:///{tmp_path / 'signed.db'}",
+        "security": SecurityConfig(permissions={"deploy": frozenset({"admin"})}),
+    }
+    first = await _container(**config)
+    try:
+        for role, allowed in (("admin", True), ("guest", False)):
+            verdict = await first.sentinel.pre_call(
+                "deploy",
+                {"credential": "must-not-be-retained"},
+                AuthContext(user_id=role, org_id="tenant-a", roles=frozenset({role})),
+                {},
+            )
+            assert verdict.allowed is allowed
+        pinned = first.sentinel.verification_keyring
+    finally:
+        await first.aclose()
+    second = await _container(**config)
+    try:
+        rows = await second.audit_log.get_entries(org_id="tenant-a")
+        assert {row.verdict for row in rows} == {"allowed", "denied"}
+        assert await second.audit_log.get_entries(org_id="tenant-b") == []
+        events = await second.durable_event_log.query(event_type="policy.decision")
+        assert len(events) == 2
+        for row in rows:
+            assert verify_decision(row, trusted_keys=pinned)
+            assert second.audit_log.verify(row)
+            assert not verify_decision(replace(row, org_id="tenant-b"), trusted_keys=pinned)
+            assert any(
+                event.payload["integrity"]["signature"] == row.integrity.signature
+                for event in events
+            )
+        assert "must-not-be-retained" not in repr(rows) + repr(events)
+    finally:
+        await second.aclose()
+
+
+async def test_container_refuses_malformed_sentinel_signing_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Falling back to an ephemeral key would silently break pinned verification."""
+    from maistro.types.config import AgentConfig
+    from maistro.types.errors import ConfigError
+
+    monkeypatch.setenv("MAISTRO_SENTINEL_SIGNING_KEY", "not-a-key")
+    with pytest.raises(ConfigError, match="MAISTRO_SENTINEL_SIGNING_KEY"):
+        await create_container(AgentConfig(router_api_key="test-key"))
 
 
 # --- Resilience (ADR-066) ----------------------------------------------------
@@ -455,6 +578,245 @@ class TestReplayAcknowledgementOnTheLog:
         assert await log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
 
 
+class TestFencedReplayAcknowledgement:
+    """#2511: the log's `event_replay_cursors` row has no fencing token of
+    its own, so `process_durable_events` must fence it through the
+    primary cursor: a rejected `advance` (the tick's lease was taken
+    over mid-flight) acknowledges nothing and claims no progress, and an
+    accepted advance acknowledges the authoritative cursor re-read from
+    the store — never the tick's own possibly-stale view.
+    """
+
+    async def test_a_rejected_advance_acknowledges_nothing_and_reports_the_authoritative_cursor(
+        self,
+    ) -> None:
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        container = await _container()
+        delivered: list[int] = []
+        state = {"taken_over": False}
+
+        async def caller(trigger: object, event: Any) -> None:
+            delivered.append(event.id)
+            if event.id == 1 and not state["taken_over"]:
+                # Mid-batch, this holder's lease lapses and "worker-b"
+                # takes the cursor over — the exact window in which a
+                # paused replica resumes and still tries to advance.
+                await container.consumer_cursor_store.claim(
+                    LEGACY_BRIDGE_CONSUMER_ID,
+                    holder=container._durable_events_holder,
+                    lease_seconds=-1.0,
+                )
+                assert (
+                    await container.consumer_cursor_store.claim(
+                        LEGACY_BRIDGE_CONSUMER_ID, holder="worker-b"
+                    )
+                    is not None
+                )
+                state["taken_over"] = True
+
+        container.handler_caller = caller  # type: ignore[assignment]
+        await container.trigger_store.add(
+            TriggerDefinition(
+                trigger_id="t1",
+                event_pattern="agent.*",
+                handler_url="http://handlers.invalid/agent",
+                replay_safety=ReplaySafety.IDEMPOTENT,
+                contract_ref="contract-v1",
+            )
+        )
+        for _ in range(3):
+            await container.durable_event_log.append("agent.created")
+
+        cursor = await container.process_durable_events()
+
+        # The tick settled all three events — the InvocationStore claims
+        # are untouched — but its cursor write was refused: it must not
+        # acknowledge the rejected position on the log, report it, or
+        # mirror it, even though it processed further than the new
+        # holder has.
+        assert delivered == [1, 2, 3]
+        assert state["taken_over"]
+        assert cursor == container.durable_event_cursor == 0
+        assert (
+            await container.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID) == 0
+        )
+        assert await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 0
+
+        # Once worker-b's lease lapses, this container takes the cursor
+        # back and re-derives the same settlement idempotently: the
+        # already-settled receipts dedupe, the accepted advance carries
+        # the acknowledgement, and primary cursor, log acknowledgement
+        # and local mirror agree.
+        await container.consumer_cursor_store.claim(
+            LEGACY_BRIDGE_CONSUMER_ID, holder="worker-b", lease_seconds=-1.0
+        )
+        cursor = await container.process_durable_events()
+
+        assert delivered == [1, 2, 3]
+        assert cursor == container.durable_event_cursor == 3
+        assert (
+            await container.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID) == 3
+        )
+        assert await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
+
+    async def test_a_takeover_between_the_advance_and_the_acknowledgement_publishes_the_authoritative_position(
+        self,
+    ) -> None:
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        container = await _container()
+        delivered: list[int] = []
+        store = container.consumer_cursor_store
+        holder = container._durable_events_holder
+
+        async def handover() -> None:
+            """Run after an accepted advance, before the tick's next
+            statement: worker-b takes the lease over and advances the
+            authoritative cursor further (its own settled tick)."""
+            await store.claim(LEGACY_BRIDGE_CONSUMER_ID, holder=holder, lease_seconds=-1.0)
+            lease = await store.claim(LEGACY_BRIDGE_CONSUMER_ID, holder="worker-b")
+            assert lease is not None
+            assert await store.advance(
+                LEGACY_BRIDGE_CONSUMER_ID, fencing_token=lease.fencing_token, position=9
+            )
+
+        container.consumer_cursor_store = _HandoverAfterAdvance(store, handover)  # type: ignore[assignment]
+        container.handler_caller = _record_ids_caller(delivered)  # type: ignore[assignment]
+        await container.trigger_store.add(
+            TriggerDefinition(
+                trigger_id="t1",
+                event_pattern="agent.*",
+                handler_url="http://handlers.invalid/agent",
+                replay_safety=ReplaySafety.IDEMPOTENT,
+                contract_ref="contract-v1",
+            )
+        )
+        await container.durable_event_log.append("agent.created")
+        await container.durable_event_log.append("agent.created")
+
+        cursor = await container.process_durable_events()
+
+        # This tick's advance to 2 was accepted, but worker-b has since
+        # moved the authoritative cursor to 9. The acknowledgement on the
+        # log is derived from the authoritative cursor — 9, which the
+        # primary explicitly accepted — not from this tick's own stale
+        # view, and the tick reports the same truthful position.
+        assert delivered == [1, 2]
+        assert cursor == container.durable_event_cursor == 9
+        assert await store.current_position(LEGACY_BRIDGE_CONSUMER_ID) == 9
+        assert await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 9
+
+    async def test_a_kill_between_the_cursor_write_and_the_acknowledgement_leaves_no_contradiction(
+        self,
+        tmp_path: Path,
+    ) -> None:
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        db_url = f"sqlite:///{tmp_path / 'events.db'}"
+        container1 = await _container(database_url=db_url)
+        try:
+            delivered: list[int] = []
+            container1.handler_caller = _record_ids_caller(delivered)  # type: ignore[assignment]
+            await container1.trigger_store.add(
+                TriggerDefinition(
+                    trigger_id="t1",
+                    event_pattern="agent.*",
+                    handler_url="http://handlers.invalid/agent",
+                    replay_safety=ReplaySafety.IDEMPOTENT,
+                    contract_ref="contract-v1",
+                )
+            )
+            for _ in range(3):
+                await container1.durable_event_log.append("agent.created")
+
+            async def die_before_ack(consumer_id: str, event_id: int) -> int:
+                raise OSError("killed between the cursor write and the acknowledgement")
+
+            container1.durable_event_log.acknowledge_replay = die_before_ack  # type: ignore[method-assign]
+            with pytest.raises(OSError):
+                await container1.process_durable_events()
+            assert delivered == [1, 2, 3]
+            # Simulate the old process being gone: its lease is renewed to
+            # an already-expired one rather than left at the normal 300 s,
+            # standing in for however long a real restart takes to notice
+            # and wait out.
+            await container1.consumer_cursor_store.claim(
+                LEGACY_BRIDGE_CONSUMER_ID,
+                holder=container1._durable_events_holder,
+                lease_seconds=-1.0,
+            )
+        finally:
+            if container1.db_pool is not None:
+                await container1.db_pool.close()
+
+        # "Restart": a fresh Container, same durable database. The primary
+        # cursor write survived the kill; the log acknowledgement never
+        # happened. The checkpoint is conservative, not contradictory:
+        # the authoritative cursor leads and the log's view lags behind —
+        # never ahead of what the primary accepted.
+        container2 = await _container(database_url=db_url)
+        try:
+            lease = await container2.consumer_cursor_store.claim(
+                LEGACY_BRIDGE_CONSUMER_ID, holder=container2._durable_events_holder
+            )
+            assert lease is not None
+            assert lease.position == 3
+            assert (
+                await container2.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 0
+            )
+
+            # A later tick reconciles using only the existing authority:
+            # the next settled advance carries the acknowledgement with
+            # it, and primary cursor, acknowledgement and local mirror
+            # agree again — replayed nothing, skipped nothing.
+            await container2.durable_event_log.append("agent.created")  # id 4
+            delivered2: list[int] = []
+            container2.handler_caller = _record_ids_caller(delivered2)  # type: ignore[assignment]
+            cursor = await container2.process_durable_events()
+
+            assert delivered2 == [4]
+            assert cursor == container2.durable_event_cursor == 4
+            assert (
+                await container2.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID)
+                == 4
+            )
+            assert (
+                await container2.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 4
+            )
+        finally:
+            if container2.db_pool is not None:
+                await container2.db_pool.close()
+
+
+class _HandoverAfterAdvance:
+    """A cursor store that runs a test-controlled handover right after an
+    accepted `advance` returns — the window between the primary cursor write
+    and the log acknowledgement the tick performs next. Everything else
+    forwards to `inner`."""
+
+    def __init__(self, inner: Any, handover: Any) -> None:
+        self._inner = inner
+        self._handover = handover
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def advance(self, consumer_id: str, *, fencing_token: str, position: int) -> bool:
+        accepted = await self._inner.advance(
+            consumer_id, fencing_token=fencing_token, position=position
+        )
+        if accepted:
+            await self._handover()
+        return accepted
+
+
 class _HidingLog:
     """A durable log whose reads skip chosen ids -- PostgreSQL between a
     `BIGSERIAL` allocation and that append's commit."""
@@ -468,6 +830,22 @@ class _HidingLog:
 
     async def query(self, **kwargs: Any) -> Any:
         return [e for e in await self._inner.query(**kwargs) if e.id not in self.hidden]
+
+
+class _ProvingLog:
+    """A durable log whose `prove_holes_absent` answers from a set the test
+    controls -- the durable evidence a PostgreSQL log returns once no live
+    append can still commit a hole. Everything else forwards to `inner`."""
+
+    def __init__(self, inner: Any, proven: set[int]) -> None:
+        self._inner = inner
+        self.proven = proven
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def prove_holes_absent(self, hole_ids: tuple[int, ...]) -> frozenset[int]:
+        return frozenset(self.proven) & frozenset(hole_ids)
 
 
 async def _durable_position(container: Container) -> int:
@@ -522,10 +900,15 @@ async def test_the_durable_cursor_waits_below_an_id_the_log_has_not_committed() 
     assert await _durable_position(container) == 3
 
 
-async def test_a_hole_that_outlives_the_grace_is_an_aborted_append() -> None:
-    """An id that never commits (the append rolled back) must not pin the
-    resume point forever: once the hole has been seen for longer than
-    `durable_event_hole_grace_s`, the position moves past it."""
+async def test_an_unproven_hole_holds_the_cursor_no_matter_how_long_it_lingers() -> None:
+    """#2509 regression: a hole must never be crossed because it has been
+    open a while. Elapsed time is not evidence — a PostgreSQL transaction
+    can hold an allocated id past any timeout and commit it afterwards, and
+    the old 60 s grace crossed exactly that hole — so until the log proves
+    the id terminally absent, every tick keeps the durable position (and
+    the replay acknowledgement) just below it.
+    """
+    from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
     from maistro.events.invocations import ReplaySafety
     from maistro.events.trigger_store import TriggerDefinition
 
@@ -548,18 +931,16 @@ async def test_a_hole_that_outlives_the_grace_is_an_aborted_append() -> None:
 
     assert await container.process_durable_events() == 1
     assert await _durable_position(container) == 1
-
-    # Still within grace on the next tick: the position holds, and 3 is
-    # redelivered idempotently (deduped by the invocation store, so no call).
-    assert await container.process_durable_events() == 1
     assert delivered == [1, 3]
 
-    # The grace lapses with the hole still open.
-    container.durable_event_hole_grace_s = 0.0
-    cursor = await container.process_durable_events()
-
-    assert cursor == container.durable_event_cursor == 3
-    assert await _durable_position(container) == 3
+    # No matter how many ticks pass — which is what the old grace timer
+    # treated as an aborted append — the position never crosses the hole,
+    # and 3 keeps being redelivered only as the idempotent dedupe replay
+    # it already is (no new handler call lands).
+    for _ in range(10):
+        assert await container.process_durable_events() == 1
+        assert await _durable_position(container) == 1
+        assert await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 1
     assert delivered == [1, 3]
 
 
@@ -598,21 +979,196 @@ async def test_the_log_replay_acknowledgement_survives_a_restart(tmp_path: Path)
             await container2.db_pool.close()
 
 
-async def test_each_hole_gets_its_own_grace() -> None:
-    """Two open appends: the first lapsing must not let the position jump
-    past a second hole that was only just noticed."""
+async def test_only_durable_evidence_moves_the_cursor_past_a_hole() -> None:
+    """The position crosses a hole exactly when the log proves it terminally
+    absent, and never past the first hole still lacking proof (#2509)."""
     container = await _container()
-    container.durable_event_hole_grace_s = 10.0
+    log = _ProvingLog(container.durable_event_log, proven=set())
+    container.durable_event_log = log  # type: ignore[assignment]
 
-    # First tick: only hole 2 is visible below the cursor.
-    assert container._gap_safe_position(3, (2,), now=100.0) == 1
-    # Later tick: 2 is still open (past grace) and a fresh hole at 5 appeared.
-    assert container._gap_safe_position(6, (2, 5), now=111.0) == 4
-    # Later still: 5 also lapses; the position moves to the cursor.
-    assert container._gap_safe_position(6, (2, 5), now=122.0) == 6
-    # A hole that fills is forgotten, so a re-opened id restarts its grace.
-    assert container._gap_safe_position(6, (), now=123.0) == 6
-    assert container._gap_safe_position(6, (2,), now=124.0) == 1
+    # No evidence: pinned below the first hole.
+    assert await container._gap_safe_position(6, (2, 5)) == 1
+    # Proof that 2's append rolled back: 2 is crossed, the position stops
+    # below 5, whose append may still commit.
+    log.proven = {2}
+    assert await container._gap_safe_position(6, (2, 5)) == 4
+    # Both proven: the position reaches the cursor.
+    log.proven = {2, 5}
+    assert await container._gap_safe_position(6, (2, 5)) == 6
+    # A contiguous batch needs no proof at all.
+    assert await container._gap_safe_position(6, ()) == 6
+
+
+async def test_durable_evidence_advances_the_cursor_past_a_rolled_back_append() -> None:
+    """An append that will never commit — proven terminally absent by the
+    log's durable evidence, never by a timer — must not pin the resume
+    point forever: the position moves past it exactly when the evidence
+    exists, without redelivering anything the receipts already settled."""
+    from maistro.events.invocations import ReplaySafety
+    from maistro.events.trigger_store import TriggerDefinition
+
+    container = await _container()
+    delivered: list[int] = []
+    container.handler_caller = _record_ids_caller(delivered)  # type: ignore[assignment]
+    await container.trigger_store.add(
+        TriggerDefinition(
+            trigger_id="t1",
+            event_pattern="agent.*",
+            handler_url="http://handlers.invalid/agent",
+            replay_safety=ReplaySafety.IDEMPOTENT,
+            contract_ref="contract-v1",
+        )
+    )
+    inner = _HidingLog(container.durable_event_log, hidden={2})
+    log = _ProvingLog(inner, proven=set())
+    container.durable_event_log = log  # type: ignore[assignment]
+    for _ in range(3):
+        await inner.append("agent.created")
+
+    # Before evidence: pinned below the hole.
+    assert await container.process_durable_events() == 1
+    assert delivered == [1, 3]
+
+    # The log proves id 2's append rolled back: the position moves past it,
+    # 3 settles behind it, and nothing is delivered twice.
+    log.proven = {2}
+    assert await container.process_durable_events() == 3
+    assert delivered == [1, 3]
+    assert await _durable_position(container) == 3
+
+
+async def test_proof_of_one_hole_never_crosses_the_unproven_ids_behind_it() -> None:
+    """#2509 review: a hole report that collapsed a missing run to its first
+    id would let the position cross the rest of the run on that id's proof
+    alone. Ids 2 and 3 are both invisible while 4 is readable; only 2's append
+    is proven rolled back. 3 may still commit — its id was allocated by a
+    live transaction the proof never examined — so the position may pass 2
+    (its proof is in hand) but must stop just below 3, never ride 2's proof
+    up to 4."""
+    from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+    from maistro.events.invocations import ReplaySafety
+    from maistro.events.trigger_store import TriggerDefinition
+
+    container = await _container()
+    delivered: list[int] = []
+    container.handler_caller = _record_ids_caller(delivered)  # type: ignore[assignment]
+    await container.trigger_store.add(
+        TriggerDefinition(
+            trigger_id="t1",
+            event_pattern="agent.*",
+            handler_url="http://handlers.invalid/agent",
+            replay_safety=ReplaySafety.IDEMPOTENT,
+            contract_ref="contract-v1",
+        )
+    )
+    inner = _HidingLog(container.durable_event_log, hidden={2, 3})
+    log = _ProvingLog(inner, proven={2})
+    container.durable_event_log = log  # type: ignore[assignment]
+    for _ in range(4):
+        await inner.append("agent.created")
+
+    assert await container.process_durable_events() == 2
+    assert delivered == [1, 4]
+    assert await _durable_position(container) == 2
+    assert await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 2
+
+    # Unproven still: further ticks hold the same line.
+    assert await container.process_durable_events() == 2
+    assert await _durable_position(container) == 2
+    assert delivered == [1, 4]
+
+    # 3's append rolls back too: only now is the run crossed, on evidence
+    # for every skipped id, and 4 settles behind them without redelivery.
+    log.proven = {2, 3}
+    assert await container.process_durable_events() == 4
+    assert delivered == [1, 4]
+    assert await _durable_position(container) == 4
+
+
+class _WallClock:
+    """The wall clock a consumer module reads, advanced by hand."""
+
+    def __init__(self) -> None:
+        self.now = time.time()
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+async def test_elapsed_time_never_authorizes_crossing_an_unresolved_hole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2509 oracle 5: the regression this issue names is a position that
+    moves past an unresolved hole *because enough time has passed*. Every
+    other hole test ticks within milliseconds, so a re-introduced grace —
+    ``now - first_seen >= grace`` — clears all of them: executed against the
+    pre-fix sources, `..._no_matter_how_long_it_lingers` and the PostgreSQL
+    live-append oracle both pass. This test hands the module that owns
+    `_gap_safe_position` a wall clock of its own and turns it past any grace
+    a timer could plausibly use while the hole stays unproven. The position
+    must not move. When the append finally commits, the ordinary tick crosses
+    the id — its appearing is what moves the cursor, never the clock.
+    """
+    import maistro.container as container_module
+    from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+    from maistro.events.invocations import ReplaySafety
+    from maistro.events.trigger_store import TriggerDefinition
+
+    clock = _WallClock()
+    # The module's own `time` binding, not the global module (asyncio's loop
+    # clock and the cursor store's lease timestamps keep reading the real
+    # one). `raising=False`: a module with no wall clock to replace is the
+    # state this test protects — the attribute is added and ignored — while
+    # a module that re-grew a grace timer reads this clock instead.
+    monkeypatch.setattr(
+        container_module, "time", SimpleNamespace(time=clock, monotonic=clock), raising=False
+    )
+
+    container = await _container()
+    delivered: list[int] = []
+    container.handler_caller = _record_ids_caller(delivered)  # type: ignore[assignment]
+    await container.trigger_store.add(
+        TriggerDefinition(
+            trigger_id="t1",
+            event_pattern="agent.*",
+            handler_url="http://handlers.invalid/agent",
+            replay_safety=ReplaySafety.IDEMPOTENT,
+            contract_ref="contract-v1",
+        )
+    )
+    log = _HidingLog(container.durable_event_log, hidden={2})
+    container.durable_event_log = log  # type: ignore[assignment]
+    for _ in range(3):
+        await log.append("agent.created")
+
+    # The tick that first sees the hole.
+    assert await container.process_durable_events() == 1
+    assert delivered == [1, 3]
+
+    # Every later tick happens after that much more time has passed: a
+    # second, a minute (the removed grace), exactly 60 s, an hour, a day, a
+    # year. Unproven stays unproven at each of them.
+    elapsed = 0.0
+    for step in (1.0, 58.0, 1.0, 3_539.0, 82_800.0, 31_449_600.0):
+        clock.advance(step)
+        elapsed += step
+        held = f"after {elapsed:g}s with the hole unproven"
+        assert await container.process_durable_events() == 1, held
+        assert await _durable_position(container) == 1, held
+        assert (
+            await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 1
+        ), held
+    assert delivered == [1, 3]
+
+    # The append commits: the id is simply there on the next read, and the
+    # position crosses it on that alone.
+    log.hidden.clear()
+    assert await container.process_durable_events() == 3
+    assert delivered == [1, 3, 2]
+    assert await _durable_position(container) == 3
 
 
 # --- LLM providers (SPEC-070226-cb8d) -----------------------------------------
@@ -1193,7 +1749,7 @@ async def test_the_container_sweeps_abandoned_attempts() -> None:
 
     container = await _container()
     store = container.run_store
-    project_id = (await container.project_scope_store.create_root("recovery")).project_id
+    project_id = await _provisioned_root(container, "recovery")
     graph = Graph(
         workspace_id="recovery",
         project_id=project_id,
@@ -1241,7 +1797,7 @@ async def test_the_sweep_parks_the_reclaimed_attempts_logical_records() -> None:
 
     container = await _container()
     store = container.run_store
-    project_id = (await container.project_scope_store.create_root("recovery-park")).project_id
+    project_id = await _provisioned_root(container, "recovery-park")
     graph = Graph(
         workspace_id="recovery-park",
         project_id=project_id,
@@ -1284,6 +1840,61 @@ async def test_the_sweep_parks_the_reclaimed_attempts_logical_records() -> None:
     assert open_runs_sample["value"] >= 1
 
 
+async def test_parent_only_recovery_progress_consumes_budget() -> None:
+    from datetime import timedelta
+
+    from maistro.graph import Graph, Node
+    from maistro.runs.model import RunStatus
+
+    container = await _container()
+    store = container.run_store
+    project_id = await _provisioned_root(container, "recovery-budget")
+    graph = Graph(
+        workspace_id="recovery-budget",
+        project_id=project_id,
+        name="g",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_run(run.run_id, status)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_node_run(node_run.node_run_id, status)
+    attempt = await store.create_attempt(
+        node_run.node_run_id,
+        lease_holder="worker-budget",
+        lease_ttl=timedelta(seconds=30),
+    )
+    lease = attempt.execution_lease
+    assert lease is not None and lease.expires_at is not None
+    after_lapse = lease.expires_at + timedelta(seconds=1)
+    assert await store.reclaim_expired_attempts(now=after_lapse)
+
+    # The crash point between the heal's two durable writes: the NodeRun is
+    # already parked but the Run is still RUNNING. The sweep's only observable
+    # progress is the parent Run moving to WAITING — no NodeRun disposition,
+    # no accepted outcome — and that parent-only progress must still charge
+    # the repair budget instead of returning 0 over a state change it made.
+    parked_node = await store.transition_node_run(
+        node_run.node_run_id,
+        RunStatus.WAITING,
+        error=attempt.error,
+        expected_current_attempt_id=attempt.attempt_id,
+    )
+    assert parked_node.status is RunStatus.WAITING
+    assert (await store.get_run(run.run_id)).status is RunStatus.RUNNING
+
+    assert await container.recover_abandoned_attempts(now=after_lapse, limit=1) == 1
+    settled_node = await store.get_node_run(node_run.node_run_id)
+    settled_run = await store.get_run(run.run_id)
+    assert settled_node is not None and settled_node.status is RunStatus.WAITING
+    assert settled_run is not None and settled_run.status is RunStatus.WAITING
+
+    # The heal is complete: replaying the same unchanged facts charges nothing.
+    assert await container.recover_abandoned_attempts(now=after_lapse, limit=1) == 0
+
+
 async def test_the_sweep_survives_an_attempt_it_cannot_reconcile(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -1303,7 +1914,7 @@ async def test_the_sweep_survives_an_attempt_it_cannot_reconcile(
 
     container = await _container()
     store = container.run_store
-    project_id = (await container.project_scope_store.create_root("recovery-skew")).project_id
+    project_id = await _provisioned_root(container, "recovery-skew")
     graph = Graph(
         workspace_id="recovery-skew",
         project_id=project_id,
@@ -1332,6 +1943,294 @@ async def test_the_sweep_survives_an_attempt_it_cannot_reconcile(
     stuck = await store.get_node_run(node_run.node_run_id)
     assert stuck is not None and stuck.status is RunStatus.QUEUED
     assert "could not be reconciled" in caplog.text
+
+
+async def test_the_sweep_heals_a_reclaim_whose_reconciliation_was_interrupted() -> None:
+    """A crash between the sweep's two halves is repaired by the next tick (#1621).
+
+    The reclaim commits first — the Attempt settles ``CANCELLED`` with the
+    recovery marker — and the RECOVERED park is a second, separate write. A
+    process that died between them stranded CANCELLED Attempt / RUNNING
+    NodeRun / RUNNING Run forever: the reclaim never returns a settled
+    Attempt again, and the terminal replay only scanned COMPLETED Attempts.
+    The replay now includes reclaimed Attempts, so the next tick lands the
+    same park the interrupted tick would have — the healing the tick's own
+    contract promises.
+    """
+    from datetime import timedelta
+
+    from maistro.graph import Graph, Node
+    from maistro.runs.model import AttemptStatus, RunStatus
+
+    container = await _container()
+    store = container.run_store
+    project_id = await _provisioned_root(container, "recovery-heal")
+    graph = Graph(
+        workspace_id="recovery-heal",
+        project_id=project_id,
+        name="g",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_run(run.run_id, status)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_node_run(node_run.node_run_id, status)
+    attempt = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-D", lease_ttl=timedelta(seconds=30)
+    )
+    lease = attempt.execution_lease
+    assert lease is not None and lease.expires_at is not None
+    after_lapse = lease.expires_at + timedelta(seconds=1)
+
+    # The tick dies at the exact seam: the reclaim commits, then the process
+    # is gone before the park. The exception propagates out of the tick — the
+    # server cadence logs it and retries; what it retries on is asserted next.
+    original = store.reclaim_expired_attempts
+
+    async def reclaim_then_die(**kwargs: Any) -> list[Any]:
+        reclaimed = await original(**kwargs)
+        assert reclaimed, "the lease has lapsed; the reclaim must settle it"
+        raise RuntimeError("process died between the two halves")
+
+    store.reclaim_expired_attempts = reclaim_then_die  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeError, match="between the two halves"):
+            await container.recover_abandoned_attempts(now=after_lapse)
+    finally:
+        store.reclaim_expired_attempts = original  # type: ignore[method-assign]
+
+    # The crash's signature: the physical record settled, the logical records
+    # still claim the work is in flight.
+    settled = await store.get_attempt(attempt.attempt_id)
+    assert settled is not None and settled.status is AttemptStatus.CANCELLED
+    assert "worker-D" in (settled.error or "")
+    stranded_node = await store.get_node_run(node_run.node_run_id)
+    assert stranded_node is not None and stranded_node.status is RunStatus.RUNNING
+    stranded_run = await store.get_run(run.run_id)
+    assert stranded_run is not None and stranded_run.status is RunStatus.RUNNING
+
+    # The next tick heals it. Parking is not a settlement (#1850): the count
+    # stays 0 exactly as the interrupted-reclaim characterization pins, while
+    # the logical records land the park the dead tick never wrote.
+    healed = await container.recover_abandoned_attempts(now=after_lapse)
+    assert healed == 0
+    parked_node = await store.get_node_run(node_run.node_run_id)
+    assert parked_node is not None and parked_node.status is RunStatus.WAITING
+    parked_run = await store.get_run(run.run_id)
+    assert parked_run is not None and parked_run.status is RunStatus.WAITING
+
+    # Idempotent: nothing is left to replay.
+    assert await container.recover_abandoned_attempts(now=after_lapse) == 0
+
+
+async def test_replay_selection_answers_none_for_a_purged_node_run() -> None:
+    """A NodeRun deleted between the listing and the selection is not a crash.
+
+    `_reconcile_run_terminal_attempts` lists a Run's NodeRuns, then selects the
+    replayable Attempt per NodeRun; a retention purge can delete a listed
+    NodeRun in between. The selector must answer None — nothing to replay —
+    so the tick moves on instead of dying on a row it can no longer read
+    (#1621). The caller's `continue` on None is what makes the sweep survive
+    the race; raising here would abort the whole tick mid-page.
+    """
+    from datetime import UTC, datetime
+
+    container = await _container()
+    selected = await container._replayable_terminal_attempt(
+        "node-run-purged-before-selection",
+        moment=datetime.now(UTC),
+        allow_stranded_recovered=False,
+    )
+    assert selected is None
+
+
+async def test_the_replay_does_not_park_a_requested_cancellation() -> None:
+    """`is_reclaimed_attempt` keeps the replay inside recovery's lane (#1621).
+
+    CANCELLED is also what a person's cancellation records, and that
+    disposition belongs to the path that took it: replaying it as a RECOVERED
+    park would rewrite a record the request produced. Only the sweep's own
+    error marker qualifies a CANCELLED Attempt for the terminal replay.
+    """
+    from datetime import timedelta
+
+    from maistro.graph import Graph, Node
+    from maistro.runs.model import AttemptStatus, RunStatus
+
+    container = await _container()
+    store = container.run_store
+    project_id = await _provisioned_root(container, "recovery-asked")
+    graph = Graph(
+        workspace_id="recovery-asked",
+        project_id=project_id,
+        name="g",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_run(run.run_id, status)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_node_run(node_run.node_run_id, status)
+    attempt = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-E", lease_ttl=timedelta(seconds=30)
+    )
+    await store.transition_attempt(
+        attempt.attempt_id,
+        AttemptStatus.CANCELLED,
+        fencing_token=attempt.execution_lease.fencing_token if attempt.execution_lease else None,
+        error="cancelled at the caller's request",
+    )
+    from maistro.runs.lifecycle import is_reclaimed_attempt, reclaimed_attempt_error
+
+    forged_without_lease = attempt.model_copy(
+        update={
+            "status": AttemptStatus.CANCELLED,
+            "error": reclaimed_attempt_error("worker-E"),
+            "execution_lease": None,
+        }
+    )
+    assert not is_reclaimed_attempt(forged_without_lease)
+    after_lapse = (
+        attempt.execution_lease.expires_at + timedelta(seconds=1)
+        if attempt.execution_lease and attempt.execution_lease.expires_at
+        else None
+    )
+    assert after_lapse is not None
+
+    swept = await container.recover_abandoned_attempts(now=after_lapse)
+
+    assert swept == 0
+    left_node = await store.get_node_run(node_run.node_run_id)
+    assert left_node is not None and left_node.status is RunStatus.RUNNING
+    left_run = await store.get_run(run.run_id)
+    assert left_run is not None and left_run.status is RunStatus.RUNNING
+
+
+async def test_the_replay_does_not_park_under_a_live_retry() -> None:
+    """A reclaimed Attempt never overwrites a live retry's NodeRun (#1621).
+
+    The newest Attempt after a reclaim is often the retry it triggered: a
+    worker that noticed the park and claimed the node again. That Attempt's
+    unexpired lease is exactly what ``has_live_execution_lease`` guards with —
+    the replay must leave the node to its live holder, reclaimed predecessor
+    or not.
+    """
+    from datetime import timedelta
+
+    from maistro.graph import Graph, Node
+    from maistro.runs.model import RunStatus
+
+    container = await _container()
+    store = container.run_store
+    project_id = await _provisioned_root(container, "recovery-retry")
+    graph = Graph(
+        workspace_id="recovery-retry",
+        project_id=project_id,
+        name="g",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_run(run.run_id, status)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_node_run(node_run.node_run_id, status)
+
+    # First holder dies: its lease lapses and the sweep reclaims it, parking
+    # the logical records exactly as shipped.
+    first = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-F1", lease_ttl=timedelta(seconds=30)
+    )
+    assert first.execution_lease is not None and first.execution_lease.expires_at is not None
+    lapsed = first.execution_lease.expires_at + timedelta(seconds=1)
+    assert await container.recover_abandoned_attempts(now=lapsed) >= 1
+    parked = await store.get_node_run(node_run.node_run_id)
+    assert parked is not None and parked.status is RunStatus.WAITING
+
+    # A retry claims the node again with a live lease before the next tick.
+    retry = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-F2", lease_ttl=timedelta(seconds=30)
+    )
+    assert retry.execution_lease is not None and retry.execution_lease.expires_at is not None
+    while_retry_live = retry.execution_lease.expires_at - timedelta(seconds=1)
+
+    swept = await container.recover_abandoned_attempts(now=while_retry_live)
+
+    assert swept == 0
+    held = await store.get_node_run(node_run.node_run_id)
+    assert held is not None and held.status is RunStatus.WAITING
+
+
+async def test_replay_does_not_park_over_a_retry_committed_after_selection() -> None:
+    """A retry appearing after recovery's snapshot supersedes its stale decision."""
+    from datetime import timedelta
+
+    from maistro.graph import Graph, Node
+    from maistro.runs.model import AttemptStatus, RunStatus
+
+    container = await _container()
+    store = container.run_store
+    project_id = await _provisioned_root(container, "recovery-race")
+    graph = Graph(
+        workspace_id="recovery-race",
+        project_id=project_id,
+        name="g",
+        nodes=[Node(node_id="n1", node_type="agent")],
+    )
+    run = await store.create_run(graph, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_run(run.run_id, status)
+    node_run = await store.create_node_run(run.run_id, node_id="n1")
+    for status in (RunStatus.QUEUED, RunStatus.RUNNING):
+        await store.transition_node_run(node_run.node_run_id, status)
+    abandoned = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-race-old", lease_ttl=timedelta(seconds=30)
+    )
+    assert (
+        abandoned.execution_lease is not None and abandoned.execution_lease.expires_at is not None
+    )
+    after_lapse = abandoned.execution_lease.expires_at + timedelta(seconds=1)
+
+    original_reclaim = store.reclaim_expired_attempts
+
+    async def reclaim_then_die(**kwargs: Any) -> list[Any]:
+        reclaimed = await original_reclaim(**kwargs)
+        assert reclaimed
+        raise RuntimeError("interrupted after reclaim")
+
+    store.reclaim_expired_attempts = reclaim_then_die  # type: ignore[method-assign]
+    try:
+        with pytest.raises(RuntimeError, match="after reclaim"):
+            await container.recover_abandoned_attempts(now=after_lapse)
+    finally:
+        store.reclaim_expired_attempts = original_reclaim  # type: ignore[method-assign]
+
+    # A retry commits after the interrupted reclaim, superseding the reclaimed
+    # Attempt. Recovery must observe the newer Attempt and leave the NodeRun and
+    # its Run RUNNING instead of parking over the stale disposition.
+    retry = await store.create_attempt(
+        node_run.node_run_id, lease_holder="worker-race-new", lease_ttl=timedelta(hours=1)
+    )
+    await store.transition_attempt(
+        retry.attempt_id,
+        AttemptStatus.RUNNING,
+        fencing_token=(
+            retry.execution_lease.fencing_token if retry.execution_lease is not None else None
+        ),
+    )
+
+    await container.recover_abandoned_attempts(now=after_lapse)
+
+    attempts = await store.list_attempts(node_run.node_run_id)
+    assert retry.attempt_id == attempts[-1].attempt_id
+    assert attempts[-1].status is AttemptStatus.RUNNING
+    current_node = await store.get_node_run(node_run.node_run_id)
+    assert current_node is not None and current_node.status is RunStatus.RUNNING
+    current_run = await store.get_run(run.run_id)
+    assert current_run is not None and current_run.status is RunStatus.RUNNING
 
 
 # --- #231: the schedule admitter is wired, not left for callers to build ----
@@ -1462,12 +2361,20 @@ async def test_audit_log_wiring_prefers_postgres_and_upgrades_its_schema() -> No
             "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS signing_key_id TEXT NOT NULL DEFAULT ''",
             "ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS proof_type TEXT NOT NULL DEFAULT ''",
         ]
-        assert conn.statements[6] == (
+        # #69: the Sentinel decision-envelope columns ride the same idempotent
+        # bootstrap upgrade, before any index DDL.
+        decision_alters = [
+            f"ALTER TABLE audit_log ADD COLUMN IF NOT EXISTS {name} {definition}"
+            for name, definition in DECISION_COLUMNS.items()
+        ]
+        assert conn.statements[6 : 6 + len(decision_alters)] == decision_alters
+        scope_at = 6 + len(decision_alters)
+        assert conn.statements[scope_at] == (
             "CREATE INDEX IF NOT EXISTS ix_audit_log_scope ON audit_log (org_id, timestamp)"
         )
         # The page indexes `get_page` needs: wiring is the only thing that can
         # create them on a database the migration chain never touched.
-        assert conn.statements[7:] == [
+        assert conn.statements[scope_at + 1 :] == [
             f"CREATE INDEX IF NOT EXISTS {name} ON audit_log ({', '.join(fields)})"
             for name, fields in AUDIT_PAGE_INDEXES.items()
         ]

@@ -428,6 +428,19 @@ jobs:
         env:
           MAISTRO_REQUIRE_PG_LEGS: "1"
         run: uv run pytest packages/maistro-core/tests/goals -v --tb=short
+      # The per-Workspace working log (#301, M4-H/#105). Same contract as the
+      # Goal step above: the conformance suite's PostgreSQL leg and the
+      # migration-072 schema agreement must not silently skip in the one job
+      # that owns a real server — before 072 a `postgresql://` deployment's
+      # observation log was the in-process store, so a skip here is exactly
+      # how that would come back.
+      - name: Working-memory log conforms across memory, SQLite and PostgreSQL
+        env:
+          MAISTRO_REQUIRE_PG_LEGS: "1"
+        run: |
+          uv run pytest packages/maistro-core/tests/memory/test_working_log_store_conformance.py \
+            packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py \
+            packages/maistro-core/tests/memory/test_working_memory.py -v --tb=short
       # The #851 Canvas supported-path E2E lives under maistro-server/tests,
       # whose only CI invocations (`test` here, the coverage combine job in
       # quality.yml) have no PostgreSQL service — so without this step the
@@ -688,7 +701,7 @@ jobs:
           cache-dependency-path: |
             packages/hive-conductor/frontend/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
-      - run: npm ci && npm run lint && npm run build
+      - run: npm config set audit-level=high && npm ci && npm run lint && npm run build
         working-directory: packages/hive-conductor/frontend
       # Frontend entity types are generated from the backend's OpenAPI document
       # and committed (#1048). Regenerating both and diffing makes a backend
@@ -700,7 +713,7 @@ jobs:
           uv run python scripts/dump-hive-openapi.py
           npm --prefix packages/hive-conductor/frontend run gen:api
           git diff --exit-code -- packages/hive-conductor/frontend/src/api/types.gen.ts
-      - run: npm ci && npm run test:ci
+      - run: npm config set audit-level=high && npm ci && npm run test:ci
         working-directory: packages/maistro-canvas/frontend
       - run: npm run lint
         working-directory: packages/maistro-canvas/frontend

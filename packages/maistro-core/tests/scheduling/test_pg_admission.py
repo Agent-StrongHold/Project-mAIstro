@@ -17,7 +17,6 @@ from maistro.runs.sources import canonical_occurrence_instant
 from maistro.scheduling.admission import ScheduleRunAdmitter
 from maistro.scheduling.model import OverlapPolicy, Schedule
 from maistro.scheduling.pg_store import PgScheduleStore
-from maistro.workspaces.pg_store import PgWorkspaceStore
 
 NOON = datetime(2026, 8, 21, 12, 0, tzinfo=UTC)
 
@@ -32,12 +31,12 @@ async def test_two_admitters_concurrently_claim_each_due_occurrence_once(
 
     workspace = f"issue-220-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
-    await PgWorkspaceStore(pg_pool, project_store=projects).create(
-        creator_user_id="issue-220-owner",
-        name="Concurrent schedule",
-        workspace_id=workspace,
-    )
-    root = await projects.root_for_workspace(workspace)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    from maistro.testing.postgres import provision_workspace
+
+    await provision_workspace(pg_pool, workspace)
+    root = await projects.create_root(workspace)
     project = await projects.create(
         workspace_id=workspace,
         parent_project_id=root.project_id,
@@ -127,12 +126,12 @@ async def test_admitters_on_opposite_sides_of_a_timezone_edit_claim_each_instant
 
     workspace = f"issue-850-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
-    await PgWorkspaceStore(pg_pool, project_store=projects).create(
-        creator_user_id="issue-850-owner",
-        name="Timezone-edit race",
-        workspace_id=workspace,
-    )
-    root = await projects.root_for_workspace(workspace)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    from maistro.testing.postgres import provision_workspace
+
+    await provision_workspace(pg_pool, workspace)
+    root = await projects.create_root(workspace)
     project = await projects.create(
         workspace_id=workspace,
         parent_project_id=root.project_id,

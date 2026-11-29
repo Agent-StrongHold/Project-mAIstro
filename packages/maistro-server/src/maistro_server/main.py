@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -34,7 +35,7 @@ from maistro.observability.logging import configure_logging
 from maistro.observability.middleware import RequestIDMiddleware
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
-from maistro.tasks.execution import TaskAttemptExecutor
+from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.http_contract import (
     IDEMPOTENCY_KEY_HEADER,
     WORKSPACE_ID_HEADER,
@@ -45,6 +46,10 @@ from maistro.tasks.progress_webhook import ProgressWebhookNotifier
 from maistro.tasks.queue import configure_task_queue, get_task_queue, reset_task_queue
 from maistro.tasks.runner import TaskRunner
 from maistro.types.config import AgentConfig, ModelBindingConfig, SecurityConfig
+from maistro_server.abandoned_attempt_recovery import (
+    start_abandoned_attempt_recovery,
+    stop_abandoned_attempt_recovery,
+)
 from maistro_server.api import (
     a2a,
     canvas,
@@ -55,6 +60,7 @@ from maistro_server.api import (
     metrics,
     models,
     runs,
+    strikes,
     tasks,
     user_model,
     webhooks,
@@ -121,6 +127,40 @@ except importlib.metadata.PackageNotFoundError:
 
 # Graceful shutdown drain timeout (seconds)
 SHUTDOWN_DRAIN_TIMEOUT = 30.0
+
+#: Upper bound on one lifespan-teardown phase that owns no internal deadline
+#: (#2249). Sandbox destroys (one bounded docker call each, but the loop over
+#: many containers is not), the shared-client close, the container release and
+#: the engine disposal each awaited as long as their dependency pleased — and
+#: on a host whose docker daemon or database is wedged, which is exactly the
+#: drain-window condition the soak harness runs under, that is forever. One
+#: stuck phase held the whole shutdown open until the container's grace
+#: deadline ended in SIGKILL. A phase the deadline cancels is logged and
+#: shutdown proceeds: the process is exiting anyway, so abandoning its
+#: cleanup is strictly better than never exiting.
+TEARDOWN_PHASE_TIMEOUT = 10.0
+
+
+async def _teardown_phase(phase: str, step: Callable[[], Awaitable[object]]) -> None:
+    """Run one shutdown step under a hard deadline; never let it stop shutdown.
+
+    `wait_for` cancels the step at the deadline — the honest disposition for
+    a cleanup that will not finish — and every other failure is logged and
+    swallowed: shutdown must proceed even when a phase fails or hangs, the
+    same best-effort contract `_drain_queue_singleton` already follows.
+    """
+    try:
+        await asyncio.wait_for(step(), TEARDOWN_PHASE_TIMEOUT)
+    except asyncio.CancelledError:
+        raise
+    except TimeoutError:
+        await logger.awarning(
+            "lifespan_teardown_phase_timeout",
+            phase=phase,
+            timeout_s=TEARDOWN_PHASE_TIMEOUT,
+        )
+    except Exception:
+        await logger.aerror("lifespan_teardown_phase_failed", phase=phase, exc_info=True)
 
 
 def _validate_startup(settings: Settings) -> None:
@@ -295,19 +335,37 @@ def _router_api_key() -> str:
 def _gateway_credential(settings: Settings) -> str:
     """The credential the deployment's gateway actually authenticates (#1824).
 
-    The bundled proxy authenticates with its master key; an external gateway
-    (LITELLM_BASE_URL pointed off-stack) authenticates with the key the
-    operator states for it, `LITELLM_API_KEY` — the same derivation the
-    shipped compose file applies when it fills the containers' environment:
-    `LITELLM_API_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY}}`. Server
-    construction used to read only the bundled `LITELLM_MASTER_KEY` setting,
-    so a stack switched to an external gateway kept presenting the bundled
-    proxy's key to it and every governed call came back 401. The physical key
-    registered as the scoped `model.chat` gateway credential and the one the
-    roster-facing endpoint carries are resolved here, once, together — the
-    two doors cannot disagree (and neither value is ever logged).
+    Resolved through the one effective-key precedence matrix
+    (`maistro.config.gateway_key.effective_gateway_key`, #2247) — the same
+    contract Hive's `effective_llm_gateway_key` resolves through — so a
+    deployment that states both `MAISTRO_LLM_API_KEY` and `LITELLM_API_KEY`
+    cannot end up with the engine authenticating as one caller and Hive as
+    another. This composition has no vault, so its legs are: env
+    `MAISTRO_LLM_API_KEY` → env `LITELLM_API_KEY` → env `LITELLM_PROXY_KEY`
+    → the bundled master key (`LITELLM_MASTER_KEY`, what `LiteLLMSettings`
+    reads). The bundled proxy authenticates with its master key; an external
+    gateway (`LITELLM_BASE_URL` pointed off-stack) authenticates with the key
+    the operator states for it. Server construction used to read only the
+    bundled `LITELLM_MASTER_KEY` setting, so a stack switched to an external
+    gateway kept presenting the bundled proxy's key to it and every governed
+    call came back 401. Nothing here synthesizes a credential: an unconfigured
+    deployment resolves to `""`, which the scoped credential bootstrap treats
+    as no credential at all — fail-closed, never a placeholder. The physical
+    key registered as the scoped `model.chat` gateway credential and the one
+    the roster-facing endpoint carries are resolved here, once, together —
+    the two doors cannot disagree (and neither value is ever logged).
     """
-    return os.getenv("LITELLM_API_KEY") or settings.litellm.master_key
+    from maistro.config.gateway_key import effective_gateway_key
+
+    return (
+        effective_gateway_key(
+            maistro_key=os.getenv("MAISTRO_LLM_API_KEY"),
+            litellm_key=os.getenv("LITELLM_API_KEY"),
+            proxy_alias=os.getenv("LITELLM_PROXY_KEY"),
+            master_alias=settings.litellm.master_key,
+        )
+        or ""
+    )
 
 
 async def _stop_canvas_job_runner(handle: Any) -> None:
@@ -557,6 +615,8 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
                 governed_egress=governed_egress,
                 workspace_id=settings.workspace_id,
                 router=container.llm_router,
+                warden=container.warden,
+                sentinel=container.sentinel,
             )
         },
     )
@@ -721,10 +781,13 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         progress_webhook=progress_wh,
         # Same store the admitter files Runs in, so a task's NodeRun and
         # Attempt land under the Run `POST /tasks` already returned (#143).
-        attempts=TaskAttemptExecutor(run_store),
+        # The TTL is collectable because this lifespan also ticks
+        # `recover_abandoned_attempts` (#232). Without the tick a leased
+        # Attempt whose worker died would stay RUNNING forever.
+        attempts=TaskAttemptExecutor(run_store, lease_ttl=DEFAULT_TASK_LEASE_TTL),
     )
     await _runner.start()
-
+    start_abandoned_attempt_recovery(container)
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
@@ -733,7 +796,6 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # an in-process spine cannot see admitted Runs, the same refusal the
     # maistro-canvas-worker service makes for the same reason.
     canvas_runner = await _start_canvas_job_runner(app, settings, container, spine_pool)
-
     await logger.ainfo("maistro_engine_started", version=APP_VERSION)
 
     # No signal handler is installed here. Uvicorn owns SIGTERM/SIGINT for the
@@ -750,6 +812,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Stop before draining the runner and dropping the spine, so a tick
+        # cannot reclaim against a store this process is tearing down.
+        await stop_abandoned_attempt_recovery()
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
         # (`SHUTDOWN_DRAIN_TIMEOUT`), tasks the deadline cancels are marked
@@ -762,11 +827,11 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         await _stop_canvas_job_runner(canvas_runner)
         container = getattr(app.state, "container", None)
         if container is not None:
-            try:
-                await container.flush_usage_log()
-            except Exception:
-                await logger.aerror("usage_log_flush_failed", exc_info=True)
-            await container.aclose()
+            # Best-effort and bounded (#2249): a wedged usage-log flush or a
+            # container release stuck on a draining store connection must not
+            # hold the shutdown open past the process's grace period.
+            await _teardown_phase("usage_log_flush", container.flush_usage_log)
+            await _teardown_phase("container_aclose", container.aclose)
 
         # Drop the queue singleton after draining, so a later lifespan in the same
         # interpreter can install a fresh one. Startup refuses to replace a queue
@@ -792,16 +857,20 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         except ImportError:
             pass
         else:
-            await cleanup_all_containers()
+            # Bounded as a whole (#2249): each destroy is a bounded docker
+            # call, but the loop over many containers is not, and a docker
+            # daemon that stopped answering during the drain window must not
+            # stop the process from exiting.
+            await _teardown_phase("sandbox_cleanup", cleanup_all_containers)
 
         # Release pooled outbound connections. After the runner has drained, so
         # in-flight tasks still have their client.
-        await aclose_shared_clients()
+        await _teardown_phase("shared_clients_close", aclose_shared_clients)
 
         # Dispose database engine
         engine = memory_store.get_engine()
         if engine:
-            await engine.dispose()
+            await _teardown_phase("engine_dispose", engine.dispose)
         memory_store.reset_engine_cache()
 
         await logger.ainfo("maistro_engine_stopped")
@@ -956,6 +1025,14 @@ app.include_router(a2a.router)
 API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
+app.include_router(strikes.router, prefix=API_V1_PREFIX)
+# Keep the admin handlers reachable for static analysis: include_router alone
+# does not count as a use of the decorated callables (#2315).
+_ = (
+    strikes.unlock_strikes,
+    strikes.enable_strikes,
+    strikes.remove_strikes,
+)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.

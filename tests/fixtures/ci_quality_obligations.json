@@ -79,6 +79,10 @@
         {
           "name": "enumeration coverage (derived control lists \u2014 ratchet)",
           "sha256": "ec68bc63673dd0dae83ddf763d099bb6154acf7c947aaa0201c46c221f1c24c1"
+        },
+        {
+          "name": "Conductor API/UI permission matrix",
+          "sha256": "ca0a407d9c18712e47f1a85a2392850a0da2d735a739035411df460d0b7d6132"
         }
       ]
     },
@@ -174,7 +178,7 @@
       "steps": [
         {
           "name": "vulture (dead-code; confidence \u2265 60 \u2014 per-identity ledger)",
-          "sha256": "c6bdf3569718a2577fa947caa279fd21c28ca9757e9ac25c861a12f89e19d9d2"
+          "sha256": "9886cf602b8a5662d0d442446aef3f6b069d6759213d54ce318414c93a67792c"
         }
       ]
     },
@@ -544,9 +548,9 @@
   },
   "age_step_sha256": "0d31883f5ff7314c52dbfafb7334dcdfbe07190894cd2b96234b6209ab163875",
   "coverage_jobs": {
-    "coverage-unit": "81c343adca11aa9e82f74aa6c891a4707a9e6a64109194f83fe274c23a0cbe9e",
+    "coverage-unit": "f599b26a91798c9db0fcb0a1cdbe88ebc852c98d1d87566da54f2aa4b38940c8",
     "coverage-archive": "c2e6d0aecd422d0456f6e8c42aa00afd6797099d1cef810f1fc725b61f688a09",
-    "coverage-postgres": "4640a42df2bf206ed62586d2ca8fb1b14ffefb84b1e07052933b95fee817a809",
-    "coverage-gate": "7211a89d2b91b3de6d79187c0ae4a1a7f1a96087e3310e5859a602abd89e1cf2"
+    "coverage-postgres": "600193580c77e9b5f88408dcdb344de172222f8f1863c3cd552eec99ce7f187d",
+    "coverage-gate": "f4098c38696dfa3d79ff376bcb5d626f5389f97630af1029065b2f1b4d0885da"
   }
 }

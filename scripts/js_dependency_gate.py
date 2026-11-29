@@ -244,10 +244,13 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
         reason=(
             "A test runner's job is reading the source tree it tests; the "
             "sensitive-file heuristic fires on test-file traversal. Dev-only "
-            "dependency, never shipped."
+            "dependency, never shipped. 5.1.1 re-reviewed (patch release): "
+            "the rule fires on the same five benign literals as 5.1.0 — the "
+            "'.env' serve deny-list (VITE_DEFAULT_FS_DENY) and process.env define "
+            "normalization — not on new behavior."
         ),
         expires="2027-11-04",
-        versions=("5.0.5", "5.1.0"),
+        versions=("5.0.5", "5.1.0", "5.1.1"),
     ),
     ("vite", "threat-filesystem-read"): Exception(
         reason=(
@@ -450,13 +453,16 @@ LICENSE_EXCEPTIONS: dict[tuple[str, str], Exception] = {
         reason=(
             "Same license situation as axe-core itself, which this Playwright "
             "binding embeds: MPL-2.0 on the registry manifest at 4.10.2 (pre "
-            "-bump) exactly as at 4.14.0 — the #2445 bump only made the "
-            "lockfile record it. File-level weak copyleft consumed unmodified "
-            "as non-shipped e2e test tooling; no source obligation arises for "
-            "this repo. Re-triage on expiry or on the next lockfile bump."
+            "-bump) exactly as at 4.14.0 and 4.14.1 — the #2445 bump only "
+            "made the lockfile record it, and the #2599 patch bump kept the "
+            "license unchanged (npm view re-checked at this triage, whose "
+            "dist.integrity equals the lockfile's sha512). File-level weak "
+            "copyleft consumed unmodified as non-shipped e2e test tooling; "
+            "no source obligation arises for this repo. Re-triage on expiry "
+            "or on the next lockfile bump."
         ),
         expires="2027-11-21",
-        versions=("4.14.0",),
+        versions=("4.14.1",),
     ),
 }
 

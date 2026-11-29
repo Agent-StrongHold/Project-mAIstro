@@ -4,7 +4,6 @@
   "unreachable": [
     "@flat/hive-conductor/services.canonical_corpus",
     "@flat/hive-conductor/services.chatbot_integration",
-    "@flat/hive-conductor/services.entra_entitlements",
     "@flat/hive-conductor/services.eval_bootstrap",
     "@flat/hive-conductor/services.hill_climber",
     "@flat/hive-conductor/services.pg_persisted",
@@ -62,8 +61,6 @@
     "maistro.security.auth_demo_cookie",
     "maistro.security.auth_jwt",
     "maistro.security.auth_static",
-    "maistro.security.guardrail",
-    "maistro.security.strike_recovery",
     "maistro.security.task_policy",
     "maistro.security.trust_boundary",
     "maistro.security.warden.flag_response",

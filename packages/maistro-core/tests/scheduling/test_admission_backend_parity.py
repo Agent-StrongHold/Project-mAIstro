@@ -71,24 +71,13 @@ async def backend(
                 msg = "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty"
                 raise RuntimeError(msg)
             pytest.skip("MAISTRO_TEST_PG_DSN is not set")
-        pool = pg_pool
-        # This conformance fixture owns its PostgreSQL workspace as well as
-        # the schedule/run tables. The shared pool fixture intentionally does
-        # not truncate canonical_workspaces; provision the deterministic
-        # identity when absent and recreate its root after project-table
-        # cleanup before wiring the execution spine.
-        from maistro.projects.pg_scope_store import PgProjectScopeStore
-        from maistro.workspaces.pg_store import PgWorkspaceStore
+        from maistro.testing.postgres import provision_workspace
 
-        project_store = PgProjectScopeStore(pool)
-        workspace_store = PgWorkspaceStore(pool, project_store=project_store)
-        if await workspace_store.get(WORKSPACE) is None:
-            await workspace_store.create(
-                creator_user_id="issue-46-parity-owner",
-                name="Issue 46 parity",
-                workspace_id=WORKSPACE,
-            )
-        await project_store.create_root(WORKSPACE)
+        pool = pg_pool
+        # Priming the spine goes through the admission fence (#37), so the
+        # Workspace is provisioned first, by the caller, exactly like the
+        # container provisions its configured Workspace before wiring.
+        await provision_workspace(pg_pool, WORKSPACE)
     try:
         (
             projects,

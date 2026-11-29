@@ -19,7 +19,11 @@ caller who already held a pool had no way to reach the durable stores at all.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -54,6 +58,19 @@ def _config(url: str = "memory://") -> AgentConfig:
     return AgentConfig(router_api_key="test-key", database_url=url)
 
 
+class _WallClock:
+    """The wall clock the consumer module reads, advanced by hand."""
+
+    def __init__(self) -> None:
+        self.now = time.time()
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
 @pytest.fixture
 async def wire():
     """Build containers and close the SQLite connections they open.
@@ -80,10 +97,17 @@ async def wire():
 
 
 @pytest.fixture
-async def pg_pool():
+async def pg_pool(canonical_event_schema: str):
     import asyncpg
 
-    pool = await asyncpg.create_pool(_require_postgres(), min_size=1, max_size=4)
+    # Canonical Events require the official migration even while this suite
+    # still exercises runtime setup for the separate legacy delivery tables.
+    pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=4,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
     try:
         yield pool
     finally:
@@ -102,7 +126,11 @@ class TestPoolSelectsThePostgresStores:
 
     async def test_the_wired_stores_reach_the_server(self, pg_pool, wire):
         """Types alone would pass against a store holding a dead pool."""
-        await pg_pool.execute("TRUNCATE handler_invocations, trigger_definitions, event_log")
+        # No TRUNCATE here: the `canonical_event_schema` fixture provisions a
+        # pristine schema per test (revision 030 via Alembic, the schema
+        # authority this branch establishes), so every table this test
+        # touches starts empty. The legacy delivery tables do not even exist
+        # until `wire`'s runtime setup creates them below (#1871).
         container = await wire(_config(), pg_pool=pg_pool)
 
         appended = await container.durable_event_log.append("task.created", entity_id="e1")
@@ -113,14 +141,27 @@ class TestPoolSelectsThePostgresStores:
         ]
 
     async def test_wiring_creates_the_schema_it_needs(self, pg_pool, wire):
-        """A container wired against a database that has never run migrations
-        004 and 036 must still come up: `_wire_pg_durable_events` calls
-        `ensure_event_schema` once for all four stores."""
-        await pg_pool.execute(
-            "DROP TABLE IF EXISTS "
-            "handler_invocations, trigger_definitions, event_log, consumer_cursors"
+        """Legacy delivery setup remains unchanged by the canonical Event cut.
+
+        Revision 030 is already applied by the pool fixture. The separate
+        legacy delivery tables still use `_wire_pg_durable_events`' runtime
+        setup until their own migration-authority cut is completed.
+        """
+        legacy_tables = [
+            "handler_invocations",
+            "trigger_definitions",
+            "event_log",
+            "consumer_cursors",
+        ]
+        catalogue_query = (
+            "SELECT tablename FROM pg_tables "
+            "WHERE schemaname = current_schema() AND tablename = ANY($1::text[])"
         )
+        assert not await pg_pool.fetch(catalogue_query, legacy_tables)
         container = await wire(_config(), pg_pool=pg_pool)
+        assert {
+            row["tablename"] for row in await pg_pool.fetch(catalogue_query, legacy_tables)
+        } == set(legacy_tables)
 
         await container.handler_invocation_store.get_or_create("t1", 1)
         assert len(await container.handler_invocation_store.list_for_event(1)) == 1
@@ -175,7 +216,9 @@ class TestTheAuditStoreComesUpToo:
     where the audit half of the wiring contract is proved.
     """
 
-    async def test_wiring_creates_the_audit_table_it_needs(self, pg_pool, wire):
+    async def test_wiring_creates_the_audit_table_it_needs(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """Wiring must create the schema it needs, for the audit store too.
 
         The Container wires the PostgreSQL audit store on the pool (#122) and
@@ -187,7 +230,11 @@ class TestTheAuditStoreComesUpToo:
         from maistro.persistence.pg_audit import PgAuditLog
         from maistro.types.security import AuditEntry
 
-        await pg_pool.execute("DROP TABLE IF EXISTS audit_log")
+        # The reset must name the fixture's schema explicitly. Unqualified, the
+        # name resolves along the pool's search_path past the fresh canonical
+        # schema into the shared public one, dropping the migrated table every
+        # later suite in this pytest process truncates through tests/conftest.
+        await pg_pool.execute(f'DROP TABLE IF EXISTS "{canonical_event_schema}".audit_log')
         container = await wire(_config(), pg_pool=pg_pool)
 
         assert isinstance(container.audit_log, PgAuditLog)
@@ -233,11 +280,15 @@ class TestTheAuditStoreComesUpToo:
         }
         assert expected <= present
 
-    async def test_the_audit_table_is_readable_after_the_wiring(self, pg_pool, wire):
+    async def test_the_audit_table_is_readable_after_the_wiring(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """The store reads back what it wrote, on the table it just created."""
         from maistro.types.security import AuditEntry
 
-        await pg_pool.execute("DROP TABLE IF EXISTS audit_log")
+        # Schema-qualified for the same reason as the test above: an
+        # unqualified drop would fall through to the shared public schema.
+        await pg_pool.execute(f'DROP TABLE IF EXISTS "{canonical_event_schema}".audit_log')
         container = await wire(_config(), pg_pool=pg_pool)
 
         await container.audit_log.log(
@@ -312,7 +363,9 @@ class TestTheOtherTwoBackendsAreUnchanged:
 
         assert isinstance(container.durable_event_log, PgEventLog)
 
-    async def test_wiring_a_bare_pool_also_creates_the_goal_schema(self, pg_pool, wire):
+    async def test_wiring_a_bare_pool_also_creates_the_goal_schema(
+        self, pg_pool, wire, canonical_event_schema: str
+    ):
         """The Container composes Goals on the pool too (#1572), and a Goal
         store that refused a database without migration 063 used to kill the
         whole Container before the event schema existed — every test in this
@@ -323,11 +376,16 @@ class TestTheOtherTwoBackendsAreUnchanged:
         from maistro.goals import GoalRevisionDraft
         from maistro.goals.pg_store import PgGoalStore
 
-        # Put the pool's database back to bare first: earlier tests in this
-        # file wired Containers, and wiring now creates the Goal tables.
+        # Reset to bare inside the fixture's schema: each test starts from one
+        # fresh canonical schema, so the qualified drop re-states the premise
+        # (wiring, not the fixture, creates the Goal tables) without the
+        # unqualified names falling through search_path into the shared public
+        # schema and taking out the migrated Goal tables for later suites.
         await pg_pool.execute(
-            "DROP TABLE IF EXISTS "
-            "canonical_goal_transitions, canonical_goal_revisions, canonical_goals"
+            f"DROP TABLE IF EXISTS "
+            f'"{canonical_event_schema}".canonical_goal_transitions, '
+            f'"{canonical_event_schema}".canonical_goal_revisions, '
+            f'"{canonical_event_schema}".canonical_goals'
         )
 
         container = await wire(_config(), pg_pool=pg_pool)
@@ -341,3 +399,446 @@ class TestTheOtherTwoBackendsAreUnchanged:
         )
         read = await container.goal_store.get_goal(goal.goal_id)
         assert read is not None and read.current_revision == 1
+
+
+class TestTheDurableCursorNeverSkipsALateCommit:
+    """#2509, end to end on real PostgreSQL.
+
+    `BIGSERIAL` allocates an id inside the appending transaction, so an
+    append that is slow to commit leaves a lower id invisible while a
+    higher one is readable. The durable cursor must never persist past
+    that hole while the appending transaction can still commit — no
+    elapsed-time grace is allowed to decide for it — and after the append
+    commits, the ordinary production tick must deliver the late id exactly
+    once, alongside the id that settled ahead of it.
+    """
+
+    @staticmethod
+    def _ids_caller(sink: list[int]):
+        async def _caller(trigger: object, event: Any) -> None:
+            sink.append(event.id)
+
+        return _caller
+
+    @pytest.mark.parametrize(
+        "elapsed_between_ticks",
+        [0.0, 86_400.0],
+        ids=["ticks-at-once", "a-day-between-ticks"],
+    )
+    async def test_a_hole_a_live_append_may_still_commit_holds_the_cursor(
+        self, pg_pool, wire, monkeypatch, elapsed_between_ticks, canonical_event_schema
+    ) -> None:
+        """The issue's oracle is two containers ticking *after > grace*. The
+        first parameterisation is the oracle as first written — every tick
+        within milliseconds of the hole opening, which the pre-fix 60 s grace
+        also survived. The second turns the consumer module's own wall clock
+        a day forward before every tick: no grace a timer could plausibly
+        use is still running, and the cursor must hold all the same, because
+        the appending transaction — real, on a second connection — can still
+        commit. The lease clocks are untouched; only the module that owns
+        `_gap_safe_position` reads the hand-turned one."""
+        import asyncpg
+
+        import maistro.container as container_module
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        # No TRUNCATE: the `canonical_event_schema` fixture provisions a
+        # pristine schema per test, so the hole math below reads ids 1..3 off
+        # a fresh log whose BIGSERIAL sequences have never advanced — the
+        # freshness the removed `TRUNCATE ... RESTART IDENTITY` provided,
+        # now owned by the fixture instead of each test (#1871).
+        clock = _WallClock()
+        if elapsed_between_ticks:
+            # The module's own `time` binding, not the global module, and
+            # `raising=False`: a module with no wall clock is the state this
+            # protects; one that re-grew a grace timer reads this clock.
+            monkeypatch.setattr(
+                container_module,
+                "time",
+                SimpleNamespace(time=clock, monotonic=clock),
+                raising=False,
+            )
+
+        def time_passes() -> None:
+            clock.advance(elapsed_between_ticks)
+
+        container = await wire(_config(), pg_pool=pg_pool)
+        replica = await wire(_config(), pg_pool=pg_pool)
+        delivered: list[int] = []
+        replica_delivered: list[int] = []
+        container.handler_caller = self._ids_caller(delivered)
+        replica.handler_caller = self._ids_caller(replica_delivered)
+        # A sendable handler_url (the injected caller never dials it): an
+        # empty target settles as a pre-send refusal, which would advance
+        # the cursor without any dispatch this test is meant to observe.
+        await container.trigger_store.add(
+            TriggerDefinition(
+                trigger_id="t1",
+                event_pattern="agent.*",
+                handler_url="http://handlers.invalid/agent",
+                replay_safety=ReplaySafety.IDEMPOTENT,
+                contract_ref="contract-v1",
+            )
+        )
+
+        await container.durable_event_log.append("agent.created")  # id 1
+        # The live-append holder joins the fixture's schema: a bare DSN
+        # resolves `event_log` through public, a database the test's stores
+        # never write (#1871's isolated-schema fixture).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
+        try:
+            await holder.execute("BEGIN")
+            inflight_id = await holder.fetchval(
+                "INSERT INTO event_log (event_type, created_at) "
+                "VALUES ('agent.created', 0) RETURNING id"
+            )
+            assert inflight_id == 2
+            await container.durable_event_log.append("agent.created")  # id 3, ahead of 2
+
+            # Two ordinary production ticks while id 2 can still commit —
+            # in the second parameterisation, each a day after the last:
+            # both settle 3's receipts but the durable cursor — here and on
+            # the log's own replay acknowledgement — never passes id 1.
+            time_passes()
+            assert await container.process_durable_events() == 1
+            time_passes()
+            assert await container.process_durable_events() == 1
+            assert delivered == [1, 3]
+            assert (
+                await container.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 1
+            )
+
+            # Lease transfer to the second replica (wired before the slow
+            # append opened: a Container's startup runs schema DDL, which
+            # waits on the appending transaction's relation lock — a
+            # deployment starts replicas, it does not re-wire per tick). It
+            # re-derives the same hold from the durable stores — nothing is
+            # skipped by taking over, and the already-settled 3 is deduped,
+            # not re-called.
+            await pg_pool.execute("UPDATE consumer_cursors SET lease_expires_at = 0")
+            time_passes()
+            assert await replica.process_durable_events() == 1
+            assert replica_delivered == []
+
+            # The slow append commits. The late id must come back — not be
+            # lost to a cursor that moved past it while the transaction was
+            # merely slow.
+            await holder.execute("COMMIT")
+        finally:
+            await holder.close()
+
+        time_passes()
+        assert await replica.process_durable_events() == 3
+        assert replica_delivered == [2]
+        assert delivered == [1, 3]
+        assert await replica.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
+
+    async def test_a_rolled_back_hole_is_crossed_on_durable_evidence(
+        self, pg_pool, wire, canonical_event_schema
+    ) -> None:
+        """The rollback half: bounded forward progress, from durable proof.
+
+        The permanently absent id must not wedge the cursor forever — but
+        the tick that crosses it runs after the append's outcome is
+        terminally absent (no live sequence holder, still invisible), which
+        is database evidence, not a sleep.
+        """
+        import asyncpg
+
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        # No TRUNCATE: the fixture's pristine schema is the fresh log the
+        # hole math reads; see the parametrised oracle above (#1871).
+        container = await wire(_config(), pg_pool=pg_pool)
+        delivered: list[int] = []
+        container.handler_caller = self._ids_caller(delivered)
+        # A sendable handler_url (the injected caller never dials it): an
+        # empty target settles as a pre-send refusal, which would advance
+        # the cursor without any dispatch this test is meant to observe.
+        await container.trigger_store.add(
+            TriggerDefinition(
+                trigger_id="t1",
+                event_pattern="agent.*",
+                handler_url="http://handlers.invalid/agent",
+                replay_safety=ReplaySafety.IDEMPOTENT,
+                contract_ref="contract-v1",
+            )
+        )
+
+        await container.durable_event_log.append("agent.created")  # id 1
+        # The live-append holder joins the fixture's schema; see the
+        # parametrised oracle above (#1871).
+        holder = await asyncpg.connect(
+            _require_postgres(),
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
+        try:
+            await holder.execute("BEGIN")
+            inflight_id = await holder.fetchval(
+                "INSERT INTO event_log (event_type, created_at) "
+                "VALUES ('agent.created', 0) RETURNING id"
+            )
+            assert inflight_id == 2
+            await container.durable_event_log.append("agent.created")  # id 3
+
+            # The append is live: hold below it.
+            assert await container.process_durable_events() == 1
+
+            # The append aborts; its id is terminally absent.
+            await holder.execute("ROLLBACK")
+        finally:
+            await holder.close()
+
+        # One tick after the outcome, on durable evidence: the position
+        # crosses the hole to the settled cursor and 3 stays retained.
+        assert await container.process_durable_events() == 3
+        assert delivered == [1, 3]
+        assert await pg_pool.fetchval("SELECT count(*) FROM event_log") == 2
+
+
+class TestTheReplayAcknowledgementIsFencedThroughTheCursor:
+    """#2511, end to end on real PostgreSQL.
+
+    The log's `event_replay_cursors` row carries no fencing token: a tick
+    whose `advance` was refused by the canonical cursor (its lease was
+    taken over mid-batch) must not publish its rejected position there nor
+    report it, even when it processed further than the new holder has —
+    and a takeover between an accepted advance and the acknowledgement can
+    only ever publish a position the authoritative cursor already accepted.
+    """
+
+    @staticmethod
+    def _ids_caller(sink: list[int]):
+        async def _caller(trigger: object, event: Any) -> None:
+            sink.append(event.id)
+
+        return _caller
+
+    async def test_a_lease_takeover_denies_the_old_replica_the_log_acknowledgement(
+        self, pg_pool, wire, canonical_event_schema
+    ) -> None:
+        """Two replicas on two independent pools over one server. Replica A
+        pauses mid-batch inside its handler; its lease lapses and replica B
+        takes the cursor over; A resumes, settles all three events, and
+        tries to advance past B — the advance is refused, and A must
+        acknowledge nothing on the log and claim no progress.
+        """
+        import asyncpg
+
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        # The second replica's pool joins the fixture's schema: on the shared
+        # public database a bare pool was correct, but this suite isolates
+        # each test in its own schema (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
+        try:
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
+            replica_a = await wire(_config(), pg_pool=pg_pool)
+            replica_b = await wire(_config(), pg_pool=second_pool)
+            delivered_a: list[int] = []
+            delivered_b: list[int] = []
+            replica_a.handler_caller = self._ids_caller(delivered_a)
+            replica_b.handler_caller = self._ids_caller(delivered_b)
+            # A sendable handler_url (the injected caller never dials it): an
+            # empty target settles as a pre-send refusal, which would advance
+            # the cursor without any dispatch this test is meant to observe.
+            await replica_a.trigger_store.add(
+                TriggerDefinition(
+                    trigger_id="t1",
+                    event_pattern="agent.*",
+                    handler_url="http://handlers.invalid/agent",
+                    replay_safety=ReplaySafety.IDEMPOTENT,
+                    contract_ref="contract-v1",
+                )
+            )
+
+            for _ in range(3):
+                await replica_a.durable_event_log.append("agent.created")  # ids 1..3
+
+            a_in_batch = asyncio.Event()
+            release_a = asyncio.Event()
+
+            async def pausing_caller(trigger: object, event: Any) -> None:
+                if event.id == 1:
+                    # The barrier: replica A is parked inside its own batch
+                    # while the test takes its lease away.
+                    a_in_batch.set()
+                    await release_a.wait()
+                delivered_a.append(event.id)
+
+            replica_a.handler_caller = pausing_caller
+            tick = asyncio.create_task(replica_a.process_durable_events())
+            await asyncio.wait_for(a_in_batch.wait(), 10)
+
+            # Force the lease to lapse and replica B (its own pool, its own
+            # connection) takes the canonical cursor over — without ticking:
+            # B owns the cursor but has advanced nothing. The claim uses B's
+            # own holder id so B's production tick later renews it as the
+            # same holder.
+            await second_pool.execute("UPDATE consumer_cursors SET lease_expires_at = 0")
+            lease_b = await replica_b.consumer_cursor_store.claim(
+                LEGACY_BRIDGE_CONSUMER_ID, holder=replica_b._durable_events_holder
+            )
+            assert lease_b is not None
+            assert lease_b.position == 0
+
+            release_a.set()
+            cursor_a = await asyncio.wait_for(tick, 10)
+
+            # A settled all three events — the receipts are durable — but
+            # the canonical cursor refused its write: it must not write the
+            # log acknowledgement, report its rejected position, or mirror
+            # it, even though it processed further than B has.
+            assert delivered_a == [1, 2, 3]
+            assert cursor_a == replica_a.durable_event_cursor == 0
+            assert (
+                await replica_a.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID)
+                == 0
+            )
+            assert (
+                await replica_a.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 0
+            )
+            assert await second_pool.fetchval("SELECT position FROM consumer_cursors") == 0
+            assert await second_pool.fetchval("SELECT count(*) FROM event_replay_cursors") == 0
+            assert await second_pool.fetchval("SELECT count(*) FROM handler_invocations") == 3
+
+            # B now ticks under its own lease: A's settled receipts dedupe
+            # (no dispatch is repeated), the accepted advance carries the log
+            # acknowledgement, and both pools read the same consistent
+            # checkpoint back.
+            cursor_b = await replica_b.process_durable_events()
+            assert delivered_b == []
+            assert cursor_b == replica_b.durable_event_cursor == 3
+            assert (
+                await replica_b.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
+            )
+            assert (
+                await replica_a.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 3
+            )
+            assert (
+                await replica_a.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID)
+                == 3
+            )
+            assert await second_pool.fetchval("SELECT count(*) FROM handler_invocations") == 3
+        finally:
+            await second_pool.close()
+
+    async def test_a_takeover_between_the_advance_and_the_acknowledgement_publishes_the_authoritative_position(
+        self, pg_pool, wire, canonical_event_schema
+    ) -> None:
+        """Replica B takes the lease over in the window between replica A's
+        accepted primary advance and A's log acknowledgement. A acknowledges
+        the authoritative cursor — re-read from the store, which B has
+        already advanced further — never its own pre-takeover view, so the
+        log's replay cursor stays inside what the primary cursor accepted.
+        """
+        import asyncpg
+
+        from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
+        from maistro.events.invocations import ReplaySafety
+        from maistro.events.trigger_store import TriggerDefinition
+
+        # The second replica's pool joins the fixture's schema; see the
+        # lease-takeover oracle above (#1871).
+        second_pool = await asyncpg.create_pool(
+            _require_postgres(),
+            min_size=1,
+            max_size=4,
+            server_settings={"search_path": f"{canonical_event_schema},public"},
+        )
+        try:
+            # No TRUNCATE: the fixture's pristine schema per test is the
+            # fresh log; see the parametrised oracle above (#1871).
+            replica_a = await wire(_config(), pg_pool=pg_pool)
+            replica_b = await wire(_config(), pg_pool=second_pool)
+            delivered: list[int] = []
+            replica_a.handler_caller = self._ids_caller(delivered)
+            await replica_a.trigger_store.add(
+                TriggerDefinition(
+                    trigger_id="t1",
+                    event_pattern="agent.*",
+                    handler_url="http://handlers.invalid/agent",
+                    replay_safety=ReplaySafety.IDEMPOTENT,
+                    contract_ref="contract-v1",
+                )
+            )
+
+            await replica_a.durable_event_log.append("agent.created")
+            await replica_a.durable_event_log.append("agent.created")  # ids 1..2
+
+            cursor_store = replica_a.consumer_cursor_store
+            holder = replica_a._durable_events_holder
+
+            async def handover() -> None:
+                """Runs after replica A's advance is accepted, before its
+                acknowledgement: B takes the lease over and advances the
+                authoritative cursor further (its own settled tick)."""
+                await cursor_store.claim(
+                    LEGACY_BRIDGE_CONSUMER_ID, holder=holder, lease_seconds=-1.0
+                )
+                lease_b = await cursor_store.claim(
+                    LEGACY_BRIDGE_CONSUMER_ID, holder=replica_b._durable_events_holder
+                )
+                assert lease_b is not None
+                assert await cursor_store.advance(
+                    LEGACY_BRIDGE_CONSUMER_ID,
+                    fencing_token=lease_b.fencing_token,
+                    position=9,
+                )
+
+            class _HandoverAfterAdvance:
+                def __init__(self, inner: Any, hook: Any) -> None:
+                    self._inner = inner
+                    self._hook = hook
+
+                def __getattr__(self, name: str) -> Any:
+                    return getattr(self._inner, name)
+
+                async def advance(
+                    self, consumer_id: str, *, fencing_token: str, position: int
+                ) -> bool:
+                    accepted = await self._inner.advance(
+                        consumer_id, fencing_token=fencing_token, position=position
+                    )
+                    if accepted:
+                        await self._hook()
+                    return accepted
+
+            replica_a.consumer_cursor_store = _HandoverAfterAdvance(cursor_store, handover)  # type: ignore[assignment]
+            cursor_a = await replica_a.process_durable_events()
+            replica_a.consumer_cursor_store = cursor_store  # type: ignore[assignment]
+
+            # The authoritative cursor (9) is what both replicas report and
+            # what the log acknowledges: A's own advance reached only 2, and
+            # the unfenced acknowledgement published nothing beyond what the
+            # primary cursor explicitly accepted.
+            assert delivered == [1, 2]
+            assert cursor_a == replica_a.durable_event_cursor == 9
+            assert await second_pool.fetchval("SELECT position FROM consumer_cursors") == 9
+            assert await second_pool.fetchval("SELECT event_id FROM event_replay_cursors") == 9
+            assert (
+                await replica_a.durable_event_log.get_replay_cursor(LEGACY_BRIDGE_CONSUMER_ID) == 9
+            )
+
+            # The takeover is clean: B renews its own lease and continues
+            # from the authoritative position with nothing contradictory to
+            # reconcile.
+            cursor_b = await replica_b.process_durable_events()
+            assert cursor_b == 9
+            assert await second_pool.fetchval("SELECT event_id FROM event_replay_cursors") == 9
+        finally:
+            await second_pool.close()

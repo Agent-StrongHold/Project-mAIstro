@@ -26,7 +26,7 @@ from models.schemas import (
     ChatMessage,
     ChatSession,
     Container,
-    HiveUser,
+    HiveAccount,
     MCPServer,
     MCPTool,
     MemoryEntry,
@@ -47,6 +47,13 @@ def now() -> datetime:
 
 
 _persisted: Any | None = None
+
+# The engine/path descriptor of the backend recorded at the wiring seam
+# (`configure_persistence`), never re-derived from settings (#333): the only
+# writer is the same call that binds the store, so the descriptor and the
+# binding cannot disagree — a half-started or unwired state has no descriptor
+# to report, and an unwound one restores exactly what it found.
+_backend_descriptor: dict[str, str] | None = None
 
 
 def _mission(
@@ -105,7 +112,7 @@ backlog_items: ModelStore = ModelStore("backlog_items", BacklogItem)
 # write-through wrapper could have observed. See ADR-082926-0b72.
 chat_sessions: ModelStore = ModelStore("chat_sessions", ChatSession)
 cli_sessions: JsonStore = JsonStore("cli_sessions")
-users: ModelStore = ModelStore("users", HiveUser, unique_fields=("username",))
+users: ModelStore = ModelStore("users", HiveAccount, unique_fields=("username",))
 sessions: JsonStore = JsonStore("sessions")
 program_contexts: JsonStore = JsonStore("program_contexts")
 brief_interviews: JsonStore = JsonStore("brief_interviews")
@@ -202,10 +209,20 @@ def register_json_store(store: JsonStore) -> JsonStore:
     return store
 
 
-def configure_persistence(persisted_store: Any) -> None:
-    """Wire a PersistedStore into all mutable stores."""
-    global _persisted
+def configure_persistence(
+    persisted_store: Any, backend_descriptor: dict[str, str] | None = None
+) -> None:
+    """Wire a PersistedStore into all mutable stores.
+
+    ``backend_descriptor`` is the engine/path descriptor of the store being
+    wired (#333 health contract) and travels with the binding: the caller
+    derives it from the same ``db_path`` it handed the live ``State`` in the
+    same initialization step, so a store bound to one file cannot be described
+    as riding another, and clearing the binding clears the descriptor with it.
+    """
+    global _persisted, _backend_descriptor
     _persisted = persisted_store
+    _backend_descriptor = dict(backend_descriptor) if backend_descriptor else None
     for store in _all_model_stores:
         store._persisted = persisted_store
     for store in _all_json_stores:
@@ -221,6 +238,18 @@ def persistence_backend() -> Any | None:
     returns only after the State writer commits.
     """
     return _persisted
+
+
+def persistence_backend_descriptor() -> dict[str, str] | None:
+    """The engine/path the wired backend actually rides, or None without one.
+
+    Recorded at the same seam that binds the backend (`configure_persistence`),
+    so /health can report the actual file rather than what configuration
+    claims (#333); an unwired or unwound state reports no backend at all.
+    """
+    if _persisted is None:
+        return None
+    return _backend_descriptor
 
 
 def purge_all_sessions() -> int:

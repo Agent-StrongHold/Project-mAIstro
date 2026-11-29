@@ -505,7 +505,16 @@ def _assert_losslessly_migrated() -> None:
     # deletion-marker table (#2467) — `064` when written on this branch's
     # previous tip — renumbers past that landed run as `069` under the same
     # convention (test_goal_installed_base_upgrade carries the same head).
-    assert _versions() == {"069"}
+    # #1064's Evolve domain store renumbers past that landed run as `070`,
+    # #69's Sentinel decision-integrity revision appends past that as
+    # `071`, the per-Workspace working log (#301, M4-H; #105) appends past
+    # that as `072`, #37's tombstone/Project-FK fences renumber past that
+    # landed revision as `073`, the canonical-Envelope -> durable-log
+    # projection (#2506) appends past that as `074` — additive only (an
+    # `event_log` column and two projection tables) — and the stream
+    # watermark its projector reads appends past that as `075` (equally
+    # additive), so neither touches the ownership rows asserted above.
+    assert _versions() == {"075"}
 
 
 class TestMixedDataMigratesLosslessly:
