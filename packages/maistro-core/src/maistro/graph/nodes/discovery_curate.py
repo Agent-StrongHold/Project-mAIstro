@@ -244,7 +244,7 @@ class DiscoveryCurateNode(BaseNode[DiscoveryCurateIn, DiscoveryCurateOut]):
         registry: LLMProviderRegistry | None = None,
         router: LLMRouter | None = None,
         discovery_context: DiscoveryContextProvider | None = None,
-        warden: InboundWarden | None | object = _WARDEN_UNSET,
+        warden: InboundWarden | object | None = _WARDEN_UNSET,
     ) -> None:
         self._effects = effect_context or default_effect_context()
         self._registry: LLMProviderRegistry = (
