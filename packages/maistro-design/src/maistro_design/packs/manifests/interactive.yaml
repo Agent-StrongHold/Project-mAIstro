@@ -1,0 +1,109 @@
+# Domain pack: interactive (M7-A15, #1614). Player/user loop work — chatbot
+# game, interactive fiction, tutor — explored before produce; a text artifact
+# tree plus the governed foreign-harness node (#1613, landed) as execute
+# backends. The harness backend exists in-tree (the `harness_runner`
+# capability slot and the `agent_spawn_harness` graph node), so this manifest
+# does not advertise a missing backend as executable. Not a game runtime —
+# the judged object is the interaction loop: loop clarity, failure recovery,
+# and the conversation contract.
+pack_id: interactive
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Interactive Work Pack
+summary: >-
+  Participant loop, failure recovery, and conversation contract explored
+  before produce; turn content grown in a text artifact tree and exercised
+  through a governed foreign-harness node on the same canonical loop,
+  evaluated on loop clarity, failure recovery, and contract honesty.
+explore_focus:
+  - participant_loop
+  - failure_recovery
+  - conversation_contract
+execute_backends:
+  - text_artifact_tree
+  - foreign_harness
+artifact_kinds:
+  - loop_spec
+  - failure_recovery_plan
+  - conversation_contract
+  - interaction_loop
+  - turn_script
+# The judged artifact: the interaction loop (M7-A15, #1614). Not a playable
+# runtime — the loop spec is the judged object.
+artifact_payload_kind: interaction_loop
+rubric_dimensions:
+  # Participant-loop heuristics v1 (#1614). Weights sum to exactly 1; the
+  # scale is 1-5 with the named low/high anchors below; the method defaults
+  # to model_judge — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: loop
+    name: Loop clarity
+    description: One turn of the loop is understandable without a manual.
+    weight: 0.26
+    low_anchor: Manual first
+    high_anchor: Obvious turn
+  - dimension_id: failure
+    name: Failure recovery
+    description: A failed or derailed turn recovers into the loop, not a dead end.
+    weight: 0.20
+    low_anchor: Dead end
+    high_anchor: Recovers in-loop
+  - dimension_id: contract
+    name: Conversation contract
+    description: The work keeps the promises it makes its participant, turn after turn.
+    weight: 0.18
+    low_anchor: Broken promise
+    high_anchor: Kept contract
+  - dimension_id: onboarding
+    name: Onboarding beat
+    description: The first turn teaches the loop by being the loop.
+    weight: 0.14
+    low_anchor: Tutorial dump
+    high_anchor: Learn by playing
+  - dimension_id: boundaries
+    name: Capability honesty
+    description: The work admits what it cannot do instead of stalling silently.
+    weight: 0.12
+    low_anchor: Silent stall
+    high_anchor: Named boundary
+  - dimension_id: state
+    name: Session state honesty
+    description: What the work remembers between turns is what it says it remembers.
+    weight: 0.10
+    low_anchor: Amnesia
+    high_anchor: Stated memory
+fence_points:
+  - execute.park
+  - evaluate.accept
+  - refine.accept
+graph:
+  name: interactive-loop
+  entry_node: explore.participant_loop
+  nodes:
+    - node_id: explore.participant_loop
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.failure_recovery
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.conversation_contract
+      kind: pack.explore
+      phase: explore
+    - node_id: execute.turn_content
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+      fenced: true
+  edges:
+    - [explore.participant_loop, explore.failure_recovery]
+    - [explore.failure_recovery, explore.conversation_contract]
+    - [explore.conversation_contract, execute.turn_content]
+    - [execute.turn_content, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]

@@ -121,6 +121,26 @@ Deck, Builders, and later media are backends reached through
 `Capability → Provider → Binding → Invocation` — never pack identities and
 never product identities (extends the #990 no-second-design-product contract).
 
+**Extension rule (M7-A15, #1614).** A new pack is allowed when it can declare,
+in-repo, without a new package identity: a stable pack id, a default Rubric
+dimension catalog, a Graph template for explore → execute → evaluate →
+refine, its allowed execute backends, its artifact kinds, and its fence
+points. A domain that cannot name a rubric is a prompt, not a pack — the
+registry refuses it. Forbidden: a new Run identity, a new Design Studio, a
+new eval authority, pack-specific persistence, or a `packages/maistro-<pack>`
+product. The open cohort shipped under this rule: `website`, `novel`,
+`training_program`, `interactive`, `small_business` — all loaded through the
+one `maistro_design.packs` registry next to product/game/book, all judged on
+the same Run identity scheme.
+
+**Identity decision recorded (novel, M7-A15).** #985 restricted long-form
+work to the `book` pack ("never `pack_id: novel`"). M7-A15 supersedes that
+restriction explicitly: `novel` is a distinct pack whose catalog (premise,
+voice, structure, promise-to-payoff) genuinely differs from `book`'s
+picture-book read-aloud catalog, which ships unchanged. A manifest binding a
+backend must name one that exists: `interactive` binds the governed
+foreign-harness backend only because #1613 landed it in-tree.
+
 ### HITL fence (AC-7)
 
 `park`, `redirect`, and `accept` are fence transitions on a NodeRun in
