@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +14
+  packages/maistro-core/tests: +16
 ---
-# M9-I1 tool-seam attribution (#946 slice 1 / #976): 14 new cases
+# M9-I1 tool-seam attribution (#946 slice 1 / #976): 16 new cases
 
 ## What moved and why
 
@@ -20,9 +20,9 @@ snapshots even for bare caller Bindings (`execution.py`), outcomes carry the
 identity, and each terminal dispatch emits one structured log line naming
 extension/version/publisher/digests only.
 
-The +14 are all in the new
+The +16 are all in the new
 `packages/maistro-core/tests/extensions/test_tool_skill_attribution.py`
-(12 test functions, two parametrized ×3 and ×1 — 14 collected node IDs):
+(14 test functions, one parametrized ×3 — 16 collected node IDs):
 
 - 5 pin fail-closed registration (identity mismatch ×3 parametrized, foreign
   manifest digest, payload round-trip on the Binding);
@@ -39,8 +39,8 @@ in the suite collect identically.
 
 ## Verification recorded
 
-- `uv run pytest packages/maistro-core/tests/extensions -q` → 1344 passed,
-  5 skipped (was 1330 passed before this change: +14);
+- `uv run pytest packages/maistro-core/tests/extensions -q` → 1346 passed,
+  5 skipped (was 1330 passed before this change: +16);
 - `uv run pytest packages/maistro-core/tests/capabilities -q` → 870 passed,
   10 skipped (unchanged);
 - `uv run ruff check .` and `uv run ruff format --check .` clean on the
