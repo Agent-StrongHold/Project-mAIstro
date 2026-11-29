@@ -67,10 +67,11 @@ leakage.
 
 ```python
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [...]  # private keys, DB conn strings,
-    # auth headers, env-var assignments, query params, URL userinfo,
-    # AWS keys, JWTs, known API-key prefixes (sk-, ghp_, AIza, xoxb-, etc.)
+# auth headers, env-var assignments, query params, URL userinfo,
+# AWS keys, JWTs, known API-key prefixes (sk-, ghp_, AIza, xoxb-, etc.)
 
 _HIGH_ENTROPY_RE: re.Pattern[str]
+
 
 def _shannon_entropy(s: str) -> float: ...
 def _looks_like_secret(s: str) -> bool: ...
@@ -118,3 +119,5 @@ Covered by `packages/maistro-core/tests/security/test_redact.py`.
 
 - [ADR-064: Secret redaction](../adr/ADR-064-secret-redaction.md)
 - `packages/maistro-core/src/maistro/security/redact.py`
+
+<!-- ac-state: decision-unproven SPEC-223 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->
