@@ -1,0 +1,7 @@
+[
+  {"slug": "epic-938-acceptance-evidence", "title": "Epic 938 acceptance evidence assembly", "p": "P1"},
+  {"slug": "ext-sdk-contract-version-drift-guard", "title": "Extension contract version drift guard", "p": "P1"},
+  {"slug": "ext-sdk-published-wheel-smoke", "title": "Published SDK wheel example smoke", "p": "P2"},
+  {"slug": "ext-sdk-public-surface-snapshot", "title": "SDK public surface snapshot lock", "p": "P2"},
+  {"slug": "epic-938-closure-proof", "title": "Epic 938 closure proof", "p": "P3"}
+]

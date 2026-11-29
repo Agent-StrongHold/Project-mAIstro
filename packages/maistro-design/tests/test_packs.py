@@ -17,6 +17,20 @@ Issue-acceptance mapping (each test class names the criterion it proves):
   the product identity" → `TestSelectorListing` (substrate side; the HTTP
   route lives in hive-conductor's design routes)
 
+M7-A15 (#1614) adds the open pack cohort (`website`, `novel`,
+`training_program`, `interactive`, `small_business`) under the extension
+rule, plus its own acceptance mapping:
+
+- AC-1 "Pack registry documents the extension rule and rejects a pack
+  missing rubric catalog or graph template" → `TestPackExtensionRule`
+- AC-2 "Five manifests exist and load next to product/game/book through the
+  same registry" → `TestOneRegistry`
+- AC-3 "CI instantiates one Goal under `website` and under `small_business`
+  and proves shared Goal/Project/Run identity scheme" →
+  `TestCohortSharesGoalIdentity`
+- AC-4 "A manifest must not advertise a missing backend as executable" (the
+  foreign-harness binding is conditional on #1613) → `TestPackExtensionRule`
+
 The Graph execution fixtures follow the established durable-runs test
 pattern (`tests/graph/durable_runs/test_durable_runs.py`): deterministic
 stub node classes + the real `run_durable_graph` executor + an
@@ -49,11 +63,15 @@ from maistro.runs.model import Attempt, NodeRun
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro_design.packs import (
     BookPages,
+    Curriculum,
     DomainPack,
     ExecuteBackend,
     ForeignArtifactKindError,
     GameLoop,
     GoalRubricCatalog,
+    InteractionLoop,
+    NovelOutline,
+    OperationsPlan,
     PackArtifactError,
     PackArtifactKind,
     PackArtifactRecord,
@@ -63,11 +81,13 @@ from maistro_design.packs import (
     PackRegistryError,
     PackSummary,
     ProductSpec,
+    SiteSpec,
     UnknownPackError,
     pack_graph_template,
     parse_manifest,
     parse_pack_artifact,
     parse_thesis_artifact,
+    payload_model,
     persist_thesis_artifact,
 )
 from maistro_design.packs import registry as packs_registry
@@ -194,16 +214,25 @@ class TestOneRegistry:
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("integration")
     def test_three_manifests_load_through_one_registry(self, registry: PackRegistry) -> None:
+        # M7-A4 (#793) shipped three packs; M7-A15 (#1614) extends the SAME
+        # registry with the open cohort — no second loading path, no per-pack
+        # module. The list is the closed enum, sorted by value.
         packs = registry.list()
         assert [pack.pack_id for pack in packs] == [
             PackId.BOOK,
             PackId.GAME,
+            PackId.INTERACTIVE,
+            PackId.NOVEL,
             PackId.PRODUCT,
+            PackId.SMALL_BUSINESS,
+            PackId.TRAINING_PROGRAM,
+            PackId.WEBSITE,
         ]
         for pack in packs:
             assert pack.name
             assert pack.summary
 
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_every_pack_id_member_has_a_manifest(self) -> None:
@@ -291,13 +320,158 @@ graph:
             registry.get(PackId.PRODUCT)
 
 
+# --- M7-A15 (#1614): the extension rule --------------------------------------
+
+
+class TestPackExtensionRule:
+    """The extension rule the registry documents and enforces (M7-A15, #1614).
+
+    A new pack is allowed only when it declares, in-repo and without a new
+    package identity: a stable pack id, a default Rubric dimension catalog, a
+    Graph template for the four phases, its execute backends, artifact kinds,
+    and fence points. A domain that cannot name a rubric is a prompt, not a
+    pack — every rejection below is the loud, fail-closed proof.
+    """
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_a_pack_missing_a_rubric_catalog_is_rejected(self) -> None:
+        pack = TestContractEdges._valid_pack_dict()
+        del pack["rubric_dimensions"]
+        with pytest.raises(ValidationError, match="rubric_dimensions"):
+            DomainPack.model_validate(pack)
+        # An empty catalog is the same refusal, not a loophole.
+        pack = TestContractEdges._valid_pack_dict()
+        pack["rubric_dimensions"] = []
+        with pytest.raises(ValidationError, match="rubric_dimensions"):
+            DomainPack.model_validate(pack)
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_a_pack_missing_a_graph_template_is_rejected(self) -> None:
+        pack = TestContractEdges._valid_pack_dict()
+        del pack["graph"]
+        with pytest.raises(ValidationError, match="graph"):
+            DomainPack.model_validate(pack)
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    @pytest.mark.parametrize(
+        "mutation",
+        [
+            pytest.param({"weight": 1.0, "low_anchor": "low"}, id="missing-high-anchor"),
+            pytest.param({"weight": 1.0, "high_anchor": "high"}, id="missing-low-anchor"),
+            pytest.param({"low_anchor": "low", "high_anchor": "high"}, id="missing-weight"),
+            pytest.param(
+                {"weight": 0.0, "low_anchor": "low", "high_anchor": "high"}, id="zero-weight"
+            ),
+            pytest.param(
+                {"weight": 1.0, "low_anchor": "low", "high_anchor": "high", "method": "vibes"},
+                id="invented-method",
+            ),
+        ],
+    )
+    def test_a_dimension_missing_required_metadata_is_rejected(self, mutation: dict) -> None:
+        pack = TestContractEdges._valid_pack_dict()
+        pack["rubric_dimensions"] = [{"dimension_id": "d", "name": "D", **mutation}]
+        with pytest.raises(ValidationError):
+            DomainPack.model_validate(pack)
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    @pytest.mark.parametrize(
+        "mutation",
+        [
+            pytest.param({"entry_node": ""}, id="empty-entry-node"),
+            pytest.param({"name": ""}, id="empty-shape-name"),
+            pytest.param({"nodes": ()}, id="no-nodes"),
+            pytest.param({"edges": ()}, id="no-edges"),
+        ],
+    )
+    def test_a_graph_missing_required_metadata_is_rejected(self, mutation: dict) -> None:
+        pack = TestContractEdges._valid_pack_dict()
+        pack["graph"] = {**pack["graph"], **mutation}
+        with pytest.raises(ValidationError):
+            DomainPack.model_validate(pack)
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_cohort_backends_match_the_issue_contract(self, registry: PackRegistry) -> None:
+        # The cohort's declared execute backends, exactly as #1614 scopes
+        # them — small_business deliberately omits the harness binding (the
+        # issue defers it to "later"), and no pack binds a backend that does
+        # not exist.
+        expected = {
+            PackId.WEBSITE: {ExecuteBackend.BUILDERS, ExecuteBackend.CANVAS},
+            PackId.NOVEL: {ExecuteBackend.TEXT_ARTIFACT_TREE},
+            PackId.TRAINING_PROGRAM: {
+                ExecuteBackend.TEXT_ARTIFACT_TREE,
+                ExecuteBackend.FILE_ARTIFACT_WRITER,
+            },
+            PackId.INTERACTIVE: {
+                ExecuteBackend.TEXT_ARTIFACT_TREE,
+                ExecuteBackend.FOREIGN_HARNESS,
+            },
+            PackId.SMALL_BUSINESS: {
+                ExecuteBackend.BUILDERS,
+                ExecuteBackend.FILE_ARTIFACT_WRITER,
+            },
+        }
+        for pack_id, backends in expected.items():
+            assert set(registry.get(pack_id).execute_backends) == backends
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_foreign_harness_binding_is_not_a_missing_backend(self) -> None:
+        # "A manifest must not advertise a missing backend as executable":
+        # the foreign-harness backend is conditional on #1613 (M1-D), so the
+        # proof is the seam itself — the governed harness capability slot and
+        # the agent-spawn-harness graph node exist in-tree at this head, and
+        # the backend enum member is disjoint from every pack id.
+        from importlib import import_module
+
+        harness_slot = import_module("maistro.capabilities.slots.harness")
+        assert harness_slot.HARNESS_RUNNER_SLOT
+        harness_node = import_module("maistro.graph.nodes.agent_spawn_harness")
+        assert harness_node is not None
+        from maistro.graph.harness import HarnessAdapter  # the DI boundary
+
+        assert HarnessAdapter is not None
+        assert {pack_id.value for pack_id in PackId}.isdisjoint(
+            {backend.value for backend in ExecuteBackend}
+        )
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_cohort_payload_kinds_are_named_and_registered(self, registry: PackRegistry) -> None:
+        # The closure clarification: name the exact pack/catalog ids and
+        # schemas. Each cohort pack's judged payload kind is declared by its
+        # manifest and registered to a real schema here.
+        expected = {
+            PackId.WEBSITE: ("site_spec", SiteSpec),
+            PackId.NOVEL: ("novel_outline", NovelOutline),
+            PackId.TRAINING_PROGRAM: ("curriculum", Curriculum),
+            PackId.INTERACTIVE: ("interaction_loop", InteractionLoop),
+            PackId.SMALL_BUSINESS: ("operations_plan", OperationsPlan),
+        }
+        for pack_id, (kind, model) in expected.items():
+            pack = registry.get(pack_id)
+            assert pack.artifact_payload_kind == kind
+            assert payload_model(kind) is model
+
+
 # --- AC-2: rubric catalog onto a Goal, identity never pack-owned ------------
 
 
 class TestRubricCatalogOntoGoal:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
-    @pytest.mark.parametrize("pack_id", [PackId.PRODUCT, PackId.GAME, PackId.BOOK])
+    @pytest.mark.parametrize("pack_id", list(PackId))
     def test_catalog_is_instantiated_onto_canonical_goal_identity(
         self, registry: PackRegistry, pack_id: PackId
     ) -> None:
@@ -356,7 +530,7 @@ class TestRubricCatalogOntoGoal:
 class TestCanonicalExecution:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("integration")
-    @pytest.mark.parametrize("pack_id", [PackId.PRODUCT, PackId.GAME, PackId.BOOK])
+    @pytest.mark.parametrize("pack_id", list(PackId))
     async def test_pack_template_executes_as_run_noderun_attempt(
         self, registry: PackRegistry, pack_id: PackId
     ) -> None:
@@ -407,10 +581,13 @@ class TestCanonicalExecution:
             pack_graph_template(pack, workspace_id=WORKSPACE_ID) for pack in registry.list()
         ]
         hashes = {template.content_hash for template in templates}
-        assert len(hashes) == 3
+        assert len(hashes) == len(PackId)
         # Fence placement is shape too, and it differs per pack: the loop is
         # gated at different phases (product: explore+evaluate, game:
-        # explore+execute, book: explore+refine).
+        # explore+execute, book: explore+refine; cohort: website
+        # execute+evaluate, novel execute+refine, training_program
+        # explore+execute+evaluate, interactive execute+evaluate+refine,
+        # small_business evaluate+refine) — all eight distinct.
         fence_patterns = {
             tuple(
                 node.metadata["pack.phase"]
@@ -419,7 +596,7 @@ class TestCanonicalExecution:
             )
             for template in templates
         }
-        assert len(fence_patterns) == 3
+        assert len(fence_patterns) == len(PackId)
 
 
 # --- AC-4: same Goal through two packs, shared identity, differing catalogs --
@@ -471,6 +648,82 @@ class TestSameGoalThroughTwoPacks:
         assert ExecuteBackend.CANVAS not in book.execute_backends
 
 
+# --- M7-A15 (#1614): one Goal under website and small_business ---------------
+
+
+class TestCohortSharesGoalIdentity:
+    """The M7-A15 identity proof: one Goal instantiated under `website` and
+    under `small_business` shares the canonical Goal/Project/Run identity
+    scheme — the packs are interchangeable defaults of one loop, never a
+    second identity (the #1614 acceptance criterion, on the same seams the
+    #793 proof uses).
+    """
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("integration")
+    async def test_one_goal_under_website_and_small_business(self, registry: PackRegistry) -> None:
+        website = registry.get(PackId.WEBSITE)
+        small_business = registry.get(PackId.SMALL_BUSINESS)
+
+        website_record = await _run_pack_graph(website, run_id="run-website-1614")
+        small_business_record = await _run_pack_graph(
+            small_business, run_id="run-small-business-1614"
+        )
+
+        # The same canonical Run identity scheme: one workspace, one project,
+        # one Goal revision carried as provenance — neither run mints a new
+        # identity kind, and both complete in the canonical lifecycle.
+        for record in (website_record, small_business_record):
+            assert record.run.workspace_id == WORKSPACE_ID
+            assert record.run.project_id == PROJECT_ID
+            assert record.run.provenance["goal_id"] == GOAL_ID
+            assert record.run.provenance["goal_revision"] == GOAL_REVISION
+            assert record.run.status is RunStatus.COMPLETED
+            assert all(isinstance(node_run, NodeRun) for node_run in record.node_runs)
+            assert all(isinstance(attempt, Attempt) for attempt in record.attempts)
+
+        # ...while the Graphs and Rubric catalogs genuinely differ: the same
+        # Goal identity instantiates both packs' catalogs, each dimension set
+        # different, each template a distinct shape.
+        website_catalog = website.instantiate_rubric_catalog(
+            goal_id=GOAL_ID, goal_revision=GOAL_REVISION, catalog_id="rubric-website"
+        )
+        small_business_catalog = small_business.instantiate_rubric_catalog(
+            goal_id=GOAL_ID,
+            goal_revision=GOAL_REVISION,
+            catalog_id="rubric-small-business",
+        )
+        assert website_catalog.goal_id == small_business_catalog.goal_id == GOAL_ID
+        assert website_catalog.goal_revision == small_business_catalog.goal_revision
+        assert {d.dimension_id for d in website_catalog.dimensions} != {
+            d.dimension_id for d in small_business_catalog.dimensions
+        }
+        assert (
+            pack_graph_template(website, workspace_id=WORKSPACE_ID).content_hash
+            != pack_graph_template(small_business, workspace_id=WORKSPACE_ID).content_hash
+        )
+        # And each pack persists its own judged artifact on the same Goal —
+        # a site spec and an operations plan, no cross-pack leak.
+        site_record = persist_thesis_artifact(
+            website,
+            artifact_kind="site_spec",
+            body=_THESIS_BODIES[PackId.WEBSITE],
+            goal_id=GOAL_ID,
+            goal_revision=GOAL_REVISION,
+        )
+        ops_record = persist_thesis_artifact(
+            small_business,
+            artifact_kind="operations_plan",
+            body=_THESIS_BODIES[PackId.SMALL_BUSINESS],
+            goal_id=GOAL_ID,
+            goal_revision=GOAL_REVISION,
+        )
+        assert (site_record.goal_id, ops_record.goal_id) == (GOAL_ID, GOAL_ID)
+        assert isinstance(site_record.read(), SiteSpec)
+        assert isinstance(ops_record.read(), OperationsPlan)
+
+
 # --- AC-5: canvas is a binding, never a pack --------------------------------
 
 
@@ -498,6 +751,10 @@ class TestCanvasIsABinding:
         book = registry.get(PackId.BOOK)
         assert ExecuteBackend.CANVAS in product.execute_backends
         assert ExecuteBackend.CANVAS not in book.execute_backends
+        # M7-A15 (#1614): `website` binds canvas too — two packs sharing a
+        # backend makes neither "the Canvas pack"; `novel` does not bind it.
+        assert ExecuteBackend.CANVAS in registry.get(PackId.WEBSITE).execute_backends
+        assert ExecuteBackend.CANVAS not in registry.get(PackId.NOVEL).execute_backends
 
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
@@ -517,7 +774,7 @@ class TestSelectorListing:
     @pytest.mark.scope("unit")
     def test_summaries_are_uniform_across_packs(self, registry: PackRegistry) -> None:
         summaries = registry.summaries()
-        assert len(summaries) == 3
+        assert len(summaries) == len(PackId)
         assert all(isinstance(summary, PackSummary) for summary in summaries)
         shapes = {frozenset(type(s).model_fields) for s in summaries}
         assert len(shapes) == 1  # one listing shape, no per-pack fields
@@ -534,7 +791,7 @@ class TestSelectorListing:
                 "execute_backends",
                 "artifact_kinds",
             }
-            assert payload["pack_id"] in {"product", "game", "book"}
+            assert payload["pack_id"] in {pack_id.value for pack_id in PackId}
 
 
 # --- contract edges: malformed manifests and shapes -------------------------
@@ -719,7 +976,8 @@ class TestContractEdges:
 # - AC-6 "Contract test fails if a pack registers a competing Goal/Rubric/Run
 #   kind" → `TestPacksCannotRegisterCompetingKinds`
 
-#: The thick catalogs, verbatim from #985: dimension id → (weight, low, high).
+#: The thick catalogs, verbatim from #985 (product/game/book) and #1614
+#: (the M7-A15 open cohort): dimension id → (weight, low, high).
 _THICK_CATALOGS: dict[PackId, dict[str, tuple[float, str, str]]] = {
     PackId.PRODUCT: {
         "job": (0.22, "Vague ambition", "Named job"),
@@ -745,6 +1003,47 @@ _THICK_CATALOGS: dict[PackId, dict[str, tuple[float, str, str]]] = {
         "contract": (0.14, "Redundant", "Two channels"),
         "voice": (0.12, "Tone drift", "One instrument"),
     },
+    # --- M7-A15 open cohort (#1614) ---------------------------------------
+    PackId.WEBSITE: {
+        "ia": (0.24, "Navigation maze", "Obvious path"),
+        "accessibility": (0.20, "Unlabeled pixels", "Checkable conformance"),
+        "conversion": (0.18, "Bare assertion", "Checkable evidence"),
+        "constraints": (0.14, "Constraint soup", "Hard fence"),
+        "content": (0.12, "One-off prose", "Maintainable shape"),
+        "empty": (0.12, "Blank page", "Guided"),
+    },
+    PackId.NOVEL: {
+        "premise": (0.22, "Stage-setting", "Want-making"),
+        "voice": (0.20, "Tone drift", "One instrument"),
+        "structure": (0.18, "Episodic mush", "Earned arc"),
+        "promise": (0.18, "Dropped thread", "Paid in full"),
+        "audience": (0.12, "Wrong room", "Right hands"),
+        "length": (0.10, "Padded", "Cut to target"),
+    },
+    PackId.TRAINING_PROGRAM: {
+        "objective": (0.24, "Aspiration", "Observable skill"),
+        "sequence": (0.20, "Topic list", "Stepwise build"),
+        "assessment": (0.18, "Attendance proxy", "Measures the objective"),
+        "audience": (0.14, "Wrong room", "Right starting point"),
+        "hours": (0.12, "Brochure math", "Scoped to hours"),
+        "transfer": (0.12, "Classroom-only", "Transfers"),
+    },
+    PackId.INTERACTIVE: {
+        "loop": (0.26, "Manual first", "Obvious turn"),
+        "failure": (0.20, "Dead end", "Recovers in-loop"),
+        "contract": (0.18, "Broken promise", "Kept contract"),
+        "onboarding": (0.14, "Tutorial dump", "Learn by playing"),
+        "boundaries": (0.12, "Silent stall", "Named boundary"),
+        "state": (0.10, "Amnesia", "Stated memory"),
+    },
+    PackId.SMALL_BUSINESS: {
+        "offer": (0.24, "Vague ambition", "Named offer"),
+        "time_budget": (0.20, "Fantasy calendar", "Fits the week"),
+        "next_action": (0.18, "Vision board", "Named next action"),
+        "cadence": (0.14, "Launch spike", "Repeatable week"),
+        "customer_path": (0.14, "Assumed", "Drawn end to end"),
+        "tracker": (0.10, "Vanity counts", "Decision-grade"),
+    },
 }
 
 #: Thesis-slot JSON bodies shaped to each pack's judged payload schema.
@@ -765,6 +1064,44 @@ _THESIS_BODIES: dict[PackId, str] = {
         '{"n": 1, "text": "Moss was small. The hill was not.", "art": "a tiny fox at a huge hill", "turn": true}, '
         '{"n": 2, "text": "One step, said Moss, then one more.", "art": "the first foothold"}'
         "]}"
+    ),
+    # --- M7-A15 open cohort (#1614) ---------------------------------------
+    PackId.WEBSITE: (
+        '{"job_to_be_done": "Help a parent pick the right car seat fast", '
+        '"constraints": ["No retouching claims"], '
+        '"sections": ["finder", "compare", "install guides"], '
+        '"accessibility": ["WCAG 2.2 AA"], '
+        '"conversion_claims": ["crash-test data linked on every listing"]}'
+    ),
+    PackId.NOVEL: (
+        '{"premise": "A lighthouse keeper receives letters from a ship '
+        'that has not sailed yet", '
+        '"audience": "adult literary-fiction readers", '
+        '"length_target": "80,000 words", '
+        '"structure": ["the first letter", "the unsent reply", "the crossing"], '
+        '"promise": "the letters will be answered", '
+        '"payoff": "the keeper writes back, and the ship changes course"}'
+    ),
+    PackId.TRAINING_PROGRAM: (
+        '{"objective": "Ship a typed FastAPI endpoint without review flags", '
+        '"audience": "junior backend engineers", "hours": 12, '
+        '"modules": ["schemas first", "the session seam", "the test that pins it"], '
+        '"assessments": ["a flagged-diff triage exercise", '
+        '"an endpoint shipped to a stub review"]}'
+    ),
+    PackId.INTERACTIVE: (
+        '{"participant": "a first-time IF player", '
+        '"loop": "read a turn, act in one verb, see the world answer", '
+        '"failure_recovery": "an unrecognized verb re-offers the two verbs that matter here, not a dead end", '
+        '"conversation_contract": ["every turn answers in under a sentence pair", '
+        '"the game never punishes an unknown verb"]}'
+    ),
+    PackId.SMALL_BUSINESS: (
+        '{"offer": "weekend bike-tune Mobile for commuters, booked by text", '
+        '"owner_time_budget": "6 hours per week, before 9am", '
+        '"weekly_cadence": ["Sunday route plan", "Thursday tune block"], '
+        '"customer_path": ["text booking", "doorstep tune", "next-season reminder"], '
+        '"next_actions": ["text the first ten commuters on the Thursday block"]}'
     ),
 }
 
@@ -976,6 +1313,42 @@ class TestArtifactPayloadSchemas:
                     {"n": 2, "text": "One step, then one more.", "art": "the first foothold"},
                 ]
             },
+            # --- M7-A15 open cohort (#1614) ---------------------------------
+            SiteSpec: {
+                "job_to_be_done": "Help a parent pick the right car seat fast",
+                "constraints": ["No retouching claims"],
+                "sections": ["finder", "compare", "install guides"],
+                "accessibility": ["WCAG 2.2 AA"],
+                "conversion_claims": ["crash-test data linked on every listing"],
+            },
+            NovelOutline: {
+                "premise": "Letters arrive from a ship that has not sailed",
+                "audience": "adult literary-fiction readers",
+                "length_target": "80,000 words",
+                "structure": ["the first letter", "the unsent reply", "the crossing"],
+                "promise": "the letters will be answered",
+                "payoff": "the keeper writes back",
+            },
+            Curriculum: {
+                "objective": "Ship a typed FastAPI endpoint without review flags",
+                "audience": "junior backend engineers",
+                "hours": 12,
+                "modules": ["schemas first", "the session seam"],
+                "assessments": ["a flagged-diff triage exercise"],
+            },
+            InteractionLoop: {
+                "participant": "a first-time IF player",
+                "loop": "read a turn, act in one verb, see the world answer",
+                "failure_recovery": "an unknown verb re-offers the verbs that matter",
+                "conversation_contract": ["every turn answers"],
+            },
+            OperationsPlan: {
+                "offer": "weekend bike-tune mobile for commuters",
+                "owner_time_budget": "6 hours per week",
+                "weekly_cadence": ["Sunday route plan"],
+                "customer_path": ["text booking", "doorstep tune"],
+                "next_actions": ["text the first ten commuters"],
+            },
         }
         for model, full in full_specs.items():
             for field in model.model_fields:
@@ -1022,7 +1395,13 @@ class TestArtifactPayloadSchemas:
         # The persisted record carries the pack release and the Goal identity
         # it serves — provenance references, never a minted identity.
         assert record.pack_id is pack_id
-        assert record.pack_version == pack.version == "2.0.0"
+        # Version is the pack's own release: the thick three shipped their
+        # #985 catalog revision as 2.0.0; the M7-A15 cohort debuts at 1.0.0.
+        assert (
+            record.pack_version
+            == pack.version
+            == ("2.0.0" if pack_id in (PackId.PRODUCT, PackId.GAME, PackId.BOOK) else "1.0.0")
+        )
         assert (record.goal_id, record.goal_revision) == (GOAL_ID, GOAL_REVISION)
         # Reading it back re-validates the bytes into the typed payload.
         payload = record.read()
@@ -1030,6 +1409,11 @@ class TestArtifactPayloadSchemas:
             PackId.PRODUCT: ProductSpec,
             PackId.GAME: GameLoop,
             PackId.BOOK: BookPages,
+            PackId.WEBSITE: SiteSpec,
+            PackId.NOVEL: NovelOutline,
+            PackId.TRAINING_PROGRAM: Curriculum,
+            PackId.INTERACTIVE: InteractionLoop,
+            PackId.SMALL_BUSINESS: OperationsPlan,
         }
         assert isinstance(payload, expected_models[pack_id])
         assert PackArtifactRecord.model_validate_json(record.model_dump_json()).read() == payload
@@ -1076,12 +1460,12 @@ class TestArtifactPayloadSchemas:
         synthetic = DomainPack.model_validate(
             {
                 **TestContractEdges._valid_pack_dict(),
-                "artifact_kinds": ["novel_spec"],
-                "artifact_payload_kind": "novel_spec",
+                "artifact_kinds": ["unregistered_kind"],
+                "artifact_payload_kind": "unregistered_kind",
             }
         )
         with pytest.raises(PackArtifactError, match="no registered payload schema"):
-            parse_pack_artifact(synthetic, artifact_kind="novel_spec", payload={})
+            parse_pack_artifact(synthetic, artifact_kind="unregistered_kind", payload={})
 
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
