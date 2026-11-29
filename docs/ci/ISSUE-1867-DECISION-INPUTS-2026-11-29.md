@@ -205,6 +205,67 @@ required. No runtime, security-policy, grant, or ledger edits were made.
 
 Disposition unchanged: **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation (job 3f88deff, starting HEAD 55df51e9b)
+
+Verifier+writer round against the supplied frozen snapshot captured
+2026-11-29T23:29:44Z–23:30:15Z (51 sources, `complete_for_scope: true`, 68 API
+calls); no live GitHub enumeration this round. No driver `check-*.log` files
+were supplied in this job directory (`manifest.json` has `checks: []`); every
+result below was executed directly in the worktree. This round was dispatched
+to resolve the previous block; it first re-checked whether the block had been
+externally resolved.
+
+- Block-resolution check: the comment delta versus the prior round (508 → 510)
+  is exactly the previous attempt's own started/blocked notices (ids 7264237671
+  at 23:09:11Z, 7264297652 at 23:13:42Z). Census on the fresh snapshot: 510
+  comments, all authored by `BlakeMatthews-dev`, all `maistro-progress`
+  markers; keyword scan for accepted/approved decision, decision-table, and
+  accountable-owner language returned zero matches. Timeline event census:
+  510 commented (all markers), 8 cross-references (sibling M1 issues, no
+  decision), 1 milestoned, 5 labeled, 1 renamed — no connected decision.
+- Open PRs (32 in snapshot): none carries an Evolution background-actor,
+  cadence-authority, or owner-decision contract; keyword scan over titles and
+  bodies returned zero matches. Linked PR #1955 (merged, `a5a90e1e`) body
+  re-confirmed verbatim: "#1867 remains an owner-decision hold: no service
+  actor is selected, unattended cadence is not enabled, and readiness/cadence
+  policy is unchanged." No owner decision exists as of capture.
+- Upstream relation (unchanged, deliberate): declared base `faa59d58d` is not
+  an ancestor of the branch; merge-base with the fork base is `a231d3c08`, and
+  develop advanced by `721da486d` (#2606 behavioral admission fence repair)
+  plus `faa59d58d` (dependency bump) — neither carries a decision, and the
+  prior block was not a develop-sync conflict, so no merge was performed here.
+  Branch diff vs fork base `a231d3c08` remains exactly this one document.
+- ADRs re-read at this tree: ADR-088 `status: Accepted` but "EXPERIMENTAL — no
+  stability contract", "a direction record, not a contract"; ADR-068 grounds
+  every action in a principal and scope; `grep` over `docs/adr/` for
+  background actor/unattended cadence/Evolution authority finds no accepted
+  contract. `ROADMAP.md:53,78` still places Evolution UI at v1.2.
+- Source citations re-verified at this tree, unchanged: `run_loop` cadence
+  calls `_run_one_cycle()` with no actor (`evolution.py:781`); availability
+  gates only on canonical execution owner + durable-restore + initialized
+  domain, no authority check (`evolution.py:413-448`); manual route derives
+  its actor from the request (`routes/evolution.py:12-17`) and forwards it
+  (`:165-171`); canonical admission forwards `actor_principal_id` into
+  `owner.run_store.create_run` (`services/evolution_graph.py:1470-1474`);
+  `require_admitted_actor` raises on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`).
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — all checks passed.
+  - `uv run ruff format --check .` — 7521 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py packages/hive-conductor/backend/tests/test_evolution_service.py packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q` — 60 passed.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution` — 165 passed, 16 skipped.
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative links.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (existing suites are regression
+coverage only and do not establish unattended-actor authorization), so there is
+no suite-inventory delta and no `docs/testing/inventory-notes/` entry is
+required. No runtime, security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the previous block was external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
