@@ -67,16 +67,20 @@ never decay to zero** — they have a permanent weight floor (per ADR-016 `WEIGH
 
 ```python
 def on_access(m: Memory) -> None:
-    m.decay_timer = now()                                # access refreshes
+    m.decay_timer = now()  # access refreshes
+
 
 def on_feedback(m: Memory, signal: Literal["up", "down"]) -> None:
     if signal == "up":
-        m.weight *= BOOST; m.decay_rate *= SLOW          # boost + slow decay
+        m.weight *= BOOST
+        m.decay_rate *= SLOW  # boost + slow decay
     else:
-        m.weight *= DROP;  m.decay_rate *= FAST           # drop + speed decay
-    m.tier = reclassify(m.cumulative_feedback)            # may promote→WISDOM / demote→REGRET
+        m.weight *= DROP
+        m.decay_rate *= FAST  # drop + speed decay
+    m.tier = reclassify(m.cumulative_feedback)  # may promote→WISDOM / demote→REGRET
 
-WEIGHT_FLOOR = {"REGRET": 0.6, "WISDOM": 0.9}            # ADR-016 WEIGHT_BOUNDS; never decays below
+
+WEIGHT_FLOOR = {"REGRET": 0.6, "WISDOM": 0.9}  # ADR-016 WEIGHT_BOUNDS; never decays below
 ```
 
 ### (B) Consolidation
@@ -125,8 +129,10 @@ def is_own_memory(reader: Principal, m: Memory) -> bool:
         return m.user_id == reader.user_id
     return True
 
+
 def can_read(reader: Principal, m: Memory) -> bool:
     return is_own_memory(reader, m) or (m.shared and m.scope >= reader.scope)
+
 
 def propose_widen(m: Memory, target: Scope) -> ConsentTask:
     return ConsentTask(prompt=f"You learned {m.summary}; share with {target}?", approver=m.owner)
@@ -184,3 +190,5 @@ maistro-engine#SPEC-062126-5d56 resolves the decay curve as a pluggable `DecaySt
 auto-resolution gated by a confidence threshold that starts unreachable and decays toward
 a tunable `median(resolution_confidence) + admin_offset` asymptote — the same cold-start
 shape already used by RLPHD's theta schedule (maistro-engine#SPEC-248).
+
+<!-- ac-state: decision-unproven ADR-080 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

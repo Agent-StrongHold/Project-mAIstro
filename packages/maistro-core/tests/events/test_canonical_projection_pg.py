@@ -362,14 +362,13 @@ async def test_an_aborted_envelope_append_leaves_no_sequence_gap_to_skip(pg_pool
         # An envelope append that allocates the next sequence inside a
         # transaction which then aborts.
         with pytest.raises(RuntimeError, match="abort"):
-            async with pg_pool.acquire() as conn:
-                async with conn.transaction():
-                    await conn.execute(
-                        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                        f"canonical-stream:{stream_id}",
-                    )
-                    await conn.execute(
-                        """INSERT INTO canonical_event_stream_watermarks
+            async with pg_pool.acquire() as conn, conn.transaction():
+                await conn.execute(
+                    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                    f"canonical-stream:{stream_id}",
+                )
+                await conn.execute(
+                    """INSERT INTO canonical_event_stream_watermarks
                            (stream_id, last_sequence)
                            VALUES ($1, GREATEST(
                              COALESCE((SELECT MAX(sequence) FROM canonical_event_log
@@ -379,9 +378,9 @@ async def test_an_aborted_envelope_append_leaves_no_sequence_gap_to_skip(pg_pool
                                        WHERE stream_id = $1), 0)) + 1)
                            ON CONFLICT (stream_id) DO UPDATE SET
                              last_sequence = EXCLUDED.last_sequence""",
-                        stream_id,
-                    )
-                    raise RuntimeError("abort")
+                    stream_id,
+                )
+                raise RuntimeError("abort")
 
         projection = await wire_canonical_projection(event_store=store)
         # Registration precedes the appends, as the publisher does: the stream
@@ -426,14 +425,23 @@ async def test_projection_store_claims_expire_and_fence(pg_pool) -> None:
     try:
         await projection.ensure_schema()
         await projection.register_stream(stream_id)
-        # A fresh registration sits at the canonical watermark (0 here).
-        lease = await projection.claim(stream_id, holder="a", lease_seconds=0.01)
+        # A fresh registration sits at the canonical watermark (0 here). The
+        # exclusion leg uses a long lease on purpose: whether another replica
+        # is excluded must not depend on this round-trip finishing inside a
+        # 10 ms wall-clock window (a loaded CI runner steals the lease mid-test
+        # and the ``is None`` below fails — seen in CI at 6ae9223b).
+        lease = await projection.claim(stream_id, holder="a", lease_seconds=300.0)
         assert lease is not None and lease.position == 0
         # A live lease excludes the other replica...
         assert await projection.claim(stream_id, holder="b", lease_seconds=300.0) is None
-        await asyncio.sleep(0.02)
-        # ...until it expires; b takes over with a fresh token, a's stale
-        # write is fenced off, and b progresses.
+        # ...until it expires. Renewal is always allowed for the current
+        # holder, so `a` lapses its own lease deterministically by renewing at
+        # zero seconds — the expiry boundary (``lease_expires_at <= now``)
+        # stays production's decision, only its when is pinned here.
+        expired = await projection.claim(stream_id, holder="a", lease_seconds=0.0)
+        assert expired is not None
+        # b takes over with a fresh token, a's stale write is fenced off, and
+        # b progresses.
         taken = await projection.claim(stream_id, holder="b", lease_seconds=300.0)
         assert taken is not None
         assert taken.fencing_token != lease.fencing_token
