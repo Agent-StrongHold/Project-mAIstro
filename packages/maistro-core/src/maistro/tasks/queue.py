@@ -527,6 +527,31 @@ def _task_from_run(run: Any) -> tuple[TaskResponse | None, str | None]:
     return task.model_copy(update={"run_id": run.run_id, "status": TaskStatus.QUEUED}), None
 
 
+def _reread_refused(
+    row: AdmissionRecord,
+    own_token: str,
+    atomic: tuple[PgRootAdmissionCoordinator, Any] | None,
+) -> bool:
+    """Whether the post-claim reread row must be refused outright.
+
+    The reread is evidence of the row's current state, never this caller's
+    proof of ownership (#1845): ownership is the token
+    ``_claim_until_resolved`` handed back. An unbound row under a different
+    token is a successor's live claim — its stamps would happily verify
+    against themselves in the coordinator's fences, letting this caller bind
+    onto (or, on a preparation failure, release) a claim it never won. On
+    the atomic tier any such substitution is refused. On the legacy tier
+    only a *fresh* unbound takeover is refused: a begun row is the
+    ambiguous window the queue waits out (or resolves by discovery) below,
+    and its ``begin`` refuses a foreign token anyway, so it keeps the
+    designed wait-out path.
+    """
+    foreign = not row.admitted and row.claim_token != own_token
+    if atomic is not None:
+        return foreign
+    return foreign and not row.begun
+
+
 async def _has_attempt_evidence(run_store: Any, node_runs: list[Any]) -> bool:
     """Whether any physical Attempt exists under these NodeRuns.
 
@@ -792,6 +817,51 @@ class TaskQueue:
         project = getattr(admitter, "project_id", "")
         return workspace, project.strip() if isinstance(project, str) else ""
 
+    async def _admission_inputs(
+        self,
+        request: TaskCreate,
+        key: str | None,
+        *,
+        user_id: str,
+        workspace_id: str | None,
+        service_principal_id: str | None,
+        delegation_id: str | None,
+        actor_kind: TaskActorKind,
+    ) -> tuple[str, str, str, str]:
+        """Derive the stable identity a submission is admitted under.
+
+        Returns the owner, the payload fingerprint, the scoped claim key and
+        the request JSON the claim row persists. The scope must name the
+        binding a Run will actually use (``_scope_binding``), so two Project
+        bindings in one Workspace cannot reconcile one another's Runs; a key
+        absent from the request is derived from the fingerprint so a
+        byte-identical retry inside the replay window lands on the same key.
+        """
+        owner = user_id or request.user_id or ""
+        fingerprint = request_fingerprint(request)
+        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
+        effective_workspace, _ = await self._scope_binding(workspace_id)
+        scope_key = admission_scope_key(
+            principal=owner,
+            workspace_id=effective_workspace,
+            action=TASK_SUBMIT_ACTION,
+            key=textual,
+        )
+        # The request as admitted: the owner, principal evidence and explicit
+        # key are persisted so restart replay reconstructs the same receipt.
+        request_json = json.dumps(
+            request.model_copy(
+                update={
+                    "user_id": owner,
+                    "idempotency_key": key,
+                    "service_principal_id": service_principal_id,
+                    "delegation_id": delegation_id,
+                    "actor_kind": actor_kind,
+                }
+            ).model_dump(mode="json")
+        )
+        return owner, fingerprint, scope_key, request_json
+
     async def _submit_idempotent(
         self,
         request: TaskCreate,
@@ -818,28 +888,14 @@ class TaskQueue:
         store = self._idempotency
         if store is None:  # pragma: no cover - guarded by the only caller
             raise RuntimeError("_submit_idempotent called without an idempotency store")
-        owner = user_id or request.user_id or ""
-        fingerprint = request_fingerprint(request)
-        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
-        effective_workspace, _ = await self._scope_binding(workspace_id)
-        scope_key = admission_scope_key(
-            principal=owner,
-            workspace_id=effective_workspace,
-            action=TASK_SUBMIT_ACTION,
-            key=textual,
-        )
-        # The request as admitted: the owner, principal evidence and explicit
-        # key are persisted so restart replay reconstructs the same receipt.
-        request_json = json.dumps(
-            request.model_copy(
-                update={
-                    "user_id": owner,
-                    "idempotency_key": key,
-                    "service_principal_id": service_principal_id,
-                    "delegation_id": delegation_id,
-                    "actor_kind": actor_kind,
-                }
-            ).model_dump(mode="json")
+        owner, fingerprint, scope_key, request_json = await self._admission_inputs(
+            request,
+            key,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            service_principal_id=service_principal_id,
+            delegation_id=delegation_id,
+            actor_kind=actor_kind,
         )
         for _ in range(ADMISSION_REACQUIRE_ROUNDS):
             outcome = await self._claim_until_resolved(
@@ -874,13 +930,28 @@ class TaskQueue:
                     actor_kind=actor_kind,
                 )
             atomic = await self._atomic_admission(workspace_id)
+            if _reread_refused(claim, outcome.token, atomic):
+                # The reread is evidence of the row's current state, never
+                # this caller's proof of ownership (#1845): ownership is the
+                # token ``_claim_until_resolved`` handed back. An unbound row
+                # under a different token is a successor's live claim — its
+                # stamps would happily verify against themselves in the
+                # coordinator's fences, letting this caller bind onto (or, on
+                # a preparation failure, release) a claim it never won. Bind
+                # nothing, release nothing, re-claim bounded.
+                await logger.awarning(
+                    "task_admission_row_changed",
+                    scope="task_idempotency",
+                    missing=False,
+                )
+                continue
             if atomic is None:
                 return await self._submit_legacy(
                     request,
                     key,
                     store=store,
                     scope_key=scope_key,
-                    claim_token=claim.claim_token,
+                    claim_token=outcome.token,
                     user_id=user_id,
                     workspace_id=workspace_id,
                     service_principal_id=service_principal_id,
