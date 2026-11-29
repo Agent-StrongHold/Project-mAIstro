@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +16
+  packages/hive-conductor/backend/tests: +18
 ---
 # 333-persistence-health-visibility
 
@@ -34,7 +34,7 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
 
 ## Tests
 
-- `packages/hive-conductor/backend/tests/test_persistence_health.py` (+16,
+- `packages/hive-conductor/backend/tests/test_persistence_health.py` (+18,
   new): health reports the actual backend when configured and `null` in
   memory mode; the descriptor is pinned to the wiring seam (the db_path the
   live State was constructed with) even when configuration names another
@@ -56,6 +56,20 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
   audit read with `'dict' object has no attribute 'select'`). Two of the +16
   are that snapshot regression pair; the other +14 are the original health
   contract tests.
+
+## Repair round (coverage gate)
+
+CI's diff-coverage gate at 191c6acf816 (job 141283577322) failed two files
+whose #333 fail-closed raise paths had no test executing them:
+`profile_store.py:350-351` (the store refusing a delete outright, wrapped
+into `ProfilePersistenceError`) and `registration_policy.py:332` (the
+read-back observing a write that was not stored, raised as
+`RegistrationPolicyError`). The two tests added in the repair round (+2,
+delta above now +18) drive exactly those paths through real service calls —
+a remove-refusing profile store and a torn-write registration store — and
+pin the caller-visible typed failure, the store's own error as `__cause__`,
+and the per-family `write-failed` record in `/health` with the other
+families still `ok`.
 - `packages/maistro-core/tests/state/test_persisted_store.py`: no net change
   against the baseline — the descriptor test moved to the hive-conductor
   suite (the descriptor's owner is the wiring seam in hive-conductor, not the

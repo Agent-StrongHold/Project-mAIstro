@@ -332,6 +332,90 @@ class TestHealthReportsWriteErrorsAndRecovery:
         assert persistence["recovery"]["profiles"] == "ok"
         assert persistence["recovery"]["registration_policy"] == "ok"
 
+    def test_a_profile_delete_the_store_refuses_is_recorded_against_its_family(
+        self, clean_health_state: None
+    ) -> None:
+        """A delete whose store refuses outright is a failed durable write,
+        not a silent downgrade: the caller gets the typed
+        `ProfilePersistenceError` (the store's own refusal as its cause) and
+        health records the failure under `profiles` — the profile stays
+        stored, and no surface may report it gone."""
+
+        class _RefusingDeleteStore:
+            durable = True
+
+            def read(self, user_id: str) -> str | None:
+                return None
+
+            def write(self, user_id: str, document: str) -> None:
+                raise sqlite3.OperationalError("profile store refusal")
+
+            def remove(self, user_id: str) -> None:
+                raise sqlite3.OperationalError("profile store refusal")
+
+        profile_store.reset(store=_RefusingDeleteStore())  # type: ignore[arg-type]
+        try:
+            with pytest.raises(profile_store.ProfilePersistenceError) as excinfo:
+                profile_store.delete("u-1")
+        finally:
+            profile_store.reset()
+
+        # The typed error wraps the store's own refusal, not a replacement of it.
+        assert isinstance(excinfo.value.__cause__, sqlite3.OperationalError)
+
+        client = TestClient(app)
+        persistence = client.get("/health").json()["persistence"]
+
+        assert persistence["errors"]["profiles"][-1]["error_class"] == "ProfilePersistenceError"
+        assert persistence["recovery"]["profiles"] == "write-failed"
+        # Witness scoping: the other families saw nothing.
+        assert persistence["recovery"]["settings"] == "ok"
+        assert persistence["recovery"]["registration_policy"] == "ok"
+
+    def test_a_registration_policy_write_that_is_not_observed_is_recorded(
+        self, clean_health_state: None
+    ) -> None:
+        """The acknowledgement spans the write AND its read-back (#333): a
+        store that acknowledges but keeps a torn document makes `set_mode`
+        raise the typed `RegistrationPolicyError`, and health records the
+        family failed — an admin sees an error, never a mode that was not
+        stored."""
+
+        class _TornWriteStore:
+            durable = True
+
+            def __init__(self) -> None:
+                self._document: str | None = None
+
+            def read(self) -> str | None:
+                return self._document
+
+            def write(self, document: str) -> None:
+                # Acknowledge the write, then keep only its first bytes: the
+                # read-back observes a torn document, not the one that was
+                # sent.
+                self._document = document[:32]
+
+        registration_policy.reset(store=_TornWriteStore())  # type: ignore[arg-type]
+        try:
+            with pytest.raises(
+                registration_policy.RegistrationPolicyError, match="was not observed"
+            ):
+                registration_policy.set_mode("open", actor="test:lost-write")
+        finally:
+            registration_policy.reset()
+
+        client = TestClient(app)
+        persistence = client.get("/health").json()["persistence"]
+
+        assert (
+            persistence["errors"]["registration_policy"][-1]["error_class"]
+            == "RegistrationPolicyError"
+        )
+        assert persistence["recovery"]["registration_policy"] == "write-failed"
+        assert persistence["recovery"]["profiles"] == "ok"
+        assert persistence["recovery"]["settings"] == "ok"
+
     def test_a_recording_never_carries_the_error_text(self, clean_health_state: None) -> None:
         """/health is unauthenticated and refusal text can echo payloads, so
         the witness records the exception class and time — never the message."""
