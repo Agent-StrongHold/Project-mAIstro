@@ -1,13 +1,17 @@
 """Immutable root-admission identity types (#1851, parent #1845).
 
-This module is an **inactive contract leaf**. No production path *consumes* the
-types yet; a later, separately reviewed integration lands the runtime consumer
-(prospective C2 classifier and backend wiring). The identity vocabulary
+Stage 1 of the M1-B1 coordination contract (``docs/coordination/41-draft.md``)
+lands the first runtime consumer of the published vocabulary: the live claim
+loop's read side (``maistro.tasks.idempotency``) decodes existing rows into
+:class:`LegacyAdmissionRecord` and consults the #1852 classifier through it.
+The types still authorize nothing and no write path consumes them — the
+acquisition/backend wiring that mints generations and compares owner fences
+is the separately reviewed #1845 fence repair. The identity vocabulary
 (:class:`RootAdmissionEnvelope`, :class:`AdmissionRecordV2`,
 :class:`LegacyAdmissionRecord`, :class:`CanonicalJsonObject`,
 :class:`AdmissionBinding`) is published from :mod:`maistro.runs`' public
 surface, so downstream products import it from the package instead of reaching
-into the submodule. It defines, and only defines, the typed vocabulary a future
+into the submodule. It defines, and only defines, the typed vocabulary an
 admission backend needs so it never has to import task models into RunStore or
 guess field semantics:
 
