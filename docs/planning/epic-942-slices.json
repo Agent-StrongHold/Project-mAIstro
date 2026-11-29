@@ -1,0 +1,8 @@
+[
+  {"slug": "conformance-report-provenance", "title": "Contract version and backend identity on the M9-E conformance reports", "p": "P2"},
+  {"slug": "harness-family-plugins-m9e", "title": "Harness family plug-ins for the provider, connector, and tool/Skill suites", "p": "P1"},
+  {"slug": "real-backend-conformance-legs", "title": "Fail-closed real-backend legs in the shared M9-E suites", "p": "P2"},
+  {"slug": "scaffold-m9e-sdk-templates", "title": "Scaffold templates bound to the landed provider/connector/tool-Skill SDKs", "p": "P2"},
+  {"slug": "out-of-tree-install-proof", "title": "CI proof: external-style M9-E packages install and conform from artifact bytes", "p": "P1"},
+  {"slug": "sdk-authoring-docs-adr-closeout", "title": "Authoring docs for the three SDKs and connector ADR closeout", "p": "P3"}
+]
