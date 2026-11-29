@@ -318,8 +318,9 @@ def _persistence_status() -> dict:
     the mode a family reports is `durable-ack` (survives restart; 2xx means
     committed) or `ephemeral`/`memory` (process-lifetime, labelled as such).
     Alongside the mode, health reports what has *actually happened*: the
-    storage engine each family rides (derived from the live backend, not from
-    configuration), the last initialization/write failures as outcome records
+    storage engine each family rides (the descriptor recorded at the wiring
+    seam that bound the live backend — never re-read from configuration), the
+    last initialization/write failures as outcome records
     (exception class and time — never refusal text, which can echo payloads),
     and each family's recovery state (`ok`/`init-failed`/`write-failed`/
     `recovered`).
@@ -334,11 +335,11 @@ def _persistence_status() -> dict:
     try:
         from services import persistence_health, profile_store, settings_store
         from services.registration_policy import durable as registration_durable
-        from stores import persistence_backend
+        from stores import persistence_backend, persistence_backend_descriptor
 
         backend = persistence_backend()
         configured = backend is not None
-        descriptor = backend.describe_backend() if backend is not None else None
+        descriptor = persistence_backend_descriptor()
         return {
             "ack": "state-commit" if configured else "process-memory",
             "backend": dict(descriptor) if descriptor is not None else None,

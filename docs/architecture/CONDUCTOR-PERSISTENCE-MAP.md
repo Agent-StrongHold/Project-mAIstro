@@ -13,7 +13,7 @@ Every mutation that claims durable success acknowledges at the **State writer's 
 
 ## Where the mode is visible
 
-`GET /health` reports the current mode per family under `persistence`, alongside what has *actually happened* to each family — the storage engine it rides (derived from the live `PersistedStore`, not from configuration), the last initialization/write failures, and each family's recovery state:
+`GET /health` reports the current mode per family under `persistence`, alongside what has *actually happened* to each family — the storage engine it rides (the descriptor recorded at the `stores.configure_persistence` wiring seam, from the same db_path the initialization step handed the live `State` — never re-read from configuration), the last initialization/write failures, and each family's recovery state:
 
 ```json
 "persistence": {

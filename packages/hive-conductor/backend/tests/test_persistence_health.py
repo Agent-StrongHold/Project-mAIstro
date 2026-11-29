@@ -79,7 +79,7 @@ def sqlite_persistence(tmp_path: Path, snapshot_stores: None):
     state = State(db_path=str(db))
     persisted = PersistedStore(state)
     persisted.initialize()
-    stores.configure_persistence(persisted)
+    stores.configure_persistence(persisted, {"engine": "sqlite", "path": str(db)})
     settings_store.reset(store=settings_store.PersistedSettingsRecordStore(persisted))
     profile_store.reset(store=profile_store.PersistedProfileRecordStore(persisted))
     registration_policy.reset(store=registration_policy.PersistedRegistrationRecordStore(persisted))
@@ -187,15 +187,33 @@ class TestHealthReportsTheActualBackend:
         assert persistence["backend"] is None
         assert persistence["ack"] == "process-memory"
 
-    def test_the_descriptor_comes_from_the_store_not_the_config(
-        self, tmp_path: Path, clean_health_state: None
+    def test_the_descriptor_is_the_wired_file_even_when_configuration_names_another(
+        self, tmp_path: Path, clean_health_state: None, snapshot_stores: None, monkeypatch: Any
     ) -> None:
-        db = tmp_path / "elsewhere.db"
-        state = State(db_path=str(db))
-        persisted = PersistedStore(state)
+        """The descriptor is recorded at the wiring seam from the db_path the
+        live State was constructed with (#333) — configuration naming another
+        file cannot make /health describe the store as riding it."""
+        import routes.health as health_module
 
-        assert persisted.describe_backend() == {"engine": "sqlite", "path": str(db)}
-        state.close()
+        wired = tmp_path / "wired.db"
+        decoy = tmp_path / "configured.db"
+        state = State(db_path=str(wired))
+        persisted = PersistedStore(state)
+        persisted.initialize()
+        stores.configure_persistence(persisted, {"engine": "sqlite", "path": str(wired)})
+        configured_settings = health_module.get_settings().model_copy(
+            update={"conductor_state_db": str(decoy)}
+        )
+        monkeypatch.setattr(health_module, "get_settings", lambda: configured_settings)
+        try:
+            client = TestClient(app)
+
+            persistence = client.get("/health").json()["persistence"]
+        finally:
+            state.close()
+
+        assert persistence["backend"] == {"engine": "sqlite", "path": str(wired)}
+        assert decoy.name not in str(persistence["backend"])
 
 
 class TestHealthReportsWriteErrorsAndRecovery:

@@ -25,10 +25,11 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
   before they are loaded) cannot leave mixed durable/ephemeral authorities;
   init failures are recorded for health, and a successful init clears them.
 - `routes/health.py`: the `persistence` map gains `backend` (the engine and
-  file the live `PersistedStore` actually rides, via the new
-  `PersistedStore.describe_backend()` in maistro-core), `errors`, and
-  `recovery`, next to the existing per-family mode labels. The unreadable-map
-  fallback keeps claiming nothing durable.
+  file the live backend actually rides — the descriptor recorded at the
+  `stores.configure_persistence` wiring seam from the db_path the same
+  initialization step handed the live `State`), `errors`, and `recovery`,
+  next to the existing per-family mode labels. The unreadable-map fallback
+  keeps claiming nothing durable.
 - `docs/architecture/CONDUCTOR-PERSISTENCE-MAP.md`: the health contract
   section now shows the extended shape and the error/recovery semantics.
 
@@ -49,9 +50,11 @@ and was already pinned by `test_state_commit_acknowledgement.py`):
   the typed error recorded; a successful init clears a prior init failure;
   unbroken success stays `ok`, not `recovered`; the witness re-raises the
   caller's typed failure.
-- `packages/maistro-core/tests/state/test_persisted_store.py` (+1):
-  `PersistedStore.describe_backend()` derives the descriptor from the live
-  `State` db_path, not from configuration.
+- `packages/maistro-core/tests/state/test_persisted_store.py`: no net change
+  against the baseline — the descriptor test moved to the hive-conductor
+  suite (the descriptor's owner is the wiring seam in hive-conductor, not the
+  library class), so the `TestDescribeBackend` removal below the line
+  cancels against this file's earlier addition.
 - `test_state_commit_acknowledgement.py`: the unreadable-persistence-probe
   assertion now pins the extended fallback shape (ack + backend + families +
   errors + recovery); no test count change.

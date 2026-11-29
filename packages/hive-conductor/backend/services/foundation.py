@@ -130,6 +130,7 @@ class Foundation:
         from services.persistence_health import record_init_failure, record_init_success
 
         previous_persisted = stores._persisted
+        previous_descriptor = stores.persistence_backend_descriptor()
         previous_settings_store = settings_store._store
         previous_profiles_store = profile_store._store
         previous_registration_store = registration_policy._store
@@ -146,7 +147,14 @@ class Foundation:
             from services.settings_store import PersistedSettingsRecordStore
             from services.settings_store import configure as configure_settings
 
-            stores.configure_persistence(persisted)
+            stores.configure_persistence(
+                persisted,
+                # The descriptor travels with the binding (#333): derived here
+                # from the same db_path this method handed the live State one
+                # statement ago, never re-read from settings, so a store bound
+                # to one file cannot be described as riding another.
+                {"engine": "sqlite", "path": db_path},
+            )
             stores.initialize_stores()
             # Settings, profiles, and registration policy ride the same
             # acknowledgement rule as every other store (#333, #1179): their
@@ -210,7 +218,7 @@ class Foundation:
                     logger.error("STATE_UNAVAILABLE: failed to close state (%s)", close_exc)
             # Undo every binding this method made, however far it got (#333):
             # a half-wired foundation must not survive as a mixed authority.
-            stores.configure_persistence(previous_persisted)
+            stores.configure_persistence(previous_persisted, previous_descriptor)
             settings_store.reset(store=previous_settings_store)
             profile_store.reset(store=previous_profiles_store)
             registration_policy.reset(store=previous_registration_store)

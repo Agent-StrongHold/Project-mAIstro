@@ -906,16 +906,3 @@ class TestUsernameUniquenessDatabaseBoundary:
         state.close()
 
 
-class TestDescribeBackend:
-    def test_the_backend_names_the_engine_and_the_actual_file(self, tmp_path: Path) -> None:
-        """#333: health must report each store's actual backend, so the
-        descriptor is derived from the live State — the same db_path the
-        writer was opened on — rather than from deployment configuration."""
-        db_path = tmp_path / "backend.db"
-        state = State(db_path=str(db_path))
-        store = PersistedStore(state)
-
-        described = store.describe_backend()
-
-        assert described == {"engine": "sqlite", "path": str(db_path)}
-        state.close()
