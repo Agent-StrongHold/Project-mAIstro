@@ -78,13 +78,24 @@ def _is_terminal(status: str) -> bool:
     return status in _TERMINAL_STATUSES
 
 
-async def _ws_owner_id(token: str | None, settings: Settings) -> str | None:
-    """Return user_id for WS stream, or None when auth fails."""
+async def _ws_owner_id(
+    token: str | None,
+    settings: Settings,
+    headers: dict[str, str] | None = None,
+) -> str | None:
+    """Return user_id for WS stream, or None when auth fails.
+
+    ``headers`` carries the handshake headers so the configured session
+    cookie can authenticate the stream through the same provider chain as
+    REST (#2315). Required for BFF deployments: an HttpOnly cookie is
+    unreadable to browser JS, so a cookie-only client cannot supply a
+    bearer token via header, subprotocol or query string.
+    """
     if not auth_enabled(settings):
         return "dev"
-    if not token:
+    if not token and not headers:
         return None
-    principal = await resolve_principal(token, settings)
+    principal = await resolve_principal(token or "", settings, headers=headers)
     return principal.user_id if principal else None
 
 
@@ -125,10 +136,16 @@ def _ws_origin_allowed(websocket: WebSocket, settings: Settings) -> bool:
 async def _authorize_ws(
     websocket: WebSocket, query_token: str | None, settings: Settings
 ) -> str | None:
-    """Origin check + token resolution in one gate. Returns owner_id or None."""
+    """Origin check + credential resolution in one gate. Returns owner_id or None.
+
+    Cookie authentication runs only after the origin check passes, so a
+    cross-site page can never ride a ambient session cookie onto a socket.
+    """
     if not _ws_origin_allowed(websocket, settings):
         return None
-    return await _ws_owner_id(_extract_ws_token(websocket, query_token), settings)
+    return await _ws_owner_id(
+        _extract_ws_token(websocket, query_token), settings, dict(websocket.headers)
+    )
 
 
 @router.websocket("/stream/{task_id}")
