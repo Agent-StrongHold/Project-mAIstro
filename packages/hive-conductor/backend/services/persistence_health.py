@@ -64,9 +64,19 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def _record_error(key: str, exc: BaseException, phase: str) -> None:
-    """Append one outcome record. The message is deliberately not recorded:
-    ``/health`` is unauthenticated, and refusal text can echo payloads."""
+def _record_error(
+    key: str,
+    exc: BaseException,
+    phase: str,
+    recovery: dict[str, str] | None = None,
+) -> None:
+    """Append one outcome record and apply the resulting recovery state in
+    the same critical section. Splitting the two would let a concurrent
+    success land between them, observe the pre-failure state, do nothing,
+    and then be overwritten by the stale failure (health would report an
+    unrecovered failure despite a later acknowledged write). The message is
+    deliberately not recorded: ``/health`` is unauthenticated, and refusal
+    text can echo payloads."""
     entry = {
         "phase": phase,
         "error_class": type(exc).__name__,
@@ -76,6 +86,8 @@ def _record_error(key: str, exc: BaseException, phase: str) -> None:
         entries = _errors.setdefault(key, [])
         entries.append(entry)
         del entries[:-_MAX_ERRORS_PER_FAMILY]
+        if recovery:
+            _recovery.update(recovery)
 
 
 def record_init_failure(exc: BaseException) -> None:
@@ -85,10 +97,12 @@ def record_init_failure(exc: BaseException) -> None:
     together), so all of them report ``init-failed`` and the error is filed
     under ``initialization``.
     """
-    _record_error("initialization", exc, "initialization")
-    with _lock:
-        for family in ALL_FAMILIES:
-            _recovery[family] = RECOVERY_INIT_FAILED
+    _record_error(
+        "initialization",
+        exc,
+        "initialization",
+        recovery=dict.fromkeys(ALL_FAMILIES, RECOVERY_INIT_FAILED),
+    )
 
 
 def record_init_success() -> None:
@@ -105,9 +119,7 @@ def record_write_failure(family: str, exc: BaseException) -> None:
     """An acknowledged write in ``family`` raised. The caller still raises its
     own typed error to its caller — this only makes the failure visible in
     health."""
-    _record_error(family, exc, "write")
-    with _lock:
-        _recovery[family] = RECOVERY_WRITE_FAILED
+    _record_error(family, exc, "write", recovery={family: RECOVERY_WRITE_FAILED})
 
 
 def record_write_success(family: str) -> None:
