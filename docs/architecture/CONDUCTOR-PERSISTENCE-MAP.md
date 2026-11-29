@@ -13,21 +13,33 @@ Every mutation that claims durable success acknowledges at the **State writer's 
 
 ## Where the mode is visible
 
-`GET /health` reports the current mode per family under `persistence`:
+`GET /health` reports the current mode per family under `persistence`, alongside what has *actually happened* to each family — the storage engine it rides (derived from the live `PersistedStore`, not from configuration), the last initialization/write failures, and each family's recovery state:
 
 ```json
 "persistence": {
   "ack": "state-commit",
+  "backend": {"engine": "sqlite", "path": "/data/state.db"},
   "families": {
     "model_json_stores": "durable-ack",
     "settings": "durable-ack",
     "profiles": "durable-ack",
     "registration_policy": "durable-ack"
+  },
+  "errors": {
+    "settings": [{"phase": "write", "error_class": "SettingsPersistenceError", "at": "..."}]
+  },
+  "recovery": {
+    "model_json_stores": "ok",
+    "settings": "write-failed",
+    "profiles": "ok",
+    "registration_policy": "ok"
   }
 }
 ```
 
-With no state database configured (`memory://` deployments, tests), `ack` is `process-memory` and the families read `memory`/`ephemeral`. An unreadable state reports `unknown`, never durable.
+With no state database configured (`memory://` deployments, tests), `ack` is `process-memory`, `backend` is `null`, and the families read `memory`/`ephemeral`. An unreadable state reports `unknown`, never durable.
+
+The error and recovery records (`services/persistence_health.py`) are written by the acknowledged-write paths themselves: a raised write is filed against its family as `write-failed`, a later successful acknowledged write marks it `recovered`, and a failed foundation initialization marks every family `init-failed` and files the error under `errors.initialization` (a successful initialization clears it). Records carry the exception **class** and timestamp only — never the message — because `/health` is an unauthenticated liveness probe and refusal text can echo payloads; the full failure is in the logs at the same timestamp. One successful write after a failure is the whole definition of `recovered`; a family that never failed stays `ok`, and unbroken success never wears the label.
 
 ## Store families
 
@@ -77,3 +89,4 @@ Each record store does write-then-read-back and refuses to acknowledge a write t
 
 - Crash **after** a `durable-ack` response: the commit is already in the WAL; a fresh `State` over the same file reads the mutation (pinned by restart probes in `packages/maistro-core/tests/state/test_write_acknowledgment.py` and `packages/hive-conductor/backend/tests/test_state_commit_acknowledgement.py`).
 - Crash **before** the acknowledgement: the write was queued at best; no 2xx was returned, so nothing was presented as committed. A failed commit is rolled back and raises to the awaiting mutation.
+- Initialization **failure** of any forcing class (unwritable data dir, failed migration, import failure, a record store that cannot build): startup fails closed (`STATE_UNAVAILABLE`) and the foundation restores every binding it had made, so no state family is left claiming durability — or serving memory-written rows under a durable label — for a dataset another family holds durably (pinned in `packages/hive-conductor/backend/tests/test_persistence_health.py`).

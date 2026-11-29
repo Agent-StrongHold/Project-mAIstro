@@ -463,6 +463,16 @@ class PersistedStore:
     def __init__(self, state: State) -> None:
         self._state = state
 
+    def describe_backend(self) -> dict[str, str]:
+        """The storage engine this store actually rides (#333 health contract).
+
+        Health must report each store family's actual backend — not what a
+        config flag claims it is. Callers derive the descriptor from the live
+        ``State`` rather than from deployment configuration, so a store bound
+        to one file cannot be described as riding another.
+        """
+        return {"engine": "sqlite", "path": str(self._state._db_path)}
+
     def initialize(self) -> None:
         if not self._state._writer_open:
             self._state.open_writer()

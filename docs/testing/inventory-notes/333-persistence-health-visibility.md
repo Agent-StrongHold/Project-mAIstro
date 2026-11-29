@@ -1,0 +1,57 @@
+---
+inventory-delta:
+  packages/hive-conductor/backend/tests: +14
+  packages/maistro-core/tests: +1
+---
+# 333-persistence-health-visibility
+
+## What changed
+
+#333's remaining gaps at this head were visibility and mixed-authority
+prevention, not the acknowledgement primitive (that landed with #1238/#1179
+and was already pinned by `test_state_commit_acknowledgement.py`):
+
+- `services/persistence_health.py` (new): a per-family witness the
+  acknowledged-write paths call. It records initialization/write failures and
+  per-family recovery state (`ok`/`init-failed`/`write-failed`/`recovered`) as
+  outcome records — exception class and timestamp only, never the message,
+  because `/health` is unauthenticated and refusal text can echo payloads.
+- `services/model_store.py`, `services/settings_store.py`,
+  `services/profile_store.py`, `services/registration_policy.py`: every
+  acknowledged write (including deletes and conflict-safe inserts) runs inside
+  the witness; the caller's typed failure is re-raised untouched.
+- `services/foundation.py`: `_init_state` snapshots every binding it makes
+  and restores them on any failure, so a partial initialization (stores bound
+  before they are loaded) cannot leave mixed durable/ephemeral authorities;
+  init failures are recorded for health, and a successful init clears them.
+- `routes/health.py`: the `persistence` map gains `backend` (the engine and
+  file the live `PersistedStore` actually rides, via the new
+  `PersistedStore.describe_backend()` in maistro-core), `errors`, and
+  `recovery`, next to the existing per-family mode labels. The unreadable-map
+  fallback keeps claiming nothing durable.
+- `docs/architecture/CONDUCTOR-PERSISTENCE-MAP.md`: the health contract
+  section now shows the extended shape and the error/recovery semantics.
+
+## Tests
+
+- `packages/hive-conductor/backend/tests/test_persistence_health.py` (+14,
+  new): health reports the actual backend when configured and `null` in
+  memory mode; a failed acknowledged model-store write is visible as its
+  family's write failure and a later successful write reports `recovered`
+  with the last error still visible as history; a refused settings write is
+  recorded against its own family without touching the others; the witness
+  never carries error text; a partial-initialization failure (profile record
+  store cannot build after settings were re-bound) fails closed, restores
+  every prior binding (stores unbound, all three record stores ephemeral,
+  DAG-run history process-local), and health claims no durability while
+  recording `initialization` as the failing phase; a bad migration, a missing
+  `maistro.state` import, and an unwritable state path each fail closed with
+  the typed error recorded; a successful init clears a prior init failure;
+  unbroken success stays `ok`, not `recovered`; the witness re-raises the
+  caller's typed failure.
+- `packages/maistro-core/tests/state/test_persisted_store.py` (+1):
+  `PersistedStore.describe_backend()` derives the descriptor from the live
+  `State` db_path, not from configuration.
+- `test_state_commit_acknowledgement.py`: the unreadable-persistence-probe
+  assertion now pins the extended fallback shape (ack + backend + families +
+  errors + recovery); no test count change.

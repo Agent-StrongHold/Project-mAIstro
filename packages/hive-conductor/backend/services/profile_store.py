@@ -36,6 +36,8 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.persistence_health import FAMILY_PROFILES, writing
+
 logger = logging.getLogger("hive.profile_store")
 
 #: The store namespace. Deliberately the name the unreachable PostgREST table
@@ -296,8 +298,9 @@ def save(user_id: str, values: dict[str, Any]) -> ProfileRecord:
             updated_at=datetime.now(UTC),
             preferences=values,
         )
-        _write(user_id, written.model_dump_json())
-        return _read_back(user_id, written)
+        with writing(FAMILY_PROFILES):
+            _write(user_id, written.model_dump_json())
+            return _read_back(user_id, written)
 
 
 def set_field(user_id: str, field: str, value: Any) -> ProfileRecord:
@@ -334,16 +337,17 @@ def delete(user_id: str) -> bool:
         raise ValueError("a profile is addressed by a principal; user_id is empty")
     with _write_lock:
         existed = _read(user_id) is not None
-        try:
-            _store.remove(user_id)
-        except Exception as exc:
-            raise ProfilePersistenceError(
-                f"the profile store refused the delete for {user_id!r}: {exc}"
-            ) from exc
-        if _read(user_id) is not None:
-            raise ProfilePersistenceError(
-                f"profile for {user_id!r} was still stored after the delete"
-            )
+        with writing(FAMILY_PROFILES):
+            try:
+                _store.remove(user_id)
+            except Exception as exc:
+                raise ProfilePersistenceError(
+                    f"the profile store refused the delete for {user_id!r}: {exc}"
+                ) from exc
+            if _read(user_id) is not None:
+                raise ProfilePersistenceError(
+                    f"profile for {user_id!r} was still stored after the delete"
+                )
         return existed
 
 

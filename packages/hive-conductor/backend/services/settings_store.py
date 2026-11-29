@@ -30,6 +30,8 @@ from typing import Any, Protocol
 from models.schemas import SettingsModel
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.persistence_health import FAMILY_SETTINGS, writing
+
 logger = logging.getLogger("hive.settings_store")
 
 #: One namespace, one key: settings are a single document, not a collection.
@@ -327,9 +329,13 @@ def save(values: SettingsModel, *, expected_revision: int | None = None) -> Sett
             updated_at=datetime.now(UTC),
             values=values,
         )
-        _write(written.model_dump_json())
+        # The acknowledgement spans the write AND its read-back: only a store
+        # that ends up holding what was sent makes this a successful durable
+        # write, so both halves sit inside the health witness (#333).
+        with writing(FAMILY_SETTINGS):
+            _write(written.model_dump_json())
 
-        confirmed = _read_back(written)
+            confirmed = _read_back(written)
         global _cache
         _cache = confirmed
         return confirmed
