@@ -28,3 +28,15 @@ merge matches a real current finding. The floors land on the redesign in
 and sub-12px text the redesign itself had re-introduced (0.63rem/11px/0.6rem)
 was raised back to the 12px floor. No test counts change in this note: the
 gate/ratchet suites above are untouched (+2/+8 stand).
+
+Browser evidence (post-merge): the CI-equivalent harness
+(`docker compose -f docker-compose.test.yml --profile test up --build
+--exit-code-from e2e-tests e2e-tests`) was run against the merged tree. With
+the modal journey's `color-contrast` exclusion removed, the first run failed
+exactly one of 248 journeys: the New Mission dialog's selected P3 priority
+pill measured 3.48:1 (white on `#5b8fb3`, axe `color-contrast`, serious).
+The PRIORITY_PILLS tints are now the darkest step of each hue that clears
+4.5:1 (P1 5.35, P2 5.04, P3 5.38, P4 7.50, P5 5.02; P0 already passed at
+4.96), so any selected pill passes in either scheme. The full re-run passes
+248/248 journeys, including the credential, modal, sanitizer, and keyboard
+suites with contrast enabled.
