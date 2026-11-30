@@ -2318,3 +2318,71 @@ bounded follow-on scope. Do not reopen #1066's missing-Container
 defect, fold in #1331's failed domain-initialization class, alter
 release scope, or enable unattended execution in this decision-gated
 change.
+
+## Thirty-second round re-validation (job e38ce455de94, 2026-11-30T10:41Z snapshot)
+
+Fresh evidence, first-hand at HEAD `221b9614d` (base `f4579ae07`,
+`origin/develop` re-fetched and unchanged):
+
+- Upstream issue state: open, 583 comments, updated
+  2026-11-30T10:26:26Z. The body still carries the "OWNER DECISION
+  REQUIRED — DO NOT DISPATCH IMPLEMENTATION" banner and the six
+  decision deliverables. The three newest comments are lane
+  automation notices (jobs 021870b5, 6990ceac, ac28bbde started /
+  blocked); a decision-keyword sweep across all 583 comments yields
+  zero hits. The timeline (598 events) contains only comment,
+  cross-reference, label, milestone and rename events — no
+  assigned/decision/closed events. Parent epic #51 remains open with
+  no decision content (newest comment 2026-11-22, adversarial
+  review). Linked PRs #1841/#1954/#1955 all closed.
+- Accepted-contract sweep at HEAD: 219 accepted ADR/spec files.
+  Keyword candidates are all generic — ADR-051 (tool-approval gates
+  for unattended irreversible actions), ADR-093 (sandbox isolation
+  for unattended execution), SPEC-190 (autonomous profile refuses to
+  start), ADR-082126-f69c / ADR-082826-b601 (recurrence/cadence
+  mechanics), ADR-063 (LLM credential pooling, not actor identity),
+  SPEC-201 (builders DAG, no actor content). The nearest
+  RSI/cutover contracts — ADR-070126-6386 and
+  SPEC-100126-c041 — remain `status: Proposed`. No accepted ADR or
+  spec answers the issue's six decision deliverables.
+- Fail-closed regression re-read in source at HEAD:
+  `packages/maistro-core/src/maistro/runs/store_boundary.py:85`
+  raises `ValueError("actor_principal_id is required")`;
+  `packages/hive-conductor/backend/services/evolution.py:781`
+  `run_loop` calls `_run_one_cycle()` with no actor
+  (`:799`/`:803` default `actor_principal_id=None`, forwarded at
+  `:859`); `packages/hive-conductor/backend/routes/evolution.py:175`
+  manual route passes the request-scoped actor
+  (`_actor_principal_id(request)`). No unattended path mints or
+  reuses an identity.
+- Deterministic checks re-run on this tree (the job directory for
+  this round carried no `check-*.log` files, so the battery was
+  executed first-hand):
+  - `uv run ruff check .` — All checks passed!
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+    — 1 passed (guard: missing actor cannot enable a background
+    cycle; zero calls minted).
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_model_correlation.py
+    packages/maistro-rsi/tests packages/maistro-evolve/tests -q` —
+    **3104 passed, 16 skipped**.
+  - `uv run python scripts/check-doc-links.py` — every relative
+    markdown link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — "ok: 21
+    suite(s) match the recorded inventory".
+  - `uv run python scripts/check-backlog-consistency.py` — "OK: 167
+    backlog items".
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-second round)
+
+Unchanged: follow-on implementation stays blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the six decision deliverables. Selecting the
+decision is owner-reserved policy; recording it upstream is a
+prohibited GitHub mutation for this lane.
