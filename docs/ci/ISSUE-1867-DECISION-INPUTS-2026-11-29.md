@@ -1952,12 +1952,95 @@ accepted decision upstream or in-repo. Every acceptance criterion of the
 issue depends on that decision. Remains **BLOCKED** on the missing accepted
 owner contract.
 
-## Gate and next action (twenty-seventh round)
+## Twenty-eighth-round re-validation (job fab896dc, starting HEAD 438ae9b65)
+
+The driver again supplied no deterministic checks (manifest `checks: []`; no
+`check-*.log` files in the job directory), so every item below was re-executed
+first-hand against this tree and the supplied dispatch snapshot (captured
+2026-11-30T09:13:44Z, 68 API calls):
+
+- **Upstream movement:** live `git fetch origin` this round; `origin/develop`
+  = `f4579ae07` = the declared develop base, unchanged, and
+  `git merge-base --is-ancestor origin/develop HEAD` confirms the branch
+  already contains it — no upstream work to absorb and no sync conflict. The
+  branch head is the prior round's end head `438ae9b65`, matching the
+  declared exact starting head.
+- **Issue-thread census:** 573 comments (up 2 from 571), every one authored
+  by `BlakeMatthews-dev`. Template classification over the stripped bodies
+  (automation HTML comments removed) puts all 573 into exactly three known
+  automation notices — 290 started / 205 blocked / 78 no-accepted-evidence —
+  with **zero unclassified bodies and zero decision-pattern hits** (sweep:
+  `decision:`, `decided`, `approved by`, `signed-off`, `i choose`, option
+  selection, `accepted by @`, owner-decided phrasing, principal-assignment
+  phrasing). The two newest (ids 7273417695, 08:50:51Z started; 7273555359,
+  08:57:31Z blocked) are job 0e4acf06's own notices. The timeline (588
+  events) adds no decision events: milestoned 1, labeled 5,
+  cross-referenced 8, commented 573, renamed 1 — no assigned/closed/
+  reopened decision events, assignees still empty, labels unchanged, issue
+  open with the "OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION"
+  banner intact in the body.
+- **Parent/epic sweep:** the parent relation and epic #51 body were swept
+  with the same decision patterns — the single `principal_id` match in #51
+  is a historical test-evidence paragraph restating that canonical admission
+  fails closed (`actor_principal_id is required`), i.e. a restatement of
+  this blocker, not an owner decision. #51 itself remains open.
+- **In-repo decision scan at HEAD `438ae9b65`:** unchanged for the three
+  cited documents — `ADR-070126-6386` (RSI/evolve genome tournament) still
+  `status: Proposed`; ADR-088 still `status: Accepted` with zero matches for
+  `cadence`/`background`/`unattended`/`actor`; `SPEC-100126-c041` still
+  `status: Proposed`. **Widened again this round** beyond the 27th round's
+  8-ADR sweep: the keyword set now also includes `actor`, so the accepted
+  pool is 44 ADRs mentioning `cadence`/`background`/`unattended`/`actor`.
+  An Evolution↔actor/principal/owner/ownership co-occurrence regex run over
+  all 44 returned **zero matches** — no accepted ADR names an Evolution
+  background-actor principal, owner, or runtime ownership. **No accepted
+  ADR/spec answers the issue's six decision deliverables.**
+- **Production regression re-read at HEAD `438ae9b65`:** unchanged —
+  `run_loop()` calls `_run_one_cycle()` with no actor
+  (`packages/hive-conductor/backend/services/evolution.py:781`); both cycle
+  entry points default `actor_principal_id=None` (:799, :803) and forward it
+  into canonical admission (`run_canonical_evolution_cycle(...,
+  actor_principal_id=actor_principal_id)` at :859);
+  `require_admitted_actor` fails closed
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`, raising
+  `ValueError("actor_principal_id is required")`); the manual route passes
+  the request-scoped actor
+  (`packages/hive-conductor/backend/routes/evolution.py:175`). The guard
+  test keeps structural assertions — admission `ValueError` plus
+  `composition.calls == []`, no Run minted
+  (`packages/hive-conductor/backend/tests/test_evolution_model_correlation.py:372-376`).
+- **Executed validation on this tree (all green, exit 0):**
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests packages/maistro-rsi/tests packages/maistro-evolve/tests -q -k evolution`
+    — **193 passed, 16 skipped**; guard test
+    `test_missing_actor_cannot_enable_background_cycle` run individually:
+    **1 passed**. Unscoped root `pytest -k evolution` aborts in collection
+    (services not up) — package-scoped runs are the supported battery per
+    `AGENTS.md`.
+  - `uv run python scripts/check-doc-links.py` — every relative markdown
+    link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — "ok: 21 suite(s)
+    match the recorded inventory".
+
+No tests were added or changed this round (docs-only evidence update), so
+there is no suite-inventory delta and no `docs/testing/inventory-notes/`
+entry is required. No code, runtime, security-policy, grant, or ledger edits
+were made. Selecting or drafting the actor decision is owner-reserved policy;
+recording it upstream is a prohibited GitHub mutation.
+
+Disposition unchanged: the block is external and specific — through this
+round's live fetch and fresh snapshot the accountable owner has linked no
+accepted decision upstream or in-repo. Every acceptance criterion of the
+issue depends on that decision. Remains **BLOCKED** on the missing accepted
+owner contract.
+
+## Gate and next action (twenty-eighth round)
 
 Follow-on implementation remains explicitly blocked until the
 accountable owner links an accepted ADR/spec or explicit contract
 disposition covering the issue's six decision deliverables
-(re-confirmed through the twenty-seventh round, job 0e4acf06,
+(re-confirmed through the twenty-eighth round, job fab896dc,
 2026-11-30). The decision must name the implementation owner and
 bounded follow-on scope. Do not reopen #1066's missing-Container
 defect, fold in #1331's failed domain-initialization class, alter
