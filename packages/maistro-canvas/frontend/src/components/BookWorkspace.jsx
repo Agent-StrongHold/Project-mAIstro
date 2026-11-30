@@ -529,7 +529,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
         const reachable = i <= reachedStep;
         return (
           <button key={s} onClick={() => reachable && setStep(s)} disabled={!reachable}
-            style={{ flex: 1, padding: "6px 4px", fontSize: 11, fontFamily: "var(--font)", textTransform: "uppercase", letterSpacing: 1,
+            style={{ flex: 1, padding: "6px 4px", fontSize: 12, fontFamily: "var(--font)", textTransform: "uppercase", letterSpacing: 1,
               background: active ? "var(--phosphor-bg)" : "transparent", borderColor: active ? "var(--phosphor)" : "transparent",
               color: active ? "var(--phosphor)" : reachable ? "var(--text-dim)" : "var(--ink-5)", borderRadius: 3, cursor: reachable ? "pointer" : "default" }}>
             {STEP_LABELS[s]}
@@ -543,7 +543,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
     <div style={{ position: "fixed", bottom: 0, left: 0, right: 0, zIndex: 200, background: "linear-gradient(to right, var(--ink-1), var(--ink-2))", borderTop: "2px solid var(--phosphor)", padding: "10px 24px", display: "flex", alignItems: "center", gap: 12 }}>
       <div className="status-dot generating" style={{ width: 12, height: 12, flexShrink: 0 }} />
       <div style={{ flex: 1 }}><div style={{ fontSize: 12, color: "var(--phosphor)", fontWeight: 600 }}>{generating}</div></div>
-      <div style={{ fontSize: 10, color: "var(--text-dim)", fontFamily: "var(--font)" }}>generating...</div>
+      <div style={{ fontSize: 12, color: "var(--text-dim)", fontFamily: "var(--font)" }}>generating...</div>
     </div>
   ) : null;
 
@@ -561,19 +561,19 @@ export default function BookWorkspace({ bookSpec, onReset }) {
       <div className="main-layout">
         {genOverlay}{stepNav}
         <div className="left-panel">
-          <div className="panel-section"><h3>Story</h3><div style={{ fontSize: 11, color: "var(--phosphor)" }}>Click any field to edit</div></div>
+          <div className="panel-section"><h3>Story</h3><div style={{ fontSize: 12, color: "var(--phosphor)" }}>Click any field to edit</div></div>
           <div className="scroll-area">
             {rawDecomp.scenes?.map((s, i) => (
               <div key={i} style={{ padding: "8px 12px", borderTop: i > 0 ? "1px solid var(--border)" : "none" }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                  <span style={{ fontSize: 11, color: "var(--phosphor)", fontFamily: "var(--font)", width: 18 }}>{i + 1}</span>
+                  <span style={{ fontSize: 12, color: "var(--phosphor)", fontFamily: "var(--font)", width: 18 }}>{i + 1}</span>
                   <Editable value={s.title} onChange={(v) => updateScene(i, "title", v)} style={{ fontSize: 12, color: "var(--text)", flex: 1 }} />
-                  <span style={{ color: "var(--text-dim)", fontSize: 9 }}>{s.type || s.scene_type}</span>
+                  <span style={{ color: "var(--text-dim)", fontSize: 12 }}>{s.type || s.scene_type}</span>
                 </div>
                 <Editable value={s.page_text} onChange={(v) => updateScene(i, "page_text", v)} multiline style={{ fontSize: 12, color: "var(--text)", marginTop: 2, lineHeight: 1.4 }} />
-                <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2, display: "flex", gap: 8 }}>
-                  <span>pose: <Editable value={s.pose} onChange={(v) => updateScene(i, "pose", v)} style={{ fontSize: 10 }} /></span>
-                  <span>comp: <Editable value={s.composition} onChange={(v) => updateScene(i, "composition", v)} style={{ fontSize: 10 }} /></span>
+                <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2, display: "flex", gap: 8 }}>
+                  <span>pose: <Editable value={s.pose} onChange={(v) => updateScene(i, "pose", v)} style={{ fontSize: 12 }} /></span>
+                  <span>comp: <Editable value={s.composition} onChange={(v) => updateScene(i, "composition", v)} style={{ fontSize: 12 }} /></span>
                 </div>
               </div>
             ))}
@@ -591,7 +591,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
             <div style={{ background: "var(--ink-2)", borderRadius: 6, padding: 16 }}>
               {(rawDecomp.scenes || []).map((s, i) => (
                 <div key={i} style={{ padding: "6px 0", borderTop: i > 0 ? "1px solid var(--border)" : "none" }}>
-                  <span style={{ fontSize: 11, color: "var(--phosphor)", fontFamily: "var(--font)" }}>{i + 1}.</span>{" "}
+                  <span style={{ fontSize: 12, color: "var(--phosphor)", fontFamily: "var(--font)" }}>{i + 1}.</span>{" "}
                   <span style={{ fontSize: 13 }}>{s.title}</span>
                   {s.page_text && <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>"{s.page_text}"</div>}
                 </div>
@@ -612,20 +612,20 @@ export default function BookWorkspace({ bookSpec, onReset }) {
       <div className="main-layout">
         {genOverlay}{stepNav}
         <div className="left-panel">
-          <div className="panel-section"><h3>Style</h3><div style={{ fontSize: 11, color: "var(--phosphor)" }}>Click any field to edit</div></div>
+          <div className="panel-section"><h3>Style</h3><div style={{ fontSize: 12, color: "var(--phosphor)" }}>Click any field to edit</div></div>
           <div className="scroll-area" style={{ padding: 12 }}>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Art style</b><Editable value={bookPlan?.style_token?.technique} onChange={(v) => updateBookPlan("style_token.technique", v)} multiline style={{ fontSize: 12, color: "var(--text)" }} /></div>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Edge</b><Editable value={bookPlan?.style_token?.edge_softness} onChange={(v) => updateBookPlan("style_token.edge_softness", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Contrast</b><Editable value={bookPlan?.style_token?.contrast} onChange={(v) => updateBookPlan("style_token.contrast", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Detail</b><Editable value={bookPlan?.style_token?.detail_level} onChange={(v) => updateBookPlan("style_token.detail_level", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Mood</b><Editable value={bookSpec?.mood} onChange={(v) => { bookSpec.mood = v; }} style={{ fontSize: 12, color: "var(--text)" }} /></div>
-            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Lighting</b><Editable value={bookSpec?.lighting} onChange={(v) => { bookSpec.lighting = v; }} style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Art style</b><Editable value={bookPlan?.style_token?.technique} onChange={(v) => updateBookPlan("style_token.technique", v)} multiline style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Edge</b><Editable value={bookPlan?.style_token?.edge_softness} onChange={(v) => updateBookPlan("style_token.edge_softness", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Contrast</b><Editable value={bookPlan?.style_token?.contrast} onChange={(v) => updateBookPlan("style_token.contrast", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Detail</b><Editable value={bookPlan?.style_token?.detail_level} onChange={(v) => updateBookPlan("style_token.detail_level", v)} style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Mood</b><Editable value={bookSpec?.mood} onChange={(v) => { bookSpec.mood = v; }} style={{ fontSize: 12, color: "var(--text)" }} /></div>
+            <div style={{ marginBottom: 10 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Lighting</b><Editable value={bookSpec?.lighting} onChange={(v) => { bookSpec.lighting = v; }} style={{ fontSize: 12, color: "var(--text)" }} /></div>
             <div style={{ marginBottom: 10 }}>
-              <b style={{ fontSize: 11, color: "var(--text-dim)" }}>Character design</b>
+              <b style={{ fontSize: 12, color: "var(--text-dim)" }}>Character design</b>
               <Editable value={bookPlan?.character_design} onChange={(v) => updateBookPlan("character_design", v)} multiline style={{ fontSize: 12, color: "var(--text)", lineHeight: 1.4 }} />
             </div>
             {styleVersions.length > 1 && (
-              <div><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Versions ({styleVersions.length})</b>
+              <div><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Versions ({styleVersions.length})</b>
               <VersionPicker versions={styleVersions} selectedIdx={styleIdx} onSelect={setStyleIdx} label="Style" /></div>
             )}
           </div>
@@ -658,7 +658,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
       <div className="main-layout">
         {genOverlay}{stepNav}
         <div className="left-panel">
-          <div className="panel-section"><h3>Characters ({allDesigns.length})</h3><div style={{ fontSize: 11, color: "var(--phosphor)" }}>Generate reference sheets for each character</div></div>
+          <div className="panel-section"><h3>Characters ({allDesigns.length})</h3><div style={{ fontSize: 12, color: "var(--phosphor)" }}>Generate reference sheets for each character</div></div>
           <div className="scroll-area" style={{ padding: 12 }}>
             {allDesigns.map((design, ci) => {
               const sheet = charSheets[ci];
@@ -668,15 +668,15 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                 <div key={ci} style={{ marginBottom: 10, padding: 8, background: "var(--ink-2)", borderRadius: 4 }}>
                   <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
                     <div style={{ width: 24, height: 24, borderRadius: "50%", background: "var(--ink-3)", overflow: "hidden", flexShrink: 0 }}>
-                      {allChars[ci]?.reference_photos?.[0] ? <img src={allChars[ci].reference_photos[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 10, color: "var(--text-dim)" }}>{ci + 1}</div>}
+                      {allChars[ci]?.reference_photos?.[0] ? <img src={allChars[ci].reference_photos[0]} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} /> : <div style={{ width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center", fontSize: 12, color: "var(--text-dim)" }}>{ci + 1}</div>}
                     </div>
                     <span style={{ fontSize: 13, fontWeight: 600, flex: 1 }}>{name}</span>
-                    <span style={{ fontSize: 9, color: "var(--text-dim)" }}>{allChars[ci]?.role || "character"}</span>
-                    {hasSheet && <span style={{ fontSize: 9, color: "var(--phosphor)" }}>{sheet.versions.length} v</span>}
+                    <span style={{ fontSize: 12, color: "var(--text-dim)" }}>{allChars[ci]?.role || "character"}</span>
+                    {hasSheet && <span style={{ fontSize: 12, color: "var(--phosphor)" }}>{sheet.versions.length} v</span>}
                   </div>
-                  <div style={{ fontSize: 10, color: "var(--text-dim)", maxHeight: 40, overflow: "auto", marginBottom: 4 }}>{design}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", maxHeight: 40, overflow: "auto", marginBottom: 4 }}>{design}</div>
                   <div style={{ display: "flex", gap: 4 }}>
-                    <button style={{ flex: 1, fontSize: 10 }} onClick={() => genChar(ci)}>{hasSheet ? "Regenerate" : "Generate Sheet"}</button>
+                    <button style={{ flex: 1, fontSize: 12 }} onClick={() => genChar(ci)}>{hasSheet ? "Regenerate" : "Generate Sheet"}</button>
                     {sheet?.versions?.length > 1 && (
                       <VersionPicker versions={sheet.versions} selectedIdx={sheet.idx} onSelect={(vi) => setCharSheets((p) => { const n = [...p]; n[ci] = { ...n[ci], idx: vi }; return n; })} label={name} />
                     )}
@@ -696,7 +696,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
               {charSheets.filter((s) => s?.versions?.length > 0).map((sheet, si) => (
                 <div key={si} style={{ textAlign: "center" }}>
                   <img src={sheet.versions[sheet.idx]} alt={sheet.name} style={{ maxWidth: 300, maxHeight: 400, borderRadius: 6, boxShadow: "0 4px 16px rgba(0,0,0,0.5)" }} />
-                  <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 4 }}>{sheet.name}</div>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 4 }}>{sheet.name}</div>
                 </div>
               ))}
             </div>
@@ -717,16 +717,16 @@ export default function BookWorkspace({ bookSpec, onReset }) {
       <div className="main-layout">
         {genOverlay}{stepNav}
         <div className="left-panel">
-          <div className="panel-section"><h3>Storyboard</h3><div style={{ fontSize: 11, color: "var(--phosphor)" }}>All scenes at a glance</div></div>
+          <div className="panel-section"><h3>Storyboard</h3><div style={{ fontSize: 12, color: "var(--phosphor)" }}>All scenes at a glance</div></div>
           <div className="scroll-area" style={{ padding: "8px 12px" }}>
             {bookPlan?.scenes.map((s, i) => (
               <div key={i} style={{ padding: "6px 0", borderTop: i > 0 ? "1px solid var(--border)" : "none" }}>
-                <span style={{ fontSize: 11, color: "var(--phosphor)", fontFamily: "var(--font)" }}>{i + 1}. {s.title}</span>
-                <div style={{ fontSize: 10, color: "var(--text-dim)" }}>{s.scene_type}</div>
+                <span style={{ fontSize: 12, color: "var(--phosphor)", fontFamily: "var(--font)" }}>{i + 1}. {s.title}</span>
+                <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{s.scene_type}</div>
               </div>
             ))}
             {sbVersions.length > 1 && (
-              <div style={{ marginTop: 8 }}><b style={{ fontSize: 11, color: "var(--text-dim)" }}>Versions ({sbVersions.length})</b>
+              <div style={{ marginTop: 8 }}><b style={{ fontSize: 12, color: "var(--text-dim)" }}>Versions ({sbVersions.length})</b>
               <VersionPicker versions={sbVersions} selectedIdx={sbIdx} onSelect={setSbIdx} label="Storyboard" /></div>
             )}
           </div>
@@ -772,7 +772,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
           <div className="panel-section">
             <h3>Pages</h3>
             <div style={{ fontSize: 12, color: "var(--text)", marginBottom: 4 }}>{bookPlan?.title}</div>
-            <div style={{ fontSize: 11, color: "var(--text-dim)" }}>{pageLayers.filter((p) => p.approved).length}/{pageLayers.length} approved</div>
+            <div style={{ fontSize: 12, color: "var(--text-dim)" }}>{pageLayers.filter((p) => p.approved).length}/{pageLayers.length} approved</div>
             <div style={{ marginTop: 6, width: "100%", height: 3, background: "var(--ink-3)", borderRadius: 2, overflow: "hidden" }}>
               <div style={{ width: `${pageLayers.length ? (pageLayers.filter((p) => p.approved).length / pageLayers.length) * 100 : 0}%`, height: "100%", background: "var(--phosphor)", borderRadius: 2, transition: "width 0.3s" }} />
             </div>
@@ -785,7 +785,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                 </div>
                 <div className="info">
                   <div className="name">{idx + 1}. {page.title}</div>
-                  <div style={{ fontSize: 10, color: "var(--text-dim)", display: "flex", gap: 4 }}>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", display: "flex", gap: 4 }}>
                     <span>{page.scene_type}</span>
                     {page.approved && <span style={{ color: "var(--phosphor)" }}>ok</span>}
                   </div>
@@ -814,7 +814,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
           ) : (
             <div className="empty-state"><div className="status-dot generating" style={{ width: 16, height: 16 }} /><div style={{ color: "var(--phosphor)", fontSize: 13 }}>Rendering...</div></div>
           )}
-          <div style={{ position: "absolute", top: 12, right: 12, background: "var(--ink-2)", padding: "4px 10px", borderRadius: 4, fontSize: 11, fontFamily: "var(--font)", color: "var(--text-dim)" }}>Page {currentScene + 1} / {pageLayers.length}</div>
+          <div style={{ position: "absolute", top: 12, right: 12, background: "var(--ink-2)", padding: "4px 10px", borderRadius: 4, fontSize: 12, fontFamily: "var(--font)", color: "var(--text-dim)" }}>Page {currentScene + 1} / {pageLayers.length}</div>
         </div>
         <div className="right-panel">
           <div className="panel-section scroll-area" style={{ flex: 1 }}>
@@ -822,23 +822,23 @@ export default function BookWorkspace({ bookSpec, onReset }) {
             {curPage ? (
               <div>
                 <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 4 }}>{curPage.title}</div>
-                <span style={{ fontSize: 10, padding: "2px 6px", borderRadius: 3, background: "var(--ink-3)", color: "var(--phosphor)", fontFamily: "var(--font)" }}>{curPage.scene_type}</span>
+                <span style={{ fontSize: 12, padding: "2px 6px", borderRadius: 3, background: "var(--ink-3)", color: "var(--phosphor)", fontFamily: "var(--font)" }}>{curPage.scene_type}</span>
                 <div style={{ marginTop: 12 }}>
                   {(curPage.layers || []).map((layer, li) => (
                     <div key={layer.id} style={{ display: "flex", alignItems: "center", gap: 8, padding: "6px 4px", background: selectedLayerId === layer.id ? "var(--phosphor-bg)" : "transparent", borderRadius: 4, marginBottom: 2, cursor: "pointer" }} onClick={() => setSelectedLayerId(layer.id)}>
                       <div style={{ width: 8, height: 8, borderRadius: "50%", flexShrink: 0, background: layer.type === "text" ? "var(--phosphor)" : layer.quality === "final" ? "var(--phosphor)" : layer.image_url ? "var(--amber)" : "var(--ink-5)" }} />
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 12 }}>{layer.name}</div>
-                        <div style={{ fontSize: 10, color: "var(--text-dim)" }}>
+                        <div style={{ fontSize: 12, color: "var(--text-dim)" }}>
                           {layer.type === "text" ? "canvas text" : layer.quality}
                         </div>
                       </div>
                       {layer.type !== "text" && (
                         <div style={{ display: "flex", gap: 2 }}>
-                          <button style={{ fontSize: 9, padding: "1px 4px" }} onClick={(e) => { e.stopPropagation(); retryLayer(currentScene, li); }}>Retry</button>
-                          <button style={{ fontSize: 9, padding: "1px 4px" }} onClick={(e) => { e.stopPropagation(); setTransformingLayer({ page: currentScene, layer: li }); setTransformText(layer.prompt); }}>Edit</button>
+                          <button style={{ fontSize: 12, padding: "1px 4px" }} onClick={(e) => { e.stopPropagation(); retryLayer(currentScene, li); }}>Retry</button>
+                          <button style={{ fontSize: 12, padding: "1px 4px" }} onClick={(e) => { e.stopPropagation(); setTransformingLayer({ page: currentScene, layer: li }); setTransformText(layer.prompt); }}>Edit</button>
                           {layer.quality !== "final" && layer.image_url && (
-                            <button style={{ fontSize: 9, padding: "1px 4px", color: "var(--phosphor)" }} onClick={(e) => { e.stopPropagation(); upgradeLayer(currentScene, li); }}>HQ</button>
+                            <button style={{ fontSize: 12, padding: "1px 4px", color: "var(--phosphor)" }} onClick={(e) => { e.stopPropagation(); upgradeLayer(currentScene, li); }}>HQ</button>
                           )}
                         </div>
                       )}
@@ -847,31 +847,31 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                 </div>
                 {selLayer && selLayer.type === "text" && (
                   <div style={{ marginTop: 8, padding: 8, background: "var(--ink-2)", borderRadius: 4 }}>
-                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 6, fontWeight: 600 }}>TEXT STYLE</div>
+                    <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 6, fontWeight: 600 }}>TEXT STYLE</div>
                     <div style={{ marginBottom: 6 }}>
-                      <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Font</label>
-                      <select value={selLayer.style?.font_family || "Quicksand"} onChange={(e) => updateLayerStyle(selLayer.id, { font_family: e.target.value })} style={{ width: "100%", fontSize: 11 }}>
+                      <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Font</label>
+                      <select value={selLayer.style?.font_family || "Quicksand"} onChange={(e) => updateLayerStyle(selLayer.id, { font_family: e.target.value })} style={{ width: "100%", fontSize: 12 }}>
                         {GOOGLE_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
                       </select>
                     </div>
                     <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                       <div style={{ flex: 1 }}>
-                        <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Size</label>
-                        <input type="number" value={selLayer.style?.font_size || 14} min={8} max={120} onChange={(e) => updateLayerStyle(selLayer.id, { font_size: parseInt(e.target.value) || 14 })} style={{ width: "100%", fontSize: 11 }} />
+                        <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Size</label>
+                        <input type="number" value={selLayer.style?.font_size || 14} min={8} max={120} onChange={(e) => updateLayerStyle(selLayer.id, { font_size: parseInt(e.target.value) || 14 })} style={{ width: "100%", fontSize: 12 }} />
                       </div>
                       <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-                        <button style={{ fontSize: 10, padding: "2px 6px", fontWeight: selLayer.style?.font_weight === "bold" ? 700 : 400, background: selLayer.style?.font_weight === "bold" ? "var(--phosphor-bg)" : undefined }} onClick={() => updateLayerStyle(selLayer.id, { font_weight: selLayer.style?.font_weight === "bold" ? "normal" : "bold" })}>B</button>
-                        <button style={{ fontSize: 10, padding: "2px 6px", fontStyle: selLayer.style?.font_style === "italic" ? "italic" : "normal", background: selLayer.style?.font_style === "italic" ? "var(--phosphor-bg)" : undefined }} onClick={() => updateLayerStyle(selLayer.id, { font_style: selLayer.style?.font_style === "italic" ? "normal" : "italic" })}>I</button>
+                        <button style={{ fontSize: 12, padding: "2px 6px", fontWeight: selLayer.style?.font_weight === "bold" ? 700 : 400, background: selLayer.style?.font_weight === "bold" ? "var(--phosphor-bg)" : undefined }} onClick={() => updateLayerStyle(selLayer.id, { font_weight: selLayer.style?.font_weight === "bold" ? "normal" : "bold" })}>B</button>
+                        <button style={{ fontSize: 12, padding: "2px 6px", fontStyle: selLayer.style?.font_style === "italic" ? "italic" : "normal", background: selLayer.style?.font_style === "italic" ? "var(--phosphor-bg)" : undefined }} onClick={() => updateLayerStyle(selLayer.id, { font_style: selLayer.style?.font_style === "italic" ? "normal" : "italic" })}>I</button>
                       </div>
                     </div>
                     <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
                       <div style={{ flex: 1 }}>
-                        <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Color</label>
+                        <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Color</label>
                         <input type="color" value={selLayer.style?.color || "#333333"} onChange={(e) => updateLayerStyle(selLayer.id, { color: e.target.value })} style={{ width: "100%", height: 24, padding: 0, border: "1px solid var(--border)" }} />
                       </div>
                       <div style={{ flex: 1 }}>
-                        <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Align</label>
-                        <select value={selLayer.style?.text_align || "center"} onChange={(e) => updateLayerStyle(selLayer.id, { text_align: e.target.value })} style={{ width: "100%", fontSize: 11 }}>
+                        <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Align</label>
+                        <select value={selLayer.style?.text_align || "center"} onChange={(e) => updateLayerStyle(selLayer.id, { text_align: e.target.value })} style={{ width: "100%", fontSize: 12 }}>
                           <option value="left">Left</option>
                           <option value="center">Center</option>
                           <option value="right">Right</option>
@@ -879,30 +879,30 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                       </div>
                     </div>
                     <div style={{ marginBottom: 6 }}>
-                      <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Line Height: {selLayer.style?.line_height || 1.4}</label>
+                      <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Line Height: {selLayer.style?.line_height || 1.4}</label>
                       <input type="range" min="0.8" max="3" step="0.1" value={selLayer.style?.line_height || 1.4} onChange={(e) => updateLayerStyle(selLayer.id, { line_height: parseFloat(e.target.value) })} style={{ width: "100%" }} />
                     </div>
                     <div style={{ marginBottom: 6 }}>
-                      <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Box Background</label>
+                      <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Box Background</label>
                       <div style={{ display: "flex", gap: 4 }}>
                         <input type="color" value={(() => { const c = selLayer.box?.background_color || "rgba(255,255,255,0.85)"; return c.startsWith("#") ? c : "#ffffff"; })()} onChange={(e) => updateLayerBox(selLayer.id, { background_color: e.target.value })} style={{ width: 32, height: 24, padding: 0, border: "1px solid var(--border)" }} />
-                        <button style={{ fontSize: 9, padding: "2px 6px" }} onClick={() => updateLayerBox(selLayer.id, { background_color: "transparent" })}>None</button>
+                        <button style={{ fontSize: 12, padding: "2px 6px" }} onClick={() => updateLayerBox(selLayer.id, { background_color: "transparent" })}>None</button>
                       </div>
                     </div>
                     <div style={{ marginBottom: 6 }}>
-                      <label style={{ fontSize: 10, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Text Content</label>
-                      <textarea value={selLayer.text_content || ""} onChange={(e) => updatePageLayer(null, selLayer.id, { text_content: e.target.value })} style={{ width: "100%", fontSize: 11, minHeight: 60 }} />
+                      <label style={{ fontSize: 12, color: "var(--text-dim)", display: "block", marginBottom: 2 }}>Text Content</label>
+                      <textarea value={selLayer.text_content || ""} onChange={(e) => updatePageLayer(null, selLayer.id, { text_content: e.target.value })} style={{ width: "100%", fontSize: 12, minHeight: 60 }} />
                     </div>
                   </div>
                 )}
                 {selLayer && selLayer.type !== "text" && (
                   <div style={{ marginTop: 8, padding: 8, background: "var(--ink-2)", borderRadius: 4 }}>
-                    <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 4 }}>PROMPT</div>
-                    <div style={{ fontSize: 11, lineHeight: 1.4, maxHeight: 80, overflow: "auto" }}>{selLayer.prompt}</div>
+                    <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 4 }}>PROMPT</div>
+                    <div style={{ fontSize: 12, lineHeight: 1.4, maxHeight: 80, overflow: "auto" }}>{selLayer.prompt}</div>
                     {selLayer.image_url && <img src={selLayer.image_url} alt="" style={{ width: "100%", marginTop: 6, borderRadius: 4 }} />}
                     {(selLayer.history?.length > 0) && (
                       <div style={{ marginTop: 6 }}>
-                        <div style={{ fontSize: 10, color: "var(--text-dim)", marginBottom: 3 }}>VERSIONS ({selLayer.history.length} prior)</div>
+                        <div style={{ fontSize: 12, color: "var(--text-dim)", marginBottom: 3 }}>VERSIONS ({selLayer.history.length} prior)</div>
                         <div style={{ display: "flex", gap: 3, flexWrap: "wrap" }}>
                           {selLayer.history.map((hUrl, vi) => (
                             <div key={vi} onClick={() => revertLayer(currentScene, curPage.layers.indexOf(selLayer), vi)} style={{
@@ -919,11 +919,11 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                 )}
                 {transformingLayer && transformingLayer.page === currentScene && (
                   <div style={{ marginTop: 8, padding: 8, background: "var(--ink-2)", borderRadius: 4, border: "1px solid var(--phosphor)" }}>
-                    <div style={{ fontSize: 10, color: "var(--phosphor)", marginBottom: 4 }}>EDIT PROMPT</div>
-                    <textarea autoFocus value={transformText} onChange={(e) => setTransformText(e.target.value)} style={{ width: "100%", fontSize: 11, minHeight: 60, marginBottom: 6 }} />
+                    <div style={{ fontSize: 12, color: "var(--phosphor)", marginBottom: 4 }}>EDIT PROMPT</div>
+                    <textarea autoFocus value={transformText} onChange={(e) => setTransformText(e.target.value)} style={{ width: "100%", fontSize: 12, minHeight: 60, marginBottom: 6 }} />
                     <div style={{ display: "flex", gap: 4 }}>
-                      <button className="primary" style={{ flex: 1, fontSize: 11 }} onClick={applyTransform}>Apply</button>
-                      <button style={{ flex: 1, fontSize: 11 }} onClick={() => setTransformingLayer(null)}>Cancel</button>
+                      <button className="primary" style={{ flex: 1, fontSize: 12 }} onClick={applyTransform}>Apply</button>
+                      <button style={{ flex: 1, fontSize: 12 }} onClick={() => setTransformingLayer(null)}>Cancel</button>
                     </div>
                   </div>
                 )}
@@ -932,7 +932,7 @@ export default function BookWorkspace({ bookSpec, onReset }) {
                     {currentScene < pageLayers.length - 1 ? "Approve & Next" : "Approve Final Page"}
                   </button>
                 )}
-                {curPage.approved && <div style={{ marginTop: 8, fontSize: 11, color: "var(--phosphor)", textAlign: "center" }}>Approved</div>}
+                {curPage.approved && <div style={{ marginTop: 8, fontSize: 12, color: "var(--phosphor)", textAlign: "center" }}>Approved</div>}
               </div>
             ) : <p style={{ color: "var(--text-dim)", fontSize: 13 }}>No page selected</p>}
           </div>

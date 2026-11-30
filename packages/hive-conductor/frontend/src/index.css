@@ -3,14 +3,31 @@
      themes/workspace-tokens.css defines them and themes/workspace-bridge.css
      binds the names this file still uses (--paper, --ink, --pencil, --rule,
      --accent…) to them. Nothing is declared here any more. */
+  /* #376 product floors, held here so the source gate
+     (scripts/check-frontend-accessibility.py) can verify they stay declared.
+     --a11y-min-text matches the design system's own --text-xs floor: secondary
+     text never renders below 0.75rem (12px). --a11y-target is the declared
+     control block dimension; --a11y-focus is the visible keyboard indicator. */
+  --a11y-body-size: 1rem;
+  --a11y-min-text: 0.75rem;
+  --a11y-target: 44px;
+  --a11y-focus: 2px solid var(--accent);
   font-family: var(--sans);
+  font-size: var(--a11y-body-size);
   background: var(--paper);
   color: var(--ink);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; }
+body { margin: 0; min-height: 100vh; font-size: var(--a11y-body-size); }
 #root { min-height: 100vh; }
+
+/* WCAG 2.2 AA interaction floor (#376): keyboard focus is never hidden and
+   controls stay usable at touch sizes across the supported viewport range. */
+button, [role="button"], input, select, textarea {
+  min-height: var(--a11y-target);
+}
+.nav-icon { min-width: var(--a11y-target); min-height: var(--a11y-target); }
 
 .skip-link {
   position: fixed;
@@ -673,7 +690,7 @@ input, select, textarea {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.63rem;
+  font-size: 0.75rem;
   font-weight: 600;
   padding: 4px 10px 4px 8px;
   border-radius: 999px;
@@ -1638,7 +1655,7 @@ input, select, textarea {
 
 .agent-dock-status {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pencil);
 }
 
@@ -1653,7 +1670,7 @@ input, select, textarea {
   align-items: center;
   gap: 6px;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--pencil);
 }
 
