@@ -701,6 +701,10 @@ jobs:
           cache-dependency-path: |
             packages/hive-conductor/frontend/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
+      # #376: deterministic source floors (12px text minimum, declared a11y
+      # tokens) and the raw-HTML sink allowlist before the ESLint ratchets run.
+      - name: Frontend accessibility floors and reviewed HTML sinks
+        run: python3 scripts/check-frontend-accessibility.py
       - run: npm config set audit-level=high && npm ci && npm run lint && npm run build
         working-directory: packages/hive-conductor/frontend
       # Frontend entity types are generated from the backend's OpenAPI document
