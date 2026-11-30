@@ -1,5 +1,5 @@
 ---
-id: ADR-113026
+id: ADR-113026-8c41
 title: "Evolution background actor and runtime ownership"
 repo: maistro-engine
 kind: adr
@@ -11,10 +11,7 @@ substrate:
 implements:
   - maistro-engine#SPEC-207
   - maistro-engine#SPEC-208
-related:
-  - maistro-engine#51
-  - maistro-engine#1066
-  - maistro-engine#1331
+related: []
 supersedes: []
 blocks: []
 blocked-by: []
@@ -23,7 +20,7 @@ contracts:
 tests:
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_schedules_cadence_when_owner_is_available
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_does_not_schedule_a_cadence_without_domain_state
-  - packages/hie-conductor/backend/tests/test_evolution_service.py::test_stop_evolution_stops_the_recovery_cadence_before_clearing_the_singleton
+  - packages/hive-conductor/backend/tests/test_evolution_service.py::test_stop_evolution_stops_the_recovery_cadence_before_clearing_the_singleton
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -32,7 +29,7 @@ history:
     date: 2026-11-30
 ---
 
-# ADR-113026: Evolution background actor and runtime ownership
+# ADR-113026-8c41: Evolution background actor and runtime ownership
 
 ## Context
 
@@ -59,7 +56,7 @@ The Evolution service runs an unattended cadence via a background asyncio task (
 - **Workspace/Project scope**: The service derives its workspace ID from the canonical engine Container's config (`workspace_id` property). Evolution domain state is scoped to this workspace.
 
 ### 3. Manual request readiness versus cadence readiness
-- **Manual readiness**: A manual evolution request (POST `/evolution/run`) is admitted if the EvolutionService is initialized (`population` and `tournament` non-None) and the canonical engine is available (`execution_available` true). The request uses the HTTP request's actor for LLM calls.
+- **Manual readiness**: A manual evolution request (POST `/v1/evolution/cycle`) is admitted if the EvolutionService is initialized (`population` and `tournament` non-None) and the canonical engine is available (`execution_available` true). The request uses the HTTP request's actor for LLM calls.
 - **Cadence readiness**: The background cadence attempts a cycle only if `execution_available` is true, which requires:
   - The canonical engine Container is present with a valid `run_store`, `graph_run_store`, and `project_scope_store`.
   - The EvolutionService's domain state (`population` and `tournament`) is initialized (via `initialize_domain_state` or durable restore).
@@ -73,7 +70,7 @@ The Evolution service runs an unattended cadence via a background asyncio task (
 - **Post-refusal**: After a refused admission (due to missing engine or domain state), the service sets `execution_available` to false and records a reason in `_availability_reason`. No repeatedly attempted guaranteed-impossible background admission occurs.
 
 ### 5. Canonical Run provenance and recovery
-- The EvolutionService does not create a private execution authority. Each evolution cycle delegates to `run_canonical_evolution_cycle` in `packages/hie-conductor/backend/services/evolution_graph.py`, which creates a canonical Run using the canonical engine Container.
+- The EvolutionService does not create a private execution authority. Each evolution cycle delegates to `run_canonical_evolution_cycle` in `packages/hive-conductor/backend/services/evolution_graph.py`, which creates a canonical Run using the canonical engine Container.
 - The authorized actor/scope from the governing Binding is preserved in the NodeContext passed to the Graph execution.
 - Recovery honors the authorized actor/scope: the recovery resolver reads the same Container to admit work, and the EvolutionService's domain state (population/tournament) is restored from durable storage or reinitialized, ensuring the recovered process does not fabricate a fresh population as the domain a stranded Run was admitted against.
 
@@ -90,7 +87,7 @@ No new public interfaces are introduced by this decision. The existing public in
   - `stop_evolution() -> None`
   - `get_evolution_service() -> _EvolutionService`
   - `_EvolutionService.run_loop() -> None` (internal background task)
-  - `_EvolutionService.execute_available` (bool)
+  - `_EvolutionService.execution_available` (bool)
   - `_EvolutionService._availability_reason` (str | None)
 
 ## Decision table
