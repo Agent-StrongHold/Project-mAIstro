@@ -2535,3 +2535,71 @@ snapshot and the live tree. Dispatching further implementation
 attempts without the accepted owner contract repeats a blocked
 prerequisite; the next actionable step is an owner comment or
 accepted ADR/spec linked on #1867.
+
+## Verifier/writer re-validation (job da9c75ec, starting HEAD bd20d8fb8)
+
+Verifier+writer round against the supplied frozen snapshot captured
+2026-11-30T11:49:32Z (69 API calls, `complete_for_scope: true`). The
+job directory carries no driver `check-*.log` files (only the
+snapshot, manifest, state, and session `events.jsonl`); every result
+below was executed first-hand in the worktree. The prior round's
+BLOCKED (job d207bee2) was re-diagnosed again per the dispatch
+instruction: it was NOT a develop-sync conflict.
+
+- Upstream movement re-checked live: `git fetch origin` this round;
+  `origin/develop` = `f4579ae07` = the declared develop base = the
+  branch merge base, with 0 commits on develop absent from this
+  branch (`git log HEAD..origin/develop` is empty). No sync
+  resolution is pending.
+- Snapshot sweep executed fresh (not assumed from prior rounds):
+  issue #1867 now has 591 comments; all 591 are authored by
+  `BlakeMatthews-dev` (MEMBER) and all begin with
+  `<!-- maistro-progress:` automation notices — zero non-marker
+  comments, zero decision-keyword matches. The delta vs the prior
+  round's 589 is the prior attempt's own started/blocked notices
+  (ids 7277090270, 7277201711). Parent #51's captured comments still
+  state "#1867 still owner decision required" and "Do not assign
+  implementation or fabricate an actor". Linked PRs
+  #1841/#1954/#1955 remain closed slices carrying no
+  background-authority contract.
+- Source citations re-verified at HEAD, unchanged: `run_loop` calls
+  `_run_one_cycle()` with no actor (`evolution.py:764-781`, call at
+  781); `_run_one_cycle`/`_run_one_cycle_locked` accept
+  `actor_principal_id: str | None = None` (`:797-803`) and forward
+  it into canonical cycle admission (`:855-862`);
+  `evolution_graph.py:1470-1474` forwards the actor into
+  `owner.run_store.create_run`; `routes/evolution.py:12-17,175`
+  manual route uses the request-scoped actor;
+  `store_boundary.py:83-87` `require_admitted_actor` raises
+  `ValueError("actor_principal_id is required")` on absent/blank.
+- Deterministic checks executed first-hand on this tree:
+  - `uv run ruff check .` — All checks passed (exit 0).
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q`
+    — 60 passed.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0.
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-fifth round)
+
+Unchanged: the gate stays closed. Issue acceptance criterion 1 (the
+accountable owner and an accepted decision linked, with actor
+source, authority limits and release/profile scope explicit) is the
+only unmet criterion and is owner-reserved; no lane may supply it by
+selecting a principal or enabling cadence — the issue's own banner
+and non-goals forbid that. The blocker is external to this branch:
+no owner comment, accepted ADR, or accepted spec defining an
+Evolution background-actor contract exists upstream as of the
+2026-11-30T11:49Z snapshot. All in-repo criteria (decision table,
+prospective real-path test plan, forbidden-technique list, blocked
+follow-on scoping, production-source regression evidence) remain in
+place and were re-verified this round. Dispatching further
+implementation attempts without the accepted owner contract repeats
+a blocked prerequisite.
