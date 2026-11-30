@@ -1736,12 +1736,75 @@ identity reuse) is already proven by the passing guard test and the
 note's validation plan. Remains **BLOCKED** on the missing accepted
 owner contract.
 
+## Twenty-fifth-round re-validation (job 5eb5bb29, starting HEAD b5bb51a53)
+
+The driver supplied no deterministic checks this round (manifest `checks: []`;
+no `check-*.log` files present in the job directory), so every evidence item
+below was re-executed first-hand against this tree and the supplied dispatch
+snapshot (captured 2026-11-30T08:07:05Z, served from cache age 171.6 s):
+
+- **Upstream movement:** live `git fetch origin develop` this round;
+  `origin/develop` = `f4579ae07` = the declared develop base. No new commits
+  to merge; the prior merge `7ad888d13` already synced this base. Not a
+  develop-sync conflict.
+- **Issue-thread census:** 565 comments, every one authored by
+  `BlakeMatthews-dev` and every one a `<!-- maistro-progress:` automation
+  marker (started/blocked notices). Zero owner or human decision content.
+  The issue remains open with the "OWNER DECISION REQUIRED — DO NOT DISPATCH
+  IMPLEMENTATION" banner intact in the body.
+- **Linked PRs** (snapshot state, verified `merged_at` fields): #1841 merged
+  2026-10-03 (store-boundary KNOWN_GAPS burn), #1954 merged 2026-10-05
+  (model-backed DAG tool governance), #1955 merged 2026-10-05 (governed
+  model-effect correlation). None carries an Evolution background-actor
+  decision; all predate this round's snapshot window.
+- **In-repo decision scan at HEAD:** `docs/adr/ADR-070126-6386-`
+  `rsi-evolve-genome-tournament.md` still `status: Proposed`. ADR-088 is
+  `status: Accepted` but a keyword scan (`cadence`, `background`,
+  `unattended`, `actor`) returns zero matches in that file — no cadence or
+  actor contract. `docs/specs/SPEC-100126-c041-workspace-cutover-phase-0-`
+  `contract.md` is still `status: Proposed` and only restates the store-
+  boundary actor requirement (line 146). No accepted ADR/spec answers the
+  issue's six decision deliverables.
+- **Production regression re-read at HEAD `b5bb51a53`:** `run_loop()` calls
+  `_run_one_cycle()` with no actor (`packages/hive-conductor/backend/services/`
+  `evolution.py:781`, cadence loop from :772); both cycle entry points default
+  `actor_principal_id=None` (:799, :803); `None` is forwarded into canonical
+  admission (`run_canonical_evolution_cycle`, :859);
+  `require_admitted_actor` fails closed (`packages/maistro-core/src/maistro/`
+  `runs/store_boundary.py:83-85`, raising `ValueError("actor_principal_id is
+  required")`); the manual route passes the request-scoped actor
+  (`packages/hive-conductor/backend/routes/evolution.py:175`). Unchanged from
+  every prior round.
+- **Executed validation on this tree (all green, exit 0):**
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+    — **165 passed, 16 skipped**, identical to every prior round; guard test
+    `test_missing_actor_cannot_enable_background_cycle`
+    (`packages/hive-conductor/backend/tests/test_evolution_model_correlation.py:372`)
+    run individually: 1 passed.
+  - `uv run python scripts/check-doc-links.py` — every relative markdown
+    link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — "ok: 21 suite(s)
+    match the recorded inventory".
+
+No tests were added or changed this round (docs-only evidence update), so
+there is no suite-inventory delta and no `docs/testing/inventory-notes/`
+entry is required. No code, runtime, security-policy, grant, or ledger edits
+were made. Selecting or drafting the actor decision is owner-reserved policy;
+recording it upstream is a prohibited GitHub mutation.
+
+Disposition unchanged: the block is external and specific — through this
+round's fresh fetch and snapshot the accountable owner has linked no accepted
+decision upstream or in-repo. Every acceptance criterion of the issue depends
+on that decision. Remains **BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action (twenty-fourth round)
 
 Follow-on implementation remains explicitly blocked until the
 accountable owner links an accepted ADR/spec or explicit contract
 disposition covering the issue's six decision deliverables
-(re-confirmed through the twenty-fourth round, job f8544f26,
+(re-confirmed through the twenty-fifth round, job 5eb5bb29,
 2026-11-30). The decision must name the implementation owner and
 bounded follow-on scope. Do not reopen #1066's missing-Container
 defect, fold in #1331's failed domain-initialization class, alter
