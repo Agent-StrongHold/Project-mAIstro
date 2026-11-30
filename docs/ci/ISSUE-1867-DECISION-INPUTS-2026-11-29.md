@@ -1654,3 +1654,96 @@ bounded follow-on scope. Do not reopen #1066's missing-Container
 defect, fold in #1331's failed domain-initialization class, alter
 release scope, or enable unattended execution in this decision-gated
 change.
+
+## Twenty-fourth-round re-validation (2026-11-30, job f8544f26)
+
+Round started from commit `bc092a717` (twenty-third-round evidence
+head); the carried-over block is job `0aa12a70`'s "worker requested
+attention: BLOCKED". **The driver supplied no deterministic checks
+this round** (job manifest `checks: []`; no `check-*.log` files exist
+in the job directory), so every item below was executed first-hand on
+this tree; nothing was trusted from prior rounds.
+
+- **Not a develop-sync conflict.** Live `git fetch` this round:
+  `origin/develop` = `f4579ae07` = the declared develop base — develop
+  has not advanced by a single commit since the twenty-third round's
+  fetch, so there is nothing to merge and HEAD stays strictly ahead
+  via evidence commits only.
+- **Supplied frozen snapshot (captured 2026-11-30T07:40Z, job
+  dispatch context):** issue #1867 still **open** with the
+  `OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION` banner
+  intact. Comment count 560 → **563**; all 563 are authored by
+  `BlakeMatthews-dev` and begin with `<!-- maistro-progress:` —
+  automation markers only. The three newest (06:35Z–07:23Z) are the
+  started/blocked markers for jobs `5d5dc329`, `b887805f`,
+  `934460a0`, and `0aa12a70`. **No owner-decision content exists in
+  any comment.**
+- **In-repo governance re-read at HEAD:** no accepted ADR/spec
+  defines an Evolution background actor or unattended-cadence
+  authority. `ADR-070126-6386` (RSI evolve tournament) remains
+  **Proposed** and contains no actor/cadence text; the accepted
+  `ADR-088` still carries no cadence/actor/unattended-authority
+  contract; `ADR-068` grounds authority in principals without naming
+  a background principal; `docs/adr/DECISION-BACKLOG.md` has no
+  #1867/#51 cadence row. Greps for `background actor`/
+  `background_actor`/cadence-actor pairs across `docs/` surface only
+  this note plus unrelated sandbox/reactor specs.
+- **Production regression unchanged at HEAD** (re-read from source,
+  not from prior notes): `run_loop` forwards no actor
+  (`packages/hive-conductor/backend/services/evolution.py:781`);
+  `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id=None` and forward it into canonical admission
+  (:799-803, forward at :859);
+  `run_canonical_evolution_cycle` passes the actor through
+  (`packages/hive-conductor/backend/services/evolution_graph.py:1415`,
+  used at :1472/:1513); `require_admitted_actor` fails closed —
+  `ValueError("actor_principal_id is required")`
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the request actor via `optional_actor_id`
+  (`packages/hive-conductor/backend/routes/evolution.py:12-17`,
+  passed at :175), so request-scoped and unattended provenance remain
+  distinct. `_run_one_cycle_locked` still flips
+  `_availability="executable"` before admission, which is exactly the
+  dishonest-state surface the issue's decision table must resolve.
+- **Executed validation on this tree (all green, exit 0):**
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — **165 passed, 16 skipped**, identical to every prior
+    round; guard test
+    `test_missing_actor_cannot_enable_background_cycle`
+    (`packages/hive-conductor/backend/tests/test_evolution_model_correlation.py:372`)
+    run individually: 1 passed.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0.
+  - `uv run python scripts/check-suite-inventory.py` — "ok: 21
+    suite(s) match the recorded inventory".
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made. Drafting the
+actor decision here would select owner-reserved policy; recording it
+upstream is a prohibited GitHub mutation.
+
+Disposition unchanged: the block is external and specific — the
+accountable owner has linked no accepted decision upstream or
+in-repo through this round. Every acceptance criterion of the issue
+depends on that decision; the docs gate (forbidding actor-injecting
+fixtures, admission bypasses, invented principals, task-service
+identity reuse) is already proven by the passing guard test and the
+note's validation plan. Remains **BLOCKED** on the missing accepted
+owner contract.
+
+## Gate and next action (twenty-fourth round)
+
+Follow-on implementation remains explicitly blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the issue's six decision deliverables
+(re-confirmed through the twenty-fourth round, job f8544f26,
+2026-11-30). The decision must name the implementation owner and
+bounded follow-on scope. Do not reopen #1066's missing-Container
+defect, fold in #1331's failed domain-initialization class, alter
+release scope, or enable unattended execution in this decision-gated
+change.
