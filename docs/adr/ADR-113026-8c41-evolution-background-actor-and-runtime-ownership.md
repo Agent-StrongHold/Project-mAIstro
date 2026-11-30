@@ -21,6 +21,7 @@ tests:
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_schedules_cadence_when_owner_is_available
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_does_not_schedule_a_cadence_without_domain_state
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_stop_evolution_stops_the_recovery_cadence_before_clearing_the_singleton
+  - packages/hive-conductor/backend/tests/test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -46,8 +47,8 @@ This decision records the existing implementation as the approved contract, reso
 
 ## Decision
 
-### 1. Unattended Evolution cadence is supported
-The Evolution service runs an unattended cadence via a background asyncio task (`_EvolutionService.run_loop`) that wakes every 300 seconds to attempt an evolution cycle, provided the service is started and execution is available.
+### 1. Unattended Evolution execution is retained as blocked (no authorized principal)
+The Evolution service runs an unattended cadence via a background asyncio task (`_EvolutionService.run_loop`) that wakes every 300 seconds to attempt an evolution cycle, provided the service is started and execution is available. The cadence is a scheduler, not an admission authority: `run_loop()` invokes `_run_one_cycle()` with no actor, so `run_canonical_evolution_cycle` forwards `actor_principal_id=None` to `create_run()`, and `require_admitted_actor()` fails the admission closed (`ValueError: actor_principal_id is required`). `test_missing_actor_cannot_enable_background_cycle` pins this refusal: no canonical Run is admitted unattended, no model call is dispatched, and the repair must never mint or reuse a service actor (#1867 retained). A scheduled task and an operator-declared model Binding together do not constitute delegated admission authority; authorizing a background principal (its identity, delegation, and scope contract) is explicitly out of scope here and requires a future ADR update per §6.
 
 ### 2. Authoritative background actor source and ownership
 - **Source**: The background actor is the `run_loop` method of the `_EvolutionService` class in `packages/hive-conductor/backend/services/evolution.py`.
@@ -57,7 +58,7 @@ The Evolution service runs an unattended cadence via a background asyncio task (
 
 ### 3. Manual request readiness versus cadence readiness
 - **Manual readiness**: A manual evolution request (POST `/v1/evolution/cycle`) is admitted if the EvolutionService is initialized (`population` and `tournament` non-None) and the canonical engine is available (`execution_available` true). The request uses the HTTP request's actor for LLM calls.
-- **Cadence readiness**: The background cadence attempts a cycle only if `execution_available` is true, which requires:
+- **Cadence readiness**: The background cadence attempts a cycle only if `execution_available` is true, which requires (readiness alone does not admit a Run; admission additionally requires an actor principal that only the manual path supplies today, per §1):
   - The canonical engine Container is present with a valid `run_store`, `graph_run_store`, and `project_scope_store`.
   - The EvolutionService's domain state (`population` and `tournament`) is initialized (via `initialize_domain_state` or durable restore).
   - No durable restore failure has occurred (`_restore_failed_reason` is None).
@@ -94,7 +95,7 @@ No new public interfaces are introduced by this decision. The existing public in
 
 | Condition | Background authority | Manual actor | Engine/domain state | Expected outcome |
 |-----------|----------------------|--------------|---------------------|------------------|
-| Unattended cadence tick | Present | N/A | Available | Evolution cycle admitted, canonical Run spawned |
+| Unattended cadence tick | Present | N/A | Available | Admission refused fail-closed (`require_admitted_actor` raises), no Run spawned, no model call; cycle error logged |
 | Unattended cadence tick | Absent | N/A | Unavailable | No Run spawned, service logs unavailability, `_availability_reason` set |
 | Manual request | N/A | Present | Available | Evolution cycle admitted, canonical Run spawned with request actor |
 | Manual request | N/A | Present | Unavailable | No Run spawned, returns 503 with `_availability_reason` |
@@ -107,7 +108,7 @@ Layered contracts per [`engine#ADR-032`](ADR-032-contracts-as-acceptance-criteri
 
 - **Orchestration layer**: The EvolutionService singleton is correctly started and stopped by the application lifespan. The background `run_loop` task is scheduled only when the service is started and execution is available.
 - **Behavioral layer**: 
-  - Unattended cadence yields a canonical Run only when execution is available and domain state is initialized.
+  - Unattended cadence never yields a canonical Run: even with execution available and domain state initialized, admission fails closed because no actor principal exists for the background task (retained per §1, pinned by `test_missing_actor_cannot_enable_background_cycle`).
   - Manual evolution requests yield a canonical Run when execution is available and domain state is initialized, using the request actor.
   - When execution is unavailable (missing engine or domain state), both unattended cadence and manual requests return an honest failure status without spawning a Run.
   - An admitted Run that later fails (e.g., due to executor error) is recorded as a Run failure, and the EvolutionService updates its `last_run_status` and `last_cycle_error` accordingly.
