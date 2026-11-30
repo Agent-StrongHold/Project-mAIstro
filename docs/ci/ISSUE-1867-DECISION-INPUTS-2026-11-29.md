@@ -3009,3 +3009,115 @@ round. The issue requires an owner decision, not another dispatch:
 escalate to the repository owner (or a maintainer acting with
 delegated authority) to record the accepted contract before any
 further implementation attempt is dispatched.
+
+## Re-verification (forty-first round, job 682b598198d1454c9, starting HEAD 45cf0c5a)
+
+Verifier/writer round against the supplied dispatch snapshot captured
+2026-11-30T14:16:55–14:17:32Z (`complete_for_scope: true`, 70 API
+calls), plus a live `git fetch origin` performed in this round. The
+prior round (job 9c81732ba3504666) completed with verdict BLOCKED and
+committed the fortieth-round evidence (`45cf0c5a`); this round starts
+from exactly that head with a clean worktree. Live fetch:
+`origin/develop` resolves to `f4579ae07` = the declared develop base
+= the merge-base with HEAD (`45cf0c5a`), and
+`git rev-list --count HEAD..origin/develop` is 0 (no unsynced
+commits, no resolution pending; the prior BLOCKED was not a
+develop-sync conflict).
+
+- Comment sweep over the fresh snapshot: issue #1867 carries 609
+  comments; classification by the `<!-- maistro-progress:` marker
+  shows 609 marker bodies and 0 non-marker bodies, all authored by
+  `BlakeMatthews-dev`. A decision-keyword scan over every comment
+  body (decision/approved/accepted/ADR-n/SPEC-n/actor
+  principal/background actor/cadence/unattended) hits only the
+  boilerplate word "accepted" inside the automation template
+  "Attempt ended without accepted evidence" — zero decision
+  content. The four comments added since the prior snapshot
+  (605 -> 609) are exactly jobs a635c60204f5 (started 13:52:55Z /
+  failed 13:54:35Z) and 9c81732ba350 (started 13:56:52Z / blocked
+  14:01:51Z) — the campaign's own attempt notices. The issue body
+  still carries the "OWNER DECISION REQUIRED — DO NOT DISPATCH
+  IMPLEMENTATION" banner and "Until then the dispatch gate stays
+  closed" verbatim (state open, labels milestone:M1, priority:P2,
+  epic:M1-C, area:evolve, type:issue; updated 2026-11-30T14:01:51Z).
+- Timeline census: 624 events, every one authored by
+  `BlakeMatthews-dev`; the four events added since the prior
+  snapshot are the same four comment events above. `sub_issues` and
+  `blocked_by` are both empty. Linked PR heads unchanged: #1841
+  c66c5c8f (closed), #1954 53f3c00e (closed draft), #1955 a5a90e1e
+  (closed). One-hop referenced issues re-swept (#14, #51, #55,
+  #446, #1057, #1064, #1066, #1069, #1152, #1331): every comment is
+  authored by `BlakeMatthews-dev` except one `github-actions[bot]`
+  auto-close notice on #1152 (2026-10-24, "Closing as done"),
+  which is a bot closure message, not a decision; #1057 has no
+  comments. No human-authored or decision-bearing content anywhere.
+- In-repo accepted-contract sweep repeated at HEAD: a targeted
+  grep for `background actor`, `background-actor`, `cadence
+  authority`, and `unattended principal` over `docs/adr/` and
+  `docs/specs/` returns zero files. The evolve-named registry
+  entries remain non-contracts:
+  `docs/adr/ADR-070126-6386-rsi-evolve-genome-tournament.md:6`
+  and
+  `docs/specs/SPEC-207-evolve-reflective-prompt-evolution.md:6`
+  are both `status: Proposed`. No accepted ADR/spec defines an
+  Evolution background actor, cadence authority, or unattended
+  principal, and none answers the six decision deliverables.
+- Production premise re-verified first-hand at this tree,
+  unchanged: the cadence loop calls `_run_one_cycle()` without an
+  actor (`packages/hive-conductor/backend/services/evolution.py:781`);
+  `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id=None` (`evolution.py:799,801`) and forward it
+  into `run_canonical_evolution_cycle` (`:859`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id
+  is required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the request-scoped actor
+  (`packages/hive-conductor/backend/routes/evolution.py:12-17`,
+  used at `:175`). The guard test
+  `test_missing_actor_cannot_enable_background_cycle`
+  (`packages/hive-conductor/backend/tests/
+  test_evolution_model_correlation.py:370-375`) keeps its
+  structural assertions — admission `ValueError` plus
+  `composition.calls == []`, no Run minted.
+- This job directory likewise carries no driver `check-*.log`
+  files (none exist beside `dispatch-context.json`), so the
+  deterministic battery was executed first-hand on this tree (all
+  exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    -x -q` — 39 passed, 1 warning (pre-existing pytest `CallSpec2`
+    deprecation warning, unrelated).
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+    — 1 passed (fail-closed admission, zero calls minted).
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0 (re-run after this section was appended).
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (forty-first round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked, with actor source, authority
+limits and release/profile scope explicit) remains the only unmet
+criterion and is owner-reserved; the issue's own banner and non-goals
+forbid any lane from supplying it by selecting a principal, granting
+a new permission, falling back to an actor, or reusing the
+task-service identity. Nothing upstream (as of the
+2026-11-30T14:17Z snapshot) or in-repo supplies it, and the lane's
+own repeated attempts cannot manufacture it — every implementation
+dispatch since the thirty-ninth round has terminated in either a
+provider error or a restatement of this same block. All other
+acceptance criteria are satisfied by the in-repo decision table,
+prospective real-path test plan, forbidden-technique list, and
+blocked follow-on scoping recorded in this note, re-verified this
+round. The issue requires an owner decision, not another dispatch:
+escalate to the repository owner (or a maintainer acting with
+delegated authority) to record the accepted contract before any
+further implementation attempt is dispatched.
