@@ -417,9 +417,8 @@ type SanitizedVisualArtifactProps = Omit<
  */
 export const SanitizedVisualArtifact = forwardRef<HTMLDivElement, SanitizedVisualArtifactProps>(
   function SanitizedVisualArtifact({ markup, ...props }, ref) {
-    // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- the single reviewed React sink (#768): the exact expression passes markup through sanitizeVisualArtifactMarkup (two-pass sanitizer + shared block-reason vocabulary), and callers must not render raw model/persisted strings themselves
     // eslint-disable-next-line react/no-danger -- the single reviewed React sink (#768): markup is sanitized above; the one-sink contract is enforced by visual-artifact-boundary.spec.ts and the #376 source gate.
-    return <div {...props} ref={ref} dangerouslySetInnerHTML={{ __html: sanitizeVisualArtifactMarkup(markup) }} />;
+    return <div {...props} ref={ref} dangerouslySetInnerHTML={{ __html: sanitizeVisualArtifactMarkup(markup) }} />; // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- the single reviewed React sink (#768): the exact expression passes markup through sanitizeVisualArtifactMarkup (two-pass sanitizer + shared block-reason vocabulary), and callers must not render raw model/persisted strings themselves
   },
 );
 SanitizedVisualArtifact.displayName = "SanitizedVisualArtifact";
