@@ -4197,3 +4197,76 @@ Docs-only append; no tests, runtime, policy, grant or ledger changes.
 Verdict unchanged: owner-gated block on acceptance criterion 1;
 handoff actions remain (a) owner decision upstream and (b) pushing the
 7 local docs commits to refresh PR-head CI.
+
+## Round 57 — job 4d0a62d5 (2026-11-30T22:28Z dispatch)
+
+New first-hand evidence beyond round 56, including a correction of the
+round-55 root-cause claim:
+
+- Snapshot (dispatch-context.json, 59 sources, captured
+  2026-11-30T22:25:51Z, complete_for_scope): 667 comments, delta
+  665→667 = prior rounds' own automation markers, ALL authored by
+  BlakeMatthews-dev, decision-keyword scan 0 hits; issue updated_at
+  22:10:48Z == latest comment (7293472954, 22:10:48Z, complete as of
+  capture); body banner "OWNER DECISION REQUIRED" verbatim; 0 checked /
+  5 unchecked acceptance checkboxes. No owner-accepted decision
+  upstream; criterion 1 stays owner-reserved; gate stays closed.
+- Dispatch's named gate "Container scan + SBOM + cosign: in_progress"
+  re-proven stale (fourth occurrence): live `gh pr checks 2609` read
+  terminal PASS (18m30s) at PR head fe495fd5.
+- PR-head RED gates root-caused from actual CI evidence, not inherited
+  claims: the exact-debt-ledger job log (API, job 142055413399) names
+  the failing step "Require enforced ratchet provenance policy". That
+  step was re-executed at PR head fe495fd5 in a detached verification
+  worktree with CI's exact args (RATCHET_BASE_REV=origin/develop):
+  check-contract-markers.py exits 1 — "declared-kind-unproven::
+  docs/adr/ADR-113026-8c41… [behavioral]: 1 NEW contract claim(s) with
+  no evidence" (declared-kind-unproven 158); check-ratchet-
+  provenance.py exits 1 — contract-markers ratchet 358→359, "moved
+  away from trusted state", "missing from candidate ledger". Single
+  root cause of all three RED jobs (both named gates + the Quality
+  aggregator that consumes them): the ADR front matter at fe495fd5
+  declares a `behavioral` contract kind with no evidence line.
+- CORRECTION of round 55's diagnosis: check-adr-status-language.py at
+  fe495fd5 exits 0 ("0 baselined… none stale") — the body phrase
+  "approved contract" (fe495fd5 line 45, removed at HEAD) does NOT trip
+  that gate; the status-language theory was wrong and the contract-
+  evidence theory is what CI evidence supports.
+- The fix is already at local HEAD (e35dba553 + 336af0ad2): diff
+  fe495fd5→HEAD on the ADR adds the evidence line
+  `packages/hive-conductor/backend/tests/::test_missing_actor_cannot_
+  enable_background_cycle` to front matter and removes one unevidenced
+  claim ("runtime ownership of Evolution domain state"). Re-run at HEAD
+  c90629963 with CI's exact args: check-contract-markers.py OK exit 0
+  (declared-kind-unproven 157, every claim evidenced or recorded);
+  check-ratchet-provenance.py exit 0 (0 lifecycle violations, 55
+  consumers with provenance); check-shipped-surface-truth.py complete;
+  vulture (quality.yml:1691 exact args) 1210 reviewed identities →
+  1210 findings exit 0, 0 unbanked — no ledger amendment required.
+  quality/ untouched across develop→HEAD (0 files).
+- Tests first-hand at HEAD: guard test
+  test_missing_actor_cannot_enable_background_cycle 1 passed in
+  isolation (fail-closed); evolution suite 165 passed / 16 skipped.
+  Driver logs check-0/1/2.log green: uv sync 465 pkgs, ruff check
+  "All checks passed!", ruff format 7537 files already formatted.
+- Develop-sync block re-proven absent by live fetch: origin/develop =
+  f4579ae07 = issue base = merge-base, HEAD..origin/develop = 0;
+  origin/auto-1867 = fe495fd5, 10 docs commits behind local HEAD
+  after this append (9 before).
+- Production premises re-verified at unchanged lines: evolution.py
+  run_loop → _run_one_cycle() no-actor (766-779, default None at 797),
+  evolution_graph.py:1470-1472 forwards actor into create_run,
+  runs/model.py:389-391 model-level requirement, store.py:1539 +
+  store_boundary.py:83-87 fail-closed admission chain, manual route
+  actor source routes/evolution.py:12-17,175; ADR-113026-8c41
+  `status: Proposed` (ADR-INDEX row Proposed) — does not self-accept.
+- No tests added → no suite-inventory delta; check-suite-inventory.py:
+  21 suites match recorded inventory. Cosmetic note: trailing
+  whitespace at ADR line 113 (introduced by e35dba553) is un-gated (no
+  CI whitespace check) and left untouched per the no-cosmetic-changes
+  rule.
+
+Docs-only append; no tests, runtime, policy, grant or ledger changes.
+Verdict unchanged: owner-gated block on acceptance criterion 1;
+handoff actions remain (a) owner decision upstream and (b) pushing the
+10 local docs commits to refresh PR-head CI.
