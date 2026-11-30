@@ -561,6 +561,94 @@ Disposition unchanged: the block is external (missing accepted owner
 decision), not a develop-sync conflict and not a code defect; it remains
 **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation (job 615f9881, starting HEAD 69d96b409)
+
+Tenth verifier+writer round against the fresh frozen snapshot captured
+2026-11-30T01:44:14Z (51 sources, 0 API calls, served from cache, cache age
+~202 s, `complete_for_scope: true`). The job directory again supplied no
+driver `check-*.log` files (`manifest.json` has `checks: []`); every result
+below was executed directly in the worktree. The round first re-checked
+whether the block had been externally resolved.
+
+- Prior-job diagnosis: the immediately-prior job (`31edf07fc`) failed on a
+  provider error (gemini `thought_signature` 400, `agent_exit: 0`,
+  `checks: []`, ~6 s runtime) — it produced no evidence in either direction;
+  the block it reported was the standing owner-decision gate, not a
+  develop-sync conflict.
+- Block-resolution check (supplied snapshot): the issue body is unchanged —
+  still opens with "OWNER DECISION REQUIRED", all 5 acceptance checkboxes
+  unchecked (0 `[x]`), state open, updated 2026-11-30T01:24:54Z. Comment
+  census: 525 comments (exact body-prefix scan, not a sample), every one a
+  `maistro-progress` marker authored by `BlakeMatthews-dev`; zero non-marker
+  comment bodies. The delta versus the ninth round (523 → 525) is exactly the
+  intervening attempt's own notices (started 01:17:28Z, blocked 01:24:54Z,
+  job fd2a9bdd). A decision-language regex (accepted/approved decision,
+  decision table, owner decision, ADR/SPEC references, accountable owner,
+  gate release) matches zero comment bodies. Timeline census: 540 events
+  (525 commented, 8 cross-referenced, 5 labeled, 1 milestoned, 1 renamed),
+  sole actor `BlakeMatthews-dev`; no decision event. All 8 cross-referenced
+  issues/PRs remain open campaign issues or closed campaign PRs carrying no
+  contract.
+- Open-PR scan (31 open PRs in snapshot): keyword scan over titles and
+  bodies for evolution/background actor/unattended/cadence/actor
+  authority/#1867 returns exactly one hit — draft PR #2498 (#2468, M1-E1),
+  which pipes registered-schedule and Evolve Graph recovery events through
+  the canonical EventEnvelope store. Its body defines no background actor,
+  cadence authority, actor provenance, or readiness semantics, and it does
+  not touch the #1867 decision gate. No owner decision exists as of capture.
+- Governance tree re-check (exact-name grep, not keyword sampling):
+  `docs/adr/ADR-INDEX.md`, `docs/adr/DECISION-BACKLOG.md`, and
+  `docs/adr/OUT-OF-SCOPE.md` contain no `#1867`, Evolution-background-actor,
+  or unattended-cadence entry; `grep -rli` over `docs/adr/` + `docs/specs/`
+  for background actor / unattended cadence / Evolution actor-authority
+  returns no matches. ADR-088 remains `status: Accepted` but
+  "EXPERIMENTAL — no stability contract"; ADR-068 grounds every action in a
+  principal and scope and defines no Evolution background principal. The
+  decision exists neither upstream nor in-repo.
+- Upstream relation (fresh `git fetch origin` this round): `origin/develop`
+  = `767fc83b6` = the declared base = `git merge-base HEAD origin/develop`;
+  develop has not moved since the eighth round's sync (merge `875ab1110`).
+  Branch diff vs declared base is exactly this one docs file (+566 lines);
+  `git diff --check` is clean. No sync conflict exists or is introduced; the
+  previous block was not a develop-sync conflict.
+- Source citations re-verified by fresh reads/greps at this tree, unchanged:
+  `_refresh_execution_availability` gates only on canonical execution owner
+  + failed durable restore + initialized population/tournament, no authority
+  check, and sets `execution_available=True`/`availability="executable"`
+  (`evolution.py:413-447`); `run_loop` calls `_run_one_cycle()` with no
+  actor (`evolution.py:764-781`); actor-optional cycle entry defaults
+  `actor_principal_id: str | None = None` (`evolution.py:799-803`) and
+  forwards it into canonical admission (`evolution.py:859` →
+  `evolution_graph.py:1415,1470-1474,1513`); single combined status view,
+  `running` = running ∧ execution_available (`evolution.py:925-945`, 931);
+  manual route derives the actor from the request via `optional_actor_id`
+  (`routes/evolution.py:12-17`) and forwards it (`:175`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-85`). The
+  unattended path therefore still guarantees admission refusal while
+  availability reports `executable` — the regression awaiting the owner is
+  unchanged.
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7524 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+    — 165 passed, 16 skipped (identical counts to all prior rounds).
+  - `uv run python scripts/check-doc-links.py` — every relative markdown
+    link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; residual
+    collection warnings are the known full-tree/services-down limitation,
+    not inventory drift (this is a docs-only change; no tests added).
+  - `git diff --check` — clean.
+
+No tests were added or changed this round, so there is no suite-inventory
+delta and no `docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
