@@ -49,15 +49,12 @@ const STATUS_COLORS: Record<MissionStatus, string> = {
 const PULSE_STATUSES: Set<MissionStatus> = new Set(["pending", "running", "paused"]);
 
 const PRIORITY_PILLS: { label: string; value: MissionPriority; color: string }[] = [
-  // Selected pills render white text on the pill color, so each hue is the
-  // darkest step of itself that clears the 4.5:1 AA floor (#376): the original
-  // P1-P5 tints measured 2.2-3.9:1 (axe color-contrast in modal-a11y.spec.ts).
   { label: "P0", value: "critical", color: "#c4452a" },
   { label: "P1", value: "high", color: "#b8452b" },
   { label: "P2", value: "high", color: "#9c6214" },
   { label: "P3", value: "medium", color: "#3d6f94" },
   { label: "P4", value: "low", color: "#4d5564" },
-  { label: "P5", value: "low", color: "#6f6f6f" },
+  { label: "P5", value: "low", color: "#6f6f6f" },  // darkest step of each hue: clears the 4.5:1 AA floor when selected (#376)
 ];
 
 const TIMELINE_STEPS = ["classified", "dispatched", "running", "complete"];

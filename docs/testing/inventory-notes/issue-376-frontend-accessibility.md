@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +2
+  tests/: +5
 ---
 # Issue 376 frontend accessibility gate
 
@@ -15,6 +15,15 @@ Follow-up: these two cases now live in
 collects them. The original `scripts/tests/...` inventory key was not a
 registered suite and made the inventory gate fail; this note now names the
 existing `tests/` suite rather than adding a new collection authority.
+
+Coverage-repair addendum (CI-repair round at 5ddc43b10): the diff-coverage gate
+failed the change because `check_frontend`/`main` in
+`scripts/check-frontend-accessibility.py` were only exercised through a
+subprocess, which the in-process coverage producer cannot see (38.2% of changed
+lines). Three in-process cases now drive every floor's failure message, the
+single reviewed HTML-sink allowlist, and `main()`'s both exit codes against a
+synthetic frontend tree; `scripts/check-diff-coverage.py --base` reports the
+file above the 90% line / 80% branch floors. Delta moves +2 -> +5 for `tests/`.
 
 Develop-sync reconciliation (merge of origin/develop a231d3c08): the Conductor
 frontend was redesigned upstream and the one reviewed HTML boundary moved to
