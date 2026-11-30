@@ -1465,3 +1465,115 @@ decision does not exist upstream or in-repo, re-confirmed on the fresh
 06:14Z snapshot plus a live fetch. Not a develop-sync conflict (base
 f4579ae07 reconciled cleanly). Remains **BLOCKED** on the missing
 accepted owner contract.
+
+## Twenty-second-round re-validation (2026-11-30, job b887805f)
+
+Verifier+writer round against head `292cc98992dc` / declared base
+`f4579ae07bbff`, fresh dispatch snapshot captured
+2026-11-30T06:35:14–06:35:45Z (51 sources, cache-served per the dispatch
+digest). The driver again supplied no `check-*.log` files (manifest
+`checks: []`); every claim below was executed first-hand, no prior
+round's output trusted:
+
+- **Prior abort diagnosed.** The immediately-prior job (`5d5dc329`, the
+  "worker requested attention: BLOCKED" this round resolves) died on a
+  provider error — Gemini 400 `INVALID_ARGUMENT` (missing
+  `thought_signature` in a `bash` function call) ~10 s after start,
+  `agent_exit: 0`, `checks: []`. It produced no evidence in either
+  direction; its blocked marker was a dead run, not a verified blocker.
+  This entry is the first artifact since.
+- **Not a develop-sync conflict (re-proven live).** Fresh `git fetch
+  origin`; `git rev-parse origin/develop` = `f4579ae07bbff` = the
+  declared base = `git merge-base HEAD origin/develop`; HEAD = declared
+  exact starting commit `292cc98992dc`; worktree clean. Nothing to
+  merge; the standing merge instruction does not apply.
+- **Block-resolution check on the fresh snapshot (direct scan, not
+  trusted from round 21):** issue #1867 open, updated
+  2026-11-30T06:19:43Z; `OWNER DECISION REQUIRED` banner intact (body
+  5670 chars); acceptance checkboxes **5 unchecked / 0 checked**. All
+  555 comments are `maistro-progress` automation markers authored by
+  `BlakeMatthews-dev` (0 non-marker bodies); a decision-acceptance
+  regex (decision accepted/table, approved actor, ADR-/SPEC- reference,
+  accountable owner) matches **0** comment bodies. Timeline: 570
+  events (555 commented, 8 cross-referenced, 5 labeled, 1 milestoned,
+  1 renamed), sole actor `BlakeMatthews-dev`, no decision event, no
+  non-comment event after 2026-11-23; newest comment is the prior
+  job's own blocked marker. Cross-source scan over all 51 captured
+  sources (parent #51 + comments, #14, #55, #446, #1057, #1064,
+  #1066, #1069, #1152, #1331, #1841/#1954/#1955 with PR
+  reviews/files/checks/statuses, 26 open PRs): exactly 3
+  decision-language hits, each a restatement of the open gate — this
+  issue's own banner, parent #51's body ("approved background actor"
+  requirement), and #51's adversarial-review comment ("Do not assign
+  implementation or fabricate an actor until that decision is
+  accepted"). Zero open PRs mention #1867 or a background actor. The
+  decision exists neither upstream nor in-repo.
+- **In-repo governance unchanged (fresh greps, exit 1):**
+  `grep -rliE 'background[- ]actor|unattended[- ]cadence|actor[-
+  ]authority'` over `docs/adr/ docs/specs/` returns no matches;
+  `ADR-INDEX.md`, `DECISION-BACKLOG.md`, and `OUT-OF-SCOPE.md` contain
+  no `#1867` row; `ROADMAP.md:53,78` still defer the Evolution UI to
+  v1.2 as an explicit v1.0 non-goal.
+- **Owner-gated regression re-read at this HEAD (direct file reads),
+  unchanged:** `run_loop` calls `await self._run_one_cycle()` with no
+  actor (`packages/hive-conductor/backend/services/evolution.py:764,
+  :781`); `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id: str | None = None` and forward it into the
+  canonical cycle (`:799-803`, `:859`); admission forwards it into
+  `owner.run_store.create_run`
+  (`packages/hive-conductor/backend/services/evolution_graph.py:
+  1470-1474`); `require_admitted_actor` raises
+  `ValueError("actor_principal_id is required")` on absent/blank
+  identity (`packages/maistro-core/src/maistro/runs/store_boundary.py:
+  83-86`); the manual route derives the actor from the request
+  (`packages/hive-conductor/backend/routes/evolution.py:12-17`); and
+  `_refresh_execution_availability` gates only on the canonical
+  execution owner + failed durable restore + initialized
+  population/tournament, then sets
+  `execution_available=True`/`availability="executable"` with no
+  background-authority check (`evolution.py:413-448`). The unattended
+  cadence therefore still structurally cannot admit while status
+  reports `executable` — the regression awaiting the owner is
+  unchanged. The retained guard test
+  `test_evolution_model_correlation.py:372
+  ::test_missing_actor_cannot_enable_background_cycle` passes at HEAD.
+- **Executed validation on this tree (all exit 0):**
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical to every prior
+    round), including the retained #1867 guard test above (run
+    individually: 1 passed).
+  - `uv run python scripts/check-doc-links.py` — every relative
+    markdown link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0, "ok:
+    21 suite(s) match the recorded inventory".
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made. Dispatching
+implementation remains forbidden by the issue banner; drafting the ADR
+here would select owner-reserved policy (actor source, authority
+limits, scope), and recording the decision upstream is a prohibited
+GitHub mutation.
+
+Disposition unchanged: the block is external — the accepted owner
+decision does not exist upstream or in-repo, re-confirmed on the fresh
+06:35Z snapshot plus a live fetch. Not a develop-sync conflict (live
+fetch: origin/develop = declared base = merge-base), not a code defect,
+and not a consequence of the prior provider-error abort. Remains
+**BLOCKED** on the missing accepted owner contract.
+
+## Gate and next action (twenty-second round)
+
+Follow-on implementation remains explicitly blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the issue's six decision deliverables
+(re-confirmed through the twenty-second round, job b887805f,
+2026-11-30). The decision must name the implementation owner and
+bounded follow-on scope. Do not reopen #1066's missing-Container
+defect, fold in #1331's failed domain-initialization class, alter
+release scope, or enable unattended execution in this decision-gated
+change.
