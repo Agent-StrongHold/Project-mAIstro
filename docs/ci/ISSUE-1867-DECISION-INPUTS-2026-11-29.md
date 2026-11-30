@@ -484,6 +484,83 @@ No tests were added or changed this round, so there is no suite-inventory
 delta and no `docs/testing/inventory-notes/` entry is required. No runtime,
 security-policy, grant, or ledger edits were made.
 
+## Verifier/writer re-validation (job fd2a9bdd, starting HEAD 106a67687)
+
+Ninth verifier+writer round against the fresh frozen snapshot captured
+2026-11-30T01:16:45–01:17:23Z (51 sources, 68 API calls,
+`complete_for_scope: true`). The job directory again supplied no driver
+`check-*.log` files (`manifest.json` has `checks: []`); every result below was
+executed directly in the worktree. The round first re-checked whether the
+block had been externally resolved.
+
+- Prior-job diagnosis: the immediately-prior job (`2784f0e85`) failed on the
+  output contract (`ValueError: expected one MAISTRO_RESULT JSON line in
+  final assistant message`, `agent_exit: 0`, `checks: []`) — it produced no
+  evidence either way; the block it reported was the standing owner-decision
+  gate, not a develop-sync conflict.
+- Block-resolution check (fresh snapshot): the issue body is unchanged —
+  still opens with "OWNER DECISION REQUIRED", all 5 acceptance checkboxes
+  unchecked, state open, updated 2026-11-30T01:06:26Z. Comment census: 523
+  comments (regex-exact body-prefix scan, not a sample), every one a
+  `maistro-progress` marker authored by `BlakeMatthews-dev`; zero non-marker
+  comments. The delta versus the eighth round (520 → 523) is exactly the
+  intervening attempts' own notices: ids 7265516554 (started 00:43:02Z,
+  job 8e8bcf88), 7265595023 (blocked 00:48:35Z, job 8e8bcf88), 7265846541
+  (started 01:06:26Z, job 2784f0e85). A decision-language regex
+  (accepted/approved decision, decision table, owner decision, ADR/SPEC
+  references, accountable owner, gate release) matches zero comment bodies.
+  Timeline census: 538 events (523 commented, 8 cross-references, 5 labeled,
+  1 milestoned, 1 renamed), sole actor `BlakeMatthews-dev`; no decision
+  event. All 8 cross-referenced issues/PRs remain open campaign issues or
+  closed campaign PRs carrying no contract.
+- Governance tree re-check (exact-name grep, not keyword sampling):
+  `docs/adr/DECISION-BACKLOG.md`, `docs/adr/ADR-INDEX.md`, and
+  `docs/adr/OUT-OF-SCOPE.md` contain no `#1867`, Evolution-background-actor,
+  or unattended-cadence entry. ADR-088 (`docs/adr/ADR-088-maistro-evolve-
+  experimental.md:6,35`) is `status: Accepted` but "EXPERIMENTAL — no
+  stability contract yet"; ADR-068 grounds every action in a principal and
+  scope. `ROADMAP.md:53,78` still place Evolution UI at v1.2;
+  `ROADMAP.md:166` shows conductor-411 (hide Evolution UI, #2275) as
+  `Proposed` — a UI-visibility proposal, not an actor-authority contract.
+  `docs/specs/SPEC-207-evolve-reflective-prompt-evolution.md` contains no
+  actor provision. The decision exists neither upstream nor in-repo.
+- Upstream relation (fresh `git fetch origin develop` this round):
+  `origin/develop` = `767fc83b6` = the declared base = `git merge-base HEAD
+  origin/develop`; develop has not moved since the eighth round's sync
+  (merge `875ab1110`). Branch diff vs declared base is exactly this one
+  docs file (+489 lines). No sync conflict exists or is introduced.
+- Source citations re-verified by fresh reads at this tree, unchanged:
+  `_refresh_execution_availability` gates only on canonical execution
+  owner + durable restore + initialized domain, no authority check
+  (`evolution.py:413-448`); `run_loop` calls `_run_one_cycle()` with no
+  actor (`evolution.py:764-781`); actor-optional cycle entry defaults
+  `actor_principal_id: str | None = None` and forwards it into canonical
+  admission (`evolution.py:799-803,859` → `evolution_graph.py:1470-1474`);
+  single combined status view, `running` = running ∧ execution_available
+  (`evolution.py:926-945`); manual route derives the actor from the request
+  and forwards it (`routes/evolution.py:12-17,175`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`). The
+  unattended path therefore still guarantees admission refusal while
+  availability reports `executable` — the regression awaiting the owner is
+  unchanged.
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7524 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+    — 165 passed, 16 skipped (identical counts to all prior rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative links.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round, so there is no suite-inventory
+delta and no `docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
