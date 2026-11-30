@@ -2818,3 +2818,85 @@ prospective real-path test plan, forbidden-technique list, and
 blocked follow-on scoping recorded in this note, re-verified this
 round. Dispatching further implementation attempts without the
 accepted owner contract repeats a blocked prerequisite.
+
+## Re-verification (thirty-ninth round, job 7d35ec6c, starting HEAD e68271890)
+
+Verifier/writer round against the supplied dispatch snapshot captured
+2026-11-30T13:32:10–13:32:14Z (`complete_for_scope: true`), plus a live
+`git fetch origin` performed in this round. The prior BLOCKED (job
+29a1ca841) was again re-diagnosed first-hand and is NOT a develop-sync
+conflict: `origin/develop` resolves to `f4579ae07` = the declared develop
+base = the merge-base with HEAD (`e68271890`), and
+`git rev-list --count HEAD..origin/develop` is 0 (no unsynced commits,
+no resolution pending).
+
+- Comment sweep over the fresh snapshot: issue #1867 carries 603
+  comments; classification by the `<!-- maistro-progress:` marker
+  shows 603 marker bodies and 0 non-marker bodies. The two comments
+  added since the prior snapshot (601 -> 603) are lane automation
+  notices — zero decision content. The issue body still carries the
+  "OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION" banner
+  and the six decision deliverables verbatim.
+- Timeline census: 618 events (milestoned 1, labeled 5, renamed 1,
+  cross-referenced 8, commented 603) — every event authored by
+  `BlakeMatthews-dev`; `sub_issues` is empty and `blocked_by` is
+  empty. No decision-bearing cross-reference exists. Parent #51 and
+  linked PRs #1841/#1954/#1955 (all closed/merged; store-boundary
+  KNOWN_GAPS burn, Hive DAG model tools, Evolve model correlation)
+  remain negative: none carries a background-authority contract.
+- In-repo accepted-contract sweep repeated at HEAD: no ADR or spec
+  defines an Evolution background actor, cadence authority, or
+  unattended principal. The evolve-named registry entries are not
+  accepted contracts: `docs/adr/ADR-070126-6386-rsi-evolve-genome-
+  tournament.md:6` and `docs/specs/SPEC-207-evolve-reflective-prompt-
+  evolution.md:6` are both `status: Proposed`.
+- Production premise re-verified first-hand at this tree, unchanged:
+  `run_loop()` calls `_run_one_cycle()` without an actor
+  (`evolution.py:781`); `_run_one_cycle`/`_run_one_cycle_locked`
+  default `actor_principal_id=None` (`evolution.py:799,803`) and
+  forward it into `run_canonical_evolution_cycle` (`:859`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the request-scoped actor
+  (`routes/evolution.py:12-17`, used at `:175`). The guard test
+  `test_missing_actor_cannot_enable_background_cycle`
+  (`test_evolution_model_correlation.py:371-375`) keeps its
+  structural assertions — admission `ValueError` plus
+  `composition.calls == []`, no Run minted.
+- This job directory also carries no driver `check-*.log` files
+  (`manifest.json` records `checks: []`), so the deterministic
+  battery was executed first-hand on this tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    -x -q` — 39 passed, 1 warning (pre-existing pytest `CallSpec2`
+    deprecation warning, unrelated).
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+    — 1 passed (fail-closed admission, zero calls minted).
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0 (re-run after this section was appended).
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-ninth round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked, with actor source, authority
+limits and release/profile scope explicit) remains the only unmet
+criterion and is owner-reserved; the issue's own banner and non-goals
+forbid any lane from supplying it by selecting a principal, granting
+a new permission, falling back to an actor, or reusing the
+task-service identity. Nothing upstream (as of the
+2026-11-30T13:32Z snapshot) or in-repo supplies it. All other
+acceptance criteria are satisfied by the in-repo decision table,
+prospective real-path test plan, forbidden-technique list, and
+blocked follow-on scoping recorded in this note, re-verified this
+round. Dispatching further implementation attempts without the
+accepted owner contract repeats a blocked prerequisite.
