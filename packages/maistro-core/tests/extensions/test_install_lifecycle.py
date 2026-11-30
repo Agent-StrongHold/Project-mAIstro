@@ -373,6 +373,73 @@ class TestImmutableSnapshot:
 class TestTruthfulActivation:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
+    @pytest.mark.parametrize("upgrade", [False, True], ids=["first-install", "upgrade"])
+    async def test_cancelled_activation_is_audited_and_retryable(self, upgrade: bool) -> None:
+        service, store, _loader, _clock = make_service()
+        prior = None
+        if upgrade:
+            prior = await authorize_and_install(service, await inspect_default(service))
+
+        entered = asyncio.Event()
+
+        class BlockingLoader:
+            async def load(self, record: ExtensionInstallRecord, payload: bytes) -> LoadedExtension:
+                entered.set()
+                await asyncio.Event().wait()
+                raise AssertionError("cancelled loader must not finish activation")
+
+        interrupted, _, _, _ = make_service(store=store, loader=BlockingLoader())
+        record = await inspect_default(interrupted, version="1.5.0")
+        authorized = await interrupted.authorize(
+            record.install_id, actor="operator-1", scope=SCOPE, approve=True, reason="reviewed"
+        )
+        task = asyncio.create_task(
+            interrupted.install(record.install_id, actor="operator-2", scope=SCOPE, payload=PAYLOAD)
+        )
+        try:
+            # Synchronize on actual loader entry, not wall-clock sleeps.
+            await asyncio.wait_for(entered.wait(), timeout=5)
+        finally:
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert task.cancelled(), "the service must preserve canonical cancellation delivery"
+
+        failed = await interrupted.get(record.install_id, scope=SCOPE)
+        assert failed.state is ExtensionState.FAILED
+        assert failed.failure_reason is not None
+        assert "cancelled" in failed.failure_reason
+        assert failed.install_attempts == 1
+        assert failed.granted_permissions == authorized.granted_permissions
+        assert await interrupted.active(SCOPE, record.extension_id) == prior
+        trail = await interrupted.transitions(record.install_id, scope=SCOPE)
+        assert trail[-1].from_state is ExtensionState.INSTALLING
+        assert trail[-1].to_state is ExtensionState.FAILED
+        assert trail[-1].actor == "operator-2"
+        assert trail[-1].org_id == SCOPE.org_id
+        assert trail[-1].workspace_id == SCOPE.workspace_id
+        assert trail[-1].extension_id == record.extension_id
+        assert trail[-1].version == record.version
+        assert trail[-1].reason == failed.failure_reason
+
+        recovery, _, loader, _ = make_service(store=store)
+        with pytest.raises(ArtifactMismatch):
+            await recovery.install(
+                record.install_id, actor="operator-1", scope=SCOPE, payload=b"different"
+            )
+        assert loader.calls == []  # type: ignore[attr-defined]
+        recovered = await recovery.install(
+            record.install_id, actor="operator-1", scope=SCOPE, payload=PAYLOAD
+        )
+        assert recovered.install_id == record.install_id
+        assert recovered.state is ExtensionState.ACTIVE
+        assert recovered.install_attempts == 2
+        assert recovered.granted_permissions == authorized.granted_permissions
+        assert await recovery.active(SCOPE, record.extension_id) == recovered
+        assert loader.calls == [(record.install_id, PAYLOAD)]  # type: ignore[attr-defined]
+
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
     async def test_activation_failure_records_failed_and_stays_recoverable(self) -> None:
         """AC: atomic from the caller's perspective or truthful recoverable
         intermediate state. A crashed loader leaves FAILED with the reason,
