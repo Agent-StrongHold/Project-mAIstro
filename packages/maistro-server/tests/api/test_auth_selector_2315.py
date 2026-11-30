@@ -62,6 +62,8 @@ def _fake_decode(claims: dict[str, object]):
 # --- selection ---------------------------------------------------------------
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_no_oidc_configuration_selects_nothing() -> None:
     assert build_auth_providers(Settings(api_keys=["ops:s"])) == []
     assert build_auth_providers(Settings(auth_jwks_url="https://idp/jwks")) == []
@@ -75,18 +77,24 @@ def test_no_oidc_configuration_selects_nothing() -> None:
     )
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_jwt_configuration_selects_the_jwt_backend() -> None:
     chain = build_auth_providers(_jwt_settings())
     assert len(chain) == 1
     assert isinstance(chain[0], JWTAuthProvider)
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_cookie_name_wraps_the_jwt_backend_for_bff_deployments() -> None:
     chain = build_auth_providers(_jwt_settings(auth_session_cookie="maistro_session"))
     assert isinstance(chain[0], CookieAuthProvider)
     assert isinstance(chain[1], JWTAuthProvider)
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_demo_cookie_backend_is_never_selected() -> None:
     """Every selector outcome — with and without cookie auth — excludes the
     demo session backend: quarantine is structural, not a convention."""
@@ -100,6 +108,8 @@ def test_demo_cookie_backend_is_never_selected() -> None:
         assert not any(isinstance(p, DemoCookieAuthProvider) for p in chain)
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_provider_chain_is_cached_per_configuration() -> None:
     settings = _jwt_settings()
     first = build_auth_providers(settings)
@@ -109,6 +119,8 @@ def test_provider_chain_is_cached_per_configuration() -> None:
     assert build_auth_providers(settings) is not first
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-4")
 def test_auth_enabled_covers_all_production_backends() -> None:
     assert auth_enabled(Settings(api_keys=["ops:s"])) is True
     assert auth_enabled(Settings(admin_api_keys=["ops:s"])) is True
@@ -119,6 +131,8 @@ def test_auth_enabled_covers_all_production_backends() -> None:
 # --- identity mapping --------------------------------------------------------
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_jwt_claims_map_onto_the_canonical_principal() -> None:
     settings = _jwt_settings()
     (provider,) = build_auth_providers(settings)
@@ -138,6 +152,8 @@ async def test_jwt_claims_map_onto_the_canonical_principal() -> None:
     assert principal.roles == frozenset({"admin", "user"})
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_invalid_jwt_credential_fails_without_falling_through() -> None:
     """A credential the issuer rejects must not re-enter the key index it
     already missed — the answer is no identity, not a second opinion."""
@@ -149,6 +165,8 @@ async def test_invalid_jwt_credential_fails_without_falling_through() -> None:
     assert unknown is None
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_verify_api_key_returns_the_jwt_identity() -> None:
     settings = _jwt_settings()
     (provider,) = build_auth_providers(settings)
@@ -160,6 +178,8 @@ async def test_verify_api_key_returns_the_jwt_identity() -> None:
     assert principal.user_id == "bob"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_verify_api_key_index_credentials_short_circuit() -> None:
     """Configured keys keep authenticating beside a live issuer — the index
     classifies its own credentials before the provider chain runs."""
@@ -170,6 +190,8 @@ async def test_verify_api_key_index_credentials_short_circuit() -> None:
     assert principal.is_admin is False
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_verify_api_key_rejects_issuer_rejected_credentials_with_401() -> None:
     settings = _jwt_settings()
     with pytest.raises(HTTPException) as raised:
@@ -177,6 +199,8 @@ async def test_verify_api_key_rejects_issuer_rejected_credentials_with_401() -> 
     assert raised.value.status_code == 401
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_verify_api_key_accepts_session_cookie_credentials() -> None:
     """BFF deployments authenticate the HttpOnly cookie through the same
     canonical dependency — no second auth path."""
@@ -193,6 +217,8 @@ async def test_verify_api_key_accepts_session_cookie_credentials() -> None:
     assert cookie_provider is not None
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-5")
 async def test_jwt_only_deployment_never_yields_the_dev_principal() -> None:
     """A configured issuer means auth is ON: an anonymous caller is refused,
     and the auth-disabled sentinel has no jurisdiction."""

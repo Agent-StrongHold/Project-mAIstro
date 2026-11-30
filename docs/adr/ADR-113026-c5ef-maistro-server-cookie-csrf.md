@@ -24,6 +24,12 @@ contracts:
 tests:
   - packages/maistro-server/tests/api/test_cookie_csrf_2315.py
   - packages/maistro-server/tests/api/test_auth_selector_2315.py
+ac-modules:
+  AC-1: maistro_server.api.auth
+  AC-2: maistro_server.api.auth
+  AC-3: maistro_server.api.auth
+  AC-4: maistro_server.api.auth
+  AC-5: maistro_server.api.auth
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -156,3 +162,26 @@ gap ADR-077 exists to close.
 - Same-change fixture rule (e9da's prerequisite, applied to itself): every
   cookie-riding mutating test in the server suite carries the header; no
   follow-up is deferred.
+
+## Acceptance criteria
+
+- [x] **AC-1** A mutating request whose only credential is the session
+      cookie is refused with `403` naming `X-Maistro-Request`, before any
+      auth provider runs — at the `verify_api_key` dependency itself and
+      through a mounted ASGI app.
+- [x] **AC-2** The same cookie-riding mutation carrying
+      `X-Maistro-Request` authenticates as the cookie's principal through
+      the real dependency wiring.
+- [x] **AC-3** The gate is invisible outside the attackable shape: safe
+      methods pass, callers presenting their own bearer credential are
+      never gated, and a deployment with no configured cookie has no gate.
+- [x] **AC-4** The production selector is configuration-driven: no OIDC
+      configuration selects no backend, JWT configuration selects the JWT
+      backend, a configured cookie name wraps it for BFF deployments, no
+      `Settings` shape ever selects the demo cookie backend, and
+      `auth_enabled` covers every production backend.
+- [x] **AC-5** Issuer-vouched identities map onto the canonical
+      `Principal` and fail closed: index keys still resolve beside a live
+      issuer, issuer-rejected credentials answer `401` or no identity, and
+      a configured issuer means auth is on — the auth-disabled sentinel
+      never yields the dev principal.

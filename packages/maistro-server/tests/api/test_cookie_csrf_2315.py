@@ -96,6 +96,8 @@ def _arm_carol(settings: Settings) -> None:
 # --- the executed probe, refused --------------------------------------------
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-1")
 async def test_cookie_only_post_without_csrf_header_is_refused() -> None:
     """The finding's exact shape: POST riding only the session cookie.
 
@@ -119,6 +121,8 @@ async def test_cookie_only_post_without_csrf_header_is_refused() -> None:
     assert CSRF_HEADER_NAME in raised.value.detail
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-2")
 async def test_cookie_post_with_csrf_header_authenticates() -> None:
     """A same-site client sends the header by construction and gets through."""
     settings = _cookie_settings(auth_session_cookie="maistro_session")
@@ -139,6 +143,8 @@ async def test_cookie_post_with_csrf_header_authenticates() -> None:
 # --- the shapes the gate must not touch -------------------------------------
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-3")
 async def test_safe_method_with_cookie_is_not_gated() -> None:
     """ADR-077: safe methods do not require a CSRF token."""
     settings = _cookie_settings(auth_session_cookie="maistro_session")
@@ -151,6 +157,8 @@ async def test_safe_method_with_cookie_is_not_gated() -> None:
     assert principal is not None and principal.user_id == "carol"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-3")
 async def test_bearer_caller_is_never_gated() -> None:
     """A caller presenting its own credential is not riding the cookie."""
     settings = _cookie_settings(auth_session_cookie="maistro_session")
@@ -168,6 +176,8 @@ async def test_bearer_caller_is_never_gated() -> None:
     assert principal is not None and principal.user_id == "ops"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-3")
 async def test_bearer_only_deployment_has_no_gate() -> None:
     """No configured cookie means no ambient credential, hence no gate.
 
@@ -202,6 +212,8 @@ def _probe_app(settings: Settings) -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-1")
 def test_probe_cookie_post_is_403_through_the_real_dependency() -> None:
     settings = _cookie_settings(auth_session_cookie="maistro_session")
     _arm_carol(settings)
@@ -214,6 +226,8 @@ def test_probe_cookie_post_is_403_through_the_real_dependency() -> None:
     assert CSRF_HEADER_NAME in r.json()["detail"]
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-2")
 def test_probe_cookie_post_with_header_authenticates() -> None:
     settings = _cookie_settings(auth_session_cookie="maistro_session")
     _arm_carol(settings)
