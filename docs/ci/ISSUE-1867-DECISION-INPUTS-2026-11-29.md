@@ -3121,3 +3121,96 @@ round. The issue requires an owner decision, not another dispatch:
 escalate to the repository owner (or a maintainer acting with
 delegated authority) to record the accepted contract before any
 further implementation attempt is dispatched.
+
+## Re-verification (forty-second round, job d0d02f15a1054a848, starting HEAD 1c921e94e)
+
+Verifier/writer round against the supplied dispatch snapshot captured
+2026-11-30T14:37:50–14:38:26Z (`complete_for_scope: true`, 70 API
+calls), plus a live `git fetch origin` performed in this round. The
+prior round (job 682b598198d1454c9) completed with verdict BLOCKED and
+committed the forty-first-round evidence (`1c921e94e`); this round
+starts from exactly that head with a clean worktree. The prior BLOCKED
+was re-diagnosed as a legitimate owner-gated block, not a failure to
+resolve: live fetch shows `origin/develop` resolves to `f4579ae07` =
+the declared develop base = the merge-base with HEAD (`1c921e94e`),
+and `git rev-list --count HEAD..origin/develop` is 0 (no unsynced
+commits, no resolution pending; there is no develop-sync conflict).
+
+- Comment sweep over the fresh snapshot: issue #1867 carries 611
+  comments; all 611 are authored by `BlakeMatthews-dev`, and the two
+  added since the prior snapshot (609 -> 611) are exactly the prior
+  round's own automation notices (started 14:17:39Z / blocked
+  14:21:58Z). A decision-keyword scan over every non-automation-
+  authored comment (there are none) yields zero decision content. The
+  issue body still carries the "OWNER DECISION REQUIRED — DO NOT
+  DISPATCH IMPLEMENTATION" banner and "the dispatch gate stays
+  closed" verbatim (state open, updated 2026-11-30T14:21:58Z).
+- Timeline census: 626 events, every one automation-authored (zero
+  non-bot actors). Linked PR heads unchanged: #1841 c66c5c8f
+  (closed), #1954 53f3c00e (closed draft), #1955 a5a90e1e (closed).
+  One-hop referenced issues in the snapshot (#14, #51, #55, #446,
+  #1057, #1064, #1066, #1069, #1152, #1331, #1841, #1954, #1955)
+  show no human-authored decision content. `sub_issues` and
+  `blocked_by` are both empty.
+- In-repo accepted-contract sweep repeated at HEAD: a targeted grep
+  for `background actor`, `background-actor`, `cadence authority`,
+  and `unattended principal` over `docs/adr/` and `docs/specs/`
+  returns zero files. `docs/adr/ADR-070126-6386-rsi-evolve-genome-
+  tournament.md:6` and `docs/specs/SPEC-207-evolve-reflective-prompt-
+  evolution.md:6` are both still `status: Proposed`. No accepted
+  ADR/spec defines an Evolution background actor, cadence authority,
+  or unattended principal, and none answers the six decision
+  deliverables.
+- Production premise re-verified first-hand at this tree,
+  unchanged: the cadence loop calls `_run_one_cycle()` without an
+  actor (`packages/hive-conductor/backend/services/evolution.py:781`);
+  `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id=None` (`evolution.py:799,801`) and forward it
+  into `run_canonical_evolution_cycle` (`:859`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id
+  is required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the request-scoped actor
+  (`packages/hive-conductor/backend/routes/evolution.py:12-17`,
+  used at `:175`). The guard test
+  `test_missing_actor_cannot_enable_background_cycle`
+  (`packages/hive-conductor/backend/tests/
+  test_evolution_model_correlation.py:370-375`) keeps its structural
+  assertions — admission `ValueError` plus `composition.calls == []`,
+  no Run minted.
+- The manifest for this job declares `checks: []` and the job
+  directory carries no driver `check-*.log` files, so the
+  deterministic battery was executed first-hand on this tree (all
+  exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_model_correlation.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    -q` — 62 passed, 1 warning (pre-existing pytest `CallSpec2`
+    deprecation warning, unrelated), including the guard test above.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0 (re-run after this section was appended).
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (forty-second round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked, with actor source, authority
+limits and release/profile scope explicit) remains the only unmet
+criterion and is owner-reserved; the issue's own banner and non-goals
+forbid any lane from supplying it by selecting a principal, granting
+a new permission, falling back to an actor, or reusing the
+task-service identity. Nothing upstream (as of the
+2026-11-30T14:38Z snapshot) or in-repo supplies it. Forty-two
+dispatch rounds have now terminated in the same owner-reserved
+block or provider errors; dispatching again without an owner
+decision cannot change this outcome. The issue requires an owner
+decision, not another dispatch: escalate to the repository owner
+(or a maintainer acting with delegated authority) to record the
+accepted contract before any further implementation attempt is
+dispatched.
