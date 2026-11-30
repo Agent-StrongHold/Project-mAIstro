@@ -3730,3 +3730,75 @@ recommendation stands: hold the implement phase for this lane until
 the issue's comment census shows non-marker decision content, and
 route provider-endpoint faults (claude-sonnet-5 400,
 gemini-4-hydrogen 429, gemma-4-26b 429) as infrastructure.
+
+## Forty-ninth round (job a4ad26f765234ff4a25052a25f966609, 2026-11-30)
+
+Prior job `b7c897ba` died on a `gemini-4-hydrogen` 429 quota error
+before running any command (fourth provider-endpoint fault in this
+lane), so the full battery was re-run first-hand at HEAD
+`e35dba553` (= `fe495fd57` + ADR fail-closed wording correction).
+Unlike prior rounds, this job shipped driver check logs
+(`check-0/1/2.log`): `uv sync --locked --extra dev` ok, `ruff check .`
+all checks passed, `ruff format --check .` 7537 files already
+formatted.
+
+Previous block re-confirmed NOT a develop-sync conflict (live fetch:
+`origin/develop` = `f4579ae07` = base = merge-base;
+`HEAD..origin/develop` = 0 commits). Last merge-queue evaluation
+reports only `Container scan + SBOM + cosign: in_progress` (not
+failed) plus the previous worker BLOCKED; the exact-debt-ledger
+vulture gate was re-run with CI's exact arguments
+(`scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+--exclude '*/third_party/*'`, per `quality.yml:1691`): exit 0,
+1210 reviewed identities -> 1210 findings, no unbanked identities, no
+ledger amendment needed.
+
+Frozen snapshot 2026-11-30T19:17Z (59 sources, 0 API calls,
+`complete_for_scope: true`, cache age 169.6s): 646 comments + 663
+timeline events, all `BlakeMatthews-dev` automation; marker-stripped
+substantive scan shows every comment is a
+`maistro-progress` started/blocked/failed boilerplate notice (job id +
+starting commit), 0 decision content; latest comment created_at ==
+issue updated_at (`2026-11-30T18:57:34Z`, complete as of capture);
+banner + gate line verbatim; 5 acceptance checkboxes unchecked; issue
+still open. PR #2609 `mergeable: true`, `mergeable_state: blocked`.
+
+Production premise re-verified first-hand at this HEAD:
+`evolution.py:764-781` (`run_loop` awaits `_run_one_cycle()` with no
+actor), `:797-799` (`_run_one_cycle` defaults
+`actor_principal_id=None`), `:859` (forwards it into
+`run_canonical_evolution_cycle`); `evolution_graph.py:1470-1472`
+(`create_run(graph, actor_principal_id=...)`);
+`store_boundary.py:83-87` (`require_admitted_actor` raises
+`ValueError`); `routes/evolution.py:12-17,175` (request-scoped actor
+helper on the manual route).
+
+Battery executed first-hand at this HEAD: guard test
+`test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+— 1 passed in isolation (fail-closed admission, no Run minted);
+`uv run pytest packages/hive-conductor/backend/tests -q -k evolution`
+— 165 passed, 16 skipped (identical to rounds 44–48); registry
+`maistro-registry lint . --strict` — 448 files, 249 clean, 0 errors,
+0 warnings, 0 extra (ADR-113026 cited test paths resolve);
+`tools/lint_lifecycle.py` — all documents pass (baseline: 0 accepted);
+`scripts/check-adr-index.py` — OK; `scripts/check-adr-status-language.py`
+— 0 baselined; `RATCHET_BASE_REV=origin/develop
+scripts/check-citation-status-provenance.py` — 0 exceptions;
+`scripts/check-doc-links.py` — 0 broken (re-run after this append);
+`scripts/check-suite-inventory.py` — 21 suites match;
+`scripts/generate-spec-ac-defined-index.py` + `git diff --exit-code
+docs/specs/README.md` — in sync; `git diff --check` — clean; worktree
+clean before and after this append. No tests added or changed
+(docs-only evidence update, no inventory delta); no runtime,
+security-policy, grant, or ledger edits. ADR-113026-8c41 remains
+status `Proposed` and does not self-accept.
+
+## Gate and next action (forty-ninth round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked) remains the only unmet criterion
+and is owner-reserved; this round adds driver-supplied deterministic
+evidence and CI-exact-arguments vulture proof on top of rounds 43–48.
+The round-47 campaign recommendation stands: hold the implement phase
+for this lane until the issue census shows non-marker decision
+content, and route provider-endpoint faults as infrastructure.
