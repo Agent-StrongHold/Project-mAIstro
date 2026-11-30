@@ -30,6 +30,19 @@ from maistro.extensions.resolution import (
 runner = CliRunner()
 
 
+def flat(text: str) -> str:
+    """Collapse rich's console line wrapping before phrase assertions.
+
+    The console wraps at its detected width (80 columns off-tty), so the
+    point where a message breaks depends on the length of ``tmp_path`` and
+    ``COLUMNS`` — not on the CLI behavior under test. A phrase asserted
+    against raw output flakes when the wrap lands inside it (observed:
+    ``not a valid extension lock`` split across lines at one runner
+    basetemp length and not at another).
+    """
+    return " ".join(text.split())
+
+
 def _write_lock(path: Path) -> Any:
     """Resolve a small ecosystem and write its canonical lock JSON."""
     entries = [
@@ -73,7 +86,7 @@ def test_lock_command_reports_an_empty_lock(tmp_path: Path) -> None:
     result = runner.invoke(app, ["lock", str(tmp_path / "lock.json")])
 
     assert result.exit_code == 0
-    assert "Nothing locked." in result.output
+    assert "Nothing locked." in flat(result.output)
 
 
 def test_explain_command_answers_why_extension_and_version(tmp_path: Path) -> None:
@@ -86,7 +99,7 @@ def test_explain_command_answers_why_extension_and_version(tmp_path: Path) -> No
     assert result.exit_code == 0
     output = result.output
     assert f"lib-b@{lib_b.semantic_version}" in output
-    assert "required by tool-a" in output
+    assert "required by tool-a" in flat(output)
     assert f"sha256:{lib_b.package_sha256}" in output
     assert "'>=1.0.0'" in output and "tool-a" in output  # the bounding constraint
     assert "policy:" in output
@@ -112,9 +125,9 @@ def test_explain_command_reports_skipped_optional_dependencies(tmp_path: Path) -
     result = runner.invoke(app, ["explain", str(tmp_path / "lock.json"), "tool-a"])
 
     assert result.exit_code == 0
-    assert "skipped optional" in result.output
+    assert "skipped optional" in flat(result.output)
     assert "opt-c" in result.output
-    assert "cannot resolve" in result.output
+    assert "cannot resolve" in flat(result.output)
 
 
 def test_explain_exits_nonzero_for_an_unlocked_extension(tmp_path: Path) -> None:
@@ -123,13 +136,13 @@ def test_explain_exits_nonzero_for_an_unlocked_extension(tmp_path: Path) -> None
     result = runner.invoke(app, ["explain", str(tmp_path / "lock.json"), "no-such-extension"])
 
     assert result.exit_code == 1
-    assert "not in the lock" in result.output
+    assert "not in the lock" in flat(result.output)
 
 
 def test_lock_commands_exit_nonzero_for_a_missing_file(tmp_path: Path) -> None:
     result = runner.invoke(app, ["lock", str(tmp_path / "absent.json")])
     assert result.exit_code == 1
-    assert "Cannot read" in result.output
+    assert "Cannot read" in flat(result.output)
 
 
 @pytest.mark.parametrize("terminal_width", [40, 80, 120])
@@ -142,8 +155,9 @@ def test_lock_commands_exit_nonzero_for_an_invalid_lock(
     result = runner.invoke(app, ["explain", str(tmp_path / "garbage.json"), "tool-a"])
 
     assert result.exit_code == 1
-    # Rich wraps the diagnostic according to terminal width and path length.
-    output = " ".join(result.output.split())
+    # Rich wraps the diagnostic according to terminal width and path length;
+    # flat() removes the wrap point so the phrases match at any width.
+    output = flat(result.output)
     assert "not a valid extension lock" in output
     assert "lock payload names format 'something-else'" in output
     assert "reads 'maistro-extension-lock:v1'" in output

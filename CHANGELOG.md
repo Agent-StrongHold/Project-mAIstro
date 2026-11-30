@@ -631,6 +631,11 @@ or placeholder-only section.
 
 ### Fixed
 
+- **Cancelled extension loading no longer strands an install in `INSTALLING`
+  (#936).** The install service records an attributed `FAILED` transition and
+  re-raises task cancellation, leaving the prior active version untouched.
+  The inspected artifact can be retried with its existing frozen grant.
+
 - **Cancelling admitted work under a legacy two-method `TaskAdmitter` no longer
   crashes, and no longer lies (#1338).** #1320 grew the protocol with
   `cancel_run`, and `TaskQueue.cancel` called it unconditionally, so a
