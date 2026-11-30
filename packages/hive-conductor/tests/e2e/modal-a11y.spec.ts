@@ -142,14 +142,11 @@ test.describe("Shared modal dialog semantics", () => {
   test("axe finds no violation in the open dialog", async () => {
     await openCreateMission();
 
-    // `color-contrast` is excluded, and only that: the two contrast findings in
-    // this dialog are a green radio label and the panel's own surface, which
-    // are palette decisions belonging to #376's typography and contrast floors.
-    // Every other rule runs, including the naming rules this issue is about.
-    const results = await new AxeBuilder({ page })
-      .include("dialog[open]")
-      .disableRules(["color-contrast"])
-      .analyze();
+    // #376: keep the complete axe rule set, including color contrast. Contrast
+    // findings are palette defects to fix in the tokens, not scan noise to
+    // exclude; the exclusion this journey once carried belonged to this
+    // issue's floors and is no longer permitted for representative journeys.
+    const results = await new AxeBuilder({ page }).include("dialog[open]").analyze();
 
     expect(results.violations).toEqual([]);
   });

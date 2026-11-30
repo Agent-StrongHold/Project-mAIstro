@@ -126,7 +126,7 @@ export default function LayerCanvas({ page, pageDims, selectedLayer, onSelectLay
               {isSelected && (
                 <>
                   <div style={{ position: "absolute", inset: 0, border: "2px solid var(--phosphor)", pointerEvents: "none", zIndex: 10 }} />
-                  <div style={{ position: "absolute", top: -16, left: 0, fontSize: 9, padding: "1px 4px", background: "var(--phosphor)", color: "var(--ink-0)", borderRadius: 2, whiteSpace: "nowrap", zIndex: 20 }}>{layer.name}</div>
+                  <div style={{ position: "absolute", top: -16, left: 0, fontSize: 12, padding: "1px 4px", background: "var(--phosphor)", color: "var(--ink-0)", borderRadius: 2, whiteSpace: "nowrap", zIndex: 20 }}>{layer.name}</div>
                   {handles.map((h) => (
                     <div key={h} onMouseDown={(e) => handleMouseDown(e, li, "resize", h)}
                       style={{
