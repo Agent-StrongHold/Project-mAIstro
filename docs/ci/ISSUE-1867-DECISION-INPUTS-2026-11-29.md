@@ -1100,6 +1100,73 @@ decision, re-confirmed on the fresh 04:20Z delta check), not a
 develop-sync conflict and not a code defect; it remains **BLOCKED** on
 the missing accepted owner contract.
 
+## Verifier/writer re-validation (job 14dc3886, starting HEAD 8404281c8)
+
+Seventeenth-round re-check. The previous round's attention request was
+`BLOCKED` on the missing accepted owner decision; this round every prior
+claim was re-verified independently (direct reads, not trusted from the
+prior report). Starting HEAD `8404281c8` equals the exact declared
+starting commit; worktree clean. Not a develop-sync conflict: `git
+fetch` + `git rev-parse origin/develop` and `git merge-base HEAD
+origin/develop` both return `e8340489c`, exactly the declared base.
+No driver `check-*.log` files were supplied for this job (manifest
+`checks: []`), so the full validation battery was executed directly:
+
+- Fresh read-only GitHub delta (against the dispatch snapshot captured
+  2026-11-30T04:40:31Z): issue #1867 state **open**, updated
+  2026-11-30T04:40:36Z; `OWNER DECISION REQUIRED` banner intact;
+  acceptance checkboxes **5 unchecked / 0 checked** (verified by direct
+  body grep, not prior claims). Exactly **1** new comment since the
+  snapshot — this job's own `maistro-progress` started marker
+  (`14dc3886…:started`); zero decision-acceptance language. Linked PRs
+  unchanged and carrying no background-actor decision: #1841 closed
+  (merged 2026-10-03), #1954 draft closed (merged 2026-10-05), #1955
+  closed (merged 2026-10-05).
+- Production citations re-read at this HEAD by direct file read:
+  `_refresh_execution_availability` gates only on canonical execution
+  ownership + durable restore + initialized population/tournament and
+  then sets `execution_available=True`/`availability="executable"` with
+  no authority check (`packages/hive-conductor/backend/services/
+evolution.py:413-448`); `run_loop` calls `await self._run_one_cycle()`
+  with no actor (`evolution.py:764-782`); `_run_one_cycle` defaults
+  `actor_principal_id: str | None = None` (`evolution.py:799-803`) and
+  forwards it into `run_canonical_evolution_cycle` (`evolution.py:859`).
+  This round additionally traced the full admission chain end-to-end:
+  `evolution_graph.py:1470` `owner.run_store.create_run(...)` →
+  `packages/maistro-core/src/maistro/runs/store.py:1539`
+  `actor_principal_id=require_admitted_actor(...)` →
+  `store_boundary.py:83-87` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity. The unattended cadence
+  therefore still structurally guarantees admission refusal while
+  availability reports `executable` — the owner-gated regression is
+  unchanged.
+- In-repo governance unchanged: `grep -rliE 'background[- ]actor|
+  unattended[- ]cadence|actor[- ]authority'` over `docs/adr/ docs/specs/`
+  exits 1 (no accepted contract); `ADR-INDEX.md` contains no #1867 row;
+  `ROADMAP.md` still defers the Evolution UI to v1.2.
+- Executed validation on this tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7533 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical counts to all prior
+    rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; residual
+    collection warnings remain the known services-down extension suites,
+    not inventory drift.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision, re-confirmed on the fresh 04:40Z delta check), not a
+develop-sync conflict and not a code defect; it remains **BLOCKED** on
+the missing accepted owner contract.
+
 ## Gate and next action
 
-Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables (re-confirmed through the sixteenth round, job 5b5bf43a, 2026-11-30). The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
+Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables (re-confirmed through the seventeenth round, job 14dc3886, 2026-11-30). The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
