@@ -970,6 +970,68 @@ Disposition unchanged: the block is external (missing accepted owner
 decision), not a develop-sync conflict and not a code defect; it remains
 **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation (job 7eec419d, starting HEAD e3e324de6)
+
+Fifteenth-round re-check against a fresh GitHub snapshot captured
+2026-11-30T03:56:51Z–03:57:43Z (68 API calls, 51 sources, supplied as this
+job's `dispatch-context.json`); no driver `check-*.log` files were supplied
+for this job (`checks: []` in the manifest), so the full validation battery
+was executed directly on the tree:
+
+- Issue #1867 body unchanged: `OWNER DECISION REQUIRED` banner intact,
+  acceptance checkboxes 0/5 checked, state open (updated
+  2026-11-30T03:37:24Z).
+- 539 comments, every one a `maistro-progress` marker authored by
+  `BlakeMatthews-dev`; zero comments match decision-acceptance language
+  (regex over all bodies: 0 hits). Timeline: 554 events (539 commented,
+  8 cross-referenced, 5 labeled, 1 milestoned, 1 renamed) — no decision
+  event of any kind.
+- Every `owner decision` / `decision is accepted` occurrence in the
+  snapshot resolves to a gate restatement: the issue title/banner
+  (source 0), the issue timeline automation markers, parent #51's gate
+  comment 7073679112 ("Do not assign implementation or fabricate an
+  actor until that decision is accepted"), sibling-issue banners (#14,
+  #55, #446, #1064), and PR #1955's recorded hold in its merged file
+  diffs. None is an acceptance or disposition event.
+- All 29 open PRs scanned: none mentions #1867, a background actor, or
+  actor authority (regex over title+body: 0 hits). Linked PRs remain
+  #1841 merged, #1954 closed (draft), #1955 merged — none defines actor
+  authority.
+- In-repo unchanged: `grep -rliE 'background[- ]actor|unattended[-
+  ]cadence|actor[- ]authority'` over `docs/adr/ docs/specs/` exits 1 (no
+  accepted contract); ADR-INDEX.md contains no #1867 row; ROADMAP.md
+  still defers the Evolution UI to v1.2.
+- Production citations re-verified at this HEAD: `evolution.py:764-781`
+  `run_loop` calls `_run_one_cycle()` with no actor argument;
+  `evolution.py:413-448` gates availability only on canonical execution
+  ownership plus initialized/restored domain state;
+  `store_boundary.py:83-86` `require_admitted_actor` still raises
+  `ValueError("actor_principal_id is required")` — the unattended cadence
+  path still guarantees admission refusal while availability reports
+  `executable`.
+- Executed validation on this tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7533 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical counts to all prior
+    rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; residual
+    collection warnings remain the known services-down extension suites,
+    not inventory drift.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision, re-confirmed on the fresh 03:57Z snapshot), not a
+develop-sync conflict and not a code defect; it remains **BLOCKED** on
+the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
