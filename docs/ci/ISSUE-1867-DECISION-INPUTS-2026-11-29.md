@@ -339,6 +339,76 @@ Disposition unchanged: the previous block was external (missing accepted
 owner decision), not a develop-sync conflict and not a code defect; it
 remains **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation and develop sync (job 2cdc3d9f, starting HEAD 15a417d4ba)
+
+Verifier+writer round dispatched to resolve the previous block, against the
+supplied frozen snapshot captured 2026-11-30T00:19:25–00:19:56Z (51 sources,
+68 API calls, `complete_for_scope` true); the round first re-checked whether
+the block had been externally resolved. No driver `check-*.log` files were
+supplied in this job directory (`manifest.json` has `checks: []`); every
+result below was executed directly in the worktree.
+
+- Block-resolution check (fresh snapshot): 518 comments, all authored by
+  `BlakeMatthews-dev`, all 518 bodies `maistro-progress` markers (exact
+  body-prefix scan, not a sample); zero non-marker comment bodies carry
+  accepted/approved-decision, decision-table, or accountable-owner language.
+  The delta versus the prior round (512 → 518) is the intervening attempts'
+  own started/blocked/failed notices (23:30:19Z through 00:04:09Z). The issue
+  body still opens with "OWNER DECISION REQUIRED" and all 5 acceptance
+  checkboxes remain unchecked; timeline census (533 events: 518 commented,
+  8 cross-references, 5 labeled, 1 milestoned, 1 renamed) contains no
+  decision event. Linked PR #1955 (closed, head `a5a90e1e`) still records the
+  owner-decision hold verbatim. No accepted owner decision exists as of
+  capture.
+- Upstream relation — this round performed the develop sync prior rounds
+  deliberately deferred: this job's declared base is the current
+  `origin/develop` tip `767fc83b6`, while the branch fork base was
+  `a231d3c08`. Develop advanced by exactly three commits: `721da486d`
+  (#2606 stage-2 admission fence repair: `maistro-core` tasks
+  idempotency/pg_admission/queue + tests + inventory note), `faa59d58d`
+  (express-rate-limit bump, canvas frontend deps), and `767fc83b6` (#2607
+  M9 WIP: extensions service + tests + docs). `git show --stat` on each
+  confirms none carries an ADR, spec, or Evolution background-actor
+  decision, and `git diff --name-only a231d3c08..origin/develop --` on the
+  six cited production files returns empty (zero overlap). Rationale change
+  versus prior rounds: leaving develop unmerged made the branch diff against
+  its declared base show unrelated fence-repair code as deletions (an
+  artifact of the missing sync); after merge `875ab1110` the branch is
+  exactly declared-base + docs commits, so the gated diff stays docs-only.
+  The prior block was not a develop-sync conflict; the merge is hygiene, not
+  block resolution.
+- Source citations re-verified on the post-merge tree, unchanged:
+  `run_loop` cadence calls `_run_one_cycle()` with no actor
+  (`evolution.py:781`); availability gates only on canonical execution
+  owner + durable restore + initialized domain, no authority check
+  (`evolution.py:413-448`); actor-optional cycle entry forwards
+  `actor_principal_id` (`evolution.py:799-803`); single combined status
+  view (`evolution.py:926-945`); manual route derives its actor from the
+  request and forwards it (`routes/evolution.py:12-17,175`); canonical
+  admission forwards `actor_principal_id` into
+  `owner.run_store.create_run` (`services/evolution_graph.py:1470-1474`);
+  `require_admitted_actor` raises on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`). The
+  unattended path therefore still guarantees admission refusal with
+  `actor_principal_id is required` — the regression the owner must
+  adjudicate is unchanged by the merge.
+- Executed validation on the post-merge tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7524 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution` —
+    165 passed, 16 skipped (identical counts to the pre-merge rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative links
+    (also covers the two docs files newly merged from develop).
+
+No tests were added or changed this round (existing suites are regression
+coverage only and do not establish unattended-actor authorization), so there
+is no suite-inventory delta and no `docs/testing/inventory-notes/` entry is
+required. No runtime, security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
