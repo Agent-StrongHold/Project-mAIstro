@@ -1167,6 +1167,94 @@ decision, re-confirmed on the fresh 04:40Z delta check), not a
 develop-sync conflict and not a code defect; it remains **BLOCKED** on
 the missing accepted owner contract.
 
+## Verifier/writer re-validation (job 1248dabe, starting HEAD 0d61f3a15)
+
+Eighteenth-round re-check. Two new facts distinguish this round from the
+seventeenth; everything else was re-verified directly (not trusted from
+prior reports). Starting HEAD `0d61f3a15` equals the exact declared
+starting commit; worktree clean; `git diff --stat` empty.
+
+- **Prior-round abort diagnosed (new).** The immediately preceding job
+  `cb50f78e` produced no artifact and no finding: its `result.json`
+  records `success: false`, `failure_kind: provider_error` — a Gemini
+  400 (`INVALID_ARGUMENT`: missing `thought_signature` in a `bash`
+  function call) three seconds after start, with `checks: []`. Its
+  "worker requested attention: BLOCKED" marker is therefore a dead run,
+  not a verified new blocker, and carries no evidence about the issue.
+  This entry is the first artifact produced since.
+- **Block is not a develop-sync conflict (re-proven live).**
+  `git fetch origin` executed this round; `git rev-parse origin/develop`
+  returns `e8340489c`, exactly the declared base, and `HEAD` is that
+  base plus the docs-only evidence commits of rounds 1–17. The driver's
+  standing "if it was a develop sync conflict, merge origin/develop"
+  instruction therefore does not apply; there is nothing to merge.
+- Fresh read-only delta (dispatch snapshot captured 2026-11-30T05:04:21Z,
+  cache age 174.3s, 51 sources): issue #1867 open, updated
+  2026-11-30T04:44:50Z; `OWNER DECISION REQUIRED — DO NOT DISPATCH
+  IMPLEMENTATION` banner intact; acceptance checkboxes **5 unchecked /
+  0 checked** (direct body grep). Exactly **0** comments exist after the
+  seventeenth round's blocked marker (04:44:50Z); all 545 comments are
+  `maistro-progress` automation markers with zero decision language.
+  Linked PRs unchanged: #1841/#1954/#1955 all closed, none carrying a
+  background-actor contract.
+- Production citations re-verified at this HEAD by direct read:
+  `run_loop` calls `await self._run_one_cycle()` with no actor
+  (`evolution.py:781`); `_run_one_cycle` defaults
+  `actor_principal_id: str | None = None` and forwards it
+  (`evolution.py:799-803, :859`); canonical cycle admission forwards the
+  actor into the run store (`evolution_graph.py:1415, :1472, :1513`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the actor from the request
+  (`routes/evolution.py:12-17, :175`). The unattended cadence remains
+  structurally refused at canonical admission while availability reports
+  `executable` — the owner-gated regression is unchanged. This is also
+  consistent with the governed contract itself:
+  `docs/specs/SPEC-100126-c041-workspace-cutover-phase-0-contract.md:146`
+  requires `actor_principal_id` at store-boundary scope.
+- In-repo governance unchanged: no `docs/adr/` or `docs/specs/` file
+  defines an Evolution background actor / unattended-cadence authority;
+  `ADR-INDEX.md` has no #1867 row; ADR-088 (accepted) labels Evolve
+  experimental with no actor contract; ADR-068 grounds authority in
+  principal+scope and defines no Evolution principal;
+  `ROADMAP.md:53,78` still defers the Evolution UI to v1.2.
+- Executed validation on this tree (all exit 0; the driver supplied no
+  `check-*.log` files — `checks: []` in the job manifest — so the
+  battery was run directly):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7533 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical to all prior rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0;
+    collection warnings remain the known services-down extension suites,
+    not inventory drift.
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made. Options outside this
+boundary were considered and rejected: implementing the actor wiring is
+forbidden by the issue banner and non-goals; drafting an in-repo ADR
+would select policy direction (actor source/scope) that the gate
+reserves to the accountable owner; recording the decision on GitHub is
+a prohibited mutation.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision, re-confirmed on the fresh 05:04Z snapshot plus a live fetch),
+not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
-Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables (re-confirmed through the seventeenth round, job 14dc3886, 2026-11-30). The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
+Follow-on implementation remains explicitly blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the issue's six decision deliverables
+(re-confirmed through the eighteenth round, job 1248dabe, 2026-11-30).
+The decision must name the implementation owner and bounded follow-on
+scope. Do not reopen #1066's missing-Container defect, fold in #1331's
+failed domain-initialization class, alter release scope, or enable
+unattended execution in this decision-gated change. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
