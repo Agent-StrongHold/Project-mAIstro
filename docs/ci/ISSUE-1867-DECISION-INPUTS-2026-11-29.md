@@ -2603,3 +2603,70 @@ follow-on scoping, production-source regression evidence) remain in
 place and were re-verified this round. Dispatching further
 implementation attempts without the accepted owner contract repeats
 a blocked prerequisite.
+
+## Verifier/writer re-validation (job f75db3a72f9a4dc9a2625450cd717c25,
+starting HEAD 176fb868f)
+
+Thirty-sixth-round re-check executed against the supplied dispatch
+snapshot captured 2026-11-30T12:07:57–12:08:31Z (69 API calls,
+complete for scope) plus a live `git fetch origin`. The prior round's
+BLOCKED was again confirmed not a develop-sync conflict: `origin/develop`
+resolves to `f4579ae07` = the declared base = the merge-base, and
+`git log HEAD..origin/develop` is empty (0 unsynced commits).
+
+- Comment sweep over the fresh snapshot: 593 comments on #1867, all
+  authored by `BlakeMatthews-dev`, all beginning with
+  `<!-- maistro-progress:`; 0 non-marker comments. The delta vs the
+  previous snapshot's 591 is exactly the prior attempt's own
+  started/blocked notices (ids 7277579606, 7277649498, job da9c75ec).
+  Keyword sweep across all 593 bodies finds 0 hits for decision
+  content ("owner decision", "accountable owner", "background actor",
+  "runtime ownership", "decision accepted", "approve the decision").
+  The issue body still carries the
+  "OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION" banner.
+- Parent #51 (2 comments, latest 2026-11-22) and linked PRs
+  #1841/#1954/#1955 (all closed/merged) remain negative: none carries
+  an Evolution background-authority contract.
+- Source citations re-verified at HEAD, unchanged: `run_loop` calls
+  `_run_one_cycle()` with no actor (`evolution.py:764-781`, call at
+  781); `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id: str | None = None` (`:797-803`) and forward it
+  into canonical cycle admission (`:855-862`);
+  `evolution_graph.py:1470-1474` forwards the actor into
+  `owner.run_store.create_run`; `routes/evolution.py:12-17,175` manual
+  route uses the request-scoped actor; `store_boundary.py:83-87`
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank.
+- The job directory carries no driver `check-*.log` files, so the
+  deterministic battery was executed first-hand on this tree:
+  - `uv run ruff check .` — All checks passed (exit 0).
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q`
+    — 60 passed.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0 (re-run after this section was appended).
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-sixth round)
+
+Unchanged: the gate stays closed. Issue acceptance criterion 1 (the
+accountable owner and an accepted decision linked, with actor source,
+authority limits and release/profile scope explicit) remains the only
+unmet criterion and is owner-reserved; the issue's own banner and
+non-goals forbid any lane from supplying it by selecting a principal,
+granting a new permission, falling back to an actor, or reusing the
+task-service identity. The blocker is external to this branch: no
+owner comment, accepted ADR, or accepted spec defining an Evolution
+background-actor contract exists upstream as of the
+2026-11-30T12:08Z snapshot. All in-repo criteria (decision table,
+prospective real-path test plan, forbidden-technique list, blocked
+follow-on scoping, production-source regression evidence) remain in
+place and were re-verified this round. Dispatching further
+implementation attempts without the accepted owner contract repeats a
+blocked prerequisite.
