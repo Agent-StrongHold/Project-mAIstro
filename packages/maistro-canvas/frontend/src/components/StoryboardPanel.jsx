@@ -27,7 +27,7 @@ export default function StoryboardPanel({
           borderRadius: 6,
           padding: 8,
           marginBottom: 12,
-          fontSize: 11,
+          fontSize: 12,
         }}
       >
         <div style={{ color: "var(--phosphor)", fontFamily: "var(--font)", marginBottom: 4 }}>
@@ -85,7 +85,7 @@ export default function StoryboardPanel({
             <div className="name">
               {scene.id}. {scene.title}
             </div>
-            <div style={{ fontSize: 10, color: "var(--text-dim)", marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
               {scene.layers?.length || 0} layers
               {scene.status === "done" && " - ready"}
               {scene.status === "generating" && " - generating..."}
@@ -94,7 +94,7 @@ export default function StoryboardPanel({
           {scene.status === "planned" && (
             <button
               className="primary"
-              style={{ fontSize: 10, padding: "3px 8px" }}
+              style={{ fontSize: 12, padding: "3px 8px" }}
               onClick={(e) => {
                 e.stopPropagation();
                 handleGenerate(scene);
