@@ -69,6 +69,7 @@ from maistro_server.api import (
 )
 from maistro_server.api.auth import (
     API_KEY_ENTRY_DOC,
+    CSRF_HEADER_NAME,
     ambiguous_api_key_entries,
     auth_enabled,
     invalid_api_key_entries,
@@ -930,6 +931,12 @@ app.add_middleware(
         IDEMPOTENCY_KEY_HEADER,
         WORKSPACE_ID_HEADER,
         WORKSPACE_SCOPE_SIGNATURE_HEADER,
+        # The cookie-session CSRF contract (ADR-113026-c5ef): a legitimate
+        # cross-origin browser client must be able to preflight the header the
+        # CSRF gate requires, or a trusted-origin SPA gets 403 from its own
+        # mutating calls. Untrusted origins still fail the allow_origins check
+        # above, so preflighting this header grants nobody a bypass.
+        CSRF_HEADER_NAME,
     ],
     # Response headers a browser client may actually read. Without this the
     # header is sent and then hidden: `response.headers` in browser JS only

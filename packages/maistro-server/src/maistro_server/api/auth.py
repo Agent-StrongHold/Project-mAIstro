@@ -20,6 +20,13 @@ provider reads any Bearer string as a JWT attempt), and everything else is
 judged by the issuer — a credential the issuer rejects fails its request
 rather than re-entering the index it already missed. The demo cookie backend
 is never selected: ``build_auth_providers`` has no construction path to it.
+
+The cookie surface carries ADR-077's CSRF mandate (and ports ADR-070426-e9da's
+defense-in-depth variant to this server, see ADR-113026-c5ef): a mutating
+request that arrives riding only the session cookie — no ``Authorization``
+header — must carry the ``X-Maistro-Request`` header, which a cross-site page
+cannot attach without passing this server's CORS preflight. The check is
+independent of authority resolution and runs before it.
 """
 
 from __future__ import annotations
@@ -37,6 +44,52 @@ from maistro.security.secret_equal import secret_equal
 from maistro_server.api.principal import Principal
 
 security_scheme = HTTPBearer(auto_error=False)
+
+#: The CSRF header a cookie-riding mutating request must carry
+#: (ADR-113026-c5ef). Presence — not a secret value — is the contract: a
+#: cross-site form or ``fetch`` cannot set a custom header without surviving
+#: this server's CORS preflight, so presence is the same-origin proof.
+CSRF_HEADER_NAME = "X-Maistro-Request"
+
+#: Methods the CSRF gate covers — ADR-077's state-changing set. Safe methods
+#: carry no authority to abuse, so they stay ungated.
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _check_cookie_csrf(request: Request, settings: Settings) -> None:
+    """Reject a cookie-riding mutating request without the CSRF header.
+
+    The gate fires only on the shape that is actually attackable (a BFF
+    deployment configured a session cookie, the request mutates, the cookie
+    is the credential in play, and no custom header proves same-origin
+    intent): bearer callers attach ``Authorization`` themselves, safe methods
+    carry nothing to forge, and a bearer-only deployment has no ambient
+    credential a foreign page could ride. ADR-077 requires the CSRF check to
+    be independent of authority resolution and to run before it, so this
+    raises 403 without consulting any provider.
+    """
+    cookie_name = settings.auth_session_cookie
+    if not cookie_name:
+        return
+    # A hand-built ASGI scope (tests) may omit ``method``; a real server scope
+    # always carries it. Absent reads as GET — the safe-method path, which the
+    # gate never covers.
+    if request.scope.get("method", "GET") not in _MUTATING_METHODS:
+        return
+    if cookie_name not in request.cookies:
+        return
+    if request.headers.get("authorization"):
+        return
+    if request.headers.get(CSRF_HEADER_NAME.lower()) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Missing {CSRF_HEADER_NAME} header: a request authenticated "
+                "by the session cookie must carry it on state-changing methods "
+                "(cross-site CSRF defense, ADR-113026-c5ef)"
+            ),
+        )
+
 
 #: The accepted API_KEYS entry syntax, stated once so the parser, the
 #: startup gate, and every error message agree on it (#843).
@@ -348,10 +401,15 @@ async def verify_api_key(
     """Verify bearer credential (or session cookie) and return its principal.
 
     Returns None only when auth is disabled (no API keys and no OIDC issuer).
-    A configured issuer is consulted first; credentials it did not issue fall
-    through to the key index, and credentials it rejected fail here rather
-    than being reinterpreted by the index.
+    Resolution order is the selection contract: the key index classifies
+    credentials it knows first (an OIDC provider reads any Bearer string as a
+    JWT attempt), and everything else is judged by the issuer — a credential
+    the issuer rejected fails here rather than being reinterpreted by the
+    index. Before any of that, a cookie-riding mutating request without the
+    CSRF header is refused (ADR-113026-c5ef): the check is independent of
+    authority resolution and runs before it (ADR-077).
     """
+    _check_cookie_csrf(request, settings)
     if not auth_enabled(settings):
         # nosec B106 — auth is DISABLED (both key lists empty, no OIDC issuer),
         # so we construct a dev principal. Auth-off is a sentinel path, not a

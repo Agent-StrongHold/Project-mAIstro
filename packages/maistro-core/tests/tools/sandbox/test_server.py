@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from maistro.security.trust_boundary import PermissionGrant
 from maistro.tools.sandbox import server
 from maistro.tools.sandbox.server import (
     _check_path,
@@ -42,6 +43,7 @@ class _FakeContainer:
         self.created_at = time.monotonic()
         self.exec_calls: list[tuple[str, int]] = []
         self.exec_result: tuple[int, str] = (0, "")
+        self.read_calls: list[str] = []
         self.read_result: str | Exception = "content"
         self.write_exc: Exception | None = None
 
@@ -53,6 +55,7 @@ class _FakeContainer:
         return self.exec_result
 
     async def read_file(self, path: str) -> str:
+        self.read_calls.append(path)
         if isinstance(self.read_result, Exception):
             raise self.read_result
         return self.read_result
@@ -184,6 +187,31 @@ async def test_sandbox_read_success() -> None:
     with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
         result = await sandbox_read("/ws", "a.txt")
     assert result == {"success": True, "exit_code": 0, "stdout": "file contents", "path": "a.txt"}
+
+
+async def test_expired_workspace_grant_denies_the_operation() -> None:
+    """The shipped grant's denial path is time, not a foreign grant.
+
+    The minted grant allows its own workspace tree while it lives; the same
+    grant past its TTL must deny — fail-closed — and the denied operation
+    must not touch the container.
+    """
+    fake = _FakeContainer()
+    server._containers["/ws"] = fake
+    server._grants["/ws"] = PermissionGrant(
+        grantee="sandbox:/ws",
+        read_paths=["/workspace", "/workspace/**"],
+        write_paths=["/workspace", "/workspace/**"],
+        can_execute=True,
+        allowed_commands=[],
+        expires_at=time.time() - 1,
+    )
+    with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
+        result = await sandbox_read("/ws", "a.txt")
+    assert result["success"] is False
+    assert result["error_code"] == "permission_denied"
+    # The denied operation never touched the container.
+    assert fake.read_calls == []
 
 
 async def test_sandbox_read_not_found() -> None:

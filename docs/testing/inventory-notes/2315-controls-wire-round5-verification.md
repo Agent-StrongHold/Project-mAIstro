@@ -61,5 +61,7 @@ nothing left to repair. Zero-delta note: no test moved.
    locally with CI arguments.
 4. **#1202 coordination** — no new content scanner; the sandbox wiring uses
    `trust_boundary` permission grants (access authority), and Sentinel keeps
-   its own policy `check_permission` (pre-existing name split documented in
-   `sentinel/delegation.py`).
+   its own `check_permission` — two same-named functions on two unrelated
+   authority planes (`security/sentinel/policy.py` vs
+   `security/trust_boundary.py`; the name split is not documented in
+   `sentinel/delegation.py`, which is about grant_ref vs grant_id).

@@ -15,7 +15,8 @@ from pydantic import BaseModel
 from maistro.config.settings import Settings, get_settings
 from maistro.constants import WEBHOOK_BODY_PREVIEW_LEN
 from maistro.security.external_content import ContentSource, detect_injection, wrap_external_content
-from maistro.tasks.models import TaskCreate
+from maistro.security.task_policy import TaskPolicyDenied
+from maistro.tasks.models import TaskCreate, TaskResponse
 from maistro.tasks.queue import TaskQueue, get_task_queue
 from maistro_server.api.schemas import CIWebhookIgnored, WebhookAccepted, WebhookIgnored
 
@@ -29,6 +30,35 @@ _HTTP_423_LOCKED = 423
 logger = structlog.get_logger()
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
 _SYSTEM_PRINCIPAL = "system"
+
+
+async def _submit_or_403(
+    queue: TaskQueue,
+    task: TaskCreate,
+    *,
+    service_principal_id: str,
+) -> TaskResponse:
+    """Submit on the system principal, mapping a policy refusal to 403.
+
+    The acceptance policy (#2315) consults the same (user, agent) gate the
+    REST task route does; a webhook refusal must answer 403 — who was
+    refused and by what — rather than surfacing as a 500 from the generic
+    handler. The queue raised before any claim, receipt or Run existed, so
+    there is no task id to return.
+    """
+    try:
+        return await queue.submit(
+            task,
+            user_id=_SYSTEM_PRINCIPAL,
+            service_principal_id=service_principal_id,
+            actor_kind="system",
+        )
+    except TaskPolicyDenied as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=str(exc),
+        ) from exc
+
 
 _REPO_FULL_NAME_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
@@ -160,12 +190,7 @@ async def github_webhook(
             description=wrapped,
             workspace=_repo_workspace(repo),
         )
-        result = await queue.submit(
-            task,
-            user_id=_SYSTEM_PRINCIPAL,
-            service_principal_id="github-webhook",
-            actor_kind="system",
-        )
+        result = await _submit_or_403(queue, task, service_principal_id="github-webhook")
         return WebhookAccepted(task_id=result.task_id, action="pr_review_queued")
 
     # Handle issue events
@@ -197,12 +222,7 @@ async def github_webhook(
             description=wrapped,
             workspace=_repo_workspace(repo),
         )
-        result = await queue.submit(
-            task,
-            user_id=_SYSTEM_PRINCIPAL,
-            service_principal_id="github-webhook",
-            actor_kind="system",
-        )
+        result = await _submit_or_403(queue, task, service_principal_id="github-webhook")
         return WebhookAccepted(task_id=result.task_id, action="issue_task_queued")
 
     return WebhookIgnored(status="ignored", event=event, action=action)
@@ -257,12 +277,7 @@ async def ci_webhook(
             workspace=_repo_workspace(payload.repository),
             branch=payload.branch,
         )
-        result = await queue.submit(
-            task,
-            user_id=_SYSTEM_PRINCIPAL,
-            service_principal_id="ci-webhook",
-            actor_kind="system",
-        )
+        result = await _submit_or_403(queue, task, service_principal_id="ci-webhook")
         return WebhookAccepted(task_id=result.task_id, action="ci_fix_queued")
 
     return CIWebhookIgnored(status="ignored", ci_status=payload.status)

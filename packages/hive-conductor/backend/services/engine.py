@@ -186,6 +186,27 @@ class EngineService:
         return getattr(container, "task_idempotency", None)
 
     @property
+    def task_acceptance_policy(self) -> Any:
+        """The task-acceptance policy the demo queue submits under (#2315).
+
+        With the bridge this is the core Container's own instance — the same
+        object maistro-server's queue consults and the same one an operator
+        mutates via ``deny_agent``. Without a container (stub port, no
+        bridge) the backend still submits through a gate: a local policy with
+        the same shape, whose deny set stays empty until something fills it.
+        Every demo submission therefore crosses an acceptance policy, so no
+        backend shape quietly bypasses the admission gate maistro-server
+        enforces.
+        """
+        container = getattr(self._agent_port, "container", None)
+        policy = getattr(container, "task_acceptance_policy", None)
+        if policy is not None:
+            return policy
+        from maistro.security.task_policy import InMemoryTaskAcceptancePolicy
+
+        return InMemoryTaskAcceptancePolicy()
+
+    @property
     def run_store(self) -> Any:
         """The core Container's canonical Run store, or None.
 
@@ -489,6 +510,13 @@ class EngineService:
                 admitter=self.task_admitter,
                 run_store=self.run_store,
                 idempotency_store=self.task_idempotency,
+                # #2315: demo mode enforces the same task-acceptance policy
+                # maistro-server wires on its own queue — one admission gate
+                # for every backend shape. With the bridge the policy is the
+                # Container's own instance, so a (user, agent) pair an operator
+                # denied via ``deny_agent`` is refused here too; without one
+                # the property supplies a local policy of the same shape.
+                acceptance_policy=self.task_acceptance_policy,
             )
             try:
                 await backend.start()
