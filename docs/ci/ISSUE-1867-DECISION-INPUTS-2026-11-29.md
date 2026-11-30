@@ -2386,3 +2386,79 @@ accountable owner links an accepted ADR/spec or explicit contract
 disposition covering the six decision deliverables. Selecting the
 decision is owner-reserved policy; recording it upstream is a
 prohibited GitHub mutation for this lane.
+
+## Thirty-third-round re-validation (2026-11-30, job
+9842513774364043b07790da8b6f1a0f, starting HEAD d8f60c839)
+
+The immediately previous attempt (job 2709767695ae43a4a173a03a359f1ae7)
+did not stop on evidence: its result artifact records a provider error
+(`gemini/gemini-4-hydrogen` 400, missing `thought_signature`) that
+aborted the driver before any command ran. That block is resolved here
+by re-executing the validation first-hand; it was not a develop sync
+conflict and introduced no new findings.
+
+- Upstream movement re-checked live: `git fetch origin` this round;
+  `origin/develop` resolves to `f4579ae07` — exactly the declared
+  develop base and the branch's merge base, with zero commits on
+  develop absent from this branch. The tree is fully synced; no
+  conflict resolution is pending.
+- Frozen snapshot (captured 2026-11-30T11:07:58Z): issue #1867 has
+  585 comments; the newest six are lane automation notices (jobs
+  021870b5, 6990ceac, ac28bbde8d904, e38ce455de94 started/blocked).
+  The "OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION"
+  banner and the six decision deliverables are unchanged. Parent
+  epic #51 remains open with no decision content. Linked PRs
+  #1841/#1954/#1955 are all long-merged unrelated slices (store-
+  boundary KNOWN_GAPS, Hive DAG model tools, Evolve model
+  correlation) — none carries a background-actor contract.
+- Accepted-contract sweep repeated at HEAD: no ADR or spec matches
+  background actor / unattended cadence authority / Evolution
+  principal-authority language. ADR-088 is Accepted but
+  self-describes maistro-evolve as experimental ("a direction
+  record, not a contract"); its `owners: [@BlakeMatthews-dev]` row
+  is not approval of a background authority. ADR-068 is Accepted and
+  grounds action authority in an owning principal and scope without
+  defining an Evolution background principal. No accepted contract
+  answers the six deliverables.
+- Fail-closed regression re-verified in source at HEAD:
+  `evolution.py:413-448` `_refresh_execution_availability` keys on
+  canonical execution ownership plus initialized/restored domain
+  state with no background-authority term; `evolution.py:781`
+  `run_loop` calls `_run_one_cycle()` with no actor (`:799-803`
+  default `actor_principal_id=None`, forwarded at `:859` into
+  `run_canonical_evolution_cycle`);
+  `evolution_graph.py:1470-1474` forwards that actor into
+  `owner.run_store.create_run`;
+  `routes/evolution.py:12-17,175` passes the request-scoped actor
+  for the manual route; `store_boundary.py:83-87`
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity. Unattended cadence still
+  guarantees impossible admission; no path mints or reuses an
+  identity.
+- Deterministic checks executed first-hand on this tree (this
+  round's job directory carries no `check-*.log` files — the driver
+  ran none):
+  - `uv run ruff check .` — All checks passed!
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    -q` — 39 passed.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0.
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-third round)
+
+Unchanged: the gate stays closed. Issue acceptance criterion 1 (the
+accountable owner and an accepted decision linked, with actor
+source, authority limits and release/profile scope explicit) is the
+only unmet criterion and is owner-reserved; this lane cannot supply
+it without violating the issue's own non-goals. Everything verifiable
+in-repo (decision table, prospective real-path test plan, forbidden-
+technique list, blocked follow-on scoping, production-source
+regression evidence) remains in place and re-verified.
