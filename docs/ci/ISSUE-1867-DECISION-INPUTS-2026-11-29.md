@@ -2462,3 +2462,76 @@ it without violating the issue's own non-goals. Everything verifiable
 in-repo (decision table, prospective real-path test plan, forbidden-
 technique list, blocked follow-on scoping, production-source
 regression evidence) remains in place and re-verified.
+
+## Verifier/writer re-validation (job d207bee2, starting HEAD 086c07403)
+
+Verifier+writer round against the supplied frozen snapshot captured
+2026-11-30T11:29:02Z (51 sources, `complete_for_scope: true`). No
+driver `check-*.log` files were supplied in this job directory
+(`state.json`/`manifest.json` carry no check results); every result
+below was executed first-hand in the worktree. Prior round's BLOCKED
+(job 9842513774) was re-diagnosed: it was NOT a develop-sync conflict
+— see the live fetch below — it was the owner-reserved decision gap.
+
+- Snapshot sweep executed fresh (not assumed from prior rounds):
+  issue #1867 now has 589 comments; a regex sweep for owner-decision
+  / accepted-decision / ADR-NNN / SPEC-NNN / background-actor
+  language returned **zero** non-bot matches across all 589 (the
+  delta vs the prior round's 585 is the last four attempts' own
+  started/blocked/failed notices). Parent #51's captured comments
+  still state "#1867 still owner decision required" and "Do not
+  assign implementation or fabricate an actor". Linked PRs
+  #1841/#1954/#1955 remain closed/merged unrelated slices carrying
+  no background-authority contract.
+- Upstream movement re-checked live: `git fetch origin` this round;
+  `origin/develop` = `f4579ae07` = the declared develop base = the
+  branch merge base, with 0 commits on develop absent from this
+  branch. No sync resolution is pending.
+- Accepted-contract sweep repeated at HEAD: no ADR or spec matches
+  background actor / unattended cadence authority / Evolution
+  actor-authority language; ADR-088 (experimental, "a direction
+  record, not a contract") and ADR-068 (principal+scope grounding,
+  no Evolution background principal) remain the only adjacent
+  accepted ADRs, and neither answers the six deliverables.
+- Source citations re-verified at HEAD, unchanged:
+  `evolution.py:413-448` availability keys on canonical execution
+  owner + initialized domain with no authority term; `:764-781`
+  `run_loop` calls `_run_one_cycle()` with no actor; `:797-803`
+  actor optional (`None` default), forwarded at `:859`;
+  `evolution_graph.py:1470-1474` forwards the actor into
+  `owner.run_store.create_run`; `routes/evolution.py:12-17,175`
+  manual route uses the request-scoped actor;
+  `store_boundary.py:83-87` `require_admitted_actor` raises
+  `ValueError("actor_principal_id is required")` on absent/blank.
+- Deterministic checks executed first-hand on this tree:
+  - `uv run ruff check .` — All checks passed (exit 0).
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    packages/hive-conductor/backend/tests/test_evolution_canonical_graph.py -q`
+    — 60 passed.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+    — 165 passed, 16 skipped.
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0.
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-fourth round)
+
+Unchanged: the gate stays closed. Issue acceptance criterion 1 (the
+accountable owner and an accepted decision linked, with actor
+source, authority limits and release/profile scope explicit) is the
+only unmet criterion and is owner-reserved; no lane may supply it by
+selecting a principal or enabling cadence — the issue's own banner
+and non-goals forbid that. All in-repo criteria (decision table,
+prospective real-path test plan, forbidden-technique list, blocked
+follow-on scoping, production-source regression evidence) remain in
+place and were re-verified this round against both the frozen
+snapshot and the live tree. Dispatching further implementation
+attempts without the accepted owner contract repeats a blocked
+prerequisite; the next actionable step is an owner comment or
+accepted ADR/spec linked on #1867.
