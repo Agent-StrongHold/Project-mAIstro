@@ -1340,3 +1340,84 @@ The decision must name the implementation owner and bounded follow-on
 scope. Do not reopen #1066's missing-Container defect, fold in #1331's
 failed domain-initialization class, alter release scope, or enable
 unattended execution in this decision-gated change.
+
+## Twentieth-round re-validation (2026-11-30, job 39b50bea)
+
+Fresh dispatch snapshot captured 05:49:09–05:49:41Z (68 API calls, 51
+sources) against head `535bf451b` / base `e8340489c10c`:
+
+- Issue state unchanged: open, banner `OWNER DECISION REQUIRED — DO
+  NOT DISPATCH IMPLEMENTATION` intact, 0 of 5 acceptance boxes checked,
+  `updated_at` 05:32:58Z. All 551 comments scanned individually — every
+  one is a `maistro-progress` automation marker; zero human comments.
+  Timeline (566 events) holds only automation comments, five labels,
+  one milestone, one rename, eight cross-references — no owner-decision
+  event. Parent #51 open, idle since 2026-11-22, 0 of 14 boxes checked,
+  and its 2 human comments are a claim/scope note and an M1 adversarial
+  review, not a #1867 contract. Linked PRs #1841/#1954/#1955 all
+  merged; none carries an accepted Evolution background-actor contract
+  (bodies re-checked for actor/ADR/decision-table content — absent).
+  The 29 open PRs are M2/M3/CI/deps work; none is the decision vehicle.
+- Not a develop-sync conflict: live `git fetch origin` →
+  `origin/develop` = `e8340489c10c` = the declared base = merge-base
+  with this branch. Nothing to merge.
+- Owner-gated regression re-read at this head, unchanged:
+  `run_loop` calls `await self._run_one_cycle()` with no actor
+  (`packages/hive-conductor/backend/services/evolution.py:764,:781`);
+  `_run_one_cycle(_locked)` default `actor_principal_id=None` and
+  forward to canonical cycle admission (`:799-859`);
+  `evolution_graph.py:1415/:1472/:1513` forwards into Run admission;
+  `packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`
+  (`require_admitted_actor`) raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity;
+  `_refresh_execution_availability` (`evolution.py:413-448`) gates on
+  engine/restore/domain state only, so availability still reports
+  `executable` while the unattended cadence is refused at admission.
+  The retained guard test passes at HEAD.
+- Executed validation on this tree:
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_model_correlation.py
+    -q` — 29 passed, including the retained #1867 guard
+    `test_missing_actor_cannot_enable_background_cycle` (fail-closed
+    `ValueError`, zero store calls).
+  - `uv run ruff check .` — All checks passed. `uv run ruff format
+    --check .` — 7533 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical to all prior
+    rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — first run
+    exited 1 with six extension suites failing collection
+    (`ModuleNotFoundError: No module named 'reference_greeter'` and
+    peers); cause was a stale worktree venv predating develop's root
+    dev-extra wiring for the reference extension, gallery packages,
+    and `maistro-ext-harness`. After the documented
+    `uv sync --locked --extra dev` the same gate exits 0: "ok: 21
+    suite(s) match the recorded inventory". Not inventory drift and
+    not a tree defect — no test, runtime, policy, grant, or ledger
+    edits were made; docs-only evidence update, so no
+    `docs/testing/inventory-notes/` entry is required.
+- Repairs this round: environment repair only (venv re-sync); no
+  code, test, or governance edits. Dispatching implementation remains
+  forbidden by the issue banner; drafting the ADR here would select
+  owner-reserved policy, and recording the decision upstream is a
+  prohibited GitHub mutation.
+
+Disposition unchanged: the block is external — the accepted owner
+decision does not exist upstream or in-repo, re-confirmed on the
+fresh 05:49Z snapshot plus a live fetch. Not a develop-sync conflict,
+not a code defect, not a venv/test defect (environment repaired
+in place). Remains **BLOCKED** on the missing accepted owner
+contract.
+
+## Gate and next action (twentieth round)
+
+Follow-on implementation remains explicitly blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the issue's six decision deliverables
+(re-confirmed through the twentieth round, job 39b50bea, 2026-11-30).
+The decision must name the implementation owner and bounded follow-on
+scope. Do not reopen #1066's missing-Container defect, fold in #1331's
+failed domain-initialization class, alter release scope, or enable
+unattended execution in this decision-gated change.
