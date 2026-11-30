@@ -2670,3 +2670,68 @@ follow-on scoping, production-source regression evidence) remain in
 place and were re-verified this round. Dispatching further
 implementation attempts without the accepted owner contract repeats a
 blocked prerequisite.
+
+## Re-verification (thirty-seventh round, job 64dde615, starting HEAD efbc2ff8d)
+
+The immediately preceding attempt (job `be1d05af3`) failed with a
+provider error (`gemini/gemini-4-hydrogen` HTTP 400) before executing
+any validation, so this round re-ran the full check battery from
+scratch against the supplied dispatch snapshot captured
+2026-11-30T12:33Z and a live `git fetch origin develop` performed in
+this round.
+
+- Comment census: the fresh snapshot carries 595 issue comments;
+  classification by the `<!-- maistro-progress:... -->` marker shows
+  595 markers, 0 non-marker bodies, and 0 decision-keyword hits
+  outside pure markers. The two comments added since the prior
+  snapshot (593 -> 595) are the `f75db3a72` started/blocked progress
+  notices themselves. No owner decision content exists upstream as of
+  this snapshot.
+- Upstream movement: `origin/develop` resolves to
+  `f4579ae07bbff3c66c7cd31d3476849a1a16fb67`, which equals both the
+  declared base and the merge-base with HEAD (`efbc2ff8d`); 0 commits
+  on origin/develop are missing from this branch. The prior BLOCKED is
+  therefore definitively not a develop-sync conflict and no merge is
+  required.
+- In-repo decision search: `docs/adr/` and `docs/specs/` contain no
+  ADR or spec defining an Evolution background actor, cadence
+  authority, or unattended principal (the evolve-named files cover
+  genome/tournament, island/population, TextGrad, OPRO and reflexion
+  topics); a tracked-tree grep for Evolution cadence/unattended
+  authority content matches only the production source
+  `packages/hive-conductor/backend/services/evolution.py` cited by the
+  issue. Linked PRs #1841/#1954/#1955 are closed and carry no owner
+  contract.
+- Production premise rechecked at this tree: `run_loop()` still calls
+  `_run_one_cycle()` without an actor
+  (`evolution.py:781`), `_run_one_cycle` defaults
+  `actor_principal_id=None` and forwards it into canonical admission
+  (`evolution.py:799-860`), and `require_admitted_actor` still fails
+  closed on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`).
+  The issue's factual regression premise is unchanged; no owner
+  decision has silently landed.
+- Executed validation (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py packages/hive-conductor/backend/tests/test_evolution_service.py -x -q`
+    — 39 passed, 1 warning (pre-existing pytest `CallSpec2`
+    deprecation warning, unrelated).
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0.
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-seventh round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked) remains owner-reserved and unmet;
+nothing upstream or in-repo supplies it as of the 2026-11-30T12:33Z
+snapshot. All other acceptance criteria are satisfied by the in-repo
+decision table, prospective test plan, forbidden-technique list, and
+blocked follow-on scoping recorded in this note, re-verified this
+round. The only path forward is the external owner decision; dispatch
+of implementation remains a blocked prerequisite until then.
