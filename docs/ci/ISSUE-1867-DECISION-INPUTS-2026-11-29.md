@@ -864,6 +864,112 @@ security-policy, grant, or ledger edits were made.
 Disposition unchanged: **BLOCKED** on the missing accepted owner
 contract.
 
+## Verifier/writer re-validation and develop sync (job d2231655, starting HEAD 5b62f434d)
+
+Fourteenth-round independent re-check, executed first-hand against the tree
+at `5b62f434d` and the fresh GitHub snapshot captured
+2026-11-30T03:23:35–03:24:50Z (`dispatch-context.json` sources 0–50,
+`complete_for_scope: true`). No earlier round's claims were assumed:
+
+- Prior-job diagnosis: the immediately-prior job (`92e26940`) failed on a
+  provider error (gemini `thought_signature` 400, `agent_exit: 0`,
+  `checks: []`, ~11 s runtime) — it produced no evidence in either
+  direction; the block it reported was the standing owner-decision gate,
+  not a develop-sync conflict. The job directory again supplied no driver
+  `check-*.log` files (`manifest.json` has `checks: []`); every result
+  below was executed directly in the worktree.
+- Block-resolution check (fresh snapshot): the issue body is unchanged
+  (5670 chars) and still carries the "OWNER DECISION REQUIRED — DO NOT
+  DISPATCH IMPLEMENTATION" banner (blockquote after the Parent/Related
+  lines); acceptance 0/5 boxes checked; state open, updated
+  2026-11-30T03:06:02Z. Comment census: 535 comments (exact
+  `maistro-progress` marker scan, not a sample), all authored by
+  `BlakeMatthews-dev`, zero non-marker bodies, zero decision-language
+  matches inside markers. The delta versus the thirteenth round (533 →
+  535) is the intervening attempts' own started/blocked notices.
+  Timeline census: 550 events (535 commented, 8 cross-referenced, 5
+  labeled, 1 milestoned, 1 renamed), sole actor `BlakeMatthews-dev`; no
+  decision event of any kind.
+- Cross-source scan over all 51 captured sources (parent #51 + comments,
+  #14, #55, #446, #1057, #1064, #1066, #1069, #1152, #1331,
+  #1841/#1954/#1955 with PR reviews/files/checks/statuses, open-PR list):
+  a strict decision-language regex (accepted/approved decision-table,
+  background-actor, cadence-authority/owner-decision acceptance phrasings)
+  matches exactly one body — parent #51's adversarial-review comment
+  (2026-11-22T03:38:45Z), which restates the open gate verbatim: "#1867
+  already owns deciding whether background cadence is enabled and from
+  which explicitly approved principal/scope. Do not assign implementation
+  or fabricate an actor until that decision is accepted." Linked PR
+  #1955 (merged 2026-10-05T22:25:50Z, head `a5a90e1e`) still records the
+  owner-decision hold twice; #1841/#1954 are merged and unrelated. Open-PR
+  scan (29 open PRs): the only keyword hit is draft #2498 (#2468, M1-E1,
+  schedule/Evolve recovery-event persistence), whose body explicitly
+  keeps "all existing feature behavior and recovery ownership" and defines
+  no background actor, cadence authority, or #1867 disposition. No owner
+  decision exists as of capture.
+- Repository-side governance check: `grep -rli` over `docs/adr/` +
+  `docs/specs/` for background-actor / unattended-cadence / actor-authority
+  returns no matches (exit 1); `docs/adr/ADR-INDEX.md`,
+  `docs/adr/DECISION-BACKLOG.md`, and `docs/adr/OUT-OF-SCOPE.md` contain no
+  `#1867` entry. `ROADMAP.md:53` still places Evolution UI at v1.2;
+  `ROADMAP.md:78` keeps "Evolution UI hidden until v1.2" as an explicit
+  v1.0 non-goal. The decision exists neither upstream nor in-repo.
+- Develop sync (this job's declared base moved): fresh `git fetch origin`
+  shows `origin/develop` advanced `bafac6e83` → `e8340489c` — one commit
+  (#2608, M2 enterprise: frontend accessibility + dangerous-HTML lint
+  gates, contrast fixes, CI gate repairs; 33 files under
+  `packages/*/frontend`, `tests/test_check_frontend_accessibility.py`,
+  `.github/workflows/ci.yml`, docs). `git diff --name-only
+  bafac6e83..e8340489c` over `docs/adr/`, `docs/specs/`, and the six cited
+  production files returns empty (zero overlap), and the commit carries no
+  Evolution actor-authority or governance content. Merge `ba33f0cfc`
+  applied cleanly (no conflicts); `git merge-base HEAD origin/develop` =
+  `e8340489c` = the declared base, so the branch is again exactly
+  declared-base + docs commits. The previous block was not a develop-sync
+  conflict; the merge is branch hygiene, not block resolution.
+- Source citations re-verified by fresh reads at the post-merge tree,
+  unchanged: `_refresh_execution_availability` gates only on canonical
+  execution owner + durable restore + initialized population/tournament,
+  sets `execution_available=True`/`availability="executable"` with no
+  authority check (`packages/hive-conductor/backend/services/evolution.py:
+  413-448`); `run_loop` calls `_run_one_cycle()` with no actor
+  (`evolution.py:764-781`); `_run_one_cycle` defaults
+  `actor_principal_id: str | None = None` (`evolution.py:799-803`) and
+  forwards it into canonical admission (`evolution.py:855-860` →
+  `packages/hive-conductor/backend/services/evolution_graph.py:
+  1470-1474` `owner.run_store.create_run`); single combined status view,
+  `running` = running ∧ execution_available (`evolution.py:925-945`);
+  manual route derives the actor from the request
+  (`packages/hive-conductor/backend/routes/evolution.py:12-17`) and
+  forwards it (`:170-175`); `require_admitted_actor` raises
+  `ValueError("actor_principal_id is required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`). The
+  unattended path therefore still guarantees admission refusal while
+  availability reports `executable` — the regression awaiting the owner is
+  unchanged by the sync.
+- Executed validation on the post-merge tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7533 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical counts to all prior
+    rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; the
+    residual collection warnings are the known services-down extension
+    suites, not inventory drift (docs-only change on this branch; no
+    tests added).
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
