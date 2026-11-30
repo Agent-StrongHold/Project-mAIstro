@@ -3647,3 +3647,86 @@ already-accepted contract), and to hold the implement phase for this lane
 until the issue's comment census shows non-marker content. The
 provider-endpoint failures (`claude-sonnet-5` 400, `gemini-4-hydrogen` 429)
 are dispatch-infrastructure faults and should be routed as such.
+
+## Forty-eighth-round re-validation (job 4fb7a4df, starting HEAD 2769b5c56)
+
+Prior job `d95bf53d36` (dispatched at this same HEAD) died ~5 s in on
+`gemini/gemma-4-26b-a4b-it` 429 quota exhaustion (`rate_limited`, no
+command executed) — a third provider-endpoint fault in this lane's
+recent history, consistent with the round-47 diagnosis that the
+no-artifact cycles are model-infrastructure failures, not approach
+failures. Every job that survived to run its battery reached the same
+owner-reserved block recorded below.
+
+Previous block re-diagnosed: **not** a develop-sync conflict. Live
+`git fetch origin`: `origin/develop` = `f4579ae07` = declared base =
+merge-base; `HEAD..origin/develop` is empty.
+
+Frozen snapshot (51 sources, captured 2026-11-30T16:52–16:53Z, served
+from cache aged 312 s, 0 API calls, complete for scope): 626 comments,
+all authored by `BlakeMatthews-dev`, every body a
+`maistro-progress` marker (317 started / 226 blocked / 83 failed);
+641 timeline events, same single account. Decision-keyword scan over
+all bodies: 0 non-boilerplate hits (the only "accept*" matches are the
+blocked notices' fixed "prerequisites or acceptance" phrase). Delta
+622 -> 626 is four automation notices (job `5d0c4c95` started/failed,
+job `823c8690` started/blocked). Latest comment (id 7284952579,
+16:36:54Z) equals the issue `updated_at`, so the snapshot is complete
+as of capture. Banner verbatim; gate line verbatim; 5 checkboxes
+unchecked, 0 checked. Cross-references point only at #51, #14, #55,
+#446, #1064, #1069 and pre-gate PRs #1954/#1955; PR #1955 (closed) body
+verbatim: "#1867 remains an owner-decision hold: no service actor is
+selected, unattended cadence is not enabled, and readiness/cadence
+policy is unchanged." Parent #51's 2026-11-22 review comment states
+"#1867 still owner decision required"; epic #14's closeout summary
+states "background actor identity owner decision #1867 remains open."
+
+In-repo: ADR-070126-6386 and SPEC-207 remain `status: Proposed`. Of
+the accepted records matching unattended/background phrases, ADR-093
+(sandbox posture; lists "evolve benchmark harnesses" under the
+`autonomous` Tier-2 floor), ADR-051 (tool approval gates; requires
+human approval at least on first run of unattended irreversible
+actions), ADR-073126-c4e1 (version pin) and SPEC-190 (pluggable
+sandbox substrate) define no Evolution background actor, authority
+provenance, or cadence-readiness contract.
+
+Production premise re-verified at this tree (source inspection only):
+`services/evolution.py:764-781` (`run_loop` calls `_run_one_cycle()`
+with no actor argument), `:799/:803` (cycle actor optional
+`str | None = None`), `:859` (forwards `actor_principal_id` into
+canonical admission), `:413-448` (`_refresh_execution_availability`
+gates on engine + restored/initialized domain state only, no
+background-actor authority check); `services/evolution_graph.py:1470-1472`
+(`owner.run_store.create_run(..., actor_principal_id=...)`);
+`runs/store_boundary.py:83-86` (`require_admitted_actor` raises
+`ValueError("actor_principal_id is required")`, fail-closed);
+`routes/evolution.py:12-17` (request-scoped actor helper, used at
+`:175`). The manual route and unattended cadence therefore remain
+provenance-distinct, exactly as the issue records.
+
+Battery executed first-hand (manifest `checks: []`, no driver
+`check-*.log` files): `uv run ruff check .` — all checks passed;
+`uv run ruff format --check .` — 7536 files already formatted;
+`uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+— 165 passed, 16 skipped, identical to rounds 44–47; guard test
+`test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+— 1 passed in isolation, structural assertions intact (fail-closed
+`ValueError` match, `composition.calls == []`, no Run minted);
+`scripts/check-doc-links.py` — 0 broken links (re-run after this
+append); `scripts/check-suite-inventory.py` — 21 suites match;
+`git diff --check` — clean. No tests added or changed (docs-only
+evidence update, no inventory delta); no runtime, security-policy,
+grant, or ledger edits.
+
+## Gate and next action (forty-eighth round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked, with actor source, authority
+limits and release/profile scope explicit) remains the only unmet
+criterion and is owner-reserved. The fresh frozen snapshot and the
+live tree both still lack it; criteria 2–5 exist on this branch only as
+unaccepted proposals and prohibitions. The round-47 campaign
+recommendation stands: hold the implement phase for this lane until
+the issue's comment census shows non-marker decision content, and
+route provider-endpoint faults (claude-sonnet-5 400,
+gemini-4-hydrogen 429, gemma-4-26b 429) as infrastructure.
