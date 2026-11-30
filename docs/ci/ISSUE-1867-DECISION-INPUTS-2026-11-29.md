@@ -4270,3 +4270,60 @@ Docs-only append; no tests, runtime, policy, grant or ledger changes.
 Verdict unchanged: owner-gated block on acceptance criterion 1;
 handoff actions remain (a) owner decision upstream and (b) pushing the
 10 local docs commits to refresh PR-head CI.
+
+## Round 58 — job e5a89df3 (2026-11-30T22:55Z dispatch)
+
+Worktree clean at HEAD `311812162` (round-57 commit); no prior uncommitted
+work to salvage. Evidence, all first-hand this round:
+
+- Driver logs green (check-0/1/2.log): `uv sync` 465 pkgs, `ruff check .`
+  "All checks passed!", `ruff format --check .` 7537 files already
+  formatted.
+- Fresh snapshot from this round's dispatch-context.json (captured
+  2026-11-30T22:55:17Z, sha256 1931996a…, complete_for_scope=true, 59
+  sources, 671 comments + 688 timeline events): 0 checked / 5 unchecked
+  acceptance boxes, "OWNER DECISION REQUIRED" banner verbatim, all 671
+  comments authored by BlakeMatthews-dev (automation), decision-keyword
+  scan 0 hits. Delta 667→671 = exactly the round-56/57 job markers
+  (32584cf6 started/failed, 4d0a62d5 started/blocked); latest comment
+  (22:36:05Z) == issue updated_at. No owner decision upstream; criterion
+  1 stays owner-reserved; the gate stays closed.
+- Live `gh pr checks 2609` at PR head fe495fd5 (first-hand this round):
+  the three failing checks are Quality / Contract markers, exact-debt-
+  ledger, and the Quality gate aggregator; **Container scan + SBOM +
+  cosign is terminal pass (18m30s)** — the dispatch line "in_progress"
+  is stale for the fifth consecutive round. All other checks pass.
+- The three named RED gates re-executed at local HEAD 311812162 with
+  CI's exact arguments, all exit 0: check-vulture-baseline.py
+  (quality.yml:1691 args) 1210 reviewed identities → 1210 findings,
+  0 unbanked — no ledger amendment, quality/ untouched;
+  check-contract-markers.py OK ("every contract claim is either
+  evidenced or recorded with a reason"); check-ratchet-provenance.py
+  (RATCHET_BASE_REV=origin/develop, vulture-ratchet.yml:77 step) 0
+  violations, 55 quality JSON consumers with provenance. Their fixes
+  remain the 10 unpushable docs commits ahead of PR head (push
+  prohibited for this lane — handoff action).
+- Develop-sync block re-proven absent by live fetch: origin/develop =
+  f4579ae07 = issue base = merge-base, HEAD..origin/develop = 0.
+- Tests first-hand at HEAD: guard test
+  test_missing_actor_cannot_enable_background_cycle 1 passed in
+  isolation (pytest.raises ValueError "actor_principal_id is required"
+  + structural assertion composition.calls == [] — no actor minted);
+  evolution suite 165 passed / 16 skipped.
+- Production premises re-verified at unchanged lines: background tick
+  loop evolution.py:770-781 calls `_run_one_cycle()` with no actor
+  (default `actor_principal_id: str | None = None` at :797),
+  evolution_graph.py:1470-1472 forwards actor_principal_id into
+  create_run, runs/model.py:389-391 model-level requirement, store.py:
+  1539 + store_boundary.py:83-87 fail-closed admission chain
+  (require_admitted_actor), manual route actor source
+  routes/evolution.py:12-17,175. ADR-113026-8c41 `status: Proposed`
+  — does not self-accept.
+- Battery: check-suite-inventory.py 21 suites match recorded inventory
+  (no tests added → no delta, no inventory-note needed);
+  check-doc-links.py 0 broken (re-checked after this append).
+
+Docs-only append; no tests, runtime, policy, grant or ledger changes.
+Verdict unchanged: owner-gated block on acceptance criterion 1;
+handoff actions remain (a) owner decision upstream and (b) pushing the
+10 local docs commits to refresh PR-head CI.
