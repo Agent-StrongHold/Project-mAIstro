@@ -649,6 +649,91 @@ Disposition unchanged: the block is external (missing accepted owner
 decision), not a develop-sync conflict and not a code defect; it remains
 **BLOCKED** on the missing accepted owner contract.
 
+## Verifier/writer re-validation and develop sync (job 5e5f97d2, starting HEAD 11b0f2b7e)
+
+Eleventh verifier+writer round against the fresh frozen snapshot captured
+2026-11-30T02:10:40–02:11:16Z (51 sources, 68 API calls,
+`complete_for_scope: true`). The job directory again supplied no driver
+`check-*.log` files (`manifest.json` has `checks: []`); every result below was
+executed directly in the worktree. The round first re-checked whether the
+block had been externally resolved, then performed the develop sync declared
+by this job's base.
+
+- Prior-round diagnosis: the immediately-prior job (`615f9881`) ended with
+  verdict BLOCKED and its findings attribute the block to the external
+  owner-decision gate — not a develop-sync conflict and not a code defect.
+- Block-resolution check (fresh snapshot): the issue body is unchanged —
+  still opens with "OWNER DECISION REQUIRED", all 5 acceptance checkboxes
+  unchecked (0 `[x]`), state open, updated 2026-11-30T01:55:16Z. Comment
+  census: 529 comments (exact body-prefix scan, not a sample), every one a
+  `maistro-progress` marker authored by `BlakeMatthews-dev`; zero non-marker
+  comment bodies. The delta versus the tenth round (525 → 529) is exactly the
+  intervening attempts' own notices: 7266115945 (blocked 01:24:54Z, job
+  fd2a9bdd), 7266350264 (started 01:40:58Z, job 31edf07f), 7266362210
+  (failed 01:41:48Z, job 31edf07f), 7266397414 (started 01:44:19Z, job
+  615f9881), 7266552497 (blocked 01:55:16Z, job 615f9881). A decision-language
+  regex (accepted/approved decision, decision table, owner decision,
+  ADR/SPEC references, accountable owner, gate release) matches zero comment
+  bodies. Timeline census: 544 events (529 commented, 8 cross-references,
+  5 labeled, 1 milestoned, 1 renamed), sole actor `BlakeMatthews-dev`; no
+  decision event. All 8 cross-referenced issues/PRs remain open campaign
+  issues or closed campaign PRs carrying no contract.
+- Governance tree re-check (fresh grep, not keyword sampling): `grep -rli`
+  over `docs/adr/` + `docs/specs/` for background actor / unattended cadence
+  / Evolution actor-authority returns no matches (exit 1). The decision
+  exists neither upstream (issue/comments/timeline/PRs) nor in-repo.
+- Develop sync (this job's declared base moved): fresh `git fetch origin`
+  shows `origin/develop` advanced `767fc83b6` → `bafac6e83` — one commit
+  (#2477 M1-B6 scheduler-tick docs reconciliation for #1199), touching
+  exactly 5 `docs/testing/inventory-notes/1199-*.md` files (+312 lines).
+  `git diff --name-only 767fc83b6..bafac6e83` over the six cited production
+  files returns empty (zero overlap) and the commit carries no `docs/adr/`
+  or `docs/specs/` change and no Evolution actor-authority content. Merge
+  `9c70696c0` applied cleanly (no conflicts); `git merge-base HEAD
+  origin/develop` = `bafac6e83` = the declared base, so the branch is again
+  exactly declared-base + docs commits. As in the eighth round, this is
+  branch hygiene, not block resolution: the previous block was not a
+  develop-sync conflict, and the merged commit changes no runtime,
+  authorization, or governance behavior.
+- Source citations re-verified by fresh reads at the post-merge tree,
+  unchanged: `_refresh_execution_availability` gates only on canonical
+  execution owner + durable restore + initialized domain, sets
+  `execution_available=True`/`availability="executable"` with no authority
+  check (`evolution.py:413-448`); `run_loop` calls `_run_one_cycle()` with
+  no actor (`evolution.py:764-781`); actor-optional cycle entry defaults
+  `actor_principal_id: str | None = None` (`evolution.py:799-803`) and
+  forwards it into canonical admission (`evolution.py:855-860` →
+  `evolution_graph.py:1415,1470-1474`); single combined status view,
+  `running` = running ∧ execution_available (`evolution.py:925-945`);
+  manual route derives the actor from the request
+  (`routes/evolution.py:12-17`) and forwards it (`:170-175`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`). The
+  unattended path therefore still guarantees admission refusal while
+  availability reports `executable` — the regression awaiting the owner is
+  unchanged by the sync.
+- Executed validation on the post-merge tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7528 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k evolution`
+    — 165 passed, 16 skipped (identical counts to all prior rounds).
+  - `uv run python scripts/check-doc-links.py` — every relative markdown
+    link resolves (covers the 5 inventory notes newly merged from develop).
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; the listed
+    ERROR rows are the known services-down extension suites, not inventory
+    drift (docs-only change; no tests added; hive-conductor backend
+    collected 4868).
+  - `git diff --check` — clean.
+
+No tests were added or changed this round, so there is no suite-inventory
+delta and no `docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: the block is external (missing accepted owner
+decision), not a develop-sync conflict and not a code defect; it remains
+**BLOCKED** on the missing accepted owner contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
