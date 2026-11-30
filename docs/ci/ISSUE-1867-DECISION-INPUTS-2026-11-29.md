@@ -2735,3 +2735,86 @@ decision table, prospective test plan, forbidden-technique list, and
 blocked follow-on scoping recorded in this note, re-verified this
 round. The only path forward is the external owner decision; dispatch
 of implementation remains a blocked prerequisite until then.
+
+## Re-verification (thirty-eighth round, job 702754eb, starting HEAD d614d0a02)
+
+Verifier/writer round against the supplied dispatch snapshot captured
+2026-11-30T12:51:54–12:52:29Z (69 API calls, `complete_for_scope: true`),
+plus a live `git fetch origin` performed in this round. The prior
+BLOCKED (job 64dde615) was again re-diagnosed first-hand and is NOT a
+develop-sync conflict: `origin/develop` resolves to `f4579ae07` = the
+declared develop base = the merge-base with HEAD (`d614d0a02`), and
+`git rev-list --count HEAD..origin/develop` is 0 (no unsynced commits,
+no resolution pending).
+
+- Comment sweep over the fresh snapshot: issue #1867 carries 599
+  comments; classification by the `<!-- maistro-progress:` marker
+  shows 599 marker bodies and 0 non-marker bodies, all authored by
+  `BlakeMatthews-dev`. The four comments added since the prior
+  snapshot (595 -> 599) are exactly the be1d05af3 failed notice and
+  the 64dde615 started/blocked notices (ids 7278511269, 7278550521,
+  7278600371, 7278672078). A keyword sweep for decision content
+  (accepted/approved/ADR-NNN/SPEC-NNN/owner-is language) returns only
+  the fixed "accepted evidence" boilerplate inside failed-attempt
+  markers — 0 owner-decision hits. The issue body still carries the
+  "OWNER DECISION REQUIRED — DO NOT DISPATCH IMPLEMENTATION" banner
+  and the six decision deliverables verbatim.
+- Timeline census: 614 events (milestoned 1, labeled 6, renamed 1,
+  cross-referenced 8, commented 599) — every event authored by
+  `BlakeMatthews-dev`; `sub_issues` is empty and `blocked_by` is
+  empty. No decision-bearing cross-reference exists. Parent #51 and
+  linked PRs #1841/#1954/#1955 (closed) remain negative: none carries
+  a background-authority contract.
+- In-repo accepted-contract sweep repeated at HEAD: no ADR or spec
+  defines an Evolution background actor, cadence authority, or
+  unattended principal. The evolve-named registry entries are not
+  accepted contracts: `docs/adr/ADR-070126-6386-rsi-evolve-genome-
+  tournament.md` and `docs/specs/SPEC-207-evolve-reflective-prompt-
+  evolution.md` are both `status: Proposed` and cover
+tournament/prompt-evolution topics, not runtime actor authority.
+- Production premise rechecked at this tree, unchanged:
+  `run_loop()` calls `_run_one_cycle()` without an actor
+  (`evolution.py:781`); `_run_one_cycle`/`_run_one_cycle_locked`
+  default `actor_principal_id=None` and forward it into
+  `run_canonical_evolution_cycle` (`evolution.py:799-860`);
+  `require_admitted_actor` raises `ValueError("actor_principal_id is
+  required")` on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`);
+  the manual route derives the request-scoped actor
+  (`routes/evolution.py:12-17`, used at `:175`). Unattended cadence
+  still ends in guaranteed-impossible admission; no path mints or
+  reuses an identity; no owner decision has silently landed.
+- This job directory also carries no driver `check-*.log` files
+  (`state.json`/`manifest.json` record no check results), so the
+  deterministic battery was executed first-hand on this tree (all
+  exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest
+    packages/hive-conductor/backend/tests/test_evolution_recovery_cadence.py
+    packages/hive-conductor/backend/tests/test_evolution_service.py
+    -x -q` — 39 passed, 1 warning (pre-existing pytest `CallSpec2`
+    deprecation warning, unrelated).
+  - `uv run python scripts/check-doc-links.py` — broken relative
+    links: 0 (re-run after this section was appended).
+
+No tests were added or changed this round (docs-only evidence
+update), so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made.
+
+## Gate and next action (thirty-eighth round)
+
+Unchanged: the gate stays closed. Acceptance criterion 1 (accountable
+owner and accepted decision linked, with actor source, authority
+limits and release/profile scope explicit) remains the only unmet
+criterion and is owner-reserved; the issue's own banner and non-goals
+forbid any lane from supplying it by selecting a principal, granting
+a new permission, falling back to an actor, or reusing the
+task-service identity. Nothing upstream (as of the
+2026-11-30T12:52Z snapshot) or in-repo supplies it. All other
+acceptance criteria are satisfied by the in-repo decision table,
+prospective real-path test plan, forbidden-technique list, and
+blocked follow-on scoping recorded in this note, re-verified this
+round. Dispatching further implementation attempts without the
+accepted owner contract repeats a blocked prerequisite.
