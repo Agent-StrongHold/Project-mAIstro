@@ -1421,3 +1421,47 @@ The decision must name the implementation owner and bounded follow-on
 scope. Do not reopen #1066's missing-Container defect, fold in #1331's
 failed domain-initialization class, alter release scope, or enable
 unattended execution in this decision-gated change.
+
+## Gate and next action (twenty-first round)
+
+Re-validation for job 22f96064 (2026-11-30, fresh 06:14Z snapshot,
+dispatch-context.json captured via 68 API calls):
+
+- Issue #1867 remains open with the "OWNER DECISION REQUIRED — DO NOT
+  DISPATCH IMPLEMENTATION" banner intact and 0/5 acceptance boxes
+  checked (issue updated 2026-11-30T05:58:45Z). All 553 comments are
+  `maistro-progress:` automation markers — zero human/owner comments;
+  no owner-decision timeline event in the snapshot.
+- Parent #51 remains open, 0/14 boxes checked, idle since
+  2026-11-22T03:38:45Z. Linked PRs #1841/#1954/#1955 remain closed with
+  no decision content; the 26 open PRs in the fresh snapshot carry no
+  Evolution background-actor decision (verified: no open PR title/body
+  combines "Evolution" with "actor"/"decision").
+- Develop base reconciled: live fetch shows origin/develop advanced
+  e8340489c → f4579ae07 (declared base) with three frontend-only
+  dependency-bump commits (#2482 globals, #2446 jsdom, #2483
+  react-router-dom). `git diff e8340489c..origin/develop` touches only
+  frontend package manifests, lockfiles, and two repair-validation
+  notes — zero overlap with docs/adr, docs/specs, or the six cited
+  production files. Merged into auto-1867 as 7ad888d1.
+- Owner-gated regression unchanged at HEAD: store_boundary.py:83-86
+  `require_admitted_actor` raises
+  `ValueError("actor_principal_id is required")`; evolution.py:766
+  `run_loop` forwards no actor to `_run_one_cycle`, so an unattended
+  background cycle still cannot admit without an owner-defined actor.
+- Battery rerun green at HEAD: `ruff check .` (all checks passed),
+  `ruff format --check .` (7536 files formatted),
+  `pytest packages/hive-conductor/backend/tests -q -k evolution`
+  (165 passed, 16 skipped — identical to all prior rounds, including
+  `test_missing_actor_cannot_enable_background_cycle`),
+  `check-doc-links.py` (0 broken), `check-suite-inventory.py` (21/21
+  suites match recorded inventory).
+- No code, test, policy, grant, or ledger edits this round; docs-only
+  evidence update plus the develop sync. Dispatching implementation
+  remains forbidden by the issue banner.
+
+Disposition unchanged: the block is external — the accepted owner
+decision does not exist upstream or in-repo, re-confirmed on the fresh
+06:14Z snapshot plus a live fetch. Not a develop-sync conflict (base
+f4579ae07 reconciled cleanly). Remains **BLOCKED** on the missing
+accepted owner contract.
