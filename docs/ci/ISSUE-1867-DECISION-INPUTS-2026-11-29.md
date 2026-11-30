@@ -1577,3 +1577,80 @@ bounded follow-on scope. Do not reopen #1066's missing-Container
 defect, fold in #1331's failed domain-initialization class, alter
 release scope, or enable unattended execution in this decision-gated
 change.
+
+## Twenty-third-round re-validation (2026-11-30, job 934460a0)
+
+Round started from commit `76b1b31a1` (twenty-second-round evidence head);
+the "worker requested attention: BLOCKED" carried over from job
+`b887805f`. Everything below was re-executed first-hand on this tree;
+nothing was trusted from prior rounds.
+
+- **Not a develop-sync conflict.** Live `git fetch`: `origin/develop`
+  = `f4579ae07` = declared base = merge-base of HEAD; HEAD is strictly
+  ahead via evidence commits only. No sync required.
+- **Fresh upstream snapshot (post-07:01Z, read-only API):** issue
+  #1867 still **open**, `OWNER DECISION REQUIRED` banner intact, 0/5
+  acceptance boxes checked. Comment count grew 555 → **560**; the five
+  new comments were fetched and inspected individually — all five are
+  automation markers for jobs `22f96064` (blocked), `5d5dc329`
+  (started/failed), `b887805f` (started/blocked), and this job's own
+  `started` marker. **No owner decision content in any comment.**
+  Timeline: zero closed/reopened events → no decision event.
+- **In-repo governance:** `grep -rn "1867" docs/adr/ docs/specs/
+  ROADMAP.md BACKLOG.md` → exit 1 (zero matches); no
+  background-actor/unattended-cadence/actor-authority contract exists
+  in either governance tree; no #1867 row in any ADR/spec index.
+- **Production regression unchanged at HEAD:**
+  `run_loop` forwards no actor
+  (`packages/hive-conductor/backend/services/evolution.py:781`),
+  `_run_one_cycle`/`_run_one_cycle_locked` default
+  `actor_principal_id=None` (:799-803),
+  `require_admitted_actor` fails closed on a missing actor
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-86`),
+  and `_refresh_execution_availability` reports `executable` from
+  engine + domain state alone with no actor/authority check
+  (`evolution.py:413-448`).
+- **Executed validation on this tree (all exit 0):**
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7536 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped, identical to every prior
+    round; guard test
+    `test_missing_actor_cannot_enable_background_cycle` run
+    individually: 1 passed.
+  - `uv run python scripts/check-doc-links.py` — every relative
+    markdown link resolves.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0, "ok:
+    21 suite(s) match the recorded inventory".
+  - `git diff --check` — clean.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No code, runtime,
+security-policy, grant, or ledger edits were made. Dispatching
+implementation remains forbidden by the issue banner; drafting the ADR
+here would select owner-reserved policy (actor source, authority
+limits, scope), and recording the decision upstream is a prohibited
+GitHub mutation.
+
+Disposition unchanged: the block is external — the accepted owner
+decision does not exist upstream or in-repo, re-confirmed on the fresh
+post-07:01Z snapshot plus a live fetch. Not a develop-sync conflict
+(live fetch: origin/develop = declared base = merge-base), not a code
+defect, and not a consequence of the prior provider-error abort
+(job `5d5dc329`, Gemini 400 `thought_signature`, `checks: []`). Twenty
+blocks and one dead provider run so far; every acceptance criterion
+still requires the owner-gated decision. Remains **BLOCKED** on the
+missing accepted owner contract.
+
+## Gate and next action (twenty-third round)
+
+Follow-on implementation remains explicitly blocked until the
+accountable owner links an accepted ADR/spec or explicit contract
+disposition covering the issue's six decision deliverables
+(re-confirmed through the twenty-third round, job 934460a0,
+2026-11-30). The decision must name the implementation owner and
+bounded follow-on scope. Do not reopen #1066's missing-Container
+defect, fold in #1331's failed domain-initialization class, alter
+release scope, or enable unattended execution in this decision-gated
+change.
