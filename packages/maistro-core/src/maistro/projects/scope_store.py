@@ -17,6 +17,13 @@ from maistro.projects.scope import (
     ProjectScopedResource,
 )
 
+#: Canonical-Workspace existence fence (#38): ``(workspace_id, conn) -> bool``.
+#: ``conn`` is the connection the caller's write transaction runs on, so a
+#: durable predicate can take the row lock that fences a concurrent Workspace
+#: delete on the same session the Root insert commits on. The in-memory
+#: predicate ignores it.
+WorkspaceExistenceFence = Callable[[str, Any], Awaitable[bool]]
+
 
 @runtime_checkable
 class ProjectScopeStore(Protocol):
@@ -208,6 +215,20 @@ class TransactionalProjectScopeStore(Protocol):
 
         ...
 
+    def set_workspace_existence(self, exists: WorkspaceExistenceFence) -> None:
+        """Pair this store with its canonical Workspace store's existence fence.
+
+        Once registered, `create_root` refuses a Workspace the paired
+        `WorkspaceStore` does not own, and the durable implementations take the
+        lock that fences a concurrent Workspace delete in the same transaction
+        that mints the Root (#38). Registered by the Workspace stores when they
+        are constructed with this store, so an unpaired store -- a bare test
+        fixture -- keeps its legacy behaviour rather than refusing every
+        synthetic Workspace id.
+        """
+
+        ...
+
     async def purge_workspace_in(self, conn: Any, workspace_id: str) -> None:
         """`purge_workspace`, issued on the caller's open transaction."""
 
@@ -247,6 +268,14 @@ class InMemoryProjectScopeStore:
         # PostgreSQL enforces the same rule with a foreign key, which needs no
         # equivalent because the database can see both tables.
         self._owns_runs: Callable[[str], Awaitable[bool]] | None = None
+        # The paired Workspace store's existence fence (#38). None means this
+        # store is unpaired -- a bare unit fixture -- and keeps the legacy
+        # mint-a-root-for-any-id behaviour; the wiring always pairs.
+        self._workspace_exists: WorkspaceExistenceFence | None = None
+
+    def set_workspace_existence(self, exists: WorkspaceExistenceFence) -> None:
+        """Register the paired Workspace store's existence fence."""
+        self._workspace_exists = exists
 
     def set_run_owner(self, owns_runs: Callable[[str], Awaitable[bool]]) -> None:
         """Register the predicate `delete()` consults for Run ownership."""
@@ -257,6 +286,16 @@ class InMemoryProjectScopeStore:
 
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
+        # The fence check, the existence read and the two dict writes below are
+        # one straight-line section with no await between them, so another
+        # coroutine on this event loop cannot slide a Workspace delete between
+        # them -- the reference store's form of the durable stores' row lock
+        # (#38).
+        fence = self._workspace_exists
+        if fence is not None and not await fence(workspace_id, None):
+            from maistro.workspaces.model import WorkspaceNotFound
+
+            raise WorkspaceNotFound(workspace_id)
         existing_id = self._root_by_workspace.get(workspace_id)
         if existing_id is not None:
             return self._projects[existing_id].model_copy(deep=True)

@@ -70,6 +70,9 @@ async def test_context_assembly_uses_the_canonical_scope_store() -> None:
     container = await _container(database_url="sqlite://")
 
     assert container.project_store is container.project_scope_store
+    await container.workspace_store.create(
+        creator_user_id="system", name="context-wiring", workspace_id="context-wiring"
+    )
     root = await container.project_scope_store.create_root("context-wiring")
     assert await container.context_assembly_policy.layer0(root.project_id) == ""
 
@@ -806,6 +809,9 @@ async def test_the_container_sweeps_abandoned_attempts() -> None:
 
     container = await _container()
     store = container.run_store
+    await container.workspace_store.create(
+        creator_user_id="system", name="recovery", workspace_id="recovery"
+    )
     project_id = (await container.project_scope_store.create_root("recovery")).project_id
     graph = Graph(
         workspace_id="recovery",
@@ -854,6 +860,9 @@ async def test_the_sweep_parks_the_reclaimed_attempts_logical_records() -> None:
 
     container = await _container()
     store = container.run_store
+    await container.workspace_store.create(
+        creator_user_id="system", name="recovery-park", workspace_id="recovery-park"
+    )
     project_id = (await container.project_scope_store.create_root("recovery-park")).project_id
     graph = Graph(
         workspace_id="recovery-park",
@@ -916,6 +925,9 @@ async def test_the_sweep_survives_an_attempt_it_cannot_reconcile(
 
     container = await _container()
     store = container.run_store
+    await container.workspace_store.create(
+        creator_user_id="system", name="recovery-skew", workspace_id="recovery-skew"
+    )
     project_id = (await container.project_scope_store.create_root("recovery-skew")).project_id
     graph = Graph(
         workspace_id="recovery-skew",

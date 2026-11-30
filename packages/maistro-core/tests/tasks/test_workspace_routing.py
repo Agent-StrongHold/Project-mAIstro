@@ -14,6 +14,7 @@ import asyncio
 
 import pytest
 
+from maistro.projects.scope import ProjectNotFound
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.model import RunStatus
 from maistro.runs.store import InMemoryRunStore
@@ -24,6 +25,8 @@ from maistro.tasks.admission import (
 )
 from maistro.tasks.models import TaskCreate, TaskStatus
 from maistro.tasks.queue import TaskQueue
+from maistro.workspaces.model import WorkspaceNotFound
+from maistro.workspaces.store import InMemoryWorkspaceStore
 
 
 @pytest.fixture
@@ -211,3 +214,82 @@ async def test_the_router_reports_a_run_that_never_existed(spine) -> None:
     _projects, _runs, router = spine
 
     assert await router.cancel_run("run-never-was") is False
+
+
+# --- the canonical Workspace fence (#38) ----------------------------------
+
+
+@pytest.fixture
+def fenced():
+    """A router wired the way the Container wires it: against a Workspace
+    store paired with the Project store, so the route refuses a Workspace the
+    canonical store does not own, on a cache hit exactly as on a miss."""
+    projects = InMemoryProjectScopeStore()
+    runs = InMemoryRunStore(project_store=projects)
+    workspaces = InMemoryWorkspaceStore(project_store=projects)
+    router = WorkspaceRoutingAdmitter(
+        runs, projects, default_workspace_id="w-default", workspaces=workspaces
+    )
+    return projects, runs, workspaces, router
+
+
+async def test_an_unknown_workspace_is_refused_before_anything_is_written(fenced) -> None:
+    """`admitter_for` for an id the canonical store does not own refuses, and
+    zero Root and zero Run rows exist for it afterwards (#38 criterion: an
+    unknown Workspace cannot mint Project/Run authority)."""
+    projects, runs, workspaces, router = fenced
+    await workspaces.create(creator_user_id="u-1", name="Known", workspace_id="w-known")
+
+    with pytest.raises(WorkspaceNotFound):
+        await router.admitter_for("w-ghost")
+
+    with pytest.raises(ProjectNotFound):
+        await projects.root_for_workspace("w-ghost")
+    assert await runs.list_by_status(RunStatus.QUEUED, workspace_id="w-ghost") == []
+
+
+async def test_the_task_route_refuses_an_unknown_workspace(fenced) -> None:
+    """The supported task route goes through the router, so a submission
+    naming an unknown Workspace refuses there -- with nothing filed."""
+    _, runs, workspaces, router = fenced
+    await workspaces.create(creator_user_id="u-1", name="Known", workspace_id="w-known")
+    queue = TaskQueue(admitter=router)
+
+    with pytest.raises(WorkspaceNotFound):
+        await queue.submit(TaskCreate(description="Fix the parser"), workspace_id="w-ghost")
+
+    assert await runs.list_by_status(RunStatus.QUEUED, workspace_id="w-ghost") == []
+
+
+async def test_a_binding_cannot_outlive_its_workspace(fenced) -> None:
+    """A Workspace admitted once -- so its admitter is cached -- then deleted,
+    then reused: the router re-checks existence on the cache hit and refuses,
+    filing no new Run and minting no new Root (#38 criterion: a previously
+    cached Workspace deleted, then reused, is refused)."""
+    _, runs, workspaces, router = fenced
+    await workspaces.create(creator_user_id="u-1", name="Doomed", workspace_id="w-doomed")
+
+    first = await router.admitter_for("w-doomed")
+    assert first.workspace_id == "w-doomed"
+    await workspaces.delete("w-doomed")
+
+    with pytest.raises(WorkspaceNotFound):
+        await router.admitter_for("w-doomed")
+
+    task = TaskCreate(description="After the delete")
+    with pytest.raises(WorkspaceNotFound):
+        await router.admit(task, workspace_id="w-doomed")
+    assert await runs.list_by_status(RunStatus.QUEUED, workspace_id="w-doomed") == []
+
+
+async def test_the_default_workspace_is_refused_too_once_deleted(fenced) -> None:
+    """None still resolves to the default -- which is then checked like any
+    other Workspace, because a deployment default is a real canonical row, not
+    an exemption from the fence."""
+    _, _, workspaces, router = fenced
+    await workspaces.create(creator_user_id="u-1", name="Default", workspace_id="w-default")
+    assert (await router.admitter_for(None)).workspace_id == "w-default"
+    await workspaces.delete("w-default")
+
+    with pytest.raises(WorkspaceNotFound):
+        await router.admitter_for(None)

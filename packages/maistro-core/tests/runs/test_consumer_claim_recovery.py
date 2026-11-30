@@ -57,6 +57,9 @@ async def _admit(
     source: str = SCHEDULE_SOURCE,
     nodes: int = 1,
 ) -> str:
+    await container.workspace_store.create(
+        creator_user_id="system", name=workspace, workspace_id=workspace
+    )
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,

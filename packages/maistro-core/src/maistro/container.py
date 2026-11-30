@@ -147,6 +147,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("maistro.container")
 
+#: Owner of the bootstrap row for the deployment-default Workspace (#38). The
+#: default is the instance's own admission scope (`Settings.workspace_id`), not
+#: any user's; its membership must exist for the canonical row to be valid, so
+#: it is owned by this deployment principal rather than by a person.
+_DEPLOYMENT_DEFAULT_WORKSPACE_PRINCIPAL = "system"
+
 #: How many parked Runs `resume_parked_runs` will look at while trying to fill
 #: its work limit. The two are different numbers: every Run parked by a failed
 #: Attempt is permanently ineligible for resumption and sits in the oldest-first
@@ -1540,6 +1546,20 @@ class Container:
         )
 
 
+async def _ensure_default_workspace(workspace_store: WorkspaceStore, workspace_id: str) -> None:
+    """Provision the deployment-default Workspace row once it is missing (#38).
+
+    See the call site for why this ordering is part of the fence, not a
+    convenience beside it.
+    """
+    if await workspace_store.get(workspace_id) is None:
+        await workspace_store.create(
+            creator_user_id=_DEPLOYMENT_DEFAULT_WORKSPACE_PRINCIPAL,
+            name=workspace_id,
+            workspace_id=workspace_id,
+        )
+
+
 def _wire_schedule_admission(
     run_store: RunStore,
     template_store: GraphTemplateStore | None,
@@ -1742,6 +1762,18 @@ async def create_container(
         project_store=project_scope_store,
         pg_pool=pg_pool,
     )
+    # Canonical Workspace fence bootstrap (#38): the deployment default is the
+    # one Workspace every submission that names none lands in, so its row is
+    # provisioned -- through `WorkspaceStore.create`, the same transactional
+    # Workspace+membership+Root path every user Workspace takes (#1121) --
+    # before the authority is attached. `create_root` is idempotent, so the
+    # Root the spine's prime already minted is adopted, not duplicated; on a
+    # restart nothing is rewritten. Without this row the fence below would
+    # refuse the deployment's own default on its first task, which is the
+    # compatible-ordering half of the repair: enforce existence only once the
+    # identity every route resolves actually exists.
+    await _ensure_default_workspace(workspace_store, config.workspace_id)
+    task_admitter.set_workspace_authority(workspace_store)
     node_template_store = await wire_node_template_store(db_pool, pg_pool=pg_pool)
     # Same backend the spine just chose (#1176): claims beside the Runs they
     # reconcile, or the tiers cannot answer a restart the same way.

@@ -113,6 +113,21 @@ class SqliteWorkspaceStore:
             raise TypeError(msg)
         self._conn = conn
         self._project_store: DurableProjectScopeStore = project_store
+        # The canonical existence fence (#38): `create_root` on the paired
+        # Project store refuses a Workspace this store does not own. The fence
+        # runs inside the caller's `BEGIN IMMEDIATE`, the same critical section
+        # this store's `delete` writes in, so on the shared connection a
+        # Workspace is wholly present or wholly gone while any root is minted.
+        self._project_store.set_workspace_existence(self._existence_fence)
+
+    async def _existence_fence(self, workspace_id: str, conn: aiosqlite.Connection) -> bool:
+        """True when this store owns the Workspace (read inside the caller's write)."""
+        async with conn.execute(
+            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = ?",
+            (workspace_id,),
+        ) as cursor:
+            row = await cursor.fetchone()
+        return row is not None
 
     @property
     def project_store(self) -> ProjectScopeStore:

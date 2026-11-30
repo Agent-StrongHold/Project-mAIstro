@@ -84,6 +84,23 @@ class InMemoryWorkspaceStore:
         self._workspaces: dict[str, Workspace] = {}
         self._memberships: dict[tuple[str, str], WorkspaceMembership] = {}
         self.project_store: ProjectScopeStore = project_store or InMemoryProjectScopeStore()
+        # The canonical existence fence (#38): `create_root` on the paired
+        # store refuses a Workspace this store does not own. The reference
+        # store needs no lock for it -- the fence's await never suspends, and
+        # the check-then-insert that follows is straight-line dict work -- so
+        # a concurrent `delete` cannot slide between them on this event loop.
+        setter = getattr(self.project_store, "set_workspace_existence", None)
+        if setter is None:
+            msg = (
+                "InMemoryWorkspaceStore needs a Project store that enforces the canonical "
+                "Workspace fence (#38); pair it with InMemoryProjectScopeStore."
+            )
+            raise TypeError(msg)
+        setter(self._existence_fence)
+
+    async def _existence_fence(self, workspace_id: str, _conn: object) -> bool:
+        """True while this store owns the Workspace."""
+        return workspace_id in self._workspaces
 
     async def create(
         self,

@@ -552,6 +552,9 @@ async def test_compensation_declines_a_run_already_past_queued() -> None:
     from maistro.graph import Graph, Node
 
     container = await _container()
+    await container.workspace_store.create(
+        creator_user_id="system", name="compensation", workspace_id="compensation"
+    )
     project_id = (await container.project_scope_store.create_root("compensation")).project_id
     graph = Graph(
         workspace_id="compensation",
@@ -679,6 +682,9 @@ async def test_a_stranded_admission_from_a_non_chat_source_is_left_alone() -> No
     from maistro.graph import Graph, Node
 
     container = await _container()
+    await container.workspace_store.create(
+        creator_user_id="system", name="non-chat", workspace_id="non-chat"
+    )
     project_id = (await container.project_scope_store.create_root("non-chat")).project_id
     graph = Graph(
         workspace_id="non-chat",
@@ -867,6 +873,9 @@ async def test_a_store_that_ignores_the_source_filter_still_spares_a_foreign_run
     from maistro.graph import Graph, Node
 
     container = await _container()
+    await container.workspace_store.create(
+        creator_user_id="system", name="ignores-filter", workspace_id="ignores-filter"
+    )
     project_id = (await container.project_scope_store.create_root("ignores-filter")).project_id
     graph = Graph(
         workspace_id="ignores-filter",

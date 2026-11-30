@@ -40,6 +40,7 @@ from maistro.projects.scope import (
     ProjectScopeDenied,
     ProjectScopedResource,
 )
+from maistro.projects.scope_store import WorkspaceExistenceFence
 from maistro.runs.evidence_json import json_of, model_of
 
 #: Passes the leaf-first Project purge may take before it gives up. A Workspace
@@ -56,6 +57,14 @@ class PgProjectScopeStore:
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
+        # The paired Workspace store's existence fence (#38). None means this
+        # store is unpaired -- a bare unit fixture -- and keeps the legacy
+        # mint-a-root-for-any-id behaviour; the wiring always pairs.
+        self._workspace_exists: WorkspaceExistenceFence | None = None
+
+    def set_workspace_existence(self, exists: WorkspaceExistenceFence) -> None:
+        """Register the paired Workspace store's existence fence."""
+        self._workspace_exists = exists
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[Any]:
@@ -132,6 +141,20 @@ class PgProjectScopeStore:
         """
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
+        # Canonical existence fence (#38): refuse a Workspace the paired
+        # WorkspaceStore does not own, and take the fence lock on the row while
+        # we hold this transaction, so a concurrent `PgWorkspaceStore.delete`
+        # -- whose first step is the same row's `FOR UPDATE` -- commits wholly
+        # before this insert (fence refuses) or wholly after it (delete purges
+        # the fresh root with its Workspace). Either way no Root outlives a
+        # deleted Workspace. `WorkspaceStore.create` reaches this method inside
+        # its own provisioning transaction, where the fence's plain row read
+        # already sees its own uncommitted insert.
+        fence = self._workspace_exists
+        if fence is not None and not await fence(workspace_id, conn):
+            from maistro.workspaces.model import WorkspaceNotFound
+
+            raise WorkspaceNotFound(workspace_id)
         root = Project(
             workspace_id=workspace_id,
             name="Root",

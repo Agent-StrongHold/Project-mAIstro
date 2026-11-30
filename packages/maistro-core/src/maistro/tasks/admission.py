@@ -45,6 +45,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
     from maistro.projects.scope_store import ProjectScopeStore
     from maistro.runs.store import RunStore
     from maistro.tasks.models import TaskResponse
+    from maistro.workspaces.store import WorkspaceStore
 
 #: How a task's state machine reads on the canonical Run.
 #:
@@ -351,6 +352,7 @@ class WorkspaceRoutingAdmitter:
         *,
         default_workspace_id: str,
         intents: IntentRegistry | None = None,
+        workspaces: WorkspaceStore | None = None,
     ) -> None:
         if not default_workspace_id.strip():
             raise ValueError("default_workspace_id must be a non-empty string")
@@ -359,6 +361,13 @@ class WorkspaceRoutingAdmitter:
         self._default_workspace_id = default_workspace_id
         self._intents = intents
         self._by_workspace: dict[str, TaskRunAdmitter] = {}
+        # The canonical Workspace store this deployment admits against (#38).
+        # Set here or via `set_workspace_authority` when the wiring resolves it
+        # after this router; while unset the router keeps the legacy
+        # mint-a-root-for-any-id behaviour, which is why every production
+        # wiring must set it (the Container does, and the wiring test pins
+        # that).
+        self._workspaces = workspaces
         # Two concurrent first submissions for one Workspace would otherwise
         # both create a Root Project. `create_root` is idempotent, so the
         # damage would be a wasted round-trip rather than two roots — but they
@@ -366,13 +375,34 @@ class WorkspaceRoutingAdmitter:
         # would be thrown away mid-flight.
         self._lock = asyncio.Lock()
 
+    def set_workspace_authority(self, workspaces: WorkspaceStore) -> None:
+        """Attach the canonical Workspace store admissions are validated against (#38).
+
+        Separate from the constructor because the Container wires the execution
+        spine -- and primes the default Workspace -- before the Workspace store
+        is selected; the authority is attached the moment it exists, and the
+        wiring test pins that attachment so the legacy behaviour cannot come
+        back by silent omission.
+        """
+        self._workspaces = workspaces
+
     @property
     def default_workspace_id(self) -> str:
         """The Workspace a submission that names none lands in."""
         return self._default_workspace_id
 
     async def admitter_for(self, workspace_id: str | None = None) -> TaskRunAdmitter:
-        """The bound admitter for one Workspace, building it on first use."""
+        """The bound admitter for one Workspace, building it on first use.
+
+        When a Workspace authority is wired, a Workspace the canonical store
+        does not own is refused -- on a cache hit exactly as on a miss, so a
+        binding outliving its Workspace cannot serve another admission (#38).
+        The refusal precedes every store write, so an unknown Workspace leaves
+        zero Root and zero Run rows; the store-level fence (registered on the
+        Project store when the Workspace store was paired with it) then covers
+        the window between this check and the Root insert, because the fence
+        takes a lock the delete must wait for.
+        """
         # `is None`, not falsiness. An empty string is a *named* Workspace that
         # happens to be blank, and the API documents only None as meaning the
         # default — folding the two together let `?workspace_id=` file into the
@@ -384,6 +414,11 @@ class WorkspaceRoutingAdmitter:
             resolved = workspace_id.strip()
         if not resolved:
             raise ValueError("workspace_id must be a non-empty string")
+        authority = self._workspaces
+        if authority is not None and await authority.get(resolved) is None:
+            from maistro.workspaces.model import WorkspaceNotFound
+
+            raise WorkspaceNotFound(resolved)
         cached = self._by_workspace.get(resolved)
         if cached is not None:
             return cached

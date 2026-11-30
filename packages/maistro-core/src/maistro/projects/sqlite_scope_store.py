@@ -14,6 +14,7 @@ of their own.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -28,6 +29,7 @@ from maistro.projects.scope import (
     ProjectScopeDenied,
     ProjectScopedResource,
 )
+from maistro.projects.scope_store import WorkspaceExistenceFence
 from maistro.sqlite_schema import (
     connection_write_lock,
     execute_schema_script,
@@ -114,7 +116,18 @@ class SqliteProjectScopeStore:
         # same connection takes the identical lock, so its `create_run` scope
         # validation cannot interleave with this store's `delete` ownership
         # check -- the orphaned-Run window the M1-A2 review found.
-        self._write_lock = connection_write_lock(conn)
+        # `conn=None` is the protocol-check sentinel the wiring tests build;
+        # it never writes, so it carries its own private lock.
+        self._write_lock = connection_write_lock(conn) if conn is not None else asyncio.Lock()
+        # The paired Workspace store's existence fence (#38). None means this
+        # store is unpaired -- a bare fixture keeps the legacy
+        # mint-a-root-for-any-id behaviour; the wiring always pairs.
+        self._workspace_exists: WorkspaceExistenceFence | None = None
+
+    def set_workspace_existence(self, exists: WorkspaceExistenceFence) -> None:
+        """Register the paired Workspace store's existence fence."""
+
+        self._workspace_exists = exists
 
     def set_run_owner(self, owns_runs: Callable[[str], Awaitable[bool]]) -> None:
         """Register the predicate `delete()` consults for Run ownership."""
@@ -265,6 +278,20 @@ class SqliteProjectScopeStore:
 
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
+        # Canonical existence fence (#38), evaluated inside the caller's
+        # `BEGIN IMMEDIATE`: the paired WorkspaceStore's delete runs its purge
+        # and its row delete under the same write critical section, so the
+        # fence's read and this insert cannot interleave with a Workspace
+        # deletion -- a Workspace is either wholly present (root mints) or
+        # wholly gone (refused). `WorkspaceStore.create` reaches this method
+        # inside its own provisioning transaction, where the fence sees its own
+        # uncommitted workspace row. NULL here means this store is unpaired --
+        # a bare fixture keeps its legacy mint-a-root-for-any-id behaviour.
+        fence = self._workspace_exists
+        if fence is not None and not await fence(workspace_id, conn):
+            from maistro.workspaces.model import WorkspaceNotFound
+
+            raise WorkspaceNotFound(workspace_id)
         root = Project(
             workspace_id=workspace_id,
             name="Root",

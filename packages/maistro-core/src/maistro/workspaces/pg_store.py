@@ -89,6 +89,29 @@ class PgWorkspaceStore:
             raise TypeError(msg)
         self._pool = pool
         self._project_store: DurableProjectScopeStore = project_store
+        # The canonical existence fence (#38): from here on, `create_root` on
+        # the paired Project store refuses a Workspace this store does not own,
+        # and the `FOR SHARE` below is the lock that makes a concurrent
+        # `delete` commit wholly before (refusal) or wholly after (purge) any
+        # Root the admission mints. `delete` takes the same row `FOR UPDATE`
+        # first, so the two locks order delete-before-insert without deadlock.
+        self._project_store.set_workspace_existence(self._existence_fence)
+
+    async def _existence_fence(self, workspace_id: str, conn: Any) -> bool:
+        """True when this store owns the Workspace, locking the row against delete.
+
+        `FOR SHARE` conflicts with the row lock `delete`'s `FOR UPDATE` takes,
+        so a delete and a root creation that race across two sessions
+        serialize on the Workspace row itself: whoever gets there first wins,
+        and the loser either refuses (row gone) or is purged (root committed
+        before the delete). Called on the caller's own transaction connection,
+        so `create`'s uncommitted Workspace row is visible to its own fence.
+        """
+        locked = await conn.fetchval(
+            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1 FOR SHARE",
+            workspace_id,
+        )
+        return locked is not None
 
     @property
     def project_store(self) -> ProjectScopeStore:
@@ -166,7 +189,16 @@ class PgWorkspaceStore:
         # Purge first, then the Workspace row, in one transaction (#1121).
         # `WorkspaceNotFound` from the row delete rolls the purge back with
         # it, so deleting an absent Workspace touches nothing.
+        #
+        # The `FOR UPDATE` row lock comes first, before the purge (#38): it
+        # fixes the lock order (Workspace row, then Project rows) as the
+        # mirror image of `create_root`'s fence (`FOR SHARE` on the row, then
+        # the Root insert), so a delete and an admission that race cannot
+        # deadlock -- and an admission that lost the race refuses against the
+        # committed absence instead of re-minting a Root for a deleted
+        # Workspace.
         async with self._project_store.transaction() as conn:
+            await self._lock_workspace(conn, workspace_id)
             await self._project_store.purge_workspace_in(conn, workspace_id)
             await self._delete_workspace_row(conn, workspace_id)
 

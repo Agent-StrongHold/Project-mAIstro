@@ -282,6 +282,9 @@ async def test_the_container_composed_node_admits_canonical_work(
 
     container = await _production_container()
     projects = container.project_scope_store
+    await container.workspace_store.create(
+        creator_user_id="system", name="ws-composition", workspace_id="ws-composition"
+    )
     root = await projects.create_root("ws-composition")
     # The parent is a real canonical Run with a NodeRun for the synth node,
     # the way the durable executor would have filed it before dispatching.
