@@ -796,6 +796,74 @@ security-policy, grant, or ledger edits were made.
 Disposition unchanged: **BLOCKED** on the missing accepted owner
 contract.
 
+## Verifier/writer re-validation (job d919c58c, starting HEAD 101e1f001)
+
+Thirteenth-round independent re-check, executed first-hand against the
+tree at `101e1f001` and the fresh GitHub snapshot captured
+2026-11-30T02:57:56–02:59:22Z (`dispatch-context.json` sources 0–50,
+68 API calls). No earlier round's claims were assumed:
+
+- Block re-check on the fresh snapshot: issue #1867 open, body unchanged
+  (5670 chars) still opening "OWNER DECISION REQUIRED — DO NOT DISPATCH
+  IMPLEMENTATION", acceptance 0/5 boxes checked. All 533 comments are
+  `maistro-progress` markers authored by `BlakeMatthews-dev` (the
+  531→533 delta is the prior jobs' started/blocked notices); timeline
+  548 events (533 commented, 8 cross-referenced, 5 labeled, 1
+  milestoned, 1 renamed), every one authored by the automation account
+  — no decision event of any kind.
+- Cross-source scan over all 51 captured sources (parent #51 +
+  comments, #14, #55, #446, #1057, #1064, #1066, #1069, #1152, #1331,
+  #1841/#1954/#1955 with PR reviews/files/checks/statuses, open-PR
+  list): zero accepted owner decision for #1867. Parent #51's
+  adversarial-review comment (2026-11-22) still reads "Do not assign
+  implementation or fabricate an actor until that decision is
+  accepted"; #14's blocker list and #1064 likewise cite the #1867
+  decision as open. Every regex hit for approval/decision language in
+  the other sources resolves to unrelated ADRs or restatements of the
+  open gate.
+- Sync check: `git fetch origin` — `origin/develop` unchanged at
+  `bafac6e83`, which equals the declared base and `git merge-base HEAD
+  origin/develop`; the previous block was therefore not a develop-sync
+  conflict and no merge was needed.
+- Production regression re-verified by direct reads at this tree,
+  unchanged: `_refresh_execution_availability` sets
+  `execution_available=True`/`availability="executable"` gated only on
+  canonical execution owner + durable restore + initialized domain,
+  with no background-authority check (`evolution.py:413-448`);
+  `run_loop` calls `_run_one_cycle()` with no actor
+  (`evolution.py:764-781`); `_run_one_cycle` defaults
+  `actor_principal_id: str | None = None` (`evolution.py:799`) and
+  forwards it through `run_canonical_evolution_cycle` into canonical
+  admission (`evolution_graph.py:1470-1474` `create_run`); the manual
+  route derives the actor from the request
+  (`routes/evolution.py:12-17`) and forwards it (`:175`);
+  `require_admitted_actor` fails closed on absent/blank identity
+  (`packages/maistro-core/src/maistro/runs/store_boundary.py:83-88`).
+  Unattended cadence therefore still guarantees admission refusal
+  ("actor_principal_id is required") while status reports `executable`.
+- Executed validation on this tree (all exit 0):
+  - `uv run ruff check .` — All checks passed.
+  - `uv run ruff format --check .` — 7528 files already formatted.
+  - `uv run pytest packages/hive-conductor/backend/tests/ -q -k
+    evolution` — 165 passed, 16 skipped (identical counts to all prior
+    rounds).
+  - `uv run python scripts/check-doc-links.py` — 0 broken relative
+    links.
+  - `uv run python scripts/check-suite-inventory.py` — exit 0; the
+    listed collection errors are the known services-down extension
+    suites, not inventory drift.
+  - `git diff --check` — clean.
+- No driver `check-*.log` files were supplied for this job (manifest
+  `checks: []`); every validation above was executed directly.
+
+No tests were added or changed this round (docs-only evidence update),
+so there is no suite-inventory delta and no
+`docs/testing/inventory-notes/` entry is required. No runtime,
+security-policy, grant, or ledger edits were made.
+
+Disposition unchanged: **BLOCKED** on the missing accepted owner
+contract.
+
 ## Gate and next action
 
 Follow-on implementation remains explicitly blocked until the accountable owner links an accepted ADR/spec or explicit contract disposition covering the issue's six decision deliverables. The decision must name the implementation owner and bounded follow-on scope. Do not reopen #1066's missing-Container defect, fold in #1331's failed domain-initialization class, alter release scope, or enable unattended execution in this decision-gated change.
