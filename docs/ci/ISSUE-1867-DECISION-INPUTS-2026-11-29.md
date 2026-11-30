@@ -3568,3 +3568,82 @@ criterion and is owner-reserved. Nothing upstream (as of the
 dispatch rounds have now terminated in the same owner-reserved
 block or provider errors. Dispatching again cannot change this
 outcome — the repository owner must record the accepted contract.
+
+## Forty-seventh-round re-validation (job 823c8690, starting HEAD bf4b32b11)
+
+Why the campaign's "no-artifact" cycles produce no commit (new diagnosis,
+from `prior_jobs` in this job's dispatch context): the immediately prior
+job `5d0c4c95`, dispatched at this same HEAD, died before running a single
+command on a provider error — `commandcode/claude-sonnet-5: 400 ... must be
+called via /provider/v1/messages (Anthropic Messages shape)` — and job
+`3289ec79` before it on `gemini-4-hydrogen: 429` quota exhaustion. Those are
+model-endpoint failures, not an approach failure on the issue, and no change
+of strategy on the tree can prevent them. Every job that survived to run
+(`b7e43205`, `fed24271`, `6bc1fe43`) completed and reached the same
+owner-reserved block recorded below.
+
+Previous block re-diagnosed: **not** a develop-sync conflict. Live
+`git fetch origin`: `origin/develop` = `f4579ae07` = declared base =
+merge-base; `HEAD..origin/develop` is empty.
+
+Frozen snapshot (51 sources, captured 2026-11-30T16:25:40Z, served from
+cache aged 101 s, 0 API calls): 622 comments, all authored by
+`BlakeMatthews-dev`, every body begins `<!-- maistro-progress:`; 637
+timeline events, same single account; decision-keyword scan 0 hits; latest
+comment (id 7284219343, 16:09:56Z) equals the issue `updated_at`, so the
+snapshot is complete as of capture. Delta 620 -> 622 is prior rounds' own
+started/blocked notices. Banner verbatim; 5 checkboxes unchecked, 0 checked.
+Cross-references point only at #51, #14, #55, #446, #1064, #1069, #1954,
+#1955. PR #1955 body verbatim: "#1867 remains an owner-decision hold: no
+service actor is selected, unattended cadence is not enabled, and
+readiness/cadence policy is unchanged." Title inspection of the snapshot's
+open-PR list found none naming a background-actor contract (#2498 concerns
+Evolve recovery persistence, not cadence authority); bodies were not read.
+
+In-repo: every Evolve-named ADR/spec is `status: Proposed`
+(ADR-070126-6386; SPEC-070126-9d37, SPEC-202, SPEC-207, the four
+SPEC-070226-* records). Of the accepted ADRs matching
+unattended/background/cadence, only ADR-093 (sandbox posture table lists
+"evolve benchmark harnesses" under `autonomous`, Tier 2) and ADR-073126-c4e1
+(version pin) mention Evolve; neither defines an actor, authority, or
+cadence-readiness contract. ADR-088 and ADR-068 read as recorded above.
+
+Production premise re-verified at this tree (source inspection only):
+`services/evolution.py:764-781` (`run_loop` calls `_run_one_cycle()` with no
+actor), `:799/:803` (actor optional), `:859` (forwards `actor_principal_id`
+into canonical admission), `:413-448` (availability from engine + domain
+only); `services/evolution_graph.py:1470-1472`
+(`owner.run_store.create_run(... actor_principal_id=...)`);
+`runs/store_boundary.py:83-85` (`require_admitted_actor` raises
+`"actor_principal_id is required"`); `routes/evolution.py:12-17,175`
+(manual route forwards the request actor).
+
+Battery executed first-hand (no driver `check-*.log`; `manifest.checks: []`):
+`uv sync --locked --extra dev` ok; `uv run ruff check .` all checks passed;
+`uv run ruff format --check .` 7536 files already formatted; `uv run pytest
+packages/hive-conductor/backend/tests/ -q -k evolution` 165 passed, 16
+skipped; guard
+`test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle`
+1 passed in isolation (asserts `ValueError("actor_principal_id is
+required")` and `composition.calls == []`, i.e. fail-closed with no Run);
+`scripts/check-doc-links.py` 0 broken; `scripts/check-suite-inventory.py`
+21 suites ok; `git diff --check` clean. No tests added or changed (no
+inventory delta); no runtime, security-policy, grant, or ledger edits.
+
+## Gate and next action (forty-seventh round)
+
+Unchanged: the gate stays closed and acceptance criterion 1 remains
+owner-reserved; criteria 2-5 exist on this branch only as unaccepted
+proposals and prohibitions (see the acceptance table above).
+
+Campaign note (recommendation, not a tree change): forty-seven rounds have
+now ended in the same owner-reserved block or in a model-endpoint failure.
+The implement phase is structurally unable to satisfy criterion 1 — the
+issue's own banner forbids dispatching implementation, and a worker that
+selected a principal would become exactly the unauthorized authority this
+issue exists to prevent. The resolution path is for the campaign operator
+to route #1867 to the accountable owner for the decision (or to link an
+already-accepted contract), and to hold the implement phase for this lane
+until the issue's comment census shows non-marker content. The
+provider-endpoint failures (`claude-sonnet-5` 400, `gemini-4-hydrogen` 429)
+are dispatch-infrastructure faults and should be routed as such.
