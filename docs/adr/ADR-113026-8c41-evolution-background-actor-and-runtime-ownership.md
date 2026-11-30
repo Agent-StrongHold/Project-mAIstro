@@ -43,7 +43,7 @@ The Evolution service provides a background cadence that periodically runs evolu
 - How the service interacts with the canonical execution engine for Run execution.
 - How availability and readiness are reported and what guarantees are provided.
 
-This decision records the existing implementation as the approved contract, resolving the owner-gated decision in #51/#1867.
+This proposal records the existing implementation as the decision input for the owner-gated decision in #51/#1867; it does not itself accept that decision (front matter `status: Proposed`), and implementation stays blocked on acceptance per §6.
 
 ## Decision
 
@@ -68,7 +68,9 @@ The Evolution service runs an unattended cadence via a background asyncio task (
 ### 4. Startup, pre-tick and post-refusal behavior
 - **Startup**: `start_evolution()` initializes domain state (or restores from durable store) and starts the recovery cadence. If domain initialization fails, the service logs the error and marks itself unavailable.
 - **Pre-tick**: Before each cycle, the run_loop refreshes execution availability. If unavailable, it logs the reason and breaks the loop (stopping further attempts).
-- **Post-refusal**: After a refused admission (due to missing engine or domain state), the service sets `execution_available` to false and records a reason in `_availability_reason`. No repeatedly attempted guaranteed-impossible background admission occurs.
+- **Post-refusal**: The two refusal classes behave differently, and the distinction is part of the pending owner decision (deliverable 4 of #1867):
+  - *Engine or domain-state refusal* (checked by `_refresh_execution_availability` before each tick and again inside `_run_one_cycle_locked`): the service sets `execution_available` to false and records the reason in `_availability_reason`; on the cadence's next availability check `run_loop` breaks. This class does not repeatedly attempt a guaranteed-impossible cycle.
+  - *Actor refusal at canonical admission* (the unattended case in the current release): with engine and domain state available, every tick still calls `_run_one_cycle()` with no actor, so `create_run()` raises `ValueError("actor_principal_id is required")` via `require_admitted_actor`. `run_loop` catches the failure, logs it, and records `last_cycle_error`; `running` and `execution_available` stay true (`execution_available` reflects engine+domain readiness only) and the cadence re-attempts at the next 300-second tick — fail-closed every time (no Run minted, no model call), but the loop does keep retrying the currently guaranteed-impossible admission. Whether unattended ticks must back off or stop instead of retrying is decision deliverable 4 of #1867 and remains open until this ADR is accepted.
 
 ### 5. Canonical Run provenance and recovery
 - The EvolutionService does not create a private execution authority. Each evolution cycle delegates to `run_canonical_evolution_cycle` in `packages/hive-conductor/backend/services/evolution_graph.py`, which creates a canonical Run using the canonical engine Container.
@@ -95,8 +97,9 @@ No new public interfaces are introduced by this decision. The existing public in
 
 | Condition | Background authority | Manual actor | Engine/domain state | Expected outcome |
 |-----------|----------------------|--------------|---------------------|------------------|
-| Unattended cadence tick | Present | N/A | Available | Admission refused fail-closed (`require_admitted_actor` raises), no Run spawned, no model call; cycle error logged |
-| Unattended cadence tick | Absent | N/A | Unavailable | No Run spawned, service logs unavailability, `_availability_reason` set |
+| Unattended cadence tick | Absent (current release: `run_loop` forwards no actor) | N/A | Available | Admission refused fail-closed at `create_run` (`require_admitted_actor` raises) on every tick; no Run spawned, no model call; error logged and `last_cycle_error` set; `running` and `execution_available` remain true; cadence re-attempts at the next 300-second tick (back-off policy is decision deliverable 4, open) |
+| Unattended cadence tick | N/A | N/A | Unavailable (engine or domain state) | No admission attempt: availability refresh sets `execution_available` false with `_availability_reason`; cadence stops |
+| Unattended cadence tick | Present, owner-approved and forwarded as the actor | N/A | Available | Not reachable in the current release (requires the future ADR update per §6); must yield a properly scoped canonical Run or a fail-closed refusal — exact semantics to be fixed at acceptance |
 | Manual request | N/A | Present | Available | Evolution cycle admitted, canonical Run spawned with request actor |
 | Manual request | N/A | Present | Unavailable | No Run spawned, returns 503 with `_availability_reason` |
 | Manual request | N/A | Absent | Available | No Run spawned, returns 401/403 (authentication failure) |
@@ -116,4 +119,4 @@ Layered contracts per [`engine#ADR-032`](ADR-032-contracts-as-acceptance-criteri
 
 ## History
 
-- 2026-11-30: Proposed to resolve #1867 owner-gated decision by documenting the existing Evolution background actor and runtime ownership contract.
+- 2026-11-30: Proposed as the decision input for the #1867 owner-gated decision by documenting the existing Evolution background actor and runtime ownership contract.
