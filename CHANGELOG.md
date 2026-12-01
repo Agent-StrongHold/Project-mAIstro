@@ -102,6 +102,18 @@ or placeholder-only section.
   `Container.strike_recovery`. `task_policy`, `trust_boundary`, and
   `flag_response` stay CONNECT-parked until honest callers exist.
 
+- **`cross-spawn` command-injection advisory closed in both shipped frontends
+  (#2315).** GHSA-ghv9-86vm-4v8m (critical, CWE-78: command injection on
+  Windows when spawning batch files) reaches `packages/hive-conductor/frontend`
+  and `packages/maistro-canvas/frontend` transitively through
+  `eslint` 9.39.5's `cross-spawn: ^7.0.6`, so both lockfiles resolved
+  `cross-spawn` 7.0.6 and `npm audit` failed the JS supply-chain gate. Both
+  lockfiles now resolve 7.1.2 — inside the range ESLint already declares, so
+  no direct dependency or manifest changed. `npm audit
+  --package-lock-only` reports zero findings in all three tracked surfaces,
+  `scripts/js_dependency_gate.py` and `scripts/npm_audit_gate.py` both pass,
+  and `npm ci --dry-run` accepts each rewritten lockfile.
+
 ### Changed
 
 - **Collaboration stays CONNECT / parked until A2UI (#2323).** Disposition
