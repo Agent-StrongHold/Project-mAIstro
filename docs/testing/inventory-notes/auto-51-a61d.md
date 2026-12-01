@@ -21,10 +21,17 @@ record below.
 ## Verification record (lane L51 recert, base e32765e545, merge 0fb4ac1b3)
 
 Executed at merge commit `0fb4ac1b3`, whose tree is content-identical to the
-declared develop base `e32765e545` (`#2609` readiness contract, an ancestor of
-`develop@f4579ae07bbf` as the 2026-11-30 certification pass requires) except
+declared develop base `e32765e545` (`#2609` readiness contract; it descends
+FROM `develop@f4579ae07bbf` — `git merge-base --is-ancestor f4579ae07bbf
+e32765e545` holds, six commits later — so it satisfies the 2026-11-30
+certification pass's "at `develop@f4579ae07bbf` or later" requirement) except
 this docs-only note. Every citation below was executed in this worktree, not
-inherited:
+inherited, and re-executed at this record's own commit `1901439e1` in the
+recert round: Evolve battery **206 passed, 0 skipped** (PG DSN on the shared
+pg18 `075` server), ruff check/format clean, suite-inventory ok (21 suites),
+execution-lifecycles ok (3 CANONICAL / 6 CONVERGE / 8 DOMAIN / 2 PROJECTION),
+M1 convergence freeze clean vs `e32765e545`, doc links ok, parity `-k evolve`
+2 passed, and the seven named AC tests re-selected individually: 7 passed.
 
 - `uv run ruff check .` / `ruff format --check .`: clean.
 - `scripts/check-suite-inventory.py`: ok (21 suites, 38702 node IDs) after
@@ -95,6 +102,13 @@ Acceptance mapping (issue #51):
   stays usable; fail-closed refusal without a workspace.
 
 Residual (process-side, not executable from this tree): the explicit owner
-acceptance of the #2609 charter contract, the #947 review-thread
-dispositions, and issue closure itself remain maintainer actions; a lane
-verdict does not close #51 (see the 2026-11-30 certification note).
+acceptance of the #2609 charter contract and issue closure itself remain
+maintainer actions; a lane verdict does not close #51 (see the 2026-11-30
+certification note). #947 review threads: 6 of 7 bot threads already carry
+posted dispositions (tracked to #1064/#1065/#1066, fixed by #1299/#1300 and
+the #1064-1065 PR); the seventh — the executor-provenance thread (review
+comment `3900548443`) the issue body deliberately retains on this parent —
+is fixed in this tree with evidence (`evolution_graph.py:1462` admission
+marker, executor merge-over-caller in `durable_runs/executor.py`, assertion
+at `test_evolution_canonical_graph.py:254`), but its GitHub disposition
+reply can only be posted by a maintainer.
