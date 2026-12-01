@@ -12,6 +12,7 @@ production, so each test parses like the loader does.
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,19 @@ from maistro.providers.config import (
 from maistro.providers.errors import ProviderConfigError
 from maistro.providers.router import CostAwareRouter
 from maistro.providers.types import RouterBudget, RoutingTask
+
+# `test_litellm_service_is_db_less_and_config_driven` imports hive's backend
+# `config` module (the consumer side of the rendered MAISTRO_PROVIDER_GATEWAY_KEYS
+# value). CI runs the root suite as `uv run pytest tests/` with only the
+# repo root on sys.path, where `import config` resolves to this repo's
+# `config/` data directory -- a namespace package with no such name. Put the
+# backend directory on sys.path first, exactly like
+# tests/security/test_sentinel_permission_table_armed.py does for the same
+# reason; a module file also beats any namespace-package portion regardless
+# of position, so the import cannot be order-dependent.
+sys.path.insert(
+    0, str(Path(__file__).resolve().parents[1] / "packages" / "hive-conductor" / "backend")
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 LITELLM_CONFIG = ROOT / "litellm_config.yaml"

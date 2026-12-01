@@ -53,3 +53,15 @@ over optional-and-empty (#367), so hive `Settings` carries the raw string and
 object of strings parses to its entries, malformed/non-string JSON refuses at
 startup, and `Settings` construction accepts the rendered empty default (a
 `dict` field refused it).
+
+## Repair round (same lane, head fa8dd6653 + one commit)
+
+`test_litellm_service_is_db_less_and_config_driven` failed under the root
+suite's own invocation (`uv run pytest tests/`): its inline
+`from config import parse_provider_gateway_keys` resolved `config` to this
+repo's `config/` data directory — a namespace package with no such name —
+instead of hive's backend module. Fixed with the path-insertion pattern the
+neighbouring `tests/security/test_sentinel_permission_table_armed.py` already
+uses; no test added, removed, or renamed, so no delta. Proven in both
+single-process orders (root file first / hive suite first) and together with
+the sentinel compose-render suite.
