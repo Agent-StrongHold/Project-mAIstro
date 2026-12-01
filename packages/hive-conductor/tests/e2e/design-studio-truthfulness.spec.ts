@@ -174,8 +174,11 @@ test("Design Studio is the parent surface and never enables fake visual executio
     if (request.url().includes("/v1/canvas/")) canvasRequests.push(request.url());
   });
 
-  await page.goto("/cli/canvas", { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("Design Studio", { exact: true })).toBeVisible();
+  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
+  // Scope to the page heading: the fixed-page editor mounts by default in
+  // poster mode and its safe template legitimately contains the words
+  // "Design Studio" as body text.
+  await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
 
   const artifactTypes = page.getByRole("group", { name: "Design artifact types" });
   for (const mode of [
@@ -235,15 +238,15 @@ test("Design Studio reports unavailable persistence instead of an empty durable 
     await route.fulfill({
       status: 503,
       contentType: "application/json",
-      body: JSON.stringify({ detail: "Design persistence unavailable (DATABASE_URL not set)" }),
+      body: JSON.stringify({ detail: "Design persistence unavailable (no database URL configured)" }),
     });
   });
 
-  await page.goto("/cli/canvas", { waitUntil: "domcontentloaded" });
+  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
 
   const projectsHeader = page.getByText("Persisted Design projects", { exact: true }).locator("..");
   await expect(projectsHeader.getByText("unavailable", { exact: true })).toBeVisible();
-  await expect(page.getByText(/Persisted Design projects are unavailable:.*DATABASE_URL not set/)).toBeVisible();
+  await expect(page.getByText(/Persisted Design projects are unavailable:.*no database URL configured/)).toBeVisible();
   await expect(page.getByText("No persisted Design projects in this scope.", { exact: true })).toHaveCount(0);
 
   // Keep the shared serial browser state truthful for the following catalog test.
@@ -254,7 +257,7 @@ test("Design Studio reports unavailable persistence instead of an empty durable 
 });
 
 test("Deck is a contained Design Studio mode with keyboard-safe editing", async () => {
-  await page.goto("/cli/canvas", { waitUntil: "domcontentloaded" });
+  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
   const artifactTypes = page.getByRole("group", { name: "Design artifact types" });
   await artifactTypes.getByRole("button").filter({ hasText: "Presentation / Deck" }).press("Enter");
   await page.getByLabel("Describe the artifact").fill("A durable execution pitch deck");
@@ -264,7 +267,29 @@ test("Deck is a contained Design Studio mode with keyboard-safe editing", async 
   await expect(page.getByRole("listbox", { name: "Ordered deck pages" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Present" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Export HTML" })).toBeVisible();
-  await expect(page).toHaveURL(/\/cli\/canvas$/);
+  await expect(page).toHaveURL(/\/design-studio$/);
+});
+
+test("fixed-page artifacts rehydrate through the shared boundary", async () => {
+  await page.evaluate(() => {
+    window.localStorage.setItem(
+      "hive_design_studio_fixed_page_artifacts",
+      JSON.stringify({
+        poster: '<h1>Persisted safely</h1><script>window.__designPwned=1</script><img src="http://attacker.invalid/persisted">',
+      }),
+    );
+  });
+
+  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
+  const editor = page.getByTestId("fixed-page-editor");
+  const preview = editor.locator('[contenteditable="true"]');
+  await expect(preview).toContainText("Persisted safely");
+  await expect(preview.locator("script, img, iframe, foreignObject")).toHaveCount(0);
+  await expect(editor).toHaveAttribute("data-trust-recommendation", "review");
+  expect(await page.evaluate(() => window.localStorage.getItem("hive_design_studio_fixed_page_artifacts"))).not.toContain("<script>");
+
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await expect(preview.locator("script, img, iframe, foreignObject")).toHaveCount(0);
 });
 
 test("Design Studio reports optional design-system catalog degradation without hiding usable resources", async () => {
@@ -284,7 +309,7 @@ test("Design Studio reports optional design-system catalog degradation without h
     });
   });
 
-  await page.goto("/cli/canvas", { waitUntil: "domcontentloaded" });
+  await page.goto("/design-studio", { waitUntil: "domcontentloaded" });
 
   const resourceHeader = page.getByText("Design resources", { exact: true }).locator("..");
   await expect(resourceHeader.getByText("degraded", { exact: true })).toBeVisible();
@@ -293,4 +318,24 @@ test("Design Studio reports optional design-system catalog degradation without h
 
   const discovery = page.getByRole("listitem").filter({ hasText: "Design resource discovery" });
   await expect(discovery).toContainText("degraded");
+});
+
+// #95: the implementation-era /cli/canvas path must not be a second product
+// identity. It stays only as a compatibility redirect onto the canonical
+// Design Studio route, and this is the test that keeps it a redirect.
+test("/cli/canvas is a compatibility redirect to the canonical Design Studio route", async () => {
+  await page.goto("/cli/canvas", { waitUntil: "domcontentloaded" });
+  await expect(page).toHaveURL(/\/design-studio$/);
+  await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
+});
+
+// #95: primary navigation uses the canonical Design Studio route, so the
+// product is a first-class destination rather than a path only insiders type.
+test("primary navigation deep-links the canonical Design Studio route", async () => {
+  await page.goto("/home", { waitUntil: "domcontentloaded" });
+  const navLink = page.locator(".icon-sidebar").getByRole("link", { name: "Design Studio" });
+  await expect(navLink).toBeVisible();
+  await navLink.click();
+  await expect(page).toHaveURL(/\/design-studio$/);
+  await expect(page.getByRole("heading", { name: "Design Studio", exact: true })).toBeVisible();
 });

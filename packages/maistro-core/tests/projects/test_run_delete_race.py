@@ -12,7 +12,8 @@ with both operations reporting success.
 
 The repair is the one the connection already demands:
 
-- both stores take the *per-connection* write lock (`connection_write_lock`),
+- both stores take the *per-connection* write lock
+  (`connection_transaction_lock`),
   so the two check-then-act pairs are one critical section in-process --
   the same "exactly one lock per connection" rule `SqliteWorkspaceStore`
   already follows for `create_root`;
@@ -118,7 +119,9 @@ async def test_delete_holds_the_write_section_through_its_run_ownership_check(
 
         delete_task = asyncio.ensure_future(projects.delete(project_id))
         await checked.wait()
-        create_task = asyncio.ensure_future(runs.create_run(_graph(workspace, project_id)))
+        create_task = asyncio.ensure_future(
+            runs.create_run(_graph(workspace, project_id), actor_principal_id="actor-1")
+        )
         await _settle()
         # `delete` holds the connection's write section while it waits inside
         # its ownership check, so `create_run` must not have committed a Run
@@ -164,7 +167,9 @@ async def test_create_run_holds_the_write_section_through_its_scope_validation(
 
         projects.get = pausing_get  # type: ignore[method-assign]
 
-        create_task = asyncio.ensure_future(runs.create_run(_graph(workspace, project_id)))
+        create_task = asyncio.ensure_future(
+            runs.create_run(_graph(workspace, project_id), actor_principal_id="actor-1")
+        )
         await validated.wait()
         delete_task = asyncio.ensure_future(projects.delete(project_id))
         await _settle()
@@ -217,7 +222,9 @@ async def test_a_second_process_cannot_interleave_create_between_check_and_delet
         try:
             projects_b = SqliteProjectScopeStore(conn_b)
             runs_b = SqliteRunStore(conn_b, project_store=projects_b)
-            create_task = asyncio.ensure_future(runs_b.create_run(_graph(workspace, project_id)))
+            create_task = asyncio.ensure_future(
+                runs_b.create_run(_graph(workspace, project_id), actor_principal_id="actor-1")
+            )
             await _settle()
             # The delete side's write transaction is open, so the create side
             # is parked on SQLite's file lock at its own BEGIN IMMEDIATE

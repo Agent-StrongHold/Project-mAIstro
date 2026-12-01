@@ -19,6 +19,7 @@ from maistro.runs.model import TERMINAL_RUN_STATUSES, RunStatus
 from maistro.scheduling.admission import ScheduleRunAdmitter
 from maistro.scheduling.engine import SkipReason
 from maistro.scheduling.model import OverlapPolicy, Schedule
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 pytestmark = [pytest.mark.contract("behavioral")]
 
@@ -42,6 +43,7 @@ from maistro.projects.pg_scope_store import PgProjectScopeStore
 from maistro.runs.pg_store import PgRunStore
 from maistro.scheduling.admission import ScheduleRunAdmitter
 from maistro.scheduling.model import Schedule
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.scheduling.pg_store import PgScheduleStore
 from maistro.testing.postgres import postgres_dsn
 
@@ -100,6 +102,7 @@ async def _definitions(
             cron="0 * * * *",
             graph_template_id=template.template_id,
             overlap_policy=policy,
+            actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
             created_at=NOON - timedelta(days=1),
             last_fired_at=NOON - timedelta(hours=1),
         )
@@ -195,9 +198,17 @@ async def _pg_context(pg_pool: Any, policy: OverlapPolicy) -> tuple[Any, ...]:
     from maistro.projects.pg_scope_store import PgProjectScopeStore
     from maistro.runs.pg_store import PgRunStore
     from maistro.scheduling.pg_store import PgScheduleStore
+    from maistro.workspaces.pg_store import PgWorkspaceStore
 
     workspace = f"winner-crash-{uuid4().hex}"
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope store
+    # verifies Workspace existence before minting a Root, the same way the
+    # container provisions its configured Workspace before the first
+    # admission.
+    await PgWorkspaceStore(pg_pool, project_store=projects).create(
+        creator_user_id="test", name=workspace, workspace_id=workspace
+    )
     root = await projects.create_root(workspace)
     schedules = PgScheduleStore(pg_pool)
     templates, template, schedule = await _definitions(

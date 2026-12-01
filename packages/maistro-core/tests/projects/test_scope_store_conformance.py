@@ -37,6 +37,7 @@ from uuid import uuid4
 import pytest
 
 from maistro.projects.scope import (
+    Project,
     ProjectIntegrityError,
     ProjectMembership,
     ProjectNotEmpty,
@@ -109,7 +110,35 @@ class _PostgresBackend:
     async def store(self):
         from maistro.projects.pg_scope_store import PgProjectScopeStore
 
-        return PgProjectScopeStore(self._pool)
+        class _ProvisionedPgScopes(PgProjectScopeStore):
+            """A PG store whose fresh ids are provisioned like production's.
+
+            #37's fence makes `create_root` refuse a Workspace id nothing
+            canonical owns — including every fresh id this suite mints.
+            Production never calls `create_root` for an unprovisioned id: the
+            container provisions its configured Workspace at startup and
+            Hive's imports provision theirs, so the fence's refusal paths are
+            exercised in the wiring those paths run
+            (tests/persistence/test_workspace_scope_fence_pg.py proves the
+            negative against this same class, unprovisioned). This suite's
+            subject is the tree contract over legitimately owned Workspaces,
+            so the harness provisions each fresh id — the same
+            `canonical_workspaces` row the container would write — before
+            delegating to the real `create_root`.
+            """
+
+            async def create_root(self, workspace_id: str) -> Project:
+                async with self._pool.acquire() as conn:
+                    await conn.execute(
+                        """INSERT INTO canonical_workspaces
+                               (workspace_id, name, created_at, updated_at, payload)
+                           VALUES ($1, $1, now(), now(), '{}'::text::jsonb)
+                           ON CONFLICT (workspace_id) DO NOTHING""",
+                        workspace_id,
+                    )
+                return await super().create_root(workspace_id)
+
+        return _ProvisionedPgScopes(self._pool)
 
     async def close(self) -> None:
         return None
@@ -547,6 +576,30 @@ async def test_a_workspace_with_no_root_reports_not_found(backend) -> None:
 
     with pytest.raises(ProjectNotFound):
         await store.root_for_workspace(_workspace("never-created-"))
+
+
+async def test_an_unknown_project_with_a_principal_is_a_scoped_denial(backend) -> None:
+    """A principal must not learn whether a Project id exists (#1150).
+
+    Resolving before the authority check would let `lineage` and its siblings
+    answer "no such Project" for one id and "not yours" for another, making the
+    store an existence oracle. With an acting principal both collapse to the
+    same scoped denial; without one, `ProjectNotFound` remains the contract.
+    """
+    store = await backend.store()
+    missing = f"proj-{uuid4().hex}"
+
+    with pytest.raises(ProjectScopeDenied, match="Project not found"):
+        await store.lineage(missing, principal_id="principal-1")
+    with pytest.raises(ProjectScopeDenied, match="Project not found"):
+        await store.create(
+            workspace_id=_workspace("never-"),
+            parent_project_id=missing,
+            name="Child",
+            principal_id="principal-1",
+        )
+    with pytest.raises(ProjectNotFound):
+        await store.lineage(missing)
 
 
 # ── validate_required_resources ────────────────────────────────────

@@ -1,0 +1,105 @@
+# Domain pack: training_program (M7-A15, #1614). Skill outcome, audience, and
+# hours explored before produce; a structured curriculum tree as the execute
+# backend. Not an LMS — the judged object is the curriculum: measurable
+# objectives, an ordered sequence, and assessments that fit them.
+pack_id: training_program
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Training Program Pack
+summary: >-
+  Skill outcome, audience, and hours explored before produce; modules and
+  assessments built into a structured curriculum tree on the same canonical
+  loop, evaluated on objective measurability, sequence, and assessment fit.
+explore_focus:
+  - skill_outcome
+  - audience
+  - hours_budget
+execute_backends:
+  - text_artifact_tree
+  - file_artifact_writer
+artifact_kinds:
+  - outcome_statement
+  - audience_profile
+  - hours_budget
+  - curriculum
+  - module_material
+  - assessment_bank
+# The judged artifact: the curriculum (M7-A15, #1614). Module materials live
+# in the tree; the curriculum is the judged object.
+artifact_payload_kind: curriculum
+rubric_dimensions:
+  # Curriculum design v1 (#1614). Weights sum to exactly 1; the scale is 1-5
+  # with the named low/high anchors below; the method defaults to model_judge
+  # — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: objective
+    name: Objective measurability
+    description: Each objective names an observable skill, not an aspiration.
+    weight: 0.24
+    low_anchor: Aspiration
+    high_anchor: Observable skill
+  - dimension_id: sequence
+    name: Sequence
+    description: Module order builds skill step on step, not a topic list.
+    weight: 0.20
+    low_anchor: Topic list
+    high_anchor: Stepwise build
+  - dimension_id: assessment
+    name: Assessment fit
+    description: Each assessment measures the objective it follows, not attendance.
+    weight: 0.18
+    low_anchor: Attendance proxy
+    high_anchor: Measures the objective
+  - dimension_id: audience
+    name: Audience fit
+    description: The program starts where its named audience actually starts.
+    weight: 0.14
+    low_anchor: Wrong room
+    high_anchor: Right starting point
+  - dimension_id: hours
+    name: Time budget honesty
+    description: The hours budget disciplines the scope, not the brochure.
+    weight: 0.12
+    low_anchor: Brochure math
+    high_anchor: Scoped to hours
+  - dimension_id: transfer
+    name: Practice transfer
+    description: Practice in the program transfers to the learner's real work.
+    weight: 0.12
+    low_anchor: Classroom-only
+    high_anchor: Transfers
+fence_points:
+  - explore.accept
+  - execute.park
+  - evaluate.accept
+graph:
+  name: training-program-loop
+  entry_node: explore.skill_outcome
+  nodes:
+    - node_id: explore.skill_outcome
+      kind: pack.explore
+      phase: explore
+      fenced: true
+    - node_id: explore.audience
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.hours_budget
+      kind: pack.explore
+      phase: explore
+    - node_id: execute.build_modules
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+  edges:
+    - [explore.skill_outcome, explore.audience]
+    - [explore.audience, explore.hours_budget]
+    - [explore.hours_budget, execute.build_modules]
+    - [execute.build_modules, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]

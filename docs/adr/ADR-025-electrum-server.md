@@ -29,7 +29,6 @@ history:
 
 # ADR-025: Electrum Server — Medley plugin for household-private Bitcoin backend
 
-**Status:** Deferred
 **Date:** 2026-05-07
 **Depends on:** ADR-023 (Agent Crypto Ops), ADR-029 (Networking Substrate)
 
@@ -100,8 +99,8 @@ class ElectrumServerPlugin:
     def install(self, config: ElectrumConfig) -> None: ...
     def sync_status(self) -> SyncStatus: ...
     def is_chain_current(self) -> bool: ...
-    def get_electrum_endpoint(self) -> str: ...     # for household wallets
-    def get_rpc_endpoint(self) -> str: ...           # localhost-only
+    def get_electrum_endpoint(self) -> str: ...  # for household wallets
+    def get_rpc_endpoint(self) -> str: ...  # localhost-only
 ```
 
 ## Acceptance criteria

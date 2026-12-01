@@ -25,23 +25,27 @@ def _connection_lock(conn: Any) -> asyncio.Lock:
         return lock
 
 
-def connection_write_lock(conn: Any) -> asyncio.Lock:
-    """The one in-process write lock every store on this connection shares.
+def connection_transaction_lock(conn: Any) -> asyncio.Lock:
+    """Return the shared write-transaction guard for one SQLite connection.
 
-    `serialized_schema_upgrade` already keys schema work by connection so two
-    tasks cannot interleave transactions on one aiosqlite connection. The
-    durable stores sharing that connection need the same identity for their
-    *data* writes (#38): `SqliteProjectScopeStore.delete` refuses a Project
-    that owns Runs, and `SqliteRunStore.create_run` validates the Graph's
-    Project before inserting -- two check-then-act pairs over the same tables
-    from two stores. Private locks per store serialize each store against
-    itself and leave the cross-store pair racing (a Run committed after the
-    ownership check, then a Project deleted out from under it: the M1-A2
-    review's orphaned-Run interleaving). Keying by connection makes the pair
-    one critical section in-process; each side's `BEGIN IMMEDIATE` is what a
-    second process sharing the file additionally needs, as #1147 established
-    for the move-cycle window.
+    A SQLite transaction belongs to its connection, not to the store that
+    opened it: when two stores share one connection, the second store's bare
+    ``commit()`` can land between the first store's ``BEGIN IMMEDIATE`` and
+    its final write — committing half of the first store's work and leaving
+    its ``rollback()`` nothing to discard (#327). Stores that hold a
+    transaction across statements therefore either get their own connection
+    or hold this per-connection lock across the whole write (#2506 review:
+    the canonical projection registry must share the canonical EventStore's
+    connection — its registration reads that store's watermark table — so it
+    serializes on this guard with ``append_with_disposition`` instead).
+
+    A store constructed without a connection -- the wiring-refusal fixture
+    ``SqliteProjectScopeStore(None)`` the protocol conformance builds (#38) --
+    is refused by the wiring before any write, so it gets a lock of its own
+    rather than a ``TypeError`` from weak-referencing ``None``.
     """
+    if conn is None:
+        return asyncio.Lock()
     return _connection_lock(conn)
 
 

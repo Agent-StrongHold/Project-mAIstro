@@ -1,15 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/workspaces/test_workspace_store_conformance.py: +4
-  packages/maistro-core/tests/tasks/test_workspace_routing.py: +4
-  packages/maistro-core/tests/test_container_wiring.py: +3 (fixture provisioning)
-  packages/maistro-core/tests/graph/nodes/test_node_composition.py: +1 (fixture provisioning)
-  packages/maistro-core/tests/runs/test_parked_run_resume.py: +2 (fixture provisioning)
-  packages/maistro-core/tests/runs/test_schedule_resume_lease.py: +1 (fixture provisioning)
-  packages/maistro-core/tests/runs/test_consumption.py: +3 (fixture provisioning)
-  packages/maistro-core/tests/runs/test_consumption_node_fidelity.py: +1 (fixture provisioning)
-  packages/maistro-core/tests/runs/test_consumer_claim_recovery.py: +1 (fixture provisioning)
-  packages/maistro-core/tests/test_container_chat_runs.py: +3 (fixture provisioning)
+  packages/maistro-core/tests: +12
 ---
 # m1-38-canonical-workspace-fence
 
@@ -71,3 +62,37 @@ workspaces+projects+routing conformance with `MAISTRO_REQUIRE_PG_LEGS=1`
 against pgvector:pg18 migrated through `alembic upgrade head`: 174 passed /
 5 documented skips, including all three fence tests on the postgres leg.
 mypy strict clean on the changed packages; ruff check/format clean.
+
+## Develop-sync resolution (this round)
+
+The branch's own fence above was superseded by develop's evolved #37
+implementation (arrived with the 1221-commit sync of `origin/develop`
+`f4579ae0`): the canonical existence check now lives inside `create_root`
+itself on every leg — `bind_workspace_store` pairing (memory),
+`SELECT ... FOR UPDATE` on the Workspace row inside `create_root_in` plus the
+`canonical_projects → canonical_workspaces` RESTRICT foreign key (migration
+073, PostgreSQL), and a provisioned-database check under the caller's `BEGIN
+IMMEDIATE` (SQLite); the router re-resolves the Root through `create_root` on
+every admission and drops a stale cached binding; the Container provisions the
+configured Workspace at composition (`_provision_configured_workspace`) and
+proves the fence eagerly via `admitter_for`. This round's resolution takes
+develop's implementation wholesale and re-applies only what develop lacked:
+the SQLite delete/create-run orphan-window closure (see
+`m1-38-run-delete-race-closure`), re-based onto develop's shared
+`connection_transaction_lock`. The routing-side fence tests here were replaced
+by develop's equivalents (in the baseline); this note's delta shrinks to the
+conformance suite's `TestTheCanonicalWorkspaceFence` (+4), whose PostgreSQL
+race leg was adapted to the new RESTRICT foreign key: the raw row-DELETE form
+the leg used to force is now refused outright by the schema, so the leg races
+the store's own purge-then-row delete and asserts the same park-then-refuse
+against the committed absence.
+
+Evidence at the sync-resolution head: full core suite 17528 passed
+(memory/SQLite legs); workspaces+projects+runs+tasks conformance with
+`MAISTRO_REQUIRE_PG_LEGS=1` against a freshly migrated pgvector:pg18 database
+(`alembic upgrade head` to migration 075): all
+`TestTheCanonicalWorkspaceFence` postgres legs green including the adapted
+delete/admit race; regression direction re-proven (`git apply -R` of the
+orphan-window source patch makes all three race tests fail; re-applied, all
+pass); mypy clean with the canonical seven-package command; ruff
+check/format clean tree-wide.

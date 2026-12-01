@@ -1,44 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Play, Square, RefreshCw, Check, X, GitPullRequest, FileCode } from "lucide-react";
 
+import { useUser } from "../App";
 import { PageHeader } from "../components/shared";
+import { classifyFailure, decideRsiReview, fetchJson, outcome, startRsiRun, stopRsiRun, worstFailure } from "../lib/rsi";
+import { type FailureKind, type ModelOption, type PollHealth, type Review, type Run, type RsiStatus, type TestProfile } from "../lib/rsi";
 
 const API = "/v1/rsi";
-
-type RsiStatus = { available: boolean; active_runs: number; total_runs: number };
-type ModelOption = { id: string; label: string; tier: string };
-// A test command the SERVER holds, as its argument vector (#305). The page
-// shows the argv so an operator can see exactly what a profile runs; it
-// sends only the name, and the backend never accepts a command.
-type TestProfile = { name: string; argv: string[] };
-
-type Run = {
-  run_id: string;
-  mode: string;
-  status: string;
-  started_at: string;
-  ended_at: string | null;
-  cycles: number;
-  promotions: number;
-  last_error: string | null;
-  summary: string | null;
-  config: Record<string, unknown>;
-  report_dir: string | null;
-};
-
-type Review = {
-  sha: string;
-  target: string;
-  kind: string;
-  predicted_p: number;
-  theta: number;
-  note: string;
-  features: Record<string, number>;
-  resolved: boolean;
-  decision: string | null;
-  diff?: string;
-  diff_lines?: number;
-};
 
 
 const STATUS_TONE: Record<string, string> = {
@@ -48,7 +16,162 @@ const STATUS_TONE: Record<string, string> = {
   stopped: "text-slate-400",
 };
 
+// ─── resilient polling (#359) ───────────────────────────────────────────────
+// This page used to run two bare `setInterval` + `Promise.all` loops with no
+// catch: one backend outage produced an unhandled rejection every tick,
+// forever, at a fixed cadence, with in-flight requests outliving the page and
+// no notion of tab visibility. Everything below gives both loops one
+// contract:
+//   - failures are caught into a visible health state (unreachable /
+//     server-error / unauthorized, each rendered distinctly) and NEVER clear
+//     the last known data;
+//   - failure delays grow exponentially (interval * 2^failures), are capped,
+//     and carry jitter; any success resets the cadence;
+//   - the loop pauses while the tab is hidden or the browser is offline and
+//     re-kicks on visibilitychange / online;
+//   - at most one poll is in flight, and the next is scheduled only after it
+//     settles — overlap is impossible by construction;
+//   - an unmount (or subject switch) aborts the in-flight request.
+
+const PAGE_POLL_MS = 5_000;
+const REVIEWS_POLL_MS = 4_000;
+const MAX_BACKOFF_MS = 60_000;
+
+/** One self-rescheduling poll loop. `poll` applies fresh data and returns the
+ * worst failure kind it hit (null = healthy); the hook tracks health and
+ * exposes a manual `refresh` that shares the loop's guards and accounting. */
+function useResilientPoll(
+  poll: (signal: AbortSignal) => Promise<FailureKind | null>,
+  options: { intervalMs: number; key?: string | null; enabled?: boolean },
+): { health: PollHealth; refresh: () => void } {
+  const { intervalMs, key, enabled = true } = options;
+  // Re-arming on a new subject resets health during render (React's
+  // recommended key-reset pattern): the previous subject's failure banner
+  // must never show while the new subject's first poll is unanswered.
+  const [armedKey, setArmedKey] = useState(key);
+  const [health, setHealth] = useState<PollHealth>("loading");
+  if (armedKey !== key) {
+    setArmedKey(key);
+    setHealth("loading");
+  }
+  const pollRef = useRef(poll);
+  useEffect(() => {
+    pollRef.current = poll;
+  });
+  const runRef = useRef<((manual: boolean) => void) | null>(null);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let inFlight = false;
+    let rerunPending = false;
+    let failures = 0;
+    let timer: number | null = null;
+    let controller: AbortController | null = null;
+
+    // Bounded exponential backoff: interval * 2^failures capped at
+    // MAX_BACKOFF_MS, taken with 50–100% jitter so a fleet of clients never
+    // re-syncs against a recovering backend. `failures` resets to 0 on any
+    // success, restoring the base cadence.
+    const backoffDelayMs = () => {
+      const base = Math.min(intervalMs * 2 ** failures, MAX_BACKOFF_MS);
+      return base / 2 + Math.random() * (base / 2);
+    };
+
+    const run = async (manual: boolean) => {
+      if (cancelled) return;
+      if (inFlight) {
+        // A trigger landing mid-flight (manual refresh, resume, or the
+        // post-create refresh in startRun) must not be silently dropped: the
+        // response about to settle can predate a just-created run and then
+        // rearm the backoff cadence. Record the demand and let this
+        // request's finally re-kick the loop the moment it settles — the
+        // no-overlap guarantee is untouched.
+        rerunPending = true;
+        return;
+      }
+      // Hidden or offline pauses the loop: return WITHOUT rescheduling. The
+      // resume listener re-kicks it when the tab comes back or the network
+      // does. A manual refresh is an explicit act, so it runs regardless.
+      if (!manual && (document.hidden || !navigator.onLine)) return;
+      // A manual refresh supersedes any armed backoff timer: this run's own
+      // finally rearms the loop from the fresh result, and a leftover timer
+      // would fire an extra poll at the stale (possibly backoff-inflated)
+      // delay on top of that schedule.
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      inFlight = true;
+      controller = new AbortController();
+      try {
+        const failure = await pollRef.current(controller.signal);
+        if (!cancelled) {
+          failures = failure ? failures + 1 : 0;
+          setHealth(failure ?? "ok");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          failures += 1;
+          setHealth(classifyFailure(err));
+        }
+      } finally {
+        inFlight = false;
+        controller = null;
+        // The next poll exists only after this one settled — overlap is
+        // impossible by construction. A recorded rerun fires immediately so
+        // the fresh result decides the cadence; otherwise the delay carries
+        // the backoff.
+        if (!cancelled) {
+          if (rerunPending) {
+            rerunPending = false;
+            timer = window.setTimeout(() => void run(false), 0);
+          } else {
+            timer = window.setTimeout(() => void run(false), backoffDelayMs());
+          }
+        }
+      }
+    };
+    runRef.current = (manual: boolean) => void run(manual);
+
+    const resume = () => {
+      if (cancelled || document.hidden || !navigator.onLine) return;
+      // Poll now instead of waiting out a possibly backoff-inflated timer.
+      // If a poll is in flight run() records a pending rerun and the settled
+      // request's finally re-kicks the loop immediately.
+      if (timer !== null) window.clearTimeout(timer);
+      timer = null;
+      void run(false);
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden) resume();
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("online", resume);
+
+    void run(false);
+
+    return () => {
+      cancelled = true;
+      runRef.current = null;
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("online", resume);
+      if (timer !== null) window.clearTimeout(timer);
+      // No request outlives the page: an in-flight poll dies here.
+      controller?.abort();
+    };
+  }, [enabled, intervalMs, key]);
+
+  const refresh = useCallback(() => {
+    runRef.current?.(true);
+  }, []);
+
+  return { health, refresh };
+}
+
 export default function RSI() {
+  const user = useUser();
+  const canRunRsi = user?.role === "admin";
   const [status, setStatus] = useState<RsiStatus | null>(null);
   const [runs, setRuns] = useState<Run[]>([]);
   const [models, setModels] = useState<ModelOption[]>([]);
@@ -74,91 +197,105 @@ export default function RSI() {
   const [rosterSize, setRosterSize] = useState(1);
   const [scout, setScout] = useState(true);
 
-  const refresh = useCallback(async () => {
+  // Page dashboard poll: status, runs, models, test profiles — under the
+  // resilient contract (#359). allSettled per endpoint: a successful response
+  // still lands during a partial outage, and the worst failure across the
+  // four endpoints becomes the page's health state.
+  const loadDashboard = useCallback(async (signal: AbortSignal): Promise<FailureKind | null> => {
     setLoading(true);
     try {
-      const [s, r, m, p] = await Promise.all([
-        fetch(`${API}/status`),
-        fetch(`${API}/runs`),
-        fetch(`${API}/models`),
-        fetch(`${API}/test-profiles`),
+      const [s, r, m, p] = await Promise.allSettled([
+        fetchJson<RsiStatus>(`${API}/status`, signal),
+        fetchJson<Run[]>(`${API}/runs`, signal),
+        fetchJson<{ models: ModelOption[] }>(`${API}/models`, signal),
+        fetchJson<{ profiles: TestProfile[] }>(`${API}/test-profiles`, signal),
       ]);
-      if (s.ok) setStatus(await s.json());
-      if (r.ok) {
-        const list = (await r.json()) as Run[];
-        setRuns(list.sort((a, b) => (a.started_at < b.started_at ? 1 : -1)));
-      }
-      if (m.ok) {
-        const data = await m.json();
-        setModels(data.models || []);
-      }
-      if (p.ok) {
-        const data = await p.json();
-        const list = (data.profiles || []) as TestProfile[];
-        setProfiles(list);
-        // Only default to a profile that exists. Pre-selecting a name the
-        // deployment does not offer would make the form look ready and the
-        // request fail.
-        setTestProfile((current) => (list.some((x) => x.name === current) ? current : list[0]?.name ?? ""));
-      }
+      let worst = worstFailure(null, outcome(s, (value) => setStatus(value)));
+      worst = worstFailure(
+        worst,
+        outcome(r, (list) => setRuns([...list].sort((a, b) => (a.started_at < b.started_at ? 1 : -1)))),
+      );
+      worst = worstFailure(worst, outcome(m, (data) => setModels(data.models || [])));
+      worst = worstFailure(
+        worst,
+        outcome(p, (data) => {
+          const list = (data.profiles || []) as TestProfile[];
+          setProfiles(list);
+          // Only default to a profile that exists. Pre-selecting a name the
+          // deployment does not offer would make the form look ready and the
+          // request fail.
+          setTestProfile((current) => (list.some((x) => x.name === current) ? current : list[0]?.name ?? ""));
+        }),
+      );
+      return worst;
     } finally {
       setLoading(false);
     }
   }, []);
+  const { health: pageHealth, refresh } = useResilientPoll(loadDashboard, { intervalMs: PAGE_POLL_MS });
 
-  useEffect(() => {
-    refresh();
-    const id = setInterval(refresh, 5000);
-    return () => clearInterval(id);
-  }, [refresh]);
-
-  // poll reviews for selected run
-  useEffect(() => {
-    if (!selectedRun) return;
-    const poll = async () => {
-      const [rev, rlp] = await Promise.all([
-        fetch(`${API}/runs/${selectedRun}/reviews`),
-        fetch(`${API}/runs/${selectedRun}/rlphd`),
+  // Selected run's patch feed, same contract (#359). `key` re-arms the loop
+  // per run; the effect below drops the previous run's patches so a slow feed
+  // can never present stale rows as this run's.
+  const loadReviews = useCallback(
+    async (signal: AbortSignal): Promise<FailureKind | null> => {
+      if (!selectedRun) return null;
+      const [rev, rlp] = await Promise.allSettled([
+        fetchJson<{ kept: Review[]; flagged: Review[] }>(`${API}/runs/${selectedRun}/reviews`, signal),
+        fetchJson<Record<string, unknown>>(`${API}/runs/${selectedRun}/rlphd`, signal),
       ]);
-      if (rev.ok) setReviews(await rev.json());
-      if (rlp.ok) setRlphd(await rlp.json());
-    };
-    poll();
-    const id = setInterval(poll, 4000);
-    return () => clearInterval(id);
-  }, [selectedRun]);
+      // Aborting is how a run switch (key change) or unmark supersedes this
+      // loop. A batch that straddles the switch — one endpoint already
+      // fulfilled, the other rejected by the abort — must not re-apply the
+      // old run's rows over the new run's render-phase reset: drop it whole.
+      if (signal.aborted) return null;
+      let worst = worstFailure(null, outcome(rev, (data) => setReviews(data)));
+      worst = worstFailure(worst, outcome(rlp, (data) => setRlphd(data)));
+      return worst;
+    },
+    [selectedRun],
+  );
+  const { health: reviewsHealth } = useResilientPoll(loadReviews, {
+    intervalMs: REVIEWS_POLL_MS,
+    key: selectedRun,
+    enabled: selectedRun !== null,
+  });
+
+  // A newly selected run starts with a clean feed (render-phase reset, keyed
+  // on the selection): a slow patch feed must never present the previous
+  // run's rows as this run's.
+  const [feedsRun, setFeedsRun] = useState(selectedRun);
+  if (feedsRun !== selectedRun) {
+    setFeedsRun(selectedRun);
+    setReviews({ kept: [], flagged: [] });
+    setRlphd(null);
+  }
 
   const startRun = async () => {
     if (!repoPath || !testProfile) return;
     setStartError("");
     setBusy(true);
     try {
-      const resp = await fetch(`${API}/runs`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "cleanup",
-          repo_path: repoPath,
-          test_profile: testProfile,
-          cycles,
-          agent_turns: agentTurns,
-          model,
-          fitness,
-          genome_models: genomeModels || undefined,
-          roster_size: rosterSize,
-          scout,
-        }),
+      const started = await startRsiRun({
+        mode: "cleanup",
+        repo_path: repoPath,
+        test_profile: testProfile,
+        cycles,
+        agent_turns: agentTurns,
+        model,
+        fitness,
+        genome_models: genomeModels || undefined,
+        roster_size: rosterSize,
+        scout,
       });
-      if (resp.ok) {
-        const run = await resp.json();
-        setSelectedRun(run.run_id);
-        await refresh();
+      if (started.ok) {
+        setSelectedRun(started.runId);
+        refresh();
       } else {
         // The backend refuses a run it cannot contain (#305). Showing the
         // refusal beats a button that appears to do nothing: the operator
         // needs to know the isolated wrapper is the way to run this.
-        const body = await resp.json().catch(() => ({}));
-        setStartError(body.detail || `start refused (${resp.status})`);
+        setStartError(started.detail);
       }
     } finally {
       setBusy(false);
@@ -167,18 +304,13 @@ export default function RSI() {
 
   const decide = async (sha: string, decision: "approve" | "deny", reason?: string) => {
     if (!selectedRun) return;
-    const resp = await fetch(`${API}/runs/${selectedRun}/reviews/${sha}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ decision, reason, repo_path: repoPath }),
-    });
-    if (resp.ok) {
-      const result = await resp.json();
+    const result = await decideRsiReview(selectedRun, sha, decision, repoPath, reason);
+    if (result) {
       // show what Ralph learned
       if (result.weight_delta?.prediction_explanation) {
         const expl = result.weight_delta.prediction_explanation
           .filter((e: { contribution: number }) => Math.abs(e.contribution) > 0.001)
-          .map((e: { feature: string; contribution: number }) => `${e.feature}: ${e.contribution > 0 ? "+" : ""}${e.contribution.toFixed(3)}`)
+          .map((e: { feature?: string; contribution: number }) => `${e.feature}: ${e.contribution > 0 ? "+" : ""}${e.contribution.toFixed(3)}`)
           .join(", ");
         const thetaDelta = result.weight_delta.theta.after - result.weight_delta.theta.before;
         const weightChanges = Object.entries(
@@ -202,13 +334,15 @@ export default function RSI() {
     <div className="mx-auto max-w-6xl space-y-6 p-6">
       <PageHeader
         title="RSI — Recursive Self-Improvement"
-        subtitle="Start a cleanup run, review patches as they land, approve/deny to train Ralph."
+        subtitle={`Start a cleanup run, review patches as they land, approve/deny to train Ralph.${canRunRsi ? "" : " Admin role required for RSI controls."}`}
       />
 
       {/* status + Ralph */}
       <div className="flex flex-wrap items-center gap-4 rounded-lg border border-white/10 bg-slate-900/60 px-4 py-3 text-sm">
-        <span className={`h-2 w-2 rounded-full ${status?.available ? "bg-emerald-400" : "bg-red-400"}`} />
-        <span>{status?.available ? "maistro-rsi available" : "maistro-rsi not installed"}</span>
+        <span className={`h-2 w-2 rounded-full ${status ? (status.available ? "bg-emerald-400" : "bg-red-400") : "bg-slate-500"}`} />
+        {/* "Not installed" is a fact only a real status may state (#359): a
+            poll that cannot answer renders as unknown, never as unavailable. */}
+        <span>{status ? (status.available ? "maistro-rsi available" : "maistro-rsi not installed") : "RSI status unknown"}</span>
         <span className="text-slate-500">·</span>
         <span>{status?.active_runs ?? 0} active</span>
         {rlphd && (
@@ -224,6 +358,25 @@ export default function RSI() {
           Refresh
         </button>
       </div>
+
+      {/* Poll health (#359): the failure states are rendered distinctly from
+          each other and from empty, and none of them clears the last known
+          data rendered above. */}
+      {pageHealth !== "ok" && pageHealth !== "loading" && (
+        <p
+          role="alert"
+          data-testid="rsi-poll-health"
+          data-health={pageHealth}
+          className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+        >
+          {pageHealth === "unreachable" &&
+            "Can't reach the RSI service — showing last known values and retrying with backoff."}
+          {pageHealth === "server-error" &&
+            "The RSI service is returning server errors — showing last known values and retrying with backoff."}
+          {pageHealth === "unauthorized" &&
+            "Your session can't access RSI (unauthorized) — sign in again to resume live updates. Last known values are kept."}
+        </p>
+      )}
 
       {/* start-run form */}
       <section className="space-y-3 rounded-lg border border-white/10 bg-slate-900/60 p-4">
@@ -271,7 +424,7 @@ export default function RSI() {
             <label className="flex items-center gap-2"><input type="checkbox" checked={scout} onChange={(e) => setScout(e.target.checked)} /> Scout</label>
           </div>
         </div>
-        <button onClick={startRun} disabled={busy || !repoPath || !testProfile} className="inline-flex items-center gap-2 rounded bg-sky-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
+        <button onClick={startRun} disabled={!canRunRsi || busy || !repoPath || !testProfile} title={canRunRsi ? "Start RSI run" : "Admin role required for RSI controls"} className="inline-flex items-center gap-2 rounded bg-sky-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-40">
           <Play className="h-4 w-4" />{busy ? "Starting…" : "Start run"}
         </button>
         {startError && (
@@ -284,7 +437,17 @@ export default function RSI() {
       {/* runs list */}
       <section className="space-y-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Runs</h2>
-        {runs.length === 0 && <p className="text-sm text-slate-500">No runs yet.</p>}
+        {/* Empty (healthy, zero runs) is distinct from loading and from a
+            poll that cannot answer (#359). */}
+        {runs.length === 0 && (
+          <p className="text-sm text-slate-500">
+            {pageHealth === "ok"
+              ? "No runs yet."
+              : pageHealth === "loading"
+                ? "Loading runs…"
+                : "No runs loaded yet — see the poll status above."}
+          </p>
+        )}
         {runs.map((r) => (
           <div key={r.run_id} className="flex items-stretch gap-2">
             <button
@@ -306,9 +469,10 @@ export default function RSI() {
               <button
                 type="button"
                 aria-label={`Stop run ${r.run_id}`}
-                title={`Stop run ${r.run_id}`}
-                onClick={() => { fetch(`${API}/runs/${r.run_id}/stop`, { method: "POST" }); }}
-                className="rounded-lg border border-white/10 bg-slate-900/60 px-3 text-red-300 hover:bg-slate-800/60"
+                title={canRunRsi ? `Stop run ${r.run_id}` : "Admin role required for RSI controls"}
+                disabled={!canRunRsi}
+                onClick={() => { if (canRunRsi) stopRsiRun(r.run_id); }}
+                className="rounded-lg border border-white/10 bg-slate-900/60 px-3 text-red-300 hover:bg-slate-800/60 disabled:opacity-40"
               >
                 <Square className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -330,6 +494,22 @@ export default function RSI() {
             <span className="text-xs text-amber-400">{allReviews.filter((r) => !r.resolved).length} pending</span>
           </div>
 
+          {reviewsHealth !== "ok" && reviewsHealth !== "loading" && (
+            <p
+              role="alert"
+              data-testid="rsi-reviews-health"
+              data-health={reviewsHealth}
+              className="rounded border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+            >
+              {reviewsHealth === "unreachable" &&
+                "Can't reach the patch feed for this run — retrying with backoff; the patches shown are the last known ones."}
+              {reviewsHealth === "server-error" &&
+                "The patch feed is returning server errors — retrying with backoff; the patches shown are the last known ones."}
+              {reviewsHealth === "unauthorized" &&
+                "Your session can't read this run's patch feed (unauthorized) — sign in again to resume."}
+            </p>
+          )}
+
           {allReviews.length === 0 && (
             <p className="text-sm text-slate-500">
               {activeRun.status === "running" ? "Waiting for the first promotion…" : "No promotions in this run."}
@@ -337,7 +517,7 @@ export default function RSI() {
           )}
 
           {allReviews.map((rev) => (
-            <PatchCard key={rev.sha} review={rev} onDecide={decide} />
+            <PatchCard key={rev.sha} review={rev} onDecide={decide} canRunRsi={canRunRsi} />
           ))}
         </section>
       )}
@@ -345,7 +525,7 @@ export default function RSI() {
   );
 }
 
-function PatchCard({ review, onDecide }: { review: Review; onDecide: (sha: string, d: "approve" | "deny", reason?: string) => void }) {
+function PatchCard({ review, onDecide, canRunRsi }: { review: Review; onDecide: (sha: string, d: "approve" | "deny", reason?: string) => void; canRunRsi: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [reason, setReason] = useState("");
   const [showReason, setShowReason] = useState(false);
@@ -369,10 +549,10 @@ function PatchCard({ review, onDecide }: { review: Review; onDecide: (sha: strin
           </span>
         ) : (
           <div className="flex gap-2">
-            <button onClick={() => onDecide(review.sha, "approve", reason || undefined)} className="inline-flex items-center gap-1 rounded bg-emerald-600/80 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500">
+            <button onClick={() => onDecide(review.sha, "approve", reason || undefined)} disabled={!canRunRsi} title={canRunRsi ? "Approve promotion" : "Admin role required for RSI controls"} className="inline-flex items-center gap-1 rounded bg-emerald-600/80 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-500">
               <Check className="h-3.5 w-3.5" /> Approve + PR
             </button>
-            <button onClick={() => setShowReason(!showReason)} className="inline-flex items-center gap-1 rounded bg-red-600/80 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">
+            <button onClick={() => setShowReason(!showReason)} disabled={!canRunRsi} title={canRunRsi ? "Deny promotion" : "Admin role required for RSI controls"} className="inline-flex items-center gap-1 rounded bg-red-600/80 px-3 py-1 text-xs font-medium text-white hover:bg-red-500">
               <X className="h-3.5 w-3.5" /> Deny
             </button>
           </div>
@@ -397,7 +577,7 @@ function PatchCard({ review, onDecide }: { review: Review; onDecide: (sha: strin
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
-          <button onClick={() => onDecide(review.sha, "deny", reason || undefined)} className="rounded bg-red-600 px-3 py-1 text-xs text-white">
+          <button onClick={() => onDecide(review.sha, "deny", reason || undefined)} disabled={!canRunRsi} title={canRunRsi ? "Deny promotion" : "Admin role required for RSI controls"} className="rounded bg-red-600 px-3 py-1 text-xs text-white">
             Confirm deny
           </button>
         </div>

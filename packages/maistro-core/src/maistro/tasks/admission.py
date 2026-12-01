@@ -33,9 +33,11 @@ import asyncio
 from typing import TYPE_CHECKING, Any, Protocol
 
 from maistro.observability.correlation import current_execution_context
-from maistro.runs.admission import admit_direct_work
+from maistro.runs.admission import admit_direct_work, direct_work_graph
+from maistro.runs.cancellation import CancellationReceipt
 from maistro.runs.lifecycle import RUN_TRANSITIONS, InvalidLifecycleTransition
-from maistro.runs.model import TERMINAL_RUN_STATUSES, RunStatus
+from maistro.runs.model import TERMINAL_RUN_STATUSES, Run, RunStatus
+from maistro.runs.sources import ADMISSION_SOURCE
 from maistro.runs.task_kinds import resolve_direct_work
 from maistro.tasks.idempotency import IDEMPOTENCY_KEY_PROVENANCE
 from maistro.tasks.models import TaskStatus
@@ -43,9 +45,10 @@ from maistro.tasks.models import TaskStatus
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from maistro.agents.intents import IntentRegistry
     from maistro.projects.scope_store import ProjectScopeStore
+    from maistro.runs.model import Run
     from maistro.runs.store import RunStore
     from maistro.tasks.models import TaskResponse
-    from maistro.workspaces.store import WorkspaceStore
+    from maistro.tasks.pg_admission import PgRootAdmissionCoordinator
 
 #: How a task's state machine reads on the canonical Run.
 #:
@@ -117,9 +120,111 @@ class TaskAdmitter(Protocol):
         """Advance the Run to match a task transition. False if it refused."""
         ...
 
-    async def cancel_run(self, run_id: str) -> bool:
-        """Cancel the canonical Run and signal its physical Attempt owner."""
+    async def lookup_run(self, run_id: str) -> Run | None:
+        """The canonical Run behind a receipt, or None when it does not exist.
+
+        The projection half of the receipt contract (#849): when the Run
+        refuses a transition the queue reads the Run's actual state here and
+        reconciles the receipt to it, so a refusal can never leave a receipt
+        telling a story its execution identity has already superseded. Returns
+        None for a missing Run — which is itself a fact the queue must record
+        on the receipt rather than leave stranded.
+        """
         ...
+
+    async def find_task_run(self, task_id: str) -> Run | None:
+        """The Run admitted for one task receipt id (#1690), or None.
+
+        The cross-replica half of the same projection contract: a replica that
+        never accepted the `POST /tasks` still owes `GET /tasks/{id}` an
+        answer, and the Run — committed before the accepting replica answered
+        202 — is the admission fact any replica can resolve it from. None
+        means no Run claims the id; callers decide what that is worth, exactly
+        as they do for a `lookup_run` miss.
+        """
+        ...
+
+    async def cancel_run(self, run_id: str) -> bool:
+        """Cancel the canonical Run and signal its physical Attempt owner.
+
+        Returns True only when the Run itself reached CANCELLED through the
+        canonical Run/Attempt service — a local no-op is not a cancellation.
+
+        Compatibility (#1338): this member joined the protocol after ``admit``
+        and ``record_transition``, so a downstream adapter compiled against
+        the earlier two-method shape remains a valid *runtime* citizen. The
+        queue probes the capability with ``getattr`` and, for an adapter
+        without it, refuses to cancel that adapter's admitted work — the
+        receipt stays open, the Run keeps its owner, and the refusal is
+        logged — rather than raising ``AttributeError`` or terminalizing
+        work nothing signalled. Implement the member to make cancellation
+        physically reach admitted Runs; leaving it absent opts out of
+        physical cancellation, visibly (cancel refuses), never silently.
+        """
+        ...
+
+    async def cancel_run_receipt(self, run_id: str) -> CancellationReceipt | None:
+        """The physical evidence behind one canonical cancellation (#1242).
+
+        ``cancel_run``'s bool says the *logical fence* is durable; it cannot
+        say whether the provider stopped, and a caller that renders "cancelled"
+        from it is rendering a stop nobody proved. This member returns the
+        receipt that separates the two.
+
+        Optional, probed with ``getattr`` exactly like ``cancel_run`` was
+        (#1338): an adapter that predates it keeps working, and the queue then
+        reports ``UNCERTAIN`` for its admitted work rather than borrowing a
+        confidence it has no evidence for. ``None`` means the Run was not
+        found, which callers read as they read a ``lookup_run`` miss.
+        """
+        ...
+
+
+def _admission_provenance(task: TaskResponse) -> dict[str, Any]:
+    """The provenance every admitted task Run carries.
+
+    Identity evidence (#1057) leads: the originating principal and the
+    service principal acting for it are recorded as separate claims, never
+    one collapsed into the other, so an auditor reading the Run sees
+    "service principal acting for user principal". Delegation id and actor
+    kind ride along so the assertion is reconstructible from the Run alone.
+    """
+    # This snapshot is committed with the QUEUED Run. Recovery must not
+    # depend on the best-effort TaskRecord or process-local receipt (#1114)
+    # — and it carries the #1057 identity claims with it, so the originating
+    # principal survives a restart that outlives every receipt projection.
+    provenance: dict[str, Any] = {
+        TASK_ID_KEY: task.task_id,
+        TASK_PAYLOAD_KEY: task.model_dump(mode="json"),
+    }
+    if task.session_id:
+        provenance[SESSION_ID_KEY] = task.session_id
+    if task.user_id:
+        provenance["user_id"] = task.user_id
+    if task.service_principal_id:
+        provenance["service_principal_id"] = task.service_principal_id
+    if task.delegation_id:
+        provenance["delegation_id"] = task.delegation_id
+    if task.actor_kind:
+        provenance["actor_kind"] = task.actor_kind
+    # The request that submitted this task, read off the ambient context
+    # rather than a TaskCreate/TaskResponse field (#1063): admit() runs
+    # inside the same coroutine chain RequestIDMiddleware bound it in
+    # (HTTP submission), or whatever a background caller explicitly
+    # bound (scheduled admission) -- either way, one vocabulary, not a
+    # second correlation path threaded through the task's own body.
+    request_id = current_execution_context().request_id
+    if request_id:
+        provenance[REQUEST_ID_KEY] = request_id
+    if task.idempotency_key:
+        # The caller's explicit key, on the Run (#1176): the claim store is
+        # the reconciliation mechanism, but an auditor correlating a retry
+        # storm reads the Run, so the key the caller chose is recorded
+        # where the admission it produced lives. Derived keys are absent —
+        # the derivation is admission machinery, not something the caller
+        # said.
+        provenance[IDEMPOTENCY_KEY_PROVENANCE] = task.idempotency_key
+    return provenance
 
 
 class TaskRunAdmitter:
@@ -133,6 +238,7 @@ class TaskRunAdmitter:
         project_id: str | None = None,
         project_store: ProjectScopeStore | None = None,
         intents: IntentRegistry | None = None,
+        coordinator: PgRootAdmissionCoordinator | None = None,
     ) -> None:
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
@@ -146,6 +252,12 @@ class TaskRunAdmitter:
         self._project_id = project_id
         self._projects = project_store
         self._intents = intents
+        # The atomic admission lane (#1845): composition wires the shared pool
+        # and the Run store's connection-owned insert into one coordinator;
+        # this admitter contributes only its Workspace/Project binding through
+        # `prepare_run`. None keeps the legacy two-commit path for tiers that
+        # carry no coordinator (in-memory, SQLite).
+        self._coordinator = coordinator
         # Whether dispatch on this store is claimed atomically with its
         # physical evidence (#544, #1114). On a claiming store the Run's
         # QUEUED->RUNNING write belongs to `claim_consumer_run` — the same
@@ -171,6 +283,49 @@ class TaskRunAdmitter:
         """The single Workspace this admitter files work in."""
         return self._workspace_id
 
+    async def admission_scope(self, workspace_id: str | None = None) -> tuple[str, str]:
+        """Return the immutable Workspace/Project binding for admission keys."""
+        self._require_own_workspace(workspace_id)
+        return self._workspace_id, await self._resolve_project_id()
+
+    @property
+    def coordinator(self) -> PgRootAdmissionCoordinator | None:
+        """The atomic admission coordinator, when this tier carries one."""
+        return self._coordinator
+
+    def _require_own_workspace(self, workspace_id: str | None) -> None:
+        if workspace_id is not None and workspace_id != self._workspace_id:
+            raise WorkspaceNotAdmissible(
+                f"admitter is bound to Workspace {self._workspace_id!r} and cannot "
+                f"admit into {workspace_id!r}"
+            )
+
+    async def prepare_run(self, task: TaskResponse) -> Run:
+        """Build this task's canonical Run without writing anything.
+
+        Preparation runs before the coordinator opens its transaction because
+        Project resolution may acquire a separate connection.
+        """
+        work = resolve_direct_work(
+            description=task.description,
+            task_type=task.task_type,
+            agent_id=task.agent_id,
+            registry=self._intents,
+        )
+        return await self._runs.prepare_run(  # type: ignore[attr-defined,no-any-return]
+            direct_work_graph(
+                workspace_id=self._workspace_id,
+                project_id=await self._resolve_project_id(),
+                node_type=work.node_type,
+                name=work.name,
+                parameters=work.parameters,
+                description=task.description,
+            ),
+            actor_principal_id=task.user_id or None,
+            provenance={**_admission_provenance(task), ADMISSION_SOURCE: TASK_QUEUE_SOURCE},
+            initial_status=RunStatus.QUEUED,
+        )
+
     async def admit(self, task: TaskResponse, *, workspace_id: str | None = None) -> str:
         """Admit one queued task as a Run and return its ``run_id``.
 
@@ -180,44 +335,14 @@ class TaskRunAdmitter:
         Workspace, and silently filing the work in the bound one would put a
         Run in a Project its submitter never named.
         """
-        if workspace_id is not None and workspace_id != self._workspace_id:
-            raise WorkspaceNotAdmissible(
-                f"admitter is bound to Workspace {self._workspace_id!r} and cannot "
-                f"admit into {workspace_id!r}"
-            )
+        self._require_own_workspace(workspace_id)
         work = resolve_direct_work(
             description=task.description,
             task_type=task.task_type,
             agent_id=task.agent_id,
             registry=self._intents,
         )
-        provenance: dict[str, Any] = {
-            TASK_ID_KEY: task.task_id,
-            # This snapshot is committed with the QUEUED Run. Recovery must not
-            # depend on the best-effort TaskRecord or process-local receipt.
-            TASK_PAYLOAD_KEY: task.model_dump(mode="json"),
-        }
-        if task.session_id:
-            provenance[SESSION_ID_KEY] = task.session_id
-        if task.user_id:
-            provenance["user_id"] = task.user_id
-        # The request that submitted this task, read off the ambient context
-        # rather than a TaskCreate/TaskResponse field (#1063): admit() runs
-        # inside the same coroutine chain RequestIDMiddleware bound it in
-        # (HTTP submission), or whatever a background caller explicitly
-        # bound (scheduled admission) -- either way, one vocabulary, not a
-        # second correlation path threaded through the task's own body.
-        request_id = current_execution_context().request_id
-        if request_id:
-            provenance[REQUEST_ID_KEY] = request_id
-        if task.idempotency_key:
-            # The caller's explicit key, on the Run (#1176): the claim store is
-            # the reconciliation mechanism, but an auditor correlating a retry
-            # storm reads the Run, so the key the caller chose is recorded
-            # where the admission it produced lives. Derived keys are absent —
-            # the derivation is admission machinery, not something the caller
-            # said.
-            provenance[IDEMPOTENCY_KEY_PROVENANCE] = task.idempotency_key
+        provenance = _admission_provenance(task)
         run = await admit_direct_work(
             self._runs,
             workspace_id=self._workspace_id,
@@ -249,6 +374,19 @@ class TaskRunAdmitter:
         except ValueError:
             return False
         return updated.status is RunStatus.CANCELLED
+
+    async def cancel_run_receipt(self, run_id: str) -> CancellationReceipt | None:
+        """Cancel through the canonical service and return its evidence."""
+        from maistro.runs.service import RunExecutionService
+        from maistro.runtime import PythonExecutionRuntime
+
+        try:
+            return await RunExecutionService(
+                store=self._runs,
+                runtime=PythonExecutionRuntime(),
+            ).cancel_run_receipt(run_id)
+        except ValueError:
+            return None
 
     async def record_transition(
         self,
@@ -315,6 +453,34 @@ class TaskRunAdmitter:
             return False
         return True
 
+    async def run_for_task_receipt(self, task_id: str) -> str | None:
+        """The Run this admitter minted for one task receipt, or None.
+
+        The discovery seam behind admission idempotency (#1176): ``admit``
+        stamps the receipt id into the Run's provenance, so a claimant that
+        died between minting and recording leaves a Run that is *findable* by
+        the receipt its claim announced — which is what lets a retry resolve
+        the existing Run instead of minting a second one. None means no Run
+        names the receipt: it was never minted, and the claim may be taken
+        over safely.
+        """
+        run = await self._runs.find_run_by_task_receipt(task_id)
+        return run.run_id if run is not None else None
+
+    async def lookup_run(self, run_id: str) -> Run | None:
+        """The canonical Run behind a receipt, or None when it does not exist."""
+        return await self._runs.get_run(run_id)
+
+    async def find_task_run(self, task_id: str) -> Run | None:
+        """The Run admitted for one task receipt id (#1690), or None.
+
+        Scoped to this queue's own admission source: the ``task_id``
+        provenance key is written by the task admission path, and a foreign
+        Run that happened to carry the same key must never answer a task
+        receipt read.
+        """
+        return await self._runs.find_run_by_task_id(task_id, admission_source=TASK_QUEUE_SOURCE)
+
     def _is_phase_only_transition(self, current: RunStatus, target: RunStatus) -> bool:
         """Whether a RUNNING target is only a phase of an in-flight execution.
 
@@ -352,7 +518,7 @@ class WorkspaceRoutingAdmitter:
         *,
         default_workspace_id: str,
         intents: IntentRegistry | None = None,
-        workspaces: WorkspaceStore | None = None,
+        coordinator: PgRootAdmissionCoordinator | None = None,
     ) -> None:
         if not default_workspace_id.strip():
             raise ValueError("default_workspace_id must be a non-empty string")
@@ -360,31 +526,36 @@ class WorkspaceRoutingAdmitter:
         self._projects = project_store
         self._default_workspace_id = default_workspace_id
         self._intents = intents
-        self._by_workspace: dict[str, TaskRunAdmitter] = {}
-        # The canonical Workspace store this deployment admits against (#38).
-        # Set here or via `set_workspace_authority` when the wiring resolves it
-        # after this router; while unset the router keeps the legacy
-        # mint-a-root-for-any-id behaviour, which is why every production
-        # wiring must set it (the Container does, and the wiring test pins
-        # that).
-        self._workspaces = workspaces
+        # One coordinator per process, shared by every bound admitter: it owns
+        # the pool and the SQL, not any Workspace (#1845).
+        self._coordinator = coordinator
+        # Workspace id -> (Root Project id the admitter was built for, admitter).
+        # The pair, not the admitter alone, because a cached admitter is only as
+        # valid as the Root it was resolved against: if the Root under the same
+        # Workspace id ever changes, the cached admitter must be rebuilt, not
+        # reused (#37).
+        self._by_workspace: dict[str, tuple[str, TaskRunAdmitter]] = {}
         # Two concurrent first submissions for one Workspace would otherwise
         # both create a Root Project. `create_root` is idempotent, so the
         # damage would be a wasted round-trip rather than two roots — but they
         # would also build two admitters, and the loser's cached project_id
         # would be thrown away mid-flight.
         self._lock = asyncio.Lock()
-
-    def set_workspace_authority(self, workspaces: WorkspaceStore) -> None:
-        """Attach the canonical Workspace store admissions are validated against (#38).
-
-        Separate from the constructor because the Container wires the execution
-        spine -- and primes the default Workspace -- before the Workspace store
-        is selected; the authority is attached the moment it exists, and the
-        wiring test pins that attachment so the legacy behaviour cannot come
-        back by silent omission.
-        """
-        self._workspaces = workspaces
+        # One admitter bound straight to the shared Run store, for the
+        # Workspace-independent existing-run operations only (#37 review).
+        # Those never resolve a Workspace — the Run exists and names its own
+        # Project — so they must not route through `admitter_for(None)`, whose
+        # canonical-existence fence refuses a default Workspace deleted after
+        # startup (the deletion APIs allow that when it owns no Runs) and
+        # would strand transitions and lookups for Runs living elsewhere. No
+        # admission path reaches this admitter, so its never-resolved Project
+        # binding is inert; it exists to keep one implementation of the
+        # refusal semantics rather than a second copy per call site.
+        self._existing_runs = TaskRunAdmitter(
+            run_store,
+            workspace_id=self._default_workspace_id.strip(),
+            project_store=project_store,
+        )
 
     @property
     def default_workspace_id(self) -> str:
@@ -394,14 +565,15 @@ class WorkspaceRoutingAdmitter:
     async def admitter_for(self, workspace_id: str | None = None) -> TaskRunAdmitter:
         """The bound admitter for one Workspace, building it on first use.
 
-        When a Workspace authority is wired, a Workspace the canonical store
-        does not own is refused -- on a cache hit exactly as on a miss, so a
-        binding outliving its Workspace cannot serve another admission (#38).
-        The refusal precedes every store write, so an unknown Workspace leaves
-        zero Root and zero Run rows; the store-level fence (registered on the
-        Project store when the Workspace store was paired with it) then covers
-        the window between this check and the Root insert, because the fence
-        takes a lock the delete must wait for.
+        Every call — cache hit included — re-resolves the Workspace's Root
+        Project through ``create_root`` first (#37). ``create_root`` is
+        create-or-return, so for a live Workspace this is the read that keeps
+        the cache honest; for an unknown, deleted or otherwise unowned
+        Workspace id it refuses before anything is written, so a submission
+        that names a Workspace which does not exist canonically — including
+        one deleted after this process cached its admitter — fails BEFORE any
+        Project or Run row is minted, and the stale cached admitter is
+        dropped rather than served.
         """
         # `is None`, not falsiness. An empty string is a *named* Workspace that
         # happens to be blank, and the API documents only None as meaning the
@@ -414,27 +586,41 @@ class WorkspaceRoutingAdmitter:
             resolved = workspace_id.strip()
         if not resolved:
             raise ValueError("workspace_id must be a non-empty string")
-        authority = self._workspaces
-        if authority is not None and await authority.get(resolved) is None:
-            from maistro.workspaces.model import WorkspaceNotFound
-
-            raise WorkspaceNotFound(resolved)
         cached = self._by_workspace.get(resolved)
         if cached is not None:
-            return cached
+            root = await self._projects.create_root(resolved)
+            if root.project_id == cached[0]:
+                return cached[1]
+            # The Root under this id changed while the admitter sat cached: a
+            # Workspace that was torn down and re-provisioned, or a scope store
+            # that lost its tree. The cached admitter points at a Root nothing
+            # else considers canonical — drop it and rebuild below. The pop is
+            # guarded: only the stale entry this call decided against may be
+            # dropped, or racing re-resolutions would evict each other's
+            # already-rebuilt entries and stack one admitter per caller.
+            async with self._lock:
+                if self._by_workspace.get(resolved) is cached:
+                    self._by_workspace.pop(resolved, None)
+        else:
+            root = await self._projects.create_root(resolved)
         async with self._lock:
             cached = self._by_workspace.get(resolved)
-            if cached is not None:
-                return cached
-            root = await self._projects.create_root(resolved)
+            if cached is not None and cached[0] == root.project_id:
+                return cached[1]
             admitter = TaskRunAdmitter(
                 self._runs,
                 workspace_id=resolved,
                 project_id=root.project_id,
                 intents=self._intents,
+                coordinator=self._coordinator,
             )
-            self._by_workspace[resolved] = admitter
+            self._by_workspace[resolved] = (root.project_id, admitter)
             return admitter
+
+    async def admission_scope(self, workspace_id: str | None = None) -> tuple[str, str]:
+        """Return the routed Workspace and its canonical Root Project."""
+        admitter = await self.admitter_for(workspace_id)
+        return await admitter.admission_scope()
 
     async def admit(self, task: TaskResponse, *, workspace_id: str | None = None) -> str:
         """Admit one task into the Workspace the submission named."""
@@ -455,6 +641,19 @@ class WorkspaceRoutingAdmitter:
             return False
         return updated.status is RunStatus.CANCELLED
 
+    async def cancel_run_receipt(self, run_id: str) -> CancellationReceipt | None:
+        """Cancel through the shared canonical store, as ``cancel_run`` does."""
+        from maistro.runs.service import RunExecutionService
+        from maistro.runtime import PythonExecutionRuntime
+
+        try:
+            return await RunExecutionService(
+                store=self._runs,
+                runtime=PythonExecutionRuntime(),
+            ).cancel_run_receipt(run_id)
+        except ValueError:
+            return None
+
     async def record_transition(
         self,
         run_id: str,
@@ -469,17 +668,49 @@ class WorkspaceRoutingAdmitter:
         Workspace-independent on purpose: by the time a task transitions, its
         Run exists and already knows which Project it is filed in. Looking the
         Workspace up again to reach the same run store would only invite the
-        two answers to disagree. Delegating through the default admitter keeps
-        one implementation of the refusal semantics rather than a second copy.
+        two answers to disagree — and, fenced as `admitter_for` now is, would
+        also refuse outright once the default Workspace is deleted. So this
+        delegates to the store-bound admitter built in ``__init__``, one
+        implementation of the refusal semantics rather than a second copy.
         """
-        admitter = await self.admitter_for(None)
-        return await admitter.record_transition(
+        return await self._existing_runs.record_transition(
             run_id,
             status,
             result=result,
             error=error,
             previous_status=previous_status,
         )
+
+    async def run_for_task_receipt(self, task_id: str) -> str | None:
+        """Resolve one task receipt to its Run, Workspace-independently.
+
+        Same reasoning as ``record_transition``: by admission time the Run
+        exists and knows which Project it is filed in, and task ids are minted
+        globally, so routing the lookup through the store-bound admitter —
+        not through a Workspace resolution a deleted default would fail —
+        reaches the one implementation of the provenance search.
+        """
+        return await self._existing_runs.run_for_task_receipt(task_id)
+
+    async def lookup_run(self, run_id: str) -> Run | None:
+        """Read the Run through the default admitter's store.
+
+        Workspace-independent for the same reason `record_transition` is: by
+        the time a receipt names a run_id, the Run exists and knows its own
+        Project, so delegating to the store-bound admitter keeps one read
+        path that no Workspace deletion can fence off.
+        """
+        return await self._existing_runs.lookup_run(run_id)
+
+    async def find_task_run(self, task_id: str) -> Run | None:
+        """Resolve a task receipt id the same Workspace-independent way.
+
+        A task's Run knows its own Project the moment it exists (#1690), so
+        the read routes through the store-bound admitter rather than
+        re-deriving a Workspace the request no longer carries — and whose
+        default binding a deletion could invalidate.
+        """
+        return await self._existing_runs.find_task_run(task_id)
 
 
 __all__ = [

@@ -38,10 +38,15 @@ from maistro.graph.nodes.base import (
 )
 from maistro.runs.consumer_claim import ConsumerClaimStore
 from maistro.runs.execution import AttemptExecutionService, ExecutionYielded
-from maistro.runs.lifecycle import is_reclaimed_attempt
 from maistro.runs.model import Attempt, AttemptStatus, NodeRun, Run, RunStatus
+from maistro.runs.recovered_disposition import is_typed_recovered_attempt
 from maistro.runs.service import RunExecutionService
-from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
+from maistro.runs.sources import (
+    ADMISSION_SOURCE,
+    GOAL_RECONCILIATION_SOURCE,
+    SCHEDULE_INPUTS_KEY,
+    SCHEDULE_SOURCE,
+)
 from maistro.runs.store import RunIntegrityError, RunStore
 from maistro.runtime import ExecutionRuntime, PythonExecutionRuntime
 
@@ -66,7 +71,12 @@ DEFAULT_SCHEDULE_LEASE_TTL = timedelta(seconds=30)
 #: Admission sources the consumer may execute. An allowlist rather than
 #: "everything QUEUED": a source joins by deciding to, in one reviewed place,
 #: never by having its Runs picked up as a side effect of being non-terminal.
-CONSUMABLE_SOURCES = frozenset({SCHEDULE_SOURCE})
+#: Goal-reconciliation pursuit Runs join deliberately (M3 #805): they are
+#: single-node delegation Runs admitted QUEUED by the reconciler's physical
+#: admitter with no caller holding a receipt — the exact shape this consumer
+#: exists to drive — so leaving them QUEUED forever would recreate the
+#: "admitted work nobody executes" state #251 removed for schedules.
+CONSUMABLE_SOURCES = frozenset({SCHEDULE_SOURCE, GOAL_RECONCILIATION_SOURCE})
 
 
 class ScheduleExecutionFailed(RuntimeError):
@@ -312,7 +322,9 @@ class ScheduleAttemptExecutor:
             run_id=run.run_id,
             dag_id=run.graph.graph_id,
             node_id=spec.node_id,
-            user_id=run.actor_principal_id,
+            # Accounting uses the immutable acting fact resolved at admission;
+            # it never trusts a metadata/provenance user id.
+            user_id=run.accounting_principal_id,
             workspace_id=run.workspace_id,
             project_id=run.project_id,
             metadata=metadata,
@@ -492,7 +504,7 @@ def _pause_from_attempt(node_run: NodeRun, attempt: Attempt) -> ParkedPause | No
 
 
 def _pause_behind_recovery(node_run: NodeRun, attempts: list[Attempt]) -> ParkedPause | None:
-    """The newest recorded pause, read past Attempts crash recovery reclaimed.
+    """The newest recorded pause, read past typed RECOVERED reclaim artefacts.
 
     A resumed physical try whose worker dies leaves the newest row a CANCELLED
     Attempt the recovery sweep reclaimed, and the sweep parks the NodeRun
@@ -500,12 +512,13 @@ def _pause_behind_recovery(node_run: NodeRun, attempts: list[Attempt]) -> Parked
     still the one the YIELDED Attempt before it recorded, and re-entering a
     polling node re-reads the world exactly as the first resume did -- so a
     schedule whose resume crashed is not parked forever behind its own
-    recovery artefact (#1112). Only *reclaimed* rows are looked past: a FAILED,
-    TIMED_OUT, or requested-CANCELLED Attempt still says a decision is owed to
-    whoever owns retries.
+    recovery artefact (#1112). Only typed ``RECOVERED`` rows are looked past
+    (#232 P5a): a FAILED, TIMED_OUT, requested / unknown CANCELLED, or
+    spoofed reclaim-looking error text still says a decision is owed to
+    whoever owns retries — no string-prefix look-past.
     """
     for attempt in reversed(attempts):
-        if is_reclaimed_attempt(attempt):
+        if is_typed_recovered_attempt(attempt):
             continue
         return _pause_from_attempt(node_run, attempt)
     return None
@@ -541,6 +554,32 @@ def resumable_pause(
     return pause if pause.elapsed(now) else None
 
 
+@dataclass(frozen=True)
+class TickAccounting:
+    """What one operator-scheduled consumer tick did, distinguished (#849).
+
+    An all-failing batch used to present as a full executed batch because the
+    tick's only output was one number that counted caught failures. The
+    breakdown is the contract now:
+
+    - `attempted` — claimed and driven to a disposition by execution;
+    - `succeeded` — reached its intended successful terminal state;
+    - `failed` — attempted and the execution call raised; a caught failure is
+      never a success;
+    - `parked` — attempted and settled non-terminal (a failed Attempt's park
+      or a re-entry's re-yield): durable evidence, owned by recovery, and
+      deliberately not called a success;
+    - `skipped` — not attempted (a lost claim race, an ineligible or
+      unresolvable Run).
+    """
+
+    attempted: int
+    succeeded: int
+    failed: int
+    parked: int
+    skipped: int
+
+
 __all__ = [
     "CONSUMABLE_SOURCES",
     "PARKED_RUN_STATUSES",
@@ -549,6 +588,7 @@ __all__ = [
     "ParkedPause",
     "ScheduleAttemptExecutor",
     "ScheduleExecutionFailed",
+    "TickAccounting",
     "consumer_owns",
     "executable_by_consumer",
     "parked_by_consumer",

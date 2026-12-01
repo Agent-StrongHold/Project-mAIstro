@@ -3,12 +3,11 @@ id: SPEC-192
 title: "Persona authoring pipeline — interview, research, two-tier refinement, and agent-roster expansion"
 repo: maistro-engine
 kind: spec
-status: Accepted
+status: Proposed
 created: 2026-06-01
 substrate:
   - maistro-engine#ADR-006
   - maistro-engine#ADR-019
-  - maistro-engine#ADR-060
 implements:
   - maistro-engine#ADR-060
 related:
@@ -16,6 +15,7 @@ related:
   - maistro-engine#SPEC-188
   - maistro-engine#SPEC-190
   - maistro-engine#SPEC-191
+  - maistro-engine#ADR-060
 supersedes: []
 blocks: []
 blocked-by:
@@ -36,6 +36,10 @@ history:
   - status: Proposed
     date: 2026-06-01
   - status: Accepted
+  - status: Proposed
+    date: 2026-09-26
+    reason: >-
+      Governing-authority reconciliation (#374): the only decision this SPEC implements is itself not an accepted, shipped decision, and an accepted plan cannot rest on one, so the SPEC returns to Proposed while the decision stays named in implements: and stays marked in prose as design context, not shipped authority.
 ---
 
 # SPEC-192: Persona authoring pipeline
@@ -105,9 +109,9 @@ class PersonaSeed:
     audience: str
     tone: str
     business_model: str
-    hard_constraints: list[str]   # → hard_gates in spawns
-    agent_intents: list[str]      # rough description of each desired spawned agent
-    raw_interview: list[dict]     # full Q&A for provenance
+    hard_constraints: list[str]  # → hard_gates in spawns
+    agent_intents: list[str]  # rough description of each desired spawned agent
+    raw_interview: list[dict]  # full Q&A for provenance
 ```
 
 **Calibration signal:** After the first draft persona is shown to the user, any corrections feed
@@ -143,11 +147,11 @@ into the Tier 1 objective criteria.
 @dataclass
 class GoldenRecord:
     persona_id: str
-    version: int                  # increments on re-research
-    sources: list[SourceEvidence] # URL + title + full_text + fetch_ts
+    version: int  # increments on re-research
+    sources: list[SourceEvidence]  # URL + title + full_text + fetch_ts
     criteria: list[EvidencedCriterion]  # vocab-mapped + which sources support it
     created_at: datetime
-    supersedes: int | None        # previous version (never deleted)
+    supersedes: int | None  # previous version (never deleted)
 ```
 
 Re-researching a persona diffs against the previous `GoldenRecord` and surfaces added/removed/
@@ -308,18 +312,19 @@ Replace `NOISE_MARGIN = 5` with:
 ```python
 from scipy import stats
 
+
 def is_significant_improvement(baseline_scores, mutated_scores, alpha=0.05):
     delta = [m - b for m, b in zip(mutated_scores, baseline_scores)]
     if len(delta) < 5:
         return sum(delta) / len(delta) > 5  # fallback: small sample
-    stat, p = stats.wilcoxon(delta, alternative='greater')
+    stat, p = stats.wilcoxon(delta, alternative="greater")
     return p < alpha
 ```
 
 For the bootstrap variant (when score variance is available):
 
 ```python
-ci = stats.bootstrap((delta,), statistic=np.mean, confidence_level=0.95, method='bci')
+ci = stats.bootstrap((delta,), statistic=np.mean, confidence_level=0.95, method="bci")
 return ci.confidence_interval.low > 0  # 95% CI excludes zero
 ```
 

@@ -3,17 +3,17 @@ id: SPEC-070226-cb8d
 title: "LLM provider / model registry, routing, and embeddings"
 repo: maistro-engine
 kind: spec
-status: Accepted
+status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-079
   - maistro-engine#ADR-085
-  - maistro-engine#SPEC-014
 implements:
   - maistro-engine#ADR-079
 related:
   - maistro-engine#ADR-094
   - maistro-engine#SPEC-270
+  - maistro-engine#ADR-079
+  - maistro-engine#SPEC-014
 supersedes: []
 blocks: []
 blocked-by: []
@@ -28,16 +28,23 @@ tests:
 layer: Tools
 owners:
   - '@BlakeMatthews-dev'
+history:
+  - status: Proposed
+    date: 2026-09-26
+    reason: >-
+      Governing-authority reconciliation (#374): the only decision this SPEC implements is itself not an accepted, shipped decision, and an accepted plan cannot rest on one, so the SPEC returns to Proposed while the decision stays named in implements: and stays marked in prose as design context, not shipped authority.
 ---
 
 # SPEC-070226-cb8d: LLM provider / model registry, routing, and embeddings
 
 ## Context
 
-Agents currently call the OpenAI-compatible gateway directly. ADR-079 specifies a unified provider
+Agents currently call the OpenAI-compatible gateway directly. ADR-079 proposes a unified provider
 registry where operators declare available models (claude-3-opus, gpt-4-turbo, local-llama, etc.),
 each with cost/latency/tier metadata, and a router that selects the best model for each call
-based on task requirements (reasoning depth, latency budget, cost constraint).
+based on task requirements (reasoning depth, latency budget, cost constraint). ADR-079 remains
+Proposed and is retained as design context only; it is not shipped authority for this SPEC — the
+operative authority is this SPEC under its Accepted substrate (ADR-085).
 
 ## Goals
 
@@ -71,6 +78,7 @@ class ModelMetadata:
     max_tokens: int = 4096
     fallback_to: tuple[str, ...] = ()  # ("gpt-4-turbo", ...) — immutable
 
+
 @dataclass(frozen=True)
 class EmbeddingModelMetadata:
     name: str  # "text-embedding-ada-002"
@@ -79,18 +87,23 @@ class EmbeddingModelMetadata:
     cost_per_1k_tokens: float  # cents
     max_input_tokens: int = 8192
 
+
 @dataclass(frozen=True)
 class RouterBudget:
     """Typed budget (replaces the untyped budget dict of the original draft)."""
+
     max_cost_cents: float | None = None
     max_latency_ms: int | None = None
     reasoning: bool = False
 
+
 @dataclass(frozen=True)
 class RoutingTask:
     """Minimal task descriptor (core has no plain Task dataclass)."""
+
     task_type: str = "general"
     description: str = ""
+
 
 class LLMProviderRegistry(Protocol):
     async def list_models(self, filter_by: dict[str, str] | None = None) -> list[ModelMetadata]:
@@ -105,6 +118,7 @@ class LLMProviderRegistry(Protocol):
 
     def is_available(self, name: str) -> bool:
         """Availability flag (set by circuit-breaking per ADR-038)."""
+
 
 class LLMRouter(Protocol):
     async def select(self, task: RoutingTask, budget: RouterBudget | None = None) -> ModelMetadata:
