@@ -22,6 +22,7 @@ from maistro.capabilities.providers.llm_gateway import (
     MODEL_CHAT_CAPABILITY,
     MODEL_GATEWAY_CREDENTIAL_PROVIDER,
 )
+from maistro.credentials.router import CredentialScopeError
 from maistro.types.config import AgentConfig, ModelBindingConfig
 from maistro.types.errors import ConfigError
 
@@ -349,3 +350,100 @@ async def test_bootstrap_loads_a_disabled_binding_whose_pool_key_is_absent() -> 
         credential_refs=("litellm-gateway:zai",),
     )
     assert record.api_key == "sk-zai-pool"
+
+
+async def test_bootstrap_registers_no_credential_for_a_blank_pool_key() -> None:
+    """A pool entry whose key is blank registers nothing (#2614).
+
+    ``MAISTRO_PROVIDER_GATEWAY_KEYS`` is secret-shaped, so compose hands it
+    over optional-and-empty (#367) and an unconfigured pool can reach the
+    loader as ``{"litellm-gateway:zai": ""}`` -- the loader validates
+    string-to-string, not non-empty. Registering that would put an empty
+    ``api_key`` in the scoped credential router: a credential that
+    authenticates nowhere while reading as configured, and one a round-robin
+    selection could hand to a live call. The blank entry is skipped, the
+    real pool key and the default key register beside it untouched, and a
+    call authorizing only the blank ref fails closed with
+    ``CredentialScopeError`` instead of falling through to the default key.
+    """
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                provider_name="qwen/qwen4-max",
+                config={"pool": "qwen-token-plan"},
+                credential_refs=("litellm-gateway:qwen",),
+            ),
+        ),
+    )
+    config.provider_gateway_keys = {
+        "litellm-gateway:zai": "",  # declared, not yet configured
+        "litellm-gateway:qwen": "sk-qwen-pool",
+    }
+
+    loaded = await bootstrap_model_bindings(config, effects)
+
+    assert loaded[0].credential_refs == ("litellm-gateway:qwen",)
+    pool = effects.credentials.pool_for(
+        workspace_id="ws-1", project_id="p1", provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER
+    )
+    assert pool is not None
+    assert pool.key_ids() == frozenset(
+        {DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF, "litellm-gateway:qwen"}
+    )
+
+    record = await effects.credentials.acquire(
+        workspace_id="ws-1",
+        project_id="p1",
+        provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+        credential_refs=("litellm-gateway:qwen",),
+    )
+    assert record.api_key == "sk-qwen-pool"
+
+    # Fail-closed, not fail-through: the unconfigured pool's ref authorizes
+    # nothing, and the default key it does not name is never substituted.
+    with pytest.raises(CredentialScopeError, match="litellm-gateway:zai"):
+        await effects.credentials.acquire(
+            workspace_id="ws-1",
+            project_id="p1",
+            provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+            credential_refs=("litellm-gateway:zai",),
+        )
+
+
+async def test_bootstrap_loads_an_enabled_binding_naming_a_declared_but_blank_pool_ref() -> None:
+    """Declared-but-unconfigured is not the #1079 typo case.
+
+    An *unknown* ref is refused at startup because no configuration surface
+    could ever register it. A ref present in ``provider_gateway_keys`` with a
+    blank value is the documented dormant-pool shape: the operator names the
+    pool before its secret exists, so the Binding loads and the failure stays
+    per call (``CredentialScopeError``, pinned above) rather than becoming a
+    startup refusal -- and rather than becoming an empty credential that
+    looks configured. Pinning the asymmetry keeps a future tightening of
+    ``registrable`` from silently breaking the shipped dormant fleet rows.
+    """
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                provider_name="zai/glm-5.3-flash",
+                config={"pool": "zai-coding-plan"},
+                credential_refs=("litellm-gateway:zai",),
+            ),
+        ),
+    )
+    config.provider_gateway_keys = {"litellm-gateway:zai": ""}
+
+    loaded = await bootstrap_model_bindings(config, effects)
+
+    assert loaded[0].disabled is False
+    assert loaded[0].credential_refs == ("litellm-gateway:zai",)

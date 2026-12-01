@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/hive-conductor/backend/tests: +4
-  packages/maistro-core/tests: +27
+  packages/maistro-core/tests: +29
   packages/maistro-server/tests: +2
   tests/: +15
 ---
@@ -96,3 +96,68 @@ override tests: a JSON object reaches the loaded config, a YAML-declared
 entry wins over the env for the same ref id, and the three corrupt shapes
 (broken JSON, non-object JSON, non-string values) stop startup with the
 loader's ValueError. No production code changed in this round.
+
+## Independent verification round (same lane, head 23054067f)
+
+The round above was re-derived from scratch rather than trusted: all four
+coverage producers that touch a file this lane changed were re-run locally
+with `quality.yml`'s exact commands and env, then `coverage.xml` was
+regenerated and the gate itself re-run.
+
+- `coverage run --branch --source=packages/maistro-core/src/maistro -m pytest
+  packages/maistro-core/tests --timeout=30 -q` → 18218 passed, 1385 skipped,
+  7 xfailed (exit 0, 9m18s).
+- `coverage run --append --branch --source=packages/maistro-server/src/maistro_server
+  -m pytest packages/maistro-server/tests --timeout=30 -q` → 776 passed, 18
+  skipped (exit 0).
+- `coverage run --append --branch --source=packages/hive-conductor/backend
+  -m pytest packages/hive-conductor/backend/tests --timeout=30 -q` → 4770
+  passed, 120 skipped (exit 0).
+- `coverage run --append --branch --source=scripts -m pytest tests/
+  tests/test_model_check_consumer_claim.py
+  packages/maistro-core/tests/extensions/test_lifecycle_proof.py --timeout=30 -q`
+  with `MAISTRO_PROD_PROBE_DOCKER=0 RATCHET_BASE_REV=origin/develop` → 6915
+  passed, 144 skipped, 32 subtests passed (exit 0). This is the producer the
+  previous round's `tests/test_fleet_model_egress_config.py` ImportError had
+  reded; it now runs clean inside the producer that measures it.
+- `scripts/check-diff-coverage.py coverage.xml --base origin/develop` → `ok:
+  every measured file this change touches is at or above 90% lines / 80%
+  branch arcs`. Per file: `providers/config.py` 66/66 changed statements,
+  24/24 arcs (was 62.1%); `config/loader.py` 12/12, 4/4 arcs (was 25.0%);
+  `config/settings.py`, `container.py`, `types/config.py`,
+  `maistro_server/main.py`, hive `config.py` and hive `adapters/maistro_core.py`
+  all 100%; `capabilities/model_binding_bootstrap.py` 20/21 statements and
+  9/10 arcs — above both floors, with the one uncovered line named below.
+
+The publish-set floor (87%) cannot be moved by this lane: the change adds 107
+statements to `packages/maistro-core/src/maistro` at 99.1% coverage, and
+adding code covered above the aggregate raises it. The other publish-set
+packages (canvas, evolve, rsi, bootstrap) are untouched here.
+
+**`packages/maistro-core/tests` +2** — the one uncovered changed line in the
+whole diff was `model_binding_bootstrap.py:152`, the `continue` that skips a
+pool entry whose key is blank. That is a reachable production shape, not a
+defensive impossibility: `MAISTRO_PROVIDER_GATEWAY_KEYS` is secret-shaped and
+compose hands it over optional-and-empty (#367), and the loader validates
+string-to-string rather than non-empty, so `{"litellm-gateway:zai": ""}`
+arrives whenever a pool is declared before its secret exists. Registering it
+would put an empty `api_key` in the scoped credential router — a credential
+that authenticates nowhere while reading as configured, and one a
+round-robin selection could hand to a live call.
+
+`test_bootstrap_registers_no_credential_for_a_blank_pool_key` pins the skip
+structurally (the scope's `key_ids()` holds exactly the default ref and the
+configured pool ref), that the configured pool and the default key still
+register beside the blank entry, and that a call authorizing only the blank
+ref fails closed with `CredentialScopeError` instead of falling through to
+the default key it does not name.
+`test_bootstrap_loads_an_enabled_binding_naming_a_declared_but_blank_pool_ref`
+pins the deliberate asymmetry the module docstring states: an *unknown* ref
+is a typo nothing can ever register, so it is refused at startup (#1079
+Finding 4), while a *declared-but-unconfigured* ref loads and fails per call.
+Without it, a future tightening of `registrable` would silently break the
+shipped dormant fleet rows in `config/maistro.yaml`.
+
+Both were shown to fail against the defect they name: deleting the
+`if not key: continue` guard makes the `key_ids()` assertion fail with the
+blank ref present in the pool. Production code is unchanged in this round.
