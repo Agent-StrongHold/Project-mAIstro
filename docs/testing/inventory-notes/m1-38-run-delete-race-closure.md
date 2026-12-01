@@ -25,6 +25,10 @@ Fix (production code, `maistro-core`):
   it, so the delete's ownership check and the create's validation+INSERT are
   one in-process critical section. This is the same "exactly one lock per
   connection" rule `SqliteWorkspaceStore` already follows for `create_root`.
+  (Develop-sync note: develop later renamed the same per-connection guard to
+  `connection_transaction_lock` and gave it the #327/#2506 transaction
+  semantics; the develop-sync resolution re-applied this closure onto that
+  renamed guard, so the merged tree has one shared lock per connection again.)
 - `SqliteProjectScopeStore.delete` runs every refusal (Run ownership
   included) inside `_serialized_write`, so the reads that decide precede the
   DELETE under `BEGIN IMMEDIATE`.
@@ -49,6 +53,12 @@ all three pass with it applied):
    side's `BEGIN IMMEDIATE` parks behind it and then validates against
    committed state; a third connection confirms zero Runs for the deleted
    Project.
+
+All three were re-run green at the develop-sync resolution head (they also
+pass `create_run`'s newer admitted-actor requirement, and the first two hold
+structurally against the shared lock rather than either store's private one
+-- verified by `git apply -R` of the re-applied source patch, which makes
+all three fail, then pass again on re-apply).
 
 Why the other legs need no new test here: the in-memory store's ownership
 predicate and `get` never suspend (no aiosqlite worker thread), so
