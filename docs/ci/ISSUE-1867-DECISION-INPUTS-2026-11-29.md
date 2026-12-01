@@ -4467,3 +4467,79 @@ Docs-only append; no tests, runtime, policy, grant or ledger changes.
 Verdict unchanged: owner-gated block on acceptance criterion 1;
 handoff actions remain (a) owner decision upstream and (b) pushing the
 docs-only commits ahead of PR head fe495fd5 to refresh PR-head CI.
+
+## Round 61 — job ef46cb88 (2026-12-01T00:12Z dispatch)
+
+Worktree found clean at HEAD `04187a29` (round-60 commit, the exact
+dispatch starting head); no prior uncommitted work to salvage. The
+immediately preceding job `cce5cb08` died on a provider 400 before
+running any agent commands (driver checks had already passed), so its
+driver logs apply to this same HEAD and the full battery below was
+re-run first-hand rather than trusting round-60 claims.
+
+- Driver logs green (check-0/1/2.log of this job): `uv sync --locked
+  --extra dev` resolved 465 packages, `ruff check .` "All checks
+  passed!", `ruff format --check .` 7537 files already formatted.
+  Both ruff commands re-run first-hand this round: exit 0 / exit 0.
+- CI-exact gate battery re-run first-hand at HEAD `04187a29` with
+  `RATCHET_BASE_REV=origin/develop`:
+  - `check-vulture-baseline.py packages/*/src --min-confidence 60
+    --exclude '*/third_party/*'` (quality.yml:1691): 1210 reviewed
+    identities -> 1210 findings, exit 0, zero unbanked identities.
+    Ledger-amendment permission NOT exercised: actual evidence shows
+    nothing to amend (no identities eliminated by any fix this round).
+  - `check-ratchet-provenance.py` (vulture-ratchet.yml:77): exit 0,
+    0 violations, 55 quality JSON consumers with explicit provenance,
+    all delegated gates at unchanged counts.
+  - `check-shipped-surface-truth.py` (vulture-ratchet.yml:79): exit 0,
+    matrix complete.
+  - `check-contract-markers.py` (quality.yml:2196): exit 0, OK —
+    every contract claim evidenced or recorded (157 declared-kind-
+    unproven, unchanged).
+  - `check-adr-status-language.py`: exit 0, 0 baselined contradictions.
+- Live `gh pr checks 2609` re-read this round: `Container scan + SBOM
+  + cosign: pass 18m30s` — the dispatch's "in_progress" claim is stale
+  for the eighth consecutive round. The only failures at PR head
+  `fe495fd5` remain exactly Quality / Contract markers, Quality gate
+  (Pillars 1–4, 7, 8) and exact-debt-ledger — the three gates whose
+  root cause (ADR-113026 front-matter unevidenced behavioral contract,
+  round-57 diagnosis) is fixed at HEAD by docs commits e35dba553 and
+  336af0ad2. `git diff --name-only fe495fd5..HEAD` contains 0 non-docs
+  files, so PR-head CI cannot be refreshed from this lane (push
+  prohibited; handoff action).
+- Develop-sync block re-proven absent by live fetch (this round):
+  origin/develop = f4579ae07 = issue base = merge-base,
+  HEAD..origin/develop = 0. The "previous block: worker requested
+  attention: BLOCKED" is this lane's own owner-gated verdict, not a
+  sync conflict, and needs no merge resolution.
+- Fresh snapshot supplied by this round's dispatch (captured
+  2026-12-01T00:12Z, 59 sources, complete_for_scope=true, no re-fetch
+  per snapshot-once discipline): 678 comments, delta 676->678 = round-
+  60 job 062ca489 started/blocked markers only; all 678 authored by
+  BlakeMatthews-dev automation; 0 non-boilerplate decision-keyword
+  hits; latest comment == issue updated_at (23:50:09Z, complete as of
+  capture); 0 checked / 5 unchecked acceptance boxes -> criterion 1
+  owner-reserved, dispatch gate stays closed.
+- Tests first-hand at HEAD: guard test
+  test_missing_actor_cannot_enable_background_cycle 1 passed in
+  isolation (fail-closed admission pinned, no Run minted); the other
+  three ADR-113026-cited tests passed as a group; evolution suite
+  165 passed / 16 skipped (run from the repo root per the recorded
+  invocation note).
+- Production premises re-verified at unchanged lines: background tick
+  loop evolution.py:770-781 calls `_run_one_cycle()` with no actor
+  (default `actor_principal_id: str | None = None` at :797),
+  evolution_graph.py:1470-1472 forwards actor_principal_id into
+  create_run, runs/model.py:389-391 model-level requirement, store.py:
+  1539 + store_boundary.py:83-86 fail-closed admission chain
+  (require_admitted_actor raises "actor_principal_id is required"),
+  manual route actor source routes/evolution.py:12-17,175.
+  ADR-113026-8c41 `status: Proposed` — does not self-accept.
+- Battery: check-suite-inventory.py 21 suites match the recorded
+  inventory (no tests added -> no delta, no inventory-note needed);
+  check-doc-links.py 0 broken (re-checked after this append).
+
+Docs-only append; no tests, runtime, policy, grant or ledger changes.
+Verdict unchanged: owner-gated block on acceptance criterion 1.
+Handoff actions remain (a) owner decision upstream and (b) pushing the
+docs-only commits ahead of PR head fe495fd5 to refresh PR-head CI.
