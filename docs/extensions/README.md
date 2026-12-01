@@ -45,8 +45,10 @@ at every probe/instantiation), so a stored snapshot cannot be mutated away
 from the digest its provenance names. No pack can declare an executor, a
 store, or a Goal/Persona/Rubric
 authority — the schema has no such field, and instantiation persists nothing.
-The in-repo product/game/book packs of `maistro_design.packs` (#793) remain
-the shipped defaults; `maistro.extensions.packs` is the installable,
+The in-repo packs of `maistro_design.packs` — the founding product/game/book
+cohort (#793) plus the open-cohort extension packs `website`, `novel`,
+`training_program`, `interactive`, and `small_business` (#1614) — remain the
+shipped defaults; `maistro.extensions.packs` is the installable,
 out-of-tree generalization (M9-F1), whose Workspace-scoped activation
 lifecycle is M9-F3 (#968).
 

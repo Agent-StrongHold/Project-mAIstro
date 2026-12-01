@@ -25,6 +25,26 @@ logger = logging.getLogger(__name__)
 
 _service: _EvolutionService | None = None
 
+#: The chartered background principal for the unattended Evolution cadence
+#: (#1867 owner decision, ADR-113026-8c41): a task-scoped service actor at the
+#: task-capability level of the scope lattice, configured by the owner through
+#: canonical Personas + a ``canonical_project_memberships`` row carrying the
+#: enumerated grant. Nothing else may admit an unattended cycle.
+EVOLUTION_CADENCE_PRINCIPAL_ID = "svc-evolution-cadence"
+
+#: The exhaustive capability grant the charter may carry (ADR-113026-8c41).
+#: Everything not listed is denied; the cadence validates all three through
+#: ``resolve_project_authorization`` (deny-wins) before forwarding the actor.
+EVOLUTION_CADENCE_GRANTS = frozenset(
+    {
+        "evolution.cycle.admit",
+        "evolution.domain.write",
+        "binding.invoke(model.chat)",
+    }
+)
+#: Honest cadence-authority status before the loop's first resolution.
+_CADENCE_AUTHORITY_UNRESOLVED = "background authority has not been resolved"
+
 
 def _public_failure(exc: BaseException) -> str:
     """What /status and the browser may learn: the kind, never the message.
@@ -350,6 +370,12 @@ class _EvolutionService:
         self._execution_available = False
         self._availability = "unavailable"
         self._availability_reason: str | None = "canonical engine execution has not been checked"
+        # Cadence authority (#1867 charter, ADR-113026-8c41): separate from
+        # ``execution_available`` -- that flag stays engine+domain readiness so
+        # a valid manual actor is never gated by a missing background charter
+        # (the two provenance sources must not be conflated).
+        self._cadence_authorized = False
+        self._cadence_authority_reason: str | None = _CADENCE_AUTHORITY_UNRESOLVED
         self._refresh_execution_availability()
 
     @property
@@ -761,6 +787,77 @@ class _EvolutionService:
         else:
             self._last_cycle_error = error or f"canonical Run ended {status.value}"
 
+    async def _resolve_cadence_actor(self) -> tuple[str | None, str | None]:
+        """Resolve the chartered background actor, or an honest refusal reason.
+
+        The charter is read through the canonical Project scope store every
+        time it is consulted (startup and every tick), so owner revocation --
+        removing or disabling the ``canonical_project_memberships`` grant --
+        fails the next tick closed with no admission attempt (ADR-113026-8c41
+        decision-table row: revoked authority). Any resolution failure is a
+        refusal, never a fallback actor: absent, invalid, foreign-scope and
+        broken-store states are all fail-closed here.
+        """
+        from services.evolution_graph import (
+            CanonicalExecutionUnavailable,
+            canonical_execution_owner,
+        )
+
+        try:
+            owner = canonical_execution_owner()
+        except CanonicalExecutionUnavailable:
+            # Engine loss is an availability answer, not a charter answer:
+            # route it through the one truthful availability writer so
+            # ``execution_available`` never claims executable against a dead
+            # engine, and report the same reason as the cadence refusal.
+            self._refresh_execution_availability()
+            return None, self._availability_reason
+        store = getattr(owner, "project_scope_store", None)
+        workspace_id = self.workspace_id
+        if store is None or not workspace_id:
+            return None, (
+                "Evolution background authority is not chartered: workspace or "
+                "project scope store is unavailable"
+            )
+        try:
+            root = await store.root_for_workspace(workspace_id)
+        except Exception as exc:
+            return None, (
+                f"Evolution background authority could not be resolved: "
+                f"{type(exc).__name__}: evolution failed; see server logs"
+            )
+        if root is None:
+            return None, (
+                "Evolution background authority is not chartered: no Project scope "
+                f"exists for workspace {workspace_id!r}"
+            )
+        from maistro.projects.authorization import resolve_project_authorization
+
+        try:
+            effective = await resolve_project_authorization(
+                store,
+                project_id=root.project_id,
+                principal_id=EVOLUTION_CADENCE_PRINCIPAL_ID,
+            )
+        except Exception as exc:
+            return None, (
+                f"Evolution background authority could not be resolved: "
+                f"{type(exc).__name__}: evolution failed; see server logs"
+            )
+        missing = sorted(grant for grant in EVOLUTION_CADENCE_GRANTS if not effective.allows(grant))
+        if missing:
+            return None, (
+                f"Evolution background authority is not chartered for principal "
+                f"{EVOLUTION_CADENCE_PRINCIPAL_ID!r} in workspace {workspace_id!r}: "
+                f"missing or denied grant(s): {', '.join(missing)}"
+            )
+        return EVOLUTION_CADENCE_PRINCIPAL_ID, None
+
+    def _record_cadence_authority(self, actor: str | None, reason: str | None) -> None:
+        """Publish the honest cadence-authority status (#1867 decision table)."""
+        self._cadence_authorized = actor is not None
+        self._cadence_authority_reason = reason
+
     async def run_loop(self) -> None:
         await self.restore_or_initialize_domain_state()
         if self._population is None or self._tournament is None:
@@ -768,6 +865,17 @@ class _EvolutionService:
         self._refresh_execution_availability()
         if not self._execution_available:
             return
+        # Charter check before the first tick (#1867 ADR-113026-8c41): an
+        # unchartered cadence must not repeatedly attempt the guaranteed-
+        # impossible admission the pre-charter contract produced. Stop with an
+        # honest reason instead; a valid manual actor stays independently
+        # usable via ``execution_available``.
+        actor, reason = await self._resolve_cadence_actor()
+        if actor is None:
+            logger.warning("Evolution cadence not started: %s", reason)
+            self._record_cadence_authority(actor, reason)
+            return
+        self._record_cadence_authority(actor, reason)
 
         while self._running:
             await asyncio.sleep(300)
@@ -777,8 +885,16 @@ class _EvolutionService:
             if not self._execution_available:
                 logger.warning("Evolution cadence stopped: %s", self._availability_reason)
                 break
+            # Re-read the charter every tick: revocation between ticks fails
+            # the next tick closed (ADR-113026-8c41 decision-table row 5).
+            actor, reason = await self._resolve_cadence_actor()
+            if actor is None:
+                logger.warning("Evolution cadence stopped: %s", reason)
+                self._record_cadence_authority(actor, reason)
+                break
+            self._record_cadence_authority(actor, reason)
             try:
-                await self._run_one_cycle()
+                await self._run_one_cycle(actor_principal_id=actor)
             except Exception as exc:
                 logger.warning("Evolution cycle failed: %s", exc, exc_info=True)
                 self._last_cycle_error = _public_failure(exc)
@@ -954,4 +1070,16 @@ class _EvolutionService:
             ),
             "domain_restore": getattr(self, "_domain_restore", None),
             "restore_failed": getattr(self, "_restore_failed_reason", None),
+            # Cadence authority is its own answer, separate from
+            # ``execution_available``: manual readiness must not absorb a
+            # missing background charter and vice versa (#1867 deliverable 3).
+            "cadence_authorized": getattr(self, "_cadence_authorized", False),
+            "cadence_authority_reason": getattr(
+                self, "_cadence_authority_reason", _CADENCE_AUTHORITY_UNRESOLVED
+            ),
+            "cadence_principal": (
+                EVOLUTION_CADENCE_PRINCIPAL_ID
+                if getattr(self, "_cadence_authorized", False)
+                else None
+            ),
         }

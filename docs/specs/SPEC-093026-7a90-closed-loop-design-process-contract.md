@@ -63,13 +63,37 @@ decided.
 Workspace → Project → Goal
                       ↑ owned by Agent
                       ↓ bound to exactly one Rubric version at a time
-                      ↓ fulfilled by Graph (pack selects shape: product | game | book)
+                      ↓ fulfilled by Graph (a pack selects shape under the
+                        open extension rule — the cohort is not closed at
+                        product | game | book; those are the founding cohort)
                       ↓ executed as Run / NodeRun / Attempt
                       ↓ evaluated on that same Run (eval record names run/node_run/attempt)
                       ↓ fenced: park / redirect / accept on a WAITING NodeRun
                       ↓ refined as a later Attempt of the same lineage
                       ↓ read (never written) by Evolve/RSI
 ```
+
+## Positioning: the loop is the product (M7 steering, #1616)
+
+This loop is the **process OS for work someone can imagine** — a board game,
+a website, a training program, a novel, a chatbot game, a small-business
+operating cadence — **if and only if that work can name a Goal and a
+Rubric**. Pi, OpenClaw, and other harnesses are excellent at *doing*; here
+they are execution nodes (foreign harnesses per #1613), not the product.
+Canvas, Deck, Builders, and media providers are backends on
+`Capability → Provider → Binding → Invocation`; they are never the loop's
+identity and never its host surface. The loop is not Canvas and not a
+personal-assistant chat channel.
+
+**The "no rubric, no loop" gate.** A requested domain that cannot name a
+rubric is not a pack yet — it is a prompt, and the loop refuses to start.
+Goal + Rubric are named before tools: every public proof and README example
+shows the Goal and its Rubric before it names an execution backend.
+
+**Non-goals (recorded, not implied):** this is not a messaging claw, not a
+coding harness, not Stronghold, and not an Atelier app. The pack cohort is
+**open** under the extension rule below: product, game, and book are the
+founding cohort #793 proved, not the boundary of what the loop can run.
 
 ## Goals
 
@@ -117,12 +141,18 @@ terminal truth.
 
 ### Packs (AC-5, AC-6)
 
-Product, game, and book packs are interchangeable selectors of Graph shape at
-the pack boundary: same Goal, same Run model, same fence, same eval. A pack
-may not add identity, lifecycle, ownership, or a private registry. Canvas,
-Deck, Builders, and later media are backends reached through
-`Capability → Provider → Binding → Invocation` — never pack identities and
-never product identities (extends the #990 no-second-design-product contract).
+Packs are interchangeable selectors of Graph shape at the pack boundary:
+same Goal, same Run model, same fence, same eval. Product, game, and book
+are the founding cohort (#793); the cohort is open under the extension rule
+below — any work that can name a Goal and a Rubric runs this same loop, and
+a domain that cannot name a rubric is refused (#1616). A pack may not add
+identity, lifecycle, ownership, or a private registry. Canvas, Deck,
+Builders, foreign harnesses (#1613), and later media are backends reached
+through `Capability → Provider → Binding → Invocation` — never pack
+identities and never product identities (extends the #990
+no-second-design-product contract).
+
+<!-- ac-state: decision-unproven SPEC-093026-7a90 - open-cohort repositioning amended by #1616: this amendment edits the packs contract prose only; the pack admission gate itself stays proven by AC-11 (packages/maistro-design/tests/test_packs.py), while the loop-runtime criteria AC-1..AC-10 remain declared unproven pending the #791-#796 wiring this spec deliberately does not own -->
 
 **Extension rule (M7-A15, #1614).** A new pack is allowed when it can declare,
 in-repo, without a new package identity: a stable pack id, a default Rubric
