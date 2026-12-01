@@ -10,6 +10,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
+from config import parse_provider_gateway_keys
+
 if TYPE_CHECKING:
     from config import Settings
 
@@ -110,6 +112,14 @@ async def _construct_runtime(settings: Settings) -> EmbeddedRuntime:
         # about where unscoped Runs live, silently.
         workspace_id=settings.hive_default_workspace_id,
         provider_config_path=settings.provider_config_path,
+        # Per-pool gateway credentials (#2614): one credential per fleet pool,
+        # registered under the reference id a family-provisioned Binding
+        # names in `credential_refs`. The env arrives as a raw JSON string
+        # (compose hands secret-shaped vars over optional-and-empty, #367);
+        # parse here so an unconfigured boot stays {} -- and a malformed
+        # blob stops startup, never per call. Empty stays fail-closed: no
+        # pool credential, no per-pool authority.
+        provider_gateway_keys=parse_provider_gateway_keys(settings.maistro_provider_gateway_keys),
         # Without this the container took the ephemeral branch and built
         # in-memory stores, however the deployment was configured -- the
         # bridge constructs `AgentConfig` directly, so it never passed
