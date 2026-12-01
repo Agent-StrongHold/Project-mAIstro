@@ -136,7 +136,7 @@ policy refuses to let the implementation author make that decision alone.
 `REQUIRED-CHECKS.md`: that generator currently walks `pull_request` workflows,
 while this gate uses `pull_request_target` so the candidate cannot replace the
 judge. It is likewise **not** named in `.github/branch-protection.json`'s
-required sets: the owner decided (#564, 2026-10-26) that it stays advisory
+required sets: the owner decided (#564, 2026-08-29) that it stays advisory
 pending #562, because requiring it froze every ledger-banking agent-authored
 PR. As of the 2026-11-26 ruleset read-back (see BRANCH-PROTECTION.md) the live
 `main` ruleset still carried the requirement while no workflow produces the
