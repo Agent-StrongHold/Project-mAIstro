@@ -331,6 +331,83 @@ async def test_delete_requires_an_explicitly_empty_project(backend) -> None:
     assert await store.get(parent.project_id) is None
 
 
+async def test_delete_refuses_a_project_holding_scoped_resources(backend) -> None:
+    """A resource row refuses the delete, from inside the write section.
+
+    The child-Projects refusal above is the only non-empty shape the suite
+    used to pin. The scoped-resources refusal (#38's in-section re-indent of
+    it) had no test anywhere -- the coverage gate flagged both of its lines
+    as changed-but-never-run -- and a delete that could take a Project with
+    live resources would orphan them exactly the way the Run check prevents
+    for Runs. "Not empty" is asserted per row kind, not inferred from one.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    holder = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Holder"
+    )
+    await store.put_resource(
+        ProjectScopedResource(
+            # Namespaced per run: resource ids are unique across the whole
+            # store, so a fixed one collides with a previous run's row.
+            resource_id=f"{workspace_id}-holder-secret",
+            workspace_id=workspace_id,
+            project_id=holder.project_id,
+            resource_type="credential",
+        )
+    )
+
+    with pytest.raises(ProjectNotEmpty, match="scoped resources"):
+        await store.delete(holder.project_id)
+
+    # A refusal is not a purge: the Project and its resource both survive it,
+    # so nothing is silently lost while the caller still holds them.
+    assert await store.get(holder.project_id) is not None
+    assert {item.resource_id for item in await store.visible_resources(holder.project_id)} == {
+        f"{workspace_id}-holder-secret"
+    }
+
+
+async def test_delete_refuses_then_admits_a_project_once_its_memberships_gone(backend) -> None:
+    """A membership row refuses the delete; revoking it empties the Project.
+
+    The membership refusal had no test anywhere either (same coverage-gate
+    finding as the resources refusal). The full arc matters here: the refusal
+    must be about the rows, not about the Project, and removing the last
+    membership must leave the same delete the child-Projects test proves --
+    a stale membership row that could not be cleared would make every
+    non-root Project undeletable.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    holder = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Holder"
+    )
+    await store.set_membership(
+        ProjectMembership(
+            workspace_id=workspace_id,
+            project_id=holder.project_id,
+            principal_id="holder-member",
+            grants={"publish"},
+            delegable_grants={"publish"},
+        )
+    )
+
+    with pytest.raises(ProjectNotEmpty, match="Membership records"):
+        await store.delete(holder.project_id)
+    assert await store.get(holder.project_id) is not None
+
+    await store.remove_membership(holder.project_id, principal_id="holder-member")
+    await store.delete(holder.project_id)
+    assert await store.get(holder.project_id) is None
+    # The deleted Project refuses scope reads rather than answering empty:
+    # gone means gone, on the same path that authorized the pre-delete reads.
+    with pytest.raises(ProjectNotFound):
+        await store.memberships_for(holder.project_id, principal_id="holder-member")
+
+
 async def test_a_move_reparents_and_relineages(backend) -> None:
     """`move_project`'s success path, which the refusal test never reaches."""
     store = await backend.store()
