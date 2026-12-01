@@ -87,7 +87,7 @@ export default function StoryInput({ onStoryReady }) {
           ? "Building storyboard..."
           : "Create Storyboard"}
       </button>
-      <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
+      <span style={{ fontSize: 12, color: "var(--text-dim)" }}>
         Cmd+Enter to start
       </span>
 
@@ -96,7 +96,7 @@ export default function StoryInput({ onStoryReady }) {
           style={{
             width: "100%",
             fontFamily: "var(--font)",
-            fontSize: 11,
+            fontSize: 12,
             background: "var(--ink-2)",
             borderRadius: 6,
             padding: 10,

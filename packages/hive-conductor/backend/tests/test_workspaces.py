@@ -152,6 +152,12 @@ class TestListPersonaTemplates:
                 ),
             },
         )
+
+        # #2549: nothing is picker-gated here — the module gate itself is
+        # covered by test_pm_tooling_module_gate.py. This slice pins the
+        # listing shape (one option per loaded template) for ungated
+        # templates.
+        monkeypatch.setattr(workspaces_routes, "picker_hidden_template_ids", frozenset)
         r = admin_client.get("/v1/workspaces/persona-templates")
         assert r.status_code == 200
         body = r.json()
@@ -281,11 +287,18 @@ class TestRealPmFleetTemplate:
         assert "intake.skill.create_initiative" in checklist
         assert "delivery.skill.poll_jira" in checklist
 
-    def test_persona_template_list_includes_both_real_personas(self, admin_client) -> None:
+    def test_persona_picker_offers_content_creator_but_not_gated_pm_fleet(
+        self, admin_client
+    ) -> None:
+        """#2549: the shipped picker offers the ungated personas; pm_fleet is
+        picker-gated behind the `pm_tooling` optional module (covered
+        end-to-end in test_pm_tooling_module_gate.py) and must not appear in
+        a default deployment's workspace-creation dialog."""
         r = admin_client.get("/v1/workspaces/persona-templates")
         assert r.status_code == 200
         ids = {opt["id"] for opt in r.json()}
-        assert {"pm_fleet", "content_creator"} <= ids
+        assert "content_creator" in ids
+        assert "pm_fleet" not in ids
 
 
 class TestWorkspaceCreationMaterializesRealAgents:
@@ -365,16 +378,16 @@ class TestWorkspaceTheme:
     def test_list_themes_returns_the_catalog(self, admin_client) -> None:
         r = admin_client.get("/v1/workspaces/themes")
         assert r.status_code == 200
-        ids = {t["id"] for t in r.json()}
-        assert ids == {"default", "fantasia", "dark"}
+        ids = [t["id"] for t in r.json()]
+        assert ids == ["greenhouse", "slate", "studio"]
 
     def test_create_workspace_honors_explicit_theme_id(self, admin_client) -> None:
         r = admin_client.post(
             "/v1/workspaces",
-            json={"persona_template_id": "pm_fleet", "name": "PM Fleet", "theme_id": "fantasia"},
+            json={"persona_template_id": "pm_fleet", "name": "PM Fleet", "theme_id": "slate"},
         )
         assert r.status_code == 201
-        assert r.json()["theme_id"] == "fantasia"
+        assert r.json()["theme_id"] == "slate"
 
     def test_create_workspace_rejects_unknown_theme_id(self, admin_client) -> None:
         r = admin_client.post(
@@ -516,6 +529,97 @@ class TestWorkspaceMembers:
             "/v1/workspaces/does-not-exist/members", json={"user_id": "user", "role": "viewer"}
         )
         assert r.status_code == 404
+
+    def test_a_store_refusal_on_add_member_is_the_routes_403_not_a_500(
+        self, admin_client, monkeypatch
+    ) -> None:
+        """A canonical store refusal on the membership write is a 403 (#1150).
+
+        The canonical store re-resolves the requester's ADMINISTER authority
+        inside the write, so an ownership revocation that lands between the
+        route's own owner check and that check is refused by the store. The
+        route must render the refusal as its own 403 instead of letting the
+        exception escape as a 500.
+        """
+        from routes import workspaces as ws_routes
+
+        ws_id = self._create(admin_client)
+        _set_members(ws_id, {"admin": "editor"})
+
+        async def _owner_at_the_route_check(*args: object, **kwargs: object) -> str:
+            return "owner"
+
+        monkeypatch.setattr(ws_routes, "member_role", _owner_at_the_route_check)
+
+        r = admin_client.post(
+            f"/v1/workspaces/{ws_id}/members", json={"user_id": "user", "role": "viewer"}
+        )
+        assert r.status_code == 403
+
+    def test_a_store_refusal_from_a_non_member_on_add_member_is_the_routes_404_not_a_500(
+        self, admin_client, monkeypatch
+    ) -> None:
+        """A store refusal from a principal off the roster is the route's 404 (#1150).
+
+        The non-disclosing branch of `_workspace_denial`: when the canonical
+        store's refusal carries no membership the route answers with the same
+        404 an invisible Workspace gets, not the 403 a member who lost the
+        action gets. The roster is replaced so `admin` is no longer a member,
+        then the route's own checks are let through so the refusal is the
+        store's to render.
+        """
+        from routes import workspaces as ws_routes
+
+        ws_id = self._create(admin_client)
+        _set_members(ws_id, {})
+
+        async def _visible(*args: object, **kwargs: object) -> object:
+            return object()
+
+        async def _owner_at_the_route_check(*args: object, **kwargs: object) -> str:
+            return "owner"
+
+        monkeypatch.setattr(ws_routes, "visible_view", _visible)
+        monkeypatch.setattr(ws_routes, "member_role", _owner_at_the_route_check)
+
+        r = admin_client.post(
+            f"/v1/workspaces/{ws_id}/members", json={"user_id": "user", "role": "viewer"}
+        )
+        assert r.status_code == 404
+
+    def test_a_store_refusal_on_remove_member_is_the_routes_403_not_a_500(
+        self, admin_client, monkeypatch
+    ) -> None:
+        """A canonical store refusal on the membership removal is a 403 (#1150)."""
+        from routes import workspaces as ws_routes
+
+        ws_id = self._create(admin_client)
+        _set_members(ws_id, {"admin": "editor", "user": "viewer"})
+
+        async def _owner_at_the_route_check(*args: object, **kwargs: object) -> str:
+            return "owner"
+
+        monkeypatch.setattr(ws_routes, "member_role", _owner_at_the_route_check)
+
+        r = admin_client.delete(f"/v1/workspaces/{ws_id}/members/user")
+        assert r.status_code == 403
+
+    def test_a_store_refusal_on_delete_workspace_is_the_routes_403_not_a_500(
+        self, admin_client, monkeypatch
+    ) -> None:
+        """A canonical store refusal on the Workspace delete is a 403 (#1150)."""
+        from routes import workspaces as ws_routes
+
+        ws_id = self._create(admin_client)
+        _set_members(ws_id, {"admin": "editor"})
+
+        async def _owner_at_the_route_check(*args: object, **kwargs: object) -> str:
+            return "owner"
+
+        monkeypatch.setattr(ws_routes, "member_role", _owner_at_the_route_check)
+
+        r = admin_client.delete(f"/v1/workspaces/{ws_id}")
+        assert r.status_code == 403
 
 
 class TestPersonaFeedback:

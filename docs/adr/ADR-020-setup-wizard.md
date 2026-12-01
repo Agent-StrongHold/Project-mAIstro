@@ -33,7 +33,6 @@ history:
 
 # ADR-020: Setup Wizard — Browser-first install ceremony
 
-**Status:** Proposed
 **Date:** 2026-05-07
 **Depends on:** ADR-021 (Conductor Seed), ADR-026 (Internal Trust Root), ADR-028 (Privilege Separation), ADR-029 (Networking Substrate)
 
@@ -94,6 +93,7 @@ class WizardState:
     llm_providers: list[ProviderConfig]
     channels: list[ChannelConfig]
     crypto_mode: CryptoMode
+
 
 class SetupWizard:
     def start(self, mode: Literal["browser", "cli"]) -> None: ...

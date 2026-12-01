@@ -28,6 +28,7 @@ contracts:
 tests:
   - packages/maistro-core/tests/memory/test_context_assembly.py
   - packages/maistro-core/tests/memory/test_ranked_recall.py
+  - packages/maistro-core/tests/persistence/test_project_global_recall.py
 source:
   - packages/maistro-core/src/maistro/memory/context_assembly.py
 ac-modules:
@@ -105,17 +106,36 @@ method to `EpisodicStore` (additive, not a breaking change):
 
 ```python
 async def list_by_scope(
-    self, *, agent_id: str | None = None, team_id: str | None = None,
-    org_id: str | None = None, project_id: str | None = None,
-    min_weight: float = 0.0, limit: int = 50,
+    self,
+    *,
+    agent_id: str | None = None,
+    team_id: str | None = None,
+    org_id: str | None = None,
+    project_id: str | None = None,
+    min_weight: float = 0.0,
+    limit: int = 50,
 ) -> list[EpisodicMemory]:
     """Scope-filtered memories at or above min_weight, no content matching."""
 ```
 
 implemented in `InMemoryEpisodicStore` alongside `retrieve`, reusing
 `build_scope_filter`/`matches_scope`. When no `agent_id`/`team_id`/`org_id` is given
-(project-changelog recall with no caller-identity context), scope filtering is
-skipped and `project_id` alone selects memories.
+(project-changelog recall with no caller-identity context), `project_id` alone
+selects **non-GLOBAL** memories. The canonical GLOBAL visibility rule still
+applies: a GLOBAL record bound to an organization requires that same caller
+organization; missing organization context is not a wildcard. Truly unbound
+GLOBAL memories retain their documented public visibility (#1247).
+
+Layer 3 with a resolved caller organization preserves this project-only
+non-GLOBAL history and includes authorized same-organization GLOBAL wisdom.
+It combines the project-only and organization-scoped results from the existing
+`list_by_scope` protocol, deduplicates by `memory_id`, orders by descending
+weight then `memory_id`, and applies its requested limit to the combined set.
+Both reads retain the project and weight bounds. Passing `org_id` to the
+project-history read alone would incorrectly exclude its AGENT/USER/TEAM rows;
+skipping GLOBAL filtering would instead expose another organization's wisdom.
+`matches_scope` and its SQL `scope_predicate` remain the visibility authority;
+this correction adds no scope vocabulary or cross-organization sharing.
 
 Also adds `EpisodicMemory.project_id: str = ""` (`maistro/types/memory.py`) — an
 additive, default-empty field, decided after explicit review (see Open questions in
@@ -133,7 +153,11 @@ class ContextAssemblyPolicy(Protocol):
     async def layer3(self, project_id: str, n: int = 20) -> str: ...
     async def layer4(self, project_id: str) -> str: ...
     async def assemble(
-        self, project_id: str, run_id: str, agent_id: str, session_id: str,
+        self,
+        project_id: str,
+        run_id: str,
+        agent_id: str,
+        session_id: str,
         budget_tokens: int,
     ) -> str: ...
 ```

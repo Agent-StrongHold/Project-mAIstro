@@ -9,7 +9,6 @@ created: 2026-05-13
 substrate:
   - maistro-engine#ADR-018
   - maistro-engine#ADR-038
-  - maistro-engine#ADR-049
   - maistro-engine#ADR-051
 implements: []
 related:
@@ -17,6 +16,7 @@ related:
   - maistro-engine#ADR-052
   - maistro-engine#ADR-056
   - maistro-engine#ADR-068
+  - maistro-engine#ADR-049
 supersedes: []
 blocks: []
 blocked-by: []
@@ -101,15 +101,18 @@ class SandboxTier(StrEnum):
     LARGE = "large"
     GPU = "gpu"
 
+
 class SandboxLifecycle(Protocol):
     async def provision(self, task: TaskRecord, recipe: AgentRecipe) -> SandboxHandle: ...
     async def teardown(self, handle: SandboxHandle) -> None: ...
+
 
 class BudgetState(BaseModel):
     resource: str
     consumed: Decimal
     limit: Decimal | None
-    fraction: float    # consumed / limit; > 0.8 triggers escalation
+    fraction: float  # consumed / limit; > 0.8 triggers escalation
+
 
 class BudgetTracker(Protocol):
     async def consume(self, task_id: UUID, resource: str, amount: Decimal) -> BudgetState: ...

@@ -1,0 +1,9 @@
+[
+  {"slug": "m8j-projection-boundary-repair", "title": "Enforce the projection rule: durable fixed-page artifacts and client-truth audit", "p": "P1"},
+  {"slug": "m8j-instrument-contract", "title": "Six-metric measurement instrument contract over canonical stores", "p": "P1"},
+  {"slug": "m8j-hitl-interaction-pattern-leaves", "title": "Mixed-initiative, approval/fence, and structured-redline experiment leaves", "p": "P1"},
+  {"slug": "m8j-supervision-surface-leaves", "title": "Progressive disclosure, canonical push projection, and redirect-vs-replan leaves", "p": "P2"},
+  {"slug": "m8j-generative-ui-a2ui-prototype-comparison", "title": "A2UI data-driven surface prototype vs generate-then-sanitize baseline", "p": "P2"},
+  {"slug": "m8j-confidence-presentation-leaf", "title": "Calibrated confidence presentation on approval requests", "p": "P2"},
+  {"slug": "m8j-attention-policy-and-epic-closeout", "title": "Attention/notification policy leaf and epic disposition closeout", "p": "P2"}
+]

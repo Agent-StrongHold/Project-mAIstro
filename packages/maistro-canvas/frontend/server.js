@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import rateLimit from "express-rate-limit";
 import pg from "pg";
 import { resolveSecurityConfig, isOriginAllowed, requireToken } from "./server/security.js";
 import {
@@ -11,7 +12,7 @@ import {
 
 const { Pool } = pg;
 const pool = new Pool({
-  host: process.env.CANVAS_DB_HOST || "127.0.0.1",
+  host: process.env.CANVAS_DB_HOST || "127.0.0.1",  // DevSkim: ignore DS162092 until 2027-12-31
   port: Number(process.env.CANVAS_DB_PORT || 5440),
   user: process.env.CANVAS_DB_USER || "canvas",
   password: process.env.CANVAS_DB_PASSWORD || "",
@@ -25,6 +26,18 @@ const handoffs = createHandoffStore();
 const app = express();
 app.use(cors({ origin: (o, cb) => cb(null, isOriginAllowed(o, security.origins)), credentials: true }));
 app.use(express.json({ limit: security.bodyLimit }));
+// Every /api route touches the database, the filesystem, or an upstream
+// service; none of them should be reachable at an unbounded rate from one
+// client. Generous for a studio session, hostile to a loop.
+app.use(
+  "/api",
+  rateLimit({
+    windowMs: 60_000,
+    limit: security.apiRateLimitPerMinute,
+    standardHeaders: "draft-8",
+    legacyHeaders: false,
+  }),
+);
 
 // No credential this server issues may reach a third party through a header
 // the browser adds on its own. `Referer` is the one that does that by default,
@@ -207,7 +220,7 @@ app.delete("/api/characters/:key", async (req, res) => {
 // The Lulu client runs as a separate Python service at LULU_SERVICE_URL.
 // See server/lulu/ for the Python implementation.
 
-const LULU_SERVICE_URL = process.env.LULU_SERVICE_URL || "http://localhost:8260";
+const LULU_SERVICE_URL = process.env.LULU_SERVICE_URL || "http://localhost:8260";  // DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31
 
 app.get("/api/print/packages", async (_req, res) => {
   try {
@@ -257,9 +270,23 @@ app.get("/api/print/orders", async (_req, res) => {
   }
 });
 
+// An order id is a path segment of an upstream request: only an identifier
+// shape is forwarded, and it is encoded so it cannot carry a second segment.
+const ORDER_ID = /^[A-Za-z0-9_-]{1,64}$/;
+function orderId(req, res) {
+  const id = String(req.params.id || "");
+  if (!ORDER_ID.test(id)) {
+    res.status(400).json({ error: "invalid order id" });
+    return null;
+  }
+  return encodeURIComponent(id);
+}
+
 app.get("/api/print/orders/:id", async (req, res) => {
+  const id = orderId(req, res);
+  if (id === null) return;
   try {
-    const r = await fetch(`${LULU_SERVICE_URL}/orders/${req.params.id}`);
+    const r = await fetch(`${LULU_SERVICE_URL}/orders/${id}`);
     if (!r.ok) throw new Error(`Lulu service ${r.status}`);
     res.json(await r.json());
   } catch (e) {
@@ -268,8 +295,10 @@ app.get("/api/print/orders/:id", async (req, res) => {
 });
 
 app.post("/api/print/orders/:id/cancel", async (req, res) => {
+  const id = orderId(req, res);
+  if (id === null) return;
   try {
-    const r = await fetch(`${LULU_SERVICE_URL}/orders/${req.params.id}/cancel`, { method: "POST" });
+    const r = await fetch(`${LULU_SERVICE_URL}/orders/${id}/cancel`, { method: "POST" });
     if (!r.ok) throw new Error(`Lulu service ${r.status}`);
     res.json(await r.json());
   } catch (e) {
@@ -487,7 +516,7 @@ app.post("/api/export", async (req, res) => {
 //   AZURE_ENDPOINT, AZURE_KEY — Azure OpenAI image generation
 //   GEMINI_API_KEY            — Google Gemini native image generation
 
-const LITELLM_URL = process.env.LITELLM_URL || "http://localhost:4000";
+const LITELLM_URL = process.env.LITELLM_URL || "http://localhost:4000";  // DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31
 const LITELLM_KEY = process.env.LITELLM_KEY || "";
 const AZURE_ENDPOINT = process.env.AZURE_ENDPOINT || "";
 const AZURE_KEY = process.env.AZURE_KEY || "";
@@ -773,7 +802,7 @@ app.listen(PORT, security.host, () => {
   // window, a ticket, or a screenshot. It carries a two-minute single-use code
   // rather than CANVAS_API_TOKEN, so a link that leaks after it is used, or
   // after two minutes, is worth nothing (#372).
-  const origin = security.origins[0] || `http://${security.host}:${PORT}`;
+  const origin = security.origins[0] || `http://${security.host}:${PORT}`;  // DevSkim: ignore DS137138 until 2027-12-31
   const { code, expiresAt } = handoffs.mint({ origin });
   const seconds = Math.round((expiresAt - Date.now()) / 1000);
   console.log(`Open Canvas within ${seconds}s: ${handoffLink(origin, code)}`);

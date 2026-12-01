@@ -3,7 +3,7 @@ id: SPEC-190
 title: "Pluggable sandbox substrate — SandboxProtocol with container and microVM (Kata/Firecracker) backends"
 repo: maistro-engine
 kind: spec
-status: Proposed
+status: Accepted
 created: 2026-05-31
 substrate:
   - maistro-engine#ADR-093
@@ -26,6 +26,8 @@ owners:
   - '@BlakeMatthews-dev'
 history:
   - status: Proposed
+    date: 2026-05-31
+  - status: Accepted
     date: 2026-05-31
 ---
 
@@ -66,27 +68,46 @@ migration.
 ```python
 class SandboxHandle(Protocol):
     id: str
-    async def exec(self, argv: list[str], *, timeout_s: float, stdin: bytes | None = None) -> ExecResult: ...
+
+    async def exec(
+        self, argv: list[str], *, timeout_s: float, stdin: bytes | None = None
+    ) -> ExecResult: ...
     async def write_file(self, path: str, data: bytes) -> None: ...
     async def read_file(self, path: str) -> bytes: ...
     async def stop(self) -> None: ...
 
+
 class SandboxProtocol(Protocol):
     async def spawn(self, spec: SandboxSpec) -> SandboxHandle: ...
-    def capabilities(self) -> SandboxCapabilities: ...   # isolation level, kvm_required, max_mem, net policy
+    def capabilities(
+        self,
+    ) -> SandboxCapabilities: ...  # isolation level, kvm_required, max_mem, net policy
+
 
 @dataclass(frozen=True)
 class SandboxSpec:
-    image_ref: str                 # OCI ref or rootfs id
-    workspace: WorkspaceMount      # read-write scratch; host paths never bind-mounted raw
-    network: NetPolicy             # default DENY; explicit egress allowlist
-    limits: ResourceLimits         # cpu, mem, pids, wall-clock
-    env: Mapping[str, str]         # already passed through env_sanitize
+    image_ref: str  # OCI ref or rootfs id
+    workspace: WorkspaceMount  # read-write scratch; host paths never bind-mounted raw
+    network: NetPolicy  # default DENY; explicit egress allowlist
+    limits: ResourceLimits  # cpu, mem, pids, wall-clock
+    env: Mapping[str, str]  # already passed through env_sanitize
 ```
 
 `SandboxCapabilities.isolation` is an enum, ordered weakest → strongest:
 `SHARED_KERNEL` (container/bubblewrap) < `USERSPACE_KERNEL` (gVisor) < `VM` (Kata/Firecracker).
 ADR-093 requires `VM` for untrusted code; callers handling untrusted input assert the minimum.
+
+#### Host-owned output capture
+
+`SandboxConfig.max_stdout_bytes` and `max_stderr_bytes` are per-stream retained-byte
+limits selected by the host. They are capped by a host policy ceiling; workload input
+cannot raise that ceiling. Every backend must drain stdout and stderr concurrently
+without using unbounded `communicate()`/`capture_output=True` buffering. The backend
+retains only the bounded prefix, marks the affected stream as truncated, sets
+`ExecResult.output_limit_exceeded`, and terminates the complete process group with the
+stable `OUTPUT_LIMIT_EXIT_CODE`. `ExecResult.stdout_bytes_retained` and
+`stderr_bytes_retained` report the exact retained byte counts (before text decoding).
+A wall-clock timeout uses the same bounded-drain and process-group termination path.
 
 ### Backends
 
@@ -155,7 +176,12 @@ environment; privilege boundaries follow SPEC-012.
 ## References
 
 - ADR-093 — sandbox isolation model (the decision this implements).
-- `packages/maistro-core/src/maistro/tools/sandbox/` — current implementation (`docker.py`,
-  `env_sanitize.py`, `workspace.py`, `server.py`).
+- `packages/maistro-core/src/maistro/tools/sandbox/` — the MCP tool surface
+  (`canonical.py`, `env_sanitize.py`, `workspace.py`, `server.py`) over the
+  `maistro.sandbox` substrate. The pre-spec direct Docker adapter
+  (`docker.py`) was removed by the #76 cutover after its last product callers
+  converged on the selector (`maistro.sandbox.backends.*` are the backends).
 - SPEC-011 (vault), SPEC-012 (privilege separation), SPEC-013 (reactor), SPEC-184 (capability platform).
 - Firecracker, Kata Containers, Cloud Hypervisor, Microsoft Hyperlight (substrate candidates).
+
+<!-- ac-state: decision-unproven SPEC-190 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

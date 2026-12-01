@@ -7,6 +7,7 @@ from pydantic import BaseModel
 
 sys.path.insert(0, os.path.dirname(__file__))
 
+from lulu import preflight as _preflight
 from lulu.client import LuluApiError, LuluClient, LuluError
 from lulu.constants import (
     DEFAULT_PACKAGE,
@@ -14,7 +15,12 @@ from lulu.constants import (
     SHIPPING_LEVELS,
     SPINE_WIDTH_FORMULA_PAPERBACK,
 )
-from lulu.preflight import preflight_cover, preflight_interior
+from lulu.preflight import contained_pdf_path, preflight_cover, preflight_interior
+
+#: HTTP-edge copy of the preflight root. Tests patch this name; the value is
+#: passed into ``contained_pdf_path`` so the dual ``lulu`` / ``server.lulu``
+#: import paths cannot desync the guard from the patch.
+PREFLIGHT_ROOT = _preflight.PREFLIGHT_ROOT
 
 SANDBOX = os.environ.get("LULU_SANDBOX", "true").lower() != "false"
 CLIENT_KEY = os.environ.get("LULU_CLIENT_KEY", "")
@@ -31,7 +37,8 @@ app = FastAPI(title="Lulu Print Service", version="0.9.0")
 _CORS_ORIGINS = [
     o.strip()
     for o in os.environ.get(
-        "LULU_CORS_ORIGINS", "http://localhost:5173,http://localhost:5174"
+        "LULU_CORS_ORIGINS",
+        "http://localhost:5173,http://localhost:5174",  # DevSkim: ignore DS162092 until 2027-12-31
     ).split(",")
     if o.strip()
 ]
@@ -217,10 +224,22 @@ class CoverPreflightRequest(BaseModel):
     interior_page_count: int = 32
 
 
+def _preflight_path(raw: str) -> str:
+    """Contain a caller-supplied PDF path to ``PREFLIGHT_ROOT`` or refuse.
+
+    Delegates to ``lulu.preflight.contained_pdf_path`` so the HTTP edge and the
+    library share one realpath+startswith guard (CodeQL ``py/path-injection``).
+    """
+    try:
+        return contained_pdf_path(raw, root=PREFLIGHT_ROOT)
+    except ValueError as exc:
+        raise HTTPException(400, detail=str(exc)) from exc
+
+
 @app.post("/preflight/interior")
 def preflight_interior_endpoint(req: PreflightRequest):
     result = preflight_interior(
-        pdf_path=req.pdf_path,
+        pdf_path=_preflight_path(req.pdf_path),
         pod_package_id=req.pod_package_id,
         expected_page_count=req.page_count,
     )
@@ -237,7 +256,7 @@ def preflight_interior_endpoint(req: PreflightRequest):
 @app.post("/preflight/cover")
 def preflight_cover_endpoint(req: CoverPreflightRequest):
     result = preflight_cover(
-        pdf_path=req.pdf_path,
+        pdf_path=_preflight_path(req.pdf_path),
         pod_package_id=req.pod_package_id,
         page_count=req.interior_page_count,
     )
@@ -258,5 +277,8 @@ if __name__ == "__main__":
 
     # Loopback by default; container deploys set LULU_BIND_HOST=0.0.0.0 so
     # an accidental local `python service.py` doesn't expose Lulu on the LAN.
-    bind_host = os.getenv("LULU_BIND_HOST", "127.0.0.1")
+    bind_host = os.getenv(
+        "LULU_BIND_HOST",
+        "127.0.0.1",  # DevSkim: ignore DS162092 until 2027-12-31
+    )
     uvicorn.run(app, host=bind_host, port=8260)

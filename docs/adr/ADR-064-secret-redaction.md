@@ -71,7 +71,6 @@ history:
 
 # ADR-064: Comprehensive Secret Redaction
 
-**Status:** Accepted
 **Date:** 2026-05-20
 **Tranche:** T3
 **Depends on:** IMP-050
@@ -218,6 +217,7 @@ Callers should not pre-split by line.
 ```python
 from maistro.security.redact import redact, is_redaction_enabled
 
+
 def redact(text: str | None) -> str:
     """Redact all known secret patterns from text.
 
@@ -226,6 +226,7 @@ def redact(text: str | None) -> str:
     Never raises.
     """
     ...
+
 
 def is_redaction_enabled() -> bool:
     """Return whether redaction is active. Snapshotted at import time."""
@@ -238,7 +239,9 @@ def is_redaction_enabled() -> bool:
 import os
 
 _REDACT_ENABLED: bool = os.environ.get("REDACT_ENABLED", "true").lower() not in (
-    "false", "0", "no",
+    "false",
+    "0",
+    "no",
 )
 ```
 
@@ -320,7 +323,8 @@ maistro/security/
 
 ## Source references
 
-- `docs/analysis/COMPETITIVE-IMPROVEMENTS.md` — IMP-050 definition, lines 1236–1256
+- Historical competitive-improvements inventory (removed `docs/analysis/COMPETITIVE-IMPROVEMENTS.md`;
+  IMP-050 absorbed into this ADR)
 - `maistro/security/patterns.py` — existing pattern data (style reference)
 - Hermes secret redaction module — pattern-based approach
 - OpenClaw secret scrubber — pattern-based approach

@@ -22,6 +22,18 @@ from pydantic import (
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from maistro.config.settings import validate_cors_origins
+from maistro.types.config import ModelBindingConfig
+
+#: Hard bounds the schedule floor/cap settings cannot be configured outside of
+#: (#1200). See the field comments on the ``Settings`` fields for why these
+#: fail at startup instead of clamping. The maximum is the substrate's own
+#: definition-time ceiling (``maistro.scheduling.model.MAX_CATCHUP_WINDOW_SECONDS``):
+#: a product cap above it would let a create through the route and then always
+#: fail at the canonical write, an error the operator config caused and could
+#: not see.
+SCHEDULE_FLOOR_HARD_MINIMUM_S = 300
+SCHEDULE_WINDOW_HARD_MINIMUM_S = 3_600
+SCHEDULE_WINDOW_HARD_MAXIMUM_S = 604_800
 
 _BACKEND_DIR = Path(__file__).resolve().parent
 # Repo root `.env` (PM POC flags) — uvicorn cwd is usually `backend/`.
@@ -37,6 +49,10 @@ _ENV_FILES: tuple[str, ...] = tuple(
 
 _OAUTH_PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _OAUTH_SCOPE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+# MAIstro permission tokens as routed through `principal_has_permission`:
+# lowercase dotted names like `dags.write`, `approvals.resolve`, `hitl.answer`.
+_JIT_PERMISSION_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
 
 
 def is_valid_oauth_provider_name(value: str) -> bool:
@@ -154,6 +170,35 @@ class OAuthProviderSettings(BaseModel):
         return self
 
 
+class EntraJitGroupSettings(BaseModel):
+    """One administrator-configured JIT-eligible Entra group mapping (#492).
+
+    Keys are immutable Entra group object IDs, validated where the field is
+    declared; the grant itself is validated again by ``EntraJitPolicy`` at
+    activation so the ceilings and the mapping can never disagree.
+    """
+
+    # SECURITY-REVIEW: Environment JSON is an external deserialization
+    # boundary; unknown fields and input-bearing validation errors are refused.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    role: Literal["user"] = "user"
+    permissions: tuple[str, ...] = ()
+
+    @field_validator("permissions")
+    @classmethod
+    def validate_permissions(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > 64 or len(set(value)) != len(value):
+            raise ValueError("permissions must be at most 64 unique entries")
+        for permission in value:
+            if not _JIT_PERMISSION_RE.fullmatch(permission):
+                raise ValueError(
+                    "permissions must be lowercase tokens like 'dags.write' "
+                    "(letters, digits, and one of . _ : -)"
+                )
+        return value
+
+
 class Settings(BaseSettings):
     """Load from process env and `.env` (backend dir, then repo root)."""
 
@@ -196,6 +241,20 @@ class Settings(BaseSettings):
     allow_stub_llm: bool = False
 
     maistro_router_api_key: str | None = None
+    # Separate host key used to attest the authenticated Hive user across the
+    # service hop. The bearer key identifies Conductor; this key identifies the
+    # delegation context and must be shared only with maistro-server.
+    maistro_delegation_key: SecretStr | None = None
+    maistro_service_principal: str = "conductor"
+    # Provider metadata is operator config, not inferred from the gateway URL.
+    # The bridge passes it into the canonical Container so Canvas and graph
+    # nodes share one provider registry. Model-Binding authorizations are
+    # `maistro_model_bindings` below -- one canonical list, shared by Canvas
+    # and every other `model.chat`-consuming node, not a second competing one.
+    provider_config_path: str = ""
+    # Optional explicit binding selector for the server-side Canvas quality
+    # route. If omitted, exactly one matching model binding is required.
+    canvas_model_binding_id: str = ""
     # The Workspace a submission that names none lands in (#158). Passed
     # explicitly into `AgentConfig.workspace_id` rather than left to core's own
     # default, so "which Workspace did this Run go to" has one answer this
@@ -207,10 +266,19 @@ class Settings(BaseSettings):
     # The embedded Container's Sentinel permission table (ADR-072726-0d6b,
     # #1165). Fail-closed: the shipped empty table denies every tool, so a
     # Conductor that wants its agents to hold tool authority states it here --
-    # `MAISTRO_PERMISSION_PRESET=dangerous_tools_admin` and/or
+    # `MAISTRO_PERMISSION_PRESET=hive_conductor_tools` (the preset matching
+    # services/tool_executor's executable registry; `dangerous_tools_admin`
+    # grants only engine-side names this runtime cannot dispatch) and/or
     # `MAISTRO_PERMISSIONS='{"tool_name": ["admin", "user"]}'` (JSON).
     maistro_permission_preset: str = "none"
     maistro_permissions: dict[str, list[str]] = Field(default_factory=dict)
+    # Operator-declared `model.chat` Binding authorizations (#1079). Fail-closed:
+    # the shipped empty list authorizes no Binding, so `llm.summarize` (and any
+    # other `model.chat`-consuming node) refuses everything until a Conductor
+    # states its Bindings here -- JSON list of
+    # `maistro.types.config.ModelBindingConfig` objects, e.g.
+    # `MAISTRO_MODEL_BINDINGS='[{"binding_id": "b1", "project_id": "p1", "provider_name": "gpt-4"}]'`.
+    maistro_model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
 
     conductor_data_dir: str = "~/.conductor"
     conductor_vault_path: str | None = None
@@ -238,7 +306,7 @@ class Settings(BaseSettings):
     # Open Design renderer plugin (SPEC-070426-6ea8). Off by default; when enabled the
     # design service registers the provider and /design/skills gains web/video skills.
     open_design_enabled: bool = False
-    open_design_url: str = "http://127.0.0.1:7456"
+    open_design_url: str = "http://127.0.0.1:7456"  # DevSkim: ignore DS162092 until 2027-12-31
     open_design_token: SecretStr | None = None
 
     # CORS allow-list. Defaults to local-dev origins; set CORS_ORIGINS (JSON list)
@@ -254,13 +322,24 @@ class Settings(BaseSettings):
     # `Access-Control-Allow-Credentials: true`, so the browser accepts it and
     # any site can make credentialed cross-origin requests.
     cors_origins: list[str] = [
-        "http://localhost:5173",
-        "http://localhost:8101",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:8101",
+        "http://localhost:5173",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://localhost:8101",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://127.0.0.1:5173",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://127.0.0.1:8101",  # DevSkim: ignore DS162092 until 2027-12-31
     ]
 
     _check_cors_origins = field_validator("cors_origins")(validate_cors_origins)
+
+    # --- Perceived-load telemetry (RUM, #1420) ---------------------------------
+    # The SPA reporter (frontend/src/lib/rum.ts) is separately off unless its
+    # build set VITE_RUM_ENABLED=true; both sides must opt in before any
+    # observation exists. Contract: packages/hive-conductor/docs/RUM.md.
+    # Off by default: an operator who never hears about RUM gets no collector.
+    rum_ingest_enabled: bool = False
+    # Retention bound: the in-memory ring never holds more than this many
+    # observations, oldest evicted first. Clamped by RumStore to
+    # [50, 10_000]; the default keeps roughly a day of light browsing.
+    rum_max_events: int = 500
 
     # Mark the session cookie Secure so browsers refuse to send it over plain
     # HTTP. **On by default** (#369). It used to default off, with the reason
@@ -296,6 +375,17 @@ class Settings(BaseSettings):
     oauth_public_origin: str | None = None
     oauth_success_path: str = "/"
 
+    # Entra group-gated JIT account provisioning (#492). Fail-closed: the
+    # default is off, and an unlinked Entra identity stays refused exactly as
+    # before. Turning it on states *which* immutable group object IDs may be
+    # admitted, under a named policy version, with an optional permission
+    # ceiling; membership is resolved authoritatively per login, and only the
+    # configured permissions are ever granted to the created account.
+    entra_jit_enabled: bool = False
+    entra_jit_policy_version: str = ""
+    entra_jit_groups: dict[str, EntraJitGroupSettings] = Field(default_factory=dict)
+    entra_jit_allowed_permissions: tuple[str, ...] | None = None
+
     # The single, explicit, greppable local-development escape. Startup refuses
     # a Secure-disabled session cookie unless this is set — see
     # `maistro.security.transport.assert_session_transport_is_safe`.
@@ -314,7 +404,7 @@ class Settings(BaseSettings):
 
     hardware_preset: Literal["potato", "laptop", "desktop", "beast"] = "laptop"
     poc_mode: str = ""
-    maistro_base_url: str = "http://localhost:8000"
+    maistro_base_url: str = "http://localhost:8000"  # DevSkim: ignore DS162092 until 2027-12-31
     # ADR-096: maistro-server is the canonical backend for production task
     # execution. "demo" is the only mode allowed to run an in-process
     # in-process LocalTaskBackend — see SPEC-226.
@@ -337,8 +427,59 @@ class Settings(BaseSettings):
     # malformed file is an error rather than an empty overlay.
     rsi_test_profiles_file: str = ""
 
+    # Container dispatch for HTTP-initiated RSI runs (#509). The loop runs
+    # inside an ephemeral container built from Dockerfile.rsi-runner; these
+    # name the image, the gateway endpoint reachable from the container's
+    # network, the compose network to join (empty = auto-detect from the
+    # maistro-litellm container), and an optional host root for the per-run
+    # report directories (empty = the system temp dir). Nothing here is taken
+    # from a request: output directories are always derived from the run id.
+    rsi_runner_image: str = "maistro-rsi-runner:latest"
+    # In-compose default: maistro-litellm is the gateway's service name on
+    # the stack's private bridge network, so this is container-to-container
+    # and never off-host; there is no CA to sign it (same disposition as
+    # DEFAULT_GATEWAY_URL in services/rsi_container_dispatch.py). The marker
+    # sits on the line itself because DevSkim only honors a suppression
+    # comment on the flagged line — one in the preceding comment block left
+    # the finding live in CI. Deployments override this via rsi_gateway_url,
+    # whose scheme is whatever the operator gives it.
+    rsi_gateway_url: str = (
+        "http://maistro-litellm:4000"  # devskim: ignore DS137138 until 2027-12-31
+    )
+    rsi_container_network: str = ""
+    rsi_work_root: str = ""
+    # Resource ceilings for a dispatched runner container, mirroring
+    # tools/run_rsi_isolated.sh's defaults (a runaway ceiling, not a squeeze).
+    rsi_container_memory: str = "6g"
+    rsi_container_cpus: str = "4"
+    rsi_container_pids: str = "1024"
+
     # self_repair (SPEC-188) cadence; <=0 disables the periodic loop (API still works).
     self_repair_interval_s: int = 90
+
+    # Schedule frequency floor (#1200). The product refuses `/v1/schedules`
+    # create/update whose recurrence can fire more often than this — measured
+    # with `maistro.scheduling.cron.minimum_gap` from real consecutive fire
+    # times, so list/step/range forms are all honored. The ADR reference floor
+    # is 15 minutes; an operator may raise it (quieter product) or lower it,
+    # but never below SCHEDULE_FLOOR_HARD_MINIMUM_S: a recurrence finer than
+    # that is a busy-loop the scheduler must not accept regardless of config,
+    # which is what makes the floor "configurable only within safe operator
+    # bounds". Out-of-range values fail at startup rather than being silently
+    # clamped — a deployment that thinks it asked for a 60s floor must not
+    # quietly get 300s and start admitting schedules the operator believed
+    # forbidden.
+    schedule_min_frequency_gap_s: int = 900
+
+    # Largest catch-up window a client may request on `/v1/schedules` (#1200).
+    # The canonical substrate refuses windows above seven days outright
+    # (maistro.scheduling.model.MAX_CATCHUP_WINDOW_SECONDS); this is the
+    # product's own, tighter, operator-selected bound, defaulting to one day.
+    # After downtime the window is how much missed work one evaluation will
+    # consider, so it — not just the frequency floor — is what bounds backlog
+    # size. Same fail-loud rule: out-of-range startup config is an error, not
+    # a clamp.
+    schedule_max_catchup_window_s: int = 86_400
 
     # Episodic memory-decay cadence (SPEC-080126-9e42). This is what makes
     # README's "decays without reinforcement" and CLAUDE.md decision #5 true at
@@ -358,6 +499,20 @@ class Settings(BaseSettings):
             raise ValueError("at most 16 OAuth providers may be configured")
         if any(not is_valid_oauth_provider_name(name) for name in value):
             raise ValueError("OAuth provider names must be lowercase URL-safe slugs")
+        return value
+
+    @field_validator("schedule_min_frequency_gap_s", "schedule_max_catchup_window_s")
+    @classmethod
+    def validate_schedule_bounds(cls, value: int, info: ValidationInfo) -> int:
+        """Refuse floor/cap config outside the safe operator bounds (#1200)."""
+        if info.field_name == "schedule_min_frequency_gap_s":
+            low, high = SCHEDULE_FLOOR_HARD_MINIMUM_S, SCHEDULE_WINDOW_HARD_MAXIMUM_S
+            label = "schedule_min_frequency_gap_s"
+        else:
+            low, high = SCHEDULE_WINDOW_HARD_MINIMUM_S, SCHEDULE_WINDOW_HARD_MAXIMUM_S
+            label = "schedule_max_catchup_window_s"
+        if not low <= value <= high:
+            raise ValueError(f"{label} must be between {low} and {high} seconds, got {value}")
         return value
 
     @field_validator("oauth_public_origin", mode="before")
@@ -402,6 +557,54 @@ class Settings(BaseSettings):
                 )
             if self.oauth_public_origin is None:
                 raise ValueError("human_auth_mode=entra requires oauth_public_origin")
+        return self
+
+    @field_validator("entra_jit_groups", mode="before")
+    @classmethod
+    def canonicalize_entra_jit_group_ids(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        canonical: dict[str, object] = {}
+        for raw_group_id, grant in value.items():
+            try:
+                group_id = str(uuid.UUID(str(raw_group_id).strip()))
+            except ValueError as exc:
+                raise ValueError(
+                    "entra_jit_groups keys must be immutable Entra group object UUIDs, "
+                    "never display names"
+                ) from exc
+            if group_id in canonical:
+                raise ValueError("duplicate Entra group object ID in entra_jit_groups")
+            canonical[group_id] = grant
+        return canonical
+
+    @model_validator(mode="after")
+    def validate_entra_jit_wiring(self) -> Settings:
+        if not self.entra_jit_enabled:
+            return self
+        entra = self.oauth_providers.get("entra")
+        if entra is None or entra.entra_tenant_id is None:
+            raise ValueError(
+                "entra_jit_enabled requires the provider named entra with an entra_tenant_id"
+            )
+        if not self.entra_jit_groups or not self.entra_jit_policy_version.strip():
+            raise ValueError(
+                "entra_jit_enabled requires entra_jit_groups and entra_jit_policy_version"
+            )
+        # Validate the whole mapping through the real policy engine at load
+        # time, so a mapping above the ceiling or outside the admitted roles
+        # fails configuration -- not the first login that tries to use it.
+        from services.entra_entitlements import EntraGroupGrant, jit_policy_from_config
+
+        jit_policy_from_config(
+            enabled=True,
+            policy_version=self.entra_jit_policy_version,
+            groups={
+                group_id: EntraGroupGrant(role=grant.role, permissions=frozenset(grant.permissions))
+                for group_id, grant in self.entra_jit_groups.items()
+            },
+            allowed_permissions=self.entra_jit_allowed_permissions,
+        )
         return self
 
     @property

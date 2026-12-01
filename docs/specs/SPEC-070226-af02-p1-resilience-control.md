@@ -3,12 +3,11 @@ id: SPEC-070226-af02
 title: "P1 Resilience: depth/compaction/retry enforcement with control-scope steering"
 repo: maistro-engine
 kind: spec
-status: Accepted
+status: Proposed
 created: 2026-07-02
 substrate:
   - maistro-engine#ADR-038
   - maistro-engine#ADR-062
-  - maistro-engine#ADR-066
 implements:
   - maistro-engine#ADR-066
 related:
@@ -24,16 +23,23 @@ tests:
 layer: Reliability
 owners:
   - '@BlakeMatthews-dev'
+history:
+  - status: Proposed
+    date: 2026-09-26
+    reason: >-
+      Governing-authority reconciliation (#374): the only decision this SPEC implements is itself not an accepted, shipped decision, and an accepted plan cannot rest on one, so the SPEC returns to Proposed while the decision stays named in implements: and stays marked in prose as design context, not shipped authority.
 ---
 
 # SPEC-070226-af02: P1 Resilience — depth/compaction/retry enforcement with control-scope steering
 
 ## Context
 
-ADR-066 specifies P1 (Phase 1) resilience: depth limits on task retries, compaction (merging similar
-retry attempts into one cohesive signal), and a control-scope enforcement mechanism to steer
-remediation choices (escalate vs. retry vs. fail-fast). ADR-038's reliability taxonomy provides
-the classification (Shallow, P1, P2, P3); this SPEC realizes the P1 enforcement.
+ADR-066 remains Proposed and is retained as historical design context only; it is not shipped
+authority for this SPEC. This SPEC defines the P1 (Phase 1) resilience behavior: depth limits on
+task retries, compaction (merging similar retry attempts into one cohesive signal), and a
+control-scope enforcement mechanism to steer remediation choices (escalate vs. retry vs. fail-fast).
+ADR-038's reliability taxonomy provides the classification (Shallow, P1, P2, P3); this SPEC realizes
+the P1 enforcement under its Accepted substrate decisions.
 
 Primitives already exist (retry/backoff primitives in maistro.resilience); this SPEC wires them into
 the graph executor, conduit, and observability pipeline.
@@ -75,17 +81,21 @@ codes via the ADR-038 classifier: `RATE_LIMIT → "rate_limit"`,
 # maistro/resilience/p1.py
 @dataclass
 class RetryBudget:
-    max_retries: int = 3            # total failed attempts allowed (no off-by-one)
+    max_retries: int = 3  # total failed attempts allowed (no off-by-one)
     compaction_window_ms: int = 5000
     attempts: list[RetryAttempt] = field(default_factory=list)
     # properties: current_attempt, exhausted, remaining; record(error, ...)
+
 
 # maistro/graph/executor.py
 async def execute_with_resilience(
     operation: Callable[[], Awaitable[T]],
     *,
-    run_id: str = "", node_id: str = "", role: str = "",
-    agent_id: str = "*", layer: str = "*",
+    run_id: str = "",
+    node_id: str = "",
+    role: str = "",
+    agent_id: str = "*",
+    layer: str = "*",
     budget: RetryBudget | None = None,
     policy_store: ResiliencePolicyStore | None = None,
     emit: Callable[[GraphEvent], Awaitable[None]] | None = None,
@@ -106,7 +116,7 @@ compacted history, re-raise). A node with `max_retries=3` executes exactly
 @dataclass(frozen=True)
 class ResiliencePolicy:
     agent_id: str = "*"
-    layer: str = "*"                 # Layer StrEnum values or free-form string
+    layer: str = "*"  # Layer StrEnum values or free-form string
     error_code: str = "*"
     max_p1_retries: int = 3
     backoff_strategy: Literal["exponential", "linear"] = "exponential"
@@ -114,8 +124,11 @@ class ResiliencePolicy:
     max_delay_s: float = 60.0
     escalate_on: frozenset[str] = frozenset()
 
-    def decide(self, attempt: int, error: Exception | str) -> Literal["retry", "escalate", "fail"]: ...
-    def backoff_for(self, attempt: int) -> float: ...   # 2s, 4s, 8s… exponential
+    def decide(
+        self, attempt: int, error: Exception | str
+    ) -> Literal["retry", "escalate", "fail"]: ...
+    def backoff_for(self, attempt: int) -> float: ...  # 2s, 4s, 8s… exponential
+
 
 class ResiliencePolicyStore(Protocol):
     async def get(self, agent_id: str, layer: str, error_code: str) -> ResiliencePolicy: ...
@@ -132,10 +145,11 @@ escalate `llm_refusal` everywhere; tools-layer `rate_limit` retries up to 5.
 @dataclass(frozen=True)
 class CompactedRetry:
     error_code: str
-    count: int                # always >= 2
+    count: int  # always >= 2
     first_timestamp: float
     last_timestamp: float
-    common_cause: str         # first attempt's message (heuristic, no LLM in P1)
+    common_cause: str  # first attempt's message (heuristic, no LLM in P1)
+
 
 def compact_attempts(
     attempts: list[RetryAttempt], window_ms: int
@@ -150,24 +164,24 @@ returned as the original `RetryAttempt` (single attempts are never compacted).
 
 ```python
 # Events emitted:
-emit("node.retry_attempted", {
-    "node_id": "...",
-    "attempt": 2,
-    "error_code": "rate_limit",
-    "backoff_seconds": 4
-})
+emit(
+    "node.retry_attempted",
+    {"node_id": "...", "attempt": 2, "error_code": "rate_limit", "backoff_seconds": 4},
+)
 
-emit("node.retry_exhausted", {
-    "node_id": "...",
-    "total_attempts": 3,
-    "compacted": CompactedRetry(...)
-})
+emit(
+    "node.retry_exhausted",
+    {"node_id": "...", "total_attempts": 3, "compacted": CompactedRetry(...)},
+)
 
-emit("node.escalated", {
-    "node_id": "...",
-    "reason": "llm_refusal",
-    "escalate_to": "orchestrator"  # or parent node
-})
+emit(
+    "node.escalated",
+    {
+        "node_id": "...",
+        "reason": "llm_refusal",
+        "escalate_to": "orchestrator",  # or parent node
+    },
+)
 ```
 
 Events are tagged with `source: "resilience.p1"` for filtering.
@@ -243,7 +257,7 @@ Events are tagged with `source: "resilience.p1"` for filtering.
 
 ## References
 
-- [ADR-066: P1 Resilience and Control](../adr/ADR-066-p1-resilience-and-control.md)
+- Historical design context only (Proposed, not normative): [ADR-066: P1 Resilience and Control](../adr/ADR-066-p1-resilience-and-control.md)
 - [ADR-038: Reliability Taxonomy](../adr/ADR-038-reliability-taxonomy.md)
 - [ADR-062: Graph Execution Protocol](../adr/ADR-062-graph-execution-protocol.md)
 - [ADR-037: Observability](../adr/ADR-037-observability-taxonomy.md)
