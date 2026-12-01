@@ -173,6 +173,7 @@ async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
     first = await create_container(config)
     fresh: Container | None = None
     walker_pool: Any = None
+    recovery_pool: Any = None
     try:
         if backend == "postgres":
             walker_pool = await _fresh_pg_pool()
@@ -195,7 +196,8 @@ async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
             # read on the fresh replica's own pool.
             await walker_pool.close()
             walker_pool = None
-            _wire_pg_stores(fresh, await _fresh_pg_pool())
+            recovery_pool = await _fresh_pg_pool()
+            _wire_pg_stores(fresh, recovery_pool)
         first = fresh
         stored_before_tick = await fresh.run_store.get_attempt(attempt.attempt_id)
         assert stored_before_tick == cancelled
@@ -238,6 +240,8 @@ async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
             await fresh.aclose()
         if walker_pool is not None:
             await walker_pool.close()
+        if recovery_pool is not None:
+            await recovery_pool.close()
 
 
 @pytest.mark.parametrize("backend", ["memory", "sqlite", "postgres"])
@@ -252,6 +256,7 @@ async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
     first = await create_container(config)
     fresh: Container | None = None
     walker_pool: Any = None
+    recovery_pool: Any = None
     try:
         if backend == "postgres":
             walker_pool = await _fresh_pg_pool()
@@ -268,7 +273,8 @@ async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
             # an independent committed read on the fresh replica's own pool.
             await walker_pool.close()
             walker_pool = None
-            _wire_pg_stores(fresh, await _fresh_pg_pool())
+            recovery_pool = await _fresh_pg_pool()
+            _wire_pg_stores(fresh, recovery_pool)
         first = fresh
         reloaded = await fresh.run_store.get_attempt(attempt.attempt_id)
         assert reloaded == cancelled
@@ -290,3 +296,5 @@ async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
             await fresh.aclose()
         if walker_pool is not None:
             await walker_pool.close()
+        if recovery_pool is not None:
+            await recovery_pool.close()

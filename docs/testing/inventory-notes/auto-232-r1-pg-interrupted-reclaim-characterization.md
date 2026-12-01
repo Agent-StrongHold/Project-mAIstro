@@ -43,3 +43,23 @@ Evidence (lane validation, pgvector/pgvector:pg18, migrated to alembic head):
 
 R1 boundary honored: fixture/test-boundary change only — no production change,
 no subprocess harness, no xfail/skip/inversion.
+
+## Verification round 2 (salvage, job 5c67ebbc)
+
+Re-proved against the canonical durability target on this round's environment
+(pgvector:pg18, alembic head, independent re-run — not inherited claims):
+
+- With `MAISTRO_TEST_PG_DSN`: 6 passed, 0 skipped; no-DSN: 4 passed, 2 skipped
+  (standard environmental gate only).
+- `uv run pytest packages/maistro-core/tests/runs -q` with DSN: 2106 passed,
+  4 skipped; `python scripts/check-suite-inventory.py` (CI invocation): ok.
+- Fail-before/pass-after re-proven on the postgres leg: a temporary
+  `return 0` at the top of
+  `Container._reconcile_unreconciled_terminal_attempts` (disabling the P5a
+  replay half) fails
+  `test_recovery_tick_rediscovers_reclaim_committed_before_reconcile[postgres]`;
+  reverted, it passes again.
+- Salvage committed this round: the finally-blocks now retain and close the
+  fresh replica's recovery pool (`recovery_pool`), which the first round built
+  inline without keeping a reference — pure resource hygiene, no behavioral
+  change; the full battery above ran with this fix in place.
