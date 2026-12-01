@@ -3,3 +3,59 @@
 # this file states Sentinel tool authority only (ADR-072726-0d6b, #66).
 security:
   permission_preset: dangerous_tools_admin
+
+# Provider catalog for the cost-aware router (#2614). `config/providers.yaml`
+# ships in the image (the Dockerfile COPYs `config/`), so the bundled stack's
+# router composes against the real fleet catalog — tiers, per-family fallback
+# chains, and cost rates — instead of an empty registry. Delete or point this
+# elsewhere to go back to the fail-closed empty registry.
+provider_config_path: config/providers.yaml
+
+# Fleet pool credentials (#2614) come from environment, never this file:
+# MAISTRO_PROVIDER_GATEWAY_KEYS='{"litellm-gateway:zai": "...", "litellm-gateway:qwen": "...", "litellm-gateway:commandcode": "..."}'
+# Each entry registers one scoped credential under its reference id, which is
+# what the dormant Bindings below name in `credential_refs`.
+#
+# Fleet-provisioned `model.chat` Bindings (#2614), shipped DORMANT: `disabled`
+# is the operator kill-switch (#56) — a disabled Binding resolves its identity
+# but authorizes nothing, so the bundled stack stays exactly as fail-closed as
+# before until an operator arms it. Bindings are immutable once registered, so
+# arming takes a NEW binding_id (the dormant row stays as the audit record; or
+# revoke it first if its id must be retired). Arming one pool takes all three
+# steps:
+#   1. put that pool's key in MAISTRO_PROVIDER_GATEWAY_KEYS (above),
+#   2. register the armed Binding under a fresh binding_id (`disabled` unset),
+#   3. restart the engine.
+# A Binding armed without its key fails per call with CredentialScopeError —
+# it never silently reroutes through another pool's credential.
+model_bindings:
+  # glm family -> zai coding-plan pool
+  - binding_id: fleet-zai-glm
+    project_id: default
+    provider_name: zai/glm-5.3-flash
+    disabled: true
+    config:
+      pool: zai-coding-plan
+      family: glm
+    credential_refs:
+      - litellm-gateway:zai
+  # qwen family -> qwen-token-plan pool
+  - binding_id: fleet-qwen-token-plan
+    project_id: default
+    provider_name: qwen/qwen3.8-flash
+    disabled: true
+    config:
+      pool: qwen-token-plan-individual
+      family: qwen
+    credential_refs:
+      - litellm-gateway:qwen
+  # commandcode-exclusives -> commandcode pool
+  - binding_id: fleet-commandcode
+    project_id: default
+    provider_name: commandcode/auto
+    disabled: true
+    config:
+      pool: commandcode
+      family: commandcode
+    credential_refs:
+      - litellm-gateway:commandcode
