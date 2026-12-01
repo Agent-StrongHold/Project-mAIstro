@@ -69,3 +69,42 @@ one-process leakage proof — run clean.
   in `quality/reachability-dispositions.json` and round-6 note.
 
 Both previously red required gates are locally green at `bb29816f46a2`.
+
+## Develop sync (lane brief): merge origin/develop, post-merge re-validation
+
+origin/develop had advanced 4 commits past this branch's merge-base
+(`44dfd8987`), which is why PR #2590 showed CONFLICTING. Merged `origin/develop`
+(`e32765e545`) into the branch; the only conflict was `docs/adr/ADR-INDEX.md`
+(both sides appended an ADR row at the same position: this branch's
+ADR-113026-c5ef vs develop's ADR-113026-8c41). Resolution keeps both rows in ID
+order; `scripts/check-adr-index.py` passes.
+
+Ledger integrity per the quality-gates rule (`git diff --numstat origin/develop
+-- quality/` and vs the pre-merge head): develop's 17 new
+`ac-state-notes/auto-1867.json` rows survive; this branch's intentional deltas
+(reachability −4/+10/−14, vulture −5) are unchanged; no multiset row lost from
+either side. The merge changes no `package.json`/`package-lock.json` (JS dep
+surface unchanged, so the GuardDog reports above remain valid inputs).
+
+Post-merge re-run of the whole battery on the merged tree (guards against
+cross-coupling with develop's Python — evolution services, design loop host,
+Attempt recovery):
+
+- `ruff check` / `ruff format --check` — clean
+- vulture / reachability / dispositions / wiring-reads — rc 0 each
+- `check-suite-inventory.py` (all 21 suites) and `check-test-duplicates.py` — ok
+- #2315 targeted set + full server suite — 827 passed, 18 skipped
+- turing + design + ext-sdk + ext-harness — 1560 passed, 1 skipped
+- root `tests/` — 6788 passed, 141 skipped (after pruning the temporary
+  guarddog install: its unattributed distributions red
+  `test_dependency_namespaces.py`; `uv sync --locked --extra dev` restored the
+  locked env and the suite went green — a local-env artifact, not a code issue)
+- hive backend — 4772 passed, 120 skipped (develop's 502-line evolution-charter
+  and design-loop-host tests included)
+- one-process leakage proof — 12422 passed, 262 skipped, zero event-loop errors
+- hive frontend `npm ci` (0 vulns) + lint + build + gen:api types in sync;
+  canvas OpenAPI untouched; a11y floors pass
+- fresh `npm audit` on all three surfaces post-merge — 0 vulnerabilities each
+
+Branch head after this round: `a20d453a0` (merge) on top of `1c663fd18`
+(this note).
