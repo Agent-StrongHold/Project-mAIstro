@@ -28,10 +28,23 @@ tests:
   - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_revoked_charter_stops_the_cadence_at_the_next_tick
   - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_admitted_run_failure_remains_a_run_failure
   - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_manual_actor_stays_usable_without_a_background_charter
+  - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_unresolvable_charter_without_a_workspace_refuses_fail_closed
+  - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_unresolvable_charter_scope_lookup_failure_refuses_fail_closed
+  - packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py::test_unresolvable_charter_authorization_failure_refuses_fail_closed
   - packages/hive-conductor/backend/tests/test_evolution_model_correlation.py::test_missing_actor_cannot_enable_background_cycle
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_schedules_cadence_when_owner_is_available
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_start_evolution_does_not_schedule_a_cadence_without_domain_state
   - packages/hive-conductor/backend/tests/test_evolution_service.py::test_stop_evolution_stops_the_recovery_cadence_before_clearing_the_singleton
+ac-modules:
+  AC-1: '@flat/hive-conductor/services.evolution'
+  AC-2: '@flat/hive-conductor/services.evolution'
+  AC-3: '@flat/hive-conductor/services.evolution'
+  AC-4: '@flat/hive-conductor/services.evolution'
+  AC-5: '@flat/hive-conductor/services.evolution'
+  AC-6: '@flat/hive-conductor/services.evolution'
+  AC-7: '@flat/hive-conductor/services.evolution'
+  AC-8: '@flat/hive-conductor/services.evolution'
+  AC-9: '@flat/hive-conductor/services.evolution'
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -121,17 +134,71 @@ The owner's ruling unblocks #1867 implementation and #51 convergence and closes 
 
 ## Acceptance criteria
 
-Layered contracts per [`engine#ADR-032`](ADR-032-contracts-as-acceptance-criteria.md):
+Layered contracts per [`engine#ADR-032`](ADR-032-contracts-as-acceptance-criteria.md).
+Every criterion below is owned by this decision and pinned, through the real
+paths (real charter rows written through the real membership API, real
+`resolve_project_authorization`, real canonical admission), by the
+`test_evolution_cadence_charter.py` test named beside it. Each carries a
+`@pytest.mark.ac` marker and is anchored to `@flat/hive-conductor/services.evolution`
+in the front matter's `ac-modules`, so the Acceptance-state gate measures it on
+the same ladder as any spec's criterion.
 
-- **Behavioral layer** (pinned by `test_evolution_cadence_charter.py`):
-  - Absent, incomplete, denied, foreign-scope, revoked, or unresolvable background authority yields no canonical Run, no model dispatch, and an honest `cadence_authorized=false` status with a reason — and never gates a valid manual actor.
-  - A valid charter yields a canonical Run owned by `svc-evolution-cadence` in the chartered Workspace, admitted through the unchanged canonical admission path.
-  - Revocation between ticks stops the cadence at the next tick; an admitted Run that later fails remains a Run failure with provenance intact.
-  - A missing actor still cannot enable a background cycle (`test_missing_actor_cannot_enable_background_cycle`): the forwarding change never reintroduces a `None`-actor admission.
-- **Orchestration layer**: the cadence is scheduled only when the service is started and engine+domain execution is available; charter authority is resolved at startup and re-resolved every tick.
-- **Release/layer boundary**: Evolution UI remains a v1.2 roadmap item (#14/#51); this charter does not change release scope.
+**Behavioral layer** — `@flat/hive-conductor/services.evolution`:
+
+- [x] **AC-1** Absent charter: no admission attempt, no Run, no model dispatch;
+  `cadence_authorized=false` with the not-chartered reason, and
+  `execution_available` stays true for manual requests
+  (`test_absent_charter_yields_no_run_and_honest_cadence_status`).
+- [x] **AC-2** Foreign-scope charter: a charter row in another Workspace is
+  invisible here and treated as absent — no Run, and the reason names this
+  Workspace (`test_foreign_scope_charter_yields_no_run`).
+- [x] **AC-3** Incomplete charter: a missing enumerated capability refuses the
+  cadence and names the missing grant
+  (`test_incomplete_charter_names_the_missing_grant`).
+- [x] **AC-4** Deny-wins: a deny on a listed grant voids an otherwise complete
+  charter, and the refusal names the denied grant
+  (`test_denied_grant_overrides_an_apparent_charter`).
+- [x] **AC-5** Valid, in-scope charter: the chartered actor is resolved and one
+  canonical Run is admitted with `actor_principal_id=svc-evolution-cadence` in
+  the chartered Workspace through the unchanged canonical admission path;
+  `/status` reports `cadence_authorized=true` with the principal
+  (`test_valid_charter_admits_a_canonical_run_with_chartered_provenance`).
+- [x] **AC-6** Revocation between ticks: `run_loop` forwards the chartered
+  actor — never `None` — and the revoked next tick fails closed with an honest
+  reason and stops the cadence while the lifecycle flag stands
+  (`test_revoked_charter_stops_the_cadence_at_the_next_tick`).
+- [x] **AC-7** An admitted Run that later fails remains a Run failure: `FAILED`
+  with the chartered provenance intact, `last_run_status`/`last_error` honest,
+  and `execution_available`/`cadence_authorized` unchanged by the Run's own
+  failure (`test_admitted_run_failure_remains_a_run_failure`).
+- [x] **AC-8** Manual independence: a valid human request actor admits a Run
+  with no background charter present, and the cadence is still honestly
+  unchartered for the same deployment
+  (`test_manual_actor_stays_usable_without_a_background_charter`).
+- [x] **AC-9** Unresolvable charter: no Workspace configured on the owner, a
+  scope-store lookup that fails, or an authorization read that fails each
+  refuse fail-closed with the resolution-failure reason — no fallback actor,
+  no Run, no model call, cadence not started, manual readiness unaffected
+  (`test_unresolvable_charter_without_a_workspace_refuses_fail_closed`,
+  `test_unresolvable_charter_scope_lookup_failure_refuses_fail_closed`,
+  `test_unresolvable_charter_authorization_failure_refuses_fail_closed`).
+
+**Orchestration layer** (not separately id'd; the service tests named in the
+front matter pin it): the cadence is scheduled only when the service is started
+and engine+domain execution is available
+(`test_start_evolution_schedules_cadence_when_owner_is_available`,
+`test_start_evolution_does_not_schedule_a_cadence_without_domain_state`), and
+charter authority is resolved at startup and re-resolved every tick (AC-6).
+
+**Guard**: a missing actor still cannot enable a background cycle
+(`test_missing_actor_cannot_enable_background_cycle`): the forwarding change
+never reintroduces a `None`-actor admission.
+
+**Release/layer boundary**: Evolution UI remains a v1.2 roadmap item (#14/#51);
+this charter does not change release scope.
 
 ## History
 
 - 2026-11-30 — Proposed: recorded the unchartered implementation as the decision input for #1867; implementation blocked on acceptance.
 - 2026-12-01 — Accepted: owner ruling (Option B, capability-enumerated least privilege) reworked this document to record the `svc-evolution-cadence` charter; charter mechanics and decision-table tests landed with the acceptance.
+- 2026-12-01 — Acceptance criteria given `AC-1`…`AC-9` ids, `ac-modules` anchors and `@pytest.mark.ac` markers so the taken decision is measured on the ADR → AC ladder (the unresolvable-charter refusal row gained its three tests).

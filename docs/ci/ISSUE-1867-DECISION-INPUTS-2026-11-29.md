@@ -4663,3 +4663,42 @@ decision-table suite
 sections above remain as the pre-decision evidence record; the owner's
 hierarchical least-privilege wording is standing policy for future service
 actors.
+
+## CI repair (2026-12-01, job 06a5037d): the accepted decision joins the ADR → AC chain
+
+At PR head `6705c7e5` the only red checks were `Quality / Acceptance state`, the
+`Quality gate` aggregator it fails, and `Coverage gate`. Their logs (job
+142350583711 step 11, job 142359235066) named the causes; nothing here is
+inferred from a scanner:
+
+- Acceptance state, ratchet: `adrs_without_implementing_spec: 32 exceeds the
+  ceiling of 31` and `design_coverage: 44.5268 falls below the floor of 44.7934`;
+  chain mandate: `ADR-113026-8c41 (a taken decision nothing implements)`. The
+  acceptance flipped the ADR to Accepted while its acceptance criteria carried no
+  `**AC-N**` ids, so the gate read a taken decision with zero criteria — "Accepting
+  a decision is the moment the debt starts."
+- Coverage gate, diff coverage: `services/evolution.py: 87.2% of 47 changed lines
+  (need 90%); uncovered 818, 824, 825, 830, 842, 843` — the fail-closed
+  "charter unresolvable" refusal paths, a decision-table row with no test.
+
+Repair, following the gate's own remedy ("give the ADR its own **AC-N**
+criteria"): the ADR now owns `AC-1`…`AC-9` with `ac-modules` anchors on
+`@flat/hive-conductor/services.evolution`; every charter test carries
+`@pytest.mark.ac("ADR-113026-8c41/AC-N")`; and the unresolvable-charter row gained
+its three tests (no Workspace on the owner, a failing scope-store lookup, a
+failing authorization read — each fail-closed, no fallback actor, no Run),
+inventory note moved +8 → +11. One refusal branch (`root is None`) stays
+uncovered on purpose: every shipped scope store raises `ProjectNotFound` there,
+so covering it would mean inventing a store contract that does not exist.
+
+Re-proven first-hand with CI's exact arguments against a migrated pg18 service:
+`check-ac-state.py --run-tests --ratchet --mandate f4579ae0` exit 0 (criteria
+added 9 / unproven 0; chain 0; design coverage 45.122 over 168 taken decisions,
+87 at zero); the measured improvement banked in `quality/ac-state-notes/auto-1867.json`
+(per-branch note, read from the base at merge time, so it cannot approve itself);
+`coverage run --branch --source=packages/hive-conductor/backend -m pytest
+packages/hive-conductor/backend/tests` 4840 passed / 39 skipped, then
+`check-diff-coverage.py coverage.xml --base f4579ae0` exit 0 (the file at 99%).
+Contract-markers, adr-index, adr-status-language, citation-status-provenance,
+registry lint `--strict`, lint_lifecycle, doc-links, ratchet-provenance, suite
+inventory, ruff check/format: all exit 0.
