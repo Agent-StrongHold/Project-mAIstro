@@ -1,5 +1,15 @@
 """Characterize recovery interrupted after physical reclaim, before reconciliation (#1863 / #232 P5a)."""
 
+# The ``postgres`` legs are the #232 R1 proof boundary (#232 dispatch scope, R1):
+# the same two nodes run against the real ``PgRunStore`` on pools this test
+# process built itself — the "crashed" walker and the recovery replica share no
+# connection, transaction or cached object, and every post-crash read is an
+# independent committed read on the replica's own pool. Memory/SQLite reopen
+# already proved the same window on the other supported backends; PostgreSQL is
+# the canonical durability target, so the interrupted-reclaim characterization
+# must hold there too. No subprocess harness and no production change: the
+# recovery seams are the shipped ones.
+
 from __future__ import annotations
 
 from datetime import timedelta
@@ -112,16 +122,61 @@ async def _fresh_owner(
     return fresh
 
 
-@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+async def _fresh_pg_pool() -> Any:
+    """A pool this test process built itself, as a restarted worker would.
+
+    Not the shared ``pg_pool`` fixture: the R1 boundary is that recovery shares
+    no connection with the walker whose process was lost, exactly like the
+    shipped ``_fresh_pool`` harness in ``test_pg_spine_crash_windows.py``.
+    """
+    asyncpg = pytest.importorskip("asyncpg")
+    from maistro.persistence import _register_json_codecs
+    from maistro.testing.postgres import postgres_dsn
+
+    dsn = postgres_dsn()
+    assert dsn, "caller must skip when no PostgreSQL is configured"
+    return await asyncpg.create_pool(dsn, min_size=1, max_size=4, init=_register_json_codecs)
+
+
+def _wire_pg_stores(container: Container, pool: Any) -> None:
+    """Aim one container's spine stores at the real ``PgRunStore`` on ``pool``.
+
+    Unrelated Container services stay memory-backed; every recovery lifecycle
+    read and write goes through the production PostgreSQL store on this pool,
+    the same replica shape ``test_pg_spine_crash_windows.py`` ships. Workspace
+    and Project scoping live on the same pool so admission sees one authority.
+    """
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.runs.pg_store import PgRunStore
+    from maistro.workspaces.pg_store import PgWorkspaceStore
+
+    projects = PgProjectScopeStore(pool)
+    container.project_scope_store = projects
+    container.workspace_store = PgWorkspaceStore(pool, project_store=projects)
+    container.run_store = PgRunStore(pool, project_store=projects)
+
+
+def _skip_postgres_without_dsn(backend: str, pg_pool: Any) -> None:
+    if backend == "postgres" and pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+
+
+@pytest.mark.parametrize("backend", ["memory", "sqlite", "postgres"])
 async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
     backend: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    pg_pool: Any,
 ) -> None:
+    _skip_postgres_without_dsn(backend, pg_pool)
     config = _config(backend, tmp_path)
     first = await create_container(config)
     fresh: Container | None = None
+    walker_pool: Any = None
     try:
+        if backend == "postgres":
+            walker_pool = await _fresh_pg_pool()
+            _wire_pg_stores(first, walker_pool)
         run_id, node_run_id, attempt = await _running_leased_attempt(
             first, workspace=f"ws-interrupted-reclaim-{backend}"
         )
@@ -134,6 +189,13 @@ async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
         assert before_node is not None and before_node.status is RunStatus.RUNNING
 
         fresh = await _fresh_owner(backend, config, first, retained_store)
+        if backend == "postgres":
+            # Process loss: the walker's pool is dead before anything recovery
+            # reads, so the pre-tick check below is an independent committed
+            # read on the fresh replica's own pool.
+            await walker_pool.close()
+            walker_pool = None
+            _wire_pg_stores(fresh, await _fresh_pg_pool())
         first = fresh
         stored_before_tick = await fresh.run_store.get_attempt(attempt.attempt_id)
         assert stored_before_tick == cancelled
@@ -174,18 +236,26 @@ async def test_recovery_tick_rediscovers_reclaim_committed_before_reconcile(
         await first.aclose()
         if fresh is not None and fresh is not first:
             await fresh.aclose()
+        if walker_pool is not None:
+            await walker_pool.close()
 
 
-@pytest.mark.parametrize("backend", ["memory", "sqlite"])
+@pytest.mark.parametrize("backend", ["memory", "sqlite", "postgres"])
 async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
     backend: str,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    pg_pool: Any,
 ) -> None:
+    _skip_postgres_without_dsn(backend, pg_pool)
     config = _config(backend, tmp_path)
     first = await create_container(config)
     fresh: Container | None = None
+    walker_pool: Any = None
     try:
+        if backend == "postgres":
+            walker_pool = await _fresh_pg_pool()
+            _wire_pg_stores(first, walker_pool)
         run_id, node_run_id, attempt = await _running_leased_attempt(
             first, workspace=f"ws-reclaim-positive-control-{backend}"
         )
@@ -193,6 +263,12 @@ async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
         cancelled = await _interrupt_after_reclaim(first, attempt, monkeypatch)
 
         fresh = await _fresh_owner(backend, config, first, retained_store)
+        if backend == "postgres":
+            # Process loss before the explicit reconcile: the reload below is
+            # an independent committed read on the fresh replica's own pool.
+            await walker_pool.close()
+            walker_pool = None
+            _wire_pg_stores(fresh, await _fresh_pg_pool())
         first = fresh
         reloaded = await fresh.run_store.get_attempt(attempt.attempt_id)
         assert reloaded == cancelled
@@ -212,3 +288,5 @@ async def test_explicit_recovered_reconcile_parks_same_reclaimed_evidence(
         await first.aclose()
         if fresh is not None and fresh is not first:
             await fresh.aclose()
+        if walker_pool is not None:
+            await walker_pool.close()
