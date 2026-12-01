@@ -191,3 +191,161 @@ async def test_bootstrap_with_no_declared_bindings_returns_empty_and_stays_fail_
             node_id="",
             capability=MODEL_CHAT_CAPABILITY,
         )
+
+
+# --- fleet pool provisioning (#2614) ----------------------------------------
+
+
+async def test_bootstrap_carries_declared_config_onto_the_binding() -> None:
+    """The family/pool declaration is configuration, not authority: it must
+    survive onto the registered Binding so the persisted ResolvedBinding
+    snapshot records the provisioning decision."""
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                provider_name="zai/glm-5.3-flash",
+                config={"pool": "zai-coding-plan", "family": "glm"},
+            ),
+        ),
+    )
+
+    loaded = await bootstrap_model_bindings(config, effects)
+
+    assert loaded[0].config == {"pool": "zai-coding-plan", "family": "glm"}
+    stored = await effects.bindings.get("b1")
+    assert stored is not None
+    assert stored.config == {"pool": "zai-coding-plan", "family": "glm"}
+
+
+async def test_bootstrap_registers_per_pool_credentials_and_authorizes_their_ref() -> None:
+    """A fleet pool key registers under its own reference id, and a Binding
+    naming that ref keeps exactly it -- the family authenticates to its own
+    pool instead of funneling through the deployment's default key."""
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                provider_name="zai/glm-5.3-flash",
+                config={"pool": "zai-coding-plan"},
+                credential_refs=("litellm-gateway:zai",),
+            ),
+        ),
+    )
+    config.provider_gateway_keys = {"litellm-gateway:zai": "sk-zai-pool"}
+
+    loaded = await bootstrap_model_bindings(config, effects)
+
+    assert loaded[0].credential_refs == ("litellm-gateway:zai",)
+    record = await effects.credentials.acquire(
+        workspace_id="ws-1",
+        project_id="p1",
+        provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+        credential_refs=("litellm-gateway:zai",),
+    )
+    assert record.key_id == "litellm-gateway:zai"
+    assert record.api_key == "sk-zai-pool"
+    # The default key registers too -- a Binding that names none still works.
+    record = await effects.credentials.acquire(
+        workspace_id="ws-1",
+        project_id="p1",
+        provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+        credential_refs=(DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF,),
+    )
+    assert record.api_key == "sk-gateway"
+
+
+async def test_bootstrap_refuses_an_enabled_binding_naming_an_unregistrable_pool_ref() -> None:
+    """#1079 Finding 4 still holds for per-pool refs: an *enabled* Binding
+    naming a ref no configured key registers must fail at startup -- arming
+    it would only reach CredentialScopeError per call."""
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        litellm_key="sk-gateway",
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                credential_refs=("litellm-gateway:qwen",),
+            ),
+        ),
+    )
+    # Only the zai pool has a key: the qwen ref is unregistrable here.
+    config.provider_gateway_keys = {"litellm-gateway:zai": "sk-zai-pool"}
+
+    with pytest.raises(ConfigError, match="litellm-gateway:qwen"):
+        await bootstrap_model_bindings(config, effects)
+
+
+async def test_bootstrap_loads_a_disabled_binding_whose_pool_key_is_absent() -> None:
+    """The shipped fleet rows are dormant: a disabled Binding authorizes
+    nothing (#56), so shipping it before its key exists cannot cause the
+    #1079 runtime-failure mode. It loads, keeps its declared refs, and its
+    ref becomes registrable once the key is configured. Arming is a NEW
+    binding_id -- Bindings are immutable, so the disabled row stays as the
+    audit record instead of being flipped in place."""
+
+    effects = new_in_memory_effect_context()
+    config = _config(
+        bindings=(
+            ModelBindingConfig(
+                binding_id="b1",
+                project_id="p1",
+                provider_name="zai/glm-5.3-flash",
+                disabled=True,
+                config={"pool": "zai-coding-plan"},
+                credential_refs=("litellm-gateway:zai",),
+            ),
+        ),
+    )
+
+    loaded = await bootstrap_model_bindings(config, effects)
+
+    assert len(loaded) == 1
+    assert loaded[0].disabled is True
+    assert loaded[0].credential_refs == ("litellm-gateway:zai",)
+    pool = effects.credentials.pool_for(
+        workspace_id="ws-1", project_id="p1", provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER
+    )
+    assert pool is None  # no key configured, nothing registered
+
+    # Arming the pool registers the credential under the same ref an armed,
+    # freshly-id'd Binding names; the dormant row reloads unchanged beside it.
+    config.provider_gateway_keys = {"litellm-gateway:zai": "sk-zai-pool"}
+    config.model_bindings = [
+        ModelBindingConfig(
+            binding_id="b1",
+            project_id="p1",
+            provider_name="zai/glm-5.3-flash",
+            disabled=True,
+            config={"pool": "zai-coding-plan"},
+            credential_refs=("litellm-gateway:zai",),
+        ),
+        ModelBindingConfig(
+            binding_id="b1-armed",
+            project_id="p1",
+            provider_name="zai/glm-5.3-flash",
+            config={"pool": "zai-coding-plan"},
+            credential_refs=("litellm-gateway:zai",),
+        ),
+    ]
+    reloaded = await bootstrap_model_bindings(config, effects)
+    assert [b.binding_id for b in reloaded] == ["b1", "b1-armed"]
+    assert reloaded[0].disabled is True
+    assert reloaded[1].disabled is False
+    assert reloaded[1].credential_refs == ("litellm-gateway:zai",)
+    record = await effects.credentials.acquire(
+        workspace_id="ws-1",
+        project_id="p1",
+        provider=MODEL_GATEWAY_CREDENTIAL_PROVIDER,
+        credential_refs=("litellm-gateway:zai",),
+    )
+    assert record.api_key == "sk-zai-pool"

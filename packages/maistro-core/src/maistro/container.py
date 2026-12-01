@@ -3208,7 +3208,10 @@ async def create_container(
         event_bus.subscribe(_persist_bus_event, before_handlers=True)
 
         # --- LLM provider registry + cost-aware router (SPEC-070226-cb8d) ----
-        from maistro.providers.config import load_provider_registry
+        from maistro.providers.config import (
+            load_provider_registry,
+            load_quota_allocations,
+        )
         from maistro.providers.registry import InMemoryProviderRegistry
         from maistro.providers.router import CostAwareRouter
 
@@ -3217,6 +3220,16 @@ async def create_container(
             if config.provider_config_path
             else InMemoryProviderRegistry()
         )
+        if config.provider_config_path:
+            # Declared quota allocations (#2614) are validated at boot like
+            # the rest of the file: malformed numbers must stop startup, not
+            # surface as a mid-cycle parse error when a deployment finally
+            # registers the budgets. Registration itself stays the
+            # deployment's explicit act — no config file self-authorizes
+            # enforcement (the quota slice is opt-in pending audited opening
+            # balances, so a boot-time auto-register would also reset spend
+            # accounting on every restart).
+            load_quota_allocations(config.provider_config_path)
         llm_router = CostAwareRouter(provider_registry)
 
         # --- Observability record/replay + PII tiers (ADR-055) ---------------
