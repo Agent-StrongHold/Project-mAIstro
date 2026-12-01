@@ -4702,3 +4702,36 @@ packages/hive-conductor/backend/tests` 4840 passed / 39 skipped, then
 Contract-markers, adr-index, adr-status-language, citation-status-provenance,
 registry lint `--strict`, lint_lifecycle, doc-links, ratchet-provenance, suite
 inventory, ruff check/format: all exit 0.
+
+## Independent re-validation (2026-12-01, job 0b6ffa9f): battery re-proven first-hand at unchanged HEAD
+
+Job 06a5037d completed every driver check green but died before emitting its
+dispatch record (worker error, not a check failure), so job 0b6ffa9f re-proved
+the full battery first-hand at unchanged HEAD `8aa37cd84` (worktree clean,
+nothing to salvage). Driver checks: `uv sync --locked --extra dev`, ruff check
+all passed, ruff format 7539 files, evolution charter + service tests 44
+passed, suite inventory OK (backend suite 4879, 0 duplicated identities).
+
+CI's exact arguments, all exit 0 first-hand this round:
+
+- `check-ac-state.py --run-tests --ratchet --mandate f4579ae0` against a
+  migrated pg18 service: 10 debt counters on their ceilings, design coverage
+  45.122 on its banked floor; criteria mandate 9 added / 0 unproven; chain
+  mandate 0; decision mandate 0.
+- Coverage: backend producer `coverage run --append --branch
+  --source=packages/hive-conductor/backend -m pytest
+  packages/hive-conductor/backend/tests --timeout=30` 4840 passed / 39
+  skipped, then `check-diff-coverage.py coverage.xml --base f4579ae0` exit 0
+  (2 measured files at/above 90% lines / 80% branches; 2 test files exempt by
+  declaration).
+- `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`: 1210 reviewed identities → 1210 findings, nothing to
+  amend; contract-markers OK; ratchet-provenance 0 violations, 55 consumers.
+- The five charter refusal/decision-table pins re-run verbosely: revoked,
+  admitted-run-failure, and all three unresolvable-charter fail-closed rows
+  pass through real paths.
+
+The owner-ruling evidence was re-read from the dispatch snapshot (comment
+`7297349897`, MEMBER, 2026-12-01T01:18:23Z): Option B, capability-enumerated
+least privilege for `svc-evolution-cadence`. This append is docs-only; no
+tests, runtime, policy, grant, or ledger changes.
