@@ -11,6 +11,7 @@ from maistro.providers import (
     load_provider_config,
     load_provider_registry,
 )
+from maistro.providers.config import QuotaAllocationSpec, load_quota_allocations
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -130,3 +131,141 @@ class TestLoadProviderRegistry:
         registry = load_provider_registry(_write(tmp_path, VALID_YAML))
         assert (await registry.get_model("claude-3-opus")).provider == "anthropic"
         assert (await registry.get_embedding_model("text-embedding-ada-002")).dimension == 1536
+
+
+class TestQuotaAllocations:
+    """``quota_allocations`` (#2614): declared provider-plan quota specs parse
+    and validate at boot. The declared numbers are allocation *data* — a
+    deployment registers the budgets explicitly — but a malformed declaration
+    is config corruption and must fail with ProviderConfigError here, the same
+    fail-fast contract as the models/embeddings sections above."""
+
+    QUOTA_YAML = """
+models: []
+quota_allocations:
+  - provider: qwen
+    plan: token-plan-individual
+    credits_limit: 45000
+    concurrency_cap: 3
+    discount_window: '22:00-08:00'
+    discount_timezone: Asia/Shanghai
+"""
+
+    def test_loads_the_declared_allocation(self, tmp_path: Path) -> None:
+        (spec,) = load_quota_allocations(_write(tmp_path, self.QUOTA_YAML))
+        assert spec.provider == "qwen"
+        assert spec.plan == "token-plan-individual"
+        assert spec.credits_limit == 45_000
+        assert spec.unit == "requests"
+        assert spec.concurrency_cap == 3
+        assert spec.period_days == 1
+        assert spec.discount_window == "22:00-08:00"
+        assert spec.discount_timezone == "Asia/Shanghai"
+
+    def test_spec_without_a_window_is_valid_with_defaults(self) -> None:
+        spec = QuotaAllocationSpec(provider="qwen", plan="token-plan", credits_limit=1)
+        assert spec.unit == "requests"
+        assert spec.concurrency_cap == 0
+        assert spec.period_days == 1
+        assert spec.discount_window == ""
+
+    def test_missing_section_yields_no_allocation(self, tmp_path: Path) -> None:
+        assert load_quota_allocations(_write(tmp_path, VALID_YAML)) == ()
+
+    def test_non_mapping_root_yields_no_allocation(self, tmp_path: Path) -> None:
+        assert load_quota_allocations(_write(tmp_path, "- just\n- a\n- list\n")) == ()
+
+    def test_invalid_yaml_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(ProviderConfigError, match="invalid YAML"):
+            load_quota_allocations(_write(tmp_path, "quota_allocations: [unclosed\n  - {"))
+
+    def test_section_of_wrong_type_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(ProviderConfigError, match="'quota_allocations' must be a list"):
+            load_quota_allocations(_write(tmp_path, "quota_allocations: token-plan\n"))
+
+    def test_non_mapping_entry_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(ProviderConfigError, match="must be a mapping"):
+            load_quota_allocations(_write(tmp_path, "quota_allocations:\n  - just-a-string\n"))
+
+    def test_non_numeric_credits_limit_raises(self, tmp_path: Path) -> None:
+        with pytest.raises(ProviderConfigError, match="invalid quota allocation"):
+            load_quota_allocations(
+                _write(
+                    tmp_path,
+                    "quota_allocations:\n"
+                    "  - provider: qwen\n"
+                    "    plan: token-plan\n"
+                    "    credits_limit: lots\n",
+                )
+            )
+
+    def test_blank_provider_or_plan_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="non-empty provider and plan"):
+            QuotaAllocationSpec(provider="  ", plan="token-plan", credits_limit=1)
+        with pytest.raises(ProviderConfigError, match="non-empty provider and plan"):
+            QuotaAllocationSpec(provider="qwen", plan="", credits_limit=1)
+
+    def test_non_positive_credits_limit_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="credits_limit must be positive"):
+            QuotaAllocationSpec(provider="qwen", plan="token-plan", credits_limit=0)
+
+    def test_unknown_unit_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="unknown unit"):
+            QuotaAllocationSpec(
+                provider="qwen", plan="token-plan", credits_limit=1, unit="gpu-hours"
+            )
+
+    def test_invalid_concurrency_cap_or_period_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="invalid cap/period"):
+            QuotaAllocationSpec(
+                provider="qwen", plan="token-plan", credits_limit=1, concurrency_cap=-1
+            )
+        with pytest.raises(ProviderConfigError, match="invalid cap/period"):
+            QuotaAllocationSpec(provider="qwen", plan="token-plan", credits_limit=1, period_days=0)
+
+    def test_malformed_window_shape_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="discount_window must be"):
+            QuotaAllocationSpec(
+                provider="qwen",
+                plan="token-plan",
+                credits_limit=1,
+                discount_window="2200-0800",
+                discount_timezone="Asia/Shanghai",
+            )
+
+    def test_non_numeric_window_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="is not numeric"):
+            QuotaAllocationSpec(
+                provider="qwen",
+                plan="token-plan",
+                credits_limit=1,
+                discount_window="AB:CD-EF:GH",
+                discount_timezone="Asia/Shanghai",
+            )
+
+    def test_out_of_range_window_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="out of range"):
+            QuotaAllocationSpec(
+                provider="qwen",
+                plan="token-plan",
+                credits_limit=1,
+                discount_window="25:00-08:00",
+                discount_timezone="Asia/Shanghai",
+            )
+        with pytest.raises(ProviderConfigError, match="out of range"):
+            QuotaAllocationSpec(
+                provider="qwen",
+                plan="token-plan",
+                credits_limit=1,
+                discount_window="22:60-08:00",
+                discount_timezone="Asia/Shanghai",
+            )
+
+    def test_window_without_timezone_raises(self) -> None:
+        with pytest.raises(ProviderConfigError, match="without discount_timezone"):
+            QuotaAllocationSpec(
+                provider="qwen",
+                plan="token-plan",
+                credits_limit=1,
+                discount_window="22:00-08:00",
+            )

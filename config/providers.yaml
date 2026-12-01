@@ -1,0 +1,138 @@
+# Provider model catalog for the cost-aware router (SPEC-070226-cb8d, ADR-079).
+#
+# Loaded by `maistro.providers.config.load_provider_registry` when
+# `provider_config_path` points here (the shipped `config/maistro.yaml` does).
+# Without it the Container composes an empty InMemoryProviderRegistry: no
+# catalog, no tier selection, no fallback chains (#2614).
+#
+# Fleet pools (#2614). Each family below is one gateway pool, routed by the
+# DB-less `litellm_config.yaml` model routes:
+#
+#   - `zai/...`   -> zai coding-plan pool   (ZAI_CODE_PLAN_API_BASE/_KEY)
+#   - `qwen/...`  -> qwen-token-plan pool   (QWEN_TOKEN_PLAN_API_BASE/_KEY)
+#   - `commandcode/...` -> commandcode pool (COMMANDCODE_API_BASE/_KEY); the
+#     litellm catch-all `"*"` route also targets this pool, so any model name
+#     the catalog does not list still egresses through the governed gateway.
+#
+# Cost rates are the plans' amortized per-token rates from the providers.json
+# pricing export and the qwen-plan rate card. Subscription-plan pricing moves;
+# refresh these numbers when the plans change — the router uses them for
+# budget-constrained selection, not for billing.
+#
+# Fallback chains are per family: a family escalates within its own pool
+# first, so one pool's outage degrades that family before cross-pool tier
+# selection reroutes new invocations (#2614).
+
+models:
+  # ── zai coding-plan pool ────────────────────────────────────────────────
+  - name: zai/glm-5.3-flash
+    provider: zai-coding-plan
+    cost_input: 0.0004
+    cost_output: 0.0012
+    latency_p50_ms: 800
+    tier: fast
+    max_tokens: 16384
+    fallback:
+      - zai/glm-5.3-flashx
+      - zai/glm-5.4
+
+  - name: zai/glm-5.3-flashx
+    provider: zai-coding-plan
+    cost_input: 0.0006
+    cost_output: 0.0018
+    latency_p50_ms: 1100
+    tier: balanced
+    max_tokens: 16384
+    fallback:
+      - zai/glm-5.4
+
+  - name: zai/glm-5.4
+    provider: zai-coding-plan
+    cost_input: 0.0011
+    cost_output: 0.0033
+    latency_p50_ms: 2000
+    tier: powerful
+    reasoning: true
+    max_tokens: 32768
+
+  # ── qwen-token-plan pool ────────────────────────────────────────────────
+  - name: qwen/qwen3.8-flash
+    provider: qwen-token-plan-individual
+    cost_input: 0.0003
+    cost_output: 0.0010
+    latency_p50_ms: 900
+    tier: fast
+    max_tokens: 16384
+    fallback:
+      - qwen/qwen3.7-plus
+      - qwen/qwen4-max
+
+  - name: qwen/qwen3.7-plus
+    provider: qwen-token-plan-individual
+    cost_input: 0.0005
+    cost_output: 0.0016
+    latency_p50_ms: 1200
+    tier: balanced
+    max_tokens: 262144
+    fallback:
+      - qwen/qwen4-max
+
+  - name: qwen/qwen3.8-max
+    provider: qwen-token-plan-individual
+    cost_input: 0.0009
+    cost_output: 0.0028
+    latency_p50_ms: 2400
+    tier: powerful
+    reasoning: true
+    max_tokens: 32768
+    fallback:
+      - qwen/qwen4-max
+
+  - name: qwen/qwen4-max
+    provider: qwen-token-plan-individual
+    cost_input: 0.0013
+    cost_output: 0.0039
+    latency_p50_ms: 2500
+    tier: powerful
+    reasoning: true
+    max_tokens: 32768
+
+  # ── commandcode pool ────────────────────────────────────────────────────
+  # One explicit route for the wildcard family so Bindings can pin it; every
+  # other commandcode-exclusive name rides the litellm `"*"` catch-all and
+  # needs no catalog row (unpinned alias calls resolve without metadata).
+  - name: commandcode/auto
+    provider: commandcode
+    cost_input: 0.0008
+    cost_output: 0.0024
+    latency_p50_ms: 1800
+    tier: balanced
+    max_tokens: 32768
+
+# The commandcode pool is metered per invocation (its plan's credit is one
+# model call), which is why it maps onto the quota boundary's `requests`
+# unit rather than tokens.
+embeddings: []
+
+# Declared provider-plan quota allocations (#2614). Parsed and validated by
+# `maistro.providers.config.load_quota_allocations` — also at Container boot,
+# fail-fast, like the rest of the file. Turning a spec into the canonical
+# `maistro.quota.invocation_quota.QuotaBudget` row (period bounds the
+# deployment owns, audited `opening_spend`) and registering it on the quota
+# boundary stays the deployment's explicit act: this file declares the
+# numbers, it does not self-authorize enforcement.
+#
+# The qwen plan meters 45k credits per allocation period with a provider-side
+# concurrency cap of 3, and prices off-peak invocations at a discount between
+# 22:00 and 08:00 Asia/Shanghai. One plan credit is consumed per invocation,
+# so the limit maps onto the `requests` unit; `period_days` is the plan's
+# allocation cycle, counted from each budget's period start.
+quota_allocations:
+  - provider: qwen
+    plan: token-plan-individual
+    credits_limit: 45000
+    unit: requests
+    concurrency_cap: 3
+    discount_window: "22:00-08:00"
+    discount_timezone: "Asia/Shanghai"
+    period_days: 30
