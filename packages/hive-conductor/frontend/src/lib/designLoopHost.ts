@@ -1,0 +1,717 @@
+// M7-A10 (#986): shared client *projections* of the canonical loop evidence
+// the Design Studio loop host renders. Every function here is pure and
+// evidence-only: a phase, a rubric identity, a scoreboard row, a lineage hop,
+// or a fence verb exists in the UI only when a canonical API disclosed the
+// record it names — a Run detail through the shared inspection seam
+// (/v1/dag-runs/{run_id}), the waiting-NodeRun door (/v1/hitl), or the pack
+// registry listing (/v1/design/packs, #793). Nothing here fetches, timers,
+// or stores: the page owns HTTP and state; this module owns the derivation.
+//
+// Canonical sources each projection reads (and what it refuses to invent):
+// - Spine: Run.status + the NodeRun/Attempt evidence rows the inspection
+//   seam already projects, plus the waiting fence a /v1/hitl read discloses.
+//   Phase is Run + waiting NodeRun evidence (#986 surface table) — never a
+//   client-side stage clock (#286/#465: no setTimeout stage animation).
+// - Rubric panel: the rubric identity/revision and failed dimensions the
+//   fence pause payload carries (`fence_point` metadata written by the loop's
+//   evaluate node). Dimension rows and lock state need the rubric read /
+//   fence-ledger surfaces, which this base does not mount — unavailable with
+//   that cause, never replaced by pack catalog defaults.
+// - Scoreboard: only eval evidence the APIs disclose (the fence's failed
+//   dimensions, a completed re-evaluation Attempt on the parked NodeRun).
+//   Per-dimension scores live in RunEvalScore records (#792); no HTTP surface
+//   reads them at this base, so the table says exactly that.
+// - Fence bar: verbs come from the fence's disclosed `decision_request`; a
+//   verb is answerable only through the #794 waiting-NodeRun path
+//   (POST /v1/hitl/{run_id}/{node_id}/answer) and only when its required
+//   evidence is disclosed. Accept cites a completed re-evaluation Attempt the
+//   run evidence lists — a UI-only click without that citation is impossible.
+// - Lineage: artifact → Attempt → NodeRun → Run → Graph → Rubric revision →
+//   Goal revision, each hop an id a canonical response disclosed.
+// - Pack viewers: `product_spec` / `game_loop` / `book_pages` payloads read
+//   from disclosed NodeRun results or the refine fence's proposed artifact.
+//   An unknown kind fails closed (an explicit refusal, never a blank canvas).
+
+/** The closed loop spine (ADR-092926-7a01 §loop). Exactly these. */
+export const SPINE_PHASES = [
+  "rubric",
+  "explore",
+  "execute",
+  "evaluate",
+  "refine",
+  "accepted",
+  "parked",
+] as const;
+export type SpinePhase = (typeof SPINE_PHASES)[number];
+
+/** NodeRun status values the inspection seam projects for live work. */
+const ACTIVE_NODE_RUN_STATUSES = new Set(["created", "queued", "running"]);
+
+/** The Run statuses the inspection seam projects; terminal ones end the loop. */
+export const LOOP_RUN_TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "timed_out"]);
+
+type JsonRecord = Record<string, unknown>;
+
+function isJsonRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" && value.trim() ? value : null;
+}
+
+function asStringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+// ---------------------------------------------------------------------------
+// Canonical evidence shapes (exactly what the mounted APIs return)
+// ---------------------------------------------------------------------------
+
+/** One Attempt row of `/v1/dag-runs/{run_id}` execution evidence. */
+export type LoopAttemptEvidence = {
+  attempt_id: string;
+  ordinal: number;
+  status: string;
+  result?: unknown;
+  error?: string | null;
+};
+
+/** One NodeRun row of `/v1/dag-runs/{run_id}` execution evidence. */
+export type LoopNodeRunEvidence = {
+  node_run_id: string;
+  node_id: string;
+  ordinal: number;
+  status: string;
+  result?: unknown;
+  error?: string | null;
+  attempts?: LoopAttemptEvidence[];
+};
+
+/** The subset of the run detail the loop host derives from. */
+export type LoopRunEvidence = {
+  id: string;
+  status?: string;
+  dag_id?: string;
+  error?: string | null;
+  goal_context?: { goal_id: string; goal_revision: string } | null;
+  node_runs?: LoopNodeRunEvidence[];
+};
+
+/** One waiting-NodeRun row of `/v1/hitl/pending` or `/v1/hitl/{run}/{node}`. */
+export type FencePause = {
+  run_id: string;
+  node_id: string;
+  project_id?: string;
+  payload: JsonRecord;
+  paused_at: string | null;
+};
+
+function isFencePause(value: unknown): value is FencePause {
+  return (
+    isJsonRecord(value) &&
+    typeof value.run_id === "string" &&
+    typeof value.node_id === "string" &&
+    isJsonRecord(value.payload)
+  );
+}
+
+/** The waiting fence of one Run, from a `/v1/hitl/pending` page. */
+export function fenceForRun(pending: unknown, runId: string): FencePause | null {
+  if (!Array.isArray(pending)) return null;
+  const found = pending.find((item) => isFencePause(item) && item.run_id === runId);
+  return found ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// Spine — phase is Run + waiting NodeRun evidence
+// ---------------------------------------------------------------------------
+
+/** The loop phase a node id belongs to, from the pack graph's semantic ids. */
+function phaseFromNodeId(nodeId: string): Exclude<SpinePhase, "rubric" | "accepted" | "parked"> | null {
+  if (nodeId.startsWith("explore.")) return "explore";
+  if (nodeId.startsWith("execute.")) return "execute";
+  if (nodeId.startsWith("evaluate.")) return "evaluate";
+  if (nodeId.startsWith("refine.")) return "refine";
+  return null;
+}
+
+export type SpineStepState = "pending" | "active" | "done" | "parked" | "no-evidence";
+
+export type SpineStep = {
+  phase: SpinePhase;
+  state: SpineStepState;
+  /** The NodeRun ids the state was read from; empty for derived steps. */
+  nodeRunIds: string[];
+  /** The evidence detail the step names (ids, revisions), when disclosed. */
+  detail: string | null;
+};
+
+export type Spine = {
+  steps: SpineStep[];
+  /** The phase the evidence says the Run is in right now, or null. */
+  current: SpinePhase | null;
+  parked: boolean;
+};
+
+function nodeRunPayload(row: LoopNodeRunEvidence): JsonRecord | null {
+  if (!isJsonRecord(row.result)) return null;
+  const payload = row.result.payload;
+  return isJsonRecord(payload) ? payload : null;
+}
+
+/** The accepted receipt a refine NodeRun emitted, when the evidence carries one. */
+function acceptedReceipt(rows: LoopNodeRunEvidence[]): JsonRecord | null {
+  for (const row of rows) {
+    const payload = nodeRunPayload(row);
+    const accepted = payload?.accepted;
+    if (isJsonRecord(accepted)) return accepted;
+  }
+  return null;
+}
+
+/**
+ * Derive the loop spine from the Run's own evidence plus its waiting fence.
+ *
+ * Every state below is read off disclosed records: node statuses for the
+ * explore/execute/evaluate/refine steps, the fence payload for rubric and
+ * parked, and the accepted receipt for accepted. A phase with no NodeRun
+ * evidence yet is `pending`; a Run that finished without an accepted receipt
+ * honestly reports `no-evidence` on the accepted step instead of claiming it.
+ */
+export function deriveSpine(evidence: LoopRunEvidence, fence: FencePause | null): Spine {
+  const rows = [...(evidence.node_runs ?? [])].sort((a, b) => a.ordinal - b.ordinal);
+  const byPhase = new Map<string, LoopNodeRunEvidence[]>();
+  for (const row of rows) {
+    const phase = phaseFromNodeId(row.node_id);
+    if (phase === null) continue;
+    byPhase.set(phase, [...(byPhase.get(phase) ?? []), row]);
+  }
+
+  const accepted = acceptedReceipt(rows);
+  const parked = fence !== null;
+  const runStatus = (evidence.status ?? "").toLowerCase();
+
+  const steps: SpineStep[] = [];
+  const pushStep = (phase: SpinePhase, state: SpineStepState, nodeRunIds: string[], detail: string | null) => {
+    steps.push({ phase, state, nodeRunIds, detail });
+  };
+
+  // Rubric: identity exists in the UI only where fence evidence disclosed it;
+  // an undisclosed identity is `no-evidence`, never a claim that the phase is
+  // still ahead (a mid-loop Run has passed it without a fence payload yet).
+  const rubricId = fence ? asString(fence.payload.rubric_id) : null;
+  const rubricRevision = fence ? fence.payload.rubric_revision : null;
+  pushStep(
+    "rubric",
+    rubricId ? "done" : "no-evidence",
+    [],
+    rubricId ? `rubric ${rubricId} · revision ${String(rubricRevision)}` : null,
+  );
+
+  const loopPhases = ["explore", "execute", "evaluate", "refine"] as const;
+  const phaseStates = new Map<SpinePhase, SpineStepState>();
+  for (const phase of loopPhases) {
+    const phaseRows = byPhase.get(phase) ?? [];
+    if (phaseRows.length === 0) {
+      phaseStates.set(phase, "pending");
+      pushStep(phase, "pending", [], null);
+      continue;
+    }
+    const parkedRow = phaseRows.find((row) => row.status === "paused");
+    const activeRow = phaseRows.find((row) => ACTIVE_NODE_RUN_STATUSES.has(row.status));
+    if (parkedRow !== undefined) {
+      phaseStates.set(phase, "parked");
+      pushStep(phase, "parked", [parkedRow.node_run_id], `node run ${parkedRow.node_run_id} is waiting on the fence`);
+      continue;
+    }
+    if (activeRow !== undefined) {
+      phaseStates.set(phase, "active");
+      pushStep(phase, "active", [activeRow.node_run_id], `node run ${activeRow.node_run_id}`);
+      continue;
+    }
+    const done = phaseRows.filter((row) => row.status === "completed");
+    const state: SpineStepState = done.length === phaseRows.length ? "done" : "no-evidence";
+    phaseStates.set(phase, state);
+    pushStep(
+      phase,
+      state,
+      phaseRows.map((row) => row.node_run_id),
+      `${done.length}/${phaseRows.length} node run${phaseRows.length === 1 ? "" : "s"} completed`,
+    );
+  }
+
+  let acceptedState: SpineStepState;
+  let acceptedDetail: string | null = null;
+  if (accepted) {
+    acceptedState = "done";
+    acceptedDetail = `accepted at rubric revision ${String(accepted.rubric_revision ?? "?")}`;
+  } else if (LOOP_RUN_TERMINAL_STATUSES.has(runStatus)) {
+    acceptedState = "no-evidence";
+  } else {
+    acceptedState = "pending";
+  }
+  pushStep("accepted", acceptedState, [], acceptedDetail);
+
+  pushStep(
+    "parked",
+    parked ? "parked" : "pending",
+    [],
+    parked && fence?.payload.fence_point ? `fence ${String(fence.payload.fence_point)}` : null,
+  );
+
+  // The current phase is the first one the evidence shows active or parked;
+  // with none live, it is the first phase still pending; with the loop fully
+  // worked, it is where the Run ended (accepted, or its terminal without an
+  // acceptance receipt). A Run with no evidence at all yields current: null.
+  let current: SpinePhase | null = null;
+  for (const phase of loopPhases) {
+    const state = phaseStates.get(phase);
+    if (state === "active" || state === "parked") {
+      current = phase;
+      break;
+    }
+  }
+  if (current === null) {
+    for (const phase of loopPhases) {
+      if (phaseStates.get(phase) === "pending") {
+        current = phase;
+        break;
+      }
+    }
+  }
+  if (current === null && parked) current = "parked";
+  if (current === null && acceptedState !== "pending") current = "accepted";
+
+  return { steps, current, parked };
+}
+
+// ---------------------------------------------------------------------------
+// Rubric panel — identity and verdict evidence from the fence payload
+// ---------------------------------------------------------------------------
+
+export type RubricPanel =
+  | {
+      available: true;
+      rubricId: string;
+      rubricRevision: string;
+      goalId: string | null;
+      goalRevision: string | null;
+      fencePoint: string | null;
+      failedDimensions: string[];
+      decisionRequest: string[];
+    }
+  | { available: false; cause: string };
+
+/** The decision verbs the fence's disclosed `decision_request` names. */
+export function parseDecisionRequest(payload: JsonRecord): string[] {
+  const raw = asString(payload.decision_request);
+  if (!raw) return [];
+  return raw
+    .split("|")
+    .map((verb) => verb.trim())
+    .filter((verb) => verb.length > 0);
+}
+
+export function deriveRubricPanel(fence: FencePause | null): RubricPanel {
+  if (!fence) {
+    return {
+      available: false,
+      cause:
+        "No waiting fence on this Run yet, so no fence payload has disclosed the bound Rubric identity. The rubric read surface is not mounted at this base, so nothing else may stand in for it.",
+    };
+  }
+  const rubricId = asString(fence.payload.rubric_id);
+  if (!rubricId) {
+    return {
+      available: false,
+      cause: "The waiting fence payload names no rubric_id; the rubric read surface is not mounted at this base.",
+    };
+  }
+  return {
+    available: true,
+    rubricId,
+    rubricRevision: String(fence.payload.rubric_revision ?? "?"),
+    goalId: asString(fence.payload.goal_id),
+    goalRevision: fence.payload.goal_revision !== undefined ? String(fence.payload.goal_revision) : null,
+    fencePoint: asString(fence.payload.fence_point),
+    failedDimensions: asStringList(fence.payload.failed_dimensions),
+    decisionRequest: parseDecisionRequest(fence.payload),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Thesis / wave list — only what NodeRun evidence discloses
+// ---------------------------------------------------------------------------
+
+export type WavePanel =
+  | { available: true; waves: { waveIndex: number; thesis: string; status: string }[] }
+  | { available: false; cause: string };
+
+/**
+ * Project the explore wave list from NodeRun evidence. #984 records the
+ * thesis identity on the NodeRun's durable provenance, which the inspection
+ * seam does not project at this base — so unless a disclosed row carries the
+ * thesis record, the panel names that gap instead of a client-only candidate
+ * array (the exact thing the issue forbids).
+ */
+export function deriveWaves(evidence: LoopRunEvidence): WavePanel {
+  const rows = evidence.node_runs ?? [];
+  const waves: { waveIndex: number; thesis: string; status: string }[] = [];
+  for (const row of rows) {
+    const result = isJsonRecord(row.result) ? row.result : null;
+    const waveIndex = result?.wave_index;
+    const thesis = asString(result?.thesis);
+    if (typeof waveIndex === "number" && thesis) {
+      waves.push({ waveIndex, thesis, status: row.status });
+    }
+  }
+  if (waves.length > 0) return { available: true, waves };
+  return {
+    available: false,
+    cause:
+      "Explore-wave theses live in NodeRun provenance (#984); the inspection seam does not project that record at this base, so no wave list can be shown from canonical evidence.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Scoreboard — per-dimension rows only from disclosed eval evidence
+// ---------------------------------------------------------------------------
+
+export type ScoreboardPanel = {
+  /** Dimensions the fence payload discloses as failed, with its revision. */
+  fenceFailed: { dimensionId: string; rubricRevision: string }[];
+  /** A completed re-evaluation Attempt the parked NodeRun discloses, if any. */
+  reEval: { nodeRunId: string; attemptId: string } | null;
+  perDimensionAvailable: false;
+  perDimensionCause: string;
+};
+
+export function deriveScoreboard(evidence: LoopRunEvidence, fence: FencePause | null): ScoreboardPanel {
+  const rubricRevision = fence ? String(fence.payload.rubric_revision ?? "?") : "?";
+  const fenceFailed = (fence ? asStringList(fence.payload.failed_dimensions) : []).map((dimensionId) => ({
+    dimensionId,
+    rubricRevision,
+  }));
+  let reEval: ScoreboardPanel["reEval"] = null;
+  for (const row of evidence.node_runs ?? []) {
+    for (const attempt of row.attempts ?? []) {
+      const result = isJsonRecord(attempt.result) ? attempt.result : null;
+      const metadata = isJsonRecord(result?.metadata) ? result.metadata : null;
+      if (attempt.status === "completed" && metadata?.re_evaluated === true) {
+        reEval = { nodeRunId: row.node_run_id, attemptId: attempt.attempt_id };
+      }
+    }
+  }
+  return {
+    fenceFailed,
+    reEval,
+    perDimensionAvailable: false,
+    perDimensionCause:
+      "Per-dimension scores are RunEvalScore records on the Run (#792); no HTTP surface reads them at this base, so the scoreboard shows only the eval evidence the fence and Attempt records disclose.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fence bar — verbs through the #794 waiting-NodeRun path only
+// ---------------------------------------------------------------------------
+
+export type FenceVerb = "park" | "redirect_rubric" | "redirect_brief" | "redirect_goal" | "accept";
+
+export type FenceVerbAvailability = {
+  verb: FenceVerb;
+  /** The verb is part of the fence's disclosed decision_request. */
+  requested: boolean;
+  /** The verb's canonical prerequisites are disclosed and it may be sent. */
+  answerable: boolean;
+  cause: string;
+};
+
+export type FenceBar = {
+  fence: FencePause;
+  verbs: FenceVerbAvailability[];
+};
+
+const VERB_ORDER: FenceVerb[] = ["park", "redirect_rubric", "redirect_brief", "redirect_goal", "accept"];
+
+/**
+ * The fence bar projection. Every verb is requested-or-not strictly from the
+ * fence's disclosed `decision_request`, and answerable only when the
+ * evidence carries what the #794 settlement needs:
+ * - park settles through the store's decision ledger (`park_hitl`); that
+ *   surface is not mounted at this base, so park stays disabled with its cause.
+ * - a redirect must cite the revision its target minted through the canonical
+ *   owner (Goal revision / Rubric revision / CreativeBrief version). No mint
+ *   surface is mounted at this base, so a redirect the evidence cannot back
+ *   stays disabled — citing an unminted revision would forge the decision.
+ * - accept requires the refine fence's disclosed accept proposal AND a
+ *   completed re-evaluation Attempt the run evidence lists; the answer then
+ *   cites that exact Attempt through POST /v1/hitl/{run_id}/{node_id}/answer.
+ */
+export function deriveFenceBar(evidence: LoopRunEvidence, fence: FencePause): FenceBar {
+  const requested = new Set(parseDecisionRequest(fence.payload));
+  // A refine fence discloses its accept as a `proposal` rather than in
+  // `decision_request` — the pause carries the proposed artifact and the
+  // decision it waits on. Either disclosure makes the verb requested.
+  if (fence.payload.proposal === "accept") requested.add("accept");
+  const scoreboard = deriveScoreboard(evidence, fence);
+  const failed = scoreboard.fenceFailed.length > 0;
+  const proposal = fence.payload.proposal === "accept";
+
+  const verbs: FenceVerbAvailability[] = VERB_ORDER.map((verb) => {
+    const isRequested = requested.has(verb);
+    if (!isRequested) {
+      return { verb, requested: false, answerable: false, cause: "Not part of this fence's disclosed decision_request." };
+    }
+    if (verb === "park") {
+      return {
+        verb,
+        requested: true,
+        answerable: false,
+        cause:
+          "Park settles through the fence decision ledger (store park verb); that surface is not mounted at this base, so park stays disabled instead of pausing outside the #794 path.",
+      };
+    }
+    if (verb.startsWith("redirect_")) {
+      return {
+        verb,
+        requested: true,
+        answerable: false,
+        cause:
+          "A redirect must cite the revision its target minted through the canonical owner; no mint surface is mounted at this base, so the verb stays disabled rather than cite a revision nobody minted.",
+      };
+    }
+    // accept
+    if (!proposal) {
+      return {
+        verb,
+        requested: true,
+        answerable: false,
+        cause: "This fence has not disclosed an accept proposal; the accept verb needs the refine fence's proposed artifact.",
+      };
+    }
+    if (!scoreboard.reEval) {
+      return {
+        verb,
+        requested: true,
+        answerable: false,
+        cause:
+          "Accept cites the completed re-evaluation Attempt of the parked NodeRun; the run evidence lists none, so accept stays disabled until that Attempt exists.",
+      };
+    }
+    return {
+      verb,
+      requested: true,
+      answerable: true,
+      cause: failed
+        ? "Accept overrides the failing gate; a recorded rationale is required."
+        : "Accept closes the fence citing the re-evaluation Attempt.",
+    };
+  });
+
+  return { fence, verbs };
+}
+
+/**
+ * Build the fence answer payload for one verb, or null when the verb must not
+ * be sent. The payload keys are exactly the ones the loop nodes read from
+ * their HITL answer on resume (`decision`, the cited revisions, the cited
+ * re-evaluation Attempt, and the recorded reason) — the same shape the
+ * canonical fence path consumes. Rationale is required, non-empty, whenever
+ * the fence discloses failed dimensions: accepting over a failing gate
+ * without recorded rationale is refused by the fence contract itself.
+ */
+export function fenceAnswerPayload(
+  verb: FenceVerb,
+  fence: FencePause,
+  reEvalAttemptId: string | null,
+  rationale: string,
+): JsonRecord | null {
+  if (verb !== "accept") return null;
+  if (fence.payload.proposal !== "accept") return null;
+  if (!reEvalAttemptId) return null;
+  const failedDimensions = asStringList(fence.payload.failed_dimensions);
+  const reason = rationale.trim();
+  if (failedDimensions.length > 0 && !reason) return null;
+  const payload: JsonRecord = {
+    decision: "accept",
+    rubric_id: asString(fence.payload.rubric_id) ?? "",
+    rubric_revision: fence.payload.rubric_revision,
+    re_eval_attempt_id: reEvalAttemptId,
+    reason,
+  };
+  const rubricId = asString(fence.payload.rubric_id);
+  const revision = fence.payload.rubric_revision;
+  if (!rubricId || typeof revision !== "number") return null;
+  return payload;
+}
+
+// ---------------------------------------------------------------------------
+// Lineage — artifact → Attempt → NodeRun → Run → Graph → Rubric → Goal
+// ---------------------------------------------------------------------------
+
+export type LineageHop = {
+  label: string;
+  id: string;
+  detail: string | null;
+  /** The canonical surface the hop was read from. */
+  source: string;
+};
+
+export function deriveLineage(evidence: LoopRunEvidence, fence: FencePause | null): LineageHop[] {
+  const hops: LineageHop[] = [];
+  const rows = [...(evidence.node_runs ?? [])].sort((a, b) => a.ordinal - b.ordinal);
+  for (const row of rows) {
+    for (const attempt of row.attempts ?? []) {
+      hops.push({
+        label: `Attempt ${attempt.ordinal}`,
+        id: attempt.attempt_id,
+        detail: `of node run ${row.node_run_id} (${row.node_id})`,
+        source: "GET /v1/dag-runs/{run_id} execution evidence",
+      });
+    }
+    hops.push({
+      label: `NodeRun ${row.ordinal}`,
+      id: row.node_run_id,
+      detail: `${row.node_id} · ${row.status}`,
+      source: "GET /v1/dag-runs/{run_id} execution evidence",
+    });
+  }
+  hops.push({
+    label: "Run",
+    id: evidence.id,
+    detail: evidence.status ? `status ${evidence.status}` : null,
+    source: "GET /v1/dag-runs/{run_id}",
+  });
+  if (evidence.dag_id) {
+    hops.push({
+      label: "Graph",
+      id: evidence.dag_id,
+      detail: "source template of the Run's Graph snapshot",
+      source: "GET /v1/dag-runs/{run_id}",
+    });
+  }
+  if (fence && asString(fence.payload.rubric_id)) {
+    hops.push({
+      label: "Rubric revision",
+      id: `${String(fence.payload.rubric_id)} @ r${String(fence.payload.rubric_revision ?? "?")}`,
+      detail: fence.payload.fence_point ? `named by the ${String(fence.payload.fence_point)} fence payload` : null,
+      source: "GET /v1/hitl/{run_id}/{node_id}",
+    });
+  }
+  const goal = evidence.goal_context ?? null;
+  if (goal) {
+    hops.push({
+      label: "Goal revision",
+      id: `${goal.goal_id} @ r${goal.goal_revision}`,
+      detail: "the Goal binding the Run was admitted under",
+      source: "GET /v1/dag-runs/{run_id}",
+    });
+  }
+  return hops;
+}
+
+// ---------------------------------------------------------------------------
+// Pack viewers — ProductSpec / GameLoop / BookPages, fail closed
+// ---------------------------------------------------------------------------
+
+export type JudgedArtifact = JsonRecord & { artifact_kind: string };
+
+export type PackArtifactView =
+  | { kind: "product_spec"; job: string; metrics: string[]; surfaces: string[]; nonGoals: string[]; claims: { text: string; evidence: string | null }[] }
+  | { kind: "game_loop"; verb: string; loop: string; session: string; fail: string; feel: string[] }
+  | { kind: "book_pages"; spreads: { n: number; text: string; art: string; turn: boolean }[] }
+  | { kind: "unknown"; artifactKind: string; cause: string }
+  | { kind: "malformed"; cause: string };
+
+/**
+ * Project one disclosed artifact object into its pack viewer shape.
+ *
+ * The kind must be one of the judged payload kinds the shipped packs declare
+ * (#985); anything else fails closed with the refusal named — an unknown kind
+ * renders as an explicit refusal, never as a blank canvas. Required fields
+ * are required: a payload missing one is `malformed`, also fail-closed.
+ * `book_pages` spreads must arrive ordered 1..N without gaps or repeats, the
+ * same order contract the payload schema enforces server-side.
+ */
+export function packArtifactView(artifact: unknown): PackArtifactView {
+  if (!isJsonRecord(artifact)) {
+    return { kind: "malformed", cause: "The disclosed artifact is not an object; refusing to render a canvas for it." };
+  }
+  const kind = asString(artifact.artifact_kind);
+  if (!kind) {
+    return { kind: "malformed", cause: "The disclosed artifact names no artifact_kind; refusing to guess a viewer." };
+  }
+  if (kind === "product_spec") {
+    const job = asString(artifact.job);
+    const metrics = asStringList(artifact.metrics);
+    const surfaces = asStringList(artifact.surfaces);
+    const nonGoals = asStringList(artifact.non_goals);
+    if (!job || metrics.length === 0 || surfaces.length === 0 || nonGoals.length === 0) {
+      return { kind: "malformed", cause: "product_spec payload is missing required fields (job, metrics, surfaces, non_goals); fail closed." };
+    }
+    const claims = Array.isArray(artifact.claims)
+      ? artifact.claims
+          .filter(isJsonRecord)
+          .map((claim) => ({
+            text: asString(claim.text) ?? "",
+            evidence: asString(claim.evidence),
+          }))
+          .filter((claim) => claim.text)
+      : [];
+    return { kind: "product_spec", job, metrics, surfaces, nonGoals, claims };
+  }
+  if (kind === "game_loop") {
+    const verb = asString(artifact.verb);
+    const loop = asString(artifact.loop);
+    const session = asString(artifact.session);
+    const fail = asString(artifact.fail);
+    const feel = asStringList(artifact.feel);
+    if (!verb || !loop || !session || !fail || feel.length === 0) {
+      return { kind: "malformed", cause: "game_loop payload is missing required fields (verb, loop, session, fail, feel); fail closed." };
+    }
+    return { kind: "game_loop", verb, loop, session, fail, feel };
+  }
+  if (kind === "book_pages") {
+    const rawSpreads = Array.isArray(artifact.spreads) ? artifact.spreads : [];
+    const spreads = rawSpreads.filter(isJsonRecord).map((spread) => ({
+      n: typeof spread.n === "number" ? spread.n : 0,
+      text: asString(spread.text) ?? "",
+      art: asString(spread.art) ?? "",
+      turn: spread.turn === true,
+    }));
+    const expected = spreads.map((_, index) => index + 1);
+    const ordered = spreads.every((spread) => spread.n > 0 && spread.text && spread.art) &&
+      spreads.map((spread) => spread.n).every((n, index) => n === expected[index]);
+    if (spreads.length === 0 || !ordered) {
+      return { kind: "malformed", cause: "book_pages payload must carry ordered spreads numbered 1..N without gaps or repeats; fail closed." };
+    }
+    return { kind: "book_pages", spreads };
+  }
+  return {
+    kind: "unknown",
+    artifactKind: kind,
+    cause: `No viewer for artifact kind ${kind}: unknown kinds fail closed instead of rendering a blank canvas.`,
+  };
+}
+
+/**
+ * The judged artifact the disclosed evidence carries, if any. Preference
+ * order: the refine fence's proposed artifact (durable pause payload), then
+ * the newest NodeRun result payload that names an artifact kind. Both come
+ * from canonical responses; nothing is assembled from browser state.
+ */
+export function extractJudgedArtifact(evidence: LoopRunEvidence, fence: FencePause | null): JudgedArtifact | null {
+  if (fence && isJsonRecord(fence.payload.artifact) && asString(fence.payload.artifact.artifact_kind)) {
+    return fence.payload.artifact as JudgedArtifact;
+  }
+  const rows = [...(evidence.node_runs ?? [])].sort((a, b) => b.ordinal - a.ordinal);
+  for (const row of rows) {
+    const payload = nodeRunPayload(row);
+    const artifact = payload?.artifact;
+    if (isJsonRecord(artifact) && asString(artifact.artifact_kind)) {
+      return artifact as JudgedArtifact;
+    }
+  }
+  return null;
+}
