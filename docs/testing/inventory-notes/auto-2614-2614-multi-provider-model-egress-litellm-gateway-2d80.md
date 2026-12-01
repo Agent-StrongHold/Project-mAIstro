@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +6
-  packages/maistro-server/tests: +2
   packages/hive-conductor/backend/tests: +4
+  packages/maistro-core/tests: +27
+  packages/maistro-server/tests: +2
   tests/: +15
 ---
 # 2614 multi-provider model egress: fleet pools, per-family provisioning, catalog wiring (+27)
@@ -65,3 +65,34 @@ neighbouring `tests/security/test_sentinel_permission_table_armed.py` already
 uses; no test added, removed, or renamed, so no delta. Proven in both
 single-process orders (root file first / hive suite first) and together with
 the sentinel compose-render suite.
+
+## Diff-coverage repair round (same lane, head ee8d3c81a)
+
+The Coverage gate at head fa8dd6653 failed not on a test but on the
+diff-coverage floor (`scripts/check-diff-coverage.py`, 90% lines / 80% branch
+arcs per changed file): 25.0% of the 12 changed lines in
+`maistro/config/loader.py` and 62.1% of the 66 changed lines in
+`maistro/providers/config.py`. The arcs the gate named are exactly the ones
+coded outside the producer that measures those files. The malformed-
+discount-window cases live in the root suite's fleet-egress file and the
+`MAISTRO_PROVIDER_GATEWAY_KEYS` happy path is exercised only through
+compose-rendered env — neither runs under the maistro-core producer, whose
+`--source=packages/maistro-core/src/maistro` is the only data the gate reads
+for these files (the #812/#981 shape: the suite that exercises a measured
+file must itself be measured).
+
+**`packages/maistro-core/tests` +21** — the same contracts re-homed where
+they are measured. `tests/providers/test_config.py` gains the
+`quota_allocations` unit tests: the declared qwen-plan spec parses with its
+defaults, a spec without a window is valid, a missing section or a
+non-mapping root yields no allocation, and every fail-fast branch rejects at
+parse time (invalid YAML, section of the wrong type, non-mapping entry,
+non-numeric credits_limit, blank provider/plan, non-positive credits_limit,
+unknown unit, negative concurrency cap / non-positive period, and the four
+malformed-window shapes: wrong format, non-numeric, out-of-range hour,
+out-of-range minute, and a window without its timezone).
+`tests/config/test_loader.py` gains the `MAISTRO_PROVIDER_GATEWAY_KEYS`
+override tests: a JSON object reaches the loaded config, a YAML-declared
+entry wins over the env for the same ref id, and the three corrupt shapes
+(broken JSON, non-object JSON, non-string values) stop startup with the
+loader's ValueError. No production code changed in this round.
