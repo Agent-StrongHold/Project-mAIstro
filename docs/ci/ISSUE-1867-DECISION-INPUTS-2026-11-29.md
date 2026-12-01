@@ -4621,3 +4621,45 @@ acceptance checkboxes remain unchecked with zero decision content
 upstream. Handoff actions remain (a) owner decision upstream and
 (b) pushing the docs-only commits ahead of PR head fe495fd5 to
 refresh PR-head CI.
+
+## Outcome (2026-12-01): owner decision received, gate opened
+
+Issue #1867 comment 7297349897 (2026-12-01T01:18:23Z, the issue's latest
+comment, from the owner account) rules **Option B — capability-enumerated
+least privilege** and resolves this dossier's blocked disposition:
+
+- A dedicated task-scoped service principal, `svc-evolution-cadence`, is
+  chartered for the Evolution cadence. Scope lattice (strictly nested):
+  `user > persistent workspace agent > project > (repo / surface within
+  project) > task capability`; the actor sits at the task-capability level.
+- Enumerated grant, exhaustive: `evolution.cycle.admit`,
+  `evolution.domain.write`, `binding.invoke(model.chat)`. Everything not
+  listed is denied (user/admin surfaces, membership management, charter or
+  grant self-modification, repo write beyond admission needs, anything
+  outside the list).
+- Mechanics: charter rows are `canonical_personas` (service persona,
+  configured by the owner) plus a `canonical_project_memberships` payload
+  carrying the enumerated grant (testing workspace / default project);
+  `run_loop` forwards the chartered `actor_principal_id` (never `None`);
+  `require_admitted_actor` keeps validating at admission; revocation
+  (remove/disable the grant) fails the next tick closed with honest status
+  (decision-table row 5); manual requests with a valid human actor remain
+  independently available; the decision-table cases (absent / valid /
+  invalid / foreign / revoked / admitted-then-failed) become required tests
+  with no actor-injecting fixtures.
+- The drafted ADR-113026-8c41 was **rejected as written** (it recorded the
+  existing implementation as approved, which it was not) and reworked to
+  record this charter; the reworked ADR is Accepted with this ruling as its
+  acceptance evidence.
+
+Effect per the ruling: unblocks #1867 implementation and #51 convergence and
+closes the blank-principal admission hole. The implementation landed with the
+ADR rework: charter resolution and forwarding in
+`packages/hive-conductor/backend/services/evolution.py`, separated
+cadence-authority status fields in `routes/evolution.py`, and the
+decision-table suite
+`packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py`
+(inventory note `1867-evolution-cadence-charter`, +8 node IDs). The dossier
+sections above remain as the pre-decision evidence record; the owner's
+hierarchical least-privilege wording is standing policy for future service
+actors.
