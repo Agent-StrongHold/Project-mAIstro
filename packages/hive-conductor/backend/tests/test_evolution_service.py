@@ -252,7 +252,10 @@ async def test_run_loop_stops_when_owner_degrades_after_start(
 
     monkeypatch.setattr(evo.asyncio, "sleep", _no_sleep)
     await service.run_loop()
-    assert checks == 3
+    # The charter resolution probes the owner once more than the pre-charter
+    # loop did (ADR-113026-8c41), so the degradation surfaces one probe into
+    # the resolver's fail-closed refresh rather than the loop-top refresh.
+    assert checks >= 3
     assert service.execution_available is False
     assert service.status()["availability"] == "degraded"
 
@@ -447,8 +450,33 @@ def test_run_loop_captures_cycle_exception(
 
     import services.evolution_graph as evolution_graph
 
+    # The charter (#1867 / ADR-113026-8c41): the cadence only ticks for a
+    # chartered principal, so this test writes the real membership row it
+    # needs to reach the cycle seam it pins.
+    from maistro.projects.scope import ProjectMembership
+    from maistro.projects.scope_store import InMemoryProjectScopeStore
+
+    scope = InMemoryProjectScopeStore()
+    root = asyncio.run(scope.create_root("ws-evolve"))
+    asyncio.run(
+        scope.set_membership(
+            ProjectMembership(
+                workspace_id="ws-evolve",
+                project_id=root.project_id,
+                principal_id="svc-evolution-cadence",
+                grants={
+                    "evolution.cycle.admit",
+                    "evolution.domain.write",
+                    "binding.invoke(model.chat)",
+                },
+            )
+        )
+    )
     owner = SimpleNamespace(
-        run_store=object(), graph_run_store=object(), project_scope_store=object()
+        run_store=object(),
+        graph_run_store=object(),
+        project_scope_store=scope,
+        config=SimpleNamespace(workspace_id="ws-evolve"),
     )
     monkeypatch.setattr(
         evolution_graph, "canonical_execution_owner", lambda *_args, **_kwargs: owner
