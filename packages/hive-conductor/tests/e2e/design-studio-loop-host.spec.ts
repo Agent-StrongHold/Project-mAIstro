@@ -1,10 +1,13 @@
 // M7-A10 (#986): the Design Studio loop host — spine, Rubric lock, scoreboard,
 // fence bar, lineage, and pack viewers — projected from canonical evidence
-// only. This spec lives in the existing Design Studio/Conductor Playwright
-// suite (not a second app suite) and follows the established route-fulfillment
-// pattern (setup.spec.ts, degraded-mode.spec.ts): each canonical endpoint is
-// fulfilled exactly as the backend answers, so the assertions below pin the
-// contract between the chrome and the canonical APIs —
+// only. This spec lives in tests/e2e — the Playwright suite ci.yml's
+// hive-conductor-e2e-ui job actually runs — next to the other Design Studio
+// specs (design-studio-loop-start, design-studio-truthfulness,
+// design-studio-keyboard), not a second app suite. It follows this suite's
+// established route-fulfillment pattern (cli-page.spec.ts, the loop-start
+// sibling): login through the real session helpers first, then fulfill each
+// canonical endpoint exactly as the backend answers, so the assertions below
+// pin the contract between the chrome and the canonical APIs —
 //
 //   GET  /v1/dag-runs/{run_id}   the shared inspection seam (Run + NodeRun +
 //                               Attempt execution evidence, goal_context)
@@ -18,20 +21,33 @@
 // fabricated spine); the fence verbs exist only against waiting NodeRun
 // evidence; accept is answerable only when the disclosed evidence carries its
 // re-evaluation Attempt; and unknown pack artifact kinds fail closed.
-import { test, expect } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { loginAsPM, setupIfNeeded } from "./session";
 
-const USER = {
-  authenticated: true,
-  user: {
-    id: "e2e-user",
-    username: "e2e",
-    role: "admin",
-    permissions: [],
-    did: null,
-    elevated: false,
-    elevated_until: null,
-  },
-};
+// The sibling Design Studio specs share one authenticated context: the CI
+// browser is cookieless, so everything the shell needs beyond these routes
+// (whoami, workspaces, health) hits the live backend with the real session
+// cookie, while the loop surfaces under test are fulfilled deterministically.
+test.describe.configure({ mode: "serial" });
+
+let context: BrowserContext;
+let page: Page;
+
+test.beforeAll(async ({ browser }) => {
+  context = await browser.newContext({ baseURL: test.info().project.use.baseURL });
+  // OnboardingGate covers authenticated pages with a modal otherwise — the
+  // same reason cli-page.spec.ts and the loop-start sibling set this key.
+  await context.addInitScript(() => {
+    window.localStorage.setItem("hive_onboarded", "1");
+  });
+  page = await context.newPage();
+  await setupIfNeeded(page);
+  await loginAsPM(page);
+});
+
+test.afterAll(async () => {
+  await context.close();
+});
 
 const RUN_ID = "run-loop-e2e-1";
 
@@ -162,23 +178,19 @@ const REFINE_RUN = runDetail({
   ],
 });
 
-async function interceptChrome(page: import("@playwright/test").Page): Promise<void> {
-  await page.addInitScript(() => localStorage.setItem("hive_onboarded", "1"));
-  await page.route("**/v1/setup/status", (route) => route.fulfill({ json: { setup_complete: true } }));
-  await page.route("**/v1/auth/whoami", (route) => route.fulfill({ json: USER }));
-  await page.route("**/health", (route) => route.fulfill({ json: { status: "ok", degraded: false, degraded_services: [] } }));
-  await page.route("**/v1/design/skills", (route) => route.fulfill({ json: [] }));
-  await page.route("**/v1/design/systems", (route) => route.fulfill({ json: { systems: [], catalog: { available: true, cause: null, count: 0 }, ready: true, cause: null } }));
-  await page.route("**/v1/design/projects", (route) => route.fulfill({ json: [] }));
-  await page.route("**/v1/design/packs", (route) => route.fulfill({ json: PACKS }));
+async function interceptChrome(target: Page): Promise<void> {
+  await target.route("**/v1/design/skills", (route) => route.fulfill({ json: [] }));
+  await target.route("**/v1/design/systems", (route) => route.fulfill({ json: { systems: [], catalog: { available: true, cause: null, count: 0 }, ready: true, cause: null } }));
+  await target.route("**/v1/design/projects", (route) => route.fulfill({ json: [] }));
+  await target.route("**/v1/design/packs", (route) => route.fulfill({ json: PACKS }));
   // The #988 loop-mint surfaces are not mounted at this base; their absence is
   // the honest disabled cause the loop-start section shows. The loop host
   // works off the ?run= deep link into the inspection seam instead.
-  await page.route(/\/v1\/(goals|creative-briefs|runs)(\?.*)?$/, (route) => route.fulfill({ status: 404, json: { detail: "not found" } }));
+  await target.route(/\/v1\/(goals|creative-briefs|runs)(\?.*)?$/, (route) => route.fulfill({ status: 404, json: { detail: "not found" } }));
 }
 
 test.describe("Design Studio loop host (M7-A10)", () => {
-  test("spine, Rubric, scoreboard, and lineage render from canonical Run evidence and the waiting fence", async ({ page }) => {
+  test("spine, Rubric, scoreboard, and lineage render from canonical Run evidence and the waiting fence", async () => {
     await interceptChrome(page);
     await page.route(`**/v1/dag-runs/${RUN_ID}`, (route) => route.fulfill({ json: PARKED_RUN }));
     await page.route("**/v1/hitl/pending", (route) => route.fulfill({ json: [EVALUATE_FENCE] }));
@@ -230,7 +242,7 @@ test.describe("Design Studio loop host (M7-A10)", () => {
     await expect(viewer).toContainText("no evidence cited");
   });
 
-  test("fence verbs exist only against waiting NodeRun evidence and settle through the #794 answer path", async ({ page }) => {
+  test("fence verbs exist only against waiting NodeRun evidence and settle through the #794 answer path", async () => {
     await interceptChrome(page);
     await page.route(`**/v1/dag-runs/${RUN_ID}`, (route) => route.fulfill({ json: PARKED_RUN }));
     await page.route("**/v1/hitl/pending", (route) => route.fulfill({ json: [EVALUATE_FENCE] }));
@@ -289,7 +301,7 @@ test.describe("Design Studio loop host (M7-A10)", () => {
     await expect(page.getByTestId("fence-none")).toContainText("No waiting fence is disclosed on this Run");
   });
 
-  test("without Run evidence the host renders no spine, rubric, scoreboard, or fence", async ({ page }) => {
+  test("without Run evidence the host renders no spine, rubric, scoreboard, or fence", async () => {
     await interceptChrome(page);
     await page.route(`**/v1/dag-runs/${RUN_ID}`, (route) => route.fulfill({ status: 404, json: { detail: "run not found" } }));
     await page.route("**/v1/hitl/pending", (route) => route.fulfill({ json: [] }));
@@ -304,7 +316,7 @@ test.describe("Design Studio loop host (M7-A10)", () => {
     await expect(page.getByTestId("loop-fence")).toHaveCount(0);
   });
 
-  test("unknown pack artifact kinds fail closed instead of rendering a canvas", async ({ page }) => {
+  test("unknown pack artifact kinds fail closed instead of rendering a canvas", async () => {
     await interceptChrome(page);
     const unknownKindRun = runDetail({
       status: "completed",
@@ -326,7 +338,7 @@ test.describe("Design Studio loop host (M7-A10)", () => {
     await expect(page.getByTestId("pack-viewer-fail-closed")).toContainText("fail closed");
   });
 
-  test("book_pages spreads render ordered through the sanitized visual boundary; malformed pages fail closed", async ({ page }) => {
+  test("book_pages spreads render ordered through the sanitized visual boundary; malformed pages fail closed", async () => {
     await interceptChrome(page);
     const bookRun = runDetail({
       dag_id: "pack.book",
@@ -391,7 +403,7 @@ test.describe("Design Studio loop host (M7-A10)", () => {
     await expect(page.getByTestId("pack-viewer-fail-closed")).toContainText("ordered spreads numbered 1..N");
   });
 
-  test("a refresh re-derives the loop identities from the APIs — nothing is restored from browser storage", async ({ page }) => {
+  test("a refresh re-derives the loop identities from the APIs — nothing is restored from browser storage", async () => {
     await interceptChrome(page);
     await page.route(`**/v1/dag-runs/${RUN_ID}`, (route) => route.fulfill({ json: PARKED_RUN }));
     await page.route("**/v1/hitl/pending", (route) => route.fulfill({ json: [EVALUATE_FENCE] }));

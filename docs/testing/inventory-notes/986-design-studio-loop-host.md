@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1 file, +7 tests
-  packages/hive-conductor/frontend/e2e: +1 spec, +6 tests
+  packages/hive-conductor/backend/tests: +7
+  packages/hive-conductor/tests/e2e: +0
 ---
 
 # Design Studio loop host projects canonical loop evidence only (#986, M7-A10)
@@ -24,8 +24,11 @@ ADR-092926-7a01 phase set; the only fence mutation the page can issue is the
 refuses an accept without its cited re-evaluation Attempt or (over a failing
 gate) recorded rationale; and pack viewers fail closed on unknown kinds.
 
-The Playwright spec (`design-studio-loop-host.spec.ts`) lives in the existing
-Conductor e2e suite, not a second app tree, and fulfills each canonical route
+The Playwright spec (`design-studio-loop-host.spec.ts`) lives in the CI-run
+Conductor e2e suite (`packages/hive-conductor/tests/e2e/`, next to
+`design-studio-loop-start.spec.ts` — the suite `ci.yml`'s
+`hive-conductor-e2e-ui` job executes, not the unowned `frontend/e2e`
+directory), and fulfills each canonical route
 exactly as the backend answers: chrome renders the spine/rubric/scoreboard/
 fence/lineage identities from those responses; a 404 Run detail renders the
 unavailable state with no chrome; park/redirect stay disabled with their
@@ -35,7 +38,10 @@ refine proposal and the completed re-evaluation Attempt, and its POST cites
 exactly that Attempt; unknown and malformed artifact kinds fail closed.
 
 Count-neutral caveats: the static scans can only pin shapes, not runtime
-behavior — the runtime half is pinned by the e2e route fulfillments. No
+behavior — the runtime half is pinned by the e2e route fulfillments. The
+e2e spec is a Playwright file, so it does not change the pytest collection
+count recorded for `packages/hive-conductor/tests/e2e` (the `+0` above
+records that explicitly, per the #370 pattern). No
 claim is made here that the loop-mint surfaces (`/v1/goals`,
 `/v1/creative-briefs`, `/v1/runs`) or the fence decision ledger are mounted
 at this base; the chrome honestly disables with those causes, and the e2e
