@@ -87,6 +87,31 @@ other entry moved, and the hunks are byte-identical to auto-1867's
   declared contexts on develop, 35 on main, `autonomous-merge-admissibility`
   absent from both required sets per the recorded #564 decision.
 
+## Live ruleset read-back re-confirmed (read-only, 2026-12-01)
+
+`check-branch-protection.py --verify-rulesets` was run with a read-only
+token against production GitHub — the same call `branch-protection-drift.yml`
+makes on schedule. It exits 1 naming every residual declared/live
+divergence, which is the detector's designed behavior ("a red run here is
+the reconcile signal"), and every line it named is already recorded:
+
+- the develop context deltas (9 live-required-but-undeclared, 6
+  declared-but-not-live) and the merge-queue parameter drift
+  (HEADGREEN vs ALLGREEN, 10/15 vs 3/3, wait 5 vs 2, timeout 90 vs 60)
+  match `.github/live-merge-boundary.json` (read_at 2026-11-25) and
+  `known_live_drift` entry-for-entry;
+- `main`'s `autonomous-merge-admissibility` (live-required, undeclared,
+  no producer) is recorded with reason and owner;
+- on the trap #564 was filed about, the declared file and the live develop
+  ruleset AGREE: `autonomous-merge-admissibility` is in neither required
+  set.
+
+The remaining live-policy reconciliation belongs to the policy owner (the
+  issue thread's own disposition: "do not blindly apply the checked-in
+  file") and requires live ruleset mutation — outside this branch's and
+  this round's authority. No GitHub mutation was performed; the only
+  network calls were the script's read-only Rulesets API GETs.
+
 ## Disposition
 
 No gate was weakened and no ledger edited: the advisory is gone because the
