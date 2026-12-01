@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from functools import lru_cache
@@ -53,6 +54,32 @@ _OAUTH_SCOPE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 # MAIstro permission tokens as routed through `principal_has_permission`:
 # lowercase dotted names like `dags.write`, `approvals.resolve`, `hitl.answer`.
 _JIT_PERMISSION_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
+
+
+def parse_provider_gateway_keys(raw: str) -> dict[str, str]:
+    """Decode ``MAISTRO_PROVIDER_GATEWAY_KEYS`` (#2614).
+
+    The variable is JSON (credential reference id -> pool key) but reaches
+    this backend as a raw string, because compose must hand it over
+    optional-and-empty (#367) and pydantic-settings cannot json-decode an
+    empty value into a dict field. Empty means no pools configured; anything
+    else must parse as an object of strings or startup stops -- a typo'd
+    credential blob fails here, never per call.
+    """
+
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        msg = f"MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object: {exc}"
+        raise ValueError(msg) from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+    ):
+        msg = "MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string"
+        raise ValueError(msg)
+    return parsed
 
 
 def is_valid_oauth_provider_name(value: str) -> bool:
@@ -252,6 +279,14 @@ class Settings(BaseSettings):
     # `maistro_model_bindings` below -- one canonical list, shared by Canvas
     # and every other `model.chat`-consuming node, not a second competing one.
     provider_config_path: str = ""
+    # Per-pool gateway credentials (#2614): credential reference id -> key,
+    # JSON in MAISTRO_PROVIDER_GATEWAY_KEYS. Compose hands the variable over
+    # optional-and-empty (#367: a secret-shaped name never carries a non-empty
+    # fallback), so this field is the raw string -- a `dict` field would make
+    # pydantic-settings json.loads("") and refuse every unconfigured boot.
+    # `parse_provider_gateway_keys` decodes it for the embedded Container's
+    # `AgentConfig.provider_gateway_keys`; empty stays fail-closed.
+    maistro_provider_gateway_keys: str = ""
     # Optional explicit binding selector for the server-side Canvas quality
     # route. If omitted, exactly one matching model binding is required.
     canvas_model_binding_id: str = ""

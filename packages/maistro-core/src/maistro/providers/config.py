@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -100,3 +101,122 @@ def load_provider_registry(path: str | Path) -> InMemoryProviderRegistry:
     """Convenience: YAML config file -> populated InMemoryProviderRegistry."""
     models, embeddings = load_provider_config(path)
     return InMemoryProviderRegistry(models=models, embedding_models=embeddings)
+
+
+@dataclass(frozen=True)
+class QuotaAllocationSpec:
+    """One declared provider-plan quota allocation from ``providers.yaml`` (#2614).
+
+    The allocation *data* a deployment populates its canonical quota boundary
+    from — plan credits, concurrency cap, and the provider's off-peak discount
+    window. This loader parses and validates the declared numbers; registering
+    the resulting :class:`~maistro.quota.invocation_quota.QuotaBudget` rows on
+    the quota boundary stays the deployment's explicit act, so no config file
+    ever self-authorizes enforcement.
+    """
+
+    provider: str
+    plan: str
+    #: Plan credits over one allocation period. Mapped onto QuotaBudget's
+    #: ``requests`` unit: one plan credit is consumed per model invocation,
+    #: which is how the provider plan meters usage (token-metered plans
+    #: should declare ``unit: tokens`` and a token limit instead).
+    credits_limit: int
+    unit: str = "requests"
+    #: Provider-side cap on simultaneous in-flight invocations for this plan.
+    concurrency_cap: int = 0
+    #: Off-peak discount window in the plan's timezone, ``"HH:MM-HH:MM"``.
+    #: Informational — it prices scheduling, it is not enforcement — but a
+    #: malformed window is a config error, so it is validated at boot.
+    discount_window: str = ""
+    discount_timezone: str = ""
+    #: Allocation period in whole days, counted from the budget period start.
+    period_days: int = 1
+
+    def __post_init__(self) -> None:
+        if not self.provider.strip() or not self.plan.strip():
+            msg = f"quota allocation needs non-empty provider and plan: {self!r}"
+            raise ProviderConfigError(msg)
+        if self.credits_limit <= 0:
+            msg = f"quota allocation {self.provider}/{self.plan} credits_limit must be positive"
+            raise ProviderConfigError(msg)
+        if self.unit not in ("requests", "tokens"):
+            msg = (
+                f"quota allocation {self.provider}/{self.plan} has unknown unit "
+                f"{self.unit!r} (requests or tokens)"
+            )
+            raise ProviderConfigError(msg)
+        if self.concurrency_cap < 0 or self.period_days <= 0:
+            msg = f"quota allocation {self.provider}/{self.plan} has invalid cap/period"
+            raise ProviderConfigError(msg)
+        if self.discount_window:
+            _validate_discount_window(self.discount_window, self.discount_timezone, self)
+
+
+def _parse_quota_allocation(entry: Any) -> QuotaAllocationSpec:
+    if not isinstance(entry, dict):
+        msg = f"quota_allocations entry must be a mapping, got: {entry!r}"
+        raise ProviderConfigError(msg)
+    try:
+        return QuotaAllocationSpec(
+            provider=str(_require(entry, "provider", "quota_allocations")),
+            plan=str(_require(entry, "plan", "quota_allocations")),
+            credits_limit=int(_require(entry, "credits_limit", "quota_allocations")),
+            unit=str(entry.get("unit", "requests")),
+            concurrency_cap=int(entry.get("concurrency_cap", 0)),
+            discount_window=str(entry.get("discount_window", "")),
+            discount_timezone=str(entry.get("discount_timezone", "")),
+            period_days=int(entry.get("period_days", 1)),
+        )
+    except (TypeError, ValueError) as exc:
+        msg = f"invalid quota allocation {entry.get('provider')!r}/{entry.get('plan')!r}: {exc}"
+        raise ProviderConfigError(msg) from exc
+
+
+def load_quota_allocations(path: str | Path) -> tuple[QuotaAllocationSpec, ...]:
+    """Load the declared ``quota_allocations`` section from a provider config.
+
+    Returns the parsed specs in file order; a file without the section yields
+    an empty tuple (allocation is opt-in, never implied by model entries).
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    try:
+        raw = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        msg = f"invalid YAML in provider config {path}: {exc}"
+        raise ProviderConfigError(msg) from exc
+    if not isinstance(raw, dict):
+        return ()
+    allocations = raw.get("quota_allocations", [])
+    if not isinstance(allocations, list):
+        msg = f"'quota_allocations' must be a list: {path}"
+        raise ProviderConfigError(msg)
+    return tuple(_parse_quota_allocation(entry) for entry in allocations)
+
+
+def _validate_discount_window(window: str, timezone: str, spec: QuotaAllocationSpec) -> None:
+    """A declared discount window is scheduling metadata, not enforcement —
+    but a malformed one is config corruption, so it is rejected at parse time
+    with the same fail-fast contract as the rest of the file."""
+    parts = window.split("-")
+    if len(parts) != 2 or any(len(p) != 5 or p[2] != ":" for p in parts):
+        msg = (
+            f"quota allocation {spec.provider}/{spec.plan} discount_window must be "
+            f"'HH:MM-HH:MM', got {window!r}"
+        )
+        raise ProviderConfigError(msg)
+    for part in parts:
+        try:
+            hour, minute = int(part[:2]), int(part[3:])
+        except ValueError as exc:
+            msg = f"quota allocation {spec.provider}/{spec.plan} discount_window {window!r} is not numeric"
+            raise ProviderConfigError(msg) from exc
+        if not (0 <= hour < 24 and 0 <= minute < 60):
+            msg = f"quota allocation {spec.provider}/{spec.plan} discount_window {window!r} is out of range"
+            raise ProviderConfigError(msg)
+    if not timezone.strip():
+        msg = (
+            f"quota allocation {spec.provider}/{spec.plan} declares discount_window "
+            f"{window!r} without discount_timezone"
+        )
+        raise ProviderConfigError(msg)

@@ -19,6 +19,7 @@ import pytest
 from maistro.container import Container, create_container
 from maistro.persistence.audit_pages import AUDIT_PAGE_INDEXES
 from maistro.persistence.decision_evidence import DECISION_COLUMNS
+from maistro.providers.errors import ProviderConfigError
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
@@ -1211,6 +1212,49 @@ async def test_provider_config_path_loads_yaml_registry(tmp_path: Path) -> None:
     container = await _container(provider_config_path=str(config_file))
     model = await container.provider_registry.get_model("yaml-model")
     assert model.provider == "openai"
+
+
+async def test_provider_config_path_validates_declared_quota_allocations_at_boot(
+    tmp_path: Path,
+) -> None:
+    """#2614: a malformed ``quota_allocations`` section must stop startup
+    with the loader's error -- not surface mid-cycle when a deployment first
+    tries to register the budgets."""
+    config_file = tmp_path / "providers.yaml"
+    config_file.write_text(
+        "models: []\n"
+        "quota_allocations:\n"
+        "  - provider: qwen\n"
+        "    plan: token-plan\n"
+        "    credits_limit: 45000\n"
+        "    discount_window: '2200-0800'\n"
+        "    discount_timezone: Asia/Shanghai\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ProviderConfigError, match="discount_window"):
+        await _container(provider_config_path=str(config_file))
+
+
+async def test_provider_config_path_boots_with_well_formed_quota_allocations(
+    tmp_path: Path,
+) -> None:
+    config_file = tmp_path / "providers.yaml"
+    config_file.write_text(
+        "models: []\n"
+        "quota_allocations:\n"
+        "  - provider: qwen\n"
+        "    plan: token-plan\n"
+        "    credits_limit: 45000\n"
+        "    concurrency_cap: 3\n"
+        "    discount_window: '22:00-08:00'\n"
+        "    discount_timezone: Asia/Shanghai\n",
+        encoding="utf-8",
+    )
+
+    container = await _container(provider_config_path=str(config_file))
+
+    assert await container.provider_registry.list_models() == []
 
 
 # --- Observability replay (ADR-055) -------------------------------------------
