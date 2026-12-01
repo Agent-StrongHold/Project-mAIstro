@@ -586,6 +586,16 @@ class MaistroYamlConfig(BaseModel):
     # -- see `maistro.types.config.ModelBindingConfig` for the shape and the
     # fail-closed default (empty authorizes nothing).
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    # Where the provider catalog (tiers, fallback chains, cost rates, declared
+    # quota allocations) is loaded from (#2614). Empty keeps the shipped
+    # fail-closed default: an empty InMemoryProviderRegistry and a router
+    # with nothing to select. Threaded onto `AgentConfig.provider_config_path`
+    # by whoever builds that config from this loaded YAML.
+    provider_config_path: str = ""
+    # Per-pool gateway credentials (#2614): credential reference id -> key,
+    # threaded onto `AgentConfig.provider_gateway_keys` (see the loader's
+    # MAISTRO_PROVIDER_GATEWAY_KEYS override for the env form).
+    provider_gateway_keys: dict[str, str] = Field(default_factory=dict)
     database_url: str = ""
     redis_url: str = ""
     agents_dir: str = ""

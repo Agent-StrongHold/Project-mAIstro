@@ -469,6 +469,10 @@ def _agent_config(settings: Settings) -> AgentConfig:
     server that changed its default Workspace and a core that did not would
     then disagree about where unscoped Runs live, with nothing saying so.
     """
+    yaml_config = settings_module.get_yaml_config()
+    catalog_path, provider_gateway_keys = (
+        ("", {}) if yaml_config is None else _provider_catalog_seam(yaml_config)
+    )
     return AgentConfig(
         router_api_key=_router_api_key(),
         litellm_url=settings.litellm.base_url,
@@ -476,6 +480,13 @@ def _agent_config(settings: Settings) -> AgentConfig:
         agents_dir=_agents_dir(),
         database_url=resolve_database_url(),
         workspace_id=settings.workspace_id,
+        # The provider catalog + per-pool gateway credentials (#2614), read
+        # from the same operator YAML as the bindings below: without this
+        # mapping a declared `provider_config_path` never reached the config
+        # the Container is built from, so the cost-aware router (ADR-079)
+        # always composed against an empty registry.
+        provider_config_path=catalog_path,
+        provider_gateway_keys=provider_gateway_keys,
         # The Sentinel permission table is fail-closed (#1165): an empty table
         # denies every tool, so the grants an operator states in
         # `security.permission_preset` / `security.permissions` must reach the
@@ -521,6 +532,16 @@ def _model_bindings() -> list[ModelBindingConfig]:
     if yaml_config is None:
         return []
     return list(yaml_config.model_bindings)
+
+
+def _provider_catalog_seam(yaml_config: Any) -> tuple[str, dict[str, str]]:
+    """The provider-catalog wiring (#2614): catalog path + per-pool keys.
+
+    Read from the loaded YAML config the same way `_model_bindings` is: this
+    is operator-declared wiring, and a server started without a YAML file
+    keeps the empty fail-closed defaults (no catalog, no per-pool keys).
+    """
+    return yaml_config.provider_config_path, dict(yaml_config.provider_gateway_keys)
 
 
 def _load_operator_yaml() -> None:
