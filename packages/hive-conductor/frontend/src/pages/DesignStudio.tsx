@@ -10,7 +10,7 @@
 // - #990: this page is the design-loop host. It projects canonical
 //   Goal/Rubric/Run state through lib/api; it is not a second product and
 //   browser storage is never the system of record for loop state.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "../components/shared";
 import { ApiError, apiGet, apiPost } from "../lib/api";
 import DeckBuilder from "./DeckBuilder";
@@ -86,6 +86,14 @@ type PersistedFixedPageArtifact = {
   markup: string;
   trustRecommendation: VisualArtifactTrustRecommendation;
 };
+
+// M7-A10 (#986): the loop host projects canonical loop state only. These
+// imports sit below the ratchet-baselined declarations above on purpose; the
+// boundary component is imported separately from the #768 module so the
+// reviewed sink stays the only one.
+import { useSearchParams } from "react-router-dom";
+import { SanitizedVisualArtifact } from "../lib/visualArtifactRenderer";
+import { deriveFenceBar, deriveLineage, deriveRubricPanel, deriveScoreboard, deriveSpine, deriveWaves, extractJudgedArtifact, fenceAnswerPayload, fenceForRun, packArtifactView, SPINE_PHASES, type FencePause, type LoopRunEvidence } from "../lib/designLoopHost";
 
 function isPersistedArtifact(value: unknown): value is PersistedFixedPageArtifact {
   return (
@@ -199,6 +207,13 @@ export default function DesignStudio() {
   const [openingLoop, setOpeningLoop] = useState(false);
   const [openLoop, setOpenLoop] = useState<OpenLoop | null>(null);
   const [loopMessage, setLoopMessage] = useState("Checking the canonical loop surfaces (Goal, CreativeBrief, pack, Run)…");
+
+  // M7-A10 (#986): the loop-host Run identity comes from the canonical
+  // records only — the loop this page opened (#988) or the ?run= deep link
+  // (the same seam the Run inspector deep-links with). Nothing is kept in
+  // browser storage: a refresh re-derives the identity from the APIs.
+  const [searchParams] = useSearchParams();
+  const loopRunId = openLoop?.run.run_id ?? searchParams.get("run");
 
   useEffect(() => {
     let cancelled = false;
@@ -538,6 +553,13 @@ export default function DesignStudio() {
         </div>
       </section>
 
+      {/* M7-A10 (#986): the loop host — spine, Rubric, waves, scoreboard,
+          fence, lineage, and pack viewers, each projected from the canonical
+          APIs the Run evidence and the waiting-NodeRun door disclose. The
+          host renders only when a canonical Run identity exists; keyed so a
+          changed identity starts from a clean, un-fabricated state. */}
+      {loopRunId && <DesignLoopHost key={loopRunId} runId={loopRunId} packs={packs} />}
+
       <section className="card" style={{ marginBottom: 16 }} aria-labelledby="artifact-types-title">
         <h2 id="artifact-types-title" style={{ fontFamily: "var(--hand)", fontSize: 16, margin: "0 0 4px" }}>What are you making?</h2>
         <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: "0 0 12px" }}>Every format shares one project, brand, asset, and editing workspace. Presentations add deck-specific page and presentation tools. This picker is the execute-backend choice inside a loop that already exists — it is not how a loop starts, and no Goal is required to browse it.</p>
@@ -632,5 +654,324 @@ export default function DesignStudio() {
       </div></section>
     </div>
 
+  );
+}
+
+/**
+ * The loop host (M7-A10, #986). One canonical Run identity in, canonical
+ * evidence out: the spine, the Rubric panel, the thesis/wave list, the
+ * scoreboard, the fence bar, the lineage chain, and the pack viewer — every
+ * one derived in lib/designLoopHost from what the shared inspection seam
+ * (/v1/dag-runs/{run_id}) and the waiting-NodeRun door (/v1/hitl) disclose.
+ * There is no stage clock here: the display changes only when new canonical
+ * evidence is read (mount, the refresh control, or a fence answer), never on
+ * a timer (#286/#465). All mutating controls are bound to the #794 waiting
+ * path or disabled with their cause.
+ */
+function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] }) {
+  const [evidence, setEvidence] = useState<LoopRunEvidence | null>(null);
+  const [evidenceStatus, setEvidenceStatus] = useState<"loading" | "ready" | "unavailable">("loading");
+  const [evidenceCause, setEvidenceCause] = useState<string | null>(null);
+  const [fence, setFence] = useState<FencePause | null>(null);
+  const [fenceCause, setFenceCause] = useState<string | null>(null);
+  const [rationale, setRationale] = useState("");
+  const [fenceBusy, setFenceBusy] = useState(false);
+  const [fenceResult, setFenceResult] = useState<string | null>(null);
+
+  const load = useCallback(
+    async (): Promise<{ detail: LoopRunEvidence; pending: unknown; fenceCause: string | null }> => {
+      // frontend-api-routes: /v1/dag-runs/{id} is the shared inspection seam —
+      // the same canonical Run detail the Run inspector page reads; no second
+      // read path is minted here.
+      const detail = await apiGet<LoopRunEvidence>(`/v1/dag-runs/${encodeURIComponent(runId)}`);
+      // frontend-api-routes: /v1/hitl is the waiting-NodeRun door (#794); the
+      // pending listing is how a fence is found without knowing its node first.
+      const pending = await apiGet<unknown>("/v1/hitl/pending");
+      return { detail, pending, fenceCause: null };
+    },
+    [runId],
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    load()
+      .then(({ detail, pending, fenceCause }) => {
+        if (cancelled) return;
+        setEvidence(detail);
+        setFence(fenceForRun(pending, runId));
+        setFenceCause(fenceCause);
+        setEvidenceCause(null);
+        setEvidenceStatus("ready");
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        // One failed read unstates everything it would have fed: the panels
+        // stay down with the actual cause instead of rendering stale or
+        // fabricated evidence.
+        const cause = err instanceof ApiError ? `HTTP ${err.status} from ${err.path}: ${err.message}` : err instanceof Error ? err.message : String(err);
+        setEvidence(null);
+        setFence(null);
+        setFenceCause(err instanceof ApiError ? `HTTP ${err.status} from ${err.path}` : err instanceof Error ? err.message : String(err));
+        setEvidenceCause(cause);
+        setEvidenceStatus("unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [load, runId]);
+
+  const spine = useMemo(() => (evidence ? deriveSpine(evidence, fence) : null), [evidence, fence]);
+  const rubric = useMemo(() => deriveRubricPanel(fence), [fence]);
+  const waves = useMemo(() => (evidence ? deriveWaves(evidence) : null), [evidence]);
+  const scoreboard = useMemo(() => (evidence ? deriveScoreboard(evidence, fence) : null), [evidence, fence]);
+  const fenceBar = useMemo(() => (evidence && fence ? deriveFenceBar(evidence, fence) : null), [evidence, fence]);
+  const lineage = useMemo(() => (evidence ? deriveLineage(evidence, fence) : []), [evidence, fence]);
+  const artifactView = useMemo(() => {
+    if (!evidence) return null;
+    const artifact = extractJudgedArtifact(evidence, fence);
+    return artifact ? packArtifactView(artifact) : null;
+  }, [evidence, fence]);
+  const packKinds = useMemo(() => new Set(packs.flatMap((pack) => pack.artifact_kinds)), [packs]);
+
+  async function accept(): Promise<void> {
+    if (!fence || !scoreboard || fenceBusy) return;
+    const payload = fenceAnswerPayload("accept", fence, scoreboard.reEval ? scoreboard.reEval.attemptId : null, rationale);
+    if (!payload) {
+      setFenceResult("Accept is not answerable from the disclosed evidence: it needs the fence's accept proposal and the cited re-evaluation Attempt" + (scoreboard.fenceFailed.length > 0 ? " and a recorded rationale for the failing gate" : "") + ".");
+      return;
+    }
+    setFenceBusy(true);
+    setFenceResult(null);
+    try {
+      // The #794 settlement: this answer lands on the waiting NodeRun through
+      // the HITL door — the pause is consumed by the store, and the loop node
+      // reads the decision on resume. A UI-only click is impossible: the
+      // payload cites the disclosed re-evaluation Attempt and rubric identity,
+      // and the route refuses anything that is not a durably waiting pause.
+      await apiPost<unknown>(`/v1/hitl/${encodeURIComponent(fence.run_id)}/${encodeURIComponent(fence.node_id)}/answer`, payload);
+      // Re-read the two canonical surfaces the panels derive from, and install
+      // the fresh evidence here (the mount effect owns the install for page
+      // loads; an event-handler flow installs its own). The pause should now
+      // be consumed — the bar falls back to its no-waiting-fence state.
+      const { detail, pending } = await load();
+      setEvidence(detail);
+      setFence(fenceForRun(pending, fence.run_id));
+      setEvidenceCause(null);
+      setEvidenceStatus("ready");
+      setFenceResult("Accept answered on the waiting NodeRun; Run evidence reloaded.");
+    } catch (err) {
+      setFenceResult(err instanceof ApiError ? `Accept failed: ${err.message} (HTTP ${err.status} from ${err.path})` : `Accept failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setFenceBusy(false);
+    }
+  }
+
+  const stepStateColor: Record<string, string> = {
+    done: "var(--accent)",
+    active: "var(--pencil)",
+    parked: "var(--pencil)",
+    pending: "var(--pencil)",
+    "no-evidence": "var(--pencil)",
+  };
+
+  return (
+    <section className="card" style={{ marginBottom: 16 }} aria-labelledby="loop-host-title" data-testid="loop-host">
+      <div style={{ display: "flex", justifyContent: "space-between", gap: 12, alignItems: "baseline", flexWrap: "wrap" }}>
+        <h2 id="loop-host-title" style={{ fontFamily: "var(--hand)", fontSize: 16, margin: "0 0 4px" }}>Loop host</h2>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+          <span style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-testid="loop-host-run-id">Run {runId}</span>
+          <button type="button" onClick={() => { setEvidenceStatus("loading"); void load(); }} disabled={evidenceStatus === "loading"} aria-label="Reload loop evidence from the canonical APIs" style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid var(--rule)", cursor: "pointer" }}>{evidenceStatus === "loading" ? "Reloading…" : "Reload evidence"}</button>
+        </div>
+      </div>
+      <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: "0 0 12px" }}>Every panel below is read from the canonical Run evidence and the waiting-NodeRun door. A panel names its cause when the record it shows is not disclosed at this base; nothing is simulated and no stage advances on a timer.</p>
+
+      {evidenceStatus !== "ready" && (
+        <p role="status" data-testid="loop-host-unavailable" style={{ fontFamily: "var(--hand)", fontSize: 13, color: "var(--pencil)" }}>
+          {evidenceStatus === "loading"
+            ? "Reading the Run evidence and the waiting-NodeRun door…"
+            : `Loop evidence is unavailable: ${evidenceCause ?? "the inspection seam did not answer"}. No spine, rubric, scoreboard, or fence is shown without Run evidence.`}
+        </p>
+      )}
+
+      {evidenceStatus === "ready" && evidence && spine && (
+        <>
+          <section aria-labelledby="spine-title" data-testid="loop-spine" style={{ marginBottom: 16 }}>
+            <h3 id="spine-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Loop spine {spine.current ? <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--accent)" }}>— current phase: {spine.current}</span> : null}</h3>
+            <ol aria-label="Loop spine phases" style={{ listStyle: "none", display: "grid", gap: 4, padding: 0, margin: 0 }}>
+              {SPINE_PHASES.map((phase) => {
+                const step = spine.steps.find((candidate) => candidate.phase === phase);
+                const state = step?.state ?? "pending";
+                const isCurrent = spine.current === phase;
+                return (
+                  <li key={phase} aria-current={isCurrent ? "step" : undefined} data-spine-phase={phase} data-spine-state={state} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline", borderBottom: "1px solid var(--rule)", padding: "4px 0" }}>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 13, fontWeight: isCurrent ? 700 : 400 }}>{phase}</span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12, textTransform: "uppercase", color: stepStateColor[state] ?? "var(--pencil)" }}>{state}</span>
+                    {step?.detail && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{step.detail}</span>}
+                  </li>
+                );
+              })}
+            </ol>
+          </section>
+
+          <section aria-labelledby="rubric-title" data-testid="loop-rubric" style={{ marginBottom: 16 }}>
+            <h3 id="rubric-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Rubric</h3>
+            {rubric.available ? (
+              <div style={{ display: "grid", gap: 4 }}>
+                <span style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-testid="rubric-identity">rubric {rubric.rubricId} · revision {rubric.rubricRevision}{rubric.goalId ? ` · goal ${rubric.goalId} @ r${rubric.goalRevision}` : ""}</span>
+                {rubric.fencePoint && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>named by the {rubric.fencePoint} fence payload</span>}
+                {rubric.failedDimensions.length > 0 && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }} data-testid="rubric-failed-dimensions">failed dimensions at this fence: {rubric.failedDimensions.join(", ")}</span>}
+                <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>Dimension rows, weights, and lock state come from the rubric read and fence-ledger surfaces, which are not mounted at this base; identity above is the fence payload's disclosure, never a pack catalog default.</span>
+              </div>
+            ) : (
+              <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>{rubric.cause}</p>
+            )}
+          </section>
+
+          <section aria-labelledby="waves-title" data-testid="loop-waves" style={{ marginBottom: 16 }}>
+            <h3 id="waves-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Explore waves</h3>
+            {waves?.available ? (
+              <ul style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4 }}>
+                {waves.waves.map((wave) => (
+                  <li key={`${wave.waveIndex}:${wave.thesis}`} style={{ fontFamily: "var(--mono)", fontSize: 12 }}>wave {wave.waveIndex} · {wave.thesis} · {wave.status}</li>
+                ))}
+              </ul>
+            ) : (
+              <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>{waves?.cause ?? "Wave evidence is not readable yet."}</p>
+            )}
+          </section>
+
+          <section aria-labelledby="scoreboard-title" data-testid="loop-scoreboard" style={{ marginBottom: 16 }}>
+            <h3 id="scoreboard-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Scoreboard</h3>
+            <div style={{ display: "grid", gap: 4 }}>
+              {scoreboard && scoreboard.fenceFailed.length > 0 ? (
+                <ul aria-label="Dimensions the fence scored as failed" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 4 }}>
+                  {scoreboard.fenceFailed.map((row) => (
+                    <li key={row.dimensionId} style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-scoreboard-failed={row.dimensionId}>dimension {row.dimensionId} · failed at rubric revision {row.rubricRevision}</li>
+                  ))}
+                </ul>
+              ) : (
+                <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>No fence has disclosed a failed dimension on this Run.</span>
+              )}
+              {scoreboard?.reEval && <span style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-testid="scoreboard-reeval">re-evaluation Attempt {scoreboard.reEval.attemptId} completed on node run {scoreboard.reEval.nodeRunId}</span>}
+              <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>{scoreboard?.perDimensionCause}</span>
+            </div>
+          </section>
+
+          <section aria-labelledby="fence-title" data-testid="loop-fence" style={{ marginBottom: 16 }}>
+            <h3 id="fence-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Fence</h3>
+            {!fence ? (
+              <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }} data-testid="fence-none">
+                {fenceCause ? `The waiting-NodeRun door did not answer: ${fenceCause}. ` : "No waiting fence is disclosed on this Run. "}
+                Park, redirect, and accept exist only against waiting NodeRun evidence (#794); with none, there is nothing to decide and no decision is offered.
+              </p>
+            ) : (
+              <div style={{ display: "grid", gap: 8 }} data-testid="fence-bar">
+                <div style={{ fontFamily: "var(--mono)", fontSize: 12, display: "grid", gap: 2 }}>
+                  <span>node {fence.node_id}{fence.paused_at ? ` · paused at ${fence.paused_at}` : ""}</span>
+                  {typeof fence.payload.fence_point === "string" && <span>fence point {fence.payload.fence_point}</span>}
+                  {typeof fence.payload.decision_request === "string" && <span>decision requested: {fence.payload.decision_request}</span>}
+                </div>
+                {fenceBar?.verbs.filter((verb) => verb.requested).map((verb) => (
+                  <div key={verb.verb} role="listitem" data-fence-verb={verb.verb} style={{ display: "grid", gap: 4, borderTop: "1px solid var(--rule)", paddingTop: 6 }}>
+                    <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
+                      <button
+                        type="button"
+                        disabled={!verb.answerable || fenceBusy}
+                        onClick={() => void accept()}
+                        aria-describedby={`fence-verb-cause-${verb.verb}`}
+                        style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid var(--rule)", cursor: verb.answerable && !fenceBusy ? "pointer" : "not-allowed" }}
+                      >
+                        {verb.verb === "accept" ? "Accept" : verb.verb.startsWith("redirect_") ? `Redirect ${verb.verb.slice("redirect_".length)}` : "Park"}
+                      </button>
+                      <span id={`fence-verb-cause-${verb.verb}`} style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>{verb.cause}</span>
+                    </div>
+                    {verb.verb === "accept" && verb.answerable && scoreboard && scoreboard.fenceFailed.length > 0 && (
+                      <div>
+                        <label htmlFor="fence-rationale" style={{ display: "block", fontSize: 12, marginBottom: 4 }}>Rationale (required: this accept overrides a failing gate)
+                          <textarea id="fence-rationale" aria-label="Accept rationale" value={rationale} onChange={(event) => setRationale(event.target.value)} rows={2} style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--rule)", fontFamily: "var(--hand)", fontSize: 13, resize: "vertical", marginTop: 4, display: "block" }} />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                ))}
+                {fenceResult && <p role="status" aria-live="polite" style={{ fontFamily: "var(--hand)", fontSize: 12, margin: 0 }}>{fenceResult}</p>}
+              </div>
+            )}
+          </section>
+
+          <section aria-labelledby="lineage-title" data-testid="loop-lineage" style={{ marginBottom: 16 }}>
+            <h3 id="lineage-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Lineage</h3>
+            {lineage.length > 0 ? (
+              <ol aria-label="Lineage from artifact to Goal revision" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 2 }}>
+                {lineage.map((hop, index) => (
+                  <li key={`${hop.label}:${hop.id}:${index}`} style={{ fontFamily: "var(--mono)", fontSize: 12, borderBottom: "1px solid var(--rule)", padding: "3px 0" }}>
+                    {hop.label} · {hop.id}{hop.detail ? ` · ${hop.detail}` : ""} <span style={{ color: "var(--pencil)" }}>({hop.source})</span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>The inspection seam disclosed no NodeRun, Attempt, or Goal binding for this Run yet; no lineage is shown rather than an invented chain.</p>
+            )}
+          </section>
+
+          <section aria-labelledby="pack-viewer-title" data-testid="loop-pack-viewer">
+            <h3 id="pack-viewer-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Pack artifact</h3>
+            {!artifactView ? (
+              <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }} data-testid="pack-viewer-empty">No judged artifact has been disclosed on this Run yet — an honest empty, not a spinner. Missing Canvas or un-reached execute work is exactly this.</p>
+            ) : artifactView.kind === "unknown" ? (
+              <p role="alert" style={{ fontFamily: "var(--hand)", fontSize: 12, margin: 0 }} data-testid="pack-viewer-fail-closed">{artifactView.cause}</p>
+            ) : artifactView.kind === "malformed" ? (
+              <p role="alert" style={{ fontFamily: "var(--hand)", fontSize: 12, margin: 0 }} data-testid="pack-viewer-fail-closed">{artifactView.cause}</p>
+            ) : (
+              <div style={{ display: "grid", gap: 6 }} data-testid={`pack-viewer-${artifactView.kind}`}>
+                {artifactView.kind === "product_spec" && (
+                  <>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 13, fontWeight: 600 }}>Product spec</span>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Job: {artifactView.job}</span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>Metrics: {artifactView.metrics.join(" · ")}</span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>Surfaces: {artifactView.surfaces.join(" · ")}</span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>Non-goals: {artifactView.nonGoals.join(" · ")}</span>
+                    {artifactView.claims.length > 0 && (
+                      <ul aria-label="Claims and their evidence" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 2 }}>
+                        {artifactView.claims.map((claim) => (
+                          <li key={claim.text} style={{ fontFamily: "var(--hand)", fontSize: 12 }}>{claim.text} — {claim.evidence ? `evidenced by ${claim.evidence}` : "no evidence cited"}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+                {artifactView.kind === "game_loop" && (
+                  <>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 13, fontWeight: 600 }}>Game loop</span>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Verb: {artifactView.verb}</span>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Loop: {artifactView.loop}</span>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Session: {artifactView.session}</span>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Fail: {artifactView.fail}</span>
+                    <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>Feel: {artifactView.feel.join(" · ")}</span>
+                  </>
+                )}
+                {artifactView.kind === "book_pages" && (
+                  <>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 13, fontWeight: 600 }}>Book pages</span>
+                    <ol aria-label="Ordered book spreads" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 8 }}>
+                      {artifactView.spreads.map((spread) => (
+                        <li key={spread.n} style={{ border: "1px solid var(--rule)", borderRadius: 6, padding: "8px 10px" }}>
+                          <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>spread {spread.n}{spread.turn ? " · page-turn beat" : ""}</span>
+                          <p style={{ fontFamily: "var(--hand)", fontSize: 12, margin: "4px 0" }}>{spread.text}</p>
+                          {/* #768: spread art renders through the shared
+                              sanitized visual boundary, never a raw sink. */}
+                          <SanitizedVisualArtifact markup={spread.art} aria-label={`Art for spread ${spread.n}`} style={{ border: "1px solid var(--rule)", borderRadius: 6, padding: 8, minHeight: 24 }} />
+                        </li>
+                      ))}
+                    </ol>
+                  </>
+                )}
+                {!packKinds.has(artifactView.kind) && <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>This kind is not in the listed packs' declared artifact kinds.</span>}
+              </div>
+            )}
+          </section>
+        </>
+      )}
+    </section>
   );
 }
