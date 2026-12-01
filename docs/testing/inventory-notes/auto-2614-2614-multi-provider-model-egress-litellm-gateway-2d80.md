@@ -161,3 +161,55 @@ shipped dormant fleet rows in `config/maistro.yaml`.
 Both were shown to fail against the defect they name: deleting the
 `if not key: continue` guard makes the `key_ids()` assertion fail with the
 blank ref present in the pool. Production code is unchanged in this round.
+
+## JS supply-chain gate repair round (same lane, head bfc0a17ec)
+
+The merge-queue evaluation at this head reds only `JS supply chain (npm audit
++ GuardDog + policy gate)`, on `GHSA-ghv9-86vm-4v8m (critical) cross-spawn`
+reported outside the triaged allowlist. This round re-derived the gate verdicts
+from fresh evidence instead of trusting that report, and the tree needed no
+change.
+
+- Fresh `npm audit --package-lock-only --json` on all three tracked surfaces
+  (`packages/hive-conductor/frontend`, `packages/maistro-canvas/frontend`,
+  `packages/hive-conductor/tests/e2e`): **zero vulnerabilities each**, exit 0 —
+  npm's advisory database no longer reports GHSA-ghv9-86vm-4v8m against this
+  tree. Both lockfiles pin `cross-spawn` **7.1.2**, unchanged by this branch (no
+  `package-lock.json` in the branch diff), and no waiver may cover the advisory
+  anyway: `scripts/npm_audit_gate.py` accepts only no-fix-available triages, so
+  a waiver would fail stale immediately (the gate's picomatch precedent, which
+  the module docstring records).
+- `scripts/js_guarddog_scan.py --output-dir …` re-run over every direct dep at
+  its locked version, then `scripts/js_dependency_gate.py` with CI's exact
+  `--audit-report`/`--guarddog-report` argument set → `ok: every tracked JS
+  surface passes inventory, lock, license, provenance, typosquat,
+  install-script, vulnerability, and malicious-package policy` (exit 0).
+- `npm audit --json` in `packages/maistro-canvas/frontend` (the ci.yml `test`
+  step's shape) → `npm audit OK (0 advisories reported, all triaged in ALLOWED)`
+  from `scripts/npm_audit_gate.py` (exit 0). The `Event loop is closed` lines in
+  that job's log are the documented pre-existing aiosqlite teardown noise,
+  present in develop's passing runs (quality.yml coverage job comment) and
+  visible as warnings in every local producer run here too.
+
+The coverage-gate repair claimed by bfc0a17ec was also re-derived rather than
+trusted, at this exact head, with `quality.yml`'s commands and env: core
+producer 18220 passed / 1385 skipped / 7 xfailed (9m22s), server producer 776
+passed / 18 skipped, hive producer 4770 passed / 120 skipped, root producer
+(`--source=scripts`, `MAISTRO_PROD_PROBE_DOCKER=0 RATCHET_BASE_REV=origin/develop`)
+6915 passed / 144 skipped / 32 subtests; `coverage xml` +
+`scripts/check-diff-coverage.py coverage.xml --base origin/develop` → `ok:
+every measured file this change touches is at or above 90% lines / 80% branch
+arcs` (9 changed files measured, 7 test files exempt by declaration).
+`uv run mypy --strict packages/maistro-core/src` → no issues in 863 files;
+`ruff check .` / `ruff format --check .` clean; `check-compose-secrets`,
+`check-compose-resources`, `check-deployment-claims`, `check-design-model-egress`,
+`check-model-egress` (now with a real candidate diff),
+`check-foreign-harness-egress`, `check-credential-authority` all exit 0.
+
+One validation-environment note for the next round: installing `guarddog` into
+the worktree venv (needed for the JS gate's scanner half) adds `tarsafe`, whose
+top-level names are unattributed in `tests/test_dependency_namespaces.py`, and
+that gate correctly fails the root producer until `uv sync --locked --extra dev`
+restores the locked environment — CI never installs guarddog in the coverage
+jobs, so this is a local-only trap, not a branch defect. No suite count moved in
+this round, so no `inventory-delta` was recorded.
