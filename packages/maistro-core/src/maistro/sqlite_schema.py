@@ -38,7 +38,14 @@ def connection_transaction_lock(conn: Any) -> asyncio.Lock:
     the canonical projection registry must share the canonical EventStore's
     connection — its registration reads that store's watermark table — so it
     serializes on this guard with ``append_with_disposition`` instead).
+
+    A store constructed without a connection -- the wiring-refusal fixture
+    ``SqliteProjectScopeStore(None)`` the protocol conformance builds (#38) --
+    is refused by the wiring before any write, so it gets a lock of its own
+    rather than a ``TypeError`` from weak-referencing ``None``.
     """
+    if conn is None:
+        return asyncio.Lock()
     return _connection_lock(conn)
 
 
