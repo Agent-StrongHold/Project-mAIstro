@@ -1,0 +1,109 @@
+# Domain pack: novel (M7-A15, #1614) — long-form fiction as its own pack.
+#
+# Identity decision recorded through the A1 pack contract (ADR-092926-7a01 /
+# SPEC-093026-7a90): this supersedes #985's "novel/long-form work stays
+# `book`, never `pack_id: novel`" restriction explicitly, per the M7-A15
+# reconciliation — the catalogs genuinely differ (premise/voice/structure/
+# promise-to-payoff here vs #985's picture-book read-aloud catalog on
+# `book`, which ships unchanged), so novel is a distinct pack, not a silent
+# second authority. Premise + audience + length explored before produce; a
+# text artifact tree is the execute backend. Not a publisher — the judged
+# object is the outline.
+pack_id: novel
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Novel Pack
+summary: >-
+  Premise, audience, and length explored before produce; the manuscript grown
+  in a text artifact tree on the same canonical loop, evaluated on voice
+  consistency, structure, and promise-to-payoff.
+explore_focus:
+  - premise
+  - audience
+  - length_target
+execute_backends:
+  - text_artifact_tree
+artifact_kinds:
+  - premise_statement
+  - audience_profile
+  - length_target
+  - novel_outline
+  - chapter_draft
+  - manuscript
+# The judged artifact: the novel outline (M7-A15, #1614). The manuscript
+# chapters live in the artifact tree; the outline is the judged object.
+artifact_payload_kind: novel_outline
+rubric_dimensions:
+  # Long-form fiction v1 (#1614). Weights sum to exactly 1; the scale is 1-5
+  # with the named low/high anchors below; the method defaults to model_judge
+  # — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: premise
+    name: Premise strength
+    description: The premise makes an audience want the next chapter, not a setup.
+    weight: 0.22
+    low_anchor: Stage-setting
+    high_anchor: Want-making
+  - dimension_id: voice
+    name: Voice consistency
+    description: One narrative instrument plays the whole book; the tone never drifts.
+    weight: 0.20
+    low_anchor: Tone drift
+    high_anchor: One instrument
+  - dimension_id: structure
+    name: Structure
+    description: Each beat earns its place in an arc a reader can feel.
+    weight: 0.18
+    low_anchor: Episodic mush
+    high_anchor: Earned arc
+  - dimension_id: promise
+    name: Promise-to-payoff
+    description: What the opening promises is paid off, on the page, by the end.
+    weight: 0.18
+    low_anchor: Dropped thread
+    high_anchor: Paid in full
+  - dimension_id: audience
+    name: Audience fit
+    description: The book sits in its named audience's hands, not the wrong room.
+    weight: 0.12
+    low_anchor: Wrong room
+    high_anchor: Right hands
+  - dimension_id: length
+    name: Length discipline
+    description: The length target disciplines the cut, not the padding.
+    weight: 0.10
+    low_anchor: Padded
+    high_anchor: Cut to target
+fence_points:
+  - execute.park
+  - refine.accept
+graph:
+  name: novel-loop
+  entry_node: explore.premise
+  nodes:
+    - node_id: explore.premise
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.audience
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.length_target
+      kind: pack.explore
+      phase: explore
+    - node_id: execute.draft
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+      fenced: true
+  edges:
+    - [explore.premise, explore.audience]
+    - [explore.audience, explore.length_target]
+    - [explore.length_target, execute.draft]
+    - [execute.draft, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]

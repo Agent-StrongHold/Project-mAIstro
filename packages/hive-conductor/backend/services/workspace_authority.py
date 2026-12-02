@@ -34,7 +34,13 @@ from models.workspace import (
 )
 
 from maistro.config.database import resolve_database_url
-from maistro.workspaces.model import WorkspaceRole as CanonicalWorkspaceRole
+from maistro.workspaces.model import (
+    WorkspaceDeleted,
+    WorkspaceNotFound,
+)
+from maistro.workspaces.model import (
+    WorkspaceRole as CanonicalWorkspaceRole,
+)
 from maistro.workspaces.store import InMemoryWorkspaceStore, WorkspaceStore
 from services.model_store import JsonStore, ModelStore
 
@@ -73,7 +79,7 @@ _DURABLE_JOURNAL_MODES: Final = frozenset({"legacy_import", "canonical_create"})
 
 
 class LegacyWorkspaceQuarantined(ValueError):
-    """A legacy row is malformed and must not block other Workspace imports."""
+    """A legacy row is unsafe to import and must not block other Workspaces."""
 
 
 class EmbeddedRuntimeUnavailable(RuntimeError):
@@ -180,7 +186,7 @@ def presentation_store() -> ModelStore[WorkspacePresentation]:
 
 
 def quarantine_store() -> JsonStore:
-    """Inspection seam for malformed legacy rows held out of migration."""
+    """Inspection seam for unsafe legacy rows held out of migration."""
     _initialize_adapter_stores()
     return _quarantine
 
@@ -321,18 +327,42 @@ async def _migrate_one(
     canonical = await store.get(legacy.id) if legacy.id.strip() else None
     status = _journal_status(legacy.id) if legacy.id.strip() else ""
     managed_import = status == "importing"
+    if durable and managed_import:
+        # An interrupted import may already have committed canonical writes.
+        # The canonical Workspace or roster may then have been deleted/revoked
+        # by another client. This Hive-local marker cannot authorize replay,
+        # even when the canonical Workspace is now absent. Preserve the source
+        # and marker for the operational recovery owner; never mint authority.
+        raise LegacyWorkspaceQuarantined(
+            "interrupted durable import requires canonical recovery review; "
+            "legacy identity and membership were not replayed"
+        )
     created = False
 
     if canonical is None:
         owner = _validate_import_source(legacy)
         _write_journal(legacy.id, status="importing", mode="legacy_import")
-        canonical = await store.create(
-            creator_user_id=owner.user_id,
-            name=legacy.name,
-            workspace_id=legacy.id,
-            created_at=legacy.created_at,
-            updated_at=legacy.updated_at,
-        )
+        try:
+            canonical = await store.create(
+                creator_user_id=owner.user_id,
+                name=legacy.name,
+                workspace_id=legacy.id,
+                created_at=legacy.created_at,
+                updated_at=legacy.updated_at,
+                initial_memberships={
+                    member.user_id: _canonical_role(member.role) for member in legacy.members
+                },
+            )
+        except WorkspaceDeleted as exc:
+            # The canonical store tombstones deleted ids (#37): this id was a
+            # Workspace once, its delete committed, and no journal state can
+            # change that — not a lost journal, not a corrupt one, not one a
+            # concurrent client deleted the Workspace through. Quarantine the
+            # source for the recovery owner instead of minting authority.
+            raise LegacyWorkspaceQuarantined(
+                "canonical store refuses a deleted Workspace id; "
+                "legacy source is held out rather than resurrecting deleted authority"
+            ) from exc
         managed_import = True
         created = True
     elif managed_import:
@@ -341,8 +371,20 @@ async def _migrate_one(
     # Only an import started by this adapter owns the right to replay source
     # membership. A canonical Workspace that pre-dated the migration remains
     # authoritative and stale legacy membership is ignored.
-    if managed_import:
-        await _copy_import_roster(store, legacy)
+    if managed_import and not created:
+        # Only ephemeral interrupted imports resume. Fresh imports committed
+        # the complete roster with identity/Root; replaying even one upsert
+        # after that commit could undo another client's canonical revocation.
+        try:
+            await _copy_import_roster(store, legacy)
+        except WorkspaceNotFound as exc:
+            # The Workspace was deleted by another client while this import
+            # was in flight. The canonical deletion outranks this journal;
+            # replaying the roster would revive revoked membership against a
+            # Workspace that no longer exists (#37).
+            raise LegacyWorkspaceQuarantined(
+                "canonical Workspace vanished during import; deletion outranks the journal"
+            ) from exc
 
     if legacy.id not in _presentations:
         _presentations[legacy.id] = _presentation_from_legacy(legacy)
@@ -519,10 +561,21 @@ async def create_workspace(
     return view
 
 
-async def set_member(workspace_id: str, *, user_id: str, role: WorkspaceRole) -> Workspace:
+async def set_member(
+    workspace_id: str,
+    *,
+    user_id: str,
+    role: WorkspaceRole,
+    principal_id: str | None = None,
+) -> Workspace:
     async with hold_hitl_membership_mutation():
         store = await _ensure_ready()
-        await store.set_membership(workspace_id, user_id=user_id, role=_canonical_role(role))
+        await store.set_membership(
+            workspace_id,
+            user_id=user_id,
+            role=_canonical_role(role),
+            principal_id=principal_id,
+        )
         await _sync_fallback_recovery_evidence(store, workspace_id)
         view = await get_view(workspace_id)
         if view is None:
@@ -530,10 +583,12 @@ async def set_member(workspace_id: str, *, user_id: str, role: WorkspaceRole) ->
         return view
 
 
-async def remove_member(workspace_id: str, *, user_id: str) -> Workspace:
+async def remove_member(
+    workspace_id: str, *, user_id: str, principal_id: str | None = None
+) -> Workspace:
     async with hold_hitl_membership_mutation():
         store = await _ensure_ready()
-        await store.remove_membership(workspace_id, user_id=user_id)
+        await store.remove_membership(workspace_id, user_id=user_id, principal_id=principal_id)
         await _sync_fallback_recovery_evidence(store, workspace_id)
         view = await get_view(workspace_id)
         if view is None:
@@ -564,10 +619,10 @@ async def update_presentation(
     return view
 
 
-async def delete_workspace(workspace_id: str) -> None:
+async def delete_workspace(workspace_id: str, *, principal_id: str | None = None) -> None:
     async with hold_hitl_membership_mutation():
         store = await _ensure_ready()
-        await store.delete(workspace_id)
+        await store.delete(workspace_id, principal_id=principal_id)
         _presentations.pop(workspace_id, None)
         if _is_durable_store(store):
             # The journal entry is what keeps a legacy mirror row for this id from

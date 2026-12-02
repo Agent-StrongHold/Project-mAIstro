@@ -16,12 +16,8 @@ implements:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - boundary
-  - behavioral
-tests:
-  - packages/maistro-core/tests/security/test_session_trust_floor.py
-  - formal/models/test_session_trust_floor.py
+contracts: []
+tests: []
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -52,11 +48,11 @@ New dataclass in `maistro.types.security` (alongside `TrustTier`/`WardenVerdict`
 class TrustSignal:
     """One contributor's trust report, folded into a session's STF."""
 
-    source: str            # contributor id: agent id, tool name, input_source id, recipe id, ...
-    tier: TrustTier         # SKULL < T4 < T3 < T2 < T1 < T0 (existing enum, reused as-is)
+    source: str  # contributor id: agent id, tool name, input_source id, recipe id, ...
+    tier: TrustTier  # SKULL < T4 < T3 < T2 < T1 < T0 (existing enum, reused as-is)
     confidence: float = 1.0  # [0, 1] — emitter's confidence in `tier`
     rationale: str = ""
-    trace_ref: str = ""     # audit/trace entry this signal originated from
+    trace_ref: str = ""  # audit/trace entry this signal originated from
 ```
 
 `source` categories at minimum: `agent`, `recipe`, `node` (ADR-062 graph node), `tool`,
@@ -74,7 +70,7 @@ class SessionTrustState:
     """Session-scoped STF tracking. Independent of context-window contents —
     compaction/redaction of the window must not affect this state (anti-laundering)."""
 
-    floor: TrustTier = TrustTier.T0   # starts clean; only ever moves toward SKULL
+    floor: TrustTier = TrustTier.T0  # starts clean; only ever moves toward SKULL
     signals: list[TrustSignal] = field(default_factory=list)
 
     def observe(self, signal: TrustSignal) -> TrustTier:
@@ -168,6 +164,14 @@ filter keyed off STF.
   by floor value.
 
 ## Test plan
+
+> Test-evidence disposition (#812): front matter cited the two test files
+> below; neither exists — this spec is Proposed and its tests have not been
+> written. The citations named planned evidence, not proof, and have been
+> removed from front matter until the files land. Front matter declares no
+> contracts for the same reason: a contract kind is a promise cross-checked
+> against marker-carrying tests, so it is re-declared together with the
+> tests that carry it.
 
 1. **Unit** — `packages/maistro-core/tests/security/test_session_trust_floor.py`:
    `TrustSignal` construction, `SessionTrustState.observe()` monotonicity (direct assertions),

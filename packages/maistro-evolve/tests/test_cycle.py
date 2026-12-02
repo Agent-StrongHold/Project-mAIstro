@@ -4,8 +4,19 @@ from datetime import UTC, datetime
 
 import pytest
 
-from maistro_evolve.cycle import EvolutionConfig, EvolutionCycle
+from maistro_evolve.cycle import (
+    EvolutionConfig,
+    EvolutionCycle,
+    FitnessEvidenceDriftError,
+)
+from maistro_evolve.evidence_manifest import load_evidence_manifest
+from maistro_evolve.fitness import compute_fitness
 from maistro_evolve.harness import EvalHarness
+from maistro_evolve.objective import (
+    DEFAULT_OBJECTIVE,
+    OBJECTIVE_VERSION,
+    EvaluationObjective,
+)
 from maistro_evolve.population import PopulationStore
 from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalResult, EvalWeights, NodeGenome, PipelineGenome
@@ -101,11 +112,32 @@ class TestPopulationStore:
         g2 = _genome("b")
         g2.fitness_score = 80.0
         g2.eval_scores = {"proxy_ifeval": 0.9, "proxy_bfcl": 0.8}
+        for g in (g1, g2):
+            # Governed-selection evidence (#854): repeated samples, stable
+            # spread, objective-stamped, current.
+            g.harness_params["eval_samples"] = dict.fromkeys(g.eval_scores, 2)
+            g.harness_params["eval_history"] = {
+                b: [s - 0.01, s + 0.01] for b, s in g.eval_scores.items()
+            }
+            g.harness_params["objective_version"] = "objective-test"
+            g.harness_params["evidence_cycle"] = 1
         store.add(g1)
         store.add(g2)
         champ = store.get_champion()
         assert champ is not None
         assert champ.id == "g-b"
+
+    def test_get_champion_none_when_nothing_eligible(self):
+        """Scores alone no longer make a champion: a single lucky sample per
+        benchmark is insufficient independent evidence under the #854 policy,
+        so there is NO champion rather than an unevaluable one."""
+        store = PopulationStore()
+        g = _genome("a")
+        g.fitness_score = 90.0
+        g.eval_scores = {"proxy_ifeval": 0.99}
+        g.harness_params["eval_samples"] = {"proxy_ifeval": 1}
+        store.add(g)
+        assert store.get_champion() is None
 
     def test_cull_bottom_removes_lowest(self):
         store = PopulationStore()
@@ -214,6 +246,98 @@ class TestEvolutionCycle:
         assert len(genomes) >= 4
 
 
+class TestFitnessEvidenceLedger:
+    """#853 AC5/AC8 enforced in production: the cycle keeps each genome's
+    latest fitness evidence and refuses a score that moves although the
+    evidence hash and objective version did not — recomputability is a
+    runtime property of the loop, not a hope the tests hold on its behalf.
+    """
+
+    @staticmethod
+    def _scored_population() -> PopulationStore:
+        population = PopulationStore()
+        a = _genome("a")
+        a.eval_scores = {"proxy_ifeval": 0.8, "proxy_bfcl": 0.6}
+        a.harness_params["total_cost_usd"] = 0.5
+        population.add(a)
+        b = _genome("b")
+        b.eval_scores = {"proxy_ifeval": 0.4}
+        b.topology.nodes[0].temperature = 0.9  # distinct trait evidence
+        population.add(b)
+        return population
+
+    def test_identical_evidence_recomputes_identically_and_is_recorded(self):
+        cycle = EvolutionCycle()
+        pop = self._scored_population()
+        expected = {
+            g.id: compute_fitness(g, pop.list_all(), cycle.objective).total for g in pop.list_all()
+        }
+
+        # Two passes through the SAME cycle: the second sees the first's
+        # record, finds the evidence unchanged, and must not raise.
+        first = {g.id: g.fitness_score for g in cycle._compute_all_fitness(pop)}
+        second = {g.id: g.fitness_score for g in cycle._compute_all_fitness(pop)}
+        assert first == second == expected
+
+        rec = cycle.fitness_evidence["g-a"]
+        direct = compute_fitness(pop.get("g-a"), pop.list_all(), cycle.objective)
+        assert rec.total == expected["g-a"]
+        assert rec.capability_score == direct.capability_score
+        assert rec.objective_version == direct.objective_version == OBJECTIVE_VERSION
+        assert rec.evidence_hash == direct.evidence_hash
+        assert rec.evidence_hash  # a sha256 over the exact inputs is recorded
+        assert rec.component_roles == direct.component_roles
+        # Cost evidence was recorded for g-a, so it is not "missing".
+        assert "cost_efficiency" not in rec.missing_evidence
+
+    def test_score_drift_under_unchanged_evidence_raises(self):
+        cycle = EvolutionCycle()
+        pop = self._scored_population()
+        cycle._compute_all_fitness(pop)
+
+        # Simulate the scoring arithmetic moving under identical evidence:
+        # hash and objective_version stay equal, the total does not. This is
+        # the "genome's own score changed without improved capability" defect
+        # in its purest form, and the cycle must refuse it.
+        rec = cycle.fitness_evidence["g-a"]
+        cycle.fitness_evidence["g-a"] = rec.model_copy(update={"total": rec.total + 5.0})
+        with pytest.raises(FitnessEvidenceDriftError, match="identical evidence"):
+            cycle._compute_all_fitness(pop)
+
+    def test_evidence_change_is_not_flagged_and_is_re_recorded(self):
+        cycle = EvolutionCycle()
+        pop = self._scored_population()
+        cycle._compute_all_fitness(pop)
+        old_hash = cycle.fitness_evidence["g-a"].evidence_hash
+
+        g = pop.get("g-a")
+        g.eval_scores["proxy_ifeval"] = 0.9  # a real, recorded evidence change
+        pop.add(g)
+        cycle._compute_all_fitness(pop)  # must not raise
+
+        rec = cycle.fitness_evidence["g-a"]
+        assert rec.evidence_hash != old_hash
+        assert rec.capability_score > 0.0
+
+    def test_objective_change_is_not_flagged_and_is_recorded(self):
+        cycle = EvolutionCycle()
+        pop = self._scored_population()
+        cycle._compute_all_fitness(pop)
+
+        # A governed objective swap moves hash + version — a recorded reason
+        # for the score to move — so the guard must stay silent while the
+        # new ruler is what the record now names.
+        cycle.objective = EvaluationObjective(
+            version="pop-owned-v3-test",
+            benchmark_weights=DEFAULT_OBJECTIVE.benchmark_weights,
+            default_benchmark_weight=DEFAULT_OBJECTIVE.default_benchmark_weight,
+            fitness_term_weights=DEFAULT_OBJECTIVE.fitness_term_weights,
+            missing_evidence_credit=DEFAULT_OBJECTIVE.missing_evidence_credit,
+        )
+        cycle._compute_all_fitness(pop)  # must not raise
+        assert cycle.fitness_evidence["g-a"].objective_version == "pop-owned-v3-test"
+
+
 class TestEvalHarness:
     def test_proxy_harness_registers_seven_benchmarks_not_osworld(self):
         harness = EvalHarness(benchmark_fidelity="proxy")
@@ -254,3 +378,171 @@ class TestEvalHarness:
         for r in results:
             assert 0.0 <= r.score <= 1.0
             assert r.metadata.get("fidelity") == "proxy"
+
+
+class TestEvidencePublication:
+    """The run's evidence manifest is a production artifact, not a helper.
+
+    Epic #104 publishes evidence rather than quoting scores: the manifest
+    carries the results, the metered block, the verdict-conformance report,
+    and the ordered public trace, and it is verified before it is written.
+    """
+
+    @pytest.mark.asyncio
+    async def test_a_configured_run_publishes_its_manifest(self, tmp_path):
+        population = PopulationStore()
+        population.add(_genome("a"))
+        harness = _fake_harness(["proxy_ifeval"])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+            reconfirm_per_cycle=0,
+            evidence_dir=str(tmp_path),
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        manifests = sorted(tmp_path.glob("*/manifest.json"))
+        assert len(manifests) == 1
+        manifest = load_evidence_manifest(manifests[0])
+        assert manifest["run_id"].startswith("g-a-cycle-0-eval-")
+        assert manifest["results"][0]["benchmark"] == "proxy_ifeval"
+        assert manifest["results"][0]["samples_evaluated"] == 1
+        # The metered block travels with the run; the verdict conformance
+        # report is what makes the pass/fail rule host-owned.
+        assert manifest["metering"]["samples_evaluated"] == 1
+        assert manifest["verdict_conformance"]
+        assert all(row["passed"] for row in manifest["verdict_conformance"])
+        # The public trace narrates the same numbers the manifest carries.
+        assert [event["phase"] for event in manifest["trace"]] == [
+            "evaluate",
+            "verify-verdict",
+            "verify-verdict",
+            "verify-verdict",
+            "verify-verdict",
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_run_without_an_evidence_target_publishes_nothing(self, tmp_path):
+        population = PopulationStore()
+        population.add(_genome("a"))
+        harness = _fake_harness(["proxy_ifeval"])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_a_run_with_no_results_publishes_nothing(self, tmp_path):
+        """No benchmark produced a result, so there is no run to publish."""
+        population = PopulationStore()
+        population.add(_genome("a"))
+        harness = _fake_harness([])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+            evidence_dir=str(tmp_path),
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    async def test_each_run_gets_its_own_evidence_directory(self, tmp_path):
+        """Each evaluated genome's evidence lands in its own directory."""
+        population = PopulationStore()
+        population.add(_genome("a"))
+        population.add(_genome("b"))
+        harness = _fake_harness(["proxy_ifeval"])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+            reconfirm_per_cycle=0,
+            evidence_dir=str(tmp_path),
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        manifests = sorted(tmp_path.glob("*/manifest.json"))
+        run_ids = {load_evidence_manifest(path)["run_id"] for path in manifests}
+        assert {rid for rid in run_ids if rid.startswith("g-a-cycle-0-eval-")} and {
+            rid for rid in run_ids if rid.startswith("g-b-cycle-0-eval-")
+        }
+        assert len({path.parent.name for path in manifests}) == len(manifests)
+
+    @pytest.mark.asyncio
+    async def test_reconfirming_a_genome_does_not_discard_its_first_sample(self, tmp_path):
+        """First eval and same-cycle reconfirmation stay independently inspectable.
+
+        With reconfirm enabled, ``run_cycle`` evaluates an unevaluated genome
+        and then takes a fresh sample of it in the same cycle. Both runs share
+        the genome id and cycle count, so the run id carries a per-evaluation
+        ordinal — otherwise the reconfirmation's ``os.replace`` would silently
+        overwrite the first evaluation's manifest while fitness kept both
+        samples.
+        """
+        population = PopulationStore()
+        population.add(_genome("a"))
+        harness = _fake_harness(["proxy_ifeval"])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+            reconfirm_per_cycle=2,
+            evidence_dir=str(tmp_path),
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        manifests = sorted(tmp_path.glob("*/manifest.json"))
+        assert len(manifests) == 2
+        run_ids = {load_evidence_manifest(path)["run_id"] for path in manifests}
+        assert len(run_ids) == len(manifests)
+        assert all(rid.startswith("g-a-cycle-0-eval-") for rid in run_ids)
+
+    @pytest.mark.asyncio
+    async def test_a_later_run_does_not_overwrite_an_earlier_run(self, tmp_path):
+        """A later run's evidence lands beside the earlier run's."""
+        population = PopulationStore()
+        population.add(_genome("a"))
+        population.add(_genome("b"))
+        harness = _fake_harness(["proxy_ifeval"])
+        config = EvolutionConfig(
+            population_size=2,
+            target_benchmarks=["proxy_ifeval"],
+            self_improve=False,
+            evidence_dir=str(tmp_path),
+        )
+
+        cycle = EvolutionCycle(harness=harness)
+        await cycle.run_cycle(population, llm_call=None, config=config)
+        first = {
+            load_evidence_manifest(path)["run_id"] for path in tmp_path.glob("*/manifest.json")
+        }
+        assert first
+
+        # Clear the scores so the next cycle evaluates the genomes again.
+        for genome in population.list_all():
+            genome.eval_scores.clear()
+            genome.fitness_score = None
+        await cycle.run_cycle(population, llm_call=None, config=config)
+
+        run_ids = {
+            load_evidence_manifest(path)["run_id"] for path in tmp_path.glob("*/manifest.json")
+        }
+        assert first <= run_ids
+        assert any("-cycle-1-eval-" in run_id for run_id in run_ids)

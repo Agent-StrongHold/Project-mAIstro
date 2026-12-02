@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maistro — Fleet run overview</title>
+<style>
+  :root{
+    --bg:#f2f4f8;
+    --card:#ffffff;
+    --ink:#161b26;
+    --muted:#4c5566;
+    --line:#d5dae2;
+    --line-strong:#9aa3b2;
+    --accent:#0b57d0;          /* the single accent: interactive only */
+    --accent-soft:#e8f0fd;
+    /* four actor identity colours — colour answers "who decided this" */
+    --actor-operator:#9a3412;
+    --actor-agent:#6b21a8;
+    --actor-scheduler:#0f766e;
+    --actor-policy:#9d174d;
+    --chip-bg:#eceff4;
+    --chip-line:#c2c9d4;
+    --mono:ui-monospace,"SF Mono","Cascadia Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:auto}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  .wrap{max-width:1280px;margin:0 auto;padding:0 16px 64px}
+  a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
+  a:hover{background:var(--accent-soft)}
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:4px}
+  .mono{font-family:var(--mono);font-size:.9em}
+  .meta{font-size:13px;color:var(--muted)}
+  .tiny{font-size:12px;color:var(--muted)}
+  .visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+  .skip{position:absolute;left:8px;top:-60px;background:var(--accent);color:#fff;padding:12px 16px;border-radius:6px;z-index:10}
+  .skip:focus{top:8px}
+
+  /* ---------- masthead ---------- */
+  header.mast{background:var(--card);border-bottom:1px solid var(--line)}
+  .mast-in{max-width:1280px;margin:0 auto;padding:14px 16px;display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:.02em}
+  .brand .dot{width:14px;height:14px;border-radius:4px;background:var(--accent)}
+  .mast h1{font-size:20px;margin:0;flex:1 1 220px}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    min-height:44px;min-width:44px;padding:0 16px;border-radius:8px;
+    font:inherit;font-size:16px;cursor:pointer;border:1px solid var(--accent);
+    background:var(--accent);color:#fff;text-decoration:none;
+  }
+  .btn:hover{background:#0a4cb5}
+  .btn.ghost{background:var(--card);color:var(--accent)}
+  .btn.ghost:hover{background:var(--accent-soft)}
+  .btn[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+  /* ---------- legend & toolbar ---------- */
+  .legend{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;background:var(--card);
+    border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:16px 0}
+  .legend .lbl{font-size:13px;font-weight:600;color:var(--muted)}
+  .actor{display:inline-flex;align-items:center;gap:7px;font-size:13px;font-weight:600}
+  .actor .swatch{width:12px;height:12px;border-radius:50%;flex:none}
+  .a-operator .swatch{background:var(--actor-operator)}
+  .a-agent .swatch{background:var(--actor-agent)}
+  .a-scheduler .swatch{background:var(--actor-scheduler)}
+  .a-policy .swatch{background:var(--actor-policy)}
+  .toolbar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 12px}
+  .toolbar .count{margin-left:auto;font-size:13px;color:var(--muted)}
+
+  /* ---------- table ---------- */
+  .tablecard{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden}
+  table{width:100%;border-collapse:collapse}
+  caption{text-align:left;padding:12px 14px;font-size:13px;color:var(--muted);border-bottom:1px solid var(--line)}
+  thead th{
+    text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.06em;
+    color:var(--muted);padding:10px 12px;border-bottom:2px solid var(--line-strong);background:#f8fafc;
+  }
+  tbody td{padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+  tbody tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:#f8fafc}
+  .runid{font-family:var(--mono);font-size:15px;font-weight:700}
+  .ws{font-weight:600}
+  .goal-link{display:inline-flex;align-items:center;min-height:44px;font-size:13px}
+  .cellstack{display:flex;flex-direction:column;gap:2px}
+
+  /* status chips — neutral, never actor-coloured, never inferred */
+  .chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;
+    font-size:13px;font-weight:600;background:var(--chip-bg);border:1px solid var(--chip-line);color:var(--ink);white-space:nowrap}
+  .chip.terminal{background:var(--ink);border-color:var(--ink);color:#fff}
+  .chip.unknown{background:var(--card);border:1px dashed var(--line-strong);font-weight:600;font-style:normal}
+ 

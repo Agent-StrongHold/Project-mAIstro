@@ -136,7 +136,7 @@ export default function CharacterSetup({ onComplete }) {
                   width: 20,
                   height: 20,
                   padding: 0,
-                  fontSize: 11,
+                  fontSize: 12,
                   background: "var(--burn)",
                   color: "white",
                   border: "none",
@@ -202,7 +202,7 @@ export default function CharacterSetup({ onComplete }) {
             style={{
               marginTop: 12,
               fontFamily: "var(--font)",
-              fontSize: 11,
+              fontSize: 12,
               color: "var(--text-dim)",
               background: "var(--ink-2)",
               borderRadius: 4,
@@ -239,7 +239,7 @@ export default function CharacterSetup({ onComplete }) {
                 <div key={key}>
                   <div
                     style={{
-                      fontSize: 10,
+                      fontSize: 12,
                       fontFamily: "var(--font)",
                       color: "var(--text-dim)",
                       marginBottom: 4,

@@ -55,6 +55,22 @@ AUTHORITY_NAMES: Final[frozenset[str]] = frozenset(
         "node_resolver",
         "provider_registry",
         "llm_router",
+        # Container-owned capability slot registry (#2405): the reconstructible
+        # infra.approval_gated_action node resolves its infra_action provider
+        # through the live registry on resume instead of a serialized object.
+        # Optional for every existing kind; the approval node requires it.
+        "capability_registry",
+        # Inbound A2A content policy and its audit trail (#1137): the delegate
+        # node scans peer-controlled payloads at the canonical boundary and
+        # records verdicts beside the canonical security audit log. Optional
+        # everywhere; `scan_inbound` fails closed when the policy is absent.
+        "warden",
+        "audit_log",
+        # Per-cycle discovery context (#1051): Workspace config, budgets and
+        # fresh Persona/user-model/Goal notes, read at execution time so a
+        # scheduled fire with no HTTP caller still runs a bounded, configured
+        # cycle. Optional everywhere; the bare default provides nothing.
+        "discovery_context",
     }
 )
 
@@ -239,10 +255,15 @@ def _import_node_modules() -> None:
         "airtable_poll",  # registers "airtable.poll"
         "compliance_block",  # registers "compliance.block"
         "dashboard_append_section",  # registers "dashboard.append_section"
+        "discovery_curate",  # registers "discovery.curate"
+        "discovery_scout",  # registers "discovery.scout"
+        "discovery_source_fetch",  # registers "discovery.source_fetch"
         "human_approve_draft",  # registers "human.approve_draft"
         "human_ask_question",  # registers "human.ask_question"
         "human_delegate_to_role",  # registers "human.delegate_to_role"
+        "human_fence",  # registers "human.fence_decision"
         "human_review_and_edit",  # registers "human.review_and_edit"
+        "infra_approval_action",  # registers "infra.approval_gated_action" (#2405)
         "jira_poll",  # registers "jira.poll"
         "jira_wait_for_subtasks",  # registers "jira.wait_for_subtasks"
         "llm_summarize",  # registers "llm.summarize"

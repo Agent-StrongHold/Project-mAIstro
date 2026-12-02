@@ -20,7 +20,8 @@ blocked-by: []
 contracts:
   - behavioral
 tests:
-  - packages/maistro-core/tests/classifier/test_engine.py
+  - packages/maistro-core/tests/classifier/test_engine_priority.py
+  - packages/maistro-core/tests/classifier/test_engine_gaps.py
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -60,12 +61,18 @@ implemented and flags where it diverges from ADR-089's decision.
 ```python
 LLM_FALLBACK_THRESHOLD = 3.0  # module-level constant, not DB config
 
+
 def is_ambiguous(scores: dict[str, float]) -> bool: ...
 
+
 class ClassifierEngine:
-    def __init__(self, llm_client: LLMClient | None = None, classifier_model: str = "auto") -> None: ...
+    def __init__(
+        self, llm_client: LLMClient | None = None, classifier_model: str = "auto"
+    ) -> None: ...
     async def classify(self, messages, task_types, explicit_priority=None) -> Intent: ...
-    def detect_multi_intent(self, user_text: str, task_types: dict[str, TaskTypeConfig]) -> list[str]: ...
+    def detect_multi_intent(
+        self, user_text: str, task_types: dict[str, TaskTypeConfig]
+    ) -> list[str]: ...
 ```
 
 `packages/maistro-core/src/maistro/classifier/multi_intent.py`:
@@ -106,7 +113,11 @@ second, and returns the list of distinct task types found (empty unless
 
 ## Testing
 
-Covered by `packages/maistro-core/tests/classifier/test_engine.py`.
+Covered by `packages/maistro-core/tests/classifier/test_engine_priority.py`
+and `test_engine_gaps.py`. The single `test_engine.py` file this spec cited
+was split into those two during coverage hardening; the split files are the
+engine's proving tests — paths repointed when cited test paths were made to
+resolve (#812).
 
 ## Open questions
 

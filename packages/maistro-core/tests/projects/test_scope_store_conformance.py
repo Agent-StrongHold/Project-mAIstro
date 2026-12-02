@@ -37,6 +37,7 @@ from uuid import uuid4
 import pytest
 
 from maistro.projects.scope import (
+    Project,
     ProjectIntegrityError,
     ProjectMembership,
     ProjectNotEmpty,
@@ -109,7 +110,35 @@ class _PostgresBackend:
     async def store(self):
         from maistro.projects.pg_scope_store import PgProjectScopeStore
 
-        return PgProjectScopeStore(self._pool)
+        class _ProvisionedPgScopes(PgProjectScopeStore):
+            """A PG store whose fresh ids are provisioned like production's.
+
+            #37's fence makes `create_root` refuse a Workspace id nothing
+            canonical owns — including every fresh id this suite mints.
+            Production never calls `create_root` for an unprovisioned id: the
+            container provisions its configured Workspace at startup and
+            Hive's imports provision theirs, so the fence's refusal paths are
+            exercised in the wiring those paths run
+            (tests/persistence/test_workspace_scope_fence_pg.py proves the
+            negative against this same class, unprovisioned). This suite's
+            subject is the tree contract over legitimately owned Workspaces,
+            so the harness provisions each fresh id — the same
+            `canonical_workspaces` row the container would write — before
+            delegating to the real `create_root`.
+            """
+
+            async def create_root(self, workspace_id: str) -> Project:
+                async with self._pool.acquire() as conn:
+                    await conn.execute(
+                        """INSERT INTO canonical_workspaces
+                               (workspace_id, name, created_at, updated_at, payload)
+                           VALUES ($1, $1, now(), now(), '{}'::text::jsonb)
+                           ON CONFLICT (workspace_id) DO NOTHING""",
+                        workspace_id,
+                    )
+                return await super().create_root(workspace_id)
+
+        return _ProvisionedPgScopes(self._pool)
 
     async def close(self) -> None:
         return None
@@ -300,6 +329,83 @@ async def test_delete_requires_an_explicitly_empty_project(backend) -> None:
     await store.delete(child.project_id)
     await store.delete(parent.project_id)
     assert await store.get(parent.project_id) is None
+
+
+async def test_delete_refuses_a_project_holding_scoped_resources(backend) -> None:
+    """A resource row refuses the delete, from inside the write section.
+
+    The child-Projects refusal above is the only non-empty shape the suite
+    used to pin. The scoped-resources refusal (#38's in-section re-indent of
+    it) had no test anywhere -- the coverage gate flagged both of its lines
+    as changed-but-never-run -- and a delete that could take a Project with
+    live resources would orphan them exactly the way the Run check prevents
+    for Runs. "Not empty" is asserted per row kind, not inferred from one.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    holder = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Holder"
+    )
+    await store.put_resource(
+        ProjectScopedResource(
+            # Namespaced per run: resource ids are unique across the whole
+            # store, so a fixed one collides with a previous run's row.
+            resource_id=f"{workspace_id}-holder-secret",
+            workspace_id=workspace_id,
+            project_id=holder.project_id,
+            resource_type="credential",
+        )
+    )
+
+    with pytest.raises(ProjectNotEmpty, match="scoped resources"):
+        await store.delete(holder.project_id)
+
+    # A refusal is not a purge: the Project and its resource both survive it,
+    # so nothing is silently lost while the caller still holds them.
+    assert await store.get(holder.project_id) is not None
+    assert {item.resource_id for item in await store.visible_resources(holder.project_id)} == {
+        f"{workspace_id}-holder-secret"
+    }
+
+
+async def test_delete_refuses_then_admits_a_project_once_its_memberships_gone(backend) -> None:
+    """A membership row refuses the delete; revoking it empties the Project.
+
+    The membership refusal had no test anywhere either (same coverage-gate
+    finding as the resources refusal). The full arc matters here: the refusal
+    must be about the rows, not about the Project, and removing the last
+    membership must leave the same delete the child-Projects test proves --
+    a stale membership row that could not be cleared would make every
+    non-root Project undeletable.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    holder = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Holder"
+    )
+    await store.set_membership(
+        ProjectMembership(
+            workspace_id=workspace_id,
+            project_id=holder.project_id,
+            principal_id="holder-member",
+            grants={"publish"},
+            delegable_grants={"publish"},
+        )
+    )
+
+    with pytest.raises(ProjectNotEmpty, match="Membership records"):
+        await store.delete(holder.project_id)
+    assert await store.get(holder.project_id) is not None
+
+    await store.remove_membership(holder.project_id, principal_id="holder-member")
+    await store.delete(holder.project_id)
+    assert await store.get(holder.project_id) is None
+    # The deleted Project refuses scope reads rather than answering empty:
+    # gone means gone, on the same path that authorized the pre-delete reads.
+    with pytest.raises(ProjectNotFound):
+        await store.memberships_for(holder.project_id, principal_id="holder-member")
 
 
 async def test_a_move_reparents_and_relineages(backend) -> None:
@@ -547,6 +653,30 @@ async def test_a_workspace_with_no_root_reports_not_found(backend) -> None:
 
     with pytest.raises(ProjectNotFound):
         await store.root_for_workspace(_workspace("never-created-"))
+
+
+async def test_an_unknown_project_with_a_principal_is_a_scoped_denial(backend) -> None:
+    """A principal must not learn whether a Project id exists (#1150).
+
+    Resolving before the authority check would let `lineage` and its siblings
+    answer "no such Project" for one id and "not yours" for another, making the
+    store an existence oracle. With an acting principal both collapse to the
+    same scoped denial; without one, `ProjectNotFound` remains the contract.
+    """
+    store = await backend.store()
+    missing = f"proj-{uuid4().hex}"
+
+    with pytest.raises(ProjectScopeDenied, match="Project not found"):
+        await store.lineage(missing, principal_id="principal-1")
+    with pytest.raises(ProjectScopeDenied, match="Project not found"):
+        await store.create(
+            workspace_id=_workspace("never-"),
+            parent_project_id=missing,
+            name="Child",
+            principal_id="principal-1",
+        )
+    with pytest.raises(ProjectNotFound):
+        await store.lineage(missing)
 
 
 # ── validate_required_resources ────────────────────────────────────

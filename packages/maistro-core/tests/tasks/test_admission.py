@@ -10,6 +10,7 @@ no execution identity behind it.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -28,8 +29,10 @@ from maistro.tasks.admission import (
     TASK_QUEUE_SOURCE,
     TaskRunAdmitter,
 )
-from maistro.tasks.models import TaskCreate, TaskStatus
+from maistro.tasks.models import TaskCreate, TaskResponse, TaskStatus
 from maistro.tasks.queue import TaskQueue, configure_task_queue, get_task_queue
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing.postgres import provision_workspace
 
 
 @pytest.fixture
@@ -123,13 +126,15 @@ async def test_absent_session_and_user_are_omitted_rather_than_blank(scoped) -> 
         admitter=TaskRunAdmitter(runs, workspace_id="w1", project_id=project.project_id)
     )
 
-    task = await queue.submit(TaskCreate(description="Fix it"))
+    task = await queue.submit(
+        TaskCreate(description="Fix it", user_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID)
+    )
 
     run = await runs.get_run(task.run_id or "")
     assert run is not None
     assert SESSION_ID_KEY not in run.provenance
-    assert "user_id" not in run.provenance
-    assert run.actor_principal_id is None
+    assert run.provenance["user_id"] == DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    assert run.actor_principal_id == DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 
 
 async def test_the_bound_request_id_lands_on_the_runs_provenance(scoped) -> None:
@@ -444,8 +449,11 @@ async def test_a_duplicate_delivery_loses_the_claim_without_touching_the_winner(
     assert len(node_runs) == 1
     attempts = await runs.list_attempts(node_runs[0].node_run_id)
     assert len(attempts) == 1
-    receipt = queue.get(submitted.task_id)
-    assert receipt is not None and receipt.status is not TaskStatus.COMPLETED
+    # #1690: the loser drops its unauthoritative receipt instead of parking a
+    # stale non-terminal answer in memory — no receipt at all is the honest
+    # "this process owns nothing here", and reads fall through to the durable
+    # projection of the winner's Run.
+    assert queue.get(submitted.task_id) is None
 
 
 async def test_malformed_recovery_payload_fails_the_canonical_run(scoped) -> None:
@@ -532,6 +540,7 @@ async def test_recovery_ignores_queued_runs_from_other_admission_sources(scoped)
         node_type=DELEGATE_NODE_KIND,
         name="scheduled work",
         source="schedule",
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
         initial_status=RunStatus.QUEUED,
     )
     stranded_schedule = await admit_direct_work(
@@ -541,6 +550,7 @@ async def test_recovery_ignores_queued_runs_from_other_admission_sources(scoped)
         node_type=DELEGATE_NODE_KIND,
         name="scheduled work left running",
         source="schedule",
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
         initial_status=RunStatus.QUEUED,
     )
     await runs.transition_run(stranded_schedule.run_id, RunStatus.RUNNING)
@@ -772,6 +782,9 @@ async def test_postgres_queued_task_rehydrates_after_queue_restart(pg_pool) -> N
     from maistro.runs.consumer_claim import ClaimingPgRunStore
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-recovery")
     root = await projects.create_root("pg-recovery")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(runs, workspace_id="pg-recovery", project_id=root.project_id)
@@ -818,6 +831,9 @@ async def test_postgres_death_after_run_admission_executes_original_identity(
             return await self._delegate.record_transition(run_id, status, **kwargs)
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-crash-admission")
     root = await projects.create_root("pg-crash-admission")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     delegate = TaskRunAdmitter(runs, workspace_id="pg-crash-admission", project_id=root.project_id)
@@ -863,6 +879,9 @@ async def test_postgres_malformed_admission_gets_a_terminal_disposition(pg_pool)
     from maistro.runs.consumer_claim import ClaimingPgRunStore
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-crash-malformed")
     root = await projects.create_root("pg-crash-malformed")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(runs, workspace_id="pg-crash-malformed", project_id=root.project_id)
@@ -909,6 +928,9 @@ async def test_postgres_death_after_receipt_before_notification_executes_origina
             raise _ProcessDeath
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-crash-notification")
     root = await projects.create_root("pg-crash-notification")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(
@@ -958,6 +980,9 @@ async def test_postgres_death_between_dispatch_phase_and_claim_executes_original
     from maistro.tasks.runner import TaskRunner
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-crash-phase")
     root = await projects.create_root("pg-crash-phase")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(runs, workspace_id="pg-crash-phase", project_id=root.project_id)
@@ -1000,6 +1025,9 @@ async def test_postgres_stranded_running_claim_gets_a_terminal_disposition(pg_po
     from maistro.runs.consumer_claim import ClaimingPgRunStore
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-stranded-claim")
     root = await projects.create_root("pg-stranded-claim")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(runs, workspace_id="pg-stranded-claim", project_id=root.project_id)
@@ -1026,6 +1054,9 @@ async def test_postgres_lone_node_run_is_not_stranded_claim_evidence(pg_pool) ->
     from maistro.runs.consumer_claim import ClaimingPgRunStore
 
     projects = PgProjectScopeStore(pg_pool)
+    # Provisioned through the canonical authority (#37): the scope
+    # store verifies Workspace existence before minting a Root.
+    await provision_workspace(pg_pool, "pg-stranded-lone-node-run")
     root = await projects.create_root("pg-stranded-lone-node-run")
     runs = ClaimingPgRunStore(pg_pool, project_store=projects)
     admitter = TaskRunAdmitter(
@@ -1212,7 +1243,10 @@ async def test_terminal_task_states_are_terminal_run_states(scoped, path, expect
 
 async def test_a_run_that_refuses_refuses_the_task_too(scoped) -> None:
     """The point of "the Run is authoritative": the receipt cannot record a
-    state the execution identity rejected."""
+    state the execution identity rejected — and since #849 it does not strand
+    there either. The refused *request* changes nothing on the Run; the
+    receipt then reconciles to the Run's actual terminal state instead of
+    staying QUEUED behind finished work forever."""
     _projects, runs, _root, project = scoped
     queue = TaskQueue(
         admitter=TaskRunAdmitter(runs, workspace_id="w1", project_id=project.project_id)
@@ -1223,7 +1257,12 @@ async def test_a_run_that_refuses_refuses_the_task_too(scoped) -> None:
     await runs.transition_run(task.run_id or "", RunStatus.CANCELLED)
 
     assert await queue.update_status(task.task_id, TaskStatus.PLANNING) is False
-    assert queue.get(task.task_id).status is TaskStatus.QUEUED  # type: ignore[union-attr]
+    # The refusal itself held: the Run was not advanced by the refused request.
+    run = await runs.get_run(task.run_id or "")
+    assert run is not None and run.status is RunStatus.CANCELLED
+    # And the receipt is a projection of that refusal, not a stranded QUEUED
+    # row (#849): it now reads the state its Run actually settled in.
+    assert queue.get(task.task_id).status is TaskStatus.CANCELLED  # type: ignore[union-attr]
 
 
 async def test_an_unwired_queue_transitions_as_before() -> None:
@@ -1344,3 +1383,42 @@ async def test_a_run_that_left_waiting_under_us_does_not_falsely_report_progress
     run = await runs.get_run(run_id)
     assert run is not None
     assert run.status is RunStatus.CANCELLED
+
+
+async def test_prepare_run_stamps_the_admission_source_like_admit_does() -> None:
+    """The atomic lane's prepare half (#1845) must produce a Run
+    indistinguishable from `admit`'s: the entry-point `admission_source`
+    stamped last (so a provenance caller cannot claim an entry point the Run
+    never touched), the receipt correlation keys, and the QUEUED initial
+    state — without writing anything."""
+
+    class _PreparingStore:
+        """The PG store's prepare half at the admitter's seam: records the
+        kwargs, writes nothing."""
+
+        def __init__(self) -> None:
+            self.kwargs: dict[str, Any] = {}
+
+        async def prepare_run(self, graph: Any, **kwargs: Any) -> Any:
+            self.kwargs = kwargs
+            return object()  # the Run's shape is the store's concern here
+
+    store = _PreparingStore()
+    admitter = TaskRunAdmitter(store, workspace_id="w1", project_id="p1")
+    task = TaskResponse(
+        task_id="t1",
+        status=TaskStatus.QUEUED,
+        description="d",
+        workspace="w1",
+        user_id="u1",
+        tier=2,
+        created_at=datetime.now(UTC),
+        task_type="code_gen",
+    )
+
+    await admitter.prepare_run(task)
+
+    assert store.kwargs["provenance"][ADMISSION_SOURCE] == TASK_QUEUE_SOURCE
+    assert store.kwargs["provenance"][TASK_ID_KEY] == "t1"
+    assert store.kwargs["actor_principal_id"] == "u1"
+    assert store.kwargs["initial_status"] is RunStatus.QUEUED
