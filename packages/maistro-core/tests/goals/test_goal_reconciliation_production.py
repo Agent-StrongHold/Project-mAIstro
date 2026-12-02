@@ -32,6 +32,7 @@ from maistro.goals.reconciliation import (
     GoalStatus,
     WakeFact,
     WakeReason,
+    goal_changed_event_id,
 )
 from maistro.goals.store import InMemoryGoalStore as CanonicalInMemoryGoalStore
 from maistro.runs.consumption import CONSUMABLE_SOURCES
@@ -391,15 +392,15 @@ async def _container(database_url: str = "sqlite://") -> tuple[Container, str]:
 async def test_the_composed_container_reconciles_a_goal_into_a_canonical_run() -> None:
     container, project_id = await _container()
     try:
+        # Committed through the activated seam (#804): the commit itself
+        # enrolls the control row and records the durable wake — no test
+        # writes control-plane facts.
         goal = await container.goal_store.create_goal(
             workspace_id=WORKSPACE,
             project_id=project_id,
             agent_id=AGENT,
             draft=DRAFT,
             goal_id="g-composed",
-        )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
         )
 
         assert await container.reconcile_goals() == 1
@@ -432,9 +433,9 @@ async def test_crash_after_run_insert_replays_one_canonical_run() -> None:
             draft=DRAFT,
             goal_id="g-restart-replay",
         )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
-        )
+        # The seam's creation wake is still pending, exactly as the crashed
+        # pass left it: it died between the Run insert and the wake dispatch.
+        assert len(await container.goal_reconciliation_store.pending_wakes(goal.goal_id)) == 1
 
         class CrashAfterPhysicalAdmission:
             def __init__(self, inner: Any) -> None:
@@ -470,8 +471,13 @@ async def test_crash_after_run_insert_replays_one_canonical_run() -> None:
         )
         outcome = await restarted.reconcile(goal.goal_id)
 
+        # The replay converges on the admission the crashed pass recorded —
+        # keyed by the committed change's canonical event id now that the
+        # seam notifies at commit (#804); the still-pending wake collapses
+        # onto that same admission instead of filing a second one.
+        creation_event = goal_changed_event_id(goal.goal_id, "created", goal.created_at.isoformat())
         assert [admission.decision_key for admission in outcome.repaired] == [
-            f"{goal.goal_id}:discovery"
+            f"{goal.goal_id}:{creation_event}"
         ]
         persisted = await container.run_store.list_recent_runs(WORKSPACE)
         assert len([run for run in persisted if run.goal_id == goal.goal_id]) == 1
@@ -492,15 +498,18 @@ async def test_reopened_container_sweep_repairs_the_lapsed_physical_admission(
             workspace_id=WORKSPACE, project_id=project_id, agent_id=AGENT, draft=DRAFT
         )
         control = first.goal_reconciliation_store
-        await control.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=project_id)
-        )
+        # The seam notified at commit (#804); the lost worker's pass had
+        # consumed that wake before it died, so it is dispatched here too.
+        consumed = await control.pending_wakes(goal.goal_id)
+        assert len(consumed) == 1
+        await control.mark_wakes_dispatched([wake.wake_id for wake in consumed])
         claim = await control.claim(goal.goal_id, holder="lost-worker", ttl=ttl, now=start)
         assert claim is not None
+        creation_event = goal_changed_event_id(goal.goal_id, "created", goal.created_at.isoformat())
         admission, created = await control.admit(
             goal.goal_id,
             fencing_token=claim.fencing_token,
-            decision_key=f"{goal.goal_id}:{DISCOVERY_CORRELATION}",
+            decision_key=f"{goal.goal_id}:{creation_event}",
             now=start,
         )
         assert created and first.goal_reconciliation_admitter is not None
@@ -534,9 +543,6 @@ async def test_the_consumer_drives_the_admitted_pursuit_through_the_lineage() ->
             agent_id=AGENT,
             draft=DRAFT,
             goal_id="g-lineage",
-        )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
         )
         assert await container.reconcile_goals() == 1
 
@@ -572,24 +578,16 @@ async def test_a_goal_revision_bump_replans_under_a_new_decision_key() -> None:
             draft=DRAFT,
             goal_id="g-replan",
         )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
-        )
         assert await container.reconcile_goals() == 1
         assert await container.reconcile_goals() == 0, "parked: no wake, no work"
 
-        # The desired state moves (the Goal authority's compare-and-set) and a
-        # canonical change is recorded durably — the replan trigger.
+        # The desired state moves (the Goal authority's compare-and-set) and
+        # the seam records the canonical change durably — the replan trigger —
+        # as the wake keyed by the revision's deterministic event id (#804).
         await container.goal_store.append_revision(
             goal.goal_id,
             GoalRevisionDraft(desired_state="Publish the RC announcement", author=AGENT),
             expected_revision=1,
-        )
-        await container.goal_reconciliation_store.record_wake(
-            goal.goal_id,
-            reason=WakeReason.GOAL_REVISION,
-            correlation_id="event-revision-2",
-            unblocks=True,
         )
 
         assert await container.reconcile_goals() == 1
