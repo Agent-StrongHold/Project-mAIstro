@@ -6,7 +6,10 @@ scripts), so its happy path and every degenerate path are exercised here.
 
 from __future__ import annotations
 
+import importlib
+import io
 import json
+import runpy
 from typing import Any
 
 import pytest
@@ -111,6 +114,24 @@ def test_envelope_end_to_end_renders_the_digest() -> None:
     assert "needs-deep-review" in rendered  # the paged lane
     assert "suppressed (over cap): 0" in rendered
     assert "x1 (first 2026-12-02T08:00:00" in rendered  # deduped attention line
+
+
+@pytest.mark.ac("SPEC-286/AC-7")
+def test_dunder_main_module_is_the_batch_driver_entry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `-m` module itself runs main: imported it guards, run it dispatches.
+
+    Both arcs of `__main__.py`'s guard are exercised in-process (the
+    maistro_rsi.__main__ precedent): a plain import takes the false branch,
+    and runpy under run_name="__main__" is exactly what `python -m
+    maistro.fleet_comms` executes.
+    """
+    importlib.import_module("maistro.fleet_comms.__main__")
+    envelope: dict[str, Any] = {"day": DAY, "commands": [{"op": "poll"}]}
+    monkeypatch.setattr("sys.argv", ["python -m maistro.fleet_comms"])
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(envelope)))
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_module("maistro.fleet_comms", run_name="__main__")
+    assert excinfo.value.code == 0
 
 
 @pytest.mark.ac("SPEC-286/AC-7")
