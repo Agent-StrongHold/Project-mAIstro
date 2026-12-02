@@ -87,6 +87,20 @@ and a fork action that creates a child Run with a reason through
   No loop state is persisted in browser storage. This complements, and makes
   no claim about, the hosted `hive-conductor-e2e-ui` run.
 
+  Fence-row anchoring (repair round, 2026-12-02): a timed fence decision is
+  placed after the LAST epoch recorded at or before its `answered_at` — the
+  state the decision was answered against — not after the first epoch that
+  postdates the answer. The spec's 12:05 answer between the 12:00 and 12:10
+  epochs asserts `answered against seq 1`, and fails against the pre-fix
+  placement (shown: HEAD's `deriveTimeTravelRows` anchored the same fixture
+  at sequence 2, contradicting the module's own docstring). The timeline read
+  is keyed off every install of the Run evidence — including the fresh
+  evidence the fence accept handler installs after the decision is persisted,
+  so the new fence row becomes visible without remounting; the fence-accept
+  flow itself is exercised by `design-studio-loop-host.spec.ts` against a
+  live backend, not by this harness, so that dependency edge is asserted
+  only through the acceptance flow there (residual, noted for review).
+
 The behavioral route tests fail against a tree without the time-travel routes
 (the handlers do not exist); the cross-linked-row GET refusal and the child
 affordance test fail against a tree without the attribution check / the

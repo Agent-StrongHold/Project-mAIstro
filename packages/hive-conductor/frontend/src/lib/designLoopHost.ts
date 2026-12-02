@@ -975,21 +975,27 @@ export function deriveTimeTravelRows(timeline: TimeTravelTimeline): TimeTravelRo
     );
   const untimed = timeline.fence_decisions.filter((decision) => !decision.answered_at);
   const rows: TimeTravelRow[] = [];
-  let previousRecordedAt: string | null = null;
-  for (const epoch of epochs) {
+  for (let i = 0; i < epochs.length; i++) {
+    const epoch = epochs[i];
     rows.push({ kind: "epoch", sequence: epoch.sequence, epoch });
     if (epoch.recorded_at) {
+      let next = i + 1;
+      while (next < epochs.length && !epochs[next].recorded_at) next++;
+      const nextRecordedAt = epochs[next]?.recorded_at ?? null;
+      // Anchor to this epoch iff it is the last one recorded at or before the
+      // answer: answered_at >= this epoch's recorded_at and, when a later
+      // epoch exists, still before that epoch's recorded_at.
       while (timed.length > 0) {
-        const decision = timed[0];
-        const answeredAt = decision.answered_at ?? "";
-        if (answeredAt <= epoch.recorded_at && (!previousRecordedAt || answeredAt > previousRecordedAt)) {
-          timed.shift();
-          rows.push({ kind: "fence", sequence: epoch.sequence, decision });
+        const answeredAt = timed[0].answered_at ?? "";
+        if (
+          answeredAt >= epoch.recorded_at &&
+          (nextRecordedAt === null || answeredAt < nextRecordedAt)
+        ) {
+          rows.push({ kind: "fence", sequence: epoch.sequence, decision: timed.shift()! });
         } else {
           break;
         }
       }
-      previousRecordedAt = epoch.recorded_at;
     }
   }
   for (const decision of [...timed, ...untimed]) {

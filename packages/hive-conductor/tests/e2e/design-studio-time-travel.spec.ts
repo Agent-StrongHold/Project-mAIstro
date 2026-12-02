@@ -99,8 +99,9 @@ function timeline(runId: string, overrides: Record<string, unknown> = {}): Recor
       {
         node_id: "evaluate.rubric",
         decision: "accept",
-        // Answered after epoch 1 (12:00) and no later than epoch 2 (12:10):
-        // the derivation places it against seq 2 purely from timestamps.
+        // Answered after epoch 1 (12:00) and before epoch 2 (12:10): the
+        // derivation anchors it to seq 1 — the last epoch recorded at or
+        // before the answer, i.e. the state it was answered against.
         answered_at: "2026-11-30T12:05:00+00:00",
         rubric_id: "rubric-tt-1",
         rubric_revision: 2,
@@ -365,7 +366,8 @@ test("timeline, inspect-at-N, fork, and the child affordance run from canonical 
   // The timeline renders the durable epochs as step buttons — the parse and
   // row-derivation layers executed against the shipped answer — with the
   // fence decision as a first-class row placed after the last epoch it
-  // postdates ("answered against seq 2").
+  // postdates ("answered against seq 1": 12:05 postdates 12:00 and predates
+  // 12:10, so the pre-answer state is sequence 1).
   const rows = page.getByTestId("tt-row");
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toHaveAttribute("data-sequence", "1");
@@ -373,7 +375,7 @@ test("timeline, inspect-at-N, fork, and the child affordance run from canonical 
   const fenceRow = page.getByTestId("tt-fence-row");
   await expect(fenceRow).toHaveCount(1);
   await expect(page.getByTestId("tt-fence-decision")).toContainText("accept");
-  await expect(fenceRow).toContainText("answered against seq 2");
+  await expect(fenceRow).toContainText("answered against seq 1");
 
   // Step to sequence 1: the inspect-only view is what the inspection route
   // disclosed — goal binding, eval-on-Run score row, artifact ref — never a

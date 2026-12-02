@@ -769,10 +769,13 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
   const packKinds = useMemo(() => new Set(packs.flatMap((pack) => pack.artifact_kinds)), [packs]);
 
   // The timeline is read once the Run evidence is ready, and re-read on every
-  // reload of that evidence — positions move only when canonical evidence is
-  // read, never on a timer (#286/#465). The display status is derived from
-  // which Run the installed answer belongs to: an answer for another Run (or
-  // none yet) is "loading", so no stale timeline is presented as this Run's.
+  // install of that evidence — including the fresh evidence the fence accept
+  // handler installs after the decision is persisted, so the fence decision
+  // and the moved event positions become inspectable without remounting the
+  // page. Positions move only when canonical evidence is read, never on a
+  // timer (#286/#465). The display status is derived from which Run the
+  // installed answer belongs to: an answer for another Run (or none yet) is
+  // "loading", so no stale timeline is presented as this Run's.
   useEffect(() => {
     if (evidenceStatus !== "ready") return;
     let cancelled = false;
@@ -799,7 +802,7 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
     return () => {
       cancelled = true;
     };
-  }, [runId, evidenceStatus]);
+  }, [runId, evidenceStatus, evidence]);
 
   const ttStatus: "loading" | "ready" | "unavailable" =
     ttFailure && ttFailure.runId === runId ? "unavailable"
