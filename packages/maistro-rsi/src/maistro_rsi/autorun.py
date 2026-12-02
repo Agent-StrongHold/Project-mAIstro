@@ -44,6 +44,7 @@ from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
 from maistro_rsi.apply_agents import OPENCODE_TEMPLATE, ApplyPatchError, command_apply_patch
 from maistro_rsi.canonical_provenance import CanonicalCycleRecord, RsiCycleProvenance
+from maistro_rsi.canonical_wiring import wire_canonical_rsi
 from maistro_rsi.coordinator import (
     CoordinatorResult,
     ExecutionReport,
@@ -1013,6 +1014,50 @@ async def _maybe_claim_seed(
     return await _claim_seed_objective(work_source, provenance, tree, actor=actor)
 
 
+def _require_canonical_pair(
+    work_source: RsiWorkSource | None, provenance: RsiCycleProvenance | None
+) -> None:
+    """Refuse the half-state before anything is claimed or run (#50).
+
+    A claimed backlog item must be worked under canonical Run identity, never
+    an RSI-private one.
+    """
+    if work_source is not None and provenance is None:
+        raise ValueError(
+            "work_source requires provenance: a claimed backlog item must be worked "
+            "under canonical Run identity, not an RSI-private one"
+        )
+
+
+def _context_node_id(context: Any) -> str | None:
+    """The hypothesis node id one executor-call context carries, if any."""
+    node = getattr(context, "node", None)
+    node_id = getattr(node, "id", None)
+    return str(node_id) if node_id else None
+
+
+def _claimed_lineage_binder(
+    tree: HypothesisTree, sourced: SourcedObjective | None
+) -> Callable[[Any], bool] | None:
+    """The predicate scoping the claimed identity to its lineage, or None.
+
+    ``None`` when nothing was claimed (nothing to scope) or the claimed
+    instruction is not in the tree (nothing to attribute through): the wrap
+    then behaves as before this predicate existed. With a claim, the binder
+    accepts only the cycles executing inside the claimed item's lineage —
+    the same attribution rule settlement applies when it refuses to close
+    on another branch's evidence.
+    """
+    if sourced is None:
+        return None
+    claimed_node = next(
+        (n for n in tree.nodes.values() if n.hypothesis == sourced.instruction), None
+    )
+    if claimed_node is None:
+        return None
+    return lambda context: _in_claimed_lineage(tree, _context_node_id(context), claimed_node.id)
+
+
 def _wrap_canonical_executor(
     active_executor: ExecutorFn,
     provenance: RsiCycleProvenance | None,
@@ -1022,12 +1067,20 @@ def _wrap_canonical_executor(
     config: AutorunConfig,
     run_id: str,
     cycle_records: list[CanonicalCycleRecord],
+    sourced: SourcedObjective | None = None,
+    bind_if: Callable[[Any], bool] | None = None,
 ) -> ExecutorFn:
     """Wrap the campaign executor so each cycle is one canonical Run (#50).
 
     A claimed backlog item must be worked under canonical Run identity, never
-    an RSI-private one — the half-state is refused here, before any cycle
-    runs, rather than discovered mid-campaign.
+    an RSI-private one — the half-state is refused by the caller before any
+    claim is taken, rather than discovered mid-campaign. When the campaign
+    claimed a work item (``sourced``), the item's id and its canonical Goal
+    binding are copied by reference onto the Runs the campaign admits for the
+    claimed item's own executed lineage — ``bind_if`` (the claimed-lineage
+    predicate the caller derives from the tree) keeps the tree's other work
+    (root hypothesis, seeds, stall-review reseeds) from being filed as
+    durable evidence attributed to work the item never produced (#50, #458).
     """
     if work_source is not None and provenance is None:
         raise ValueError(
@@ -1036,6 +1089,9 @@ def _wrap_canonical_executor(
         )
     if provenance is None:
         return active_executor
+    work_item_id = sourced.item_id if sourced is not None else None
+    goal_id = sourced.goal_id if sourced is not None else None
+    goal_revision = sourced.goal_revision if sourced is not None else None
     return provenance.wrap_executor(
         active_executor,
         campaign_id=run_id,
@@ -1045,6 +1101,10 @@ def _wrap_canonical_executor(
             "max_cycles": config.num_cycles,
         },
         records=cycle_records,
+        work_item_id=work_item_id,
+        goal_id=goal_id,
+        goal_revision=goal_revision,
+        bind_if=bind_if,
     )
 
 
@@ -1348,16 +1408,10 @@ async def run_autonomous(
         correlation=run_correlation,
     )
     # Canonical convergence (#50): one Run/NodeRun/Attempt per executed cycle.
+    # The half-state (work source without canonical provenance) is refused
+    # here, before any claim is taken or any cycle runs.
+    _require_canonical_pair(work_source, provenance)
     cycle_records: list[CanonicalCycleRecord] = []
-    active_executor = _wrap_canonical_executor(
-        active_executor,
-        provenance,
-        work_source,
-        work_actor=work_actor,
-        config=config,
-        run_id=run_id,
-        cycle_records=cycle_records,
-    )
     active_proposer = proposer or make_llm_proposer(
         config.model,
         prior_learnings=prior_learnings,
@@ -1376,6 +1430,27 @@ async def run_autonomous(
     # node), so settlement can restrict closure to the item's own lineage
     # instead of the tree's cumulative best.
     sourced = await _maybe_claim_seed(work_source, provenance, tree, actor=work_actor)
+
+    # The claimed work item's identity and Goal binding ride on the Runs the
+    # campaign admits for the claimed item's own executed lineage (#50): wrap
+    # only after the claim, so the wrap can copy them by reference from the
+    # claim onto the canonical provenance — scoped to that lineage, because a
+    # campaign also executes nodes the item never produced (the root
+    # hypothesis, configured seeds, stall-review reseeds) and stamping the
+    # claimed identity onto those Runs would file misattributed durable
+    # evidence, the exact misattribution settlement refuses to close on.
+    lineage_bind = _claimed_lineage_binder(tree, sourced)
+    active_executor = _wrap_canonical_executor(
+        active_executor,
+        provenance,
+        work_source,
+        work_actor=work_actor,
+        config=config,
+        run_id=run_id,
+        cycle_records=cycle_records,
+        sourced=sourced,
+        bind_if=lineage_bind,
+    )
 
     # M5-B stall policy: N non-improving cycles trigger a lineage review over
     # the stalled branch's full evidence + the archived promising candidates,
@@ -1562,7 +1637,65 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default=2,
         help="park the objective after this many interventions with no subsequent gain",
     )
+    parser.add_argument(
+        "--workspace",
+        default=None,
+        help=(
+            "canonical wiring (#50): the Workspace the campaign files its Runs in and "
+            "whose authorized backlog it draws work from; without it the campaign runs "
+            "without a work source and under RSI-local cycle identity only"
+        ),
+    )
+    parser.add_argument(
+        "--actor",
+        default="rsi-autorun",
+        help="principal the campaign is attributed to and whose membership authorizes it",
+    )
+    parser.add_argument(
+        "--state-db",
+        default=None,
+        help="durable SQLite state db for the canonical stores (in-memory without it)",
+    )
+    parser.add_argument(
+        "--backlog-md",
+        default=None,
+        help="interim root BACKLOG.md imported through the #102 cutover seam before the first claim",
+    )
     return parser
+
+
+async def _run_autonomous_wired(args: argparse.Namespace, config: AutorunConfig) -> int:
+    """Run the campaign with the canonical wiring when the operator scopes one.
+
+    ``--workspace`` is the opt-in: the adapters are built by
+    :func:`wire_canonical_rsi` — the same factory every RSI consumer shares —
+    and the campaign's cycles become canonical Runs against the generic work
+    source. Without it the loop keeps its historical behavior: no claim is
+    taken (a work source needs a scope to authorize against) and cycles run
+    under the coordinator's own bookkeeping.
+    """
+    adapters = None
+    run_kwargs: dict[str, Any] = {}
+    try:
+        if args.workspace:
+            adapters = await wire_canonical_rsi(
+                workspace_id=args.workspace,
+                actor=args.actor,
+                state_db=args.state_db,
+                backlog_md=args.backlog_md,
+            )
+            run_kwargs["provenance"] = adapters.provenance
+            run_kwargs["work_source"] = adapters.work_source
+            run_kwargs["work_actor"] = args.actor
+        result = await run_autonomous(config, **run_kwargs)
+    finally:
+        if adapters is not None:
+            await adapters.aclose()
+    best = result.best
+    print(f"steps: {len(result.steps)}")
+    if best is not None:
+        print(f"best: [{best.score}] {best.hypothesis}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1587,12 +1720,7 @@ def main(argv: list[str] | None = None) -> int:
         direction_count=args.direction_count,
         park_after=args.park_after,
     )
-    result = asyncio.run(run_autonomous(config))
-    best = result.best
-    print(f"steps: {len(result.steps)}")
-    if best is not None:
-        print(f"best: [{best.score}] {best.hypothesis}")
-    return 0
+    return asyncio.run(_run_autonomous_wired(args, config))
 
 
 __all__ = [
