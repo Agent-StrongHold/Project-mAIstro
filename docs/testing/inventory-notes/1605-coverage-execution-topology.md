@@ -38,9 +38,12 @@ One test caught a real defect during development: the verify path's
 `check-diff-coverage.py` (hyphenated, unimportable by module name) — fixed
 to load by path and now fails closed when the declaration cannot be read.
 
-The 40 tests run in milliseconds (they parse workflow YAML and drive the
+The tests run in milliseconds (they parse workflow YAML and drive the
 stamp/verify CLI against temp fixtures; one creates a real `.coverage` via
 `coverage run` on a throwaway module). Round 2 added
 `test_collectors_evidence_run_does_not_precede_the_refusal`, pinning the
-refuse-dead-producers → verify-evidence → combine ordering; the count above
-is the post-round-2 total.
+refuse-dead-producers → verify-evidence → combine ordering; round 4 (the
+in-process evidence-gate driving that lets the diff gate measure
+`scripts/coverage-evidence.py`) added the stamp-dispatch, empty-suites and
+wrong-schema cases. The +43 above is the current collected total
+(34 test functions; two are producer-parametrized: 4-way and 7-way).
