@@ -92,6 +92,11 @@ def _record(**extra: Any) -> dict[str, Any]:
 
 
 class TestAnExecutionRecordIsRefusedWhereverItHides:
+    # ADR-120226-b0d9's behavioral contract, evidenced by this test (first in
+    # the ADR's `tests:` list is its companion exclusion suite; this is the
+    # structural half): an execution record is refused by shape wherever it
+    # hides, at construction, at store put, and at durable reconstruction.
+    @pytest.mark.contract("behavioral")
     @pytest.mark.ac("SPEC-081226-bb3a/AC-9")
     @pytest.mark.parametrize(
         ("field", "payload", "where"),
