@@ -116,9 +116,19 @@ def _chain(workspace_id: str, project_id: str) -> Graph:
     )
 
 
-async def _completed_loop(user_id: str, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+async def _completed_loop(
+    user_id: str,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    goal_id: str | None = None,
+    goal_revision: int | None = None,
+) -> SimpleNamespace:
     """A completed canonical loop Run with one answered fence, bridged to the
-    engine singleton the routes read, plus its projection row."""
+    engine singleton the routes read, plus its projection row.
+
+    ``goal_id``/``goal_revision`` bind the Run to a Goal through ``create_run``'s
+    immutable admission fields (#1572), which is what the inspection seam
+    discloses as ``goal_context``."""
     import services.engine as engine_mod
     from services.dag_run_store import get_dag_run_store
     from services.workspace_authority import canonical_store_for_tests, create_workspace
@@ -141,7 +151,11 @@ async def _completed_loop(user_id: str, monkeypatch: pytest.MonkeyPatch) -> Simp
     durable = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
     graph = _chain(view.id, project.project_id)
     run = await run_store.create_run(
-        graph, initial_status=RunStatus.QUEUED, actor_principal_id=user_id
+        graph,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=user_id,
+        goal_id=goal_id,
+        goal_revision=goal_revision,
     )
     paused = await run_durable_graph(
         graph,
@@ -605,3 +619,256 @@ async def test_proof_run_opens_in_studio_time_travel_and_forks(
     assert child is not None and child.parent_run_id == proof.run_id
     source = await run_store.get_run(proof.run_id)
     assert source is not None and source.status is RunStatus.COMPLETED
+
+
+async def test_routes_refuse_with_503_while_no_engine_is_started(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without a started EngineService there is no bridge to resolve at all:
+    every surface answers the spine-unavailable 503, never a projection-shaped
+    timeline or inspection. The read seam still sees the row (its Workspace
+    authority is the request's own), so what refuses below is the bridge, not
+    the read boundary."""
+    import services.engine as engine_mod
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+    from services.dag_run_store import get_dag_run_store
+
+    env = await _completed_loop(_USER, monkeypatch)
+    # The projection row stays readable (the engine singleton is what the
+    # routes resolve the canonical bridge through; the read seam's Workspace
+    # authority is the request's own in-memory store).
+    monkeypatch.setattr(engine_mod, "_singleton", None)
+    assert env.run_id  # the durable Run exists; only the engine is gone
+    await get_dag_run_store().start_run(
+        run_id="tt1615-no-engine",
+        user_id=_USER,
+        workspace_id=env.view.id,
+        canonical_run_id=env.run_id,
+    )
+
+    for call in (
+        lambda: timeline_route("tt1615-no-engine", _ScopedRequest(_USER)),
+        lambda: inspection_route("tt1615-no-engine", 1, _ScopedRequest(_USER)),
+        lambda: fork_route(
+            "tt1615-no-engine", 1, TimeTravelForkRequest(reason="why"), _ScopedRequest(_USER)
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 503
+        assert exc.value.detail == "canonical execution spine unavailable"
+
+
+async def test_inspection_relays_the_seam_disclosed_goal_binding_verbatim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the inspection seam discloses a Goal binding (a Run admitted with
+    the immutable #1572 fields), the inspection relays it verbatim — the seam
+    is the one Goal-binding reader; the time-travel projection never re-derives
+    a competing binding from provenance beside it."""
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+
+    env = await _completed_loop(_USER, monkeypatch, goal_id="goal-tt1615-bound", goal_revision=3)
+    latest = len(await env.durable.state_timeline(env.run_id))
+    for sequence in (1, latest):
+        response = await inspection_route("tt1615-row", sequence, _ScopedRequest(_USER))
+        assert response["goal_context"] == {"goal_id": "goal-tt1615-bound", "goal_revision": "3"}
+
+
+async def test_fork_through_a_degraded_bridge_resolves_the_embedded_authority(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bridge with a Run store but no wired scoped reader (the degraded mode
+    the cancel control also serves) still admits the initiator's fork: the
+    mutation gate runs over the embedded Workspace authority, the fork is the
+    same #1612 child, and the source is untouched."""
+    import services.engine as engine_mod
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+    before = await env.durable.get(env.run_id)
+    assert before is not None
+    timeline_before = len(await env.durable.state_timeline(env.run_id))
+    monkeypatch.setattr(
+        engine_mod,
+        "_singleton",
+        SimpleNamespace(run_store=env.run_store, run_reader=None, graph_run_store=env.durable),
+    )
+
+    receipt = await fork_route(
+        "tt1615-row", 1, TimeTravelForkRequest(reason="degraded bridge"), _ScopedRequest(_USER)
+    )
+    assert receipt["parent_run_id"] == env.run_id
+    assert receipt["status"] == "queued"
+    child = await env.run_store.get_run(receipt["child_run_id"])
+    assert child is not None and child.parent_run_id == env.run_id
+    after = await env.durable.get(env.run_id)
+    assert after is not None and after.run.status is before.run.status
+    assert after.version == before.version
+    assert len(await env.durable.state_timeline(env.run_id)) == timeline_before
+
+
+async def test_fork_answers_503_when_the_workspace_authority_is_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Authority loss at the mutation gate is 503, not the seam's 404 (#2466):
+    translating `EmbeddedRuntimeUnavailable` into "run not found" would tell an
+    initiator their Run does not exist because authorization broke. Reads keep
+    working through the authority the request started with, so what fails is
+    the fork's re-resolution — the mid-request loss this pins."""
+    import services.engine as engine_mod
+    import services.workspace_authority as workspace_authority
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+
+    async def authority_lost() -> Any:
+        raise workspace_authority.EmbeddedRuntimeUnavailable(
+            "a database is configured but the maistro-core Container holding the "
+            "canonical Workspace store is not running"
+        )
+
+    # A degraded bridge (Run store wired, no scoped reader): with a None Run
+    # store the route would answer 503 before the gate, and the test would
+    # pass for the wrong reason.
+    monkeypatch.setattr(
+        engine_mod,
+        "_singleton",
+        SimpleNamespace(run_store=env.run_store, run_reader=None, graph_run_store=env.durable),
+    )
+    # Only the fork-time authority lookup is lost: reads still answer.
+    timeline = await timeline_route("tt1615-row", _ScopedRequest(_USER))
+    assert timeline["sequences"]
+    monkeypatch.setattr(workspace_authority, "canonical_workspace_store", authority_lost)
+
+    with pytest.raises(HTTPException) as unavailable:
+        await fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="why"), _ScopedRequest(_USER)
+        )
+    assert unavailable.value.status_code == 503
+    assert unavailable.value.detail == "canonical execution spine unavailable"
+    # No child was admitted: the Workspace still holds exactly the source Run.
+    assert [run.run_id for run in await env.run_store.list_recent_runs(env.view.id)] == [env.run_id]
+
+
+async def test_fork_answers_503_when_the_engine_has_no_run_store(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The fork is a lifecycle mutation: a bridge with the durable Graph store
+    but no canonical Run store cannot admit a child Run, so it refuses with the
+    spine-unavailable 503 — the same answer the cancel control gives — while the
+    read surfaces, which need only the Graph store, keep answering."""
+    import services.engine as engine_mod
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+    monkeypatch.setattr(
+        engine_mod,
+        "_singleton",
+        SimpleNamespace(run_store=None, run_reader=None, graph_run_store=env.durable),
+    )
+    assert (await timeline_route("tt1615-row", _ScopedRequest(_USER)))["sequences"]
+
+    with pytest.raises(HTTPException) as unavailable:
+        await fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="why"), _ScopedRequest(_USER)
+        )
+    assert unavailable.value.status_code == 503
+    assert unavailable.value.detail == "canonical execution spine unavailable"
+
+
+async def test_cross_workspace_projection_row_cannot_delegate_a_fork(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2466 for the fork: a projection row filed in Workspace X linked to a
+    canonical Run filed in Workspace Y cannot delegate the mutation, even for
+    the Run's own initiator — who clears the mutation gate against Y and is
+    then refused by the row-to-Run attribution check. The refusal is the seam's
+    one non-disclosing 404, no child is admitted, and the Y Run never moves."""
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_run as get_run_route
+    from services.dag_run_store import get_dag_run_store
+    from services.workspace_authority import create_workspace
+
+    # Workspace Y holds the canonical Run; its initiator is the caller.
+    env = await _completed_loop(_USER, monkeypatch)
+    # Workspace X: the caller owns it, so the read seam serves the row.
+    foreign = await create_workspace(
+        creator_user_id=_USER,
+        name="TT1615 foreign row",
+        persona_template_id="pm_fleet",
+        checklist=[],
+        theme_id="default",
+        voice_tone_override=None,
+    )
+    assert foreign.id != env.view.id
+    await get_dag_run_store().start_run(
+        run_id="tt1615-cross-link",
+        user_id=_USER,
+        workspace_id=foreign.id,
+        canonical_run_id=env.run_id,
+    )
+    detail = await get_run_route("tt1615-cross-link", _ScopedRequest(_USER))
+    assert detail["workspace_id"] == foreign.id
+    assert detail["canonical_run_id"] == env.run_id
+
+    before = await env.durable.get(env.run_id)
+    assert before is not None
+    timeline_before = len(await env.durable.state_timeline(env.run_id))
+    with pytest.raises(HTTPException) as refused:
+        await fork_route(
+            "tt1615-cross-link",
+            1,
+            TimeTravelForkRequest(reason="cross-workspace attempt"),
+            _ScopedRequest(_USER),
+        )
+    assert refused.value.status_code == 404
+    assert refused.value.detail == "run not found"
+
+    # No child was admitted anywhere, and the Y Run keeps its history.
+    assert [run.run_id for run in await env.run_store.list_recent_runs(env.view.id)] == [env.run_id]
+    after = await env.durable.get(env.run_id)
+    assert after is not None
+    assert after.run.status is before.run.status is RunStatus.COMPLETED
+    assert after.version == before.version
+    assert len(await env.durable.state_timeline(env.run_id)) == timeline_before
+
+
+async def test_malformed_durable_records_never_fabricate_rows_or_facts() -> None:
+    """The projection helpers fail closed on malformed durable records: a
+    non-mapping answer block, a non-mapping answer, a blank decision, a
+    non-mapping provenance, and a non-mapping blackboard each yield no row —
+    never a partially invented fence decision, fork fact, or artifact ref."""
+    from services.dag_run_time_travel import _artifact_refs, _fence_decisions, _fork_fact
+
+    assert _fence_decisions(None) == []
+    assert _fence_decisions({"hitl_answers": "not-a-mapping"}) == []
+    assert _fence_decisions({"hitl_answers": ["not", "a", "mapping"]}) == []
+    assert _fence_decisions({"hitl_answers": {"b": "not-a-mapping"}}) == []
+    assert _fence_decisions({"hitl_answers": {"b": {"decision": "   "}}}) == []
+    # A well-formed sibling still surfaces beside the malformed entries.
+    rows = _fence_decisions(
+        {
+            "hitl_answers": {
+                "bad": 42,
+                "blank": {"decision": ""},
+                "good": {"decision": "accept", "rubric_id": "r", "rubric_revision": 1},
+            }
+        }
+    )
+    assert [row["node_id"] for row in rows] == ["good"]
+    assert rows[0]["decision"] == "accept"
+
+    assert _fork_fact(None) is None
+    assert _fork_fact("not-a-mapping") is None
+    assert _artifact_refs(None) == []
+    assert _artifact_refs(["artifact::x"]) == []
