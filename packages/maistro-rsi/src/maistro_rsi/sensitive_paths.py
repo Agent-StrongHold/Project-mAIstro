@@ -27,7 +27,12 @@ from __future__ import annotations
 # refuses any other value, so a approval minted under a different — weaker,
 # wider, or stale — sensitive-path policy can never authorize a promotion
 # under this one. Bump when SENSITIVE_PATH_PATTERNS changes meaning.
-SENSITIVE_PATH_POLICY_VERSION = "rsi-sensitive-paths-v1"
+# v2 (#783): the M4-E Graph-editing authority and the root-Agent self-edit
+# envelope joined the promotion-path import closure via the package
+# initializer re-exports, and both now escalate (the two new file patterns
+# below). An approval minted under v1 reviewed a narrower escalation
+# surface and must not verify against this one.
+SENSITIVE_PATH_POLICY_VERSION = "rsi-sensitive-paths-v2"
 
 # Path fragments that mark the agent's own containment surface. A diff touching
 # any of these isn't blocked -- it's escalated to require adversarial review on
@@ -250,6 +255,12 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # candidate that can edit either is editing what contains or authorizes
     # it.
     "maistro/agents/circuit_breaker.py",
+    # The M4-E self-edit envelope (#783): the no-Turing boundary that decides
+    # what the root Agent may modify about itself (prompt sections, tool
+    # selection, retrieval strategy, Skill activation, Persona confirmation).
+    # Reached through the agents package initializer's re-exports; a candidate
+    # that edits it widens its own self-modification envelope.
+    "maistro/agents/self_edit.py",
     "maistro/agents/recipes/",
     "maistro/archive/",
     "maistro/backlog/",
@@ -268,6 +279,12 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     "maistro/graph/dag_registry.py",
     "maistro/graph/dag_validator.py",
     "maistro/graph/definitions.py",
+    # The M4-E Graph mutation authority (#783): the single versioned mutation
+    # boundary serving direct/manual, Evolve and hill-climb edit modes over
+    # the append-only GraphVersionStore. Reached through the graph package
+    # initializer's re-exports; editing it is editing what future Graph
+    # mutations are allowed to do.
+    "maistro/graph/editing.py",
     "maistro/graph/events.py",
     "maistro/graph/execution_state.py",
     "maistro/graph/harness_executor.py",
