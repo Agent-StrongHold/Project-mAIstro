@@ -50,6 +50,7 @@ from typing import Any
 API_VERSION = "2026-03-10"
 BASE_BRANCH = "develop"
 GATES_CONTEXT = "gates-ran"
+CLAIM_STAKE_MARKER = re.compile(r"(?<![\w-])claim-stake(?![\w-])", re.IGNORECASE)
 POLICY_PATH = Path(__file__).with_name("check-autonomous-merge.py")
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -100,6 +101,7 @@ class Candidate:
     base_sha: str
     state: str
     draft: bool
+    claim_stake: bool = False
     auto_merge_requested: bool = False
 
 
@@ -134,6 +136,7 @@ def candidate_from_pr(pr: dict[str, Any]) -> Candidate:
             base_sha=str(pr["base"]["sha"]),
             state=str(pr["state"]),
             draft=bool(pr.get("draft", False)),
+            claim_stake=bool(CLAIM_STAKE_MARKER.search(str(pr.get("body") or ""))),
             auto_merge_requested=pr.get("auto_merge") is not None,
         )
     except (KeyError, TypeError, ValueError) as exc:
@@ -438,6 +441,7 @@ def is_admissible(
     return (
         candidate.state == "open"
         and not candidate.draft
+        and not candidate.claim_stake
         and not candidate.auto_merge_requested
         and candidate.base_ref == BASE_BRANCH
         and policy_eligible
@@ -625,6 +629,7 @@ class GitHubApi:
             base_sha=current_base,
             state=candidate.state,
             draft=candidate.draft,
+            claim_stake=candidate.claim_stake,
             auto_merge_requested=candidate.auto_merge_requested,
         )
         assessment = policy_assessment(self._repo, current)
@@ -687,6 +692,22 @@ def _admission_hold(
     )
 
 
+def _pre_evidence_hold(candidate: Candidate) -> str | None:
+    """Why this head is held before any status or policy evidence is read.
+
+    ``None`` means the head may proceed to evidence collection. A
+    claim-stake PR is a work-start claim, not a review request: holding it
+    before ``gates-ran`` is even read keeps unverified work out of the
+    queue rather than merely failing its admission later.
+    """
+
+    if candidate.auto_merge_requested:
+        return f"already requested on {candidate.head_sha}"
+    if candidate.claim_stake:
+        return "claim-stake marker present; independent verification required"
+    return None
+
+
 def _admit(
     api: GitHubApi,
     number: int,
@@ -695,8 +716,9 @@ def _admit(
     """One PR's pass through the controller: ``enqueued``, ``held`` or ``failed``."""
 
     candidate = candidate_from_pr(api.pull_request(number))
-    if candidate.auto_merge_requested:
-        print(f"PR #{candidate.number}: already requested on {candidate.head_sha}")
+    pre_hold = _pre_evidence_hold(candidate)
+    if pre_hold is not None:
+        print(f"PR #{candidate.number}: {pre_hold}")
         return "held"
 
     statuses = api.statuses(candidate.head_sha)
