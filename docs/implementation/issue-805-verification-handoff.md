@@ -1,0 +1,100 @@
+# Issue #805 verification handoff — [M3-D1] Reconcile canonical Goals through the persistent Workspace Agent
+
+Lane L805, job `b05df1f481324c958803703a65317880`, phase implement (verification writer).
+Assigned head `c5e070d97d07800464972ee2c026a4d525ffbb21` (branch `auto-805`, clean at start);
+develop base `7ad2e42df33e0916b9bae6136f9ad267b9ec868b` (= origin/develop tip, 2026-12-02).
+No `check-*.log` files were supplied in the job directory; every check below was executed fresh.
+
+## Lane-head situation (the governing fact)
+
+The assigned head `c5e070d` **predates the entire #805/#806/#1572 substrate**:
+
+- No `maistro.goals` package exists at `c5e070d` (`git ls-tree HEAD packages/maistro-core/src/maistro/`).
+  The only Goal references are the interop ontology concepts
+  (`packages/maistro-core/src/maistro/interop/contract.py:312-316`, `"maistro.goals"` / `goal_id` /
+  `goal_revision`).
+- PR #1575 ("feat(goals): canonical Goal store, append-only revisions, Subgoal lineage (#1572,
+  partial)") was **closed unmerged**; the substrate landed on develop later (notably via the M3
+  milestone drop #2529, commit `14acce617`, which introduced
+  `packages/maistro-core/src/maistro/goals/` incl. `reconciliation/production.py` — the #805
+  production decide-half).
+- `develop` tip (`7ad2e42`) is 1171 commits ahead of the assigned head. The owner decision on
+  #805 (2026-09-25) says #805 consumes the #1572 Goal store and "does not define it", and is
+  blocked until #1572 lands. #1572 landed only after this head. Implementing #805 at `c5e070d`
+  would therefore mean rebuilding already-merged upstream work on a stale base — rejected.
+
+All acceptance verification below is consequently run against the **develop base `7ad2e42`**
+(the code that would ship), in a detached read-only scratch worktree
+(`/home/dev/Git/worktrees/verify-805-develop`). No commits were made there.
+
+## Executed validation (develop base `7ad2e42`, exit 0 unless noted)
+
+| Command | Result |
+| --- | --- |
+| `uv sync --locked --extra dev` | clean install |
+| `uv run pytest packages/maistro-core/tests/goals -q` | **182 passed**, 24 skipped (PG-env skips) |
+| `uv run pytest packages/hive-conductor/backend/tests/test_brief_commit.py packages/hive-conductor/backend/tests/test_canonical_recovery_cadence.py -q` | **25 passed**, 37 skipped |
+| `RATCHET_BASE_REV=c5e070d... uv run python scripts/check-execution-lifecycles.py` | OK: 19 work-state vocabularies, all classified (3 CANONICAL) — no unclassified second execution lifecycle vs the lane base |
+
+## Acceptance ledger (against reachable behavior at `7ad2e42`)
+
+| # | Criterion | Verdict | Evidence |
+| --- | --- | --- | --- |
+| 1 | Enumerate owned active Goals without a chat session | **CONDITIONAL — see F1** | `GoalReconciler.sweep/recover` enumerate from the durable control store (`reconciler.py:195-231`, `due_goals`/`non_terminal_goals`); operator cadence ticks `reconcile_goals` in production (`hive-conductor/backend/services/canonical_recovery.py:55`); `test_recover_enumerates_from_durable_facts_only`, `test_goal_committed_with_no_wake_fact_is_sweep_due`. But only manually-enrolled control rows are visible (F1). |
+| 2 | Decision consumes exact Goal revision + canonical Run/Event/HITL state | MET | `GoalAdmission.revision` recorded (`reconciliation/model.py`); admitter binds canonical current revision into the Run (`test_an_admission_is_fulfilled_as_a_bound_queued_run`, `goal_context_of` keys); fail-closed on missing revision (`test_a_goal_without_its_current_revision_refuses_fail_closed`). |
+| 3 | One Goal, multiple Graph versions / Runs, identity stable | MET | `test_pursuit_runs_across_a_revision_bump_keep_their_own_language` (two Runs, distinct per-revision Graph language, same `goal_id`). |
+| 4 | Success vs success/stop conditions, not latest Run status | MET | Policy never sets `PolicyDecision.complete` (`production.py` docstring + branches); `test_a_run_outcome_never_moves_goal_state` (canonical `SATISFIED` only via authorized transition, legality table `test_transition_legality_table`); stop-condition settle fences everything (`test_stop_condition_settles_the_goal_and_fences_everything_after`). |
+| 5 | Failed/inadequate Run → new plan/Run, prior evidence preserved | **PARTIAL — see F4** | Mechanism tested at wake level (`test_a_replayed_wake_yields_the_same_key_and_a_new_wake_replans`, `test_a_goal_revision_bump_replans_under_a_new_decision_key`; `run.terminal` is an unblocking wake in `GOAL_WAKE_PATTERNS`). No test drives a FAILED Run through reconciliation into a later success. |
+| 6 | Goal/Subgoal delegation preserves lineage, explicit accountability | **PARTIAL (documented deferral) — see F3** | Store level MET: `test_subgoal_lineage_preserves_parent_goal_and_project`, `test_agent_reassignment_is_an_explicit_recorded_transition`. Reconciliation level: production admitter refuses `subgoal` admissions loudly (`GoalDelegationUnsupported`, `test_a_subgoal_admission_refuses_instead_of_minting_an_empty_goal`); decomposition declared planner-owned (issue-7-handoff Round 16). |
+| 7 | Wait/block without starting a Run | MET | `test_a_goal_in_pursuit_with_no_new_change_waits_wake_driven`; `TestBlockedGoalsSleep` (`test_hitl_blocked_goal_consumes_no_decisions_until_resolution`, non-unblocking wakes never shorten sleep); budget gate `test_an_exhausted_budget_gates_the_goal`. |
+| 8 | Revision change → newest revision; historical Runs keep theirs | MET | Append-only revision chain (`test_goal_revision_chain_is_append_only_with_one_cas_winner`); binding immutable post-admission (`test_the_binding_is_immutable_after_admission`); replan binds rev 2 (`test_a_goal_revision_bump_replans_under_a_new_decision_key`). |
+| 9 | No authorization broadening | MET | `ScopedGoalStore` rides the one `WorkspaceAuthorizer` (`goals/authorization.py`, #1150); `test_goal_discovery_uses_the_existing_workspace_authority`, `test_two_principals_cannot_reach_each_other_s_goals`, `test_a_chosen_identity_is_no_authorization_bypass`; admissions ride the same `admit_direct_work` seam as tasks/chat. |
+| 10 | No OrchestratorRun/GoalRun/AgentJob/second executor | MET | `check-execution-lifecycles` OK (3 CANONICAL vocabularies); `test_control_records_carry_no_execution_lifecycle`, `test_store_never_creates_runs_itself`. |
+| 11 | Required scenarios | **PARTIAL — see F3/F4** | covered: blocked Goal, human wait, revision-during-active-work, one-Run pursuit through `Goal -> Graph -> Run -> NodeRun -> Attempt` (`test_the_consumer_drives_the_admitted_pursuit_through_the_lineage`); SATISFIED at store level; **not demonstrated end-to-end: failed Run → replan → later success; delegated Subgoal at the decision level.** |
+| 12 | #1823 Goal and canonical-service Goal enter the same decision path | **NOT MET in production behavior — see F1** | `brief_commit.py` (#1823) writes the canonical Goal through `ScopedGoalStore` (`brief_commit.py:669`) but nothing writes the matching reconciliation control row; every test enrolls by hand (e.g. `test_goal_reconciliation_production.py` `await container.goal_reconciliation_store.create_goal(...)`, `test_canonical_recovery_cadence.py::_durable_goal`). |
+| 13 | Decision records exact consumed revision; stale decision cannot admit against superseded revision | MET | Admission carries `revision` + `decision_key` + `fence_epoch`; stale-holder fencing (`TestStaleHolderFenced`, `test_stale_reconciler_process_cannot_start_a_later_run`); dedupe-before-fence collapses replays (`test_decision_key_replayed_after_restart_admits_once`). |
+| 14 | Real canonical state + deterministic fixture + shipped composition; no in-memory production enumeration | **PARTIAL — see F1/F2** | Tests use the real canonical store + composed SQLite Container; shipped composition exists (`container.py:3045-3054`: `wire_goal_reconciliation` + `FactDrivenReconciliationPolicy` + `GoalRunAdmitter`). On PostgreSQL the control plane answers `InMemoryGoalStore` with a loud warning (`reconciliation/wiring.py::wire_goal_reconciliation`) — documented #806 follow-up. |
+
+## Findings
+
+- **F1 — canonical→control enrollment gap (the main open defect).** No production code path
+  writes a `goal_reconciliation_store` control row for a canonical Goal: `brief_commit.py:669`
+  (#1823) commits the canonical Goal only; `GOAL_WAKE_PATTERNS` has no goal-creation event;
+  `EventWakeBridge.handle` would refuse un-enrolled Goals anyway (`record_wake` unknown-goal
+  refusal); `Container.reconcile_goals` sweeps only existing control rows. Production effect:
+  a Goal created through #1823 or the canonical service is never enumerated or reconciled —
+  acceptance 1 and 12 are unmet outside tests. Suggested repair (develop base): enroll the
+  control row in the canonical commit path or a bounded cadence discovery half, plus a test
+  proving an interview-created Goal enters the same decision path without manual enrollment.
+- **F2 — PostgreSQL deployments get an in-memory reconciliation control plane**
+  (`wire_goal_reconciliation` docstring: "tracked durable-backend follow-up for #806").
+  Intake criterion "do not satisfy production enumeration with a hand-built in-memory Goal
+  list" is not met on PG. SQLite (the default hive backend) is durable and fenced.
+- **F3 — delegated-Subgoal decision semantics deferred** (planner-owned decomposition;
+  loud `GoalDelegationUnsupported` refusal otherwise). Defensible and documented, but the
+  issue's required test list includes "delegated Subgoal", demonstrated today only at the
+  canonical store level.
+- **F4 — no end-to-end "failed Run -> replan -> later success" scenario test**; the replan
+  mechanism is covered with revision-bump/wake-replay fixtures instead.
+- **F5 — wake bridge deliberately unwired**: `EventWakeBridge` (`reconciliation/wiring.py:72`)
+  has no production constructor; documented in `docs/implementation/issue-7-handoff.md`
+  Round 16 as unreachable until canonical event producers for `run.terminal`/`goal.changed`/…
+  exist. Until then, reconciliation progresses via discovery + bounded sweep only, and a
+  crashed post-Run window is repaired by sweep (`test_reopened_container_sweep_repairs_the_lapsed_physical_admission`).
+
+## Recommended verdict and next actions
+
+Verdict for this lane: **NEEDS-DEEP-REVIEW** (not MERGE-READY: acceptance 1/12 and parts of
+5/6/11/14 are unproven in reachable production behavior; not a normal in-lane repair: the
+assigned head predates the substrate the issue consumes).
+
+Next actions for the campaign:
+1. Re-route #805 to a lane based on the develop base (`7ad2e42` or later); the substance
+   (decide-half + admitter + mechanics) already landed there — remaining work is F1 (enrollment),
+   plus the F3/F4 scenario tests, and F2/F5 as tracked follow-ups with their own issues.
+2. Until F1 lands, treat "Workspace Agent reconciles its Goals" as deterministically proven
+   only for manually-enrolled control rows (SQLite), not for goals created through #1823 or
+   the canonical service in a live deployment.
+
+Scratch verification worktree `/home/dev/Git/worktrees/verify-805-develop` (detached at
+`7ad2e42`, read-only, no commits) may be pruned after review.
