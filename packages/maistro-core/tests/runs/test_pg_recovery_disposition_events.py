@@ -14,16 +14,18 @@ Skipped unless `MAISTRO_TEST_PG_DSN` names a migrated database; the
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
 
+from maistro.events.publisher import CANONICAL_EVENT_METADATA
 from maistro.graph import Graph, Node
-from maistro.runs.model import CancellationCause, RunStatus
+from maistro.runs.model import AttemptStatus, CancellationCause, RunStatus
 from maistro.runs.recovery_events import RECOVERY_EVENT_TYPE, recovery_event
 from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.testing.postgres import postgres_dsn
@@ -188,3 +190,134 @@ async def test_the_sweep_persists_one_canonical_disposition_that_a_replica_redis
         assert [(event.event_id, event.sequence) for event in stream] == [(event_id, 1)]
     finally:
         await replica.aclose()
+
+
+@requires_postgres
+@pytest.mark.ac("ADR-082826-08f0/AC-7")
+async def test_pg_interrupted_reclaim_replays_through_two_configured_containers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Death after Attempt commit is healed by the ordinary sweep, not sink.emit.
+
+    Both restarted replicas select the stranded terminal Attempt before either
+    reconciles it. The store serializes parking and the canonical publisher
+    serializes the event identity: one Workspace sequence, one legacy delivery.
+    """
+    import asyncpg
+
+    from maistro.container import create_container
+    from maistro.events.pg_envelope import PgEventStore
+    from maistro.runs.pg_store import PgRunStore
+
+    url = _require_postgres()
+    workspace = f"ws-pg-interrupted-{uuid4().hex}"
+    initial_pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    initial = None
+    try:
+        initial = await create_container(
+            AgentConfig(router_api_key="test-key"), pg_pool=initial_pool
+        )
+        # A caller-supplied pool can fall back to memory on an unmigrated DB;
+        # that must never masquerade as process-restart recovery evidence.
+        assert isinstance(initial.run_store, PgRunStore)
+        assert isinstance(initial.canonical_event_publisher.store, PgEventStore)
+        run_id, node_run_id, attempt_id, after = await _expired_running_attempt(initial, workspace)
+        attempt = await initial.run_store.get_attempt(attempt_id)
+        await initial.run_store.transition_attempt(
+            attempt_id, AttemptStatus.RUNNING, fencing_token=attempt.execution_lease.fencing_token
+        )
+        project_id = (await initial.run_store.get_run(run_id)).project_id
+
+        # The physical reclaim commits, then this process dies before logical
+        # reconciliation. No canonical envelope or legacy projection exists.
+        reclaimed = await initial.run_store.reclaim_expired_attempts(now=after)
+        assert [item.attempt_id for item in reclaimed] == [attempt_id]
+        assert reclaimed[0].cancellation_cause is CancellationCause.RECOVERED
+        assert (
+            await initial.canonical_event_publisher.store.list_stream(f"workspace:{workspace}")
+            == []
+        )
+        assert (await initial.run_store.get_run(run_id)).status is RunStatus.RUNNING
+    finally:
+        if initial is not None:
+            await initial.aclose()
+        await initial_pool.close()
+
+    pools = []
+    replicas = []
+    deliveries = []
+    selected = asyncio.Barrier(2)
+    try:
+        for _ in range(2):
+            pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+            pools.append(pool)
+            replica = await create_container(AgentConfig(router_api_key="test-key"), pg_pool=pool)
+            replicas.append(replica)
+            assert isinstance(replica.run_store, PgRunStore)
+            assert isinstance(replica.canonical_event_publisher.store, PgEventStore)
+
+            async def observe(event: Any) -> None:
+                if event.event_type == RECOVERY_EVENT_TYPE:
+                    deliveries.append(event)
+
+            replica.event_bus.subscribe(observe)
+            select = replica._replayable_terminal_attempt
+
+            async def select_before_reconcile(
+                selected_node_id: str,
+                *,
+                moment: datetime,
+                allow_stranded_recovered: bool = True,
+                _select: Any = select,
+            ) -> Any:
+                terminal = await _select(
+                    selected_node_id,
+                    moment=moment,
+                    allow_stranded_recovered=allow_stranded_recovered,
+                )
+                if selected_node_id == node_run_id and terminal is not None:
+                    # Scheduling control only: selection and every write still
+                    # run through production code on independent PG pools.
+                    await selected.wait()
+                return terminal
+
+            monkeypatch.setattr(replica, "_replayable_terminal_attempt", select_before_reconcile)
+
+        async with asyncio.timeout(30):
+            await asyncio.gather(
+                *(replica.recover_abandoned_attempts(now=after) for replica in replicas)
+            )
+
+        history = await replicas[0].canonical_event_publisher.store.list_stream(
+            f"workspace:{workspace}"
+        )
+        assert len(history) == 1
+        event = history[0]
+        assert event.type == RECOVERY_EVENT_TYPE
+        assert event.sequence == 1
+        assert (
+            event.workspace_id,
+            event.project_id,
+            event.run_id,
+            event.node_run_id,
+            event.attempt_id,
+        ) == (workspace, project_id, run_id, node_run_id, attempt_id)
+        assert event.payload["disposition"] == "recovered_and_parked"
+        assert [delivery.event_id for delivery in deliveries] == [event.event_id]
+        assert deliveries[0].payload[CANONICAL_EVENT_METADATA]["sequence"] == 1
+        for replica in replicas:
+            assert (await replica.run_store.get_run(run_id)).status is RunStatus.WAITING
+            assert (await replica.run_store.get_node_run(node_run_id)).status is RunStatus.WAITING
+            assert await replica.recover_abandoned_attempts(now=after) == 0
+            reloaded = await replica.canonical_event_publisher.store.get(event.event_id)
+            assert reloaded is not None and reloaded.sequence == 1
+        assert len(deliveries) == 1
+        rows = await pools[0].fetch(
+            "SELECT id FROM event_log WHERE source_event_id = $1", event.event_id
+        )
+        assert len(rows) == 1
+    finally:
+        for replica in replicas:
+            await replica.aclose()
+        for pool in pools:
+            await pool.close()

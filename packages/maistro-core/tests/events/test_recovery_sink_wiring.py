@@ -277,7 +277,22 @@ def _require_postgres() -> str:
     """The PG URL, or a skip — mirroring the sibling PG evidence suites."""
     if PG_DATABASE_URL:
         return PG_DATABASE_URL
+    if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+        raise RuntimeError("MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_DATABASE_URL is empty")
     pytest.skip("MAISTRO_TEST_DATABASE_URL is unset; PostgreSQL evidence needs a real server")
+
+
+def test_required_postgres_evidence_cannot_silently_skip(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(globals(), "PG_DATABASE_URL", "")
+    monkeypatch.setenv("MAISTRO_REQUIRE_PG_LEGS", "1")
+
+    # Catch skip explicitly: the old helper would otherwise skip this very
+    # regression test, leaving a green suite without PostgreSQL evidence.
+    with pytest.raises((RuntimeError, pytest.skip.Exception)) as raised:
+        _require_postgres()
+
+    assert isinstance(raised.value, RuntimeError)
+    assert "MAISTRO_TEST_DATABASE_URL is empty" in str(raised.value)
 
 
 async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() -> None:
@@ -296,6 +311,7 @@ async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() 
 
     url = _require_postgres()
     pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    container = None
     try:
         container = await create_container(AgentConfig(router_api_key="test-key"), pg_pool=pool)
         workspace = f"ws-pg-sweep-{uuid4().hex}"
@@ -328,6 +344,8 @@ async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() 
         ]
         assert len(still) == 1 and still[0].event_id == event.event_id
     finally:
+        if container is not None:
+            await container.aclose()
         await pool.close()
 
     # A restarted process — a new pool and a fresh store instance — reads the
