@@ -381,6 +381,39 @@ class TestTerminalProjection:
         assert row is not None
         assert row.status is ControlStatus.WITHDRAWN
 
+    async def test_a_terminal_control_row_is_never_re_projected(
+        self, bridge: CanonicalGoalChangeBridge, control: Any, events: Any
+    ) -> None:
+        """An already-terminal control row absorbs a later canonical decision.
+
+        The loop (or an operator fence) can withdraw a control row while the
+        canonical Goal is still active. When the Goal authority then records
+        its own terminal decision the commit stands — the bridge is no
+        authority over Goals — but the projection is a no-op: the row keeps
+        the posture it already holds and no second ``goal.changed``
+        transition Event is minted for a change the loop already consumed.
+        That is the replay-idempotence the store contract names, and it is
+        what makes an at-least-once caller safe here.
+        """
+        _, store = events
+        goal = await bridge.create_goal(
+            workspace_id="ws-1", project_id="pj-1", agent_id="agent-1", draft=draft()
+        )
+        await control.cancel_goal(goal.goal_id, "stale fence withdrew the row")
+
+        moved = await bridge.transition_goal(
+            goal.goal_id, GoalStatus.SATISFIED, expected_revision=1, actor="owner"
+        )
+        assert moved.status == GoalStatus.SATISFIED
+
+        row = await control.get_goal(goal.goal_id)
+        assert row is not None
+        assert row.status is ControlStatus.WITHDRAWN
+        transition_event = goal_changed_event_id(
+            goal.goal_id, "transition", f"{GoalStatus.SATISFIED}:{moved.updated_at.isoformat()}"
+        )
+        assert await store.get(transition_event) is None
+
     async def test_illegal_transition_never_touches_the_control_plane(
         self, bridge: CanonicalGoalChangeBridge, control: Any
     ) -> None:
@@ -476,3 +509,90 @@ class TestSettleGoalStoreContract:
         await control.cancel_goal("g-1", "done differently")
         row = await control.settle_goal("g-1")
         assert row.status is ControlStatus.WITHDRAWN
+
+
+# ---------------------------------------------------------------------------
+# AC — enrollment survives the twin-writer race the seam is built for
+# ---------------------------------------------------------------------------
+
+
+class _ConflictingControlStore:
+    """A control twin whose enrollment loses a twin-writer race.
+
+    ``create_goal`` raises the conflict the store contract names. With
+    ``row_landed`` the racing writer's row is there to adopt; without it the
+    conflict is a genuine store failure the bridge must not swallow. Every
+    other member delegates unchanged, so the seam around the conflict is the
+    real one rather than a fake.
+    """
+
+    def __init__(self, inner: Any, *, row_landed: bool) -> None:
+        self._inner = inner
+        self._row_landed = row_landed
+        self.conflicts = 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def create_goal(self, goal: ControlGoal) -> ControlGoal:
+        self.conflicts += 1
+        if self._row_landed:
+            await self._inner.create_goal(goal)
+        raise GoalReconciliationError(f"goal {goal.goal_id!r} is already enrolled")
+
+
+class TestEnrollmentSurvivesATwinWriterRace:
+    """`_enroll` adopts the row a racing writer landed instead of failing a
+    change the canonical store already committed — and refuses to swallow a
+    conflict that left no row to adopt."""
+
+    async def test_a_conflicting_enrollment_adopts_the_row_and_completes(
+        self, goals: CanonicalGoalStore, control: Any, events: Any
+    ) -> None:
+        publisher, store = events
+        racing = _ConflictingControlStore(control, row_landed=True)
+        bridge = CanonicalGoalChangeBridge(goals, racing, publisher)
+
+        goal = await bridge.create_goal(
+            workspace_id="ws-1",
+            project_id="pj-1",
+            agent_id="agent-1",
+            draft=draft(),
+            goal_id="g-race",
+        )
+        assert racing.conflicts == 1
+
+        row = await control.get_goal(goal.goal_id)
+        assert row is not None
+        assert row.owning_agent_id == "agent-1"
+        # The rest of the seam still ran: the wake and the canonical Event are
+        # the durable facts a restart reconstructs from, so an adopted
+        # enrollment must not cost the Goal its discovery.
+        wakes = await control.pending_wakes(goal.goal_id)
+        assert [wake.correlation_id for wake in wakes] == [
+            goal_changed_event_id(goal.goal_id, "created", goal.created_at.isoformat())
+        ]
+        assert await store.get(wakes[0].correlation_id) is not None
+
+    async def test_a_conflict_with_no_row_is_loud_and_leaves_the_commit(
+        self, goals: CanonicalGoalStore, control: Any, events: Any
+    ) -> None:
+        publisher, _ = events
+        racing = _ConflictingControlStore(control, row_landed=False)
+        bridge = CanonicalGoalChangeBridge(goals, racing, publisher)
+
+        # Matched on the conflict itself: a swallowed adoption surfaces later
+        # as an "unknown Goal" failure from the wake write, which would let a
+        # bridge that hides the real store failure still look loud.
+        with pytest.raises(GoalReconciliationError, match="already enrolled"):
+            await bridge.create_goal(
+                workspace_id="ws-1",
+                project_id="pj-1",
+                agent_id="agent-1",
+                draft=draft(),
+                goal_id="g-lost",
+            )
+        # Persist-first and loud: the canonical commit stands — the caller's
+        # retry re-adopts it — and no half-written control state survives.
+        assert await goals.get_goal("g-lost") is not None
+        assert await control.get_goal("g-lost") is None
