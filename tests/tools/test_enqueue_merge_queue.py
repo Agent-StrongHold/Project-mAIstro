@@ -35,6 +35,7 @@ def candidate(enqueue: ModuleType, **overrides: object):
         "base_sha": "base123",
         "state": "open",
         "draft": False,
+        "claim_stake": False,
         "auto_merge_requested": False,
     }
     values.update(overrides)
@@ -46,6 +47,7 @@ def raw_pr(**overrides: object) -> dict[str, object]:
         "number": 568,
         "state": "open",
         "draft": False,
+        "body": "Ready for review.",
         "head": {"sha": "abc123"},
         "base": {"ref": "develop", "sha": "base123"},
         "auto_merge": None,
@@ -232,12 +234,26 @@ def test_auto_merge_request_and_base_sha_are_recorded(enqueue: ModuleType) -> No
     assert parsed.base_sha == "base123"
 
 
+def test_claim_stake_marker_is_recorded_and_refused(enqueue: ModuleType) -> None:
+    for marker in (
+        "Draft auto-opened at work start (claim-stake; do not review yet).",
+        "CLAIM-STAKE: independent verification is pending",
+    ):
+        parsed = enqueue.candidate_from_pr(raw_pr(body=marker))
+        assert parsed.claim_stake
+        assert not enqueue.is_admissible(parsed, green_statuses(), policy_eligible=True)
+
+    assert not enqueue.candidate_from_pr(raw_pr(body=None)).claim_stake
+    assert not enqueue.candidate_from_pr(raw_pr(body="claim stakeholder review")).claim_stake
+
+
 def test_wrong_base_draft_closed_and_already_requested_are_refused(
     enqueue: ModuleType,
 ) -> None:
     for pr in (
         candidate(enqueue, base_ref="main"),
         candidate(enqueue, draft=True),
+        candidate(enqueue, claim_stake=True),
         candidate(enqueue, state="closed"),
         candidate(enqueue, auto_merge_requested=True),
     ):
@@ -397,6 +413,35 @@ def test_run_enqueues_green_surface(enqueue: ModuleType) -> None:
     api = GreenApi()
     assert enqueue.run(api) == 0
     assert api.enqueued
+
+
+def test_run_holds_claim_stake_before_reading_status_or_policy(enqueue: ModuleType) -> None:
+    class ClaimStakeApi:
+        def __init__(self) -> None:
+            self.enqueued = False
+
+        def merge_group_runs(self):
+            return []
+
+        def open_develop_prs(self):
+            return [raw_pr(body="Draft auto-opened (claim-stake; do not review yet).")]
+
+        def pull_request(self, number: int):
+            return raw_pr(body="Draft auto-opened (claim-stake; do not review yet).")
+
+        def statuses(self, sha: str):
+            raise AssertionError("claim-stake must be held before status evidence")
+
+        def policy_assessment(self, current):
+            raise AssertionError("claim-stake must not reach policy assessment")
+
+        def enqueue(self, current):
+            self.enqueued = True
+            return "accepted"
+
+    api = ClaimStakeApi()
+    assert enqueue.run(api) == 0
+    assert not api.enqueued
 
 
 def test_run_does_not_repeat_an_existing_auto_merge_request(enqueue: ModuleType) -> None:
