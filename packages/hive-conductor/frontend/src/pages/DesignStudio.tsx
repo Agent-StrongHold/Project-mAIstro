@@ -93,7 +93,7 @@ type PersistedFixedPageArtifact = {
 // reviewed sink stays the only one.
 import { useSearchParams } from "react-router-dom";
 import { SanitizedVisualArtifact } from "../lib/visualArtifactRenderer";
-import { deriveFenceBar, deriveLineage, deriveRubricPanel, deriveScoreboard, deriveSpine, deriveWaves, extractJudgedArtifact, fenceAnswerPayload, fenceForRun, packArtifactView, SPINE_PHASES, type FencePause, type LoopRunEvidence } from "../lib/designLoopHost";
+import { deriveFenceBar, deriveLineage, deriveRubricPanel, deriveScoreboard, deriveSpine, deriveTimeTravelRows, deriveWaves, extractJudgedArtifact, fenceAnswerPayload, fenceForRun, forkReasonPayload, packArtifactView, parseTimeTravelInspection, parseTimeTravelTimeline, SPINE_PHASES, type FencePause, type LoopRunEvidence, type TimeTravelInspection, type TimeTravelTimeline } from "../lib/designLoopHost";
 
 function isPersistedArtifact(value: unknown): value is PersistedFixedPageArtifact {
   return (
@@ -212,8 +212,18 @@ export default function DesignStudio() {
   // records only — the loop this page opened (#988) or the ?run= deep link
   // (the same seam the Run inspector deep-links with). Nothing is kept in
   // browser storage: a refresh re-derives the identity from the APIs.
-  const [searchParams] = useSearchParams();
-  const loopRunId = openLoop?.run.run_id ?? searchParams.get("run");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const runParam = searchParams.get("run");
+  const openLoopRunId = openLoop?.run.run_id ?? null;
+  // The ?run= param names the Run to show whenever it differs from the loop
+  // trio this page minted or restored (#988): the deep link into the
+  // inspection seam, and the fork child affordance (tt-open-child) after a
+  // fork made in the in-page loop flow. The URL wins — the child opens in
+  // place instead of the host re-showing the parent — while the opened trio
+  // stays truthfully on its own records; minting a new loop clears a stale
+  // deep link, because the mint is the act of choosing what to show.
+  const loopRunId =
+    runParam !== null && runParam !== openLoopRunId ? runParam : (openLoopRunId ?? runParam);
 
   useEffect(() => {
     let cancelled = false;
@@ -400,6 +410,12 @@ export default function DesignStudio() {
         policy,
       });
       setOpenLoop({ goal, brief, run });
+      setSearchParams((prev) => {
+        if (!prev.get("run")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("run");
+        return next;
+      }, { replace: true });
       setLoopMessage("Loop open. These ids are the canonical records; refresh restores them from the APIs.");
     } catch (err) {
       // A failed mint is reported as what it is. No partial loop is claimed:
@@ -678,6 +694,25 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
   const [fenceBusy, setFenceBusy] = useState(false);
   const [fenceResult, setFenceResult] = useState<string | null>(null);
 
+  // Time travel (#1615): every position is re-read from the canonical
+  // time-travel API (#1612 load/fork). The browser keeps only the selected
+  // sequence and the latest answers — never a snapshot store of loop state.
+  const [, setSearchParams] = useSearchParams();
+  const [ttTimeline, setTtTimeline] = useState<TimeTravelTimeline | null>(null);
+  const [ttFailure, setTtFailure] = useState<{ runId: string; cause: string } | null>(null);
+  const [ttSelected, setTtSelected] = useState<number | null>(null);
+  // The sequence the latest inspection click asked for. A slower, earlier
+  // answer must never overwrite a newer selection's evidence, so every
+  // settlement (including errors) is discarded once superseded.
+  const ttRequestedRef = useRef<number | null>(null);
+  const [ttInspection, setTtInspection] = useState<TimeTravelInspection | null>(null);
+  const [ttInspectStatus, setTtInspectStatus] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
+  const [ttInspectCause, setTtInspectCause] = useState<string | null>(null);
+  const [forkReason, setForkReason] = useState("");
+  const [forkBusy, setForkBusy] = useState(false);
+  const [forkResult, setForkResult] = useState<string | null>(null);
+  const [forkedChild, setForkedChild] = useState<string | null>(null);
+
   const load = useCallback(
     async (): Promise<{ detail: LoopRunEvidence; pending: unknown; fenceCause: string | null }> => {
       // frontend-api-routes: /v1/dag-runs/{id} is the shared inspection seam —
@@ -732,6 +767,100 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
     return artifact ? packArtifactView(artifact) : null;
   }, [evidence, fence]);
   const packKinds = useMemo(() => new Set(packs.flatMap((pack) => pack.artifact_kinds)), [packs]);
+
+  // The timeline is read once the Run evidence is ready, and re-read on every
+  // install of that evidence — including the fresh evidence the fence accept
+  // handler installs after the decision is persisted, so the fence decision
+  // and the moved event positions become inspectable without remounting the
+  // page. Positions move only when canonical evidence is read, never on a
+  // timer (#286/#465). The display status is derived from which Run the
+  // installed answer belongs to: an answer for another Run (or none yet) is
+  // "loading", so no stale timeline is presented as this Run's.
+  useEffect(() => {
+    if (evidenceStatus !== "ready") return;
+    let cancelled = false;
+    // frontend-api-routes: /v1/dag-runs/{id}/time-travel is the #1615 timeline
+    // projection of the #1612 durable event sequence — the same canonical
+    // spine the inspection seam reads, never a client-side history.
+    apiGet<unknown>(`/v1/dag-runs/${encodeURIComponent(runId)}/time-travel`)
+      .then((raw) => {
+        if (cancelled) return;
+        const parsed = parseTimeTravelTimeline(raw);
+        if (!parsed) {
+          setTtTimeline(null);
+          setTtFailure({ runId, cause: "the time-travel answer was malformed; no timeline is shown rather than an invented history" });
+          return;
+        }
+        setTtTimeline(parsed);
+        setTtFailure(null);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setTtTimeline(null);
+        setTtFailure({ runId, cause: err instanceof ApiError ? `HTTP ${err.status} from ${err.path}: ${err.message}` : err instanceof Error ? err.message : String(err) });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [runId, evidenceStatus, evidence]);
+
+  const ttStatus: "loading" | "ready" | "unavailable" =
+    ttFailure && ttFailure.runId === runId ? "unavailable"
+      : ttTimeline && ttTimeline.run_id === runId ? "ready"
+        : "loading";
+  const ttCause = ttFailure && ttFailure.runId === runId ? ttFailure.cause : null;
+
+  const ttRows = useMemo(() => (ttTimeline ? deriveTimeTravelRows(ttTimeline) : []), [ttTimeline]);
+
+  async function stepTo(sequence: number): Promise<void> {
+    ttRequestedRef.current = sequence;
+    setTtSelected(sequence);
+    setTtInspectStatus("loading");
+    setTtInspectCause(null);
+    try {
+      // frontend-api-routes: /v1/dag-runs/{id}/time-travel/{n} is the #1612
+      // load at position n — inspect-only, writes nothing, starts no work.
+      const raw = await apiGet<unknown>(`/v1/dag-runs/${encodeURIComponent(runId)}/time-travel/${sequence}`);
+      if (ttRequestedRef.current !== sequence) return;
+      const parsed = parseTimeTravelInspection(raw);
+      if (!parsed) {
+        setTtInspection(null);
+        setTtInspectStatus("unavailable");
+        setTtInspectCause("the inspection answer was malformed; no view is shown rather than a reconstructed state");
+        return;
+      }
+      setTtInspection(parsed);
+      setTtInspectStatus("ready");
+    } catch (err) {
+      if (ttRequestedRef.current !== sequence) return;
+      setTtInspection(null);
+      setTtInspectStatus("unavailable");
+      setTtInspectCause(err instanceof ApiError ? `HTTP ${err.status} from ${err.path}: ${err.message}` : err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function forkAtSelected(): Promise<void> {
+    if (ttSelected === null || forkBusy) return;
+    const payload = forkReasonPayload(forkReason);
+    if (!payload) {
+      setForkResult("A fork requires a non-blank reason: it is the durable answer to why this variant exists.");
+      return;
+    }
+    setForkBusy(true);
+    setForkResult(null);
+    try {
+      // frontend-api-routes: /v1/dag-runs/{id}/time-travel/{n}/fork is the
+      // #1612 fork — a QUEUED child Run with the reason in its provenance.
+      // The source Run is never written and no work starts here.
+      const receipt = await apiPost<{ child_run_id: string }>(`/v1/dag-runs/${encodeURIComponent(runId)}/time-travel/${ttSelected}/fork`, payload);
+      setForkedChild(receipt.child_run_id);
+      setForkResult(`Forked child Run ${receipt.child_run_id} at sequence ${ttSelected} — queued, no work started. The source timeline above stays visible and unchanged.`);
+    } catch (err) {
+      setForkResult(err instanceof ApiError ? `Fork failed: ${err.message} (HTTP ${err.status} from ${err.path})` : `Fork failed: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setForkBusy(false);
+    }
+  }
 
   async function accept(): Promise<void> {
     if (!fence || !scoreboard || fenceBusy) return;
@@ -911,6 +1040,105 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
               </ol>
             ) : (
               <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>The inspection seam disclosed no NodeRun, Attempt, or Goal binding for this Run yet; no lineage is shown rather than an invented chain.</p>
+            )}
+          </section>
+
+          <section aria-labelledby="time-travel-title" data-testid="loop-time-travel" style={{ marginBottom: 16 }}>
+            <h3 id="time-travel-title" style={{ fontFamily: "var(--hand)", fontSize: 14, margin: "0 0 6px" }}>Time travel</h3>
+            <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: "0 0 8px" }}>Inspect any recorded event sequence of this Run and fork a child Run from it (#1615, via the #1612 durable load/fork). Positions come from the canonical timeline; inspection writes nothing, and a fork starts no work — the child is queued until explicitly resumed. Nothing is stored in the browser.</p>
+            {ttStatus !== "ready" || !ttTimeline ? (
+              <p role="status" data-testid="tt-unavailable" style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>
+                {ttStatus === "loading" ? "Reading the durable event timeline…" : `The time-travel timeline is unavailable: ${ttCause ?? "the canonical API did not answer"}. No positions are shown without the durable history.`}
+              </p>
+            ) : (
+              <div style={{ display: "grid", gap: 8 }}>
+                {ttTimeline.fork && (
+                  <p style={{ fontFamily: "var(--mono)", fontSize: 12, margin: 0 }} data-testid="tt-fork-provenance">
+                    This Run is a fork of {ttTimeline.fork.parent_run_id} at sequence {ttTimeline.fork.source_event_sequence} — reason: {ttTimeline.fork.reason}
+                  </p>
+                )}
+                {ttTimeline.cause && <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }}>{ttTimeline.cause}</p>}
+                {ttRows.length === 0 ? (
+                  <p style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", margin: 0 }} data-testid="tt-empty">No durable event positions are recorded for this Run yet — an honest empty, not an invented timeline.</p>
+                ) : (
+                  <ol aria-label="Lineage timeline keyed by event sequence" data-testid="tt-timeline" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 2 }}>
+                    {ttRows.map((row, index) => row.kind === "epoch" ? (
+                      <li key={`epoch-${row.sequence}`} data-testid="tt-row" data-sequence={row.sequence} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline", borderBottom: "1px solid var(--rule)", padding: "3px 0" }}>
+                        <button type="button" onClick={() => void stepTo(row.sequence)} aria-current={ttSelected === row.sequence ? "true" : undefined} aria-label={`Inspect event sequence ${row.sequence}`} style={{ fontFamily: "var(--mono)", fontSize: 12, fontWeight: ttSelected === row.sequence ? 700 : 400, padding: "2px 8px", borderRadius: 6, border: "1px solid var(--rule)", cursor: "pointer" }}>seq {row.sequence}</button>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{row.epoch.state_hash.slice(0, 12)}…</span>
+                        {row.epoch.recorded_at && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{row.epoch.recorded_at}</span>}
+                        {row.epoch.commit_sequence !== null && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>commit {row.epoch.commit_sequence}</span>}
+                      </li>
+                    ) : (
+                      <li key={`fence-${row.decision.node_id}-${row.decision.answered_at ?? index}`} data-testid="tt-fence-row" data-fence-decision={row.decision.decision} style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "baseline", borderBottom: "1px solid var(--rule)", padding: "3px 0", background: "var(--paper, transparent)" }}>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12, fontWeight: 600 }} data-testid="tt-fence-decision">fence {row.decision.decision}</span>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12 }}>node {row.decision.node_id}</span>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>{row.decision.answered_at ?? "answer time not disclosed"}</span>
+                        {row.decision.rubric_id && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>rubric {row.decision.rubric_id} @ r{row.decision.rubric_revision ?? "?"}</span>}
+                        {row.sequence !== null && <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>answered against seq {row.sequence}</span>}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+
+                {ttInspectStatus !== "idle" && (
+                  <div data-testid="tt-inspection" style={{ border: "1px solid var(--rule)", borderRadius: 6, padding: "8px 10px", display: "grid", gap: 4 }}>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 13, fontWeight: 600 }}>Inspect at sequence {ttSelected} (inspect-only)</span>
+                    {ttInspectStatus === "loading" && <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>Reading the durable state at this position…</span>}
+                    {ttInspectStatus === "unavailable" && <span role="alert" style={{ fontFamily: "var(--hand)", fontSize: 12 }} data-testid="tt-inspection-unavailable">{ttInspectCause}</span>}
+                    {ttInspectStatus === "ready" && ttInspection && (
+                      <>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-testid="tt-inspection-identity">
+                          {ttInspection.goal_context ? `goal ${ttInspection.goal_context.goal_id} @ r${ttInspection.goal_context.goal_revision} (admission binding)` : "no Goal binding disclosed"}
+                          {ttInspection.eval_identity ? ` · eval applied goal ${ttInspection.eval_identity.goal_id} @ r${ttInspection.eval_identity.goal_revision}, rubric ${ttInspection.eval_identity.rubric_id} @ r${ttInspection.eval_identity.rubric_revision}` : " · no eval recorded at or before this position"}
+                        </span>
+                        <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }}>state {ttInspection.state_hash.slice(0, 12)}… · {ttInspection.event_count} events in the inclusive slice{ttInspection.recorded_at ? ` · recorded ${ttInspection.recorded_at}` : ""}</span>
+                        {ttInspection.scores.length > 0 ? (
+                          <ul aria-label="Eval-on-Run scores recorded at or before this position" data-testid="tt-scores" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 2 }}>
+                            {ttInspection.scores.map((score) => (
+                              <li key={score.eval_id} style={{ fontFamily: "var(--mono)", fontSize: 12 }} data-score-dimension={score.dimension_id}>
+                                {score.dimension_id} · {score.raw_score} · {score.passed ? "passed" : "failed"} · rubric {score.rubric_id} @ r{score.rubric_revision} · attempt {score.attempt_id}
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>No eval-on-Run score was recorded at or before this position.</span>
+                        )}
+                        {ttInspection.artifact_refs.length > 0 ? (
+                          <ul aria-label="Artifact refs in the durable blackboard at this position" data-testid="tt-artifact-refs" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 2 }}>
+                            {ttInspection.artifact_refs.map((ref) => (
+                              <li key={ref.key} style={{ fontFamily: "var(--mono)", fontSize: 12 }}>{ref.key}{ref.artifact_id ? ` · ${ref.artifact_id}` : ""}</li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>No durable artifact record in the blackboard at this position.</span>
+                        )}
+                        {ttInspection.fence_decisions.length > 0 && (
+                          <span style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)" }} data-testid="tt-inspection-fences">fence decisions carried by this state: {ttInspection.fence_decisions.map((decision) => `${decision.decision}@${decision.node_id}`).join(", ")}</span>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ display: "grid", gap: 4, borderTop: "1px solid var(--rule)", paddingTop: 6 }}>
+                  <label htmlFor="tt-fork-reason" style={{ fontFamily: "var(--hand)", fontSize: 12 }}>Fork reason (required — recorded on the child Run)
+                    <textarea id="tt-fork-reason" aria-label="Fork reason" value={forkReason} onChange={(event) => setForkReason(event.target.value)} rows={2} style={{ width: "100%", boxSizing: "border-box", padding: "8px 10px", borderRadius: 8, border: "1px solid var(--rule)", fontFamily: "var(--hand)", fontSize: 13, resize: "vertical", marginTop: 4, display: "block" }} />
+                  </label>
+                  <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                    <button type="button" data-testid="tt-fork-button" disabled={ttSelected === null || forkBusy || !forkReasonPayload(forkReason)} onClick={() => void forkAtSelected()} style={{ padding: "7px 14px", borderRadius: 8, border: "1px solid var(--rule)", cursor: ttSelected !== null && !forkBusy && forkReasonPayload(forkReason) ? "pointer" : "not-allowed" }}>
+                      {forkBusy ? "Forking…" : ttSelected !== null ? `Fork at sequence ${ttSelected}` : "Fork (select a sequence first)"}
+                    </button>
+                    <span style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)" }}>{ttSelected === null ? "Select an event sequence above to inspect it and enable the fork." : "The fork creates a queued child Run; the source history stays visible and unchanged."}</span>
+                  </div>
+                  {forkResult && <p role="status" aria-live="polite" style={{ fontFamily: "var(--hand)", fontSize: 12, margin: 0 }} data-testid="tt-fork-result">{forkResult}</p>}
+                  {forkedChild && (
+                    <button type="button" data-testid="tt-open-child" onClick={() => setSearchParams((prev) => { const next = new URLSearchParams(prev); next.set("run", forkedChild); return next; })} style={{ padding: "6px 12px", borderRadius: 8, border: "1px solid var(--rule)", cursor: "pointer", justifySelf: "start" }}>
+                      Open child Run {forkedChild}
+                    </button>
+                  )}
+                </div>
+              </div>
             )}
           </section>
 

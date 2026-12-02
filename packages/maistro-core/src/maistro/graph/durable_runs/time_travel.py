@@ -414,6 +414,7 @@ if TYPE_CHECKING:
         epoch: GraphStateEpoch,
     ) -> None:
         _ = store.load_state
+        _ = store.state_timeline
         _ = store.fork_from_state
         _ = load.run_id
         _ = load.sequence
