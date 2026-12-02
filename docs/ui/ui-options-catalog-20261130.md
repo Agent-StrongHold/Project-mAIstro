@@ -311,15 +311,15 @@ complete answer; blank = not selected this round).
 
 | # | Decision | Options | Answer |
 |---|---|---|---|
-| D1 | Fleet/run overview density | A status-first table · B + fleet cockpit strip · C minimal dots | ___ |
-| D2 | Status truthfulness presentation | A faces + provenance chips · B chip tooltips · C + evidence footers | ___ |
-| D3 | Filter/navigation | A filters + saved views · B command palette · C grouped nav · D A+B · E as-is | ___ |
-| D4 | Run/NodeRun/Attempt disclosure | A master-detail slide-over · B collapse in place · C waterfall lanes | ___ |
-| D5 | Event/recovery timeline vs sketch | A canonical replaces sketch · B both, sketch demoted · C table-only | ___ |
-| D6 | Correlation IDs | A copy + paste-to-search · B readable aliases · C both | ___ |
-| D7 | Duplication accounting (#1419) | A data-account panel · B field provenance · C both | ___ |
-| D8 | Membership/scope presentation | A canonical roles verbatim · B product labels + hover · C breadcrumbs · D A+C | ___ |
-| D9 | Sequencing | A all via #65 · B quick wins independent · C per-row notes | ___ |
+| D1 | Fleet/run overview density | A status-first table · B + fleet cockpit strip · C minimal dots | **A** |
+| D2 | Status truthfulness presentation | A faces + provenance chips · B chip tooltips · C + evidence footers | **A** |
+| D3 | Filter/navigation | A filters + saved views · B command palette · C grouped nav · D A+B · E as-is | **D** |
+| D4 | Run/NodeRun/Attempt disclosure | A master-detail slide-over · B collapse in place · C waterfall lanes | **C** |
+| D5 | Event/recovery timeline vs sketch | A canonical replaces sketch · B both, sketch demoted · C table-only | **C** |
+| D6 | Correlation IDs | A copy + paste-to-search · B readable aliases · C both | **C** |
+| D7 | Duplication accounting (#1419) | A data-account panel · B field provenance · C both | **C** |
+| D8 | Membership/scope presentation | A canonical roles verbatim · B product labels + hover · C breadcrumbs · D A+C | **D** |
+| D9 | Sequencing | A all via #65 · B quick wins independent · C per-row notes | **B** |
 
 ## 7. Evidence appendix
 
@@ -379,3 +379,18 @@ All references at head `f4579ae0`; paths relative to
   repair paths (stale/unknown reader semantics, #2466 mutation checks).
 - Any implementation adds inventory deltas per the suite-inventory contract
   and keeps every new control's shipped-surface-truth disposition truthful.
+
+
+## Owner decision record (2026-12-02, relayed via fleet assistant)
+
+- D1 **A** — status-first run table
+- D2 **A** — state faces + provenance chips everywhere (truth at a glance; downgrade to B only if proven noisy)
+- D3 **D** — faceted filters + saved views AND command palette (data-finding + navigation)
+- D4 **C** — waterfall timeline lanes first (recovery reading is the product need; evidence-model timestamp fix included)
+- D5 **C** — retire sketch now, table-only interim (D4-C waterfall becomes the real timeline; avoids building it twice)
+- D6 **C** — copyable id chips AND readable aliases
+- D7 **C** — data-account panel + field provenance, panel first
+- D8 **D** — canonical roles verbatim + scope breadcrumbs
+- D9 **B** — operator-console quick wins land now against the #1036 seam; hierarchy-dependent options (D4-C, D7, D8) wait for #65
+
+Executed by the winning model from the Phase-1 leaderboard (#2619 Protocol v4) in round 2.
