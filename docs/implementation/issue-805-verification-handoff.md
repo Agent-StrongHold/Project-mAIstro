@@ -267,3 +267,41 @@ canonical Event envelope convergence), re-opening the PR conflict. This round:
   cross-plane evidence.
 
 Inventory note unchanged this round (delta stays +2; no test added or removed).
+
+## Round 7 — independent re-verification at `55dea736d` (2026-12-02)
+
+The merge-queue evaluation still reported `exact-debt-ledger: failure` against
+PR #2642's pushed head `5c0793693` — a head the lane outlived three repair
+rounds ago (workers cannot push, so the PR ref trails the local branch). This
+round re-proves every claim at the current head against the *current* develop
+tip, without assuming any earlier round's word:
+
+- Develop has not moved: `origin/develop` tip is still `a51b1ad3a` and
+  `git merge-base HEAD origin/develop` = `a51b1ad3a` — the Round-6 merge
+  (`956b557fe`) already resolved the conflict block; no new merge needed.
+- `exact-debt-ledger` re-run at CI's exact vulture-ratchet.yml/quality.yml
+  argv (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`)
+  at `55dea736d`: exit 0, 1210 reviewed identities == 1210 findings,
+  unclassified 0, never_allowlist 0, base resolves to `a51b1ad3a`.
+  `git diff --numstat origin/develop -- quality/` empty (no ledger delta).
+  No amendment required; the failure verdict is stale relative to the branch.
+- Salvage review of the prior block ("worker left uncommitted work"): the only
+  untracked artifact is the prior worker's driver-facing `final_result.json`
+  (mirrored verbatim in job `4841754e`'s `result.json`). It is not repo work;
+  preserved untracked, not committed.
+- Full goals suite re-run: 223 passed / 24 skipped. Seam + lineage +
+  reconciliation-decision tests re-run explicitly (container seam, subgoal
+  lineage, decision suite): 103 passed / 1 skipped.
+- Negative proof re-executed at this head: terminal fence removed in
+  `production.py` -> `test_a_terminal_canonical_goal_refuses_physical_admission`
+  FAILS; restored byte-identical (sha256 `125dc4aa…` before == after,
+  `git status` clean) -> 21 passed.
+- `check-execution-lifecycles.py`: 19/19 classified (3 CANONICAL), exit 0 —
+  no second execution lifecycle; the `GoalRun*` grep hits are the admission
+  port `GoalRunAdmitter`, not a lifecycle vocabulary.
+- Enrollment seam re-confirmed: `CanonicalGoalChangeBridge` composed at
+  `packages/maistro-core/src/maistro/container.py:3393` beneath the scoped
+  canonical Goal store; `test_create_container_activates_the_goal_change_seam`
+  passing.
+
+Inventory note unchanged this round (delta stays +2; no test added or removed).
