@@ -17,12 +17,12 @@ window must therefore send distinct explicit keys; derivation cannot
 distinguish intentions that are indistinguishable on the wire.
 
 **The scope.** The textual key is hashed together with the authenticated
-principal, the effective Workspace, and the admission action
+principal, the effective Workspace and Project, and the admission action
 (``admission_scope_key``). The digest is length-prefixed per part, so no two
-distinct tuples can produce one scope: a key cannot collide across principals
-or Workspaces, and a caller resolving a key computes a scope that only ever
-names claims made under the same principal — another caller's Run is not
-merely forbidden, it is unaddressable.
+distinct tuples can produce one scope: a key cannot collide across principals,
+Workspaces, or Projects, and a caller resolving a key computes a scope that
+only ever names claims made under the same principal — another caller's Run is
+not merely forbidden, it is unaddressable.
 
 **The fingerprint.** Every claim records a fingerprint of the client-meaningful
 payload (everything except ``user_id``, which authentication owns, and the key
@@ -43,30 +43,48 @@ minutes, not a lifetime deduplication ledger.
 **Concurrency.** The claim is an INSERT against a primary key, not a
 check-then-set: two identical submissions racing — two tabs, two replicas —
 meet at one durable row, and the loser replays the winner's outcome or waits
-for it (:class:`Pending`) rather than minting a second Run. A claim that is
-still pending holds a short lease (:data:`PENDING_LEASE`); a claim whose owner
-died before admitting is taken over once the lease lapses, so a crash mid-
-admission stays retryable. That lease is a bounded-stall assumption: admission
-is a couple of store round trips, so a claim pending longer than the lease
-means its owner is gone.
+for it (:class:`Pending`) rather than minting a second Run.
 
-**Failure ordering.** ``claim -> admit -> complete``, and ``release`` on any
-admission failure, keep the two honest cases honest: failing before the Run
-exists releases the claim, so the retry mints fresh; failing ambiguously
-*after* the Run exists (process death between ``admit`` and ``complete``)
-leaves a replayable claim only if ``complete`` landed — the milliseconds
-between the two commits are the same two-commit window
-``TaskRunAdmitter.admit`` already documents for the Run/receipt pair, and
-orphaned Runs from that window are #1114's recovery to find, not this
-contract's to hide.
+**Claimant fencing.** Every claim carries a random ``claim_token`` minted when
+the claim is won, and every claimant-owned write — ``begin``, ``complete``,
+``release`` — is guarded on it. A claimant that was stalled past the pending
+lease and superseded cannot stamp its outcome onto the thief's row, and cannot
+release the thief's claim either: the write simply does not land, and the
+superseded submitter compensates (the queue cancels the Run it minted into a
+lost claim) instead of silently renaming the winner's admission.
+
+**Failure ordering.** ``claim -> begin -> admit -> complete``, and ``release``
+on any admission failure. ``begin`` announces the receipt id *before* the Run
+is minted, and that announcement is what makes the ambiguous window decidable:
+a claimant that dies between minting the Run and recording it leaves a begun
+claim whose lease lapses, and the next submitter resolves it by *discovery* —
+the Run's provenance names the announced receipt (``#41`` stamps it at admit),
+so ``find_run_by_task_receipt`` finds a minted Run and ``resolve_run`` records
+it on the claim (:class:`Replayed`, no duplicate), while a receipt no Run names
+was never minted durably and the claim is safely taken over. A failure before
+the Run exists releases the claim, so the retry mints fresh. The one window
+discovery cannot see is a Run minted and then *archived* cold — hours old,
+long past any retry — and a Run orphaned before its receipt was ever enqueued
+remains #1114's recovery to execute; what this contract guarantees is that the
+*admission* resolves to at most one standing Run.
 
 **Not a process-local cache** (the issue's stop condition). The durable
 backends — :class:`PgTaskIdempotencyStore` for a replica-shareable deployment,
 :class:`SqliteTaskIdempotencyStore` for the single-conductor homelab — put the
 claim in the same database tier the Run spine itself selected, so a restart or
-a replica handoff resolves retries identically. The in-memory store exists for
-the no-database deployment, exactly as the in-memory Run store does; there it
-is the deployment's durability tier, not a cache in front of a durable one.
+a replica handoff resolves retries identically. Wiring asks the spine's own
+question (:func:`maistro.runs.wiring.spine_is_migrated`) before landing claims
+on a configured PostgreSQL pool, because a claim tier *more* durable than the
+Runs it names is its own duplication hazard: a claim that survives a restart
+beside an ephemeral spine replays a receipt whose Run died, and the retry
+believes work was admitted that no longer exists. On a spine-ready pool the
+claims table is provisioned at wire time (``ensure_schema``) — migration 038
+need not have run yet — and a provisioning failure there fails the wiring
+rather than degrading: beside a durable spine, process-local claims would be
+the one tier that forgets, minting a second Run for the first retried
+submission. The in-memory store exists for the no-database deployment,
+exactly as the in-memory Run store does; there it is the deployment's
+durability tier, not a cache in front of a durable one.
 """
 
 from __future__ import annotations
@@ -77,12 +95,28 @@ import json
 import logging
 import sqlite3
 import time
+import uuid
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from maistro.observability.metrics import registry
+from maistro.observability.metrics import (
+    PostgresFetchRow,
+    postgres_table_sample,
+    publish_retention_table_health,
+    registry,
+    retention_health_probe_due,
+    sqlite_table_sample,
+)
+from maistro.runs import (
+    AdmissionAssessment,
+    AdmissionBinding,
+    CanonicalJsonObject,
+    LegacyAdmissionRecord,
+)
+from maistro.tasks import admission_generation
 from maistro.tasks.models import TaskCreate
+from maistro.types.errors import ConfigError
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     import asyncpg
@@ -115,7 +149,7 @@ DEFAULT_REPLAY_WINDOW = timedelta(hours=24)
 
 #: How long a *pending* (not yet admitted) claim blocks a second submitter
 #: before that submitter may take the claim over. Bounds the wait a loser
-#: spends on a winner that died mid-admission; admission itself is two store
+#: spends on a winner that died mid-admission; admission itself is a few store
 #: round trips, so anything this side of half a minute is a corpse.
 PENDING_LEASE = timedelta(seconds=30)
 
@@ -175,8 +209,9 @@ class IdempotencyPendingTimeout(RuntimeError):
     """A concurrent twin held the pending claim past every bounded wait.
 
     Not the takeover path — that fires at ``PENDING_LEASE`` — but a twin that
-    kept re-claiming through it. Raising is the honest answer; the caller's
-    retry reconciles against whatever the twin actually admitted.
+    kept re-claiming through it, or a superseded submitter whose winner never
+    recorded an outcome. Raising is the honest answer; the caller's retry
+    reconciles against whatever the twin actually admitted.
     """
 
 
@@ -219,19 +254,32 @@ def request_fingerprint(request: TaskCreate) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def admission_scope_key(*, principal: str, workspace_id: str, action: str, key: str) -> str:
+def admission_scope_key(
+    *,
+    principal: str,
+    workspace_id: str,
+    action: str,
+    key: str,
+) -> str:
     """The storage key one submission claims under, and the collision answer.
 
     Every scope component is length-prefixed before the join, so the tuple ->
     digest mapping is injective: no choice of principal, Workspace, action or
     key can produce another tuple's digest, which is what makes cross-tenant
-    collision structurally impossible rather than merely unlikely. The
-    principal inside the digest is also what keeps another caller from
-    *resolving* a claim it did not make — it computes a different scope and
-    finds nothing, and the Run behind someone else's claim is reachable only
-    through its owner-scoped read paths.
+    collision structural rather than merely unlikely. The principal inside the
+    digest is also what keeps another caller from *resolving* a claim it did
+    not make — it computes a different scope and finds nothing, and the Run
+    behind someone else's claim is reachable only through its owner-scoped read
+    paths. This v1 tuple is a durable replay contract: a Run's Project is
+    provenance, not a new admission-scope component.
     """
-    parts = (IDEMPOTENCY_SCOPE_DOMAIN, principal, workspace_id, action, key)
+    parts = (
+        IDEMPOTENCY_SCOPE_DOMAIN,
+        principal,
+        workspace_id,
+        action,
+        key,
+    )
     framed = "\x1f".join(f"{len(part)}:{part}" for part in parts)
     return hashlib.sha256(framed.encode("utf-8")).hexdigest()
 
@@ -270,32 +318,59 @@ def normalize_idempotency_key(*candidates: str | None) -> str | None:
 class AdmissionRecord:
     """One durable claim: who admitted what, under which outcome, until when.
 
-    ``request`` is the canonical TaskCreate JSON as admitted (owner filled
-    in), which is what lets a replay reconstruct the original receipt after a
-    restart has emptied the queue's in-memory tasks.
+    ``request`` is the canonical TaskCreate JSON as admitted (owner and, when
+    the caller supplied one, the explicit key filled in), which is what lets a
+    replay reconstruct the original receipt after a restart has emptied the
+    queue's in-memory tasks. ``claim_token`` fences the claimant-owned writes;
+    ``task_id`` is announced by ``begin`` *before* the Run is minted, and
+    ``completed_at_us`` is stamped once by an outcome writer — ``complete``,
+    ``resolve_run``, or the joint-commit bind — its presence, not ``task_id``'s,
+    is what makes an outcome final and replayable.
     """
 
+    claim_token: str
     fingerprint: str
     request: str
     task_id: str | None
     run_id: str | None
+    completed_at_us: int
     created_at_us: int
     expires_at_us: int
     lease_expires_at_us: int
 
     @property
-    def admitted(self) -> bool:
-        """Whether the admission this claim reserves has produced its receipt.
+    def begun(self) -> bool:
+        """Whether the receipt id was announced (``begin`` landed).
 
-        ``task_id`` is written only by ``complete``, so its presence is the
-        claim's own record that the Run exists and the outcome is replayable.
+        A begun claim names the receipt its owner is minting — the handle the
+        ambiguous-window discovery resolves a Run by — but the outcome is not
+        final until ``complete`` lands.
         """
         return self.task_id is not None
+
+    @property
+    def admitted(self) -> bool:
+        """Whether the admission this claim reserves has produced its outcome.
+
+        ``completed_at_us`` is written only by the outcome writers —
+        ``complete``, ``resolve_run``, and the joint-commit bind — so its
+        presence is the claim's own record that the outcome is final and
+        replayable — a receipt (``task_id``) and, when the spine is wired, the
+        Run behind it.
+        """
+        return self.completed_at_us != 0
 
 
 @dataclass(frozen=True)
 class Claimed:
-    """This caller owns the admission: proceed, then ``complete`` or ``release``."""
+    """This caller owns the admission: proceed, then ``complete`` or ``release``.
+
+    ``token`` is the claimant fence every subsequent write must present; a
+    claimant superseded past the pending lease holds a token the row no longer
+    answers to.
+    """
+
+    token: str
 
 
 @dataclass(frozen=True)
@@ -312,7 +387,22 @@ class Pending:
     record: AdmissionRecord
 
 
-_AssessmentKind = Literal["mismatch", "replayed", "pending", "takeover"]
+@dataclass(frozen=True)
+class Ambiguous:
+    """A begun claim whose lease lapsed: its owner may have died anywhere.
+
+    This is the one outcome the store cannot classify alone. The receipt was
+    announced (``begin``) but the outcome never landed, so the owner died
+    either before minting the Run — safe to take the claim over — or after,
+    in which case minting again would duplicate logical work. The caller
+    resolves the ambiguity by discovery (does any Run name the announced
+    receipt?) and then either ``resolve_run`` or ``take_over_resolved``.
+    """
+
+    record: AdmissionRecord
+
+
+_AssessmentKind = Literal["mismatch", "replayed", "pending", "ambiguous", "takeover"]
 
 
 def _assess(record: AdmissionRecord, *, fingerprint: str, now_us: int) -> _AssessmentKind:
@@ -335,17 +425,93 @@ def _assess(record: AdmissionRecord, *, fingerprint: str, now_us: int) -> _Asses
     if record.admitted:
         return "replayed"
     if record.lease_expires_at_us <= now_us:
-        return "takeover"
+        # A pending claim with no announced receipt whose lease lapsed means a
+        # dead owner that never got as far as minting: take it over. A *begun*
+        # claim is ambiguous — the owner may have died after minting — and the
+        # caller must resolve that by discovery, not by takeover.
+        return "ambiguous" if record.begun else "takeover"
     return "pending"
+
+
+def _generation_read_verdict(
+    record: AdmissionRecord, *, fingerprint: str, now_us: int
+) -> _AssessmentKind | None:
+    """The #1852 replay-generation classifier's verdict for one live claim row.
+
+    Stage-1 consumption wiring of the M1-B1 coordination contract
+    (``docs/coordination/41-draft.md``): the identity vocabulary published from
+    :mod:`maistro.runs` (#1851) and the read-side classifier in
+    :mod:`maistro.tasks.admission_generation` (#1852) become the claim loop's
+    first reader of an existing row, without changing one live decision. The
+    row is decoded into the exact :class:`LegacyAdmissionRecord` shape — every
+    shipped claim is a pre-generation row, so the classifier sees the legacy
+    record it governs — and its verdict is returned only where it provably
+    coincides with :func:`_assess`:
+
+    - ``REPLACE_EXPIRED`` (inclusive expiry, whatever the payload) is the live
+      ``"takeover"``: the write-side guard owns the takeover, the classifier
+      only agrees the row is over;
+    - ``MISMATCH`` (unexpired, different payload) is the live 409 class;
+    - ``REPLAYED`` (unexpired, matching payload, ``task_id``/``run_id`` pair)
+      is the live ``"replayed"``: every writer that completes that pair —
+      ``complete``, ``resolve_run``, and the joint-commit bind
+      (``pg_admission``'s ``_BIND_SQL``) — stamps ``completed_at`` in the same
+      write, so a decoded bound row is exactly the row ``_assess`` calls
+      admitted.
+
+    Everything else — ``None`` here — defers to :func:`_assess`. The legacy
+    lease-state domain (pending, lapsed unbound, begun ambiguous) stays the
+    live flow's until the #1845 fence repair makes unbound rows
+    generation-fenced; the classifier deliberately answers
+    ``LEGACY_UNRESOLVED`` there, which today must not change any verdict. A
+    row the exact DTO constructors refuse (a shape #1851 does not describe,
+    e.g. a request string that is not one JSON object) also defers: the claim
+    flow gains no new failure mode from a row it already serves. Only the
+    classifier's documented ``ValueError`` is caught; anything else is a bug
+    and surfaces.
+
+    This is a read-side thread only. No takeover, release, binding or expiry
+    write consults this function, no generation or owner token is minted or
+    compared here, and the canonical Run remains the authoritative
+    post-admission state.
+    """
+    try:
+        binding: AdmissionBinding | None = None
+        if record.task_id is not None and record.run_id is not None:
+            binding = AdmissionBinding(run_id=record.run_id, receipt_id=record.task_id)
+        legacy = LegacyAdmissionRecord(
+            fingerprint=record.fingerprint,
+            request_snapshot=CanonicalJsonObject(record.request),
+            created_at_us=record.created_at_us,
+            expires_at_us=record.expires_at_us,
+            lease_expires_at_us=record.lease_expires_at_us,
+            binding=binding,
+        )
+        assessment = admission_generation._assess(legacy, fingerprint=fingerprint, now_us=now_us)
+    except ValueError:
+        # Not a row the #1851 vocabulary describes, or input the classifier's
+        # contract refuses: the live assessment is the only authority here.
+        return None
+    if assessment is AdmissionAssessment.REPLACE_EXPIRED:
+        return "takeover"
+    if assessment is AdmissionAssessment.MISMATCH:
+        return "mismatch"
+    if assessment is AdmissionAssessment.REPLAYED:
+        return "replayed"
+    return None
 
 
 def _takeover_guard_holds(record: AdmissionRecord, now_us: int) -> bool:
     """The in-memory twin of the takeover statements' WHERE clause — one
     predicate, spelled twice because one runs in SQL and one in Python. The
     behavioral tests exercise both; a divergence shows up as a backend that
-    replays where the other takes over."""
+    replays where the other takes over. The guard permits a lapsed claim whose
+    outcome never landed, *begun or not*; safety for the begun case comes from
+    the caller having resolved the ambiguity by discovery first — the guard
+    cannot run discovery, so it refuses nothing the caller has decided.
+    """
     return record.expires_at_us <= now_us or (
-        record.task_id is None and record.lease_expires_at_us <= now_us
+        record.completed_at_us == 0 and record.lease_expires_at_us <= now_us
     )
 
 
@@ -361,7 +527,7 @@ class TaskIdempotencyStore(Protocol):
         request: str,
         now: datetime,
         replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
-    ) -> Claimed | Replayed | Pending:
+    ) -> Claimed | Replayed | Pending | Ambiguous:
         """Reserve the admission named by ``scope_key``.
 
         Raises :class:`IdempotencyKeyMismatch` when an unexpired claim under
@@ -369,12 +535,60 @@ class TaskIdempotencyStore(Protocol):
         """
         ...
 
-    async def complete(self, scope_key: str, *, task_id: str, run_id: str | None) -> bool:
-        """Record the admitted outcome on this caller's own pending claim."""
+    async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
+        """Announce the receipt id this claimant is about to admit.
+
+        Written *before* the Run is minted so a claimant that dies mid-admission
+        leaves behind the handle discovery resolves a minted Run by. False when
+        the fence refuses: the claim was superseded or already begun.
+        """
         ...
 
-    async def release(self, scope_key: str) -> bool:
-        """Give a failed admission's claim back: the submission stays retryable."""
+    async def complete(
+        self, scope_key: str, *, token: str, task_id: str, run_id: str | None
+    ) -> bool:
+        """Record the admitted outcome on this caller's own claim.
+
+        False when the fence refuses — a superseded claimant's outcome must
+        never stamp another claimant's row — or when an outcome already landed.
+        """
+        ...
+
+    async def resolve_run(self, scope_key: str, *, task_id: str, run_id: str) -> bool:
+        """Record a Run found by ambiguous-window discovery onto its claim.
+
+        Not claimant-fenced deliberately: discovery proved the Run names this
+        claim's announced receipt, so recording it is writing down a fact, not
+        a claimant acting. False when the claim moved on meanwhile.
+        """
+        ...
+
+    async def release(self, scope_key: str, *, token: str) -> bool:
+        """Give a failed admission's claim back: the submission stays retryable.
+
+        Allowed until the outcome lands — a begun admission that failed before
+        the Run exists releases too — and refused for a superseded claimant.
+        """
+        ...
+
+    async def take_over_resolved(
+        self,
+        scope_key: str,
+        *,
+        task_id: str,
+        fingerprint: str,
+        request: str,
+        now: datetime,
+        replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
+    ) -> Claimed | None:
+        """Take over an ambiguous claim whose discovery resolved to no Run.
+
+        The caller has proven — discovery found no Run naming the announced
+        receipt, or there is no spine to discover under — that the receipt was
+        never minted durably, so minting fresh duplicates nothing. Fenced on
+        the announced ``task_id``: a row that moved on is not ours to take, and
+        None is the answer.
+        """
         ...
 
     async def get(self, scope_key: str) -> AdmissionRecord | None: ...
@@ -385,14 +599,14 @@ class TaskIdempotencyStore(Protocol):
 
 
 class _ClaimFlow:
-    """The claim protocol every backend shares, over four storage primitives.
+    """The claim protocol every backend shares, over storage primitives.
 
-    Subclasses provide insert/read/take-over/complete/release/purge for their
-    dialect; this class owns the check-conflict-classify-take-over loop so the
-    three backends cannot drift on what a racing retry does. The loop is
-    bounded because a guard the ``_assess`` twin disagrees with would
-    otherwise spin forever: every refusal to take over is followed by a fresh
-    read, and a bounded number of those is enough for any correct guard.
+    Subclasses provide insert/read/take-over/resolve/begin/complete/release/
+    purge for their dialect; this class owns the check-conflict-classify-take-
+    over loop so the three backends cannot drift on what a racing retry does.
+    The loop is bounded because a guard the ``_assess`` twin disagrees with
+    would otherwise spin forever: every refusal to take over is followed by a
+    fresh read, and a bounded number of those is enough for any correct guard.
     """
 
     #: Read-modify-write rounds before giving up and reporting Pending.
@@ -413,7 +627,7 @@ class _ClaimFlow:
         request: str,
         now: datetime,
         replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
-    ) -> Claimed | Replayed | Pending:
+    ) -> Claimed | Replayed | Pending | Ambiguous:
         # Before the claim, not after: a request cancelled mid-purge must not
         # leave behind a pending claim it already won and nobody will release.
         await self._maybe_purge(now)
@@ -467,44 +681,69 @@ class _ClaimFlow:
         request: str,
         now: datetime,
         replay_window: timedelta,
-    ) -> Claimed | Replayed | Pending:
+    ) -> Claimed | Replayed | Pending | Ambiguous:
         now_us = _to_us(now)
         fresh = AdmissionRecord(
+            claim_token=uuid.uuid4().hex,
             fingerprint=fingerprint,
             request=request,
             task_id=None,
             run_id=None,
+            completed_at_us=0,
             created_at_us=now_us,
             expires_at_us=_to_us(now + replay_window),
             lease_expires_at_us=_to_us(now + PENDING_LEASE),
         )
         if await self._insert(scope_key, fresh):
-            return Claimed()
+            return Claimed(fresh.claim_token)
         for _ in range(self._RACE_ROUNDS):
             record = await self._read(scope_key)
             if record is None:
                 # Released (or taken over) between our refused insert and this
                 # read. The slot is free again; try to win it.
                 if await self._insert(scope_key, fresh):
-                    return Claimed()
+                    return Claimed(fresh.claim_token)
                 continue
-            kind = _assess(record, fingerprint=fingerprint, now_us=now_us)
-            if kind == "mismatch":
-                raise IdempotencyKeyMismatch(
-                    "this idempotency key already admitted a different request payload; "
-                    "a replay must repeat the original payload or use a new key"
-                )
-            if kind == "replayed":
-                return Replayed(record)
-            if kind == "pending":
-                return Pending(record)
+            classified = self._classify_claim(record, fingerprint=fingerprint, now_us=now_us)
+            if classified is not None:
+                return classified
             if await self._take_over(scope_key, fresh, now_us):
-                return Claimed()
+                return Claimed(fresh.claim_token)
         # The guard kept refusing, which for a correct backend means the row
         # moved under us every round. Report what is there now; a pending
         # answer keeps the caller's own retry loop (and its takeover) armed.
         record = await self._read(scope_key)
         return Pending(record) if record is not None else Pending(fresh)
+
+    def _classify_claim(
+        self, record: AdmissionRecord, *, fingerprint: str, now_us: int
+    ) -> Replayed | Pending | Ambiguous | None:
+        """Read-side assessment of an existing claim row.
+
+        The one assessment this does not answer is ``takeover`` — that verdict
+        belongs to the write-side guard, so it returns ``None`` and the caller
+        proceeds to ``_take_over``. The #1852 generation classifier reads the
+        row first (_generation_read_verdict); where it governs the row its
+        verdict is the live one, and everything it defers is answered exactly
+        as before.
+        """
+        kind = _generation_read_verdict(record, fingerprint=fingerprint, now_us=now_us)
+        if kind is None:
+            kind = _assess(record, fingerprint=fingerprint, now_us=now_us)
+        if kind == "mismatch":
+            raise IdempotencyKeyMismatch(
+                "this idempotency key already admitted a different request payload; "
+                "a replay must repeat the original payload or use a new key"
+            )
+        if kind == "replayed":
+            return Replayed(record)
+        if kind == "pending":
+            return Pending(record)
+        if kind == "ambiguous":
+            # The caller resolves this by discovery; handing back the claim
+            # is the store saying "beyond my sight", not an answer.
+            return Ambiguous(record)
+        return None
 
     async def _insert(self, scope_key: str, record: AdmissionRecord) -> bool:
         raise NotImplementedError
@@ -515,10 +754,30 @@ class _ClaimFlow:
     async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
         raise NotImplementedError
 
-    async def complete(self, scope_key: str, *, task_id: str, run_id: str | None) -> bool:
+    async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
         raise NotImplementedError
 
-    async def release(self, scope_key: str) -> bool:
+    async def complete(
+        self, scope_key: str, *, token: str, task_id: str, run_id: str | None
+    ) -> bool:
+        raise NotImplementedError
+
+    async def resolve_run(self, scope_key: str, *, task_id: str, run_id: str) -> bool:
+        raise NotImplementedError
+
+    async def release(self, scope_key: str, *, token: str) -> bool:
+        raise NotImplementedError
+
+    async def take_over_resolved(
+        self,
+        scope_key: str,
+        *,
+        task_id: str,
+        fingerprint: str,
+        request: str,
+        now: datetime,
+        replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
+    ) -> Claimed | None:
         raise NotImplementedError
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
@@ -584,24 +843,111 @@ class InMemoryTaskIdempotencyStore(_ClaimFlow):
             existing = self._rows.get(scope_key)
             if existing is None or not _takeover_guard_holds(existing, now_us):
                 return False
-            self._rows[scope_key] = record
+            if existing.expires_at_us <= now_us:
+                # A genuinely expired replay window opens a new generation:
+                # the arriving claim's stamps are the new one's.
+                self._rows[scope_key] = record
+            else:
+                # Inside the fixed window a takeover rotates the owner fence
+                # only (#1845): the generation's created_at, expiry,
+                # fingerprint and request stay the original claim's; the
+                # outcome columns reset and the new owner gets its own lease.
+                self._rows[scope_key] = replace(
+                    existing,
+                    claim_token=record.claim_token,
+                    task_id=None,
+                    run_id=None,
+                    completed_at_us=0,
+                    lease_expires_at_us=record.lease_expires_at_us,
+                )
             return True
 
-    async def complete(self, scope_key: str, *, task_id: str, run_id: str | None) -> bool:
+    async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
         async with self._lock:
             record = self._rows.get(scope_key)
-            if record is None or record.task_id is not None:
+            if record is None or record.claim_token != token or record.begun or record.admitted:
                 return False
-            self._rows[scope_key] = replace(record, task_id=task_id, run_id=run_id)
+            self._rows[scope_key] = replace(
+                record,
+                task_id=task_id,
+                # The mint gets its own lease window: the announcement marks the
+                # start of the dangerous stretch, so the fence is measured from
+                # it, not from the claim.
+                lease_expires_at_us=_to_us(now + PENDING_LEASE),
+            )
             return True
 
-    async def release(self, scope_key: str) -> bool:
+    async def complete(
+        self, scope_key: str, *, token: str, task_id: str, run_id: str | None
+    ) -> bool:
         async with self._lock:
             record = self._rows.get(scope_key)
-            if record is None or record.task_id is not None:
+            if record is None or record.claim_token != token or record.admitted:
+                return False
+            self._rows[scope_key] = replace(
+                record,
+                task_id=task_id,
+                run_id=run_id,
+                completed_at_us=_to_us(datetime.now(UTC)),
+            )
+            return True
+
+    async def resolve_run(self, scope_key: str, *, task_id: str, run_id: str) -> bool:
+        async with self._lock:
+            record = self._rows.get(scope_key)
+            if record is None or record.admitted or record.task_id != task_id:
+                return False
+            self._rows[scope_key] = replace(
+                record, run_id=run_id, completed_at_us=_to_us(datetime.now(UTC))
+            )
+            return True
+
+    async def release(self, scope_key: str, *, token: str) -> bool:
+        async with self._lock:
+            record = self._rows.get(scope_key)
+            if record is None or record.claim_token != token or record.admitted:
                 return False
             del self._rows[scope_key]
             return True
+
+    async def take_over_resolved(
+        self,
+        scope_key: str,
+        *,
+        task_id: str,
+        fingerprint: str,
+        request: str,
+        now: datetime,
+        replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
+    ) -> Claimed | None:
+        now_us = _to_us(now)
+        async with self._lock:
+            existing = self._rows.get(scope_key)
+            if (
+                existing is None
+                or existing.task_id != task_id
+                or existing.admitted
+                or existing.lease_expires_at_us > now_us
+            ):
+                return None
+            expired = existing.expires_at_us <= now_us
+            fresh = AdmissionRecord(
+                claim_token=uuid.uuid4().hex,
+                # A lease takeover inside the unexpired window rotates the
+                # owner only (#1845): the announced generation's window and
+                # stored request survive; past the window this is a new
+                # generation and the arriving stamps apply.
+                fingerprint=fingerprint if expired else existing.fingerprint,
+                request=request if expired else existing.request,
+                task_id=None,
+                run_id=None,
+                completed_at_us=0,
+                created_at_us=now_us if expired else existing.created_at_us,
+                expires_at_us=_to_us(now + replay_window) if expired else existing.expires_at_us,
+                lease_expires_at_us=_to_us(now + PENDING_LEASE),
+            )
+            self._rows[scope_key] = fresh
+            return Claimed(fresh.claim_token)
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
         async with self._lock:
@@ -643,10 +989,12 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             """
             CREATE TABLE IF NOT EXISTS task_idempotency (
                 scope_key TEXT PRIMARY KEY,
+                claim_token TEXT NOT NULL,
                 fingerprint TEXT NOT NULL,
                 request TEXT NOT NULL,
                 task_id TEXT,
                 run_id TEXT,
+                completed_at INTEGER NOT NULL DEFAULT 0,
                 created_at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL,
                 lease_expires_at INTEGER NOT NULL
@@ -664,12 +1012,13 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
                 await self._conn.execute(
                     """
                     INSERT INTO task_idempotency
-                        (scope_key, fingerprint, request, task_id, run_id,
-                         created_at, expires_at, lease_expires_at)
-                    VALUES (?, ?, ?, NULL, NULL, ?, ?, ?)
+                        (scope_key, claim_token, fingerprint, request, task_id, run_id,
+                         completed_at, created_at, expires_at, lease_expires_at)
+                    VALUES (?, ?, ?, ?, NULL, NULL, 0, ?, ?, ?)
                     """,
                     (
                         scope_key,
+                        record.claim_token,
                         record.fingerprint,
                         record.request,
                         record.created_at_us,
@@ -690,8 +1039,8 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
     async def _read(self, scope_key: str) -> AdmissionRecord | None:
         async with self._conn.execute(
             """
-            SELECT scope_key, fingerprint, request, task_id, run_id,
-                   created_at, expires_at, lease_expires_at
+            SELECT scope_key, claim_token, fingerprint, request, task_id, run_id,
+                   completed_at, created_at, expires_at, lease_expires_at
             FROM task_idempotency WHERE scope_key = ?
             """,
             (scope_key,),
@@ -700,20 +1049,36 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
         return _row_of(row) if row is not None else None
 
     async def _take_over(self, scope_key: str, record: AdmissionRecord, now_us: int) -> bool:
-        # Guard = expired window, or a pending claim whose lease lapsed.
+        # Guard = expired window, or a claim whose lease lapsed with no outcome
+        # recorded. A begun row passes this guard too; safety for that case is
+        # the caller's discovery resolution, which this statement cannot run.
+        # Inside the unexpired window the SET rotates the owner fence only
+        # (#1845): the row's own created_at, expiry, fingerprint and request
+        # survive (the CASEs fall to the row's columns); past the window the
+        # arriving claim's stamps open the new generation.
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
                 UPDATE task_idempotency
-                SET fingerprint = ?, request = ?, task_id = NULL, run_id = NULL,
-                    created_at = ?, expires_at = ?, lease_expires_at = ?
+                SET claim_token = ?,
+                    fingerprint = CASE WHEN expires_at <= ? THEN ? ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= ? THEN ? ELSE request END,
+                    task_id = NULL, run_id = NULL, completed_at = 0,
+                    created_at = CASE WHEN expires_at <= ? THEN ? ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END,
+                    lease_expires_at = ?
                 WHERE scope_key = ?
-                  AND (expires_at <= ? OR (task_id IS NULL AND lease_expires_at <= ?))
+                  AND (expires_at <= ? OR (completed_at = 0 AND lease_expires_at <= ?))
                 """,
                 (
+                    record.claim_token,
+                    now_us,
                     record.fingerprint,
+                    now_us,
                     record.request,
+                    now_us,
                     record.created_at_us,
+                    now_us,
                     record.expires_at_us,
                     record.lease_expires_at_us,
                     scope_key,
@@ -725,31 +1090,115 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             await self._conn.commit()
             return changed
 
-    async def complete(self, scope_key: str, *, task_id: str, run_id: str | None) -> bool:
+    async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
-                UPDATE task_idempotency SET task_id = ?, run_id = ?
-                WHERE scope_key = ? AND task_id IS NULL
+                UPDATE task_idempotency
+                SET task_id = ?, lease_expires_at = ?
+                WHERE scope_key = ? AND claim_token = ?
+                  AND task_id IS NULL AND completed_at = 0
                 """,
-                (task_id, run_id, scope_key),
+                (task_id, _to_us(now + PENDING_LEASE), scope_key, token),
             )
             changed = bool(cursor.rowcount == 1)
             await self._conn.commit()
             return changed
 
-    async def release(self, scope_key: str) -> bool:
+    async def complete(
+        self, scope_key: str, *, token: str, task_id: str, run_id: str | None
+    ) -> bool:
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
-                DELETE FROM task_idempotency
-                WHERE scope_key = ? AND task_id IS NULL
+                UPDATE task_idempotency SET task_id = ?, run_id = ?, completed_at = ?
+                WHERE scope_key = ? AND claim_token = ? AND completed_at = 0
                 """,
-                (scope_key,),
+                (task_id, run_id, _to_us(datetime.now(UTC)), scope_key, token),
             )
             changed = bool(cursor.rowcount == 1)
             await self._conn.commit()
             return changed
+
+    async def resolve_run(self, scope_key: str, *, task_id: str, run_id: str) -> bool:
+        async with self._write_lock:
+            cursor = await self._conn.execute(
+                """
+                UPDATE task_idempotency SET run_id = ?, completed_at = ?
+                WHERE scope_key = ? AND task_id = ? AND completed_at = 0
+                """,
+                (run_id, _to_us(datetime.now(UTC)), scope_key, task_id),
+            )
+            changed = bool(cursor.rowcount == 1)
+            await self._conn.commit()
+            return changed
+
+    async def release(self, scope_key: str, *, token: str) -> bool:
+        async with self._write_lock:
+            cursor = await self._conn.execute(
+                """
+                DELETE FROM task_idempotency
+                WHERE scope_key = ? AND claim_token = ? AND completed_at = 0
+                """,
+                (scope_key, token),
+            )
+            changed = bool(cursor.rowcount == 1)
+            await self._conn.commit()
+            return changed
+
+    async def take_over_resolved(
+        self,
+        scope_key: str,
+        *,
+        task_id: str,
+        fingerprint: str,
+        request: str,
+        now: datetime,
+        replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
+    ) -> Claimed | None:
+        # Fenced on the announced receipt: the caller resolved this exact begun
+        # claim by discovery (no Run names it), so the takeover must not land
+        # on a row that has meanwhile moved to a different announcement. The
+        # SET keeps the announced generation's window and request while the
+        # window stands (#1845); past it, the arriving stamps apply.
+        now_us = _to_us(now)
+        async with self._write_lock:
+            cursor = await self._conn.execute(
+                """
+                UPDATE task_idempotency
+                SET claim_token = ?,
+                    fingerprint = CASE WHEN expires_at <= ? THEN ? ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= ? THEN ? ELSE request END,
+                    task_id = NULL, run_id = NULL, completed_at = 0,
+                    created_at = CASE WHEN expires_at <= ? THEN ? ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END,
+                    lease_expires_at = ?
+                WHERE scope_key = ? AND task_id = ?
+                  AND completed_at = 0 AND lease_expires_at <= ?
+                """,
+                (
+                    uuid.uuid4().hex,
+                    now_us,
+                    fingerprint,
+                    now_us,
+                    request,
+                    now_us,
+                    now_us,
+                    now_us,
+                    _to_us(now + replay_window),
+                    _to_us(now + PENDING_LEASE),
+                    scope_key,
+                    task_id,
+                    now_us,
+                ),
+            )
+            changed = bool(cursor.rowcount == 1)
+            await self._conn.commit()
+            if not changed:
+                return None
+            record = await self._read(scope_key)
+            assert record is not None  # the UPDATE just rewrote this row
+            return Claimed(record.claim_token)
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
         return await self._read(scope_key)
@@ -768,7 +1217,26 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             )
             changed = int(cursor.rowcount)
             await self._conn.commit()
-            return changed
+        await self._publish_table_health()
+        return changed
+
+    async def _publish_table_health(self) -> None:
+        """Publish the claim table's stored volume after a purge (#325).
+
+        The replay window is swept by every claim, so a stalled sweeper here
+        is invisible in delete counts — claims stop, deletes stop, and the
+        rate looks healthy. The stored level is what still shows the table
+        holding every claim ever made. Throttled per store by the publisher.
+        """
+        if not retention_health_probe_due("idempotency:sqlite"):
+            return
+        sample = await sqlite_table_sample(
+            self._conn, "task_idempotency", "created_at", oldest_unit="unix_us"
+        )
+        if sample is not None:
+            publish_retention_table_health(
+                "idempotency:sqlite", "sqlite", [sample], min_interval_s=0.0
+            )
 
 
 def _row_of(row: Any) -> AdmissionRecord:
@@ -776,13 +1244,15 @@ def _row_of(row: Any) -> AdmissionRecord:
     first — as its record. Indexed, not mapped: both drivers hand positionals
     here, and the select spells its column order directly above the call."""
     return AdmissionRecord(
-        fingerprint=row[1],
-        request=row[2],
-        task_id=row[3],
-        run_id=row[4],
-        created_at_us=row[5],
-        expires_at_us=row[6],
-        lease_expires_at_us=row[7],
+        claim_token=row[1],
+        fingerprint=row[2],
+        request=row[3],
+        task_id=row[4],
+        run_id=row[5],
+        completed_at_us=row[6],
+        created_at_us=row[7],
+        expires_at_us=row[8],
+        lease_expires_at_us=row[9],
     )
 
 
@@ -796,18 +1266,58 @@ class PgTaskIdempotencyStore(_ClaimFlow):
         super().__init__()
         self._pool = pool
 
+    async def ensure_schema(self) -> None:
+        """Provision the claim table on the pool, idempotently.
+
+        Migration 034 creates this table through Alembic, but wiring does not
+        wait for it: a spine-ready pool whose 034 has not run yet gets the
+        table right here (the same self-provisioning the SQLite tier has
+        always done), so a restart reconciles retries instead of minting a
+        second Run. The DDL mirrors the migration's column set exactly, so
+        the later ``alembic upgrade head`` finds the shape it expects. A pool
+        that refuses this DDL fails the wiring (``ConfigError`` from
+        :func:`wire_task_idempotency`): beside a durable spine, a claims tier
+        that forgets on restart mints a second Run for the first retried
+        submission, and starting without it is not on offer.
+        """
+        conn: asyncpg.Connection
+        async with self._pool.acquire() as conn:
+            await conn.execute(  # nosec B608 — literal DDL, no interpolation
+                """
+                CREATE TABLE IF NOT EXISTS task_idempotency (
+                    scope_key TEXT PRIMARY KEY,
+                    claim_token TEXT NOT NULL,
+                    fingerprint TEXT NOT NULL,
+                    request TEXT NOT NULL,
+                    task_id TEXT,
+                    run_id TEXT,
+                    completed_at BIGINT NOT NULL DEFAULT 0,
+                    created_at BIGINT NOT NULL,
+                    expires_at BIGINT NOT NULL,
+                    lease_expires_at BIGINT NOT NULL
+                )
+                """
+            )
+            await conn.execute(  # nosec B608 — literal DDL, no interpolation
+                """
+                CREATE INDEX IF NOT EXISTS ix_task_idempotency_expires
+                    ON task_idempotency(expires_at)
+                """
+            )
+
     async def _insert(self, scope_key: str, record: AdmissionRecord) -> bool:
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 """
                 INSERT INTO task_idempotency
-                    (scope_key, fingerprint, request, task_id, run_id,
-                     created_at, expires_at, lease_expires_at)
-                VALUES ($1, $2, $3, NULL, NULL, $4, $5, $6)
+                    (scope_key, claim_token, fingerprint, request, task_id, run_id,
+                     completed_at, created_at, expires_at, lease_expires_at)
+                VALUES ($1, $2, $3, $4, NULL, NULL, 0, $5, $6, $7)
                 ON CONFLICT (scope_key) DO NOTHING
                 """,
                 scope_key,
+                record.claim_token,
                 record.fingerprint,
                 record.request,
                 record.created_at_us,
@@ -823,8 +1333,8 @@ class PgTaskIdempotencyStore(_ClaimFlow):
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
-                SELECT scope_key, fingerprint, request, task_id, run_id,
-                       created_at, expires_at, lease_expires_at
+                SELECT scope_key, claim_token, fingerprint, request, task_id, run_id,
+                       completed_at, created_at, expires_at, lease_expires_at
                 FROM task_idempotency WHERE scope_key = $1
                 """,
                 scope_key,
@@ -835,15 +1345,27 @@ class PgTaskIdempotencyStore(_ClaimFlow):
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
-                # Guard = expired window, or a pending claim whose lease lapsed.
+                # Guard = expired window, or a lease-lapsed claim with no
+                # outcome. A begun row passes; the caller's discovery resolved
+                # that case before reaching here. Inside the unexpired window
+                # the SET rotates the owner fence only (#1845): the row's own
+                # created_at, expiry, fingerprint and request survive (the
+                # CASEs fall to the row's columns); past the window the
+                # arriving claim's stamps open the new generation.
                 """
                 UPDATE task_idempotency
-                SET fingerprint = $2, request = $3, task_id = NULL, run_id = NULL,
-                    created_at = $4, expires_at = $5, lease_expires_at = $6
+                SET claim_token = $2,
+                    fingerprint = CASE WHEN expires_at <= $8 THEN $3 ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= $8 THEN $4 ELSE request END,
+                    task_id = NULL, run_id = NULL, completed_at = 0,
+                    created_at = CASE WHEN expires_at <= $8 THEN $5 ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= $8 THEN $6 ELSE expires_at END,
+                    lease_expires_at = $7
                 WHERE scope_key = $1
-                  AND (expires_at <= $7 OR (task_id IS NULL AND lease_expires_at <= $7))
+                  AND (expires_at <= $8 OR (completed_at = 0 AND lease_expires_at <= $8))
                 """,
                 scope_key,
+                record.claim_token,
                 record.fingerprint,
                 record.request,
                 record.created_at_us,
@@ -853,31 +1375,116 @@ class PgTaskIdempotencyStore(_ClaimFlow):
             )
         return tag.rsplit(" ", 1)[-1] == "1"
 
-    async def complete(self, scope_key: str, *, task_id: str, run_id: str | None) -> bool:
+    async def begin(self, scope_key: str, *, token: str, task_id: str, now: datetime) -> bool:
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 """
-                UPDATE task_idempotency SET task_id = $2, run_id = $3
-                WHERE scope_key = $1 AND task_id IS NULL
+                UPDATE task_idempotency
+                SET task_id = $2, lease_expires_at = $3
+                WHERE scope_key = $1 AND claim_token = $4
+                  AND task_id IS NULL AND completed_at = 0
+                """,
+                scope_key,
+                task_id,
+                _to_us(now + PENDING_LEASE),
+                token,
+            )
+        return tag.rsplit(" ", 1)[-1] == "1"
+
+    async def complete(
+        self, scope_key: str, *, token: str, task_id: str, run_id: str | None
+    ) -> bool:
+        conn: asyncpg.Connection
+        async with self._pool.acquire() as conn:
+            tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
+                """
+                UPDATE task_idempotency SET task_id = $2, run_id = $3, completed_at = $4
+                WHERE scope_key = $1 AND claim_token = $5 AND completed_at = 0
                 """,
                 scope_key,
                 task_id,
                 run_id,
+                _to_us(datetime.now(UTC)),
+                token,
             )
         return tag.rsplit(" ", 1)[-1] == "1"
 
-    async def release(self, scope_key: str) -> bool:
+    async def resolve_run(self, scope_key: str, *, task_id: str, run_id: str) -> bool:
+        conn: asyncpg.Connection
+        async with self._pool.acquire() as conn:
+            tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
+                """
+                UPDATE task_idempotency SET run_id = $2, completed_at = $3
+                WHERE scope_key = $1 AND task_id = $4 AND completed_at = 0
+                """,
+                scope_key,
+                run_id,
+                _to_us(datetime.now(UTC)),
+                task_id,
+            )
+        return tag.rsplit(" ", 1)[-1] == "1"
+
+    async def release(self, scope_key: str, *, token: str) -> bool:
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
                 """
                 DELETE FROM task_idempotency
-                WHERE scope_key = $1 AND task_id IS NULL
+                WHERE scope_key = $1 AND claim_token = $2 AND completed_at = 0
                 """,
                 scope_key,
+                token,
             )
         return tag.rsplit(" ", 1)[-1] == "1"
+
+    async def take_over_resolved(
+        self,
+        scope_key: str,
+        *,
+        task_id: str,
+        fingerprint: str,
+        request: str,
+        now: datetime,
+        replay_window: timedelta = DEFAULT_REPLAY_WINDOW,
+    ) -> Claimed | None:
+        # Fenced on the announced receipt: the caller resolved this exact begun
+        # claim by discovery (no Run names it), so the takeover must not land
+        # on a row that has meanwhile moved to a different announcement. The
+        # SET keeps the announced generation's window and request while the
+        # window stands (#1845); past it, the arriving stamps apply.
+        now_us = _to_us(now)
+        conn: asyncpg.Connection
+        async with self._pool.acquire() as conn:
+            tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
+                """
+                UPDATE task_idempotency
+                SET claim_token = $2,
+                    fingerprint = CASE WHEN expires_at <= $9 THEN $3 ELSE fingerprint END,
+                    request = CASE WHEN expires_at <= $9 THEN $4 ELSE request END,
+                    task_id = NULL, run_id = NULL, completed_at = 0,
+                    created_at = CASE WHEN expires_at <= $9 THEN $5 ELSE created_at END,
+                    expires_at = CASE WHEN expires_at <= $9 THEN $6 ELSE expires_at END,
+                    lease_expires_at = $7
+                WHERE scope_key = $1 AND task_id = $8
+                  AND completed_at = 0 AND lease_expires_at <= $9
+                """,
+                scope_key,
+                uuid.uuid4().hex,
+                fingerprint,
+                request,
+                now_us,
+                _to_us(now + replay_window),
+                _to_us(now + PENDING_LEASE),
+                task_id,
+                now_us,
+            )
+        if tag.rsplit(" ", 1)[-1] != "1":
+            return None
+        record = await self._read(scope_key)
+        if record is None:  # pragma: no cover - the UPDATE just rewrote this row
+            return None
+        return Claimed(record.claim_token)
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
         return await self._read(scope_key)
@@ -899,32 +1506,83 @@ class PgTaskIdempotencyStore(_ClaimFlow):
                 _to_us(now),
                 limit,
             )
+        await self._publish_table_health()
         return int(tag.rsplit(" ", 1)[-1])
+
+    async def _publish_table_health(self) -> None:
+        """Publish the claim table's stored volume after a purge (#325).
+
+        Same contract as the SQLite tier's probe, plus the table size only
+        PostgreSQL can measure. Throttled per store by the publisher.
+        """
+        if not retention_health_probe_due("idempotency:postgres"):
+            return
+        async with self._pool.acquire() as conn:
+            fetchrow: PostgresFetchRow = conn.fetchrow
+            sample = await postgres_table_sample(
+                fetchrow, "task_idempotency", "created_at", oldest_unit="unix_us"
+            )
+        if sample is not None:
+            publish_retention_table_health(
+                "idempotency:postgres", "postgres", [sample], min_interval_s=0.0
+            )
 
 
 async def wire_task_idempotency(conn: Any, *, pg_pool: Any = None) -> TaskIdempotencyStore:
     """The claim store on the backend the Run spine chose.
 
-    Probed separately from the spine's own table set, for the reason
-    ``_pg_schedule_store`` records: a pool migrated to ``032`` but not ``033``
-    has a perfectly good durable spine, and dropping its idempotency to
-    in-memory over a table it has not grown yet — warned, not silent — beats
-    an ``UndefinedTableError`` on somebody's first retry.
+    "Chose" is decided, not assumed: a configured PostgreSQL pool is asked the
+    spine's own question (:func:`maistro.runs.wiring.spine_is_migrated`), and
+    the claim tier follows the answer — the container's promise that claims
+    sit "beside the Runs they reconcile" is true by construction, not by
+    coincidence of two wirings that could drift.
+
+    - **Spine-ready pool → durable claims.** ``ensure_schema`` provisions the
+      table at wiring time, so migration 038 need not have run yet. A
+      provisioning failure on this pool — a role without CREATE on a
+      hand-provisioned database, say — raises :class:`ConfigError` and the
+      process does not start: the spine is durable right there, so falling
+      back to process-local claims would mint a second Run for the first
+      retried submission after a restart, and a warning would not stop it.
+    - **A pool the spine refused → claims follow the spine down.** An
+      unmigrated pool gets no claim table: durable claims beside Runs that
+      die on restart would make a restart-retry replay a receipt whose Run no
+      longer exists — a false reconciliation, work silently lost. The SQLite
+      file or the in-memory tier takes the claims, loudly, beside the probe's
+      own warning about the spine's tier.
+    - **No pool → the SQLite file when there is one**, else the in-memory
+      tier for the no-database deployment, where claims and Runs lose
+      durability together, as they always have.
     """
+    # Deferred import: runs.wiring imports tasks.admission, which imports this
+    # module — a module-level import would close a cycle.
+    from maistro.runs.wiring import spine_is_migrated
+
     if pg_pool is not None:
-        if await pg_pool.fetchval("SELECT to_regclass($1) IS NOT NULL", "public.task_idempotency"):
-            return PgTaskIdempotencyStore(pg_pool)
-        logger.warning(
-            "PostgreSQL pool has no task_idempotency table, so task admission "
-            "idempotency is in-process and lost on restart: a retry after a "
-            "restart mints a second Run. Run `alembic upgrade head` to make it "
-            "durable (#1176)."
-        )
-        return InMemoryTaskIdempotencyStore()
+        if not await spine_is_migrated(pg_pool):
+            logger.warning(
+                "task_idempotency_follows_spine_tier: the configured PostgreSQL "
+                "pool does not host the canonical spine, so task admission "
+                "claims take the spine's own tier instead of the pool — durable "
+                "claims beside Runs that die on restart would replay receipts "
+                "whose Runs no longer exist (#1176)."
+            )
+        else:
+            store = PgTaskIdempotencyStore(pg_pool)
+            try:
+                await store.ensure_schema()
+            except Exception as exc:
+                raise ConfigError(
+                    "the PostgreSQL pool hosts the canonical spine but could not "
+                    f"provision the task-idempotency claims table ({exc}); grant "
+                    "CREATE on the schema or run `alembic upgrade head` — task "
+                    "admission will not start on process-local claims (#1176)"
+                ) from exc
+            return store
     if conn is not None:
-        store = SqliteTaskIdempotencyStore(conn)
-        await store.ensure_schema()
-        return store
+        sqlite_store = SqliteTaskIdempotencyStore(conn)
+        await sqlite_store.ensure_schema()
+        return sqlite_store
     return InMemoryTaskIdempotencyStore()
 
 
@@ -941,6 +1599,7 @@ __all__ = [
     "PENDING_POLL",
     "TASK_SUBMIT_ACTION",
     "AdmissionRecord",
+    "Ambiguous",
     "Claimed",
     "IdempotencyKeyMismatch",
     "IdempotencyPendingTimeout",

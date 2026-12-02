@@ -37,6 +37,31 @@ The shared Python runtime — and the consolidation monorepo — behind the Mais
 - Not, by itself, multi-tenant. Tenant isolation is the Stronghold layer on top of `maistro-core`, not part of core. Core carries the *soft* scope axes (`global → org → team → user → agent → session`), including `org_id`; only the **hard** `tenant` boundary is Stronghold-specific (see [`ADR-019`](docs/adr/ADR-019-canonical-source-split.md) and root `CLAUDE.md` decision 7, which supersedes the older "no `org_id` in core" shorthand).
 - Not the place for product-specific UX. Homelab/personal features live in Agent Conductor; the enterprise hardening lives in Stronghold.
 
+## The loop is the product
+
+The engine's central claim ([#1616]): the canonical
+**Goal → Rubric → Explore → Execute → Evaluate → Refine** loop — one Goal,
+one Graph, one Run (`Goal → Graph → Run → NodeRun → Attempt`) — is the
+product: a **process OS for any imagined work that can name a Goal and a
+Rubric**. A board game, a website, a training program, a novel, a chatbot
+game, a small-business operating cadence — all run the same loop when — and
+only when — they can state a Goal and a scored Rubric.
+
+- **No rubric, no loop.** A domain that cannot name a rubric is not a pack
+  yet — it is a prompt, and the loop refuses to start. Every public proof and
+  README example shows the Goal and its Rubric before it names a tool. The
+  reference proof is [`docs/product/M7-A6-DESIGN-LOOP-PROOF.md`](docs/product/M7-A6-DESIGN-LOOP-PROOF.md);
+  the contract is [`SPEC-093026-7a90`](docs/specs/SPEC-093026-7a90-closed-loop-design-process-contract.md).
+- **Execution backends are nodes, not the product.** Canvas, Builders, Deck,
+  and foreign harnesses (Pi, OpenClaw, Claude Code — wrapped as governed
+  graph nodes per #1613) are reached through `Capability → Provider →
+  Binding → Invocation`. The loop is not Canvas and not a personal-assistant
+  chat channel.
+- **Non-goals:** not a messaging claw, not a coding harness, not Stronghold,
+  not an Atelier app (#990 forbids a second design product in CI). The pack
+  cohort is **open** — product, game, and book are the founding packs, and
+  the extension rule admits any domain that can name a rubric (#1614).
+
 ## Products
 
 **Shipped in this repo:**
@@ -73,6 +98,16 @@ Migration runners serialize through a PostgreSQL advisory lock, so multiple
 replicas cannot race the schema. A migration failure keeps readiness down and
 terminates the container with a non-zero status. Do not shell-source `.env`:
 Compose reads it directly, preserving the JSON representation of `API_KEYS`.
+
+**Building under a restrictive umask (issue #2546):** `COPY` in a Dockerfile
+preserves the host files' permission modes. A repo checkout made under e.g.
+`umask 077` carries mode-600 files into the build context; the shipped images
+normalize their `/app` trees (`RUN chmod -R a+rX`) before dropping to the
+non-root runtime user, so the image itself is unaffected. Bind-mounted files
+keep their host modes regardless — if you bind-mount repo files (e.g.
+`./init-db.sql` into the Postgres first-boot init, or a `maistro.yaml`
+override), make them readable on the host (`chmod a+r init-db.sql`) or the
+container's runtime user cannot open them.
 
 Alembic and the application resolve that URL through the same function
 (`require_database_url`, [#187](https://github.com/Agent-StrongHold/Project-mAIstro/issues/187)),
@@ -165,9 +200,10 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Deck builder | **Partial** | AI generation is real; the slide library is hardcoded demo content. |
 | Topology | **Partial** | Agent/MCP/skill graph. Does not use the `/v1/topology` compare API. |
 | **Schedules — execution** | **Partial** | Due schedules execute for real: the background runner delegates evaluate → occurrence claim → Run admit → cursor advance to the Container-wired `ScheduleRunAdmitter`, and the durable `ScheduleStore` cursor advances only after a Run exists (#231). "Run now" fires a real Run and returns 409 when it cannot — it no longer stamps a timestamp. `max_runs` is enforced and auto-disables the schedule. Remaining convergence: execution still flows through `run_registered_dag`, whose `DurableRunStore` is disjoint from the canonical `RunStore` (#251); the `/v1/schedules` CRUD row store is in-memory, so rows vanish on restart — the canonical definitions the runner reads are durable only when a database spine is wired. |
-| **Design Studio** | **TODO** | The six-node pipeline is a `setTimeout` animation with template-string output. No image is produced. |
+| **Design Studio** | **Partial** | Resource discovery, artifact-mode selection, and prompt entry are real (backed by `/v1/design/*` project generation, and asserted by the `design-studio-truthfulness` browser E2E). Visual generation is disabled — no image is produced — server-side publish/export are unavailable, and artifact state is browser-local, not server-persisted (#286; see [KNOWN-GAPS.md](KNOWN-GAPS.md)). The product does not simulate the unavailable operations. |
 | **Forge (agents, skills)** | **TODO** | Fabricates a record with a generated name. No LLM is called. |
-| **Scan (agents, skills, MCP)** | **TODO** | Returns `{"findings": [], "status": "clean"}` unconditionally. Nothing is scanned. |
+| **Scan (agents, skills)** | **Complete** | Real content scans: a proposed or saved agent config is walked field-by-field for injection patterns, findings name the field they were found in, and a scan failure fails closed (#418); skills run the parser's `security_scan` (#346). Pinned by `TestTheScanActuallyScans` and `test_skills_routes.py`. |
+| **Scan (MCP)** | **TODO** | Returns `{"findings": [], "status": "clean"}` unconditionally. Nothing is scanned; `POST /v1/mcp/discover` is likewise a stub. Both are `unresolved` facades in `quality/shipped-surface-truth.json`. |
 | **Memory reinforce / decay / contradict** | **TODO** | Increments/decrements an integer. Not the `maistro.memory` decay or weight-floor logic. |
 | **CLI page** | **TODO** | A simulated terminal supporting four hardcoded `hctl` strings. |
 | **Containers build / suggest Dockerfile** | **TODO** | Canned status string; one hardcoded Dockerfile. |
@@ -191,9 +227,9 @@ tested modules with no call path, so "the code is there" is not the bar.
 | Feature | Status | Notes |
 |---|---|---|
 | `curl \| bash` installer (`get.sh`, `install.sh`, `get.ps1`) | **Complete** | Includes WSL2 setup on Windows. |
-| `maistro install` / `launch server` / `builders` / `approvals` | **Complete** | |
+| `maistro install` / `launch server` / `builders` / `approvals` / `portability` | **Complete** | |
 | `maistro-install`, `maistro-registry` | **Complete** | |
-| `maistro-rsi`, `maistro-rsi-autorun` | **Complete** | The real RSI product is the CLI, not the UI page. |
+| `maistro-rsi`, `maistro-rsi-autorun`, `maistro-rsi-campaign` | **Complete** | The real RSI product is the CLI, not the UI page. `maistro-rsi-campaign` runs a bounded frontier-vs-baseline objective-pool experiment through the gateway (#114). |
 | `maistro upgrade` | **Partial** | `git pull` + `uv sync`. Does nothing useful for a tarball install. |
 | `maistro launch tui` | **TODO** | Prints "coming soon". |
 | `maistro-core`, `-server`, `-evolve`, `-registry`, `-bootstrap`, `-design` | **Complete** | |
@@ -209,9 +245,12 @@ constructs them, so they do nothing in a running system. They are not v1 feature
 advertised as working.
 
 *Whole subsystems:* `maistro.builders`, `ontology`, `governance`, `delivery`,
-`portability`, `repertoire`, `collaboration`, `code_registry`, `sandbox`, `integrations`.
+`repertoire`, `collaboration`, `code_registry`, `sandbox`, `integrations`.
 (`maistro.scheduling` left this list: the Conductor's background runner constructs its
-admitter and evaluation from app lifespan — see the Schedules row above.)
+admitter and evaluation from app lifespan — see the Schedules row above.
+`maistro.portability` left it too: the ADR-101 adapters now ship through the
+`maistro portability` CLI subcommand — see the Portability row of the convergence
+matrix.)
 
 *Individual capabilities inside subsystems that otherwise do work* — these are the harder ones
 to spot, because the package around them is live:
@@ -252,7 +291,7 @@ misleading a reader.
 
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full author guide. The essentials:
 
-- Branch model is `feat/* → develop → integration → main` — topic branches use the accepted prefixes (`feat/`, `bug/`, `fix/`, `idea/`, `doc/`, `chore/`, the set [`branch-protection.json`](.github/branch-protection.json) defines and CI validates); base feature work off `develop`, never open PRs against `main` directly ([`ADR-095`](docs/adr/ADR-095-four-tier-branch-model.md)).
+- Branch model is `feat/* → develop → integration → main` — topic branches use the accepted prefixes (`feat/`, `bug/`, `fix/`, `idea/`, `doc/`, `docs/`, `chore/`, the set [`branch-protection.json`](.github/branch-protection.json) defines and CI validates); base feature work off `develop`, never open PRs against `main` directly ([`ADR-095`](docs/adr/ADR-095-four-tier-branch-model.md)).
 - ADRs live in `docs/adr/ADR-NNN-<slug>.md` with required front-matter ([`ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md)); validate with `python -m maistro_registry.cli lint .`.
 - Tests carry `@pytest.mark.contract` and `@pytest.mark.scope(...)` ([`ADR-032`](docs/adr/ADR-032-contracts-as-acceptance-criteria.md)).
 - External-library adoption follows [`ADR-039`](docs/adr/ADR-039-external-library-adoption-policy.md): import / service-boundary / pattern-reference / reject.

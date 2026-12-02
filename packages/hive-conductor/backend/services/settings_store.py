@@ -30,6 +30,8 @@ from typing import Any, Protocol
 from models.schemas import SettingsModel
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.persistence_health import FAMILY_SETTINGS, writing
+
 logger = logging.getLogger("hive.settings_store")
 
 #: One namespace, one key: settings are a single document, not a collection.
@@ -296,6 +298,24 @@ def record() -> SettingsRecord:
     return _cache
 
 
+def reload() -> SettingsRecord:
+    """Drop the cached record and re-read the store (#389).
+
+    `POST /v1/settings/reload` is this function's HTTP surface. It exists so a
+    record edited out of band -- an operator's script writing the durable
+    document directly, a restore from backup -- becomes visible without a
+    process restart: the cache is dropped *first*, so the read below cannot
+    answer from stale state even if the store read itself fails halfway.
+
+    Raises whatever the store raises on an unavailable read (the route maps
+    that to 503); on success the returned record IS what the store now holds,
+    so the caller can verify the reload against a revision it saw before.
+    """
+    global _cache
+    _cache = None
+    return load()
+
+
 def current() -> SettingsModel:
     """The current settings payload, as a copy.
 
@@ -327,9 +347,13 @@ def save(values: SettingsModel, *, expected_revision: int | None = None) -> Sett
             updated_at=datetime.now(UTC),
             values=values,
         )
-        _write(written.model_dump_json())
+        # The acknowledgement spans the write AND its read-back: only a store
+        # that ends up holding what was sent makes this a successful durable
+        # write, so both halves sit inside the health witness (#333).
+        with writing(FAMILY_SETTINGS):
+            _write(written.model_dump_json())
 
-        confirmed = _read_back(written)
+            confirmed = _read_back(written)
         global _cache
         _cache = confirmed
         return confirmed

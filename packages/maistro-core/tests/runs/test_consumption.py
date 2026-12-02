@@ -24,6 +24,7 @@ from maistro.runs.model import RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, SCHEDULE_INPUTS_KEY, SCHEDULE_SOURCE
 from maistro.runs.store import run_cursor_key
 from maistro.scheduling.model import Schedule
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
 
@@ -76,6 +77,10 @@ async def _admit_schedule_run(
     inputs: dict[str, Any] | None = None,
     workspace: str = "consumer-ws",
 ) -> str:
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,
@@ -92,6 +97,7 @@ async def _admit_schedule_run(
         graph,
         provenance=provenance,
         initial_status=status,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
     )
     return run.run_id
 
@@ -102,6 +108,10 @@ async def test_the_schedule_admitter_run_reaches_the_consumer_tick() -> None:
     _TickNode.calls = 0
     container = await _container()
     workspace = "admitter-consumer-ws"
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
     root = await container.project_scope_store.create_root(workspace)
     now = datetime.now(UTC).replace(second=0, microsecond=0)
     template = GraphTemplate(
@@ -121,6 +131,7 @@ async def test_the_schedule_admitter_run_reaches_the_consumer_tick() -> None:
         graph_template_id=template.template_id,
         created_at=now - timedelta(days=1),
         last_fired_at=now - timedelta(minutes=1),
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
     )
     await container.schedule_store.put(schedule)
     assert container.schedule_admitter is not None
@@ -175,6 +186,10 @@ async def test_admitted_schedule_run_executes_on_the_sqlite_container(tmp_path: 
     )
     try:
         workspace = "sqlite-admitter-consumer-ws"
+        if await container.workspace_store.get(workspace) is None:
+            await container.workspace_store.create(
+                creator_user_id="test", name=workspace, workspace_id=workspace
+            )
         root = await container.project_scope_store.create_root(workspace)
         template = GraphTemplate(
             template_id="sqlite-admitter-consumer-template",
@@ -193,6 +208,7 @@ async def test_admitted_schedule_run_executes_on_the_sqlite_container(tmp_path: 
             graph_template_id=template.template_id,
             created_at=datetime.now(UTC) - timedelta(days=1),
             last_fired_at=datetime.now(UTC) - timedelta(minutes=1),
+            actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
         )
         await container.schedule_store.put(schedule)
         assert container.schedule_admitter is not None
@@ -383,19 +399,27 @@ async def test_list_by_status_returns_only_that_status_oldest_first(
         name="g",
         nodes=[Node(node_id="n1", node_type=_TickNode.kind)],
     )
-    older = await store.create_run(graph, initial_status=status)
-    newer = await store.create_run(graph, initial_status=status)
+    older = await store.create_run(
+        graph, initial_status=status, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    newer = await store.create_run(
+        graph, initial_status=status, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
     other_status = RunStatus.CREATED if status is RunStatus.QUEUED else RunStatus.QUEUED
-    await store.create_run(graph, initial_status=other_status)
+    await store.create_run(
+        graph, initial_status=other_status, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
     owned = await store.create_run(
         graph,
         initial_status=other_status,
         provenance={ADMISSION_SOURCE: "owned"},
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
     )
     await store.create_run(
         graph,
         initial_status=other_status,
         provenance={ADMISSION_SOURCE: "foreign"},
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
     )
 
     listed = await store.list_by_status(status, limit=10)
@@ -437,8 +461,12 @@ async def test_list_by_status_offset_walks_past_the_first_page(
         name="g",
         nodes=[Node(node_id="n1", node_type=_TickNode.kind)],
     )
-    older = await store.create_run(graph, initial_status=status)
-    newer = await store.create_run(graph, initial_status=status)
+    older = await store.create_run(
+        graph, initial_status=status, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    newer = await store.create_run(
+        graph, initial_status=status, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
 
     first_page = await store.list_by_status(status, limit=1, offset=0)
     second_page = await store.list_by_status(status, limit=1, offset=1)
@@ -468,9 +496,15 @@ async def test_list_by_status_conformance_on_the_reference_store(memory_spine: A
         name="g",
         nodes=[Node(node_id="n1", node_type=_TickNode.kind)],
     )
-    older = await store.create_run(graph, initial_status=RunStatus.QUEUED)
-    newer = await store.create_run(graph, initial_status=RunStatus.QUEUED)
-    await store.create_run(graph, initial_status=RunStatus.CREATED)
+    older = await store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    newer = await store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    await store.create_run(
+        graph, initial_status=RunStatus.CREATED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
 
     listed = await store.list_by_status(RunStatus.QUEUED, limit=10)
     assert [run.run_id for run in listed] == [older.run_id, newer.run_id]

@@ -1,0 +1,6 @@
+[
+  {"slug": "m9g-governance-admission-wiring", "title": "Wire extension governance admission into the container and canonical invocation seam", "p": "P1"},
+  {"slug": "m9g-delegation-escalation-guard", "title": "Cap extension-originated child Agent/tool/delegation creation at effective authority", "p": "P1"},
+  {"slug": "m9g-security-evidence-seam", "title": "Route Warden/Sentinel security decisions and secret-access checks into governance evidence", "p": "P2"},
+  {"slug": "m9g-epic-closeout-proof", "title": "Composed epic closeout proof: tenancy noninterference, quarantine, authority intersection", "p": "P1"}
+]

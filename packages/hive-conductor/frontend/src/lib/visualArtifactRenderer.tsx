@@ -383,6 +383,7 @@ export function sanitizeVisualArtifactMarkup(markup: string): string {
 
 export function createSanitizedVisualArtifactFragment(markup: string): DocumentFragment {
   const template = document.createElement("template");
+  // eslint-disable-next-line no-unsanitized/property -- the reviewed #768 boundary: the assigned value is the sanitizer's output, and visual-artifact-boundary.spec.ts plus scripts/check-frontend-accessibility.py fail any sink outside this module.
   template.innerHTML = sanitizeVisualArtifactMarkup(markup);
   return template.content;
 }
@@ -401,6 +402,7 @@ export function createSanitizedVisualArtifactFragment(markup: string): DocumentF
 export function writeSanitizedVisualArtifact(host: HTMLElement, markup: unknown): void {
   // Fail closed on non-string input (stored JSON can outlive the TS model):
   // an unusable value renders as empty, never as raw markup.
+  // eslint-disable-next-line no-unsanitized/property -- the reviewed #768 boundary: the assigned value is the sanitizer's output (or ""), never raw model-authored markup.
   host.innerHTML = typeof markup === "string" ? sanitizeVisualArtifactMarkup(markup) : "";
 }
 
@@ -415,8 +417,8 @@ type SanitizedVisualArtifactProps = Omit<
  */
 export const SanitizedVisualArtifact = forwardRef<HTMLDivElement, SanitizedVisualArtifactProps>(
   function SanitizedVisualArtifact({ markup, ...props }, ref) {
-    // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- the single reviewed React sink (#768): the exact expression passes markup through sanitizeVisualArtifactMarkup (two-pass sanitizer + shared block-reason vocabulary), and callers must not render raw model/persisted strings themselves
-    return <div {...props} ref={ref} dangerouslySetInnerHTML={{ __html: sanitizeVisualArtifactMarkup(markup) }} />;
+    // eslint-disable-next-line react/no-danger -- the single reviewed React sink (#768): markup is sanitized above; the one-sink contract is enforced by visual-artifact-boundary.spec.ts and the #376 source gate.
+    return <div {...props} ref={ref} dangerouslySetInnerHTML={{ __html: sanitizeVisualArtifactMarkup(markup) }} />; // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- the single reviewed React sink (#768): the exact expression passes markup through sanitizeVisualArtifactMarkup (two-pass sanitizer + shared block-reason vocabulary), and callers must not render raw model/persisted strings themselves
   },
 );
 SanitizedVisualArtifact.displayName = "SanitizedVisualArtifact";

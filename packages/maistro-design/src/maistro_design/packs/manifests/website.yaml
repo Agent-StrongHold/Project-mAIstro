@@ -1,0 +1,101 @@
+# Domain pack: website (M7-A15, #1614) — the open pack cohort's extension-rule
+# proof. Site job-to-be-done and constraints explored before produce; Builders
+# plus Canvas as execute backends (pages and visuals are bindings, never the
+# pack identity). Not a CMS — the judged object is the site spec.
+pack_id: website
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Website Pack
+summary: >-
+  Site job-to-be-done and constraints explored before produce; copy, sections,
+  and visuals produced through Builders and Canvas on the same canonical loop,
+  then evaluated on IA clarity, accessibility, and conversion claim-evidence.
+explore_focus:
+  - site_job
+  - constraints
+  - site_architecture
+execute_backends:
+  - builders
+  - canvas
+artifact_kinds:
+  - site_brief
+  - site_architecture
+  - page_copy
+  - site_spec
+# The judged artifact: the site spec (M7-A15, #1614). Visuals bind Canvas;
+# the spec is the judged object.
+artifact_payload_kind: site_spec
+rubric_dimensions:
+  # Website job-to-be-done v1 (#1614). Weights sum to exactly 1; the scale is
+  # 1-5 with the named low/high anchors below; the method defaults to
+  # model_judge — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: ia
+    name: IA clarity
+    description: The section architecture makes the next click obvious, not a maze.
+    weight: 0.24
+    low_anchor: Navigation maze
+    high_anchor: Obvious path
+  - dimension_id: accessibility
+    name: Accessibility
+    description: The site commits to conformance a visitor can check, not vibes.
+    weight: 0.20
+    low_anchor: Unlabeled pixels
+    high_anchor: Checkable conformance
+  - dimension_id: conversion
+    name: Conversion claim-evidence
+    description: Every conversion claim carries evidence the visitor can verify.
+    weight: 0.18
+    low_anchor: Bare assertion
+    high_anchor: Checkable evidence
+  - dimension_id: constraints
+    name: Constraint honesty
+    description: The stated constraints fence the build as hard as the goals do.
+    weight: 0.14
+    low_anchor: Constraint soup
+    high_anchor: Hard fence
+  - dimension_id: content
+    name: Content model
+    description: Copy names a maintainable content shape, not one-off prose.
+    weight: 0.12
+    low_anchor: One-off prose
+    high_anchor: Maintainable shape
+  - dimension_id: empty
+    name: Empty/error states
+    description: Empty and error states guide the visitor instead of stalling.
+    weight: 0.12
+    low_anchor: Blank page
+    high_anchor: Guided
+fence_points:
+  - execute.park
+  - evaluate.accept
+graph:
+  name: website-loop
+  entry_node: explore.site_job
+  nodes:
+    - node_id: explore.site_job
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.constraints
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.site_architecture
+      kind: pack.explore
+      phase: explore
+    - node_id: execute.produce
+      kind: pack.execute
+      phase: execute
+      fenced: true
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+  edges:
+    - [explore.site_job, explore.constraints]
+    - [explore.constraints, explore.site_architecture]
+    - [explore.site_architecture, execute.produce]
+    - [execute.produce, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]

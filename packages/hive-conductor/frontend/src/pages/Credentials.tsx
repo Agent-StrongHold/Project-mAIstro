@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
-import { apiDelete, apiGet, apiPut } from "../lib/api";
+import { apiDelete, apiGet, apiPost, apiPut } from "../lib/api";
+import { AuthorizationNotice } from "../components/Authorization";
 import { LlmProviders } from "../components/LlmProviders";
+import { useAuthorizedAction } from "../components/Elevation";
+import { useAuthorization } from "../context/AuthorizationContext";
 import { PageHeader, SecretField } from "../components/shared";
 
+// frontend-typed-client: allow pre-existing banked local type (was :6); line shifted by the #2283 authorization import lines above.
 type ConfigField = {
   name: string;
   label: string;
@@ -10,6 +14,7 @@ type ConfigField = {
   required: boolean;
 };
 
+// frontend-typed-client: allow pre-existing banked local type (was :13); line shifted by the #2283 authorization import lines above.
 type CredentialRow = {
   id: string;
   label: string;
@@ -17,10 +22,22 @@ type CredentialRow = {
   help_url: string;
   placeholder: string;
   configured: boolean;
+  enabled: boolean;
   updated_at?: string | null;
   config_fields?: ConfigField[];
   config_values?: Record<string, string>;
 };
+
+/**
+ * Non-secret configuration saved before the first key. `configured` names the
+ * vault secret only, but the backend deletes a generic-gateway draft's config
+ * too (`DELETE` removes secret and metadata), so a config-only draft must stay
+ * deletable — otherwise a saved-but-keyless endpoint can only be removed by
+ * hand.
+ */
+function hasDraftConfig(row: CredentialRow): boolean {
+  return row.id === "openai_compatible" && Object.keys(row.config_values ?? {}).length > 0;
+}
 
 export default function Credentials() {
   const [rows, setRows] = useState<CredentialRow[]>([]);
@@ -34,6 +51,9 @@ export default function Credentials() {
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const authorizedAction = useAuthorizedAction();
+  const authorization = useAuthorization();
+  const credentialPermission = authorization.surfacePermission("credentials") ?? "credentials.write";
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,7 +87,7 @@ export default function Credentials() {
     setError(null);
     setMessage(null);
     try {
-      await apiPut(`/v1/credentials/${providerId}`, { secret });
+      await authorizedAction("credentials.write", () => apiPut(`/v1/credentials/${providerId}`, { secret }));
       setDrafts((d) => ({ ...d, [providerId]: "" }));
       setMessage(`${providerId} saved securely`);
       await load();
@@ -84,7 +104,7 @@ export default function Credentials() {
     setError(null);
     setMessage(null);
     try {
-      await apiPut(`/v1/credentials/${providerId}/config`, { config });
+      await authorizedAction("credentials.write", () => apiPut(`/v1/credentials/${providerId}/config`, { config }));
       setMessage(`${providerId} config saved`);
       await load();
     } catch (err) {
@@ -94,11 +114,51 @@ export default function Credentials() {
     }
   }
 
+  async function testGateway(providerId: string) {
+    const config = configDrafts[providerId] ?? {};
+    const secret = drafts[providerId]?.trim();
+    setSaving(providerId);
+    setError(null);
+    setMessage(null);
+    try {
+      const result = await apiPost<{
+        models: string[];
+        model_count: number;
+      }>(`/v1/credentials/${providerId}/test`, {
+        config,
+        ...(secret ? { secret } : {}),
+      });
+      setMessage(`${providerId}: connectivity verified; discovered ${result.model_count} model${result.model_count === 1 ? "" : "s"}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connectivity test failed");
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function setEnabled(providerId: string, enabled: boolean) {
+    setSaving(providerId);
+    setError(null);
+    setMessage(null);
+    try {
+      await apiPut(`/v1/credentials/${providerId}/config`, {
+        config: configDrafts[providerId] ?? {},
+        enabled,
+      });
+      setMessage(`${providerId}: ${enabled ? "enabled" : "disabled"}`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not change provider state");
+    } finally {
+      setSaving(null);
+    }
+  }
+
   async function remove(providerId: string) {
     setSaving(providerId);
     setError(null);
     try {
-      await apiDelete(`/v1/credentials/${providerId}`);
+      await authorizedAction("credentials.write", () => apiDelete(`/v1/credentials/${providerId}`));
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Delete failed");
@@ -113,6 +173,8 @@ export default function Credentials() {
         title="Integration credentials"
         subtitle="Encrypted at rest in this container — used by Hive agents and MCP at runtime. Never sent back to the browser."
       />
+
+      <AuthorizationNotice permission={credentialPermission} label="Credential changes" />
 
       <LlmProviders />
 
@@ -161,7 +223,7 @@ export default function Credentials() {
                     fontSize: 12,
                   }}
                 >
-                  {row.configured ? "configured" : "missing"}
+                  {row.configured ? (row.enabled ? "configured" : "disabled") : "missing"}
                 </span>
               </div>
 
@@ -198,21 +260,35 @@ export default function Credentials() {
                 <button
                   type="button"
                   className="btn btn-accent"
-                  disabled={saving === row.id || !drafts[row.id]?.trim()}
+                  disabled={!authorization.can(credentialPermission) || saving === row.id || !drafts[row.id]?.trim()}
                   onClick={() => void save(row.id)}
                   style={{ fontSize: 12 }}
                 >
                   {saving === row.id ? "saving…" : "save"}
                 </button>
-                {row.configured && (
+                {row.id === "openai_compatible" && row.configured && (
                   <button
                     type="button"
                     className="btn"
-                    disabled={saving === row.id}
+                    /* The toggle issues the same credentials.write PUT as
+                       save/delete (#373): without the authority it must sit
+                       disabled beside them, not look actionable and 403. */
+                    disabled={!authorization.can(credentialPermission) || saving === row.id}
+                    onClick={() => void setEnabled(row.id, !row.enabled)}
+                    style={{ fontSize: 9 }}
+                  >
+                    {row.enabled ? "disable" : "enable"}
+                  </button>
+                )}
+                {(row.configured || hasDraftConfig(row)) && (
+                  <button
+                    type="button"
+                    className="btn"
+                    disabled={!authorization.can(credentialPermission) || saving === row.id}
                     onClick={() => void remove(row.id)}
                     style={{ fontSize: 12 }}
                   >
-                    remove
+                    delete
                   </button>
                 )}
               </div>
@@ -290,12 +366,27 @@ export default function Credentials() {
                   <button
                     type="button"
                     className="btn"
-                    disabled={saving === row.id}
+                    disabled={!authorization.can(credentialPermission) || saving === row.id}
                     onClick={() => void saveConfig(row.id)}
                     style={{ fontSize: 12, marginTop: 4 }}
                   >
                     {saving === row.id ? "saving…" : "save config"}
                   </button>
+                  {row.id === "openai_compatible" && (
+                    <button
+                      type="button"
+                      className="btn btn-accent"
+                      /* POST /v1/credentials/{id}/test is a credentials.write
+                         op (#373): the probe button is gated like every other
+                         write control on the page, or an unauthorized user
+                         gets a primary-looking button that can only 403. */
+                      disabled={!authorization.can(credentialPermission) || saving === row.id}
+                      onClick={() => void testGateway(row.id)}
+                      style={{ fontSize: 9, marginTop: 4, marginLeft: 6 }}
+                    >
+                      test & discover models
+                    </button>
+                  )}
                 </div>
               )}
             </article>

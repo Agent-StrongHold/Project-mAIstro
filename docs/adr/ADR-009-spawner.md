@@ -31,7 +31,6 @@ history:
 
 # ADR-009: Spawner pattern
 
-**Status:** Accepted  
 **Date:** 2026-04-26  
 **Tranche:** T1  
 **Depends on:** ADR-004, ADR-005, ADR-006, ADR-007, ADR-008
@@ -65,14 +64,15 @@ class LLMCaller(Protocol):
         lane: str,
     ) -> dict[str, Any]: ...  # {"content": str, "model": str, "usage": dict}
 
+
 class Spawner:
     def __init__(
         self,
         llm_caller: LLMCaller,
-        prompt_manager=None,       # optional
-        langfuse_tracer=None,      # optional — uses existing trace_agent decorator
-        variant_selector=None,     # optional VariantSelector
-        recipe_registry=None,      # optional RecipeRegistry
+        prompt_manager=None,  # optional
+        langfuse_tracer=None,  # optional — uses existing trace_agent decorator
+        variant_selector=None,  # optional VariantSelector
+        recipe_registry=None,  # optional RecipeRegistry
     ) -> None: ...
 
     async def spawn(self, spec: AgentSpec) -> AgentOutput: ...
