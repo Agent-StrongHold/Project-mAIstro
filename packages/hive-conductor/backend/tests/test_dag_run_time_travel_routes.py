@@ -1,0 +1,465 @@
+"""Design Studio time-travel routes over the canonical durable spine (#1615).
+
+GET  /v1/dag-runs/{run_id}/time-travel            — event-sequence timeline
+GET  /v1/dag-runs/{run_id}/time-travel/{n}        — inspect-only view at n
+POST /v1/dag-runs/{run_id}/time-travel/{n}/fork   — child Run with a reason
+
+The suite drives the route handlers exactly as AuthMiddleware would deliver a
+request (the fabricated-Request style of test_dag_run_cancel_route.py) against
+a real InMemoryRunStore + CanonicalDurableRunStore bridge. It pins:
+
+- the timeline is the #1612 durable history, keyed by sequence, with fence
+  decisions as first-class rows read from the persisted human answers;
+- inspection projects only evidence recorded at or before the epoch —
+  eval-on-Run scores, Goal/Rubric revisions, artifact refs — never a sidecar;
+- fork creates a QUEUED child through #1612 with the fork provenance fact and
+  never writes the source Run; a blank reason is refused;
+- the authorization shape matches cancel: scoped reads (#1174), the
+  initiator/administrator mutation gate (#2466), non-disclosing 404s, and a
+  503 (never a fabricated timeline) when no canonical bridge is wired.
+"""
+
+from __future__ import annotations
+
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, ClassVar
+
+import pytest
+from fastapi import HTTPException
+from pydantic import BaseModel
+
+from maistro.graph import Edge, Graph, Node
+from maistro.graph.durable_runs import (
+    CanonicalDurableRunStore,
+    HitlAuthorization,
+    InMemoryGraphContinuationStore,
+    resume_durable_graph,
+    run_durable_graph,
+)
+from maistro.graph.execution_state import GraphExecutionState
+from maistro.graph.nodes import BaseNode, NodeContext, pause_until
+from maistro.identity import Principal
+from maistro.runs import InMemoryRunStore, RunStatus
+from maistro.runs.model import EvalMethod, RunEvalScore
+from maistro.runs.scoped_reads import ScopedRunReader
+
+_BACKEND = Path(__file__).resolve().parents[1]
+if str(_BACKEND) in sys.path:
+    sys.path.remove(str(_BACKEND))
+sys.path.insert(0, str(_BACKEND))
+
+pytestmark = [pytest.mark.contract("behavioral"), pytest.mark.scope("integration")]
+
+_USER = "tt1615-initiator"
+_PEER = "tt1615-peer"
+_OUTSIDER = "tt1615-outsider"
+
+
+class _ScopedRequest:
+    """Just what the dag-runs handlers read off a request: `state.principal`."""
+
+    def __init__(self, user_id: str) -> None:
+        self.state = SimpleNamespace(principal=Principal(user_id=user_id, username=user_id))
+
+
+class _StepIn(BaseModel):
+    pass
+
+
+class _StepOut(BaseModel):
+    text: str = "done"
+
+
+class _Counting(BaseNode[_StepIn, _StepOut]):
+    kind: ClassVar[str] = "test.tt1615.counting"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _StepIn
+    output_schema: ClassVar[type[BaseModel]] = _StepOut
+
+    async def _execute(self, inputs: _StepIn, ctx: NodeContext) -> _StepOut:
+        return _StepOut()
+
+
+class _Ask(BaseNode[_StepIn, _StepOut]):
+    kind: ClassVar[str] = "test.tt1615.ask"
+    kind_category: ClassVar = "hitl"
+    input_schema: ClassVar[type[BaseModel]] = _StepIn
+    output_schema: ClassVar[type[BaseModel]] = _StepOut
+
+    async def _execute(self, inputs: _StepIn, ctx: NodeContext) -> _StepOut:
+        answered = ((ctx.metadata or {}).get("hitl_answers") or {}).get(ctx.node_id)
+        if answered is not None:
+            return _StepOut(text=str(answered.get("decision") or ""))
+        pause_until("awaiting_human_review", metadata={"fence_point": "evaluate.accept"})
+        return _StepOut(text="UNREACHABLE")
+
+
+def _resolver() -> Any:
+    nodes = {"a": _Counting(), "b": _Ask(), "c": _Counting()}
+    return lambda node_id, graph: nodes[node_id]
+
+
+def _chain(workspace_id: str, project_id: str) -> Graph:
+    return Graph(
+        workspace_id=workspace_id,
+        project_id=project_id,
+        name="tt1615 loop",
+        nodes=[
+            Node(node_id="a", node_type=_Counting.kind),
+            Node(node_id="b", node_type=_Ask.kind),
+            Node(node_id="c", node_type=_Counting.kind),
+        ],
+        edges=[Edge(from_node="a", to_node="b"), Edge(from_node="b", to_node="c")],
+    )
+
+
+async def _completed_loop(user_id: str, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    """A completed canonical loop Run with one answered fence, bridged to the
+    engine singleton the routes read, plus its projection row."""
+    import services.engine as engine_mod
+    from services.dag_run_store import get_dag_run_store
+    from services.workspace_authority import canonical_store_for_tests, create_workspace
+
+    view = await create_workspace(
+        creator_user_id=user_id,
+        name="TT1615",
+        persona_template_id="pm_fleet",
+        checklist=[],
+        theme_id="default",
+        voice_tone_override=None,
+    )
+    workspaces = canonical_store_for_tests()
+    project_store = workspaces.project_store
+    root = await project_store.root_for_workspace(view.id)
+    project = await project_store.create(
+        workspace_id=view.id, parent_project_id=root.project_id, name="tt1615 loop"
+    )
+    run_store = InMemoryRunStore(project_store=project_store)
+    durable = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
+    graph = _chain(view.id, project.project_id)
+    run = await run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=user_id
+    )
+    paused = await run_durable_graph(
+        graph,
+        store=durable,
+        node_resolver=_resolver(),
+        run_id=run.run_id,
+        run_store=run_store,
+        actor_principal_id=user_id,
+    )
+    assert paused.status is RunStatus.PAUSED
+
+    async def _allow(_principal: str, _workspace_id: str) -> bool:
+        return True
+
+    answered = await durable.submit_hitl_answer(
+        run.run_id,
+        "b",
+        {
+            "decision": "accept",
+            "rubric_id": "rubric-tt1615",
+            "rubric_revision": 2,
+            "answered_at": datetime.now(UTC).isoformat(),
+        },
+        authorization=HitlAuthorization(
+            effective_principal=user_id,
+            workspace_ids=frozenset({view.id}),
+            membership_check=_allow,
+        ),
+    )
+    assert answered.status is RunStatus.QUEUED
+    finished = await resume_durable_graph(
+        run.run_id, store=durable, node_resolver=_resolver(), run_store=run_store
+    )
+    assert finished.status is RunStatus.COMPLETED
+
+    reader = ScopedRunReader(run_store, workspaces, project_store)
+    monkeypatch.setattr(
+        engine_mod, "_singleton",
+        SimpleNamespace(run_store=run_store, run_reader=reader, graph_run_store=durable),
+    )
+    await get_dag_run_store().start_run(
+        run_id="tt1615-row",
+        user_id=user_id,
+        workspace_id=view.id,
+        canonical_run_id=run.run_id,
+    )
+    return SimpleNamespace(
+        view=view,
+        run_store=run_store,
+        durable=durable,
+        reader=reader,
+        workspaces=workspaces,
+        run_id=run.run_id,
+        record=finished,
+    )
+
+
+async def test_timeline_lists_sequences_and_fence_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+    response = await timeline_route("tt1615-row", _ScopedRequest(_USER))
+
+    sequences = response["sequences"]
+    assert sequences, "a completed loop recorded no epochs"
+    assert [row["sequence"] for row in sequences] == list(range(1, len(sequences) + 1))
+    assert response["latest_sequence"] == len(sequences)
+    assert response["canonical_run_id"] == env.run_id
+    for row in sequences:
+        assert row["state_hash"] and row["graph_snapshot_hash"]
+
+    # The answered fence is a first-class row from the durable human answer,
+    # not a chat bubble: decision, rubric identity, and answered_at.
+    decisions = response["fence_decisions"]
+    assert len(decisions) == 1
+    assert decisions[0]["node_id"] == "b"
+    assert decisions[0]["decision"] == "accept"
+    assert decisions[0]["rubric_id"] == "rubric-tt1615"
+    assert decisions[0]["rubric_revision"] == 2
+    assert decisions[0]["answered_at"]
+    assert response["fork"] is None, "the source Run is not a fork"
+
+
+async def test_inspection_projects_only_evidence_at_or_before_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+    timeline = await env.durable.state_timeline(env.run_id)
+    assert len(timeline) >= 3
+    interior = timeline[1]
+    node_run = env.record.node_runs[0]
+    attempt = env.record.attempts[0]
+
+    def _score(eval_id: str, scored_at: datetime, revision: int) -> RunEvalScore:
+        return RunEvalScore(
+            eval_id=eval_id,
+            run_id=env.run_id,
+            node_run_id=node_run.node_run_id,
+            attempt_id=attempt.attempt_id,
+            goal_id="goal-tt1615",
+            goal_revision=1,
+            rubric_id="rubric-tt1615",
+            rubric_revision=revision,
+            dimension_id="clarity",
+            raw_score=4.0 if revision == 1 else 5.0,
+            passed=True,
+            method=EvalMethod.DETERMINISTIC,
+            scored_at=scored_at,
+        )
+
+    early = _score("eval-early", interior.recorded_at - timedelta(seconds=1), 1)
+    # The later score lands between the interior and final epochs: visible at
+    # the final position, never at position 2 — append-only Run evidence.
+    midpoint = interior.recorded_at + (timeline[-1].recorded_at - interior.recorded_at) / 2
+    late = _score("eval-late", midpoint, 2)
+    await env.run_store.record_eval_score(early)
+    await env.run_store.record_eval_score(late)
+
+    response = await inspection_route("tt1615-row", 2, _ScopedRequest(_USER))
+    assert response["sequence"] == 2
+    assert response["state_hash"] == interior.state_hash
+    assert response["event_count"] == 2
+    # Only the score recorded at or before the epoch is evidence at position 2.
+    assert [row["eval_id"] for row in response["scores"]] == ["eval-early"]
+    assert response["eval_identity"] == {
+        "goal_id": "goal-tt1615",
+        "goal_revision": 1,
+        "rubric_id": "rubric-tt1615",
+        "rubric_revision": 1,
+    }
+    # The later score is visible at the final position — append-only evidence.
+    final = await inspection_route(
+        "tt1615-row", len(timeline), _ScopedRequest(_USER)
+    )
+    assert {row["eval_id"] for row in final["scores"]} == {"eval-early", "eval-late"}
+    assert final["eval_identity"]["rubric_revision"] == 2
+
+
+async def test_inspection_relays_blackboard_artifact_refs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+
+    env = await _completed_loop(_USER, monkeypatch)
+    record = await env.durable.get(env.run_id)
+    assert record is not None
+    values = record.graph_state.model_dump(mode="json")
+    artifact = {"artifact_id": "artifact-tt1615", "kind": "product_spec", "claims": []}
+    values["blackboard_snapshot"] = {"artifact::req-1": artifact}
+    updated = await env.durable.update(
+        record.model_copy(
+            update={
+                "graph_state": GraphExecutionState.model_validate(values),
+                "version": record.version + 1,
+            }
+        )
+    )
+    latest = len(await env.durable.state_timeline(env.run_id))
+    response = await inspection_route("tt1615-row", latest, _ScopedRequest(_USER))
+    assert response["artifact_refs"] == [
+        {"key": "artifact::req-1", "artifact_id": "artifact-tt1615", "record": artifact}
+    ]
+    assert updated.run.run_id == env.run_id
+
+
+async def test_fork_creates_queued_child_and_never_writes_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import TimeTravelForkRequest
+
+    from maistro.runs.model import DURABLE_GRAPH_FORK_PROVENANCE
+
+    env = await _completed_loop(_USER, monkeypatch)
+    before = await env.durable.get(env.run_id)
+    assert before is not None
+    timeline_before = len(await env.durable.state_timeline(env.run_id))
+
+    receipt = await fork_route(
+        "tt1615-row", 1, TimeTravelForkRequest(reason="retry the explore wave"),
+        _ScopedRequest(_USER),
+    )
+    assert receipt["parent_run_id"] == env.run_id
+    assert receipt["status"] == "queued"
+    assert receipt["source_event_sequence"] == 1
+    assert receipt["reason"] == "retry the explore wave"
+    child_id = receipt["child_run_id"]
+    assert child_id != env.run_id
+
+    child = await env.run_store.get_run(child_id)
+    assert child is not None
+    assert child.status is RunStatus.QUEUED
+    assert child.parent_run_id == env.run_id
+    fact = child.provenance[DURABLE_GRAPH_FORK_PROVENANCE]
+    assert fact["parent_run_id"] == env.run_id
+    assert fact["source_event_sequence"] == 1
+    assert fact["reason"] == "retry the explore wave"
+    child_record = await env.durable.get(child_id)
+    assert child_record is not None
+    assert child_record.graph_state.run_id == child_id
+    assert child_record.graph_state.active_node_ids == ("a",)
+
+    # The source history stays exactly as it was: same status, same NodeRuns,
+    # same timeline length. Fork branches identity; it never rewrites history.
+    after = await env.durable.get(env.run_id)
+    assert after is not None
+    assert after.run.status is before.run.status is RunStatus.COMPLETED
+    assert [nr.node_run_id for nr in after.node_runs] == [
+        nr.node_run_id for nr in before.node_runs
+    ]
+    assert len(await env.durable.state_timeline(env.run_id)) == timeline_before
+
+
+async def test_fork_refuses_blank_reason_and_out_of_range_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+    from routes.dag_runs import TimeTravelForkRequest
+
+    env = await _completed_loop(_USER, monkeypatch)
+    total = len(await env.durable.state_timeline(env.run_id))
+
+    with pytest.raises(HTTPException) as blank:
+        await fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="   "), _ScopedRequest(_USER)
+        )
+    assert blank.value.status_code == 422
+
+    for bad in (0, total + 1):
+        with pytest.raises(HTTPException) as out:
+            await inspection_route("tt1615-row", bad, _ScopedRequest(_USER))
+        assert out.value.status_code == 404
+        with pytest.raises(HTTPException) as out_fork:
+            await fork_route(
+                "tt1615-row", bad, TimeTravelForkRequest(reason="why"),
+                _ScopedRequest(_USER),
+            )
+        assert out_fork.value.status_code == 404
+
+    with pytest.raises(HTTPException) as unknown:
+        await inspection_route("no-such-run", 1, _ScopedRequest(_USER))
+    assert unknown.value.status_code == 404
+
+
+async def test_visible_run_without_graph_history_answers_honest_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+    from services.dag_run_store import get_dag_run_store
+
+    env = await _completed_loop(_USER, monkeypatch)
+    graph = _chain(env.view.id, env.record.run.graph.project_id)
+    plain = await env.run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=_USER
+    )
+    await get_dag_run_store().start_run(
+        run_id="tt1615-plain",
+        user_id=_USER,
+        workspace_id=env.view.id,
+        canonical_run_id=plain.run_id,
+    )
+    timeline = await timeline_route("tt1615-plain", _ScopedRequest(_USER))
+    assert timeline["sequences"] == []
+    assert timeline["latest_sequence"] == 0
+    assert timeline["cause"]
+    with pytest.raises(HTTPException) as exc:
+        await inspection_route("tt1615-plain", 1, _ScopedRequest(_USER))
+    assert exc.value.status_code == 404
+
+
+async def test_reads_are_scoped_and_fork_needs_initiator_or_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+    from routes.dag_runs import TimeTravelForkRequest
+    from maistro.workspaces.model import WorkspaceRole
+
+    env = await _completed_loop(_USER, monkeypatch)
+    await env.workspaces.set_membership(env.view.id, user_id=_PEER, role=WorkspaceRole.MEMBER)
+
+    # A peer member reads the timeline (#1152: membership admits reads)...
+    peer_read = await timeline_route("tt1615-row", _ScopedRequest(_PEER))
+    assert peer_read["sequences"]
+    # ...but the fork is a lifecycle mutation: initiator-or-administrator only
+    # (#2466), refused with the same non-disclosing 404 as a missing run.
+    with pytest.raises(HTTPException) as peer_fork:
+        await fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="peer try"), _ScopedRequest(_PEER)
+        )
+    assert peer_fork.value.status_code == 404
+
+    # An outsider gets the non-disclosing 404 on every surface.
+    for call in (
+        lambda: timeline_route("tt1615-row", _ScopedRequest(_OUTSIDER)),
+        lambda: fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="outsider try"),
+            _ScopedRequest(_OUTSIDER),
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 404
+
+
+async def test_routes_refuse_while_the_spine_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.engine as engine_mod
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+    from routes.dag_runs import TimeTravelForkRequest
+
+    env = await _completed_loop(_USER, monkeypatch)
+    # The projection stays readable, but no durable bridge is wired: the
+    # routes must refuse with 503, never fabricate positions from projection.
+    monkeypatch.setattr(
+        engine_mod, "_singleton",
+        SimpleNamespace(run_store=env.run_store, run_reader=env.reader, graph_run_store=None),
+    )
+    for call in (
+        lambda: timeline_route("tt1615-row", _ScopedRequest(_USER)),
+        lambda: inspection_route("tt1615-row", 1, _ScopedRequest(_USER)),
+        lambda: fork_route(
+            "tt1615-row", 1, TimeTravelForkRequest(reason="why"), _ScopedRequest(_USER)
+        ),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await call()
+        assert exc.value.status_code == 503
