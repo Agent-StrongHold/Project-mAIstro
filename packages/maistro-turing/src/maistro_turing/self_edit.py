@@ -1,0 +1,176 @@
+"""Turing's self-edit expansion of the same root Agent (M4 #783).
+
+Turing is an optional extension of the #804 persistent Workspace Agent —
+not a replacement Agent and not a second orchestrator. When installed, it
+expands what the *same* envelope may self-edit: more graph mutation depth per
+edit and additional explicitly-editable prompt sections, reflecting Turing's
+expanded reflection, self-modeling, planning depth and self-modification
+(#27/#451).
+
+What installation can never do, by construction:
+
+* **no second authority** — the expansion carries the caller's existing
+  ``GraphEditor``/``SelfEditGate`` instances back out unchanged. It composes
+  over #804's Goal/reconciliation substrate and the canonical
+  ``Goal -> Graph -> Run -> NodeRun -> Attempt`` spine; it creates no Goal
+  store, no reconciler, no Run system, no event bus, no Persona, no memory
+  authority and no promotion path.
+* **no implicit authorization** — additional capability bindings enter only
+  through the explicit ``additional_authorized_binding_ids`` argument a
+  human operator supplies at install time.
+* **no gate removal** — the Persona-confirmation and Warden-scan gates live
+  in ``maistro.agents.self_edit``'s per-request checks and remain in force
+  for the expanded envelope; ``PERSONA`` stays un-openable as an envelope
+  domain in every tier.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+
+from maistro.agents.self_edit import BASE_DOMAINS, SelfEditEnvelope
+
+
+class TuringCapability(StrEnum):
+    """What installing Turing adds to the same root Agent's cognition.
+
+    These describe expanded *depth of self-modification*, never new
+    authorities: every capability maps onto edits the canonical boundaries
+    already accept.
+    """
+
+    COGNITIVE_PERSISTENCE = "cognitive_persistence"
+    ENDOGENOUS_INITIATIVE = "endogenous_initiative"
+    REFLECTION = "reflection"
+    SELF_MODELING = "self_modeling"
+    PLANNING_DEPTH = "planning_depth"
+    SELF_MODIFICATION_EXPANSION = "self_modification_expansion"
+
+
+#: The expanded bound for graph edits per request. Deliberately a constant,
+#: not caller-tunable here: raising it further is a deliberate envelope
+#: decision, not a Turing default someone forgets about.
+TURING_MAX_GRAPH_OPS = 32
+
+
+#: The audit-facing meaning of each capability. ``capability_notes`` turns an
+#: install's capability set into the record an operator or auditor reads, so
+#: an install can always say what was switched on and why it exists — the
+#: enum is a closed vocabulary, and every member is named here exactly once.
+_CAPABILITY_NOTES: dict[TuringCapability, str] = {
+    TuringCapability.COGNITIVE_PERSISTENCE: (
+        "the agent's control loop persists across sessions through the #804 "
+        "reconciliation substrate"
+    ),
+    TuringCapability.ENDOGENOUS_INITIATIVE: (
+        "self-initiated wakes stay inside the canonical Goal wake/wakeup "
+        "mechanics; no second scheduler is created"
+    ),
+    TuringCapability.REFLECTION: (
+        "post-outcome reflection writes through the canonical memory bridge, clamped to tier bounds"
+    ),
+    TuringCapability.SELF_MODELING: (
+        "self-model facets are maintained in maistro_turing.self_model over the same episodic store"
+    ),
+    TuringCapability.PLANNING_DEPTH: (
+        "planning decisions may use deeper horizons when policies ask the #805 decide-half for them"
+    ),
+    TuringCapability.SELF_MODIFICATION_EXPANSION: (
+        "the expanded self-edit envelope: deeper bounded graph edits and "
+        "operator-declared extra prompt sections"
+    ),
+}
+
+
+def capability_notes(
+    capabilities: frozenset[TuringCapability],
+) -> dict[str, str]:
+    """The audit-facing meaning of each enabled capability, keyed by value."""
+    unknown = sorted(cap.value for cap in capabilities if cap not in _CAPABILITY_NOTES)
+    if unknown:
+        raise ValueError(f"unknown Turing capability: {', '.join(unknown)}")
+    return {
+        cap.value: _CAPABILITY_NOTES[cap] for cap in sorted(capabilities, key=lambda c: c.value)
+    }
+
+
+@dataclass(frozen=True)
+class TuringSelfEditInstall:
+    """The record of one Turing self-edit installation.
+
+    Keeps the exact base envelope, the capabilities enabled, and the
+    canonical boundaries the expansion binds to — the *same* instances the
+    Workspace Agent already uses, so consumers can assert
+    ``install.graph_editor is workspace_editor`` rather than trusting a claim.
+    """
+
+    base: SelfEditEnvelope
+    expanded: SelfEditEnvelope
+    capabilities: frozenset[TuringCapability]
+    #: The audit-facing meaning of each enabled capability (from
+    #: :func:`capability_notes`), so the install record can be read without
+    #: this module open.
+    notes: dict[str, str]
+    #: The canonical GraphEditor already owned by the #804 root Agent —
+    #: re-exported unchanged, never a second one.
+    graph_editor: object
+    #: The canonical SelfEditGate over the expanded envelope — same gate
+    #: object identity the base wiring used.
+    gate: object
+
+    def __post_init__(self) -> None:
+        if not self.capabilities:
+            raise ValueError("a Turing install with no capabilities is not an install")
+
+
+def install_turing_self_edit(
+    base: SelfEditEnvelope,
+    *,
+    capabilities: frozenset[TuringCapability],
+    graph_editor: object,
+    gate: object,
+    expanded_prompt_sections: frozenset[str] = frozenset(),
+    additional_authorized_binding_ids: frozenset[str] = frozenset(),
+    max_graph_ops: int = TURING_MAX_GRAPH_OPS,
+) -> TuringSelfEditInstall:
+    """Expand the base envelope for the same root Agent; add no authority.
+
+    ``expanded_prompt_sections`` and ``additional_authorized_binding_ids``
+    are explicit operator inputs, not side effects of installing Turing:
+    Turing cannot discover prompt sections or bindings on its own.
+    """
+    expanded = SelfEditEnvelope(
+        domains=BASE_DOMAINS,
+        editable_prompt_sections=base.editable_prompt_sections
+        | frozenset(expanded_prompt_sections),
+        authorized_binding_ids=base.authorized_binding_ids,
+        memory_retrieval_strategies=base.memory_retrieval_strategies,
+        max_graph_ops=max_graph_ops,
+        additional_authorized_binding_ids=frozenset(additional_authorized_binding_ids),
+    )
+    if expanded.max_graph_ops > base.max_graph_ops and (
+        TuringCapability.SELF_MODIFICATION_EXPANSION not in capabilities
+    ):
+        raise ValueError(
+            "raising the graph-edit depth bound requires the "
+            "SELF_MODIFICATION_EXPANSION capability: self-modification may not "
+            "silently deepen while remaining observational"
+        )
+    return TuringSelfEditInstall(
+        base=base,
+        expanded=expanded,
+        capabilities=frozenset(capabilities),
+        notes=capability_notes(frozenset(capabilities)),
+        graph_editor=graph_editor,
+        gate=gate,
+    )
+
+
+__all__ = [
+    "TURING_MAX_GRAPH_OPS",
+    "TuringCapability",
+    "TuringSelfEditInstall",
+    "capability_notes",
+    "install_turing_self_edit",
+]
