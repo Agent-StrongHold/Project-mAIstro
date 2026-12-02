@@ -1,4 +1,3 @@
-from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
 from maistro.events.wiring import CanonicalProjection
 from maistro.goals.authorization import ScopedGoalStore
