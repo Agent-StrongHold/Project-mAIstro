@@ -17,6 +17,7 @@ import pytest
 
 from maistro_rsi.sensitive_paths import (
     SENSITIVE_PATH_PATTERNS,
+    SENSITIVE_PATH_POLICY_VERSION,
     matches_evaluator_oracle_pattern,
     matches_sensitive_pattern,
     normalize_touched_path,
@@ -76,6 +77,8 @@ class TestTheOmissionsThatMotivatedTheSplit:
             "packages/maistro-evolve/src/maistro_evolve/population.py",
             "packages/maistro-bootstrap/src/maistro_bootstrap/builders/sandbox.py",
             "packages/maistro-core/src/maistro/tools/git/github.py",
+            "packages/maistro-core/src/maistro/agents/self_edit.py",
+            "packages/maistro-core/src/maistro/graph/editing.py",
         ],
     )
     def test_the_promotion_and_execution_modules_escalate(self, path: str) -> None:
@@ -161,6 +164,39 @@ class TestItStaysASurfaceAndNotAWildcard:
 
     def test_the_patterns_are_unique(self) -> None:
         assert len(set(SENSITIVE_PATH_PATTERNS)) == len(SENSITIVE_PATH_PATTERNS)
+
+
+class TestTheM4ESelfEditSurface:
+    """#783 puts the Graph-editing mutation authority and the root-Agent
+    self-edit envelope on the promotion path (the package initializers
+    re-export them), and both decide what the agent may modify about itself —
+    the definition of the containment surface. Widening the surface changes
+    the meaning of SENSITIVE_PATH_PATTERNS, so the approval-binding policy
+    version advances with it: an approval minted under the previous version
+    must not verify against this one."""
+
+    def test_the_mutation_authority_escalates(self) -> None:
+        assert matches_sensitive_pattern("packages/maistro-core/src/maistro/graph/editing.py")
+
+    def test_the_self_edit_envelope_escalates(self) -> None:
+        assert matches_sensitive_pattern("packages/maistro-core/src/maistro/agents/self_edit.py")
+
+    def test_lookalike_neighbours_do_not_escalate(self) -> None:
+        """Whole-segment file matching: the escalation is the named module,
+        not a prefix of it."""
+        assert not matches_sensitive_pattern(
+            "packages/maistro-core/src/maistro/graph/editing_helpers.py"
+        )
+        assert not matches_sensitive_pattern(
+            "packages/maistro-core/src/maistro/agents/self_edit_history.py"
+        )
+
+    def test_the_policy_version_advanced_with_the_surface(self) -> None:
+        """The pin travels with the version on purpose: the next widening of
+        SENSITIVE_PATH_PATTERNS must consciously move this assertion along
+        with SENSITIVE_PATH_POLICY_VERSION, because approvals minted under
+        the older policy reviewed a narrower escalation surface."""
+        assert SENSITIVE_PATH_POLICY_VERSION == "rsi-sensitive-paths-v2"
 
 
 class TestNormalization:
