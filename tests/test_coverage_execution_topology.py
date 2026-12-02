@@ -30,7 +30,10 @@ see; it fails these tests so the change has to be read, not absorbed.
 
 from __future__ import annotations
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -386,21 +389,6 @@ IDENTITY = {
 }
 
 
-def _stamp_env(**overrides):
-    env = {
-        "GITHUB_SHA": IDENTITY["candidate"],
-        "GITHUB_RUN_ID": IDENTITY["run-id"],
-        "GITHUB_RUN_ATTEMPT": IDENTITY["run-attempt"],
-        "GITHUB_WORKFLOW": IDENTITY["workflow"],
-        "GITHUB_WORKFLOW_REF": "quality.yml@refs/heads/develop",
-        "GITHUB_EVENT_NAME": IDENTITY["event"],
-        "GITHUB_REF": IDENTITY["ref"],
-        "COVERAGE_EVIDENCE_BASE": IDENTITY["base"],
-    }
-    env.update(overrides)
-    return env
-
-
 def _produce_datafile(tmp_path: Path, tag: str = "x") -> Path:
     """A real .coverage: `verify` must accept only data coverage itself can
     read, so the tests exercise it with a genuine one, not a copy."""
@@ -427,201 +415,236 @@ def _produce_datafile(tmp_path: Path, tag: str = "x") -> Path:
     return tmp_path / ".coverage"
 
 
-def _verify(tmp_path, producers=("coverage-x",), **identity_overrides):
-    env = dict(os.environ)
-    for flag, value in {**IDENTITY, **identity_overrides}.items():
-        env[flag.upper().replace("-", "_")] = value
-    args = [
-        sys.executable,
-        str(ROOT / "scripts" / "coverage-evidence.py"),
-        "verify",
-        "--dir",
-        str(tmp_path),
-    ]
-    for flag, value in {**IDENTITY, **identity_overrides}.items():
-        args += [f"--{flag}", value]
-    for producer in producers:
-        args += ["--producer", producer]
-    return subprocess.run(args, capture_output=True, text=True, check=False)
+def _capture(module, func, **kwargs) -> tuple[int, str]:
+    """Run one of the module's commands in-process, capturing its verdict.
+
+    In-process driving is deliberate and load-bearing: the #1605 diff-coverage
+    gate measures every changed file under `scripts/`, so the fail-closed
+    matrix has to execute the module inside the measured process — a
+    subprocess re-launch cannot leave lines in that process's data file. The
+    CLI-shaped behaviour under test lives in the module commands themselves.
+    """
+    buffer = io.StringIO()
+    with contextlib.redirect_stdout(buffer):
+        rc = func(**kwargs)
+    return rc, buffer.getvalue()
 
 
-def _stamp_and_build_artifact(tmp_path, producer="coverage-x", **stamp_overrides):
-    artifact = tmp_path / producer
-    artifact.mkdir(parents=True)
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "coverage-evidence.py"),
-            "stamp",
-            "--producer",
-            producer,
-            "--source",
-            "scripts",
-            "--suite",
-            "tests/ --timeout=30 -q",
-            "--out",
-            str(artifact / "evidence.json"),
-        ],
-        capture_output=True,
-        text=True,
-        env=_stamp_env(**stamp_overrides),
-        check=False,
+def _verify_inprocess(
+    module, tmp_path: Path, producers: tuple[str, ...] = ("coverage-x",), **identity_overrides
+) -> tuple[int, str]:
+    identity = {**IDENTITY, **identity_overrides}
+    args = argparse.Namespace(
+        dir=str(tmp_path),
+        producer=list(producers),
+        candidate=identity["candidate"],
+        run_id=identity["run-id"],
+        run_attempt=identity["run-attempt"],
+        workflow=identity["workflow"],
+        event=identity["event"],
+        ref=identity["ref"],
+        base=identity["base"],
     )
-    assert result.returncode == 0, result.stderr
+    return _capture(module, module.command_verify, args=args)
+
+
+def _stamp_inprocess(
+    module,
+    artifact: Path,
+    producer: str = "coverage-x",
+    source: tuple[str, ...] = ("scripts",),
+    suite: tuple[str, ...] = ("tests/ --timeout=30 -q",),
+) -> tuple[int, str]:
+    args = argparse.Namespace(
+        producer=producer,
+        source=list(source),
+        suite=list(suite),
+        out=str(artifact / "evidence.json"),
+    )
+    return _capture(module, module.command_stamp, args=args)
+
+
+def _stamp_artifact(
+    tmp_path: Path,
+    module,
+    producer: str = "coverage-x",
+    source: tuple[str, ...] = ("scripts",),
+    suite: tuple[str, ...] = ("tests/ --timeout=30 -q",),
+    **stamp_overrides,
+) -> Path:
+    """Stamp a producer artifact in-process and return its directory."""
+    artifact = tmp_path / producer
+    artifact.mkdir(parents=True, exist_ok=True)
+    rc, out = _stamp_inprocess(module, artifact, producer=producer, source=source, suite=suite)
+    assert rc == 0, out
     return artifact
 
 
-def test_verify_accepts_complete_bound_evidence(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_accepts_complete_bound_evidence(tmp_path, evidence, monkeypatch):
+    for flag, value in {
+        "GITHUB_SHA": IDENTITY["candidate"],
+        "GITHUB_RUN_ID": IDENTITY["run-id"],
+        "GITHUB_RUN_ATTEMPT": IDENTITY["run-attempt"],
+        "GITHUB_WORKFLOW": IDENTITY["workflow"],
+        "GITHUB_EVENT_NAME": IDENTITY["event"],
+        "GITHUB_REF": IDENTITY["ref"],
+        "COVERAGE_EVIDENCE_BASE": IDENTITY["base"],
+    }.items():
+        monkeypatch.setenv(flag, value)
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    result = _verify(tmp_path)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "verified" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 0, out
+    assert "verified" in out
 
 
-def test_verify_refuses_a_missing_producer_artifact(tmp_path):
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "artifact is missing" in result.stdout
+def test_verify_refuses_a_missing_producer_artifact(tmp_path, evidence):
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "artifact is missing" in out
 
 
-def test_verify_refuses_empty_coverage_data(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_empty_coverage_data(tmp_path, evidence, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(b"")
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert ".coverage is missing or empty" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert ".coverage is missing or empty" in out
 
 
-def test_verify_refuses_corrupted_coverage_data(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_corrupted_coverage_data(tmp_path, evidence, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(b"SQLite format 3\x00 truncated nonsense")
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "not readable by coverage" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "not readable by coverage" in out
 
 
-def test_verify_refuses_a_missing_stamp(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_a_missing_stamp(tmp_path, evidence, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
     (artifact / "evidence.json").unlink()
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "evidence.json is missing" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "evidence.json is missing" in out
 
 
-def test_verify_refuses_tampered_or_foreign_stamp(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_tampered_or_foreign_stamp(tmp_path, evidence, monkeypatch):
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
     (artifact / "evidence.json").write_text("not json at all")
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "not readable JSON" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "not readable JSON" in out
 
 
-def test_verify_refuses_wrong_candidate_evidence(tmp_path):
+def test_verify_refuses_wrong_candidate_evidence(tmp_path, evidence, monkeypatch):
     """An artifact from another candidate cannot pass because its filename
     matches — this is the exact AC-4 scenario."""
-    artifact = _stamp_and_build_artifact(tmp_path, GITHUB_SHA="c" * 40)
+    monkeypatch.setenv("GITHUB_SHA", "c" * 40)
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "wrong-candidate or mixed-attempt evidence" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "wrong-candidate or mixed-attempt evidence" in out
 
 
-def test_verify_refuses_a_stale_attempt_artifact(tmp_path):
+def test_verify_refuses_a_stale_attempt_artifact(tmp_path, evidence, monkeypatch):
     """Re-running a failed run leaves attempt-1 artifacts behind; mixing them
     with attempt-2 evidence would judge nobody in particular."""
-    artifact = _stamp_and_build_artifact(tmp_path, GITHUB_RUN_ATTEMPT="1")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "1")
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "wrong-candidate or mixed-attempt evidence" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "wrong-candidate or mixed-attempt evidence" in out
 
 
-def test_verify_refuses_an_unexpected_artifact_directory(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_an_unexpected_artifact_directory(tmp_path, evidence):
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
     (tmp_path / "coverage-stray").mkdir()
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "coverage-stray" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "coverage-stray" in out
 
 
-def test_verify_refuses_an_artifact_speaking_for_another_producer(tmp_path):
+def test_verify_refuses_an_artifact_speaking_for_another_producer(tmp_path, evidence):
     """A renamed/copied artifact directory cannot launder provenance: the
     manifest's producer name must match the name it was uploaded under."""
-    artifact = _stamp_and_build_artifact(tmp_path, producer="coverage-actual")
+    artifact = _stamp_artifact(tmp_path, evidence, producer="coverage-actual")
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
     # Re-upload it under a name the manifest does not claim.
     laundered = tmp_path / "coverage-x"
     artifact.rename(laundered)
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "cannot speak for another producer" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path, producers=("coverage-x",))
+    assert rc == 1
+    assert "cannot speak for another producer" in out
 
 
-def test_verify_refuses_sources_outside_the_declared_roots(tmp_path):
+def test_verify_refuses_sources_outside_the_declared_roots(tmp_path, evidence):
     """Data measured outside MEASURED_ROOTS can never be scored by the diff
     gate; accepting it would be coverage the gate cannot read."""
-    artifact = _stamp_and_build_artifact(tmp_path)
-    evidence_manifest = json.loads((artifact / "evidence.json").read_text())
-    evidence_manifest["sources"] = ["packages/maistro-future/src/maistro_future"]
-    (artifact / "evidence.json").write_text(json.dumps(evidence_manifest))
+    artifact = _stamp_artifact(
+        tmp_path, evidence, source=("packages/maistro-future/src/maistro_future",)
+    )
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    result = _verify(tmp_path)
-    assert result.returncode == 1
-    assert "MEASURED_ROOTS" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "MEASURED_ROOTS" in out
 
 
-def test_verify_refuses_an_incomplete_collector_identity(tmp_path):
-    artifact = _stamp_and_build_artifact(tmp_path)
+def test_verify_refuses_an_incomplete_collector_identity(tmp_path, evidence):
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    result = _verify(tmp_path, candidate="")
-    assert result.returncode == 1
-    assert "collector identity incomplete" in result.stdout
+    rc, out = _verify_inprocess(evidence, tmp_path, candidate="")
+    assert rc == 1
+    assert "collector identity incomplete" in out
 
 
-def test_verify_accepts_an_empty_base_on_a_push_event(tmp_path):
+def test_verify_accepts_an_empty_base_on_a_push_event(tmp_path, evidence, monkeypatch):
     """A push has no merge base; the empty base stamp is correct there, not
     an incomplete identity. Every other field stays mandatory."""
-    artifact = _stamp_and_build_artifact(tmp_path, COVERAGE_EVIDENCE_BASE="")
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    monkeypatch.setenv("GITHUB_RUN_ID", IDENTITY["run-id"])
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", IDENTITY["run-attempt"])
+    monkeypatch.setenv("GITHUB_WORKFLOW", IDENTITY["workflow"])
+    monkeypatch.setenv("GITHUB_EVENT_NAME", IDENTITY["event"])
+    monkeypatch.setenv("GITHUB_REF", IDENTITY["ref"])
+    monkeypatch.setenv("COVERAGE_EVIDENCE_BASE", "")
+    artifact = _stamp_artifact(tmp_path, evidence)
     (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
-    assert _verify(tmp_path, base="").returncode == 0
+    rc, out = _verify_inprocess(evidence, tmp_path, base="")
+    assert rc == 0
+    assert "verified" in out
 
 
-def test_stamp_refuses_to_ambiguate_existing_evidence(tmp_path):
+def test_stamp_refuses_to_ambiguate_existing_evidence(tmp_path, evidence, monkeypatch):
     """A second stamp with different content would make the artifact's
     provenance ambiguous — the manifest must be written once."""
-    artifact = _stamp_and_build_artifact(tmp_path)
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(ROOT / "scripts" / "coverage-evidence.py"),
-            "stamp",
-            "--producer",
-            "coverage-x",
-            "--source",
-            "scripts",
-            "--suite",
-            "a different suite --timeout=30 -q",
-            "--out",
-            str(artifact / "evidence.json"),
-        ],
-        capture_output=True,
-        text=True,
-        env=_stamp_env(),
-        check=False,
-    )
-    assert result.returncode == 1
-    assert "refusing to overwrite" in result.stdout
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
+    rc, out = _stamp_inprocess(evidence, artifact, suite=("a different suite --timeout=30 -q",))
+    assert rc == 1
+    assert "refusing to overwrite" in out
 
 
-def test_stamp_records_the_toolchain_and_selection(tmp_path):
+def test_stamp_records_the_toolchain_and_selection(tmp_path, evidence, monkeypatch):
     """AC-4's 'workflow/toolchain/config identities': the manifest names the
     producer, the candidate, the base, the run identity, and the exact
     selection the data came from."""
-    artifact = _stamp_and_build_artifact(tmp_path)
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    monkeypatch.setenv("GITHUB_RUN_ID", IDENTITY["run-id"])
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", IDENTITY["run-attempt"])
+    monkeypatch.setenv("GITHUB_WORKFLOW", IDENTITY["workflow"])
+    monkeypatch.setenv("GITHUB_EVENT_NAME", IDENTITY["event"])
+    monkeypatch.setenv("GITHUB_REF", IDENTITY["ref"])
+    monkeypatch.setenv("COVERAGE_EVIDENCE_BASE", IDENTITY["base"])
+    artifact = _stamp_artifact(tmp_path, evidence)
     manifest = json.loads((artifact / "evidence.json").read_text())
     assert manifest["schema"] == "maistro.coverage-evidence/1"
     assert manifest["producer"] == "coverage-x"
@@ -633,3 +656,49 @@ def test_stamp_records_the_toolchain_and_selection(tmp_path):
     assert manifest["suites"] == ["tests/ --timeout=30 -q"]
     assert manifest["coverage"].startswith("Coverage.py")
     assert manifest["python"]
+
+
+def test_verify_refuses_an_empty_suites_declaration(tmp_path, evidence, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence, suite=())
+    (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "does not declare the suites it ran" in out
+
+
+def test_verify_refuses_a_wrong_schema_manifest(tmp_path, evidence, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    artifact = _stamp_artifact(tmp_path, evidence)
+    (artifact / ".coverage").write_bytes(_produce_datafile(tmp_path).read_bytes())
+    (artifact / "evidence.json").write_text(json.dumps({"schema": "maistro.coverage-evidence/2"}))
+    rc, out = _verify_inprocess(evidence, tmp_path)
+    assert rc == 1
+    assert "maistro.coverage-evidence/1 manifest" in out
+
+
+def test_main_dispatches_the_stamp_subcommand(tmp_path, evidence, monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_SHA", IDENTITY["candidate"])
+    monkeypatch.setenv("GITHUB_RUN_ID", IDENTITY["run-id"])
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", IDENTITY["run-attempt"])
+    monkeypatch.setenv("GITHUB_WORKFLOW", IDENTITY["workflow"])
+    monkeypatch.setenv("GITHUB_EVENT_NAME", IDENTITY["event"])
+    monkeypatch.setenv("GITHUB_REF", IDENTITY["ref"])
+    monkeypatch.setenv("COVERAGE_EVIDENCE_BASE", IDENTITY["base"])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage-evidence.py",
+            "stamp",
+            "--producer",
+            "coverage-x",
+            "--source",
+            "scripts",
+            "--suite",
+            "tests/ --timeout=30 -q",
+            "--out",
+            str(tmp_path / "evidence.json"),
+        ],
+    )
+    assert evidence.main() == 0

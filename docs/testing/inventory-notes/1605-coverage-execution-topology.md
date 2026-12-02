@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  tests/: +40
+  tests/: +43
 ---
 # Inventory note — #1605 coverage execution topology
 
-Forty node IDs added to the root suite, all in one new file:
+Forty-three node IDs added to the root suite, all in one new file:
 `tests/test_coverage_execution_topology.py`. No test was removed, renamed,
 skipped, or xfailed anywhere in the tree; the change moves CI *execution*
 topology, not test content.
