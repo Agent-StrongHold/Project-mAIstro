@@ -9,9 +9,10 @@ expanded reflection, self-modeling, planning depth and self-modification
 
 What installation can never do, by construction:
 
-* **no second authority** — the expansion carries the caller's existing
-  ``GraphEditor``/``SelfEditGate`` instances back out unchanged. It composes
-  over #804's Goal/reconciliation substrate and the canonical
+* **no second authority** — the expansion binds the caller's existing
+  ``GraphEditor``/``SelfEditGate`` instances, reconfigured in place to the
+  expanded envelope and depth bound: same objects, activated expansion. It
+  composes over #804's Goal/reconciliation substrate and the canonical
   ``Goal -> Graph -> Run -> NodeRun -> Attempt`` spine; it creates no Goal
   store, no reconciler, no Run system, no event bus, no Persona, no memory
   authority and no promotion path.
@@ -29,7 +30,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import StrEnum
 
-from maistro.agents.self_edit import BASE_DOMAINS, SelfEditEnvelope
+from maistro.agents.self_edit import BASE_DOMAINS, SelfEditEnvelope, SelfEditGate
+from maistro.graph.editing import GraphEditor
 
 
 class TuringCapability(StrEnum):
@@ -113,11 +115,13 @@ class TuringSelfEditInstall:
     #: this module open.
     notes: dict[str, str]
     #: The canonical GraphEditor already owned by the #804 root Agent —
-    #: re-exported unchanged, never a second one.
-    graph_editor: object
+    #: the same instance, reconfigured in place to the expanded depth bound;
+    #: never a second editor.
+    graph_editor: GraphEditor
     #: The canonical SelfEditGate over the expanded envelope — same gate
-    #: object identity the base wiring used.
-    gate: object
+    #: object identity the base wiring used, reconfigured in place so the
+    #: expanded sections and operator grants are live on it.
+    gate: SelfEditGate
 
     def __post_init__(self) -> None:
         if not self.capabilities:
@@ -128,8 +132,8 @@ def install_turing_self_edit(
     base: SelfEditEnvelope,
     *,
     capabilities: frozenset[TuringCapability],
-    graph_editor: object,
-    gate: object,
+    graph_editor: GraphEditor,
+    gate: SelfEditGate,
     expanded_prompt_sections: frozenset[str] = frozenset(),
     additional_authorized_binding_ids: frozenset[str] = frozenset(),
     max_graph_ops: int = TURING_MAX_GRAPH_OPS,
@@ -139,6 +143,12 @@ def install_turing_self_edit(
     ``expanded_prompt_sections`` and ``additional_authorized_binding_ids``
     are explicit operator inputs, not side effects of installing Turing:
     Turing cannot discover prompt sections or bindings on its own.
+
+    The ``graph_editor`` and ``gate`` are the boundaries the root Agent
+    already holds; this install reconfigures *those same instances* — gate
+    to the expanded envelope, editor to the expanded depth bound — so the
+    expansion is active where the root Agent actually goes, not only on a
+    copy nobody uses. No second gate or editor is created.
     """
     expanded = SelfEditEnvelope(
         domains=BASE_DOMAINS,
@@ -157,6 +167,12 @@ def install_turing_self_edit(
             "SELF_MODIFICATION_EXPANSION capability: self-modification may not "
             "silently deepen while remaining observational"
         )
+    # Activate the expansion on the very instances the root Agent already
+    # uses. Skipping this would leave ``install.gate`` refusing the expanded
+    # prompt sections and operator-granted bindings, and the editor holding
+    # the base operation limit — an expansion that exists only on paper.
+    gate.configure(expanded)
+    graph_editor.expand_operation_bound(expanded.max_graph_ops)
     return TuringSelfEditInstall(
         base=base,
         expanded=expanded,

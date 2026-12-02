@@ -245,6 +245,19 @@ def _apply_ops(base: Graph, ops: Sequence[GraphEditOp]) -> Graph:
     return Graph.model_validate(draft.model_dump())
 
 
+def _revalidated(graph: Graph) -> Graph:
+    """Re-validate a produced candidate through construction.
+
+    Direct mode already round-trips via ``_apply_ops``, but a search-mode
+    producer can hand back a Graph it mutated in place (or built with
+    ``model_copy(update=...)``), which bypasses pydantic validators.
+    Revalidating before the candidate is scored or minted keeps a
+    high-scoring malformed graph (duplicate node ids, dangling edges) out
+    of the store, where it would break every later ``materialize()``.
+    """
+    return Graph.model_validate(graph.model_dump())
+
+
 # --- versions -----------------------------------------------------------------
 
 
@@ -382,7 +395,10 @@ class GraphEditRequest:
     ``authorized_binding_ids`` is the caller's explicit authorization fact:
     the exact capability bindings this actor may reference. The editor
     refuses any edit that introduces a binding outside it, so self-edit can
-    never widen authorization by sneaking a Node past a wider default.
+    never widen authorization by sneaking a Node past a wider default. An
+    empty set is a real fact (this actor may reference nothing), not a
+    request to skip checking: only ``unrestricted_bindings=True`` lifts the
+    fence, for the human-editor path that needs it explicitly.
     """
 
     graph_id: str
@@ -392,6 +408,8 @@ class GraphEditRequest:
     scope: GraphEditScope = GraphEditScope.WORKSPACE
     goal_id: str | None = None
     authorized_binding_ids: frozenset[str] = field(default_factory=frozenset)
+    unrestricted_bindings: bool = False
+    """Explicit opt-out from the binding fence (the human-editor path)."""
 
     def __post_init__(self) -> None:
         if not self.author.strip():
@@ -439,11 +457,31 @@ class GraphEditor:
         self._max_direct_ops = max_direct_ops
         self._max_hill_climb_steps = max_hill_climb_steps
 
+    def expand_operation_bound(self, max_direct_ops: int) -> GraphEditor:
+        """Raise this editor's per-edit direct-op bound; return self.
+
+        The one legitimate caller is an install path that expands the *same*
+        editor's depth (Turing's self-edit expansion), so the editor the
+        root Agent already holds picks up the expanded bound without being
+        replaced by a second one. The method can only ever raise a bound:
+        an install must never silently tighten what the wiring already
+        granted, so a value at or below the current bound is a no-op, not a
+        change.
+        """
+        if max_direct_ops < 1:
+            raise GraphEditError("an operation bound must be at least 1")
+        if max_direct_ops > self._max_direct_ops:
+            self._max_direct_ops = max_direct_ops
+        return self
+
     # -- shared internals ------------------------------------------------------
 
     def _check_bindings(self, candidate: Graph, request: GraphEditRequest) -> None:
-        if not request.authorized_binding_ids:
-            return  # no authorization declared: no binding to check against
+        # An empty authorized set is a real fact: this actor may reference no
+        # bindings at all, so any binding the candidate introduces is outside
+        # its authorization. Only unrestricted_bindings=True may bypass.
+        if request.unrestricted_bindings:
+            return
         for node in candidate.nodes:
             outside = [
                 binding
@@ -580,7 +618,10 @@ class GraphEditor:
         if self._producer is None:
             raise GraphEditRefused("evolve", "no candidate producer is configured")
         base_score = self._score(incumbent)
-        candidates = list(self._producer(incumbent, population))
+        candidates = [
+            GraphCandidate(graph=_revalidated(c.graph), origin=c.origin)
+            for c in self._producer(incumbent, population)
+        ]
         if not candidates:
             raise MissingEvidence("evolve", "the producer proposed no candidates to evaluate")
         best: GraphCandidate | None = None
@@ -641,7 +682,10 @@ class GraphEditor:
         steps = 0
         outcome: GraphEditOutcome | None = None
         for _ in range(limit):
-            neighbors = list(self._producer(incumbent, 1))
+            neighbors = [
+                GraphCandidate(graph=_revalidated(n.graph), origin=n.origin)
+                for n in self._producer(incumbent, 1)
+            ]
             best: GraphCandidate | None = None
             best_score = score
             for neighbor in neighbors:
@@ -717,6 +761,10 @@ class GraphEditor:
                 break
         base_version = base.version if base else 0
         base_hash = base.content_hash if base else ""
+        # The candidate names the authoring principal verbatim so the
+        # contract's self-approval fence compares like with like: wrapping
+        # it in an editor prefix would let the same principal approve its
+        # own work. Editor/mode provenance travels separately.
         return CandidateChange(
             scope=PromotionScope.TEMPLATE,
             subject=subject,
@@ -724,7 +772,8 @@ class GraphEditor:
             base_content_hash=base_hash,
             proposed_content_hash=found.content_hash,
             changed_refs=(f"graph/{graph_id}",),
-            author=f"graph-editor:{found.mode.value}:{found.author}",
+            author=found.author,
+            provenance=f"graph-editor:{found.mode.value}",
             evidence=EvaluationEvidence(
                 evaluation_run_ids=tuple(evaluator_run_ids),
                 evaluator_versions=dict(evaluator_versions),

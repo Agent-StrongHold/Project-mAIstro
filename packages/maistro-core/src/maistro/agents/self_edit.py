@@ -313,6 +313,18 @@ class SelfEditGate:
     def envelope(self) -> SelfEditEnvelope:
         return self._envelope
 
+    def configure(self, envelope: SelfEditEnvelope) -> SelfEditGate:
+        """Swap the envelope this gate evaluates against; return self.
+
+        The one legitimate caller is an install that *replaces* the policy
+        wholesale — Turing's expansion binding the same gate instance to its
+        expanded envelope. Reconfiguration is object-level, never
+        request-level: no self-edit request reaches this method, so no
+        request can widen its own authorization by passing through here.
+        """
+        self._envelope = envelope
+        return self
+
     def _require_open(
         self, domain: SelfEditDomain, scope: SelfEditScope, goal_id: str | None
     ) -> None:

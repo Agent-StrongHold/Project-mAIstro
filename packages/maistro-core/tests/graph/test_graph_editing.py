@@ -279,9 +279,7 @@ def test_workspace_edit_with_only_tactical_versions_has_no_incumbent() -> None:
         )
     )
     with pytest.raises(UnknownVersion, match="no filed Graph"):
-        editor.apply_direct(
-            _request(graph_id="g2"), [SetGraphMetadata(key="review", value="on")]
-        )
+        editor.apply_direct(_request(graph_id="g2"), [SetGraphMetadata(key="review", value="on")])
 
 
 # --- implicit authorization -------------------------------------------------------
@@ -303,13 +301,26 @@ def test_edit_cannot_introduce_bindings_outside_authorization() -> None:
     assert outcome.version.version == 2
 
 
-def test_edits_without_declared_authorization_still_mint() -> None:
-    # No authorized set declared: nothing to check against. The authorization
-    # widening fence is enforced where authorization is declared, not by
-    # inventing a default deny that would break the human-editor path.
+def test_edits_without_declared_authorization_are_denied() -> None:
+    # An empty authorized set is a real fact: the actor may reference no
+    # bindings, so the zero-permission case is at least as restrictive as a
+    # nonempty one. Human unrestricted editing must opt in explicitly.
     store = InMemoryGraphVersionStore()
     _file(store)
-    outcome = _editor(store).apply_direct(_request(), [AddNode(node=_node("n2"))])
+    with pytest.raises(ImplicitAuthorizationExpansion, match="bind-search"):
+        _editor(store).apply_direct(
+            _request(), [AddNode(node=_node("n2", binding_ids=["bind-search"]))]
+        )
+
+
+def test_unrestricted_human_editor_may_skip_binding_authorization() -> None:
+    # The human-editor path opts out explicitly rather than by leaving the
+    # authorized set empty.
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    outcome = _editor(store).apply_direct(
+        _request(unrestricted_bindings=True), [AddNode(node=_node("n2"))]
+    )
     assert outcome.version.version == 2
 
 
@@ -534,7 +545,8 @@ def test_promotion_door_emits_a_contract_candidate_with_independent_evidence() -
         evaluator_versions={"fitness": "1.2", "security": "3.0"},
     )
     assert candidate.scope is PromotionScope.TEMPLATE
-    assert candidate.author.startswith("graph-editor:")
+    assert candidate.author == AUTHOR
+    assert candidate.provenance == "graph-editor:direct"
     assert candidate.proposed_content_hash == outcome.version.content_hash
     assert candidate.evidence.evaluation_run_ids == ("eval-run-1", "eval-run-2")
 
@@ -560,11 +572,21 @@ def test_self_authorization_is_refused_at_the_contract() -> None:
         evaluator_run_ids=("eval-run-1",),
         evaluator_versions={"fitness": "1.2"},
     )
-    # The authoring path cannot also be the deciding authority.
+    # The authoring path cannot also be the deciding authority — and the
+    # check fires on the original principal, not the editor-prefixed string:
+    # the author who produced the edit cannot approve the candidate under
+    # their own identity just because the candidate carries tool provenance.
     with pytest.raises(PromotionRefused, match="self-approval"):
         _contract().evaluate(
             candidate,
-            PromotionApproval(approver=candidate.author, reason="I made it, I like it"),
+            PromotionApproval(approver=AUTHOR, reason="I made it, I like it"),
+            current_version=candidate.base_version,
+            current_content_hash=candidate.base_content_hash,
+        )
+    with pytest.raises(PromotionRefused, match="self-approval"):
+        _contract().evaluate(
+            candidate,
+            PromotionApproval(approver=candidate.author, reason="same principal, again"),
             current_version=candidate.base_version,
             current_content_hash=candidate.base_content_hash,
         )

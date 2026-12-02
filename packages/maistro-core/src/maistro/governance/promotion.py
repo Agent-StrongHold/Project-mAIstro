@@ -197,6 +197,12 @@ class CandidateChange:
     #: approves it.
     author: str
     evidence: EvaluationEvidence
+    #: How the candidate was produced, when the producing tool differs from
+    #: the authoring identity itself (e.g. "graph-editor:direct").
+    #: Descriptive only: the self-approval fence compares the authoring
+    #: identity, never this label, so a tooling prefix can never mask an
+    #: author approving their own work.
+    provenance: str = ""
 
     def __post_init__(self) -> None:
         if not self.subject.strip():
