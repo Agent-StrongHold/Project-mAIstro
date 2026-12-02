@@ -488,12 +488,21 @@ class InMemoryExportStore:
 class ExportRunSpine(Protocol):
     """Admission + physical-execution recording on the canonical run spine.
 
-    Implemented (in production wiring) by an adapter over
+    The intended production adapter is one over
     ``maistro.runs.service.RunExecutionService`` bound to one authorized
     Workspace/Project, mirroring ``CanvasCanonicalExecution`` for generation
     jobs. Export never creates a competing lifecycle: it is one Run with a
     single ``design.export`` node whose Attempt carries the governed
     Invocation.
+
+    Disposition (#2628): no ``RunExecutionService`` adapter is wired yet —
+    this Protocol is currently unimplemented outside tests. The shipped
+    export path passes ``run_spine=None`` and takes the request-scoped
+    identity fallback in :meth:`GovernedCanvasExporter.export_canvas`, whose
+    ids are truthfully labelled ``canvas-export:…`` and whose governed
+    Invocation still records the real provider work with effect-key
+    idempotency. Wiring the adapter is the remaining work; until then the
+    seam stays dormant rather than pretending a Run exists.
     """
 
     async def execute_export(
