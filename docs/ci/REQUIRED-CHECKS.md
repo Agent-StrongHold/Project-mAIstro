@@ -189,9 +189,13 @@ wait forever for an `Expected` result.
 | quality | `Quality / Workspace retirement` | every PR |
 | quality | `Quality / Xenon` | every PR |
 | quality | `Quality gate (Pillars 1–4, 7, 8)` | every PR |
+| quality | `coverage (Hive backend)` | every PR |
 | quality | `coverage (MinIO)` | every PR |
 | quality | `coverage (PostgreSQL)` | every PR |
 | quality | `coverage (no services)` | every PR |
+| quality | `coverage (registry + extension suites)` | every PR |
+| quality | `coverage (root gates tree)` | every PR |
+| quality | `coverage (server, Turing, Design suites)` | every PR |
 | security | `Container scan + SBOM + cosign` | every PR, job `if:` on base_ref |
 | security | `JS supply chain (npm audit + GuardDog + policy gate)` | every PR |
 | security | `SAST (bandit + semgrep + gitleaks)` | every PR |
