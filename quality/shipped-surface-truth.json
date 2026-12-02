@@ -573,6 +573,16 @@
       "effect_owner": "maistro.runs.service.RunExecutionService.cancel_run (Run transition + physical Attempt cancellation)"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/dag_runs.py",
+      "method": "POST",
+      "route": "/{run_id}/time-travel/{sequence}/fork",
+      "handler": "fork_time_travel",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "forks a child Run at a durable event sequence by delegating to CanonicalDurableRunStore.fork_from_state (#1612) after the RunStoreBoundary mutation gate; the source Run is never written and no work starts",
+      "effect_owner": "maistro.graph.durable_runs.canonical_store.CanonicalDurableRunStore.fork_from_state (child Run admission + continuation)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/dags.py",
       "method": "DELETE",
       "route": "/{dag_id}",

@@ -53,6 +53,7 @@ async def test_container_exposes_all_new_subsystems() -> None:
     for attr in (
         "resilience_policies",
         "event_bus",
+        "canonical_event_publisher",
         "durable_event_log",
         "trigger_store",
         "invocation_store",
@@ -82,6 +83,8 @@ async def test_container_exposes_all_new_subsystems() -> None:
 
 
 async def test_sqlite_backend_wires_sqlite_durable_event_stores() -> None:
+    from maistro.events.envelope import SqliteEventStore
+
     container = await _container(database_url="sqlite://")
     assert container.stores_memory_backed is True
     assert type(container.elevation_store).__name__ == "SqliteElevationStore"
@@ -89,6 +92,7 @@ async def test_sqlite_backend_wires_sqlite_durable_event_stores() -> None:
     assert type(container.durable_event_log).__name__ == "SqliteEventLog"
     assert type(container.trigger_store).__name__ == "SqliteTriggerStore"
     assert type(container.invocation_store).__name__ == "SqliteInvocationStore"
+    assert isinstance(container.capability_effects.event_store, SqliteEventStore)
     event = await container.durable_event_log.append("task.created", source="test")
     assert (await container.durable_event_log.get(event.id)) is not None
     container.usage_log.record("provider:model", input_tokens=7, now=1000.0)
