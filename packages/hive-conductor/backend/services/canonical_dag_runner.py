@@ -384,6 +384,17 @@ def _resolver(
     return resolve
 
 
+def _recovery_events(container: Any) -> Any:
+    """The canonical recovery sink (#61/#2468), or the bus bridge for a
+    Container that predates canonical Event composition."""
+    sink = (
+        container.canonical_recovery_sink()
+        if hasattr(container, "canonical_recovery_sink")
+        else None
+    )
+    return sink or container.event_bus
+
+
 def _recovery_resolver(run: Run):
     """Rebuild one legacy-node resolver entirely from durable canonical Run facts."""
     graph = run.graph.materialize()
@@ -427,7 +438,10 @@ async def recover_stranded_dag_runs(*, limit: int = 100) -> int:
         run_store=container.run_store,
         node_resolver_factory=_recovery_resolver,
         eligible=lambda run: run.provenance.get("admission_source") == "hive_legacy_dag",
-        events=container.event_bus,
+        # Crash dispositions persist first with stable disposition identity,
+        # so a replayed sweep cannot mint a second canonical fact or re-fire
+        # legacy handlers (#61/#2468).
+        events=_recovery_events(container),
         limit=limit,
     )
 
@@ -440,8 +454,9 @@ async def wake_due_dag_runs(*, limit: int = 100) -> int:
     its own persisted Run facts, by the same ownership rule the bootstrap
     half uses. The resolver is rebuilt per Run because which legacy node
     implementation may execute is durable Run metadata, not state this
-    process holds. Crash dispositions reach the Container's canonical Event
-    bus exactly as ``recover_abandoned_attempts`` reports them (#62).
+    process holds. Crash dispositions persist onto the Container's canonical
+    Event envelope before the compatibility bus sees them, exactly as
+    ``recover_abandoned_attempts`` reports them (#62, #61).
     """
     container = _container()
     if container is None or container.graph_run_store is None:
@@ -451,7 +466,7 @@ async def wake_due_dag_runs(*, limit: int = 100) -> int:
         run_store=container.run_store,
         node_resolver_factory=_recovery_resolver,
         eligible=lambda run: run.provenance.get("admission_source") == "hive_legacy_dag",
-        events=container.event_bus,
+        events=_recovery_events(container),
         limit=limit,
     )
 

@@ -30,6 +30,7 @@ from maistro.classifier.engine import ClassifierEngine
 from maistro.events.bus import Event
 from maistro.events.durable_log import append_from_bus_event
 from maistro.events.envelope import EventEnvelope, EventStore
+from maistro.events.publisher import CanonicalEventPublisher
 from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
 from maistro.graph.durable_runs.protocol import DurableRunStore
 from maistro.graph.nodes.agent_spawn_harness import AgentSpawnHarnessNode
@@ -58,6 +59,7 @@ from maistro.runs.model import (
     Run,
     RunStatus,
 )
+from maistro.runs.recovery_events import CanonicalRecoveryEventSink
 from maistro.runs.store import RunIntegrityError, RunStore
 from maistro.runs.wiring import (
     SPINE_PG_TABLES,
@@ -341,6 +343,15 @@ class Container:
     # Durable events (ADR-086): bus bridge + log/trigger/invocation stores.
     event_bus: EventBus = None  # type: ignore[assignment]
     durable_event_log: EventLogStore = None  # type: ignore[assignment]
+    # The one persist-first canonical Event authority (#61): envelopes append to
+    # the backend-selected store before any compatibility consumer can observe
+    # them, and only the append that actually inserted projects onto the legacy
+    # bus, so a replayed event_id cannot fire legacy handlers twice. Recovery
+    # dispositions (#462) are canonical producers: ``canonical_recovery_sink()``
+    # envelopes them with stable disposition identity and Workspace scope
+    # (#61/#2468) — identity a per-delivery legacy ``Event`` minted on the
+    # compatibility bus does not have.
+    canonical_event_publisher: CanonicalEventPublisher = None  # type: ignore[assignment]  # wired in create_container
     trigger_store: TriggerStore = None  # type: ignore[assignment]
     invocation_store: InvocationStore = None  # type: ignore[assignment]
     handler_caller: HandlerCaller = None  # type: ignore[assignment]
@@ -761,6 +772,19 @@ class Container:
         )
         return self.durable_event_cursor
 
+    def canonical_recovery_sink(self) -> CanonicalRecoveryEventSink | None:
+        """The canonical recovery sink bound to the current Run store (#61/#2468).
+
+        Built per call rather than captured at composition time: ``run_store``
+        is a replaceable backend handle (a recovery sweep legitimately runs
+        against a reopened durable store), and the sink is a stateless adapter
+        over two handles. ``None`` only when no canonical Event authority was
+        composed, in which case recovery callers fall back to the bus bridge.
+        """
+        if self.canonical_event_publisher is None:
+            return None
+        return CanonicalRecoveryEventSink(self.run_store, self.canonical_event_publisher)
+
     async def recover_abandoned_attempts(
         self, *, now: datetime | None = None, limit: int = 100
     ) -> int:
@@ -797,13 +821,16 @@ class Container:
 
         reclaimed = await self.run_store.reclaim_expired_attempts(now=now, limit=limit)
         if reclaimed:
-            # The Container's bus, so the sweep's dispositions land on the
-            # canonical Event stream rather than only in Run state (#462). A
-            # Container built without one still sweeps; the events are how the
-            # decision becomes inspectable, not how it is made.
+            # The canonical recovery sink (#61/#2468), bound to the Run store
+            # this tick reads, so the sweep's dispositions carry stable
+            # canonical identity and a replayed disposition cannot allocate a
+            # second Workspace sequence. A Container without a canonical
+            # publisher falls back to the bus bridge and still sweeps; the
+            # sweep never refuses to recover because no canonical Event
+            # authority was composed.
             reconciler = AttemptLifecycleReconciler(
                 self.run_store,
-                events=self.event_bus,
+                events=self.canonical_recovery_sink() or self.event_bus,
                 source="maistro.container.recover_abandoned_attempts",
             )
             for attempt in reclaimed:
@@ -1548,6 +1575,16 @@ async def create_container(
         )
     )
 
+    # Recovery dispositions (#462) are canonical producers, so they must not
+    # borrow their canonical identity from a per-delivery legacy ``Event``:
+    # that projection carries no Workspace scope and a fresh event id per
+    # delivery, which turns a replayed disposition into a second canonical
+    # fact (#61/#2468). The publisher persists the sink's envelope first and
+    # projects it onto the legacy bus only when the append actually inserted;
+    # ``canonical_recovery_sink()`` binds it to the Run store current at each
+    # tick.
+    canonical_event_publisher = CanonicalEventPublisher(canonical_event_store, legacy_bus=event_bus)
+
     # --- LLM provider registry + cost-aware router (SPEC-070226-cb8d) ----
     from maistro.providers.config import load_provider_registry
     from maistro.providers.registry import InMemoryProviderRegistry
@@ -1657,6 +1694,7 @@ async def create_container(
         holds_db_pool=holds_db_pool,
         resilience_policies=resilience_policies,
         event_bus=event_bus,
+        canonical_event_publisher=canonical_event_publisher,
         durable_event_log=durable_event_log,
         trigger_store=trigger_store,
         invocation_store=invocation_store,

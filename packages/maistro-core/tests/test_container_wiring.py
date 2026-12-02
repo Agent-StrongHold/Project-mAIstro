@@ -30,6 +30,7 @@ async def test_container_exposes_all_new_subsystems() -> None:
     for attr in (
         "resilience_policies",
         "event_bus",
+        "canonical_event_publisher",
         "durable_event_log",
         "trigger_store",
         "invocation_store",
