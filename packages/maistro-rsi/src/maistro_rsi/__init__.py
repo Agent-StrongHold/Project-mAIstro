@@ -65,6 +65,7 @@ try:
 except importlib.metadata.PackageNotFoundError:  # pragma: no cover - editable/unbuilt checkout
     __version__ = "0.9.0-dev"
 
+from maistro_rsi.canonical_wiring import CanonicalRsiAdapters, wire_canonical_rsi
 from maistro_rsi.coordinator import (
     CoordinatorResult,
     ExecutionReport,
@@ -85,6 +86,7 @@ from maistro_rsi.work_source import RsiWorkSource, SourcedObjective
 
 __all__ = [
     "ApplyPatchFn",
+    "CanonicalRsiAdapters",
     "CoordinatorResult",
     "ExecutionReport",
     "ExecutorFn",
@@ -103,6 +105,7 @@ __all__ = [
     "SourcedObjective",
     "__version__",
     "report_from_cycle_result",
+    "wire_canonical_rsi",
 ]
 
 
