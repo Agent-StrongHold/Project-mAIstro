@@ -123,13 +123,17 @@ async def _completed_loop(
     goal_id: str | None = None,
     goal_revision: int | None = None,
     with_projection_row: bool = True,
+    fence: bool = False,
 ) -> SimpleNamespace:
     """A completed canonical loop Run with one answered fence, bridged to the
     engine singleton the routes read, plus its projection row.
 
     ``goal_id``/``goal_revision`` bind the Run to a Goal through ``create_run``'s
     immutable admission fields (#1572), which is what the inspection seam
-    discloses as ``goal_context``."""
+    discloses as ``goal_context``. ``fence=True`` settles the pause through the
+    fence door (``accept_hitl``), so the append-only ``fence_decisions``
+    ledger carries the decision; the default raw ``submit_hitl_answer`` door
+    writes only ``hitl_answers`` and is deliberately not a fence decision."""
     import services.engine as engine_mod
     from services.dag_run_store import get_dag_run_store
     from services.workspace_authority import canonical_store_for_tests, create_workspace
@@ -157,6 +161,16 @@ async def _completed_loop(
         actor_principal_id=user_id,
         goal_id=goal_id,
         goal_revision=goal_revision,
+        provenance=(
+            {
+                "goal_id": "rubric-tt1615-goal",
+                "goal_revision": 1,
+                "rubric_id": "rubric-tt1615",
+                "rubric_revision": 2,
+            }
+            if fence
+            else None
+        ),
     )
     paused = await run_durable_graph(
         graph,
@@ -171,21 +185,37 @@ async def _completed_loop(
     async def _allow(_principal: str, _workspace_id: str) -> bool:
         return True
 
-    answered = await durable.submit_hitl_answer(
-        run.run_id,
-        "b",
-        {
-            "decision": "accept",
-            "rubric_id": "rubric-tt1615",
-            "rubric_revision": 2,
-            "answered_at": datetime.now(UTC).isoformat(),
-        },
-        authorization=HitlAuthorization(
+    if fence:
+        authorization = HitlAuthorization(
             effective_principal=user_id,
             workspace_ids=frozenset({view.id}),
             membership_check=_allow,
-        ),
-    )
+        )
+        # Park first, then accept: two ledger decisions at one node, so the
+        # timeline proves the append-only history survives later settlement.
+        await durable.park_hitl(run.run_id, "b", authorization=authorization)
+        answered = await durable.accept_hitl(
+            run.run_id,
+            "b",
+            gate_passed=True,
+            authorization=authorization,
+        )
+    else:
+        answered = await durable.submit_hitl_answer(
+            run.run_id,
+            "b",
+            {
+                "decision": "accept",
+                "rubric_id": "rubric-tt1615",
+                "rubric_revision": 2,
+                "answered_at": datetime.now(UTC).isoformat(),
+            },
+            authorization=HitlAuthorization(
+                effective_principal=user_id,
+                workspace_ids=frozenset({view.id}),
+                membership_check=_allow,
+            ),
+        )
     assert answered.status is RunStatus.QUEUED
     finished = await resume_durable_graph(
         run.run_id, store=durable, node_resolver=_resolver(), run_store=run_store
@@ -219,7 +249,7 @@ async def _completed_loop(
 async def test_timeline_lists_sequences_and_fence_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     from routes.dag_runs import get_time_travel_timeline as timeline_route
 
-    env = await _completed_loop(_USER, monkeypatch)
+    env = await _completed_loop(_USER, monkeypatch, fence=True)
     response = await timeline_route("tt1615-row", _ScopedRequest(_USER))
 
     sequences = response["sequences"]
@@ -230,15 +260,18 @@ async def test_timeline_lists_sequences_and_fence_rows(monkeypatch: pytest.Monke
     for row in sequences:
         assert row["state_hash"] and row["graph_snapshot_hash"]
 
-    # The answered fence is a first-class row from the durable human answer,
-    # not a chat bubble: decision, rubric identity, and answered_at.
+    # The answered fence surfaces as first-class rows projected from the
+    # append-only decision ledger — the park AND the later accept at the same
+    # node, in decision order (the resume-answer map would have collapsed to
+    # one overwrite). Each row carries the rubric identity cited at decision
+    # time; the raw resume answers themselves are not decision history.
     decisions = response["fence_decisions"]
-    assert len(decisions) == 1
-    assert decisions[0]["node_id"] == "b"
-    assert decisions[0]["decision"] == "accept"
-    assert decisions[0]["rubric_id"] == "rubric-tt1615"
-    assert decisions[0]["rubric_revision"] == 2
-    assert decisions[0]["answered_at"]
+    assert [row["decision"] for row in decisions] == ["park", "accept"]
+    assert {row["node_id"] for row in decisions} == {"b"}
+    accept_row = decisions[1]
+    assert accept_row["rubric_id"] == "rubric-tt1615"
+    assert accept_row["rubric_revision"] == 2
+    assert accept_row["answered_at"]
     assert response["fork"] is None, "the source Run is not a fork"
 
 
@@ -583,13 +616,14 @@ async def test_proof_run_opens_in_studio_time_travel_and_forks(
         canonical_run_id=proof.run_id,
     )
 
-    # The timeline opens on the proof Run and carries both fence decisions as
-    # first-class rows: the redirect that restated the standard, then accept.
+    # The timeline opens on the proof Run. The proof settles its fences
+    # through the raw #794 answer door, which writes no fence_decisions
+    # ledger, so the projection honestly shows no fabricated decision rows;
+    # ledger-backed rows are covered by the fence-door helper tests.
     timeline = await timeline_route("tt1615-proof", _ScopedRequest(_USER))
     assert timeline["canonical_run_id"] == proof.run_id
     assert timeline["latest_sequence"] >= 3
-    decisions = {row["decision"] for row in timeline["fence_decisions"]}
-    assert {"redirect_rubric", "accept"} <= decisions
+    assert timeline["fence_decisions"] == []
 
     # Stepping to the launch position is inspect-only and inclusive.
     first = await inspection_route("tt1615-proof", 1, _ScopedRequest(_USER))
@@ -637,19 +671,19 @@ async def test_canonical_only_run_answers_all_three_surfaces_without_a_projectio
     from routes.dag_runs import get_time_travel_inspection as inspection_route
     from routes.dag_runs import get_time_travel_timeline as timeline_route
 
-    env = await _completed_loop(_USER, monkeypatch, with_projection_row=False)
+    env = await _completed_loop(_USER, monkeypatch, with_projection_row=False, fence=True)
     timeline = await timeline_route(env.run_id, _ScopedRequest(_USER))
     assert timeline["run_id"] == env.run_id
     assert timeline["canonical_run_id"] == env.run_id
     assert timeline["sequences"], "the completed loop recorded no epochs"
     decisions = {row["decision"] for row in timeline["fence_decisions"]}
-    assert decisions == {"accept"}
+    assert decisions == {"park", "accept"}
 
     latest = timeline["latest_sequence"]
     inspection = await inspection_route(env.run_id, latest, _ScopedRequest(_USER))
     assert inspection["sequence"] == latest
     assert inspection["event_count"] == len(await env.durable.state_timeline(env.run_id))
-    assert inspection["goal_context"] is None  # nothing guessed, none admitted
+    assert inspection["goal_context"] == {"goal_id": "rubric-tt1615-goal", "goal_revision": "1"}
 
     receipt = await fork_route(
         env.run_id,
@@ -991,23 +1025,43 @@ async def test_malformed_durable_records_never_fabricate_rows_or_facts() -> None
     never a partially invented fence decision, fork fact, or artifact ref."""
     from services.dag_run_time_travel import _artifact_refs, _fence_decisions, _fork_fact
 
+    def _record(metadata: object) -> Any:
+        return SimpleNamespace(graph_state=SimpleNamespace(metadata=metadata))
+
     assert _fence_decisions(None) == []
-    assert _fence_decisions({"hitl_answers": "not-a-mapping"}) == []
-    assert _fence_decisions({"hitl_answers": ["not", "a", "mapping"]}) == []
-    assert _fence_decisions({"hitl_answers": {"b": "not-a-mapping"}}) == []
-    assert _fence_decisions({"hitl_answers": {"b": {"decision": "   "}}}) == []
-    # A well-formed sibling still surfaces beside the malformed entries.
+    assert _fence_decisions(_record(None)) == []
+    assert _fence_decisions(_record("not-a-mapping")) == []
+    assert _fence_decisions(_record(["not", "a", "mapping"])) == []
+    assert _fence_decisions(_record({"fence_decisions": ["not", "a", "mapping"]})) == []
+    assert _fence_decisions(_record({"fence_decisions": {"b": "not-a-mapping"}})) == []
+    # A malformed entry fails closed without fabricating a row; a
+    # well-formed sibling on the same ledger still surfaces.
     rows = _fence_decisions(
-        {
-            "hitl_answers": {
-                "bad": 42,
-                "blank": {"decision": ""},
-                "good": {"decision": "accept", "rubric_id": "r", "rubric_revision": 1},
+        _record(
+            {
+                "fence_decisions": [
+                    "not-a-mapping",
+                    {"run_id": "r"},
+                    {
+                        "run_id": "r",
+                        "node_id": "b",
+                        "node_run_id": "nr",
+                        "decision": "accept",
+                        "goal_id": "g",
+                        "goal_revision": 1,
+                        "rubric_id": "r",
+                        "rubric_revision": 1,
+                        "gate_passed": True,
+                        "decided_by": "u",
+                        "decided_at": "2026-01-01T00:00:00",
+                    },
+                ]
             }
-        }
+        )
     )
-    assert [row["node_id"] for row in rows] == ["good"]
+    assert [row["node_id"] for row in rows] == ["b"]
     assert rows[0]["decision"] == "accept"
+    assert rows[0]["source"] == "fence_decisions"
 
     assert _fork_fact(None) is None
     assert _fork_fact("not-a-mapping") is None

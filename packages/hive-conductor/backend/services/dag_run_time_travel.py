@@ -38,6 +38,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from maistro.graph.durable_runs.stores import fence_decisions_of
 from maistro.graph.durable_runs.time_travel import (
     UnknownGraphRunError,
 )
@@ -113,37 +114,40 @@ async def _attributed_canonical_run(
     return run
 
 
-def _fence_decisions(metadata: Any) -> list[dict[str, Any]]:
-    """First-class fence rows from the durable human answers on the state.
+def _fence_decisions(record: Any) -> list[dict[str, Any]]:
+    """First-class fence rows from the append-only decision ledger.
 
-    ``hitl_answers`` is the canonical record of what a person decided at a
-    waiting NodeRun (#794): park/redirect/accept with the rubric identity the
-    answer cited and when it was answered. These are timeline rows, not chat
-    bubbles -- they come from the persisted state, never from a UI memory.
+    ``metadata["fence_decisions"]`` is the durable record of what a person
+    decided at a waiting NodeRun (#794): ``park_record()`` writes only this
+    ledger -- never ``hitl_answers``, which additionally keeps just one
+    answer per node -- so projecting the ledger is the only projection that
+    includes parks and preserves every settlement in order.
+    ``fence_decisions_of()`` re-validates each entry (#774/#775), so a
+    malformed or foreign row fails closed instead of surfacing as an
+    invented decision; rows come back oldest first, in ledger order.
     """
-    answers = metadata.get("hitl_answers") if isinstance(metadata, Mapping) else None
-    if not isinstance(answers, Mapping):
+    if record is None:
         return []
-    rows: list[dict[str, Any]] = []
-    for node_id, answer in answers.items():
-        if not isinstance(answer, Mapping):
-            continue
-        decision = answer.get("decision")
-        if not isinstance(decision, str) or not decision.strip():
-            continue
-        rows.append(
-            {
-                "node_id": str(node_id),
-                "decision": decision,
-                "answered_at": answer.get("answered_at"),
-                "rubric_id": answer.get("rubric_id"),
-                "rubric_revision": answer.get("rubric_revision"),
-                "reason": answer.get("reason"),
-                "source": "hitl_answers",
-            }
-        )
-    rows.sort(key=lambda row: (str(row.get("answered_at") or ""), row["node_id"]))
-    return rows
+    metadata = getattr(getattr(record, "graph_state", None), "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return []
+    return [
+        {
+            "fence_decision_id": decision.fence_decision_id,
+            "node_id": decision.node_id,
+            "decision": decision.decision.value,
+            "redirect_target": (
+                decision.redirect_target.value if decision.redirect_target else None
+            ),
+            "answered_at": decision.decided_at.isoformat(),
+            "rubric_id": decision.rubric_id,
+            "rubric_revision": decision.rubric_revision,
+            "reason": decision.rationale,
+            "decided_by": decision.decided_by,
+            "source": "fence_decisions",
+        }
+        for decision in fence_decisions_of(record)
+    ]
 
 
 def _fork_fact(provenance: Any) -> dict[str, Any] | None:
@@ -193,14 +197,13 @@ async def time_travel_timeline(uid: str, run_id: str) -> dict[str, Any] | None:
             "cause": "no durable Graph continuation recorded for this Run",
         }
     record = await store.get(canonical_id)
-    metadata = record.graph_state.metadata if record is not None else {}
     provenance = record.run.provenance if record is not None else None
     return {
         "run_id": run_id,
         "canonical_run_id": canonical_id,
         "sequences": [_epoch_row(epoch) for epoch in timeline],
         "latest_sequence": timeline[-1].sequence if timeline else 0,
-        "fence_decisions": _fence_decisions(metadata),
+        "fence_decisions": _fence_decisions(record),
         "fork": _fork_fact(provenance),
     }
 
@@ -321,7 +324,7 @@ async def time_travel_inspection(uid: str, run_id: str, sequence: int) -> dict[s
         ),
         "scores": [_score_row(score) for score in as_of],
         "artifact_refs": _artifact_refs(load.graph_state.blackboard_snapshot),
-        "fence_decisions": _fence_decisions(load.graph_state.metadata),
+        "fence_decisions": _fence_decisions(load),
         "traversal_commit_sequences": [c.commit_sequence for c in load.traversal_commits],
         "traversal_checkpoint_sequences": [
             c.checkpoint_sequence for c in load.traversal_checkpoints
