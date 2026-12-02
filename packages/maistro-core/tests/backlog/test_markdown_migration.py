@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from maistro.backlog.cutover import CutoverError, ROOT_DOCUMENT_ID, import_document
+from maistro.backlog.cutover import ROOT_DOCUMENT_ID, CutoverError, import_document
 from maistro.backlog.markdown_io import (
     MarkdownBacklogError,
     is_terminal_word,

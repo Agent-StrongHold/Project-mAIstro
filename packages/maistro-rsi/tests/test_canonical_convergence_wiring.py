@@ -173,6 +173,75 @@ class TestAutorunCanonicalWiring:
             assert run.goal_id == "goal-9"
             assert run.goal_revision == 4
 
+    async def test_claimed_binding_scopes_to_the_claimed_lineage(self, tmp_path):
+        """The claimed identity rides only on the claimed lineage's Runs (#50).
+
+        A campaign also executes nodes the claimed item never produced —
+        here a configured seed — and stamping the claimed item's id and Goal
+        binding onto those Runs would file durable evidence attributed to
+        work the item never produced (the exact misattribution settlement
+        refuses to close on).
+        """
+        provenance, work_source, backlog, runs = await _stack()
+        await backlog.create_item(
+            workspace_id=WS,
+            title="Improve the router",
+            actor="human:owner",
+            item_id="eng-004",
+            goal_id="goal-11",
+            goal_revision=2,
+        )
+
+        async def executor(context):
+            return ExecutionReport(
+                evidence=HypothesisEvidence(
+                    tests_passed=True, benchmarks_won=0, battles=0, improved=False
+                )
+            )
+
+        result = await run_autonomous(
+            _autorun_config(
+                tmp_path,
+                num_cycles=3,
+                seed_hypotheses=["unrelated seed work"],
+            ),
+            executor=executor,
+            proposer=lambda ctx: "next",
+            provenance=provenance,
+            work_source=work_source,
+            work_actor="rsi-campaign",
+        )
+
+        claimed_node = next(
+            node
+            for node in result.tree.nodes.values()
+            if node.hypothesis.startswith("Improve the router")
+        )
+
+        def _in_claimed(node_id: str | None) -> bool:
+            current: str | None = node_id
+            while current is not None:
+                if current == claimed_node.id:
+                    return True
+                current = result.tree.nodes[current].parent_id
+            return False
+
+        canonical = await runs.list_by_status(
+            RunStatus.COMPLETED, limit=100, admission_source="rsi"
+        )
+        executed_cycles = {str(run.provenance["rsi_cycle_id"]) for run in canonical}
+        # The campaign really did execute work outside the claimed lineage.
+        assert any(not _in_claimed(cycle_id) for cycle_id in executed_cycles)
+        assert any(_in_claimed(cycle_id) for cycle_id in executed_cycles)
+        for run in canonical:
+            if _in_claimed(str(run.provenance["rsi_cycle_id"])):
+                assert run.provenance[RSI_WORK_ITEM_ID_KEY] == "eng-004"
+                assert run.goal_id == "goal-11"
+                assert run.goal_revision == 2
+            else:
+                assert RSI_WORK_ITEM_ID_KEY not in run.provenance
+                assert run.goal_id is None and run.goal_revision is None
+
     async def test_unimproved_campaign_releases_the_claim(self, tmp_path):
         provenance, work_source, backlog, _ = await _stack()
         await backlog.create_item(

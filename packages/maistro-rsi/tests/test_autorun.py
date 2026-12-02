@@ -12,6 +12,7 @@ import pytest
 
 from maistro.config.settings import get_settings
 from maistro.http import sync_client as _real_sync_client
+from maistro.runs.model import RunStatus
 from maistro.security.outbound import (
     OutboundBlockedError,
     configure_outbound_policy,
@@ -32,6 +33,7 @@ from maistro_rsi.autorun import (
     run_autonomous,
     template_proposer,
 )
+from maistro_rsi.canonical_wiring import wire_canonical_rsi
 from maistro_rsi.coordinator import ExecutionReport, HtrContext
 from maistro_rsi.htr import (
     FrontierExhausted,
@@ -370,6 +372,92 @@ class TestMain:
         out = capsys.readouterr().out
         assert "steps: 1" in out
         assert "best:" in out
+
+    def test_main_with_workspace_wires_canonical_runs_and_claims_work(
+        self, monkeypatch, capsys, tmp_path
+    ):
+        """``--workspace`` wires the canonical factory into the CLI (#50).
+
+        The campaign's cycles become durable canonical Runs on the state db,
+        the claimed backlog item carries the campaign's Run evidence, and the
+        wiring is closed after the run. This is the production entry point —
+        not a test-injected adapter pair — so it proves the factory is
+        reachable from shipped behavior.
+        """
+
+        async def fake_executor(context: HtrContext) -> ExecutionReport:
+            return ExecutionReport(
+                evidence=HypothesisEvidence(
+                    tests_passed=True, benchmarks_won=1, battles=1, improved=True
+                )
+            )
+
+        monkeypatch.setattr(
+            "maistro_rsi.autorun.build_executor",
+            lambda config, audit=None, prior_learnings=(), correlation=None: fake_executor,
+        )
+
+        backlog_md = tmp_path / "BACKLOG.md"
+        backlog_md.write_text(
+            "# Backlog\n\n## Engine\n\n"
+            "**[engine-100] Shipped CLI work — Proposed**\n\n"
+            "Claimed by the maistro-rsi-autorun CLI.\n",
+            encoding="utf-8",
+        )
+        state_db = tmp_path / "state.db"
+
+        from maistro_rsi.autorun import main
+
+        exit_code = main(
+            [
+                "--repo",
+                "https://github.com/org/repo.git",
+                "--test-command",
+                "pytest -q",
+                "--cycles",
+                "1",
+                "--workspace-root",
+                str(tmp_path),
+                "--workspace",
+                "ws-cli",
+                "--actor",
+                "operator:alice",
+                "--state-db",
+                str(state_db),
+                "--backlog-md",
+                str(backlog_md),
+            ]
+        )
+
+        assert exit_code == 0
+        assert "steps: 1" in capsys.readouterr().out
+        assert state_db.exists(), "the campaign's canonical state must be durable"
+
+        # The canonical trail is readable back from the same stores the CLI
+        # wrote to: one completed rsi Run carrying the claimed item's id, and
+        # the imported item settled by the campaign (claimed → worked).
+        import asyncio as _asyncio
+
+        from maistro.backlog.model import BacklogItemStatus
+
+        async def _read_back():
+            adapters = await wire_canonical_rsi(
+                workspace_id="ws-cli", actor="operator:alice", state_db=state_db
+            )
+            try:
+                runs = await adapters.run_store.list_by_status(
+                    RunStatus.COMPLETED, limit=10, admission_source="rsi"
+                )
+                assert runs, "the CLI campaign's cycle must exist as a canonical Run"
+                assert all(r.provenance["rsi_work_item_id"] == "engine-100" for r in runs)
+                item = await adapters.backlog_store.get_item("engine-100")
+                assert item is not None
+                assert item.workspace_id == "ws-cli"
+                assert item.status in (BacklogItemStatus.DONE, BacklogItemStatus.OPEN)
+            finally:
+                await adapters.aclose()
+
+        _asyncio.run(_read_back())
 
 
 def _ok_report() -> ExecutionReport:

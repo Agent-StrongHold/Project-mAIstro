@@ -4,8 +4,10 @@
 seam only reachable through test injection is built-but-never-wired: before
 this module every RSI console entry point (``maistro-rsi``,
 ``maistro-rsi-autorun``, ``maistro-rsi-campaign``) ran cycles under RSI-private
-identities and consumed no work source at all. This is the one factory the
-CLIs share, and it composes nothing new:
+identities and consumed no work source at all. The ``maistro-rsi-autorun`` CLI
+adopts it through ``--workspace`` (its cycles then claim and settle generic
+backlog work under canonical identity); the other entry points and in-process
+drivers adopt it through the same factory, and it composes nothing new:
 
 * **Execution identity** comes from the canonical spine stores selected the way
   ``maistro.runs.wiring`` selects them — durable SQLite when the operator
@@ -155,71 +157,85 @@ async def wire_canonical_rsi(
         # one, and the backlog and history stores' own, because both hold a
         # ``BEGIN IMMEDIATE`` across a read-then-write that a sibling's commit
         # on a shared connection would land inside (#327, #1199).
+        # Register cleanup as each connection opens: any failure before the
+        # adapters are returned must close what was opened, or a retried
+        # initialization in a long-lived process leaks connections.
         spine_conn = await _open(path)
+        connections.append(spine_conn)
         backlog_conn = await _open(path)
+        connections.append(backlog_conn)
         history_conn = await _open(path)
-        connections = [spine_conn, backlog_conn, history_conn]
+        connections.append(history_conn)
 
-        from maistro.backlog.sqlite_store import SqliteBacklogStore
-        from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
-        from maistro.runs.sqlite_store import SqliteRunStore
-        from maistro.workspaces.backlog_history.sqlite_store import (
-            SqliteBacklogHistoryStore,
+    try:
+        if state_db is not None:
+            from maistro.backlog.sqlite_store import SqliteBacklogStore
+            from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+            from maistro.runs.sqlite_store import SqliteRunStore
+            from maistro.workspaces.backlog_history.sqlite_store import (
+                SqliteBacklogHistoryStore,
+            )
+            from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
+
+            projects: ProjectScopeStore = SqliteProjectScopeStore(spine_conn)
+            await projects.ensure_schema()
+            runs: RunStore = SqliteRunStore(spine_conn, project_store=projects)
+            await runs.ensure_schema()
+            workspaces: WorkspaceStore = SqliteWorkspaceStore(spine_conn, project_store=projects)
+            await workspaces.ensure_schema()
+            backlog: BacklogStore = SqliteBacklogStore(backlog_conn)
+            await backlog.ensure_schema()
+            history: BacklogHistoryStore = SqliteBacklogHistoryStore(history_conn)
+            await history.ensure_schema()
+        else:
+            await logger.awarning(
+                "rsi_canonical_wiring_ephemeral",
+                detail="no state_db: canonical Runs and backlog claims are in-process and lost on exit",
+            )
+            projects = InMemoryProjectScopeStore()
+            runs = InMemoryRunStore(project_store=projects)
+            workspaces = InMemoryWorkspaceStore(project_store=projects)
+            backlog = InMemoryBacklogStore()
+            history = InMemoryBacklogHistoryStore()
+
+        if await workspaces.get(workspace_id) is None:
+            # Bootstrap, not a grant: the Workspace store's creator-is-owner rule
+            # is what gives the actor its membership, and its ``create`` provisions
+            # the Root Project in the same step (the bound Project store refuses a
+            # Root for a Workspace it cannot see). A Workspace that already exists
+            # is never touched here.
+            await workspaces.create(
+                creator_user_id=actor,
+                name=workspace_id,
+                workspace_id=workspace_id,
+            )
+        # Idempotent: returns the Root the Workspace's creation already made.
+        root = await projects.create_root(workspace_id)
+
+        if backlog_md is not None:
+            text = Path(backlog_md).read_text(encoding="utf-8")
+            await import_document(backlog, text, workspace_id=workspace_id)
+
+        surface = AgentBacklogSurface(backlog, membership_authorizer(workspaces))
+        provenance = RsiCycleProvenance(runs, workspace_id=workspace_id, project_id=root.project_id)
+        work_source = RsiWorkSource(
+            surface,
+            history=history,
+            backlog_store=backlog,
+            project_id=root.project_id,
         )
-        from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
-
-        projects: ProjectScopeStore = SqliteProjectScopeStore(spine_conn)
-        await projects.ensure_schema()
-        runs: RunStore = SqliteRunStore(spine_conn, project_store=projects)
-        await runs.ensure_schema()
-        workspaces: WorkspaceStore = SqliteWorkspaceStore(spine_conn, project_store=projects)
-        await workspaces.ensure_schema()
-        backlog: BacklogStore = SqliteBacklogStore(backlog_conn)
-        await backlog.ensure_schema()
-        history: BacklogHistoryStore = SqliteBacklogHistoryStore(history_conn)
-        await history.ensure_schema()
-    else:
-        await logger.awarning(
-            "rsi_canonical_wiring_ephemeral",
-            detail="no state_db: canonical Runs and backlog claims are in-process and lost on exit",
+        return CanonicalRsiAdapters(
+            provenance=provenance,
+            work_source=work_source,
+            run_store=runs,
+            backlog_store=backlog,
+            workspaces=workspaces,
+            connections=tuple(connections),
         )
-        projects = InMemoryProjectScopeStore()
-        runs = InMemoryRunStore(project_store=projects)
-        workspaces = InMemoryWorkspaceStore(project_store=projects)
-        backlog = InMemoryBacklogStore()
-        history = InMemoryBacklogHistoryStore()
-
-    if await workspaces.get(workspace_id) is None:
-        # Bootstrap, not a grant: the Workspace store's creator-is-owner rule
-        # is what gives the actor its membership, and its ``create`` provisions
-        # the Root Project in the same step (the bound Project store refuses a
-        # Root for a Workspace it cannot see). A Workspace that already exists
-        # is never touched here.
-        await workspaces.create(
-            creator_user_id=actor,
-            name=workspace_id,
-            workspace_id=workspace_id,
-        )
-    # Idempotent: returns the Root the Workspace's creation already made.
-    root = await projects.create_root(workspace_id)
-
-    if backlog_md is not None:
-        text = Path(backlog_md).read_text(encoding="utf-8")
-        await import_document(backlog, text, workspace_id=workspace_id)
-
-    surface = AgentBacklogSurface(backlog, membership_authorizer(workspaces))
-    provenance = RsiCycleProvenance(runs, workspace_id=workspace_id, project_id=root.project_id)
-    work_source = RsiWorkSource(
-        surface,
-        history=history,
-        backlog_store=backlog,
-        project_id=root.project_id,
-    )
-    return CanonicalRsiAdapters(
-        provenance=provenance,
-        work_source=work_source,
-        run_store=runs,
-        backlog_store=backlog,
-        workspaces=workspaces,
-        connections=tuple(connections),
-    )
+    except BaseException:
+        # Unsuccessful initialization: close what was opened and let the error
+        # (including cancellation) propagate. Ownership of the connections
+        # transfers to the adapter only on success.
+        for conn in connections:
+            await conn.close()
+        raise

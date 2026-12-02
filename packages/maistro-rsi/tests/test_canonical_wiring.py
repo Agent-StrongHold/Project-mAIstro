@@ -238,9 +238,12 @@ class TestClaimedWorkIdentityOnCanonicalRuns:
 
             def factory(attempt, context):
                 seen.append((attempt.attempt_id, str(context)))
-                return {"attempt_id": attempt.attempt_id}
+                return {"attempt_id": attempt.attempt_id, "run_id": str(context["run_id"])}
 
-            async def cycle():
+            delivered: list[dict[str, str]] = []
+
+            async def cycle(context):
+                delivered.append(context)
                 return "done"
 
             record = await adapters.provenance.run_cycle(run, cycle, context_factory=factory)
@@ -248,5 +251,7 @@ class TestClaimedWorkIdentityOnCanonicalRuns:
             # The factory ran once the Attempt was persisted, against the very
             # Attempt the record reports.
             assert [attempt_id for attempt_id, _ in seen] == [record.attempt_id]
+            # And the cycle itself received the factory's materialized context.
+            assert delivered == [{"attempt_id": record.attempt_id, "run_id": run.run_id}]
         finally:
             await adapters.aclose()
