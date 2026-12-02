@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +3
-  packages/hive-conductor/backend/tests: +8
+  packages/hive-conductor/backend/tests: +14
 ---
 
 # Design Studio time-travel: inspect and fork a loop at event sequence N (#1615)
