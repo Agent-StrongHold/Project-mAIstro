@@ -15,7 +15,12 @@ Authorization is the same two-door shape the cancel control uses (#1174,
 
 * reads (timeline, inspection) resolve the Run through the shared inspection
   seam first, so a Run outside the caller's Workspace universe is
-  indistinguishable from one that does not exist;
+  indistinguishable from one that does not exist — and the projection row's
+  canonical link is then attributed before the durable spine is opened:
+  ``detail["canonical_run_id"]`` alone is not read authorization (the
+  invariant routes/eval_judge.py states for the verdict overlay), so the
+  spine is read only when the scoped reader admits the caller to the Run
+  itself and the Run is filed in the row's own Workspace;
 * the fork is a lifecycle mutation: read visibility never admits it. The
   target resolves through the shared ``RunStoreBoundary.require_run_mutation``
   gate -- the Run's initiating principal or a Workspace administrator -- and a
@@ -67,6 +72,45 @@ def _bridge() -> tuple[Any, Any, Any]:
 
 def _canonical_run_id(detail: dict[str, Any], run_id: str) -> str:
     return str(detail.get("canonical_run_id") or run_id)
+
+
+async def _attributed_canonical_run(
+    engine: Any, reader: Any, uid: str, detail: dict[str, Any], canonical_id: str
+) -> Any | None:
+    """The canonical Run behind ``detail``, only when the row may name it.
+
+    A projection row is visible to its own Workspace's members, but its
+    ``canonical_run_id`` is data, not authority: the overlay deliberately
+    leaves a row unchanged when its canonical Run is unreadable or filed in
+    another Workspace, so the id can name a foreign Run whose durable history
+    must never surface here. The attribution is the read-side twin of the
+    fork's mutation-gate check: the scoped reader admits this caller to the
+    Run itself and the Run is filed in the detail's own Workspace. Without a
+    wired reader the embedded Run store stands in (the degraded mode the fork
+    also serves), with the same attribution requirement; when neither can
+    resolve the Run, nothing can be attributed and nothing is served. Every
+    refusal degrades to the seam's non-disclosing answer, so nothing about a
+    foreign Run is confirmed.
+    """
+    run: Any = None
+    if reader is not None:
+        try:
+            run = await reader.get_run(canonical_id, principal_id=uid)
+        except Exception:
+            return None
+    else:
+        run_store = getattr(engine, "run_store", None)
+        if run_store is None:
+            return None
+        try:
+            run = await run_store.get_run(canonical_id)
+        except Exception:
+            return None
+    if run is None:
+        return None
+    if run.workspace_id != str(detail.get("workspace_id") or ""):
+        return None
+    return run
 
 
 def _fence_decisions(metadata: Any) -> list[dict[str, Any]]:
@@ -132,8 +176,10 @@ async def time_travel_timeline(uid: str, run_id: str) -> dict[str, Any] | None:
     detail = await visible_run_detail(uid, run_id)
     if detail is None:
         return None
-    _engine, store, _reader = _bridge()
+    engine, store, reader = _bridge()
     canonical_id = _canonical_run_id(detail, run_id)
+    if await _attributed_canonical_run(engine, reader, uid, detail, canonical_id) is None:
+        return None
     try:
         timeline = await store.state_timeline(canonical_id)
     except UnknownGraphRunError:
@@ -240,17 +286,18 @@ async def time_travel_inspection(uid: str, run_id: str, sequence: int) -> dict[s
     detail = await visible_run_detail(uid, run_id)
     if detail is None:
         return None
-    engine, store, _reader = _bridge()
+    engine, store, reader = _bridge()
     canonical_id = _canonical_run_id(detail, run_id)
+    run = await _attributed_canonical_run(engine, reader, uid, detail, canonical_id)
+    if run is None:
+        return None
     load = await store.load_state(canonical_id, sequence)
     epoch = load.events[-1]
 
     run_store = getattr(engine, "run_store", None)
-    scores: list[Any] = []
-    run: Any = None
-    if run_store is not None:
-        scores = await run_store.list_eval_scores(canonical_id)
-        run = await run_store.get_run(canonical_id)
+    # The attribution above is the read authorization for these append-only
+    # evidence rows; the store has no scoped score reader to delegate to.
+    scores = await run_store.list_eval_scores(canonical_id) if run_store is not None else []
     as_of = [score for score in scores if score.scored_at <= epoch.recorded_at]
     latest = max(as_of, key=lambda item: (item.scored_at, item.eval_id)) if as_of else None
     return {

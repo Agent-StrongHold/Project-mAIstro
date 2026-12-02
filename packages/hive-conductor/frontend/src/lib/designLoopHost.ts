@@ -731,6 +731,11 @@ export function extractJudgedArtifact(evidence: LoopRunEvidence, fence: FencePau
 export type TimeTravelEpoch = {
   sequence: number;
   state_hash: string;
+  // The Graph revision the epoch was recorded against (the backend always
+  // discloses it): a timeline whose epochs stopped carrying it must not
+  // quietly render, or the sequence keys could silently diverge from the
+  // Graph the inspection would load.
+  graph_snapshot_hash: string;
   recorded_at: string | null;
   commit_sequence: number | null;
   checkpoint_sequence: number | null;
@@ -790,6 +795,7 @@ export type TimeTravelInspection = {
   run_id: string;
   sequence: number;
   state_hash: string;
+  graph_snapshot_hash: string;
   recorded_at: string | null;
   event_count: number;
   goal_context: { goal_id: string; goal_revision: string } | null;
@@ -846,10 +852,12 @@ export function parseTimeTravelTimeline(value: unknown): TimeTravelTimeline | nu
     if (!isJsonRecord(item)) return null;
     const sequence = asNumberOrNull(item.sequence);
     const stateHash = asString(item.state_hash);
-    if (sequence === null || sequence < 1 || !stateHash) return null;
+    const graphSnapshotHash = asString(item.graph_snapshot_hash);
+    if (sequence === null || sequence < 1 || !stateHash || !graphSnapshotHash) return null;
     sequences.push({
       sequence,
       state_hash: stateHash,
+      graph_snapshot_hash: graphSnapshotHash,
       recorded_at: asString(item.recorded_at),
       commit_sequence: asNumberOrNull(item.commit_sequence),
       checkpoint_sequence: asNumberOrNull(item.checkpoint_sequence),
@@ -877,8 +885,9 @@ export function parseTimeTravelInspection(value: unknown): TimeTravelInspection 
   if (!isJsonRecord(value) || !asString(value.run_id)) return null;
   const sequence = asNumberOrNull(value.sequence);
   const stateHash = asString(value.state_hash);
+  const graphSnapshotHash = asString(value.graph_snapshot_hash);
   const eventCount = asNumberOrNull(value.event_count);
-  if (sequence === null || sequence < 1 || !stateHash || eventCount === null) return null;
+  if (sequence === null || sequence < 1 || !stateHash || !graphSnapshotHash || eventCount === null) return null;
   const scores: TimeTravelScore[] = [];
   for (const item of Array.isArray(value.scores) ? value.scores : []) {
     if (!isJsonRecord(item)) return null;
@@ -932,6 +941,7 @@ export function parseTimeTravelInspection(value: unknown): TimeTravelInspection 
     run_id: String(value.run_id),
     sequence,
     state_hash: stateHash,
+    graph_snapshot_hash: graphSnapshotHash,
     recorded_at: asString(value.recorded_at),
     event_count: eventCount,
     goal_context: goalContext,

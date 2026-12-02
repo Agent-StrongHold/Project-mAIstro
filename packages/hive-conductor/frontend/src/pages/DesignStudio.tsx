@@ -212,8 +212,18 @@ export default function DesignStudio() {
   // records only — the loop this page opened (#988) or the ?run= deep link
   // (the same seam the Run inspector deep-links with). Nothing is kept in
   // browser storage: a refresh re-derives the identity from the APIs.
-  const [searchParams] = useSearchParams();
-  const loopRunId = openLoop?.run.run_id ?? searchParams.get("run");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const runParam = searchParams.get("run");
+  const openLoopRunId = openLoop?.run.run_id ?? null;
+  // The ?run= param names the Run to show whenever it differs from the loop
+  // trio this page minted or restored (#988): the deep link into the
+  // inspection seam, and the fork child affordance (tt-open-child) after a
+  // fork made in the in-page loop flow. The URL wins — the child opens in
+  // place instead of the host re-showing the parent — while the opened trio
+  // stays truthfully on its own records; minting a new loop clears a stale
+  // deep link, because the mint is the act of choosing what to show.
+  const loopRunId =
+    runParam !== null && runParam !== openLoopRunId ? runParam : (openLoopRunId ?? runParam);
 
   useEffect(() => {
     let cancelled = false;
@@ -400,6 +410,12 @@ export default function DesignStudio() {
         policy,
       });
       setOpenLoop({ goal, brief, run });
+      setSearchParams((prev) => {
+        if (!prev.get("run")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("run");
+        return next;
+      }, { replace: true });
       setLoopMessage("Loop open. These ids are the canonical records; refresh restores them from the APIs.");
     } catch (err) {
       // A failed mint is reported as what it is. No partial loop is claimed:
