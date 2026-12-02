@@ -42,6 +42,7 @@ from maistro.tasks.idempotency import (
     Replayed,
     SqliteTaskIdempotencyStore,
     admission_scope_key,
+    from_epoch_us,
     wire_task_idempotency,
 )
 from maistro.tasks.models import TaskCreate
@@ -118,6 +119,60 @@ async def test_two_connections_to_one_file_cannot_both_claim(tmp_path: Path) -> 
     assert await store_b.complete(scope, token=takeover.token, task_id="t1", run_id="r1") is True
     await conn_a.close()
     await conn_b.close()
+
+
+async def test_a_short_lease_takeover_keeps_the_generation_window(tmp_path: Path) -> None:
+    """The durable tiers carry the fixed generation too (#1845): a lease
+    takeover inside the unexpired window rewrites the owner fence and the
+    lease, and nothing else — the row's original created_at, expiry,
+    fingerprint and request survive at the file."""
+    scope = _scope("k")
+    conn = await _opened(tmp_path)
+    store = SqliteTaskIdempotencyStore(conn)
+    await store.ensure_schema()
+
+    first = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(first, Claimed)
+    original = await store.get(scope)
+    assert original is not None
+
+    takeover = await store.claim(scope, fingerprint="fp", request="{}", now=_STALL)
+    assert isinstance(takeover, Claimed)
+    rotated = await store.get(scope)
+    assert rotated is not None
+    assert rotated.created_at_us == original.created_at_us
+    assert rotated.expires_at_us == original.expires_at_us
+    assert rotated.fingerprint == "fp"
+    assert rotated.request == "{}"
+    assert from_epoch_us(rotated.lease_expires_at_us) == _STALL + PENDING_LEASE
+    await conn.close()
+
+
+async def test_a_resolved_takeover_keeps_the_generation_window(tmp_path: Path) -> None:
+    """Discovery's resolved takeover preserves the announced generation's
+    window at the durable tier as well (#1845)."""
+    scope = _scope("k")
+    conn = await _opened(tmp_path)
+    store = SqliteTaskIdempotencyStore(conn)
+    await store.ensure_schema()
+
+    first = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(first, Claimed)
+    original = await store.get(scope)
+    assert original is not None
+    assert await store.begin(scope, token=first.token, task_id="t1", now=_NOW) is True
+
+    taken = await store.take_over_resolved(
+        scope, task_id="t1", fingerprint="fp", request="{}", now=_STALL
+    )
+    assert isinstance(taken, Claimed)
+
+    rotated = await store.get(scope)
+    assert rotated is not None
+    assert rotated.created_at_us == original.created_at_us
+    assert rotated.expires_at_us == original.expires_at_us
+    assert from_epoch_us(rotated.lease_expires_at_us) == _STALL + PENDING_LEASE
+    await conn.close()
 
 
 async def test_the_begin_announcement_and_the_ambiguous_window_are_durable(
@@ -555,6 +610,27 @@ async def test_an_expired_row_is_taken_over_through_the_guard() -> None:
     assert update.args[-1] == int(_EXPIRED.timestamp() * 1_000_000)
 
 
+async def test_the_takeover_statement_rotates_the_owner_inside_the_window() -> None:
+    """The takeover's SET keeps the row's own generation while the window
+    stands and takes the arriving stamps only past it (#1845): the CASE is
+    the statement form of “a lease takeover rotates the owner only”."""
+    pool = FakePool()
+    pool.execute_results.extend(["INSERT 0 0", "UPDATE 1"])
+    pool.fetchrow_results.append(_pending_row())
+    store = PgTaskIdempotencyStore(pool)
+
+    outcome = await store.claim(_scope("k"), fingerprint="fp", request="{}", now=_STALL)
+
+    assert isinstance(outcome, Claimed)
+    (_, update) = [c for c in pool.calls if c.method == "execute"]
+    assert "created_at = CASE WHEN expires_at <= $8 THEN $5 ELSE created_at END" in update.sql
+    assert "expires_at = CASE WHEN expires_at <= $8 THEN $6 ELSE expires_at END" in update.sql
+    assert "fingerprint = CASE WHEN expires_at <= $8 THEN $3 ELSE fingerprint END" in update.sql
+    # The guard itself is unchanged: expired window, or a lapsed lease with
+    # no outcome recorded.
+    assert "expires_at <= $8 OR (completed_at = 0 AND lease_expires_at <= $8)" in update.sql
+
+
 async def test_the_claimant_writes_carry_the_token_fence() -> None:
     """begin/complete/release are the claimant-owned writes: each statement
     must guard on the token and the not-yet-completed row, so a superseded
@@ -594,11 +670,18 @@ async def test_resolve_run_and_take_over_resolved_carry_their_guards() -> None:
     assert "task_id = $4 AND completed_at = 0" in resolve_sql
     assert "task_id = $8" in take_sql
     assert "completed_at = 0 AND lease_expires_at <= $9" in take_sql
+    # The resolved takeover keeps the announced generation's window too
+    # (#1845): fresh stamps only past the replay window.
+    assert "created_at = CASE WHEN expires_at <= $9 THEN $5 ELSE created_at END" in take_sql
+    assert "expires_at = CASE WHEN expires_at <= $9 THEN $6 ELSE expires_at END" in take_sql
 
 
 async def test_purge_bounds_its_delete() -> None:
     pool = FakePool()
     pool.execute_results.append("DELETE 3")
+    # The post-purge health probe (#325) asks for the table first; the fake
+    # answers "absent" so the probe ends without further queries.
+    pool.fetchrow_results.append(None)
     store = PgTaskIdempotencyStore(pool)
 
     assert await store.purge_expired(now=_EXPIRED, limit=7) == 3

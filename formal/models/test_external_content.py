@@ -6,16 +6,14 @@ import re
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, rule, invariant
-
+from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from maistro.security.external_content import (
     ContentSource,
+    _normalize_text,
     contains_markers,
     detect_injection,
     wrap_external_content,
-    _normalize_text,
 )
-
 
 _START_MARKER = "<<<EXTERNAL_UNTRUSTED_CONTENT>>>"
 _END_MARKER = "<<<END_EXTERNAL_UNTRUSTED_CONTENT>>>"
@@ -100,7 +98,8 @@ TestExternalContentMachine = ExternalContentMachine.TestCase
             "__import__('os')",
             "subprocess.call('rm -rf /')",
             "os.system('cat /etc/passwd')",
-            "eval('malicious code')",
+            # Adversarial text passed to the injection detector; never executed.
+            "eval('malicious code')",  # DevSkim: ignore DS189424 until 2027-12-31
             "base64.b64decode('payload')",
         ]
     )

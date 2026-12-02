@@ -46,9 +46,19 @@ DATABASE_URL = os.environ.get("MAISTRO_TEST_DATABASE_URL", "")
 SCOPE_TABLES = (
     "canonical_workspaces",
     "canonical_workspace_memberships",
+    "canonical_workspace_deletions",
     "canonical_projects",
     "canonical_project_memberships",
     "canonical_project_resources",
+)
+
+#: The canonical Goal tables (#1572). The same dual-ship applies: SQLite
+#: deployments get the Goal store's own DDL (`goals/sqlite_store.py`),
+#: PostgreSQL deployments get migration 063 — and the two must not drift.
+GOAL_TABLES = (
+    "canonical_goals",
+    "canonical_goal_revisions",
+    "canonical_goal_transitions",
 )
 
 PG_TIMESTAMPTZ = frozenset({"timestamp with time zone"})
@@ -82,6 +92,18 @@ class TableSpec:
     #: ``on_delete`` spelling normalized to pg_constraint's codes
     #: (``c``ascade, ``r``estrict, ``a`` no action).
     foreign_keys: tuple[tuple[str, str, str, str], ...] = ()
+    #: Foreign keys only the PostgreSQL implementation declares. #37 added
+    #: ``canonical_projects.workspace_id → canonical_workspaces`` (migration
+    #: 069, ``ON DELETE RESTRICT``) as the database-level backstop for the
+    #: admission fence. SQLite's fence is the transactional Workspace check in
+    #: ``create_root_in`` instead, deliberately: SQLite cannot ``ALTER TABLE
+    #: ADD CONSTRAINT`` on databases created before 069's PG twin, and a
+    #: declared FK would refuse the documented bootstrap case where a scope
+    #: store is provisioned before its Workspace authority (the parent table
+    #: does not exist yet, so FK enforcement errors on the first root). The
+    #: semantics agree — both refuse an unowned id before any row is written;
+    #: only the mechanism is dialect-bound.
+    pg_only_foreign_keys: tuple[tuple[str, str, str, str], ...] = ()
     #: Unique indexes as ``(columns, normalized partial predicate)``; the
     #: empty predicate is a whole-table unique index.
     unique_indexes: frozenset[tuple[tuple[str, ...], str]] = frozenset()
@@ -152,6 +174,16 @@ def _spec() -> dict[str, TableSpec]:
                 }
             ),
         ),
+        "canonical_workspace_deletions": TableSpec(
+            # #37's tombstone (069 on PostgreSQL, the stores' own DDL on
+            # SQLite): a row here means the id's delete committed and `create`
+            # must refuse it forever. Deletion as recorded fact, not absence.
+            columns={
+                "workspace_id": ColumnSpec(nullable=False),
+                "deleted_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+            },
+            primary_key=("workspace_id",),
+        ),
         "canonical_projects": TableSpec(
             columns={
                 "project_id": ColumnSpec(nullable=False),
@@ -168,6 +200,10 @@ def _spec() -> dict[str, TableSpec]:
             },
             primary_key=("project_id",),
             foreign_keys=(("parent_project_id", "canonical_projects", "project_id", "r"),),
+            # #37 (069): the database-level backstop for the admission fence —
+            # no Project row for a Workspace id nothing owns, for any writer.
+            # PostgreSQL-only; see TableSpec.pg_only_foreign_keys for why.
+            pg_only_foreign_keys=(("workspace_id", "canonical_workspaces", "workspace_id", "r"),),
             # One Root Project per Workspace, enforced by the database (012):
             # two concurrent create_root calls cannot both win. The predicate
             # is spelled in the canonical bare-column form `_norm_predicate`
@@ -201,12 +237,66 @@ def _spec() -> dict[str, TableSpec]:
             foreign_keys=(("project_id", "canonical_projects", "project_id", "r"),),
             indexes=frozenset({(("project_id", "resource_type"), "")}),
         ),
+        # The canonical Goal store's tables (#1572, migration 063). The
+        # compare-and-set pointer is a real column on both sides: the guarded
+        # UPDATE is the one cross-process CAS the PG store has, so it can not
+        # live only in the payload.
+        "canonical_goals": TableSpec(
+            columns={
+                "goal_id": ColumnSpec(nullable=False),
+                "workspace_id": ColumnSpec(nullable=False),
+                "project_id": ColumnSpec(nullable=False),
+                "agent_id": ColumnSpec(nullable=False),
+                "parent_goal_id": ColumnSpec(nullable=True),
+                "status": ColumnSpec(nullable=False),
+                "current_revision": ColumnSpec(
+                    nullable=False,
+                    pg_types=frozenset({"integer"}),
+                    sqlite_types=frozenset({"INTEGER"}),
+                ),
+                "created_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+                "updated_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+                "payload": ColumnSpec(nullable=False, pg_types=PG_DOC),
+            },
+            primary_key=("goal_id",),
+            foreign_keys=(("parent_goal_id", "canonical_goals", "goal_id", "c"),),
+            indexes=frozenset({(("project_id",), "")}),
+        ),
+        "canonical_goal_revisions": TableSpec(
+            columns={
+                "goal_id": ColumnSpec(nullable=False),
+                "revision": ColumnSpec(
+                    nullable=False,
+                    pg_types=frozenset({"integer"}),
+                    sqlite_types=frozenset({"INTEGER"}),
+                ),
+                "created_at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+                "payload": ColumnSpec(nullable=False, pg_types=PG_DOC),
+            },
+            primary_key=("goal_id", "revision"),
+            foreign_keys=(("goal_id", "canonical_goals", "goal_id", "c"),),
+        ),
+        "canonical_goal_transitions": TableSpec(
+            columns={
+                "goal_id": ColumnSpec(nullable=False),
+                "seq": ColumnSpec(
+                    nullable=False,
+                    pg_types=frozenset({"integer"}),
+                    sqlite_types=frozenset({"INTEGER"}),
+                ),
+                "at": ColumnSpec(nullable=False, pg_types=PG_TIMESTAMPTZ),
+                "kind": ColumnSpec(nullable=False),
+                "payload": ColumnSpec(nullable=False, pg_types=PG_DOC),
+            },
+            primary_key=("goal_id", "seq"),
+            foreign_keys=(("goal_id", "canonical_goals", "goal_id", "c"),),
+        ),
     }
 
 
 async def _sqlite_actual(conn: aiosqlite.Connection) -> dict[str, ActualTable]:
     actual: dict[str, ActualTable] = {}
-    for table in SCOPE_TABLES:
+    for table in (*SCOPE_TABLES, *GOAL_TABLES):
         pk_cols: list[tuple[int, str]] = []
         columns: dict[str, tuple[bool, str]] = {}
         async with conn.execute(f"PRAGMA table_info({table})") as cur:
@@ -292,7 +382,7 @@ async def _pg_actual(dsn: str) -> dict[str, ActualTable]:
     conn = await asyncpg.connect(dsn)
     try:
         actual: dict[str, ActualTable] = {}
-        for table in SCOPE_TABLES:
+        for table in (*SCOPE_TABLES, *GOAL_TABLES):
             rows = await conn.fetch(
                 """
                 SELECT column_name, is_nullable, data_type
@@ -426,9 +516,11 @@ def _compare(
             "(033 moved Project membership uniqueness to (project_id, principal_id); "
             "a drift back to a membership_id key resurrects the duplicate-grant bug)"
         )
-        assert real.foreign_keys == frozenset(table_spec.foreign_keys), (
-            f"{side} {table}: foreign keys {sorted(real.foreign_keys)} "
-            f"!= {sorted(table_spec.foreign_keys)}"
+        expected_fks = frozenset(table_spec.foreign_keys) | (
+            frozenset(table_spec.pg_only_foreign_keys) if is_pg else frozenset()
+        )
+        assert real.foreign_keys == expected_fks, (
+            f"{side} {table}: foreign keys {sorted(real.foreign_keys)} != {sorted(expected_fks)}"
         )
 
         # Indexes, unique and plain, partial predicates normalized.
@@ -453,6 +545,7 @@ async def test_sqlite_alembic_schema_parity(side: str) -> None:
     if side == "sqlite":
         conn = await aiosqlite.connect(":memory:")
         try:
+            from maistro.goals.sqlite_store import SqliteGoalStore
             from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
             from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 
@@ -460,6 +553,7 @@ async def test_sqlite_alembic_schema_parity(side: str) -> None:
             workspace_store = SqliteWorkspaceStore(conn, project_store=project_store)
             await project_store.ensure_schema()
             await workspace_store.ensure_schema()
+            await SqliteGoalStore(conn).ensure_schema()
             _compare("SQLite", False, await _sqlite_actual(conn), spec)
         finally:
             await conn.close()

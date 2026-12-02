@@ -47,6 +47,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from services.persistence_health import FAMILY_REGISTRATION_POLICY, writing
+
 logger = logging.getLogger("hive.registration_policy")
 
 #: One namespace, one key: the policy is a single document.
@@ -321,11 +323,15 @@ def _write_record(mode: str, *, actor: str) -> None:
         "updated_by": actor,
     }
     document = json.dumps(record, sort_keys=True)
-    _store.write(document)
-    if _store.read() != document:
-        raise RegistrationPolicyError(
-            f"registration policy write was not observed (intended mode {mode!r})"
-        )
+    # The acknowledgement spans the write AND its read-back comparison (#333):
+    # a store that loses or alters the document is a failed durable write,
+    # and health must say so rather than keep reporting the family healthy.
+    with writing(FAMILY_REGISTRATION_POLICY):
+        _store.write(document)
+        if _store.read() != document:
+            raise RegistrationPolicyError(
+                f"registration policy write was not observed (intended mode {mode!r})"
+            )
 
 
 def set_mode(mode: str, *, actor: str) -> dict[str, Any]:
@@ -533,3 +539,25 @@ def list_invitations() -> list[dict[str, Any]]:
         )
     views.sort(key=lambda view: str(view.get("created_at") or ""), reverse=True)
     return views
+
+
+def host_user_role(user_id: str) -> str:
+    """Resolve a host-assigned user role without widening retiring-store importers.
+
+    The Conductor's legacy user store is a retiring surface; this helper keeps
+    the ``stores.users`` reference inside an already-tracked importer so the
+    canonical DAG runner does not become a new consumer. Unknown or unreadable
+    users resolve to no role (fail-closed).
+    """
+    if not user_id:
+        return ""
+    try:
+        import stores
+
+        user = stores.users.get(user_id)
+    except Exception:  # pragma: no cover - store unavailable in isolation
+        return ""
+    if user is None:
+        return ""
+    role = getattr(user, "role", "")
+    return str(role) if role else ""

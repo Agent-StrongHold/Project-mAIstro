@@ -85,7 +85,12 @@ test.describe("Setup Wizard", () => {
 
     const cryptoCard = page.locator(".card").filter({ hasText: "Crypto Identity" });
     await expect(cryptoCard).toContainText("unavailable in this deployment; no action offered");
-    await expect(cryptoCard.getByRole("button", { name: "Toggle Crypto Identity" })).toBeDisabled();
+    // #2530 re-roled the module toggle from a "Toggle <name>" button to a
+    // role="switch" labelled with the bare module name; this spec kept
+    // querying the retired accessible name and could only ever fail (no CI
+    // workflow collects frontend/e2e/). Assert the shipped control: the
+    // switch itself, disabled while the deployment offers no action.
+    await expect(cryptoCard.getByRole("switch", { name: "Crypto Identity" })).toBeDisabled();
   });
 
   test("does not offer crypto identity when the deployment is misconfigured", async ({ page }) => {
@@ -98,7 +103,7 @@ test.describe("Setup Wizard", () => {
 
     const cryptoCard = page.locator(".card").filter({ hasText: "Crypto Identity" });
     await expect(cryptoCard).toContainText("unavailable in this deployment; no action offered");
-    await expect(cryptoCard.getByRole("button", { name: "Toggle Crypto Identity" })).toBeDisabled();
+    await expect(cryptoCard.getByRole("switch", { name: "Crypto Identity" })).toBeDisabled();
   });
 
   test("can complete setup and unlock the hive", async ({ page }) => {
@@ -118,6 +123,8 @@ test.describe("Setup Wizard", () => {
     } catch {
       // No identity root on this deployment — no mnemonic screen.
     }
-    await expect(page.getByText("Live Operations")).toBeVisible({ timeout: 20000 });
+    await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible({
+      timeout: 20000,
+    });
   });
 });

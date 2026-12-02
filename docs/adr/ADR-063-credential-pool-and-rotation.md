@@ -59,7 +59,6 @@ history:
 
 # ADR-063: Credential Pool and Automatic Key Rotation
 
-**Status:** Accepted
 **Date:** 2026-05-20
 **Tranche:** T4
 **Depends on:** IMP-001 (error classifier, `maistro/resilience/classifier`)
@@ -181,7 +180,9 @@ Following the engine's DI conventions (ADR-019), the pool is accessed through a 
 ```python
 class CredentialProvider(Protocol):
     async def acquire(self, provider: str) -> CredentialRecord: ...
-    async def release(self, provider: str, key_id: str, status: int, error: Exception | None) -> None: ...
+    async def release(
+        self, provider: str, key_id: str, status: int, error: Exception | None
+    ) -> None: ...
     async def get_stats(self, provider: str) -> PoolStats: ...
 ```
 

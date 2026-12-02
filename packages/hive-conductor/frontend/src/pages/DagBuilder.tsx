@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { Link } from "react-router-dom";
 import { apiGet, apiPost, apiPut, apiDelete } from "../lib/api";
+import { useAuthorizedAction } from "../components/Elevation";
 import { useWorkspaces } from "../context/WorkspaceContext";
 import {
   ConfirmDialog,
@@ -11,49 +12,7 @@ import {
   PageHeader,
   useToast,
 } from "../components/shared";
-
-type Role = "queen" | "worker" | "scout" | "drone" | "guard";
-type Strategy = "react" | "plan_execute" | "direct" | "delegate";
-type DagStatus = "draft" | "active" | "archived";
-
-type DAGNode = {
-  id: string;
-  role: string;
-  name: string;
-  agent_id: string | null;
-  model: string | null;
-  strategy: Strategy;
-  prompt: string | null;
-  config: Record<string, unknown>;
-};
-
-type DAGEdge = {
-  id: string;
-  from_node: string;
-  to_node: string | null;
-  condition: string | null;
-};
-
-type DAGFile = {
-  id: string;
-  name: string;
-  description: string;
-  nodes: DAGNode[];
-  edges: DAGEdge[];
-  entry_node: string | null;
-  max_cycles: number;
-  run_scout: boolean;
-  status: DagStatus;
-  created_at: string;
-  updated_at: string;
-};
-
-type Agent = {
-  id: string;
-  name: string;
-  model: string;
-  status: string;
-};
+import { type Agent, type DAGEdge, type DAGFile, type DAGNode, type DagStatus, type LiveRun, type Role, type Strategy } from "../lib/dagTypes";
 
 const ROLE_ICONS: Record<string, string> = {
   queen: "\u265B",
@@ -137,7 +96,7 @@ function fmtRelative(iso: string): string {
 // `execute_dag` runs (and the projection is recorded) regardless of this
 // socket; `settled` marks a terminal/parked/error frame; `detach` asks the
 // handlers to close the socket at the next safe point.
-type LiveRun = { ws: WebSocket; started: boolean; settled: boolean; detach: boolean };
+// (LiveRun's shape lives in lib/dagTypes.ts.)
 
 // Strips the handlers, then closes. Nulling the handlers first keeps our own
 // close() from re-entering them.
@@ -153,6 +112,7 @@ function detachLiveRun(run: LiveRun): void {
 
 export default function DagBuilder() {
   const toast = useToast();
+  const authorizedAction = useAuthorizedAction();
   const { activeWorkspaceId, ready: workspacesReady } = useWorkspaces();
   const [dags, setDags] = useState<DAGFile[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -271,24 +231,54 @@ export default function DagBuilder() {
     setEditAgentId(node.agent_id ?? "");
   }, [dag, selectedNode]);
 
+  // DAG saves are serialized and coalesced: at most one PUT is in flight, and
+  // key-repeat/mouse-drag callers that arrive mid-flight are merged into a
+  // single trailing save carrying the latest snapshot. Responses are only
+  // applied when nothing newer is pending, so a stale response can never
+  // roll back newer local edits.
+  const saveStateRef = useRef<{ inFlight: boolean; pending: DAGFile | null }>({
+    inFlight: false,
+    pending: null,
+  });
+
   const handleSaveDag = useCallback(async (updated: DAGFile) => {
+    if (saveStateRef.current.inFlight) {
+      saveStateRef.current.pending = updated;
+      return;
+    }
+    saveStateRef.current.inFlight = true;
     setSaving(true);
     try {
-      const saved = await apiPut<DAGFile>(`/v1/dags/${updated.id}`, updated);
-      setDag(saved);
-      setDags((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
-      toast("DAG saved");
+      let payload = updated;
+      for (;;) {
+        const saved = await authorizedAction("dags.write", () => apiPut<DAGFile>(`/v1/dags/${payload.id}`, payload));
+        const pending = saveStateRef.current.pending;
+        saveStateRef.current.pending = null;
+        if (!pending) {
+          setDag(saved);
+          setDags((prev) => prev.map((d) => (d.id === saved.id ? saved : d)));
+          toast("DAG saved");
+          return;
+        }
+        payload = pending;
+      }
     } catch {
+      // Drop any snapshot queued behind the failed PUT: it is older than the
+      // local state, and replaying it after the next successful save would
+      // apply a stale response over newer edits (one visual rollback per
+      // failure chain, plus a wasted PUT of an out-of-date frame).
+      saveStateRef.current.pending = null;
       toast("Save failed", "error");
     } finally {
+      saveStateRef.current.inFlight = false;
       setSaving(false);
     }
-  }, [toast]);
+  }, [toast, authorizedAction]);
 
   const handleDeleteDag = useCallback(async () => {
     if (!deleteId) return;
     try {
-      await apiDelete(`/v1/dags/${deleteId}`);
+      await authorizedAction("dags.write", () => apiDelete(`/v1/dags/${deleteId}`));
       toast("DAG deleted");
       if (selectedId === deleteId) {
         setSelectedId(null);
@@ -299,12 +289,12 @@ export default function DagBuilder() {
       toast("Delete failed", "error");
     }
     setDeleteId(null);
-  }, [deleteId, selectedId, toast]);
+  }, [deleteId, selectedId, toast, authorizedAction]);
 
   const handleCreate = useCallback(async () => {
     setCBusy(true);
     try {
-      const created = await apiPost<DAGFile>("/v1/dags", { name: cName, description: cDesc });
+      const created = await authorizedAction("dags.write", () => apiPost<DAGFile>("/v1/dags", { name: cName, description: cDesc }));
       setDags((prev) => [...prev, created]);
       setSelectedId(created.id);
       setShowCreate(false);
@@ -316,18 +306,18 @@ export default function DagBuilder() {
     } finally {
       setCBusy(false);
     }
-  }, [cName, cDesc, toast]);
+  }, [cName, cDesc, toast, authorizedAction]);
 
   const handleAddNode = useCallback(async () => {
     if (!dag) return;
     const offset = dag.nodes.length * 30;
     try {
-      const node = await apiPost<DAGNode>(`/v1/dags/${dag.id}/nodes`, {
+      const node = await authorizedAction("dags.write", () => apiPost<DAGNode>(`/v1/dags/${dag.id}/nodes`, {
         name: `node_${dag.nodes.length + 1}`,
         role: "worker",
         strategy: "react",
         config: { _pos: { x: 160 + offset, y: 120 + offset } },
-      });
+      }));
       setDag((prev) => prev ? { ...prev, nodes: [...prev.nodes, node] } : prev);
       setSelectedNode(node.id);
       setPropsOpen(true);
@@ -335,12 +325,12 @@ export default function DagBuilder() {
     } catch {
       toast("Failed to add node", "error");
     }
-  }, [dag, toast]);
+  }, [dag, toast, authorizedAction]);
 
   const handleDeleteNode = useCallback(async () => {
     if (!dag || !selectedNode) return;
     try {
-      await apiDelete(`/v1/dags/${dag.id}/nodes/${selectedNode}`);
+      await authorizedAction("dags.write", () => apiDelete(`/v1/dags/${dag.id}/nodes/${selectedNode}`));
       setDag((prev) => prev
         ? {
             ...prev,
@@ -354,22 +344,22 @@ export default function DagBuilder() {
     } catch {
       toast("Delete node failed", "error");
     }
-  }, [dag, selectedNode, toast]);
+  }, [dag, selectedNode, toast, authorizedAction]);
 
   const handleAddEdge = useCallback(async (targetId: string) => {
     if (!dag || !selectedNode) return;
     try {
-      const edge = await apiPost<DAGEdge>(`/v1/dags/${dag.id}/edges`, {
+      const edge = await authorizedAction("dags.write", () => apiPost<DAGEdge>(`/v1/dags/${dag.id}/edges`, {
         from_node: selectedNode,
         to_node: targetId,
-      });
+      }));
       setDag((prev) => prev ? { ...prev, edges: [...prev.edges, edge] } : prev);
       setAddEdgeTarget(null);
       toast("Edge added");
     } catch {
       toast("Add edge failed", "error");
     }
-  }, [dag, selectedNode, toast]);
+  }, [dag, selectedNode, toast, authorizedAction]);
 
   const handleRun = useCallback(() => {
     if (!dag) return;
@@ -377,6 +367,12 @@ export default function DagBuilder() {
       toast("Select a Workspace before running a DAG", "error");
       return;
     }
+    // No elevation pre-flight: the setup-provisioned daily user holds
+    // `dags.write` legitimately (services/permission_policy.py), and forcing
+    // a password per run would strand exactly the ordinary workflow #336
+    // unblocks. A principal without the grant is refused explicitly by the
+    // run socket itself (routes/ws.py authenticates the upgrade with
+    // permission="dags.write"), which the log below surfaces verbatim.
     const wsProto = location.protocol === "https:" ? "wss:" : "ws:";
     const wsUrl = `${wsProto}//${location.host}/v1/ws/dags/${dag.id}/run?workspace_id=${encodeURIComponent(activeWorkspaceId)}`;
     // One Run at a time: retire a socket a previous run could have left
@@ -475,14 +471,14 @@ export default function DagBuilder() {
   const handleActivate = useCallback(async () => {
     if (!dag) return;
     try {
-      await apiPost(`/v1/dags/${dag.id}/activate`);
+      await authorizedAction("dags.write", () => apiPost(`/v1/dags/${dag.id}/activate`));
       setDag((prev) => prev ? { ...prev, status: "active" } : prev);
       setDags((prev) => prev.map((d) => (d.id === dag.id ? { ...d, status: "active" } : d)));
       toast("DAG activated");
     } catch {
       toast("Activate failed", "error");
     }
-  }, [dag, toast]);
+  }, [dag, toast, authorizedAction]);
 
   const handleNodePropsSave = useCallback(() => {
     if (!dag || !selectedNode) return;
@@ -553,6 +549,32 @@ export default function DagBuilder() {
     dragRef.current = null;
   }, [dag, handleSaveDag]);
 
+  const handleNodeKeyDown = useCallback((nodeId: string, event: KeyboardEvent<SVGGElement>) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setSelectedNode(nodeId);
+      setPropsOpen(true);
+      return;
+    }
+    const delta = event.key === "ArrowLeft" ? { x: -10, y: 0 }
+      : event.key === "ArrowRight" ? { x: 10, y: 0 }
+      : event.key === "ArrowUp" ? { x: 0, y: -10 }
+      : event.key === "ArrowDown" ? { x: 0, y: 10 }
+      : null;
+    if (!delta || !dag) return;
+    event.preventDefault();
+    const next = {
+      ...dag,
+      nodes: dag.nodes.map((node) => {
+        if (node.id !== nodeId) return node;
+        const pos = nodePos(node);
+        return setNodePos(node, pos.x + delta.x, pos.y + delta.y);
+      }),
+    };
+    setDag(next);
+    void handleSaveDag(next);
+  }, [dag, handleSaveDag]);
+
   const isEntry = (nodeId: string) => dag?.entry_node === nodeId;
   const isTerminal = (nodeId: string) =>
     dag ? !dag.edges.some((e) => e.from_node === nodeId) : false;
@@ -609,8 +631,12 @@ export default function DagBuilder() {
     return (
       <g
         key={node.id}
+        role="button"
+        tabIndex={0}
+        aria-label={`Open ${node.role} node ${node.id}`}
         onMouseDown={(e) => handleMouseDown(node.id, e)}
         onClick={(e) => { e.stopPropagation(); setSelectedNode(node.id); setPropsOpen(true); }}
+        onKeyDown={(e) => handleNodeKeyDown(node.id, e)}
         style={{ cursor: "grab" }}
       >
         <rect
@@ -679,16 +705,16 @@ export default function DagBuilder() {
                 <EmptyState icon="△" title="No DAGs" action="Create One" onAction={() => setShowCreate(true)} />
               ) : (
                 dags.map((d) => (
-                  <div
+                  <article
                     key={d.id}
-                    onClick={() => { setSelectedId(d.id); setSelectedNode(null); }}
                     style={{
-                      padding: "10px 12px", cursor: "pointer",
+                      padding: "10px 12px",
                       borderBottom: "1px solid var(--rule)",
                       borderLeft: selectedId === d.id ? "3px solid var(--accent)" : "3px solid transparent",
                       background: selectedId === d.id ? "var(--accent-soft)" : "transparent",
                     }}
                   >
+                    <button type="button" onClick={() => { setSelectedId(d.id); setSelectedNode(null); }} aria-label={`Open DAG ${d.name}`} style={{ padding: "2px 6px", fontSize: 9 }}>Open</button>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                       <span style={{ fontFamily: "var(--hand)", fontSize: 14, fontWeight: 700 }}>
                         {d.name}
@@ -701,13 +727,13 @@ export default function DagBuilder() {
                     </div>
                     <div style={{ marginTop: 6, display: "flex", justifyContent: "flex-end" }}>
                       <button
-                        onClick={(e) => { e.stopPropagation(); setDeleteId(d.id); }}
+                        onClick={() => setDeleteId(d.id)}
                         style={{ background: "none", border: "none", cursor: "pointer", color: "var(--pencil)", fontSize: 12, padding: "2px 4px" }}
                       >
                         {"\uD83D\uDDD1\uFE0F"}
                       </button>
                     </div>
-                  </div>
+                  </article>
                 ))
               )}
             </div>
@@ -917,7 +943,8 @@ export default function DagBuilder() {
                                   {otherNodes
                                     .filter((n) => !existingTargets.has(n.id))
                                     .map((n) => (
-                                      <div
+                                      <button
+                                        type="button"
                                         key={n.id}
                                         onClick={() => handleAddEdge(n.id)}
                                         style={{
@@ -929,7 +956,7 @@ export default function DagBuilder() {
                                         onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
                                       >
                                         {ROLE_ICONS[n.role]} {n.name}
-                                      </div>
+                                      </button>
                                     ))}
                                 </div>
                               )}
@@ -942,16 +969,17 @@ export default function DagBuilder() {
                 })()}
 
                 {!propsOpen && selectedNode && (
-                  <div
+                  <button
+                    type="button"
                     onClick={() => setPropsOpen(true)}
                     style={{
-                      height: 28, borderTop: "1.3px solid var(--rule)", background: "var(--paper)",
+                      height: 28, width: "100%", borderTop: "1.3px solid var(--rule)", background: "var(--paper)",
                       display: "flex", alignItems: "center", justifyContent: "center",
                       cursor: "pointer", fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)",
                     }}
                   >
                     {"\u25B2 Show Properties"}
-                  </div>
+                  </button>
                 )}
               </>
             ) : (

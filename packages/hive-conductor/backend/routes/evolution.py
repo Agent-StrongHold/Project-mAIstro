@@ -31,6 +31,9 @@ def evolution_status() -> dict:
             "availability": "unavailable",
             "availability_reason": "evolution service not started",
             "domain_state_only": True,
+            "cadence_authorized": False,
+            "cadence_authority_reason": "evolution service not started",
+            "cadence_principal": None,
             "cycle_count": 0,
             "population_size": 0,
             "last_error": None,
@@ -197,4 +200,9 @@ async def trigger_cycle(request: Request) -> dict:
         # failure, not service availability failure. Preserve its identity.
         raise HTTPException(status_code=500, detail=exc.as_detail()) from None
     except Exception as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
+        # Unexpected failures: kind only — messages stay in the server log
+        # (CodeQL py/stack-trace-exposure).
+        raise HTTPException(
+            status_code=500,
+            detail=f"{type(exc).__name__}: evolution failed; see server logs",
+        ) from exc

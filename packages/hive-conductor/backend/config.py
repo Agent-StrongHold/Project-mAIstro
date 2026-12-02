@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from functools import lru_cache
@@ -49,6 +50,36 @@ _ENV_FILES: tuple[str, ...] = tuple(
 
 _OAUTH_PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _OAUTH_SCOPE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+
+# MAIstro permission tokens as routed through `principal_has_permission`:
+# lowercase dotted names like `dags.write`, `approvals.resolve`, `hitl.answer`.
+_JIT_PERMISSION_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
+
+
+def parse_provider_gateway_keys(raw: str) -> dict[str, str]:
+    """Decode ``MAISTRO_PROVIDER_GATEWAY_KEYS`` (#2614).
+
+    The variable is JSON (credential reference id -> pool key) but reaches
+    this backend as a raw string, because compose must hand it over
+    optional-and-empty (#367) and pydantic-settings cannot json-decode an
+    empty value into a dict field. Empty means no pools configured; anything
+    else must parse as an object of strings or startup stops -- a typo'd
+    credential blob fails here, never per call.
+    """
+
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        msg = f"MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object: {exc}"
+        raise ValueError(msg) from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+    ):
+        msg = "MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string"
+        raise ValueError(msg)
+    return parsed
 
 
 def is_valid_oauth_provider_name(value: str) -> bool:
@@ -166,6 +197,35 @@ class OAuthProviderSettings(BaseModel):
         return self
 
 
+class EntraJitGroupSettings(BaseModel):
+    """One administrator-configured JIT-eligible Entra group mapping (#492).
+
+    Keys are immutable Entra group object IDs, validated where the field is
+    declared; the grant itself is validated again by ``EntraJitPolicy`` at
+    activation so the ceilings and the mapping can never disagree.
+    """
+
+    # SECURITY-REVIEW: Environment JSON is an external deserialization
+    # boundary; unknown fields and input-bearing validation errors are refused.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    role: Literal["user"] = "user"
+    permissions: tuple[str, ...] = ()
+
+    @field_validator("permissions")
+    @classmethod
+    def validate_permissions(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > 64 or len(set(value)) != len(value):
+            raise ValueError("permissions must be at most 64 unique entries")
+        for permission in value:
+            if not _JIT_PERMISSION_RE.fullmatch(permission):
+                raise ValueError(
+                    "permissions must be lowercase tokens like 'dags.write' "
+                    "(letters, digits, and one of . _ : -)"
+                )
+        return value
+
+
 class Settings(BaseSettings):
     """Load from process env and `.env` (backend dir, then repo root)."""
 
@@ -219,6 +279,14 @@ class Settings(BaseSettings):
     # `maistro_model_bindings` below -- one canonical list, shared by Canvas
     # and every other `model.chat`-consuming node, not a second competing one.
     provider_config_path: str = ""
+    # Per-pool gateway credentials (#2614): credential reference id -> key,
+    # JSON in MAISTRO_PROVIDER_GATEWAY_KEYS. Compose hands the variable over
+    # optional-and-empty (#367: a secret-shaped name never carries a non-empty
+    # fallback), so this field is the raw string -- a `dict` field would make
+    # pydantic-settings json.loads("") and refuse every unconfigured boot.
+    # `parse_provider_gateway_keys` decodes it for the embedded Container's
+    # `AgentConfig.provider_gateway_keys`; empty stays fail-closed.
+    maistro_provider_gateway_keys: str = ""
     # Optional explicit binding selector for the server-side Canvas quality
     # route. If omitted, exactly one matching model binding is required.
     canvas_model_binding_id: str = ""
@@ -233,7 +301,9 @@ class Settings(BaseSettings):
     # The embedded Container's Sentinel permission table (ADR-072726-0d6b,
     # #1165). Fail-closed: the shipped empty table denies every tool, so a
     # Conductor that wants its agents to hold tool authority states it here --
-    # `MAISTRO_PERMISSION_PRESET=dangerous_tools_admin` and/or
+    # `MAISTRO_PERMISSION_PRESET=hive_conductor_tools` (the preset matching
+    # services/tool_executor's executable registry; `dangerous_tools_admin`
+    # grants only engine-side names this runtime cannot dispatch) and/or
     # `MAISTRO_PERMISSIONS='{"tool_name": ["admin", "user"]}'` (JSON).
     maistro_permission_preset: str = "none"
     maistro_permissions: dict[str, list[str]] = Field(default_factory=dict)
@@ -271,7 +341,7 @@ class Settings(BaseSettings):
     # Open Design renderer plugin (SPEC-070426-6ea8). Off by default; when enabled the
     # design service registers the provider and /design/skills gains web/video skills.
     open_design_enabled: bool = False
-    open_design_url: str = "http://127.0.0.1:7456"
+    open_design_url: str = "http://127.0.0.1:7456"  # DevSkim: ignore DS162092 until 2027-12-31
     open_design_token: SecretStr | None = None
 
     # CORS allow-list. Defaults to local-dev origins; set CORS_ORIGINS (JSON list)
@@ -287,13 +357,24 @@ class Settings(BaseSettings):
     # `Access-Control-Allow-Credentials: true`, so the browser accepts it and
     # any site can make credentialed cross-origin requests.
     cors_origins: list[str] = [
-        "http://localhost:5173",
-        "http://localhost:8101",
-        "http://127.0.0.1:5173",
-        "http://127.0.0.1:8101",
+        "http://localhost:5173",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://localhost:8101",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://127.0.0.1:5173",  # DevSkim: ignore DS162092 until 2027-12-31
+        "http://127.0.0.1:8101",  # DevSkim: ignore DS162092 until 2027-12-31
     ]
 
     _check_cors_origins = field_validator("cors_origins")(validate_cors_origins)
+
+    # --- Perceived-load telemetry (RUM, #1420) ---------------------------------
+    # The SPA reporter (frontend/src/lib/rum.ts) is separately off unless its
+    # build set VITE_RUM_ENABLED=true; both sides must opt in before any
+    # observation exists. Contract: packages/hive-conductor/docs/RUM.md.
+    # Off by default: an operator who never hears about RUM gets no collector.
+    rum_ingest_enabled: bool = False
+    # Retention bound: the in-memory ring never holds more than this many
+    # observations, oldest evicted first. Clamped by RumStore to
+    # [50, 10_000]; the default keeps roughly a day of light browsing.
+    rum_max_events: int = 500
 
     # Mark the session cookie Secure so browsers refuse to send it over plain
     # HTTP. **On by default** (#369). It used to default off, with the reason
@@ -329,6 +410,17 @@ class Settings(BaseSettings):
     oauth_public_origin: str | None = None
     oauth_success_path: str = "/"
 
+    # Entra group-gated JIT account provisioning (#492). Fail-closed: the
+    # default is off, and an unlinked Entra identity stays refused exactly as
+    # before. Turning it on states *which* immutable group object IDs may be
+    # admitted, under a named policy version, with an optional permission
+    # ceiling; membership is resolved authoritatively per login, and only the
+    # configured permissions are ever granted to the created account.
+    entra_jit_enabled: bool = False
+    entra_jit_policy_version: str = ""
+    entra_jit_groups: dict[str, EntraJitGroupSettings] = Field(default_factory=dict)
+    entra_jit_allowed_permissions: tuple[str, ...] | None = None
+
     # The single, explicit, greppable local-development escape. Startup refuses
     # a Secure-disabled session cookie unless this is set — see
     # `maistro.security.transport.assert_session_transport_is_safe`.
@@ -347,7 +439,7 @@ class Settings(BaseSettings):
 
     hardware_preset: Literal["potato", "laptop", "desktop", "beast"] = "laptop"
     poc_mode: str = ""
-    maistro_base_url: str = "http://localhost:8000"
+    maistro_base_url: str = "http://localhost:8000"  # DevSkim: ignore DS162092 until 2027-12-31
     # ADR-096: maistro-server is the canonical backend for production task
     # execution. "demo" is the only mode allowed to run an in-process
     # in-process LocalTaskBackend — see SPEC-226.
@@ -500,6 +592,54 @@ class Settings(BaseSettings):
                 )
             if self.oauth_public_origin is None:
                 raise ValueError("human_auth_mode=entra requires oauth_public_origin")
+        return self
+
+    @field_validator("entra_jit_groups", mode="before")
+    @classmethod
+    def canonicalize_entra_jit_group_ids(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        canonical: dict[str, object] = {}
+        for raw_group_id, grant in value.items():
+            try:
+                group_id = str(uuid.UUID(str(raw_group_id).strip()))
+            except ValueError as exc:
+                raise ValueError(
+                    "entra_jit_groups keys must be immutable Entra group object UUIDs, "
+                    "never display names"
+                ) from exc
+            if group_id in canonical:
+                raise ValueError("duplicate Entra group object ID in entra_jit_groups")
+            canonical[group_id] = grant
+        return canonical
+
+    @model_validator(mode="after")
+    def validate_entra_jit_wiring(self) -> Settings:
+        if not self.entra_jit_enabled:
+            return self
+        entra = self.oauth_providers.get("entra")
+        if entra is None or entra.entra_tenant_id is None:
+            raise ValueError(
+                "entra_jit_enabled requires the provider named entra with an entra_tenant_id"
+            )
+        if not self.entra_jit_groups or not self.entra_jit_policy_version.strip():
+            raise ValueError(
+                "entra_jit_enabled requires entra_jit_groups and entra_jit_policy_version"
+            )
+        # Validate the whole mapping through the real policy engine at load
+        # time, so a mapping above the ceiling or outside the admitted roles
+        # fails configuration -- not the first login that tries to use it.
+        from services.entra_entitlements import EntraGroupGrant, jit_policy_from_config
+
+        jit_policy_from_config(
+            enabled=True,
+            policy_version=self.entra_jit_policy_version,
+            groups={
+                group_id: EntraGroupGrant(role=grant.role, permissions=frozenset(grant.permissions))
+                for group_id, grant in self.entra_jit_groups.items()
+            },
+            allowed_permissions=self.entra_jit_allowed_permissions,
+        )
         return self
 
     @property

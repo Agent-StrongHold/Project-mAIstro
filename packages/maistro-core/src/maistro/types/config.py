@@ -5,7 +5,7 @@ Pydantic-validated config loaded from YAML.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -117,7 +117,11 @@ class SecurityConfig(BaseModel):
 class CORSConfig(BaseModel):
     """CORS configuration for browser-based clients."""
 
-    allowed_origins: list[str] = Field(default_factory=lambda: ["http://localhost:3200"])
+    allowed_origins: list[str] = Field(
+        default_factory=lambda: [
+            "http://localhost:3200",  # DevSkim: ignore DS162092 until 2027-12-31; ignore DS137138 until 2027-12-31
+        ]
+    )
     allowed_methods: list[str] = Field(
         default_factory=lambda: ["GET", "POST", "PUT", "DELETE", "OPTIONS"]
     )
@@ -173,6 +177,13 @@ class ModelBindingConfig(BaseModel):
     # Binding can be disabled without deleting it, and resolution then refuses
     # instead of authorizing (#56).
     disabled: bool = False
+    # Non-secret Binding configuration carried onto the registered Binding
+    # (#2614): fleet-provisioned rows state which gateway pool a pinned model
+    # belongs to, so the persisted ResolvedBinding snapshot records the
+    # family decision, not just the model name. Never a credential container
+    # -- secrets live in the scoped credential router, referenced through
+    # ``credential_refs``.
+    config: dict[str, Any] = Field(default_factory=dict)
     credential_refs: tuple[str, ...] = ()
     policy_refs: tuple[str, ...] = ()
 
@@ -262,6 +273,14 @@ class AgentConfig(BaseModel):
     # Empty by default: configuring a Provider/model does not itself grant any
     # Workspace/Project the right to invoke it.
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    # Per-pool gateway credentials (#2614): credential reference id -> gateway
+    # API key. The default single-pool key is still ``litellm_key`` under
+    # ``DEFAULT_MODEL_GATEWAY_CREDENTIAL_REF``; this mapping registers one
+    # credential per fleet pool (e.g. ``litellm-gateway:zai``) so a
+    # family-provisioned Binding can name its own pool's credential instead
+    # of funneling every family through one shared key. Reference ids only on
+    # the Binding side; the secrets live here and never reach a Binding.
+    provider_gateway_keys: dict[str, str] = Field(default_factory=dict)
     # Operator wiring for registered provider-adapter packages (M9-E1, #961).
     # Empty by default: a deployment with no adapter configuration routes every
     # model through the shipped gateway exactly as before the SDK existed.
@@ -280,7 +299,7 @@ class AgentConfig(BaseModel):
     redis_url: str = ""
     agents_dir: str = ""
     provider_config_path: str = ""
-    litellm_url: str = "http://litellm:4000"
+    litellm_url: str = "http://litellm:4000"  # DevSkim: ignore DS137138 until 2027-12-31
     litellm_key: str = ""
     router_api_key: str = ""
     jwt_secret: str = ""

@@ -1,0 +1,9 @@
+[
+  {"slug": "publish-ext-harness", "title": "Publish maistro-ext-harness in the release path", "p": "P1"},
+  {"slug": "manifest-schema-single-authority", "title": "Make the SDK manifest schema the single authority", "p": "P2"},
+  {"slug": "certification-interop", "title": "Certification report interop with install trust evidence", "p": "P2"},
+  {"slug": "family-conformance-suites", "title": "Dedicated conformance suites per extension family", "p": "P2"},
+  {"slug": "gallery-family-completeness", "title": "Golden sample for the mcp-gateway family", "p": "P3"},
+  {"slug": "compatibility-matrix-runner", "title": "Harness compatibility-matrix mode over contract majors", "p": "P2"},
+  {"slug": "ext-dev-docs-ci-recipe", "title": "Third-party CI recipe and author-flow docs", "p": "P3"}
+]

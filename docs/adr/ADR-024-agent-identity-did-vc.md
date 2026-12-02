@@ -32,7 +32,6 @@ history:
 
 # ADR-024: Agent Identity & Verifiable Credentials (DID + VC)
 
-**Status:** Accepted
 **Date:** 2026-05-07
 **Depends on:** ADR-021 (Conductor Seed), ADR-029 (Networking Substrate)
 
@@ -104,14 +103,16 @@ class DIDDocument:
     verification_methods: list[dict]
     services: list[dict]
 
+
 @dataclass
 class VerifiableCredential:
     context: list[str]
     type: list[str]
-    issuer: str              # DID
-    valid_from: str          # ISO 8601
+    issuer: str  # DID
+    valid_from: str  # ISO 8601
     credential_subject: dict
     proof: dict
+
 
 class IdentityService:
     def get_did(self) -> DIDDocument: ...

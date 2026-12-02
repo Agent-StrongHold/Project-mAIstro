@@ -548,6 +548,76 @@ class TestAnAbsentWorkspaceIsRefusedTheSameWayEverywhere:
         await store.remove_membership(workspace.workspace_id, user_id="never-a-member")
 
 
+class TestInitialRosterIsPartOfCreation:
+    async def test_create_commits_the_entire_roster_with_the_root(self, backend) -> None:
+        store = await backend.store()
+        creator, member, coowner = _user(), _user(), _user()
+        workspace = await store.create(
+            creator_user_id=creator,
+            name="Imported roster",
+            initial_memberships={
+                creator: WorkspaceRole.OWNER,
+                member: WorkspaceRole.CONTRIBUTOR,
+                coowner: WorkspaceRole.OWNER,
+            },
+        )
+        fresh = await backend.store()
+        roster = await fresh.list_memberships(workspace.workspace_id)
+        assert {m.user_id: m.role for m in roster} == {
+            creator: WorkspaceRole.OWNER,
+            member: WorkspaceRole.CONTRIBUTOR,
+            coowner: WorkspaceRole.OWNER,
+        }
+        assert all(m.added_at == workspace.created_at for m in roster)
+        root = await fresh.project_store.root_for_workspace(workspace.workspace_id)
+        assert root.workspace_id == workspace.workspace_id
+
+    @pytest.mark.parametrize("invalid", ["blank_user", "creator_demotion", "invalid_role"])
+    async def test_invalid_roster_writes_nothing(self, backend, invalid) -> None:
+        store = await backend.store()
+        creator, workspace_id = _user(), f"ws-{uuid4().hex}"
+        roles = {
+            "blank_user": {" ": WorkspaceRole.MEMBER},
+            "creator_demotion": {creator: WorkspaceRole.MEMBER},
+            "invalid_role": {_user(): "not-a-role"},
+        }[invalid]
+        with pytest.raises(ValueError):
+            await store.create(
+                creator_user_id=creator,
+                name="Invalid import",
+                workspace_id=workspace_id,
+                initial_memberships=roles,
+            )
+        fresh = await backend.store()
+        assert await fresh.get(workspace_id) is None
+        with pytest.raises(ProjectNotFound):
+            await fresh.project_store.root_for_workspace(workspace_id)
+        with pytest.raises(WorkspaceNotFound):
+            await fresh.list_memberships(workspace_id)
+
+    async def test_root_failure_rolls_back_every_initial_member(self, backend) -> None:
+        store = await backend.store()
+        creator, member, workspace_id = _user(), _user(), f"ws-{uuid4().hex}"
+        with (
+            _refusing(store.project_store, backend.root_insert_seam, "root failed") as calls,
+            pytest.raises(RuntimeError, match="root failed"),
+        ):
+            await store.create(
+                creator_user_id=creator,
+                name="Atomic import",
+                workspace_id=workspace_id,
+                initial_memberships={member: WorkspaceRole.MEMBER},
+            )
+        assert calls
+        fresh = await backend.store()
+        assert await fresh.get(workspace_id) is None
+        with pytest.raises(ProjectNotFound):
+            await fresh.project_store.root_for_workspace(workspace_id)
+        # Reusing this never-committed id proves no hidden memberships survived.
+        await fresh.create(creator_user_id=creator, name="Retry", workspace_id=workspace_id)
+        assert await fresh.get_membership(workspace_id, user_id=member) is None
+
+
 class TestARootProjectFailureLeavesNoWorkspaceBehind:
     async def test_create_rolls_back_when_the_root_project_cannot_be_made(self, backend) -> None:
         """A Workspace without a Root Project is a Workspace whose Runs can
@@ -657,3 +727,209 @@ class TestAFailureMidDeleteLeavesTheWorkspaceWhole:
         for item in listed:
             root = await fresh.project_store.root_for_workspace(item.workspace_id)
             assert root.is_root
+
+
+async def _project_row_count(backend, workspace_id: str) -> int:
+    """How many canonical Project rows a Workspace id carries, on any backend.
+
+    The fence's refusal criterion is quantitative -- an unknown or deleted
+    Workspace must end with *zero* Project rows, not merely no resolvable
+    root -- so the durable legs are read back in raw SQL rather than through
+    the API a bug could short-circuit. The reference is read through its
+    substrate-is-the-object dict, which is the same statement the durable
+    legs make in SQL.
+    """
+    if isinstance(backend, _PostgresBackend):
+        return await backend._pool.fetchval(
+            "SELECT COUNT(*) FROM canonical_projects WHERE workspace_id = $1", workspace_id
+        )
+    if isinstance(backend, _SqliteBackend):
+        import aiosqlite
+
+        conn = await aiosqlite.connect(backend._path)
+        try:
+            async with conn.execute(
+                "SELECT COUNT(*) FROM canonical_projects WHERE workspace_id = ?",
+                (workspace_id,),
+            ) as cursor:
+                (count,) = await cursor.fetchone()
+        finally:
+            await conn.close()
+        return int(count)
+    return len(
+        [
+            project_id
+            for project_id, project in backend._store.project_store._projects.items()
+            if project.workspace_id == workspace_id
+        ]
+    )
+
+
+class TestTheCanonicalWorkspaceFence:
+    """`create_root` refuses a Workspace the paired Workspace store does not own (#38).
+
+    This is the root-integrity repair's core invariant: exactly one immutable
+    Root Project for every *existing* Workspace -- never a Root minted for an
+    identity the canonical Workspace store does not own, on first admission or
+    on a stale one. The fence is registered by the pairing itself (the
+    Workspace stores register it on the Project store they are constructed
+    with), which is what lets a bare scope-store fixture keep minting roots
+    for synthetic ids while every production pairing refuses.
+    """
+
+    async def test_an_unknown_workspace_is_refused_and_leaves_zero_rows(self, backend) -> None:
+        """`create_root` for an id no Workspace row owns refuses, and the
+        refusal leaves the store with zero Project rows for it -- the exact
+        gap the 2026-11-21 audit described: a Root could be minted for an
+        identity the canonical store does not own, with only a blank check
+        before the insert."""
+        store = await backend.store()
+        ghost = f"ws-{uuid4().hex}"
+
+        with pytest.raises(WorkspaceNotFound):
+            await store.project_store.create_root(ghost)
+
+        assert await _project_row_count(backend, ghost) == 0
+
+    async def test_a_workspace_deleted_then_reused_refuses_and_leaves_zero_rows(
+        self, backend
+    ) -> None:
+        """A Workspace that existed, was deleted, and whose id is then reused
+        -- the stale-binding case -- refuses on a *fresh* store: the refusal
+        is the store's fence, not a process-local cache."""
+        store = await backend.store()
+        creator = _user("creator-")
+        doomed = await store.create(creator_user_id=creator, name="Doomed")
+        await store.delete(doomed.workspace_id)
+
+        fresh = await backend.store()
+        with pytest.raises(WorkspaceNotFound):
+            await fresh.project_store.create_root(doomed.workspace_id)
+
+        assert await _project_row_count(backend, doomed.workspace_id) == 0
+
+    async def test_the_paired_workspace_is_still_admissible_and_its_root_is_unique(
+        self, backend
+    ) -> None:
+        """The fence must not refuse the Workspaces the paired store does own,
+        nor disturb the one-Root invariant: a second `create_root` for a
+        paired Workspace returns the same immutable Root, never a second one."""
+        store = await backend.store()
+        creator = _user("creator-")
+        workspace = await store.create(creator_user_id=creator, name="Paired")
+
+        root = await store.project_store.create_root(workspace.workspace_id)
+        again = await store.project_store.create_root(workspace.workspace_id)
+        assert root.project_id == again.project_id
+        assert root.is_root
+
+    async def test_a_concurrent_delete_cannot_let_an_admission_mint_a_root(self, backend) -> None:
+        """The delete/admit race, forced on the durable legs.
+
+        The deleting side holds the Workspace row lock open (PostgreSQL's
+        `DELETE`, SQLite's `BEGIN IMMEDIATE` -- the same holds `PgWorkspaceStore.delete`'s
+        new leading `FOR UPDATE` and the SQLite write section take), and the
+        admitting side calls `create_root` while that hold is open. The fence
+        must park the admission behind the delete's lock -- asserted
+        structurally, before the release -- and then refuse against the
+        committed absence, leaving zero Project rows for the deleted id.
+
+        The in-memory leg has no hold to take: its fence check and insert are
+        one straight-line non-suspending section, so an interleaving cannot be
+        forced and none can occur -- the same doctrine the conformance suite
+        already states for that leg's atomicity, which is why the two durable
+        legs carry this test and the reference carries the two above.
+        """
+        if isinstance(backend, _MemoryBackend):
+            pytest.skip(
+                "the reference store never suspends between fence check and insert, "
+                "so there is no window to hold open -- the refusal itself is covered "
+                "by the two tests above"
+            )
+
+        store = await backend.store()
+        creator = _user("creator-")
+        workspace = await store.create(creator_user_id=creator, name="Raced")
+        workspace_id = workspace.workspace_id
+
+        sqlite_hold_open = False
+        if isinstance(backend, _PostgresBackend):
+            hold = backend._pool
+        else:
+            import aiosqlite
+
+            hold = await aiosqlite.connect(backend._path)
+            sqlite_hold_open = True
+
+        admission = None
+        deletion = None
+        try:
+            if isinstance(backend, _PostgresBackend):
+                async with hold.acquire() as conn, conn.transaction():
+                    # Hold the Workspace row itself (`FOR UPDATE`): the
+                    # store delete's leading lock and the admission fence's
+                    # verification both take this row, so both park here
+                    # (#37's ordering). The legacy-orphan form this leg used
+                    # to force -- a raw row DELETE while a Root still
+                    # references the Workspace -- is refused outright by the
+                    # canonical_projects -> canonical_workspaces RESTRICT
+                    # foreign key (migration 073), so the surviving race is
+                    # against the store's own purge-then-row delete: the
+                    # delete is queued first, so after the hold releases it
+                    # takes the row, purges the Root, commits, and the
+                    # admission parked behind it verifies against the
+                    # committed absence.
+                    await conn.execute(
+                        "SELECT workspace_id FROM canonical_workspaces"
+                        " WHERE workspace_id = $1 FOR UPDATE",
+                        workspace_id,
+                    )
+                    deletion = asyncio.create_task(store.delete(workspace_id))
+                    await asyncio.sleep(0.1)
+                    # Structurally parked behind the row lock, not by timing:
+                    # the hold's transaction is still open, so the delete's
+                    # leading lock has not been taken yet.
+                    assert not deletion.done()
+                    admission = asyncio.create_task(store.project_store.create_root(workspace_id))
+                    await asyncio.sleep(0.1)
+                    # Parked behind the queued delete, not by timing: a fence
+                    # that did not take the row lock would already have
+                    # returned the existing Root here.
+                    assert not admission.done()
+            else:
+                await hold.execute("BEGIN IMMEDIATE")
+                await hold.execute(
+                    "DELETE FROM canonical_workspaces WHERE workspace_id = ?",
+                    (workspace_id,),
+                )
+                admission = asyncio.create_task(store.project_store.create_root(workspace_id))
+                await asyncio.sleep(0.1)
+                assert not admission.done()
+                await hold.commit()
+                await hold.close()
+                sqlite_hold_open = False
+
+            with pytest.raises(WorkspaceNotFound):
+                await admission
+            # The store delete purged the Root with the row; the purge below
+            # is the idempotent drain for the legacy-orphan form (the SQLite
+            # leg's raw row delete leaves exactly that). Running it here also
+            # proves the refusal minted nothing: what the purge collects is
+            # exactly the pre-existing Root, and the count below ends at zero.
+            await store.project_store.purge_workspace(workspace_id)
+            fresh = await backend.store()
+            assert await fresh.get(workspace_id) is None
+            assert await _project_row_count(backend, workspace_id) == 0
+        finally:
+            if admission is not None and not admission.done():
+                admission.cancel()
+            if deletion is not None and not deletion.done():
+                deletion.cancel()
+            if isinstance(backend, _SqliteBackend) and sqlite_hold_open:
+                await hold.rollback()
+                await hold.close()
+            # PostgreSQL keeps its rows between tests and between runs; purge
+            # whatever survived so nothing leaks into the next one. Idempotent
+            # with the in-test purge above.
+            cleanup = await backend.store()
+            await cleanup.project_store.purge_workspace(workspace_id)

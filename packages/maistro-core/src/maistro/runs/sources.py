@@ -25,6 +25,13 @@ CHAT_SOURCE = "chat"
 #: `admission_source` for work a Schedule fired (#145).
 SCHEDULE_SOURCE = "schedule"
 
+#: `admission_source` for work the Goal reconciliation loop admitted (M3 #805):
+#: a pursuit Run the Workspace Agent's reconciler fulfilled for one of its
+#: durable Goals. Named here, not in ``goals.reconciliation``, for the same
+#: reason every other source is: the consumer allowlist, the retention policy
+#: and the admitter must agree on the string without importing each other.
+GOAL_RECONCILIATION_SOURCE = "goal_reconciliation"
+
 #: Sources whose Runs a bounded store evicts *first*.
 #:
 #: Chat turns arrive orders of magnitude more often than task submissions, and
@@ -95,6 +102,18 @@ SCHEDULE_FIRE_ID_KEY = "schedule_fire_id"
 #: string from claiming that nominal occurrence — the two identity spaces never
 #: intersect, so a manual fire can never consume a scheduled tick's slot.
 MANUAL_OCCURRENCE_PREFIX = "manual:"
+
+#: The principal that asked for a manual fire, recorded separately from the
+#: schedule's acting principal (#1201).
+#:
+#: A manual fire runs on the schedule owner's authority — the Run's
+#: `actor_principal_id` is the schedule's actor — but it was a *specific*
+#: authenticated caller that pressed the button, and that fact is provenance,
+#: not an implementation detail: audit must be able to tell "the schedule's
+#: actor" from "this human/Agent asked for a fire now". Set only when the
+#: admission knows its requester (an HTTP manual fire); absent on tick fires,
+#: where there is no requester to name.
+SCHEDULE_REQUESTED_BY_KEY = "manual_requesting_principal_id"
 
 
 def canonical_occurrence_instant(moment: datetime) -> str:
@@ -175,6 +194,7 @@ __all__ = [
     "SCHEDULE_FIRE_ID_KEY",
     "SCHEDULE_ID_KEY",
     "SCHEDULE_INPUTS_KEY",
+    "SCHEDULE_REQUESTED_BY_KEY",
     "SCHEDULE_SOURCE",
     "SCHEDULE_TRIGGER_KEY",
     "SCHEDULE_TRIGGER_MANUAL",

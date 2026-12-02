@@ -449,8 +449,18 @@
       "handler": "create_cli_session",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "creates a CLI session record; the CLI page contract is tracked in #292",
+      "reason": "creates a CLI session record; the page contract it serves is defined in docs/architecture/CONDUCTOR-CLI-PAGE-CONTRACT.md (#292)",
       "effect_owner": "stores.cli_sessions"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/cli.py",
+      "method": "POST",
+      "route": "/exec",
+      "handler": "exec_cli_command",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "executes one registered CLI-page command through its backend capability (services/cli_commands.py), sanitizes output, appends durable session history, and audits the execution; unregistered commands answer 404",
+      "effect_owner": "services.cli_commands.cli_registry handlers (routes/health.py, routes/agents.py, stores.cli_sessions, routes/audit.log_audit)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
@@ -521,6 +531,16 @@
       "production_enabled": true,
       "reason": "deletes the stored secret for a provider",
       "effect_owner": "services.user_credentials.UserCredentialStore + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/credentials.py",
+      "method": "POST",
+      "route": "/{provider_id}/test",
+      "handler": "test_credential",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "performs a real model-discovery probe against the operator-supplied OpenAI-compatible endpoint without persisting input, through the shared outbound guard",
+      "effect_owner": "maistro.http.sync_client under maistro.security.outbound explicit-endpoint policy (#67); the gateway's GET /models is the external effect"
     },
     {
       "source": "packages/hive-conductor/backend/routes/credentials.py",
@@ -804,6 +824,96 @@
       "effect_owner": "hitl store settles the cancelled pause"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/home/layout",
+      "handler": "save_home_layout",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists the Workspace's durable Home layout with optimistic-concurrency revision; viewer members are refused",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/regions/{region_id}/pin",
+      "handler": "pin_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/adaptive/dismiss",
+      "handler": "dismiss_home_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a counted, backend-side adaptive dismissal as negative reinforcement; viewer members are refused",
+      "effect_owner": "stores.home_adaptive_dismissals"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/attention.py",
+      "method": "POST",
+      "route": "/{workspace_id}/attention/dismiss",
+      "handler": "dismiss_workspace_attention",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records Attention defer/dismiss preference evidence (#1049); does not settle HITL",
+      "effect_owner": "services.attention.dismissal_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/attention.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/attention/dismiss",
+      "handler": "undismiss_workspace_attention",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "clears Attention defer/dismiss preference so the item can resurface",
+      "effect_owner": "services.attention.dismissal_store (JsonStore preference)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/home.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/adaptive/compose",
+      "handler": "compose_home_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists the Agent's composition of the unpinned space; the service refuses pinned writes to Agent and API alike",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/discovery.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/discovery/config",
+      "handler": "put_discovery_config",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists the Workspace discovery config (enable/disable, budgets, topics, Binding ids) after a writer-membership check",
+      "effect_owner": "services.discovery store (proactive_discovery JsonStore) + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/discovery.py",
+      "method": "POST",
+      "route": "/{workspace_id}/discovery/run",
+      "handler": "trigger_discovery",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "triggers one bounded discovery cycle as a canonical Run of the registered proactive-discovery seed through run_registered_dag; refused cleanly when disabled or budget-exhausted",
+      "effect_owner": "services.discovery.run_discovery_cycle -> canonical Run store + ledger charge"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/discovery.py",
+      "method": "POST",
+      "route": "/{workspace_id}/discovery/items/{fingerprint}/feedback",
+      "handler": "post_discovery_feedback",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records keep/dismiss feedback: item status + per-category preference evidence + Attention dismissal preference; viewer members are refused",
+      "effect_owner": "services.discovery store + attention dismissal store + audit log"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/install.py",
       "method": "POST",
       "route": "/session",
@@ -841,6 +951,16 @@
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "creates a stored MCP server record",
+      "effect_owner": "stores.mcp_servers"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/mcp.py",
+      "method": "POST",
+      "route": "/servers/{server_id}/approve",
+      "handler": "approve_server",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the admin approval and binds the server's finite tool allowlist (#59)",
       "effect_owner": "stores.mcp_servers"
     },
     {
@@ -1244,6 +1364,26 @@
       "effect_owner": "maistro-rsi service"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/rum.py",
+      "method": "POST",
+      "route": "/events",
+      "handler": "ingest_events",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "perceived-load telemetry ingest (#1420): appends the reporter's own schema-projected timings to the bounded in-memory ring; off unless RUM_INGEST_ENABLED, capped per body and per event count, projected onto the hive.rum.v1 allowlist before storage",
+      "effect_owner": "services/rum_store.py RumStore.ingest (bounded in-memory ring)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/rum.py",
+      "method": "POST",
+      "route": "/rum-contract",
+      "handler": "_contract",
+      "disposition": "local-only",
+      "production_enabled": true,
+      "reason": "OpenAPI rendering aid for the ingest contract (#1048 drift gate): ingest_events reads its body manually so the 64 KiB cap applies before parsing, which hides the schema from FastAPI's component collection, so this scratch-app route renders the RumBatchIn component schemas through FastAPI itself",
+      "truth_contract": "never mounted on any served app and never routable at runtime; exists only inside ensure_openapi_contract's throwaway FastAPI app so the OpenAPI document renders the hive.rum.v1 schemas byte-identically to a declared body parameter; no store access, no durable effect"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/schedules.py",
       "method": "DELETE",
       "route": "/{schedule_id}",
@@ -1594,6 +1734,16 @@
       "effect_owner": "stores.workspaces"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/workspaces.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/agent",
+      "handler": "put_workspace_agent_persona",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "swaps the Workspace Agent persona template while keeping the stable agent id (owner-only; same write as chat tool set_workspace_agent_persona)",
+      "effect_owner": "services.workspace_agent.set_workspace_agent_persona"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/ws.py",
       "method": "WEBSOCKET",
       "route": "/tasks/{task_id}",
@@ -1797,7 +1947,7 @@
       "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
       "method": "DELETE",
       "route": "/{canvas_id}/layers/{layer_id}",
-      "handler": "delete_layer",
+      "handler": "remove_layer",
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "removes the stored layer",
@@ -1984,6 +2134,116 @@
       "effect_owner": "extension install store expire_abandoned + transition audit trail"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "PUT",
+      "route": "/policy/orgs/{org_id}",
+      "handler": "set_organization_extension_policy",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "installs the organization extension layer wholesale (#971): allow/deny lists, approved publishers and publisher/version pins that no Workspace can widen",
+      "effect_owner": "extension policy engine + policy audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "PUT",
+      "route": "/policy/orgs/{org_id}/workspaces/{workspace_id}",
+      "handler": "set_workspace_extension_policy",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "installs one Workspace's narrowing layer (#971): opt-in enablement, denials and permission ceilings under the org layer",
+      "effect_owner": "extension policy engine + policy audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/health/{extension_id}/operator",
+      "handler": "decide_extension_operator_state",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "applies the durable operator admission decision (enable/disable/quarantine/release) with the authenticated actor and a required reason; append-only evidence whose newest row is the restart-surviving runtime state",
+      "effect_owner": "extension health store (operator decisions) + health projections"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/policy/orgs/{org_id}/workspaces/{workspace_id}/decisions",
+      "handler": "explain_extension_policy_decision",
+      "disposition": "local-only",
+      "production_enabled": true,
+      "reason": "deterministic policy dry run for admin inspection (#971): same fixed rule order as enforcement, no record, no audit row",
+      "truth_contract": "stateless policy evaluation; persists nothing — the side-effect-free twin of the enforcement decision"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "PUT",
+      "route": "/state",
+      "handler": "set_extension_configuration",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "writes one tenant-scoped extension configuration value (#971) under the full (org, workspace, extension) key behind Workspace-ownership authority",
+      "effect_owner": "tenant-scoped extension runtime state"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/installations/{install_id}/pin",
+      "handler": "pin_extension_version",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "pins the active version so activation of another version is refused until the pin is explicitly lifted (#954); both decisions land on the audit trail",
+      "effect_owner": "extension install store + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/installations/{install_id}/unpin",
+      "handler": "unpin_extension_version",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "lifts the pin with an audited, reason-carrying decision before any version change can follow (#954)",
+      "effect_owner": "extension install store + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/disable",
+      "handler": "disable_extension",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "suspends the extension: clears the active pointer so the resolution seam stops serving it immediately, while records and transitions stay queryable (#954)",
+      "effect_owner": "extension install store + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/installations/{install_id}/resume",
+      "handler": "resume_extension",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "returns a disabled extension to service by re-running its activation loader with the same digest-bound artifact; the grant is not re-decided (#954)",
+      "effect_owner": "extension install store + extension loader (activation) + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/rollback",
+      "handler": "rollback_extension",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "restores a superseded version through the loader only when its frozen grant declares no broadened authority and it still evaluates compatible; otherwise 409 with the current version untouched (#954)",
+      "effect_owner": "extension install store + extension loader (activation) + transition audit trail"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/extensions.py",
+      "method": "POST",
+      "route": "/installations/{install_id}/remove",
+      "handler": "remove_extension",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "uninstalls the record (terminal for authority) while preserving every historical record and transition as queryable evidence; owned-resource cleanup runs before the transition (#954)",
+      "effect_owner": "extension install store + owned-resource janitor + transition audit trail"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",
@@ -2042,6 +2302,86 @@
       "production_enabled": true,
       "reason": "updates project defaults (owner-only)",
       "effect_owner": "project scope store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a Workspace BacklogItem (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "PATCH",
+      "route": "/{item_id}",
+      "handler": "update_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "compare-and-set edit of a BacklogItem on expected_version (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "PUT",
+      "route": "/{item_id}/parent",
+      "handler": "set_backlog_item_parent",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "re-parents a BacklogItem within its Workspace, versioned (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "PUT",
+      "route": "/{item_id}/dependencies/{depends_on_item_id}",
+      "handler": "add_backlog_item_dependency",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records an acyclic same-Workspace dependency edge (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "DELETE",
+      "route": "/{item_id}/dependencies/{depends_on_item_id}",
+      "handler": "remove_backlog_item_dependency",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes a dependency edge (contributor or owner)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/claim",
+      "handler": "claim_backlog_item",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "takes the item's atomic claim/lease (#100): policy-gated, fenced, records claimant/Run; submits no Run and touches no Goal",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/claim/renew",
+      "handler": "renew_backlog_item_claim",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "extends the live claim's lease at the same fence generation (holder-only)",
+      "effect_owner": "Workspace BacklogItem store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/backlog.py",
+      "method": "POST",
+      "route": "/{item_id}/claim/release",
+      "handler": "release_backlog_item_claim",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "releases the live claim; holder fields clear and the fence advances",
+      "effect_owner": "Workspace BacklogItem store"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/runs.py",
@@ -2322,19 +2662,39 @@
       "production_enabled": true,
       "reason": "records observed budget consumption against the campaign's stop conditions",
       "effect_owner": "campaign store + campaign audit"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
+      "method": "POST",
+      "route": "/admin/strikes/{target_user_id}/unlock",
+      "handler": "unlock_strikes",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "admin strike recovery over Container.strike_recovery (#2315): clears a strike-ladder lock; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
+      "effect_owner": "strike tracker records + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
+      "method": "POST",
+      "route": "/admin/strikes/{target_user_id}/enable",
+      "handler": "enable_strikes",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "admin strike recovery over Container.strike_recovery (#2315): re-enables a disabled strike record; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
+      "effect_owner": "strike tracker records + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/strikes.py",
+      "method": "POST",
+      "route": "/admin/strikes/{target_user_id}/remove",
+      "handler": "remove_strikes",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "admin strike recovery over Container.strike_recovery (#2315): removes N (count>=1, default all) recorded strikes; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
+      "effect_owner": "strike tracker records + audit log"
     }
   ],
   "frontend_surfaces": [
-    {
-      "source": "packages/hive-conductor/frontend/src/components/AccountBanner.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/auth/logout",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "signs out through the real backend route",
-      "effect_owner": "routes/auth.py logout (session store + audit)"
-    },
     {
       "source": "packages/hive-conductor/frontend/src/components/AppShell.tsx",
       "signal": "mutating-api-call",
@@ -2346,64 +2706,14 @@
       "effect_owner": "routes/auth.py logout (session store + audit)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/components/LlmProviders.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/providers/${name}/activate",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "activates the provider through the real backend route",
-      "effect_owner": "routes/providers.py activate_provider (LiteLLM registration + test completion)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/components/LlmProviders.tsx",
-      "signal": "mutating-api-call",
-      "method": "PUT",
-      "route": "/v1/providers/${name}/key",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "stores the provider key through the real backend route",
-      "effect_owner": "routes/providers.py put_provider_key (vault)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/Chat.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/chatSessions.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/chat/stream",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "streams a completion through the real backend route",
+      "reason": "streams a completion through the real backend route (openChatStream helper used by Chat.tsx)",
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/Dashboard.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/complete",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "requests a completion through the real backend route",
-      "effect_owner": "routes/chat.py complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/Dashboard.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/chat/stream",
-      "disposition": "canonical",
-      "production_enabled": true,
-      "reason": "streams a completion through the real backend route",
-      "effect_owner": "routes/chat.py stream_complete (LLM port)"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/Dashboard.tsx",
-      "signal": "mutating-api-call",
-      "method": "PUT",
-      "route": "/v1/dashboard/layout",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists the layout through the real backend route",
-      "effect_owner": "routes/dashboard_layout.py save_layout"
     },
     {
       "source": "packages/hive-conductor/frontend/src/pages/DeckBuilder.tsx",
@@ -2416,7 +2726,7 @@
       "effect_owner": "routes/chat.py complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/Evolution.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/cycle",
@@ -2426,7 +2736,7 @@
       "effect_owner": "routes/evolution.py trigger_cycle -> canonical Run response"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/Evolution.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/evolution.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/seed",
@@ -2506,17 +2816,57 @@
       "effect_owner": "routes/auth.py register"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/Profile.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/hitl/${runId}/${nodeId}/answer",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "Attention Answer CTA posts to the canonical HITL answer door (#1049)",
+      "effect_owner": "routes/hitl.py answer_human_work (durable HITL store)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/workspaces/${workspaceId}/attention/dismiss",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "Attention Defer/Dismiss CTA writes preference evidence (#1049)",
+      "effect_owner": "routes/attention.py dismiss_workspace_attention"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/attention.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/optimizer/proposals/${encodeURIComponent(proposalId)}/${decision}",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "Attention Accept/Reject CTA posts to the canonical optimizer proposal doors (#1049 MERGE)",
+      "effect_owner": "routes/optimizer.py accept_proposal / reject_proposal"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/dag-runs/${runId}/cancel",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "DagRuns Cancel control posts through the #1036 inspection cancel door",
+      "effect_owner": "routes/dag_runs.py cancel_run -> RunExecutionService.cancel_run"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/profile.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/chat/stream",
       "disposition": "canonical",
       "production_enabled": true,
-      "reason": "streams a completion through the real backend route",
+      "reason": "streams a completion through the real backend route (summarizeMemoriesFromContext helper used by Profile.tsx)",
       "effect_owner": "routes/chat.py stream_complete (LLM port)"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "${API}/runs",
@@ -2526,20 +2876,20 @@
       "effect_owner": "routes/rsi.py start_run"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${API}/runs/${r.run_id}/stop",
+      "route": "${API}/runs/${runId}/stop",
       "disposition": "canonical",
       "production_enabled": true,
       "reason": "stops an RSI run through the real backend route",
       "effect_owner": "routes/rsi.py stop_run"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/rsi.ts",
       "signal": "mutating-api-call",
       "method": "POST",
-      "route": "${API}/runs/${selectedRun}/reviews/${sha}",
+      "route": "${API}/runs/${runId}/reviews/${sha}",
       "disposition": "canonical",
       "production_enabled": true,
       "reason": "decides a review through the real backend route",
@@ -2554,17 +2904,7 @@
       "reason": "the scanned timer is the #359 backoff re-arm (setTimeout(() => void run(false), backoffDelayMs())), which polls real backend state; the status words the detector matches inside its lazily captured body are the runs-list JSX (`r.status === 'running'`), which renders the backend's own status rather than a client-timer success animation. Unresolved only because the detector cannot yet distinguish a re-arm timer from a success-animation timer, not because any state is faked."
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/Settings.tsx",
-      "signal": "mutating-api-call",
-      "method": "POST",
-      "route": "/v1/auth/elevate",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "elevates through the real backend route",
-      "effect_owner": "routes/auth.py elevate"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/Setup.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/setup.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/auth/login",
@@ -2574,7 +2914,7 @@
       "effect_owner": "routes/auth.py login"
     },
     {
-      "source": "packages/hive-conductor/frontend/src/pages/Setup.tsx",
+      "source": "packages/hive-conductor/frontend/src/lib/setup.ts",
       "signal": "mutating-api-call",
       "method": "POST",
       "route": "/v1/setup/complete",

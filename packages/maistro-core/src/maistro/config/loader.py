@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ipaddress
+import json
 import logging
 import os
 import socket
@@ -80,6 +81,25 @@ def _apply_env_overrides(raw: dict[str, Any]) -> dict[str, str | None]:
     for key, val in env_overrides.items():
         if val is not None:
             raw[key] = val
+    # Per-pool gateway credentials (#2614). JSON object mapping credential
+    # reference id -> gateway key, e.g.
+    # MAISTRO_PROVIDER_GATEWAY_KEYS='{"litellm-gateway:zai": "sk-..."}'. A
+    # separate variable rather than one secret-shaped override per pool, so
+    # adding a pool never becomes a code change; the bootstrap refuses ref
+    # ids nothing registers, so a typo'd id fails at startup, not per call.
+    provider_keys_raw = os.getenv("MAISTRO_PROVIDER_GATEWAY_KEYS")
+    if provider_keys_raw:
+        try:
+            parsed = json.loads(provider_keys_raw)
+        except json.JSONDecodeError as exc:
+            msg = f"MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object: {exc}"
+            raise ValueError(msg) from exc
+        if not isinstance(parsed, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+        ):
+            msg = "MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string"
+            raise ValueError(msg)
+        raw["provider_gateway_keys"] = {**parsed, **raw.get("provider_gateway_keys", {})}
     return env_overrides
 
 
@@ -144,7 +164,11 @@ def _apply_auth_env(raw: dict[str, Any]) -> None:
 
 
 def load_yaml_config(path: str | Path | None = None) -> MaistroYamlConfig:
-    config_path = path or os.getenv("MAISTRO_CONFIG", "config/maistro.yaml")
+    # A set-but-empty MAISTRO_CONFIG (compose `:-` defaults emit exactly that)
+    # means unset, not "load the CWD as a file" -- the documented default path
+    # applies. An explicitly passed missing path still returns {} per the
+    # parser contract pinned in TestLoadRawYaml.
+    config_path = path or os.getenv("MAISTRO_CONFIG") or "config/maistro.yaml"
     config_path = Path(str(config_path))
 
     raw = _load_raw_yaml(config_path)

@@ -36,6 +36,8 @@ from typing import Any, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from services.persistence_health import FAMILY_PROFILES, writing
+
 logger = logging.getLogger("hive.profile_store")
 
 #: The store namespace. Deliberately the name the unreachable PostgREST table
@@ -285,8 +287,12 @@ def save(user_id: str, values: dict[str, Any]) -> ProfileRecord:
     """Persist `values` as `user_id`'s whole profile, returning what was read back.
 
     Raises `ProfilePersistenceError` when the store did not end up holding what
-    was sent.
+    was sent. Raises ``PreferenceValueError`` (from workspace_preferences) when
+    a known Workspace preference key carries a value outside its allow-list.
     """
+    from services.workspace_preferences import validate_preferences_document
+
+    values = validate_preferences_document(values)
     with _write_lock:
         stored = load(user_id)
         written = ProfileRecord(
@@ -296,14 +302,18 @@ def save(user_id: str, values: dict[str, Any]) -> ProfileRecord:
             updated_at=datetime.now(UTC),
             preferences=values,
         )
-        _write(user_id, written.model_dump_json())
-        return _read_back(user_id, written)
+        with writing(FAMILY_PROFILES):
+            _write(user_id, written.model_dump_json())
+            return _read_back(user_id, written)
 
 
 def set_field(user_id: str, field: str, value: Any) -> ProfileRecord:
     """Set one profile field, leaving the rest of the record alone."""
+    from services.workspace_preferences import validate_preference_field
+
     if not field:
         raise ValueError("a profile field must be named")
+    value = validate_preference_field(field, value)
     with _write_lock:
         values = load(user_id).preferences
         values[field] = value
@@ -334,16 +344,17 @@ def delete(user_id: str) -> bool:
         raise ValueError("a profile is addressed by a principal; user_id is empty")
     with _write_lock:
         existed = _read(user_id) is not None
-        try:
-            _store.remove(user_id)
-        except Exception as exc:
-            raise ProfilePersistenceError(
-                f"the profile store refused the delete for {user_id!r}: {exc}"
-            ) from exc
-        if _read(user_id) is not None:
-            raise ProfilePersistenceError(
-                f"profile for {user_id!r} was still stored after the delete"
-            )
+        with writing(FAMILY_PROFILES):
+            try:
+                _store.remove(user_id)
+            except Exception as exc:
+                raise ProfilePersistenceError(
+                    f"the profile store refused the delete for {user_id!r}: {exc}"
+                ) from exc
+            if _read(user_id) is not None:
+                raise ProfilePersistenceError(
+                    f"profile for {user_id!r} was still stored after the delete"
+                )
         return existed
 
 

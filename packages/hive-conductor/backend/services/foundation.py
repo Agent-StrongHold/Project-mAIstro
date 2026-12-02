@@ -56,8 +56,22 @@ class Foundation:
         self.reactor_available = False
 
     async def start(self, settings: Settings) -> None:
-        data_dir = Path(settings.conductor_data_dir).expanduser()
-        data_dir.mkdir(parents=True, exist_ok=True)
+        # Before the vault, state, privilege, or reactor touch a single file:
+        # refuse a data directory that cannot hold this deployment's durable
+        # state (unwritable, or — inside a container — sitting on the
+        # container's own root filesystem, i.e. silently ephemeral across
+        # recreate). #331. A refusal here propagates out of the lifespan,
+        # which stops the process (uvicorn refuses to serve after a failed
+        # startup): the alternative to refusing is a Conductor that
+        # provisions accounts and accepts vault entries into storage it is
+        # about to throw away.
+        from services.data_dir_guard import DataDirRefused, verify_durable_data_dir
+
+        try:
+            data_dir = verify_durable_data_dir(Path(settings.conductor_data_dir))
+        except DataDirRefused as exc:
+            logger.error("%s", exc)
+            raise
 
         self._init_vault(settings, data_dir)
         self._init_credentials(data_dir)
@@ -101,6 +115,26 @@ class Foundation:
     def _init_state(self, settings: Settings, data_dir: Path) -> None:
         db_path = settings.conductor_state_db or str(data_dir / "state.db")
         state: Any | None = None
+
+        # Partial initialization must not leave mixed authorities behind (#333):
+        # stores are bound to the backend before they are loaded, so a failure
+        # between `configure_persistence` and a completed `initialize_stores`
+        # would otherwise leave model/JSON stores attached to a half-started
+        # State while the record-store singletons also claim durability. This
+        # method fails closed (the raise below stops startup), but what it
+        # leaves behind must be exactly what it found — each state family back
+        # on its one explicit pre-init backend, never a durable/ephemeral mix.
+        import stores
+
+        from services import profile_store, registration_policy, settings_store
+        from services.persistence_health import record_init_failure, record_init_success
+
+        previous_persisted = stores._persisted
+        previous_descriptor = stores.persistence_backend_descriptor()
+        previous_settings_store = settings_store._store
+        previous_profiles_store = profile_store._store
+        previous_registration_store = registration_policy._store
+
         try:
             from maistro.state import PersistedStore, State
 
@@ -110,12 +144,17 @@ class Foundation:
             persisted = PersistedStore(state)
             persisted.initialize()
 
-            import stores
-
             from services.settings_store import PersistedSettingsRecordStore
             from services.settings_store import configure as configure_settings
 
-            stores.configure_persistence(persisted)
+            stores.configure_persistence(
+                persisted,
+                # The descriptor travels with the binding (#333): derived here
+                # from the same db_path this method handed the live State one
+                # statement ago, never re-read from settings, so a store bound
+                # to one file cannot be described as riding another.
+                {"engine": "sqlite", "path": db_path},
+            )
             stores.initialize_stores()
             # Settings, profiles, and registration policy ride the same
             # acknowledgement rule as every other store (#333, #1179): their
@@ -131,6 +170,17 @@ class Foundation:
             from services.dag_run_store import configure_dag_run_store
 
             configure_dag_run_store(stores.dag_runs)
+
+            # Metrics are a query projection of the canonical Run spine. They
+            # share this state database for restart and replica reads; they do
+            # not become a second execution authority. The durable JsonStore is
+            # owned by the service module, not `stores.py`: new durable state is
+            # not a row in the cutover retirement ledger, which only grows by
+            # declaring stores.py surfaces (#1046).
+            from services.node_metrics_store import configure_store as configure_metrics_store
+            from services.node_metrics_store import node_metrics
+
+            configure_metrics_store(node_metrics)
 
             from services.profile_store import PersistedProfileRecordStore
             from services.profile_store import configure as configure_profiles
@@ -150,6 +200,11 @@ class Foundation:
             state.flush()
             self.state = state
             self.state_available = True
+            # From here the process's durable state is healthy: a prior init
+            # failure inside this method (or a retry after one) must not keep
+            # /health reporting init-failed for families that are now wired
+            # and loaded (#333).
+            record_init_success()
             logger.info("Stores wired to SQLite persistence")
         except Exception as exc:
             # State holds accounts, sessions, settings, and registration policy.
@@ -161,6 +216,16 @@ class Foundation:
                     state.close()
                 except Exception as close_exc:
                     logger.error("STATE_UNAVAILABLE: failed to close state (%s)", close_exc)
+            # Undo every binding this method made, however far it got (#333):
+            # a half-wired foundation must not survive as a mixed authority.
+            stores.configure_persistence(previous_persisted, previous_descriptor)
+            settings_store.reset(store=previous_settings_store)
+            profile_store.reset(store=previous_profiles_store)
+            registration_policy.reset(store=previous_registration_store)
+            from services.dag_run_store import configure_dag_run_store
+
+            configure_dag_run_store(None)
+            record_init_failure(exc)
             raise RuntimeError(
                 f"STATE_UNAVAILABLE: persistence initialization failed ({exc})"
             ) from exc

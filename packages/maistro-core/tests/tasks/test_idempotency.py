@@ -320,6 +320,87 @@ async def test_a_superseded_claimant_cannot_release_the_winners_claim() -> None:
     assert record is not None, "the winner's claim must survive the loser's release"
 
 
+# ── the fixed replay generation: takeover rotates the owner only ──
+
+
+async def test_a_short_lease_takeover_keeps_the_fixed_generation() -> None:
+    """A lease takeover inside the unexpired replay generation rotates the
+    owner fence only (#1845): the original created_at, expiry, fingerprint
+    and request survive; only the token and the lease re-stamp. Rewriting the
+    window would extend the generation and change the receipt time the
+    original admission recorded."""
+    store = InMemoryTaskIdempotencyStore()
+    scope = admission_scope_key(principal="u", workspace_id="w", action=TASK_SUBMIT_ACTION, key="k")
+
+    first = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(first, Claimed)
+    original = await store.get(scope)
+    assert original is not None
+
+    takeover_now = _NOW + PENDING_LEASE + timedelta(seconds=1)
+    takeover = await store.claim(scope, fingerprint="fp", request="{}", now=takeover_now)
+    assert isinstance(takeover, Claimed)
+    assert takeover.token != first.token
+
+    rotated = await store.get(scope)
+    assert rotated is not None
+    assert rotated.created_at_us == original.created_at_us
+    assert rotated.expires_at_us == original.expires_at_us
+    assert rotated.fingerprint == "fp"
+    assert rotated.request == "{}"
+    assert from_epoch_us(rotated.lease_expires_at_us) == takeover_now + PENDING_LEASE
+
+
+async def test_an_expired_window_still_opens_a_new_generation() -> None:
+    """Preserving the generation must not outlive it: past the replay window
+    the takeover legitimately re-stamps created_at and expiry — a new
+    generation, even for a matching payload."""
+    store = InMemoryTaskIdempotencyStore()
+    scope = admission_scope_key(principal="u", workspace_id="w", action=TASK_SUBMIT_ACTION, key="k")
+
+    first = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(first, Claimed)
+
+    takeover_now = _NOW + DEFAULT_REPLAY_WINDOW + timedelta(seconds=1)
+    takeover = await store.claim(scope, fingerprint="fp", request="{}", now=takeover_now)
+    assert isinstance(takeover, Claimed)
+
+    rotated = await store.get(scope)
+    assert rotated is not None
+    assert from_epoch_us(rotated.created_at_us) == takeover_now
+    assert from_epoch_us(rotated.expires_at_us) == takeover_now + DEFAULT_REPLAY_WINDOW
+
+
+async def test_a_resolved_takeover_keeps_the_original_generation_window() -> None:
+    """Discovery's resolved takeover is a lease rotation too (#1845): the
+    announced generation's window and stored request survive; the outcome
+    columns reset and the new owner gets its own lease."""
+    store = InMemoryTaskIdempotencyStore()
+    scope = admission_scope_key(principal="u", workspace_id="w", action=TASK_SUBMIT_ACTION, key="k")
+
+    first = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(first, Claimed)
+    original = await store.get(scope)
+    assert original is not None
+    assert await store.begin(scope, token=first.token, task_id="t1", now=_NOW) is True
+
+    takeover_now = _NOW + PENDING_LEASE + timedelta(seconds=1)
+    taken = await store.take_over_resolved(
+        scope, task_id="t1", fingerprint="fp", request="{}", now=takeover_now
+    )
+    assert isinstance(taken, Claimed)
+
+    rotated = await store.get(scope)
+    assert rotated is not None
+    assert rotated.created_at_us == original.created_at_us
+    assert rotated.expires_at_us == original.expires_at_us
+    assert rotated.fingerprint == "fp"
+    assert rotated.request == "{}"
+    assert from_epoch_us(rotated.lease_expires_at_us) == takeover_now + PENDING_LEASE
+    assert rotated.task_id is None and rotated.run_id is None
+    assert rotated.admitted is False
+
+
 # ── begin: the announcement that makes the ambiguous window decidable ──
 
 
@@ -1764,26 +1845,27 @@ async def test_a_claim_superseded_before_begin_times_out_when_the_row_is_gone(
 async def test_a_claim_superseded_before_begin_times_out_when_the_winner_dies(
     scoped, monkeypatch
 ) -> None:
-    """The winner's row is still there but never resolves (the winner died
-    mid-admission): the bounded wait exhausts its polls rather than hanging."""
+    """The row the reread finds belongs to another owner and never resolves
+    (the winner died mid-admission): the caller may not adopt it (#1845), so
+    the bounded re-claim waits the row out and ends visibly rather than
+    hanging or minting under the winner's token."""
     _projects, runs, _root, project = scoped
     store = InMemoryTaskIdempotencyStore()
     admitter = TaskRunAdmitter(runs, workspace_id="w1", project_id=project.project_id)
     queue = TaskQueue(admitter=admitter, idempotency_store=store)
     monkeypatch.setattr(queue_module, "PENDING_POLL", 0.001)
 
-    async def begin_refused(scope_key: str, **kwargs: object) -> bool:
-        return False
-
     stuck = _mid_admission_record(datetime.now(UTC))
 
     async def never_admitted(scope_key: str):
         return stuck
 
-    monkeypatch.setattr(store, "begin", begin_refused)
     monkeypatch.setattr(store, "get", never_admitted)
 
-    with pytest.raises(IdempotencyPendingTimeout, match="superseded before admission began"):
+    with pytest.raises(
+        IdempotencyPendingTimeout,
+        match="has not resolved within the bounded wait",
+    ):
         await queue.submit(TaskCreate(description="x", idempotency_key="k"), user_id="alice")
 
 

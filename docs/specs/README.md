@@ -27,6 +27,7 @@ Frozen **reference** trees that specs ported from (hyperagent bundle, gateway sn
 | SPEC-193 | [Slot-aware local inference gateway](SPEC-193-slot-aware-inference-gateway.md) |
 | SPEC-194 | [Ultra Think — tiered parallel diverse generation](SPEC-194-ultra-think-parallel-generation.md) |
 | SPEC-195 | [Operational training data collection](SPEC-195-operational-training-data.md) |
+| SPEC-285 | [Incremental streaming through the governed model Invocation](SPEC-285-model-egress-incremental-streaming.md) |
 | SPEC-091226-1341 | [Gates Ran path-scoped execution evidence](SPEC-091226-1341-gates-ran-path-scope-evaluator.md) |
 | SPEC-092626-1831 | [Workspace work campaigns (Proposed)](SPEC-092626-1831-workspace-work-campaigns.md) |
 | SPEC-093026-7a90 | [Closed-loop design process contract (Proposed)](SPEC-093026-7a90-closed-loop-design-process-contract.md) |
@@ -37,7 +38,7 @@ Frozen **reference** trees that specs ported from (hyperagent bundle, gateway sn
 
 ## AC Defined specs (implementation backlog)
 
-**56 specs** with acceptance criteria defined but not yet fully implemented.
+**57 specs** with acceptance criteria defined but not yet fully implemented.
 Regenerate: `uv run python scripts/generate-spec-ac-defined-index.py`.
 
 | ID | Title | File |
@@ -90,6 +91,7 @@ Regenerate: `uv run python scripts/generate-spec-ac-defined-index.py`.
 | SPEC-092826-a780 | "Versioned human+AI artifact state, locks, guidance, and branch control" | [SPEC-092826-a780-versioned-creative-artifact-state.md](SPEC-092826-a780-versioned-creative-artifact-state.md) |
 | SPEC-100126-a9c4 | Canonical promotion contract (M4-A9) | [SPEC-100126-a9c4-canonical-promotion-contract.md](SPEC-100126-a9c4-canonical-promotion-contract.md) |
 | SPEC-100126-b779 | "Cross-artifact consistency evaluation and targeted refinement" | [SPEC-100126-b779-cross-artifact-consistency-evaluation.md](SPEC-100126-b779-cross-artifact-consistency-evaluation.md) |
+| SPEC-100826-c0e1 | "Coin-ledger billing and idempotency identity contract" | [SPEC-100826-c0e1-coin-ledger-billing-identity.md](SPEC-100826-c0e1-coin-ledger-billing-identity.md) |
 | SPEC-175 | Task progress webhook (conductor-router compatibility) | [SPEC-175-task-progress-webhook.md](SPEC-175-task-progress-webhook.md) |
 | SPEC-176 | Hive Conductor monorepo package | [SPEC-176-hive-conductor-package.md](SPEC-176-hive-conductor-package.md) |
 | SPEC-177 | Hyperagent graph execution (legacy port) | [SPEC-177-hyperagent-graph-execution.md](SPEC-177-hyperagent-graph-execution.md) |

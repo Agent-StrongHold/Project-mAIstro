@@ -104,7 +104,7 @@ export default function SceneBuilder({ onSceneCreated }) {
           style={{
             marginTop: 8,
             fontFamily: "var(--font)",
-            fontSize: 11,
+            fontSize: 12,
             color: "var(--text-dim)",
             maxHeight: 120,
             overflowY: "auto",
