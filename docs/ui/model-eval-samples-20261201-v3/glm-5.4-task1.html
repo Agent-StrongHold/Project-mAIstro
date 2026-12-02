@@ -1,0 +1,315 @@
+```html
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maistro — Fleet run overview</title>
+<style>
+  :root{
+    --bg:#101314;
+    --panel:#171c1e;
+    --panel-2:#1d2326;
+    --line:#2c3538;
+    --text:#eceae4;
+    --muted:#9aa6a1;
+    --accent:#f6b73c;            /* the one accent: also the human actor colour */
+    --actor-platform:#53d6c9;
+    --actor-human:#f6b73c;
+    --actor-tool:#b9a1ff;
+    --actor-external:#ff96a8;
+    --danger:#ff7d7d;
+    --mono:"IBM Plex Mono",ui-monospace,monospace;
+    --sans:"IBM Plex Sans","Helvetica Neue",Arial,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--bg);color:var(--text);
+    font:16px/1.5 var(--sans);
+    padding:24px 16px 64px;
+  }
+  .wrap{max-width:1120px;margin:0 auto}
+  a{color:var(--accent)}
+  :focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+
+  header{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 20px;margin-bottom:20px}
+  h1{font-size:22px;font-weight:650;letter-spacing:-.01em}
+  .brand{font-family:var(--mono);font-size:13px;color:var(--accent)}
+  .crumb{color:var(--muted);font-size:14px}
+  .fleetmeta{color:var(--muted);font-size:13px;margin-left:auto;font-family:var(--mono)}
+
+  /* actor legend — colour answers "who decided this" */
+  .legend{
+    display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;
+    background:var(--panel);border:1px solid var(--line);border-radius:10px;
+    padding:10px 14px;margin-bottom:14px;font-size:14px;
+  }
+  .legend strong{font-weight:600;margin-right:4px}
+  .dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+  .dot-platform{background:var(--actor-platform)}
+  .dot-human{background:var(--actor-human)}
+  .dot-tool{background:var(--actor-tool)}
+  .dot-external{background:var(--actor-external)}
+
+  /* ---------- data table ---------- */
+  .runs{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--panel)}
+  table{width:100%;border-collapse:collapse;font-size:16px}
+  thead th{
+    text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.08em;
+    color:var(--muted);font-weight:600;padding:10px 14px;border-bottom:1px solid var(--line);
+    background:var(--panel-2);
+  }
+  tbody td{padding:14px;border-bottom:1px solid var(--line);vertical-align:top}
+  tbody tr:last-child td{border-bottom:none}
+  .rid{font-family:var(--mono);font-size:14px;color:var(--text)}
+  .ws{font-weight:600}
+  .goal{font-size:13px;color:var(--muted)}
+  .goal a{font-size:13px}
+
+  .chip{
+    display:inline-block;padding:3px 10px;border-radius:999px;
+    border:1px solid var(--line);font-size:13px;font-weight:600;
+    background:var(--panel-2);color:var(--text);white-space:nowrap;
+  }
+  .chip-done{border-color:#3c6e52;color:#7fe0ae}
+  .chip-bad{border-color:#7a4040;color:var(--danger)}
+  .nostatus{
+    font-size:13px;font-weight:600;color:var(--muted);
+    border:1px dashed var(--line);border-radius:999px;padding:3px 10px;
+    display:inline-block;
+  }
+  .age{font-family:var(--mono);font-size:13px;color:var(--text);white-space:nowrap}
+  .age small{color:var(--muted);font-family:var(--sans)}
+
+  .prog{font-family:var(--mono);font-size:13px}
+  .bar{height:4px;background:var(--line);border-radius:2px;margin-top:6px;max-width:140px}
+  .bar i{display:block;height:4px;border-radius:2px;background:var(--actor-platform)}
+  .fail-anchor{
+    display:inline-flex;align-items:center;gap:6px;margin-top:8px;
+    font-family:var(--mono);font-size:13px;
+    border:1px solid #7a4040;border-radius:6px;padding:6px 10px;min-height:34px;
+    color:var(--danger);text-decoration:none;background:#241a1a;
+  }
+  .fail-anchor:hover{border-color:var(--danger)}
+  .fail-anchor .x{font-weight:700}
+
+  details.why{max-width:340px}
+  details.why summary{
+    cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:8px;
+    font-size:13px;font-weight:600;color:var(--accent);background:none;border:none;
+    padding:8px 10px;min-height:44px;border:1px solid var(--line);border-radius:8px;
+  }
+  details.why summary::-webkit-details-marker{display:none}
+  details.why summary:hover{border-color:var(--accent)}
+  details.why .why-body{
+    margin-top:8px;font-size:14px;color:var(--text);
+    border-left:3px solid var(--line);padding:8px 12px;background:var(--panel-2);
+    border-radius:0 8px 8px 0;
+  }
+  .why-human{border-left-color:var(--actor-human)}
+  .why-platform{border-left-color:var(--actor-platform)}
+  .why-external{border-left-color:var(--actor-external)}
+  .why-tool{border-left-color:var(--actor-tool)}
+  .why-body .node{font-family:var(--mono);font-size:13px}
+  .who{font-size:13px;margin-top:4px}
+  .who b{font-weight:600}
+
+  .stale{
+    display:inline-flex;align-items:center;gap:6px;margin-top:6px;
+    font-size:12px;font-weight:600;color:var(--accent);
+    border:1px solid var(--accent);border-radius:6px;padding:3px 8px;
+  }
+  .lastactor{font-size:13px;white-space:nowrap}
+
+  /* ---------- four region faces ---------- */
+  h2{font-size:16px;margin:36px 0 4px;font-weight:650}
+  .faces-note{color:var(--muted);font-size:14px;margin-bottom:12px}
+  .faces{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+  .face{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--panel);font-size:14px}
+  .face h3{font-size:12px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin-bottom:10px}
+  .face-loading .skel{height:10px;border-radius:5px;background:var(--line);margin-bottom:8px}
+  .face-loading .skel:last-of-type{width:60%}
+  .face-loading p{color:var(--muted);font-size:13px;margin-top:8px}
+  .face-empty{border-style:dashed;color:var(--muted)}
+  .face-empty .zero{font-size:15px;color:var(--text);margin-bottom:4px}
+  .face-error{border-color:#7a4040}
+  .face-error .err{color:var(--danger);font-weight:600;margin-bottom:4px}
+  .face-data .mini{font-family:var(--mono);font-size:13px}
+  .face-data .mini span{color:var(--muted)}
+
+  /* ---------- evidence note ---------- */
+  .evidence{
+    margin-top:24px;border:1px solid #7a4040;border-radius:10px;
+    background:#1c1516;padding:16px 18px;font-size:14px;
+  }
+  .evidence h2{margin:0 0 8px;color:var(--danger);font-size:16px}
+  .evidence .kv{font-family:var(--mono);font-size:13px;margin-bottom:4px}
+  .evidence .kv span{color:var(--muted)}
+
+  /* ---------- narrow: card rows, no horizontal scroll ---------- */
+  @media (max-width:760px){
+    table,tbody,tr,td{display:block;width:100%}
+    thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+    tr{border-bottom:1px solid var(--line);padding:6px 0}
+    tr:last-child{border-bottom:none}
+    tbody td{
+      border-bottom:none;padding:6px 14px;
+      display:grid;grid-template-columns:96px 1fr;gap:10px;align-items:start;
+    }
+    tbody td::before{
+      content:attr(data-label);
+      font-size:12px;text-transform:uppercase;letter-spacing:.08em;
+      color:var(--muted);font-weight:600;padding-top:3px;
+    }
+    details.why{max-width:none}
+  }
+  @media (max-width:360px){
+    tbody td{grid-template-columns:1fr;gap:2px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <span class="brand">maistro</span>
+    <h1>Fleet run overview</h1>
+    <span class="crumb">All workspaces · last read 14:02:11 UTC</span>
+    <span class="fleetmeta">10 runs · 7 workspaces</span>
+  </header>
+
+  <div class="legend" role="list" aria-label="Actor colour legend — colour shows who decided the last transition">
+    <strong>Actors:</strong>
+    <span role="listitem"><i class="dot dot-platform"></i>platform</span>
+    <span role="listitem"><i class="dot dot-human"></i>human</span>
+    <span role="listitem"><i class="dot dot-tool"></i>tool / worker</span>
+    <span role="listitem"><i class="dot dot-external"></i>external system</span>
+  </div>
+
+  <div class="runs">
+  <table>
+    <caption class="visually-hidden" style="position:absolute;clip:rect(0 0 0 0)">Workflow runs across all workspaces</caption>
+    <thead>
+      <tr>
+        <th scope="col">Run</th>
+        <th scope="col">Status</th>
+        <th scope="col">Age</th>
+        <th scope="col">Progress</th>
+        <th scope="col">Why / evidence</th>
+        <th scope="col">Last actor</th>
+      </tr>
+    </thead>
+    <tbody>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-9f3a01</span><br><span class="ws">atlas</span><br><span class="goal">goal <a href="#g-77">g-77 · churn digest</a></span></td>
+        <td data-label="Status"><span class="chip">created</span></td>
+        <td data-label="Age"><span class="age">2m <small>since create</small></span></td>
+        <td data-label="Progress"><span class="goal">—</span></td>
+        <td data-label="Why"><span class="goal">—</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-platform"></i>platform</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-4b7c22</span><br><span class="ws">beacon</span><br><span class="goal">goal <a href="#g-81">g-81 · nightly ingest</a></span></td>
+        <td data-label="Status"><span class="chip">queued</span><br><span class="stale">⚠ Run evidence may be stale</span></td>
+        <td data-label="Age"><span class="age">9m <small>since queue</small></span></td>
+        <td data-label="Progress"><span class="goal">—</span></td>
+        <td data-label="Why"><span class="goal">Queue depth 3 in this workspace; no decision pending.</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-platform"></i>platform</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-2d91ef</span><br><span class="ws">cobalt</span><br><span class="goal">goal <a href="#g-64">g-64 · invoice recon</a></span></td>
+        <td data-label="Status"><span class="chip">running</span></td>
+        <td data-label="Age"><span class="age">41m <small>since start</small></span></td>
+        <td data-label="Progress">
+          <span class="prog">7/12 nodes</span>
+          <span class="bar"><i style="width:58%"></i></span>
+          <a class="fail-anchor" href="#ev-2d91ef"><span class="x">✕</span> validate-schema · attempt 3 · evidence</a>
+        </td>
+        <td data-label="Why"><span class="goal">Retry budget: 1 attempt left on <span style="font-family:var(--mono);font-size:13px">validate-schema</span>.</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-tool"></i>worker w-19</span></td>
+      </tr>
+
+      <tr>
+        <label></label>
+        <td data-label="Run"><span class="rid">r-7a55d0</span><br><span class="ws">dune</span><br><span class="goal">goal <a href="#g-58">g-58 · corpus rebuild</a></span></td>
+        <td data-label="Status"><span class="chip">running</span></td>
+        <td data-label="Age"><span class="age">6m <small>since resume</small></span></td>
+        <td data-label="Progress"><span class="prog">3/5 nodes</span><span class="bar"><i style="width:60%"></i></span></td>
+        <td data-label="Why"><span class="goal">—</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-platform"></i>platform</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-c08e13</span><br><span class="ws">estuary</span><br><span class="goal">goal <a href="#g-90">g-90 · payout batch</a></span></td>
+        <td data-label="Status"><span class="chip">waiting</span></td>
+        <td data-label="Age"><span class="age">3h 12m <small>since wait</small></span></td>
+        <td data-label="Progress"><span class="prog">8/11 nodes</span></td>
+        <td data-label="Why">
+          <details class="why">
+            <summary>Why is this waiting?</summary>
+            <div class="why-body why-human">
+              Node <span class="node">payment-review</span> is blocked on approval of batch <span class="node">amt=€48,200</span>. Next step is decided by <b>dana (approver)</b>.
+            </div>
+          </details>
+        </td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-human"></i>dana</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-5e1b98</span><br><span class="ws">fjord</span><br><span class="goal">goal <a href="#g-73">g-73 · price sync</a></span></td>
+        <td data-label="Status"><span class="chip">waiting</span></td>
+        <td data-label="Age"><span class="age">27m <small>since wait</small></span></td>
+        <td data-label="Progress"><span class="prog">2/9 nodes</span></td>
+        <td data-label="Why">
+          <details class="why">
+            <summary>Why is this waiting?</summary>
+            <div class="why-body why-external">
+              Node <span class="node">vendor-pull</span> hit a rate limit (<span class="node">retry_after=900s</span>). The <b>vendor API</b> decides when it resumes; no human action needed.
+            </div>
+          </details>
+        </td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-external"></i>vendor API</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-a3f204</span><br><span class="ws">atlas</span><br><span class="goal">goal <a href="#g-77">g-77 · churn digest</a></span></td>
+        <td data-label="Status"><span class="chip">paused</span></td>
+        <td data-label="Age"><span class="age">1d 4h <small>since pause</small></span></td>
+        <td data-label="Progress"><span class="prog">5/10 nodes</span></td>
+        <td data-label="Why">
+          <details class="why">
+            <summary>Why is this paused?</summary>
+            <div class="why-body why-human">
+              Paused by <b>miya (operator)</b> at node <span class="node">export-csv</span> pending a schema change. Miya decides next; resume requires her sign-off.
+            </div>
+          </details>
+        </td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-human"></i>miya</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-88c4de</span><br><span class="ws">harbor</span><br><span class="goal">goal <a href="#g-69">g-69 · model eval</a></span></td>
+        <td data-label="Status"><span class="chip chip-done">completed</span></td>
+        <td data-label="Age"><span class="goal">ended 2d ago</span></td>
+        <td data-label="Progress"><span class="prog">12/12 nodes</span></td>
+        <td data-label="Why"><span class="goal">—</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-platform"></i>platform</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-1e07aa</span><br><span class="ws">cobalt</span><br><span class="goal">goal <a href="#g-64">g-64 · invoice recon</a></span></td>
+        <td data-label="Status"><span class="chip chip-bad">failed</span></td>
+        <td data-label="Age"><span class="goal">ended 5h ago</span></td>
+        <td data-label="Progress"><span class="prog">4/12 nodes</span><br><a class="fail-anchor" href="#ev-2d91ef"><span class="x">✕</span> ledger-join · attempt 2 · evidence</a></td>
+        <td data-label="Why"><span class="goal">Exhausted retries on <span style="font-family:var(--mono);font-size:13px">ledger-join</span>; run aborted by platform policy.</span></td>
+        <td data-label="Last actor"><span class="lastactor"><i class="dot dot-platform"></i>platform</span></td>
+      </tr>
+
+      <tr>
+        <td data-label="Run"><span class="rid">r-6bd370</span><br><span class="ws">dune</span><br><span class="goal">goal <a href="#g-61">g-61 · dedupe pass</a></span></td>
+        <td data-label="Status"><span class="chip chip-bad">cancelled</span></td>
+        <td data-label="Age"><span class="goal">ended 22m ago</span></td>
+        <td data
