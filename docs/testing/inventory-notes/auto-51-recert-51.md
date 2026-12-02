@@ -158,3 +158,35 @@ with `--update --note auto-51-recert-51`.
 `scripts/check-contract-markers.py` (every claim evidenced or recorded),
 `scripts/check-execution-lifecycles.py`, `scripts/check-cross-package-imports.py`
 and `scripts/check-m1-convergence-freeze.py --base <develop>` all ok at this SHA.
+
+## Round 2 re-execution (after `+4` landed)
+
+- Whole Conductor backend suite: `uv run pytest packages/hive-conductor/backend/tests`
+  → **4855 passed, 39 skipped** in 345s with `MAISTRO_TEST_PG_DSN` live — the new
+  module changes nothing for its 4890 siblings.
+- `uv run python scripts/check-ac-state.py --run-tests --ratchet --mandate
+  4f2ea7c4a4ea…` → exit 0 ("every criterion this change declares is proven"; 0
+  criteria added or newly claimed), and it left `quality/ac-state.json`
+  byte-identical (`git status` clean afterwards).
+- Branch coverage of the new file measured the way CI produces it
+  (`coverage run --branch --source=packages/hive-conductor/backend`): 173
+  statements, 0 missed, one partial arc on the `sys.path` guard — and
+  `/tests/` paths are exempt from `scripts/check-diff-coverage.py` by design
+  ("test code is the evidence, not the thing evidenced").
+- `tests/cross_product_parity` in CI's dev mode: **26 passed**.
+
+## Not this lane, found while checking #459
+
+`REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 MAISTRO_PARITY_STRICT=1 uv run pytest
+tests/cross_product_parity` and `uv run python scripts/run-m1-closeout.py` both
+fail on the **#463 golden-observation** scenario: the harness forbids the token
+`assert_matches_golden("builders", "retry_keeps_logical_run",
+scenario["example_observation"])`, which is still present at
+tests/cross_product_parity/test_cross_product_parity.py:1401 **at the lane base
+`4f2ea7c4a4ea`** (`git show 4f2ea7c4a4ea:…` prints the same line), so it is
+pre-existing and untouched here (`git diff --stat 4f2ea7c4a4ea HEAD --
+tests/cross_product_parity scripts/ quality/` is empty). The strict workflow
+says as much: "It is expected to fail today on the CONDUCTOR_INSPECTION blocker
+(#1036)" and it is `workflow_dispatch`-only, so it gates nothing on this PR. The
+Evolve scenario itself reports `M1_PARITY_EVIDENCE {"scenario":
+"evolve-cycle-to-conductor", "executed": true, "status": "PASSED"}`.
