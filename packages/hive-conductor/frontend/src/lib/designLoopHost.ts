@@ -715,3 +715,302 @@ export function extractJudgedArtifact(evidence: LoopRunEvidence, fence: FencePau
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Time travel (#1615) — pure projection of the canonical time-travel answers
+// ---------------------------------------------------------------------------
+//
+// The timeline is keyed by the Run's durable event sequence exactly as
+// `GET /v1/dag-runs/{run_id}/time-travel` discloses it; the inspect view is
+// `GET /v1/dag-runs/{run_id}/time-travel/{n}` (the #1612 load). This module
+// only parses and derives — it fetches nothing, mutates nothing, and keeps
+// no snapshot: every position is re-read from the canonical API, and the
+// browser never becomes a store of loop state.
+
+/** One recorded event position of the Run's durable state timeline. */
+export type TimeTravelEpoch = {
+  sequence: number;
+  state_hash: string;
+  // The Graph revision the epoch was recorded against (the backend always
+  // discloses it): a timeline whose epochs stopped carrying it must not
+  // quietly render, or the sequence keys could silently diverge from the
+  // Graph the inspection would load.
+  graph_snapshot_hash: string;
+  recorded_at: string | null;
+  commit_sequence: number | null;
+  checkpoint_sequence: number | null;
+};
+
+/** A fence decision as a first-class timeline row, from the durable answer. */
+export type TimeTravelFenceDecision = {
+  node_id: string;
+  decision: string;
+  answered_at: string | null;
+  rubric_id: string | null;
+  rubric_revision: number | null;
+  reason: string | null;
+};
+
+/** The #1612 fork provenance fact a child Run carries. */
+export type TimeTravelForkFact = {
+  parent_run_id: string;
+  source_event_sequence: number;
+  reason: string;
+  source_state_hash: string | null;
+  goal_id: string | null;
+  rubric_id: string | null;
+};
+
+export type TimeTravelTimeline = {
+  run_id: string;
+  sequences: TimeTravelEpoch[];
+  latest_sequence: number;
+  fence_decisions: TimeTravelFenceDecision[];
+  fork: TimeTravelForkFact | null;
+  cause: string | null;
+};
+
+/** One eval-on-Run score row recorded at or before the inspected epoch. */
+export type TimeTravelScore = {
+  eval_id: string;
+  dimension_id: string;
+  raw_score: number;
+  passed: boolean;
+  goal_id: string;
+  goal_revision: number;
+  rubric_id: string;
+  rubric_revision: number;
+  node_run_id: string;
+  attempt_id: string;
+  scored_at: string;
+};
+
+export type TimeTravelArtifactRef = {
+  key: string;
+  artifact_id: string | null;
+  record: JsonRecord;
+};
+
+export type TimeTravelInspection = {
+  run_id: string;
+  sequence: number;
+  state_hash: string;
+  graph_snapshot_hash: string;
+  recorded_at: string | null;
+  event_count: number;
+  goal_context: { goal_id: string; goal_revision: string } | null;
+  eval_identity: { goal_id: string; goal_revision: number; rubric_id: string; rubric_revision: number } | null;
+  scores: TimeTravelScore[];
+  artifact_refs: TimeTravelArtifactRef[];
+  fence_decisions: TimeTravelFenceDecision[];
+  fork: TimeTravelForkFact | null;
+};
+
+function asNumberOrNull(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+function parseFenceDecision(value: unknown): TimeTravelFenceDecision | null {
+  if (!isJsonRecord(value)) return null;
+  const nodeId = asString(value.node_id);
+  const decision = asString(value.decision);
+  if (!nodeId || !decision) return null;
+  return {
+    node_id: nodeId,
+    decision,
+    answered_at: asString(value.answered_at),
+    rubric_id: asString(value.rubric_id),
+    rubric_revision: asNumberOrNull(value.rubric_revision),
+    reason: asString(value.reason),
+  };
+}
+
+function parseForkFact(value: unknown): TimeTravelForkFact | null {
+  if (!isJsonRecord(value)) return null;
+  const parent = asString(value.parent_run_id);
+  const sequence = asNumberOrNull(value.source_event_sequence);
+  const reason = asString(value.reason);
+  if (!parent || sequence === null || !reason) return null;
+  return {
+    parent_run_id: parent,
+    source_event_sequence: sequence,
+    reason,
+    source_state_hash: asString(value.source_state_hash),
+    goal_id: asString(value.goal_id),
+    rubric_id: asString(value.rubric_id),
+  };
+}
+
+/**
+ * Parse the timeline answer, fail closed: a malformed response is null (the
+ * page names its cause), never a partially invented history.
+ */
+export function parseTimeTravelTimeline(value: unknown): TimeTravelTimeline | null {
+  if (!isJsonRecord(value) || !asString(value.run_id) || !Array.isArray(value.sequences)) return null;
+  const sequences: TimeTravelEpoch[] = [];
+  for (const item of value.sequences) {
+    if (!isJsonRecord(item)) return null;
+    const sequence = asNumberOrNull(item.sequence);
+    const stateHash = asString(item.state_hash);
+    const graphSnapshotHash = asString(item.graph_snapshot_hash);
+    if (sequence === null || sequence < 1 || !stateHash || !graphSnapshotHash) return null;
+    sequences.push({
+      sequence,
+      state_hash: stateHash,
+      graph_snapshot_hash: graphSnapshotHash,
+      recorded_at: asString(item.recorded_at),
+      commit_sequence: asNumberOrNull(item.commit_sequence),
+      checkpoint_sequence: asNumberOrNull(item.checkpoint_sequence),
+    });
+  }
+  const latest = asNumberOrNull(value.latest_sequence);
+  if (latest === null) return null;
+  const decisions: TimeTravelFenceDecision[] = [];
+  for (const item of Array.isArray(value.fence_decisions) ? value.fence_decisions : []) {
+    const parsed = parseFenceDecision(item);
+    if (parsed) decisions.push(parsed);
+  }
+  return {
+    run_id: String(value.run_id),
+    sequences,
+    latest_sequence: latest,
+    fence_decisions: decisions,
+    fork: parseForkFact(value.fork),
+    cause: asString(value.cause),
+  };
+}
+
+/** Parse the inspect-at-N answer, fail closed on a malformed projection. */
+export function parseTimeTravelInspection(value: unknown): TimeTravelInspection | null {
+  if (!isJsonRecord(value) || !asString(value.run_id)) return null;
+  const sequence = asNumberOrNull(value.sequence);
+  const stateHash = asString(value.state_hash);
+  const graphSnapshotHash = asString(value.graph_snapshot_hash);
+  const eventCount = asNumberOrNull(value.event_count);
+  if (sequence === null || sequence < 1 || !stateHash || !graphSnapshotHash || eventCount === null) return null;
+  const scores: TimeTravelScore[] = [];
+  for (const item of Array.isArray(value.scores) ? value.scores : []) {
+    if (!isJsonRecord(item)) return null;
+    const evalId = asString(item.eval_id);
+    const dimension = asString(item.dimension_id);
+    const raw = asNumberOrNull(item.raw_score);
+    const goalRevision = asNumberOrNull(item.goal_revision);
+    const rubricRevision = asNumberOrNull(item.rubric_revision);
+    if (!evalId || !dimension || raw === null || goalRevision === null || rubricRevision === null) return null;
+    scores.push({
+      eval_id: evalId,
+      dimension_id: dimension,
+      raw_score: raw,
+      passed: item.passed === true,
+      goal_id: asString(item.goal_id) ?? "",
+      goal_revision: goalRevision,
+      rubric_id: asString(item.rubric_id) ?? "",
+      rubric_revision: rubricRevision,
+      node_run_id: asString(item.node_run_id) ?? "",
+      attempt_id: asString(item.attempt_id) ?? "",
+      scored_at: asString(item.scored_at) ?? "",
+    });
+  }
+  const refs: TimeTravelArtifactRef[] = [];
+  for (const item of Array.isArray(value.artifact_refs) ? value.artifact_refs : []) {
+    if (!isJsonRecord(item)) return null;
+    const key = asString(item.key);
+    if (!key || !isJsonRecord(item.record)) return null;
+    refs.push({ key, artifact_id: asString(item.artifact_id), record: item.record });
+  }
+  const decisions: TimeTravelFenceDecision[] = [];
+  for (const item of Array.isArray(value.fence_decisions) ? value.fence_decisions : []) {
+    const parsed = parseFenceDecision(item);
+    if (parsed) decisions.push(parsed);
+  }
+  const goalContext = isJsonRecord(value.goal_context) && asString(value.goal_context.goal_id)
+    ? { goal_id: String(value.goal_context.goal_id), goal_revision: asString(value.goal_context.goal_revision) ?? "" }
+    : null;
+  const evalIdentity = isJsonRecord(value.eval_identity)
+    && asString(value.eval_identity.goal_id) && asString(value.eval_identity.rubric_id)
+    && asNumberOrNull(value.eval_identity.goal_revision) !== null
+    && asNumberOrNull(value.eval_identity.rubric_revision) !== null
+    ? {
+        goal_id: String(value.eval_identity.goal_id),
+        goal_revision: Number(value.eval_identity.goal_revision),
+        rubric_id: String(value.eval_identity.rubric_id),
+        rubric_revision: Number(value.eval_identity.rubric_revision),
+      }
+    : null;
+  return {
+    run_id: String(value.run_id),
+    sequence,
+    state_hash: stateHash,
+    graph_snapshot_hash: graphSnapshotHash,
+    recorded_at: asString(value.recorded_at),
+    event_count: eventCount,
+    goal_context: goalContext,
+    eval_identity: evalIdentity,
+    scores,
+    artifact_refs: refs,
+    fence_decisions: decisions,
+    fork: parseForkFact(value.fork),
+  };
+}
+
+/** One timeline row: an event position, or a fence decision placed against it. */
+export type TimeTravelRow =
+  | { kind: "epoch"; sequence: number; epoch: TimeTravelEpoch }
+  | { kind: "fence"; sequence: number | null; decision: TimeTravelFenceDecision };
+
+/**
+ * Derive the lineage timeline rows keyed by event sequence. Fence decisions
+ * are first-class rows, not chat bubbles: each is placed immediately after
+ * the last epoch recorded at or before its answered_at — the state the
+ * decision was answered against — purely from the disclosed timestamps. A
+ * decision with no disclosed time lands after the final epoch, marked as
+ * such by its null sequence; nothing is invented to place it.
+ */
+export function deriveTimeTravelRows(timeline: TimeTravelTimeline): TimeTravelRow[] {
+  const epochs = [...timeline.sequences].sort((a, b) => a.sequence - b.sequence);
+  const timed = timeline.fence_decisions
+    .filter((decision) => decision.answered_at)
+    .sort((a, b) =>
+      (a.answered_at ?? "").localeCompare(b.answered_at ?? "") || a.node_id.localeCompare(b.node_id),
+    );
+  const untimed = timeline.fence_decisions.filter((decision) => !decision.answered_at);
+  const rows: TimeTravelRow[] = [];
+  for (let i = 0; i < epochs.length; i++) {
+    const epoch = epochs[i];
+    rows.push({ kind: "epoch", sequence: epoch.sequence, epoch });
+    if (epoch.recorded_at) {
+      let next = i + 1;
+      while (next < epochs.length && !epochs[next].recorded_at) next++;
+      const nextRecordedAt = epochs[next]?.recorded_at ?? null;
+      // Anchor to this epoch iff it is the last one recorded at or before the
+      // answer: answered_at >= this epoch's recorded_at and, when a later
+      // epoch exists, still before that epoch's recorded_at.
+      while (timed.length > 0) {
+        const answeredAt = timed[0].answered_at ?? "";
+        if (
+          answeredAt >= epoch.recorded_at &&
+          (nextRecordedAt === null || answeredAt < nextRecordedAt)
+        ) {
+          rows.push({ kind: "fence", sequence: epoch.sequence, decision: timed.shift()! });
+        } else {
+          break;
+        }
+      }
+    }
+  }
+  for (const decision of [...timed, ...untimed]) {
+    rows.push({ kind: "fence", sequence: null, decision });
+  }
+  return rows;
+}
+
+/**
+ * The fork request payload, or null when the reason is blank. A fork without
+ * a recorded reason is refused here before any call — the reason is the
+ * durable answer to "why does this variant exist?", not optional chrome.
+ */
+export function forkReasonPayload(reason: string): { reason: string } | null {
+  const trimmed = reason.trim();
+  if (!trimmed) return null;
+  return { reason: trimmed };
+}

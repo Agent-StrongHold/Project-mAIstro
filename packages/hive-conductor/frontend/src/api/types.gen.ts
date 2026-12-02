@@ -1578,6 +1578,85 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dag-runs/{run_id}/time-travel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Time Travel Timeline
+         * @description Lineage timeline keyed by the Run's durable event sequence (#1615).
+         *
+         *     Read-only projection of the #1612 timeline: one row per recorded state
+         *     position, plus the fence decisions the current state carries and the fork
+         *     provenance when this Run is itself a fork. Scoped like every run-bearing
+         *     read (#1174); a bridge-less deployment answers 503, never a fabricated
+         *     history from the projection.
+         */
+        get: operations["get_time_travel_timeline_v1_dag_runs__run_id__time_travel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/time-travel/{sequence}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Time Travel Inspection
+         * @description Inspect-only view at event position ``sequence`` (#1615, via #1612).
+         *
+         *     Goal/Rubric revisions, the eval-on-Run score rows recorded at or before
+         *     the epoch, artifact refs from the loaded state's blackboard, and the
+         *     fence decisions that state carries. Writes nothing, claims no lease,
+         *     starts no work.
+         */
+        get: operations["get_time_travel_inspection_v1_dag_runs__run_id__time_travel__sequence__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/time-travel/{sequence}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Time Travel
+         * @description Fork a child Run at ``sequence`` with a reason (#1615, via #1612).
+         *
+         *     A lifecycle mutation, so read visibility never admits it: the same
+         *     ``RunStoreBoundary.require_run_mutation`` gate the cancel control clears
+         *     (initiator or Workspace administrator, #2466), plus the projection-to-Run
+         *     Workspace attribution check. The fork creates a QUEUED child carrying the
+         *     historical state and the fork provenance fact; the source Run is never
+         *     written and no work starts -- resuming the child is a separate, explicit
+         *     act through the ordinary durable executor.
+         */
+        post: operations["fork_time_travel_v1_dag_runs__run_id__time_travel__sequence__fork_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dags": {
         parameters: {
             query?: never;
@@ -7899,6 +7978,14 @@ export interface components {
             label: string;
         };
         /**
+         * TimeTravelForkRequest
+         * @description The reason a fork exists -- required, and durable on the child Run.
+         */
+        TimeTravelForkRequest: {
+            /** Reason */
+            reason: string;
+        };
+        /**
          * TrustTier
          * @enum {string}
          */
@@ -11141,6 +11228,111 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["FeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_time_travel_timeline_v1_dag_runs__run_id__time_travel_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_time_travel_inspection_v1_dag_runs__run_id__time_travel__sequence__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                sequence: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_time_travel_v1_dag_runs__run_id__time_travel__sequence__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                sequence: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeTravelForkRequest"];
             };
         };
         responses: {

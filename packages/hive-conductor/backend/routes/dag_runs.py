@@ -5,6 +5,9 @@ page) consumes:
   GET /v1/dag-runs               — list recent runs + summary node states
   GET /v1/dag-runs/{id}          — single run with full event log
   GET /v1/dag-runs/{id}/events   — SSE stream of live events
+  GET /v1/dag-runs/{id}/time-travel            — durable event-sequence timeline (#1615)
+  GET /v1/dag-runs/{id}/time-travel/{n}        — inspect-only view at position n (#1615)
+  POST /v1/dag-runs/{id}/time-travel/{n}/fork  — fork a child Run at n with a reason (#1615)
 
 SSE is the live-update path. Frontend opens the stream when the user
 clicks "View live run" on the Fleet pulse page; updates the react-flow
@@ -35,6 +38,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from services.dag_run_inspection import (
     can_inspect_run,
     close_event_subscription,
@@ -43,7 +47,19 @@ from services.dag_run_inspection import (
     retention_bounds,
     visible_run_detail,
 )
+from services.dag_run_time_travel import (
+    TimeTravelSpineUnavailable,
+    fork_at_sequence,
+    time_travel_inspection,
+    time_travel_timeline,
+)
 from services.request_principal import require_actor_id
+
+from maistro.graph.durable_runs.time_travel import (
+    SequenceOutOfRangeError,
+    StateHistoryIntegrityError,
+    UnknownGraphRunError,
+)
 
 router = APIRouter(tags=["dag-runs"])
 
@@ -209,6 +225,108 @@ async def get_run(run_id: str, request: Request) -> dict[str, Any]:
         # a scoped refusal must not confirm that an out-of-scope run exists.
         raise HTTPException(status_code=404, detail="run not found")
     return detail
+
+
+class TimeTravelForkRequest(BaseModel):
+    """The reason a fork exists -- required, and durable on the child Run."""
+
+    reason: str = Field(min_length=1)
+
+
+def _time_travel_read_error(exc: Exception) -> HTTPException:
+    """Map the #1612 fail-closed refusals to honest HTTP answers.
+
+    The caller already passed the scoped read seam, so these refusals are
+    about the Run's durable history, not its existence: an unknown or
+    out-of-range position is a 404 naming the recorded bounds, and tampered
+    or pruned evidence is a 409 -- never a reconstructed state nobody
+    persisted.
+    """
+    if isinstance(exc, UnknownGraphRunError):
+        return HTTPException(status_code=404, detail="no durable Graph timeline for run")
+    if isinstance(exc, SequenceOutOfRangeError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, StateHistoryIntegrityError):
+        return HTTPException(status_code=409, detail=str(exc))
+    raise exc  # pragma: no cover - unexpected errors stay unexpected
+
+
+@router.get("/{run_id}/time-travel")
+async def get_time_travel_timeline(run_id: str, request: Request) -> dict[str, Any]:
+    """Lineage timeline keyed by the Run's durable event sequence (#1615).
+
+    Read-only projection of the #1612 timeline: one row per recorded state
+    position, plus the fence decisions the current state carries and the fork
+    provenance when this Run is itself a fork. Scoped like every run-bearing
+    read (#1174); a bridge-less deployment answers 503, never a fabricated
+    history from the projection.
+    """
+    uid = _user_id(request)
+    try:
+        timeline = await time_travel_timeline(uid, run_id)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    if timeline is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return timeline
+
+
+@router.get("/{run_id}/time-travel/{sequence}")
+async def get_time_travel_inspection(
+    run_id: str, sequence: int, request: Request
+) -> dict[str, Any]:
+    """Inspect-only view at event position ``sequence`` (#1615, via #1612).
+
+    Goal/Rubric revisions, the eval-on-Run score rows recorded at or before
+    the epoch, artifact refs from the loaded state's blackboard, and the
+    fence decisions that state carries. Writes nothing, claims no lease,
+    starts no work.
+    """
+    uid = _user_id(request)
+    try:
+        inspection = await time_travel_inspection(uid, run_id, sequence)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    except (UnknownGraphRunError, SequenceOutOfRangeError, StateHistoryIntegrityError) as exc:
+        raise _time_travel_read_error(exc) from exc
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return inspection
+
+
+@router.post("/{run_id}/time-travel/{sequence}/fork")
+async def fork_time_travel(
+    run_id: str, sequence: int, payload: TimeTravelForkRequest, request: Request
+) -> dict[str, Any]:
+    """Fork a child Run at ``sequence`` with a reason (#1615, via #1612).
+
+    A lifecycle mutation, so read visibility never admits it: the same
+    ``RunStoreBoundary.require_run_mutation`` gate the cancel control clears
+    (initiator or Workspace administrator, #2466), plus the projection-to-Run
+    Workspace attribution check. The fork creates a QUEUED child carrying the
+    historical state and the fork provenance fact; the source Run is never
+    written and no work starts -- resuming the child is a separate, explicit
+    act through the ordinary durable executor.
+    """
+    uid = _user_id(request)
+    try:
+        receipt = await fork_at_sequence(uid, run_id, sequence, payload.reason)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    except (UnknownGraphRunError, SequenceOutOfRangeError, StateHistoryIntegrityError) as exc:
+        raise _time_travel_read_error(exc) from exc
+    except ValueError as exc:
+        # A blank reason is a refused fork, not a server error (#1612).
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return receipt
 
 
 def _resync_frame(run_id: str, last_seq: int, current_seq: int) -> str:

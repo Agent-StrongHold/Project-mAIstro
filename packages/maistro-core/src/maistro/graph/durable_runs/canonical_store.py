@@ -37,7 +37,7 @@ from maistro.runs.model import (
 from maistro.runs.recovery_events import RecoveryDispositionEvent, RecoveryEventSink
 from maistro.runs.store import RunCursor, RunIntegrityError, RunStore, run_cursor_key
 
-from .continuation import GraphContinuation, GraphContinuationStore
+from .continuation import GraphContinuation, GraphContinuationStore, GraphStateEpoch
 from .fair_scan import (
     DEFAULT_MAX_INSPECTED,
     DEFAULT_PAGE_SIZE,
@@ -334,6 +334,22 @@ class CanonicalDurableRunStore:
             continuations=self._continuations,
             run_store=self._run_store,
         )
+
+    async def state_timeline(self, run_id: str) -> tuple[GraphStateEpoch, ...]:
+        """The recorded event positions of one Run, oldest first (#1615 read seam).
+
+        Observation only, like :meth:`load_state`: no provider call, no tool
+        dispatch, no lease claim, no store write. The epochs are the durable
+        timeline the Design Studio time-travel surface keys its rows by; each
+        position names the same state forever because unchanged content never
+        extends an epoch. A Run the continuation store does not hold fails
+        closed with :class:`UnknownGraphRunError` rather than an empty history
+        that would read as "a Run with no events".
+        """
+        continuation = await self._continuations.get(run_id)
+        if continuation is None:
+            raise UnknownGraphRunError(f"no durable Graph continuation for run {run_id!r}")
+        return continuation.state_timeline
 
     async def fork_from_state(
         self,
