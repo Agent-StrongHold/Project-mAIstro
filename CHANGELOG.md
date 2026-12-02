@@ -77,6 +77,19 @@ or placeholder-only section.
   skill and 56 focused adversarial cases document the non-dispatch boundary.
   This does not configure or operate the external orchestrator.
 
+- **RSI production wiring onto the canonical spine and the generic work source (#50).**
+  `maistro_rsi.canonical_wiring.wire_canonical_rsi` (exported from
+  `maistro_rsi`) is the one factory the RSI entry points share: it selects the
+  canonical Run/Backlog/Workspace stores (durable SQLite on a named state db,
+  in-memory otherwise), bootstraps the Workspace through the Workspace store's
+  creator-is-owner rule, imports the interim root `BACKLOG.md` through the
+  #102 cutover seam, and answers authorization from Workspace membership. RSI
+  campaign cycles wrapped with a claimed item's identity leave canonical
+  Run/NodeRun/Attempt provenance carrying the `rsi_work_item_id` and the
+  linked Goal's id/revision by reference; claiming never reassigns Goal
+  ownership. No RSI-private backlog, claim, campaign, or execution authority
+  is added.
+
 ### Security
 
 - **A session cookie can no longer answer for a caller that presented its own
