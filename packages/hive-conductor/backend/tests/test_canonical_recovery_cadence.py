@@ -433,7 +433,13 @@ async def test_without_a_container_the_cadence_is_a_noop(
 
 
 async def _durable_goal(container: Container, goal_id: str) -> str:
-    """A canonical Goal plus its reconciliation control row, on SQLite."""
+    """A canonical Goal committed through the activated production seam.
+
+    Since the #804 activation round, `create_container` wraps the canonical
+    Goal store in the discovery bridge, so the commit itself enrolls the
+    reconciliation control row and records the durable creation wake — the
+    tests below add only the extra facts they pin on top of that baseline.
+    """
     from maistro.goals.model import GoalRevisionDraft
 
     # Committing through the Container's goal_store enrolls the control row
@@ -495,13 +501,13 @@ async def test_cadence_reconciliation_repairs_a_missed_wake_into_a_canonical_run
     """With the production #805 decide-half composed onto the Container, the
     cadence — not a test-only call — repairs a missed wake into exactly one
     fenced admission fulfilled as a canonical QUEUED Run, and the next pass
-    finds the Goal parked."""
+    finds the Goal parked. The missed fact here is a `run.terminal`-class
+    change the Goal seam does not itself produce, recorded durably with no
+    re-delivery, so the bounded tick alone must repair it."""
     import services.canonical_recovery as cadence
 
     booted(container)
     goal_id = await _durable_goal(container, "g-cadence-due")
-    # A canonical change was recorded durably, then the notifying process died:
-    # nobody re-delivers, the bounded tick alone must repair it.
     await container.goal_reconciliation_store.record_wake(
         goal_id,
         reason=WakeReason.RUN_TERMINAL,
@@ -529,25 +535,203 @@ async def test_cadence_reconciliation_repairs_a_missed_wake_into_a_canonical_run
     assert len([r for r in queued_again if r.goal_id == goal_id]) == 1
 
 
-async def test_cadence_reconciliation_discovers_a_never_notified_goal(
+async def test_cadence_discovers_a_goal_whose_wake_write_was_lost(
     container: Container, booted: Callable[[Any], None]
 ) -> None:
-    """The production decide-half is composed by create_container, so the
-    cadence discovers a Goal whose creation was committed but never notified —
-    the crash boundary no re-delivery exists for — and progresses it into one
-    canonical pursuit Run."""
+    """The residual crash boundary of the activation seam, honestly pinned:
+    the canonical commit and the enrollment step ran, the wake write was lost
+    (the notifying process died between them). The Goal row alone — no wake,
+    no admission — is the durable fact the bounded tick must discover and
+    progress into exactly one canonical pursuit Run under the stable
+    discovery key."""
     import services.canonical_recovery as cadence
 
+    from maistro.goals.model import GoalRevisionDraft
+    from maistro.goals.sqlite_store import SqliteGoalStore as RawCanonicalStore
+
     booted(container)
-    goal_id = await _durable_goal(container, "g-cadence-discovered")
+    # Committed through the raw canonical store over the same database: the
+    # seam never saw this commit (a pre-activation row, or a seam crash right
+    # after the canonical write). The control row exists — the enroll step
+    # ran — but no wake ever did.
+    raw = RawCanonicalStore(container.db_pool)
+    canonical = await raw.create_goal(
+        workspace_id="hive-canonical-recovery",
+        project_id=await _root_project_id(container),
+        agent_id="goal-agent",
+        draft=GoalRevisionDraft(
+            desired_state="Ship the milestone release notes", author="goal-agent"
+        ),
+        goal_id="g-cadence-wake-lost",
+    )
+    await container.goal_reconciliation_store.create_goal(
+        ReconciliationGoal(
+            goal_id=canonical.goal_id,
+            workspace_id="hive-canonical-recovery",
+            project_id=canonical.project_id,
+        )
+    )
+    assert await container.goal_reconciliation_store.pending_wakes(canonical.goal_id) == []
     assert container.goal_reconciliation_policy is not None
 
     await cadence.tick_canonical_recovery()
 
-    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    view = await container.goal_reconciliation_store.reconciliation_view(canonical.goal_id)
     assert view is not None and view["admissions_total"] == 1
     queued = await container.run_store.list_by_status(RunStatus.QUEUED)
-    assert len([r for r in queued if r.goal_id == goal_id]) == 1
+    pursuit = [run for run in queued if run.goal_id == canonical.goal_id]
+    assert len(pursuit) == 1
+    assert pursuit[0].goal_revision == 1
+
+    # Idempotent across ticks: the discovery key admits once, then parks.
+    await cadence.tick_canonical_recovery()
+    view = await container.goal_reconciliation_store.reconciliation_view(canonical.goal_id)
+    assert view is not None and view["admissions_total"] == 1
+
+
+# --- Goal activation seam (#804): commits reach the control plane in production ---
+
+
+async def _production_goal(container: Container, goal_id: str) -> str:
+    """A canonical Goal committed through the activated production seam.
+
+    No test writes a reconciliation control row and no chat session exists:
+    `create_container` wraps the canonical Goal store in the #804 bridge, so
+    the commit itself must enroll the control plane, record the wake, and
+    persist the canonical `goal.changed` Event — the epic's "persistent Agent
+    discovers canonical Goals without an active chat session".
+    """
+    from maistro.goals.model import GoalRevisionDraft
+
+    goal = await container.goal_store.create_goal(
+        workspace_id="hive-canonical-recovery",
+        project_id=await _root_project_id(container),
+        agent_id="goal-agent",
+        draft=GoalRevisionDraft(
+            desired_state="Ship the milestone release notes", author="goal-agent"
+        ),
+        goal_id=goal_id,
+    )
+    return goal.goal_id
+
+
+async def test_cadence_discovers_a_goal_committed_through_the_production_seam(
+    container: Container, booted: Callable[[Any], None]
+) -> None:
+    """The #804 activation composition, end to end on the real SQLite
+    Container: a Goal committed through the canonical seam (any creator, no
+    chat) is enrolled and woken by the commit itself, and the production
+    cadence reconciles it into exactly one canonical pursuit Run bound to the
+    committed revision — restart-safe control facts all the way down."""
+    import services.canonical_recovery as cadence
+
+    from maistro.goals.reconciliation import GOAL_CHANGED_EVENT_TYPE
+
+    booted(container)
+    goal_id = await _production_goal(container, "g-seam-discovered")
+
+    # The commit enrolled the control row and recorded the durable wake —
+    # written by the seam, not by this test.
+    row = await container.goal_reconciliation_store.get_goal(goal_id)
+    assert row is not None
+    wakes = await container.goal_reconciliation_store.pending_wakes(goal_id)
+    assert len(wakes) == 1
+    assert wakes[0].correlation_id.startswith("goal-")
+
+    # The canonical `goal.changed` Event is persisted inspectable evidence.
+    stored = await container.canonical_event_publisher.store.get(wakes[0].correlation_id)
+    assert stored is not None
+    assert stored.type == GOAL_CHANGED_EVENT_TYPE
+    assert stored.payload["goal_id"] == goal_id
+    assert stored.payload["change"] == "created"
+
+    await cadence.tick_canonical_recovery()
+
+    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    assert view is not None
+    assert view["admissions_total"] == 1
+    assert view["pending_wakes"] == 0
+    queued = await container.run_store.list_by_status(RunStatus.QUEUED)
+    pursuit = [run for run in queued if run.goal_id == goal_id]
+    assert len(pursuit) == 1
+    assert pursuit[0].goal_revision == 1
+    assert pursuit[0].provenance[ADMISSION_SOURCE] == GOAL_RECONCILIATION_SOURCE
+
+    # Ticks are idempotent: the Goal parks after its one admission.
+    await cadence.tick_canonical_recovery()
+    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    assert view is not None and view["admissions_total"] == 1
+
+
+async def test_cadence_replans_through_a_committed_revision(
+    container: Container, booted: Callable[[Any], None]
+) -> None:
+    """A committed revision reaches the loop as a durable wake keyed by its
+    canonical event: one new admission against the new desired state, and the
+    new pursuit Run is bound to the revision it was admitted against — while
+    the first Run keeps the revision it already holds."""
+    import services.canonical_recovery as cadence
+
+    from maistro.goals.model import GoalRevisionDraft
+
+    booted(container)
+    goal_id = await _production_goal(container, "g-seam-replan")
+    await cadence.tick_canonical_recovery()
+
+    updated = await container.goal_store.append_revision(
+        goal_id,
+        GoalRevisionDraft(desired_state="Ship it with the revision applied", author="goal-agent"),
+        expected_revision=1,
+    )
+    assert updated.current_revision == 2
+
+    # The revision's wake is exactly the bridge's durable notification.
+    wakes = await container.goal_reconciliation_store.pending_wakes(goal_id)
+    assert len(wakes) == 1
+    assert wakes[0].unblocks is True
+
+    await cadence.tick_canonical_recovery()
+
+    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    assert view is not None
+    assert view["admissions_total"] == 2
+    queued = await container.run_store.list_by_status(RunStatus.QUEUED)
+    pursuit = sorted(
+        (run for run in queued if run.goal_id == goal_id), key=lambda r: r.goal_revision
+    )
+    assert [run.goal_revision for run in pursuit] == [1, 2]
+    assert all(run.provenance[ADMISSION_SOURCE] == GOAL_RECONCILIATION_SOURCE for run in pursuit)
+
+    # No third admission without a third committed change.
+    await cadence.tick_canonical_recovery()
+    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    assert view is not None and view["admissions_total"] == 2
+
+
+async def test_cadence_never_pursues_a_cancelled_goal(
+    container: Container, booted: Callable[[Any], None]
+) -> None:
+    """The Goal authority's cancellation is projected by the seam into the
+    control plane, so the persistent Agent admits nothing for it — the epic's
+    "cancel/supersede work" boundary, fenced across ticks."""
+    import services.canonical_recovery as cadence
+
+    from maistro.goals.model import GoalStatus
+
+    booted(container)
+    goal_id = await _production_goal(container, "g-seam-cancelled")
+    moved = await container.goal_store.transition_goal(
+        goal_id, GoalStatus.CANCELLED, expected_revision=1, actor="owner"
+    )
+    assert moved.status == GoalStatus.CANCELLED
+
+    await cadence.tick_canonical_recovery()
+
+    view = await container.goal_reconciliation_store.reconciliation_view(goal_id)
+    assert view is not None
+    assert view["admissions_total"] == 0
+    queued = await container.run_store.list_by_status(RunStatus.QUEUED)
+    assert not [run for run in queued if run.goal_id == goal_id]
 
 
 async def test_engine_start_and_stop_bracket_the_cadence() -> None:

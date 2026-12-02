@@ -175,3 +175,44 @@ async def test_composed_policy_admission_is_fenced_and_idempotent() -> None:
     assert await container.reconcile_goals() == 0
     view = await store.reconciliation_view("g-fence")
     assert view is not None and view["admissions_total"] == 1
+
+
+# --- the #804 activation seam --------------------------------------------------
+
+
+async def test_create_container_activates_the_goal_change_seam() -> None:
+    """The #804 activation composition, pinned at the wiring level.
+
+    The canonical Goal store the Container serves is the discovery bridge, so
+    a Goal committed through the production seam — no chat session, no
+    test-written control row — enrolls the reconciliation control plane,
+    records the durable wake, and persists the canonical ``goal.changed``
+    Event. Without this composition the control plane is dormant and the
+    persistent Agent discovers nothing.
+    """
+    from maistro.goals.model import GoalRevisionDraft
+    from maistro.goals.reconciliation import CanonicalGoalChangeBridge
+
+    container = await _container()
+    assert isinstance(container.goal_store, CanonicalGoalChangeBridge)
+
+    goal = await container.goal_store.create_goal(
+        workspace_id="ws",
+        project_id="p",
+        agent_id="goal-agent",
+        draft=GoalRevisionDraft(desired_state="Ship the milestone notes", author="goal-agent"),
+        goal_id="g-seam",
+    )
+    store = container.goal_reconciliation_store
+    row = await store.get_goal(goal.goal_id)
+    assert row is not None
+    assert row.owning_agent_id == "goal-agent"
+
+    wakes = await store.pending_wakes(goal.goal_id)
+    assert len(wakes) == 1
+    assert wakes[0].correlation_id.startswith("goal-")
+
+    stored = await container.canonical_event_publisher.store.get(wakes[0].correlation_id)
+    assert stored is not None
+    assert stored.type == "goal.changed"
+    assert stored.payload["goal_id"] == goal.goal_id

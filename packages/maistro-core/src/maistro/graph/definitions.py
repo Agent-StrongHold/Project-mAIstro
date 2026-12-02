@@ -25,12 +25,19 @@ def _content_hash(payload: dict[str, Any]) -> str:
 #: `run_id` or an `execution_lease` is a record of something that already
 #: happened, and instantiating it replays another execution's state.
 #:
-#: "Unambiguously" is the whole design of this set, and it is narrower than R12
-#: reads. See RUNTIME_STATE_UNENFORCEABLE below for what that costs and why the
-#: alternative is worse. `tests/graph/test_template_runtime_exclusion.py` pins
-#: every name here to a real field on the canonical execution models -- the set
-#: cannot drift from them, and the production module does not import them,
-#: because a reusable definition must not depend on the records that execute it.
+#: "Unambiguously" is the whole design of this set, and by itself it is
+#: narrower than R12 reads: R12 also forbids terminal status, retry counters
+#: and runtime deadline state, whose names are ordinary words. That half is
+#: enforced structurally -- a dict pairing a canonical execution status with
+#: execution-evidence keys is refused wherever it hides (see
+#: EXECUTION_RECORD_EVIDENCE_FIELDS, ADR-120226-b0d9, closing the residue the
+#: pre-#40 module raised rather than guessed at). Both halves are pinned to
+#: the canonical execution models by
+#: `tests/graph/test_template_runtime_exclusion.py` and
+#: `tests/graph/test_template_runtime_record_shape.py` -- the sets cannot
+#: drift from them, and the production module does not import the models,
+#: because a reusable definition must not depend on the records that execute
+#: it.
 RUNTIME_STATE_FIELDS: frozenset[str] = frozenset(
     {
         # Run/NodeRun/Attempt identity
@@ -63,8 +70,8 @@ RUNTIME_STATE_FIELDS: frozenset[str] = frozenset(
 )
 
 #: Execution-state fields R12 names that this check deliberately does NOT
-#: reject, because their names are ordinary words that legitimately appear in
-#: definition data.
+#: reject *by name*, because their names are ordinary words that legitimately
+#: appear in definition data.
 #:
 #: R12 forbids "terminal state, retry counters, and runtime
 #: cancellation/deadline state", and by name these are `status`, `ordinal`,
@@ -77,10 +84,16 @@ RUNTIME_STATE_FIELDS: frozenset[str] = frozenset(
 #: persisted templates would stop loading after an upgrade and take their
 #: schedules with them.
 #:
-#: So this check enforces the half it can prove and states the half it cannot,
-#: rather than enforcing R12 by name and breaking stored data. Closing the
-#: residue needs structural detection or a reserved namespace, not a longer
-#: list; that is raised on #40 rather than narrowed away in silence.
+#: These names are therefore enforced *structurally* instead: a dict that
+#: pairs a canonical execution `status` value with one of these evidence keys
+#: is an execution record wherever it hides, and is refused as template
+#: content (see EXECUTION_RECORD_EVIDENCE_FIELDS below, ADR-120226-b0d9).
+#: A bare `status` -- or a `deadline_at` on its own schedule key -- remains
+#: exactly the definition data it always was. This dict remains exported, and
+#: carries each name's reading as legitimate definition data, because the
+#: structural rule is only as narrow as these reasons are honest: every entry
+#: here is simultaneously an evidence key of the record detector, and the
+#: reason that key alone can never be refused by name.
 RUNTIME_STATE_UNENFORCEABLE: dict[str, str] = {
     "status": "an ordinary field name: HTTP status, document status, job status",
     "ordinal": "a position in any user-defined sequence, not only a retry count",
@@ -91,6 +104,71 @@ RUNTIME_STATE_UNENFORCEABLE: dict[str, str] = {
     "issued_at": "likewise",
     "holder": "an ordinary noun -- account holder, licence holder, lease holder",
 }
+
+#: The status vocabulary that makes a dict read as an execution record.
+#: Exactly the values of `RunStatus` and `AttemptStatus` (`maistro.runs.model`) --
+#: the statuses a Run/NodeRun/Attempt record can report, terminal or not.
+#: Deliberately spelled here rather than imported: a reusable definition must
+#: not depend on the records that execute it (the reason the module does not
+#: import `maistro.runs` at all), and `test_template_runtime_record_shape.py`
+#: pins this set to those enums so it cannot drift from them.
+#:
+#: Only these strings count as execution-status evidence. `200` is an HTTP
+#: status, `"draft"` a document one, `{"type": "string"}` a schema property --
+#: none of them is a state a canonical execution can be in, so none of them
+#: turns a dict into a record.
+EXECUTION_STATUS_VALUES: frozenset[str] = frozenset(
+    {
+        "created",
+        "queued",
+        "running",
+        "waiting",
+        "paused",
+        "completed",
+        "failed",
+        "cancelled",
+        "timed_out",
+        "yielded",
+    }
+)
+
+#: The sibling keys that turn a canonical `status` string into an execution
+#: record: R12's retry counters (`ordinal`) and runtime
+#: started/finished/deadline/expiry evidence, plus lease bookkeeping. Exactly
+#: RUNTIME_STATE_UNENFORCEABLE minus `status` itself -- the names that are
+#: harmless alone but are execution evidence the moment they sit beside a
+#: terminal-or-live status. Name-rejected keys (run_id, attempt_id, ...) need
+#: no entry here: a dict carrying them is refused by name regardless of any
+#: status.
+EXECUTION_RECORD_EVIDENCE_FIELDS: frozenset[str] = frozenset(
+    set(RUNTIME_STATE_UNENFORCEABLE) - {"status"}
+)
+
+
+def _execution_record_shape(entry: dict[str, Any]) -> bool:
+    """Whether one dict is shaped like a canonical execution record (R12).
+
+    The structural half of the runtime-state exclusion (ADR-120226-b0d9, the
+    closure RUNTIME_STATE_UNENFORCEABLE used to raise on #40). A dict is an
+    execution record when it carries a canonical execution status *and* at
+    least one sibling piece of execution evidence:
+
+        {"status": "failed", "ordinal": 3, "deadline_at": "..."}   -> record
+        {"expected_response": {"status": 200}}                     -> not one
+        {"status": "failed"}                                       -> not one
+        {"deadline_at": "..."}   (a schedule's own deadline)       -> not one
+
+    One key alone is never enough -- that is the whole point. The name-level
+    rule already refuses identity and lease keys wherever they appear; this
+    predicate catches the record-shaped residue that only exists as a
+    *combination*, including an execution record projected under an innocent
+    parent key such as `metadata.execution` or `last_run`.
+    """
+    status = entry.get("status")
+    if not isinstance(status, str) or status not in EXECUTION_STATUS_VALUES:
+        return False
+    return bool(EXECUTION_RECORD_EVIDENCE_FIELDS & (entry.keys() - {"status"}))
+
 
 #: Canonical execution-model fields that are not execution *state* at all, with
 #: the reason. R12 permits "defaults/policies that influence future execution"
@@ -134,17 +212,32 @@ class RuntimeStateInTemplate(ValueError):
         super().__init__(
             f"template content carries live execution state: {listed}. "
             "A template is a definition; Run/NodeRun/Attempt state belongs to an "
-            "execution of it (SPEC-081226-bb3a R12). Use separate_runtime_state() "
-            "to split an execution record into a definition and its runtime "
-            "projection."
+            "execution of it (SPEC-081226-bb3a R12). Each path is either a key "
+            "naming execution state or an execution-record-shaped object (a "
+            "canonical execution status beside execution evidence), refused as "
+            "one unit. Use separate_runtime_state() to split an execution record "
+            "into a definition and its runtime projection."
         )
 
 
 def _runtime_state_paths(value: Any, *, path: str = "") -> list[str]:
-    """Every location under `value` whose key names live execution state."""
+    """Every location under `value` that carries live execution state.
+
+    Two kinds of location, both refused at the same boundary:
+
+    - a key naming execution state outright (RUNTIME_STATE_FIELDS) -- reported
+      at the key's own path;
+    - a dict with an execution-record shape (`_execution_record_shape`) --
+      reported at the dict's path as one unit and not descended into, because
+      the record is the thing to remove: its keys are execution evidence
+      collectively, and splitting them apart would leave the status and the
+      timestamps behind under harmless keys.
+    """
 
     found: list[str] = []
     if isinstance(value, dict):
+        if _execution_record_shape(value):
+            return [path]
         for key, nested in value.items():
             here = f"{path}.{key}" if path else str(key)
             if key in RUNTIME_STATE_FIELDS:
@@ -168,6 +261,12 @@ def separate_runtime_state(content: dict[str, Any]) -> tuple[dict[str, Any], dic
 
     definition: dict[str, Any] = {}
     runtime: dict[str, Any] = {}
+    # A record-shaped payload is runtime state as a whole. Splitting it
+    # key-by-key would reassemble its status beside its timestamps in the
+    # definition half -- precisely the "harmless keys" persistence R12/AC-9
+    # forbid. The record moves whole; what the template keeps is nothing of it.
+    if _execution_record_shape(content):
+        return {}, content
     for key, value in content.items():
         if key in RUNTIME_STATE_FIELDS:
             runtime[key] = value
@@ -186,6 +285,10 @@ def _split_value(value: Any) -> tuple[Any, Any]:
     """Split one value into what a template keeps and what it must not."""
 
     if isinstance(value, dict):
+        if _execution_record_shape(value):
+            # An execution record is removed whole, leaving an empty mapping
+            # where it stood: the template may keep the key, never the state.
+            return {}, value
         kept_dict, removed_dict = separate_runtime_state(value)
         return kept_dict, (removed_dict or None)
     if isinstance(value, list):
@@ -546,6 +649,8 @@ class GraphTemplate(BaseModel):
 
 
 __all__ = [
+    "EXECUTION_RECORD_EVIDENCE_FIELDS",
+    "EXECUTION_STATUS_VALUES",
     "RUNTIME_STATE_ADMITTED",
     "RUNTIME_STATE_FIELDS",
     "RUNTIME_STATE_UNENFORCEABLE",
