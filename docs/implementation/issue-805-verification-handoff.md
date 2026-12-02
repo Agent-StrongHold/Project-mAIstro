@@ -353,3 +353,58 @@ new head without assuming any earlier round's word:
 
 Inventory note unchanged this round (delta stays +2; no test added or removed;
 the merge's new suites arrived with their own notes from develop).
+
+## Round 9 — CI-repair re-certification: exact-debt-ledger green at `23fc2f0df`;
+failure verdict is anchored to the stale pushed ref (2026-12-02)
+
+The merge-queue evaluation still reports `exact-debt-ledger: failure` for this
+lane. This round re-proved the gate at the assigned head with CI's exact
+`.github/workflows/vulture-ratchet.yml` argv and diagnosed why the verdict is
+stale rather than a content defect:
+
+- The three job steps were re-run at `23fc2f0df` with `RATCHET_BASE_REV`
+  semantics identical to the PR path (base resolves to `origin/develop`
+  `e8576fac1`):
+  `check-ratchet-provenance.py` exit 0 (all 9 ratchets incl. vulture
+  provenance; base `e8576fac123d`), `check-shipped-surface-truth.py` exit 0,
+  `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'` exit 0 — **1210 reviewed identities == 1210 findings,
+  unclassified 0, never_allowlist 0**. No ledger amendment is required or
+  permitted at this head: `git diff --numstat origin/develop -- quality/` is
+  empty, i.e. `quality/` is byte-identical to develop (vulture-baseline.json
+  12 rules both sides).
+- Root cause of the stale verdict: the pushed ref `origin/auto-805` trails at
+  `5c0793693` — 12 commits behind the assigned head. That head predates the
+  terminal-admission fence (`8f0fe6fb9`), both develop resync merges, and the
+  Round-4..8 certification commits; CI evaluated a synthetic base+candidate
+  merge built from that superseded tree. All later rounds prove green at the
+  current head. The remedy is a branch push, which lane workers are prohibited
+  from performing — the driver must push `auto-805` at `23fc2f0df` (or later)
+  for the failing check to re-run against current content.
+- Acceptance battery re-executed at `23fc2f0df` (not assumed from Round 8):
+  full goals suite **223 passed / 24 skipped**; the acceptance-named tests
+  re-run explicitly via `-k` (settle-without-decision, HITL-blocked
+  consumes-no-decisions, bound-queued one-Run success, failed-Run → replan →
+  later success, wake-driven wait, Subgoal lineage, revision-bump language
+  isolation, fail-closed missing revision, container goal-change seam,
+  terminal fence, stop-condition settle+fence, replayed decision key,
+  composed-container reconcile): **17 passed / 1 skipped**;
+  `check-execution-lifecycles.py` exit 0 (19/19 classified, 3 CANONICAL).
+- Negative proof re-executed at this head: disabling the terminal fence in
+  `production.py` (`admit()`, `if False and goal.status in
+  TERMINAL_GOAL_STATUSES:`) makes
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAIL; the file
+  was restored in the same command — sha256
+  `125dc4aa61373b8736e56741668404c7e0fcba10da13d13c74f01c52c4c2ddae` before ==
+  after, `git status` clean, test passes again.
+- Enrollment seam re-confirmed: `CanonicalGoalChangeBridge` composed at
+  `packages/maistro-core/src/maistro/container.py:3393` beneath the scoped
+  canonical Goal store (import at line 42, docstring anchor at 3034).
+- Salvage review of the repeated "worker left uncommitted work" block: the
+  only untracked path is the prior worker's driver-facing `final_result.json`
+  (Round-8 verdict record). It is not repo work; preserved untracked, not
+  committed — same disposition as Rounds 6–8.
+
+No test was added or removed this round (inventory delta stays +2; no
+inventory-note change required). No `quality/*.json` row was added, removed,
+or amended.
