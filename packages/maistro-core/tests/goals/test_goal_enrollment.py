@@ -21,9 +21,10 @@ import pytest
 
 from maistro.container import create_container
 from maistro.goals.authorization import ScopedGoalStore
-from maistro.goals.model import GoalRevisionDraft
+from maistro.goals.model import GoalRevisionDraft, GoalStatus
 from maistro.goals.reconciliation import Goal, GoalReconciler, WakeReason
 from maistro.goals.reconciliation.enrollment import EnrollingGoalStore, enroll_goal
+from maistro.goals.reconciliation.model import GoalStatus as ControlGoalStatus
 from maistro.goals.reconciliation.store import (
     GoalReconciliationError,
 )
@@ -146,6 +147,66 @@ async def test_a_real_duplicate_refusal_surfaces() -> None:
 
     with pytest.raises(GoalReconciliationError):
         await enroll_goal(control, goal)  # type: ignore[arg-type]
+
+
+# --- terminal canonical Goals fence the control row --------------------------
+
+
+async def test_a_terminal_transition_withdraws_the_enrolled_row() -> None:
+    """A Goal cancelled after enrollment must not stay decidable: the next
+    sweep reads only the control row, so a stale READY row admits a pursuit
+    Run for work the canonical Goal can no longer license."""
+    inner = CanonicalInMemoryGoalStore()
+    control = ControlInMemoryGoalStore()
+    store = EnrollingGoalStore(inner, control)
+
+    goal = await store.create_goal(
+        workspace_id=WORKSPACE, project_id=PROJECT, agent_id=AGENT, draft=DRAFT
+    )
+    assert (await control.get_goal(goal.goal_id)).status == ControlGoalStatus.READY
+
+    await store.transition_goal(
+        goal.goal_id, GoalStatus.CANCELLED, expected_revision=1, actor=AGENT
+    )
+
+    row = await control.get_goal(goal.goal_id)
+    assert row.status == ControlGoalStatus.WITHDRAWN, (
+        "the terminal canonical transition propagates into the reconciliation "
+        "plane, fencing the reconciler's next pass"
+    )
+    assert "cancelled" in (row.cancelled_reason or "")
+
+
+async def test_an_already_terminal_goal_enrolls_terminal() -> None:
+    """Enrollment of a canonical Goal that went terminal before its control
+    row was written (the crash window) must not mint a decidable READY row."""
+    goals = CanonicalInMemoryGoalStore()
+    goal = await _canonical_goal(goals)
+    await goals.transition_goal(
+        goal.goal_id, GoalStatus.CANCELLED, expected_revision=1, actor=AGENT
+    )
+    control = ControlInMemoryGoalStore()
+
+    row = await enroll_goal(control, await goals.get_goal(goal.goal_id))
+
+    assert row.status == ControlGoalStatus.WITHDRAWN
+    assert await control.non_terminal_goals() == []
+
+
+async def test_enrollment_fences_a_stale_adopted_row_over_a_terminal_goal() -> None:
+    """Adoption never rewrites derived posture — except when the canonical
+    fact it mirrors is terminal and the row is still decidable."""
+    goals = CanonicalInMemoryGoalStore()
+    goal = await _canonical_goal(goals)
+    control = ControlInMemoryGoalStore()
+    await enroll_goal(control, goal)
+    await goals.transition_goal(
+        goal.goal_id, GoalStatus.CANCELLED, expected_revision=1, actor=AGENT
+    )
+
+    row = await enroll_goal(control, await goals.get_goal(goal.goal_id))  # replayed/repair
+
+    assert row.status == ControlGoalStatus.WITHDRAWN
 
 
 # --- EnrollingGoalStore: transparent delegation ------------------------------

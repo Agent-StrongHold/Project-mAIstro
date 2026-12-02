@@ -18,6 +18,7 @@ import pytest
 
 from maistro.container import Container, create_container
 from maistro.goals.model import GoalRevisionDraft
+from maistro.goals.model import GoalStatus as CanonicalGoalStatus
 from maistro.goals.reconciliation import (
     DISCOVERY_CORRELATION,
     GOAL_RECONCILIATION_AGENT,
@@ -278,6 +279,29 @@ async def test_an_unknown_canonical_goal_refuses_loudly(spine: Any) -> None:
 
     with pytest.raises(GoalPursuitUnresolvable):
         await admitter.admit(admission)
+
+
+async def test_a_terminal_canonical_goal_refuses_physical_admission(spine: Any) -> None:
+    """The last fence: even if a control row trails a canonical terminal
+    transition (crash between the two durable writes), no pursuit Run is
+    created for a Goal that can no longer be pursued."""
+    runs, goals, _ = spine
+    goal = await _canonical_goal(goals)
+    await goals.transition_goal(
+        goal.goal_id, CanonicalGoalStatus.CANCELLED, expected_revision=1, actor="reviewer"
+    )
+    admitter = GoalRunAdmitter(runs, goals)
+    admission = GoalAdmission(
+        goal_id=goal.goal_id, revision=1, fence_epoch=1, decision_key="post-cancel"
+    )
+
+    with pytest.raises(GoalPursuitUnresolvable, match="cancelled"):
+        await admitter.admit(admission)
+
+    persisted = await runs.list_recent_runs(WORKSPACE)
+    assert [run for run in persisted if run.goal_id == goal.goal_id] == [], (
+        "no pursuit Run exists for a terminal canonical Goal"
+    )
 
 
 async def test_a_goal_without_its_current_revision_refuses_fail_closed(spine: Any) -> None:

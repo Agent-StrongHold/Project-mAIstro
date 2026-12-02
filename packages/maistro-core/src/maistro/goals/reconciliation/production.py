@@ -54,6 +54,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from maistro.goals.model import TERMINAL_GOAL_STATUSES
 from maistro.goals.reconciliation.model import Goal, GoalFacts, GoalStatus
 from maistro.goals.reconciliation.reconciler import PlannedAdmission, PolicyDecision
 from maistro.goals.reconciliation.store import GoalReconciliationError
@@ -234,6 +235,16 @@ class GoalRunAdmitter:
             raise GoalPursuitUnresolvable(
                 f"canonical Goal {admission.goal_id!r} does not exist for admission "
                 f"{admission.decision_key!r}"
+            )
+        if goal.status in TERMINAL_GOAL_STATUSES:
+            # Physical admission is the last fence: a control row can trail a
+            # canonical terminal transition (crash between the two durable
+            # writes), and no pursuit Run may be created for a Goal that can
+            # no longer be pursued. Repair re-runs hit the same refusal, so
+            # the admission stays pending-and-fenced rather than executing.
+            raise GoalPursuitUnresolvable(
+                f"canonical Goal {admission.goal_id!r} is {goal.status!r}; refusing "
+                f"admission {admission.decision_key!r}"
             )
         # The control-plane admission and the canonical Run are separate
         # durable writes. If the process dies between them, repair repeats

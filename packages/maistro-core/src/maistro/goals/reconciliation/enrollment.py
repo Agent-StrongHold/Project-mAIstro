@@ -34,9 +34,16 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from maistro.goals.model import (
+    TERMINAL_GOAL_STATUSES,
+    GoalRevision,
+    GoalRevisionDraft,
+    GoalStatus,
+    GoalTransitionRecord,
+)
 from maistro.goals.model import Goal as CanonicalGoal
-from maistro.goals.model import GoalRevision, GoalRevisionDraft, GoalTransitionRecord
 from maistro.goals.reconciliation.model import Goal
+from maistro.goals.reconciliation.model import GoalStatus as ControlGoalStatus
 from maistro.goals.reconciliation.store import GoalReconciliationError, GoalReconciliationStore
 from maistro.goals.store import GoalStore
 
@@ -54,13 +61,14 @@ async def enroll_goal(reconciliation: GoalReconciliationStore, goal: CanonicalGo
     """
     existing = await reconciliation.get_goal(goal.goal_id)
     if existing is not None:
-        return existing
+        return await _fence_adopted(existing, goal, reconciliation)
     row = Goal(
         goal_id=goal.goal_id,
         workspace_id=goal.workspace_id,
         project_id=goal.project_id,
         owning_agent_id=goal.agent_id,
         revision=goal.current_revision,
+        status=_control_status(goal),
     )
     try:
         return await reconciliation.create_goal(row)
@@ -72,7 +80,35 @@ async def enroll_goal(reconciliation: GoalReconciliationStore, goal: CanonicalGo
         existing = await reconciliation.get_goal(goal.goal_id)
         if existing is None:
             raise
-        return existing
+        return await _fence_adopted(existing, goal, reconciliation)
+
+
+def _control_status(goal: CanonicalGoal) -> ControlGoalStatus:
+    """Posture a fresh control row must start in so it never outlives its
+    canonical Goal: a terminal canonical Goal enrols terminal, fencing the
+    reconciler even when the row is written after the fact."""
+    if goal.status == GoalStatus.SATISFIED:
+        return ControlGoalStatus.SETTLED
+    if goal.status in TERMINAL_GOAL_STATUSES:
+        return ControlGoalStatus.WITHDRAWN
+    return ControlGoalStatus.READY
+
+
+async def _fence_adopted(
+    existing: Goal, goal: CanonicalGoal, reconciliation: GoalReconciliationStore
+) -> Goal:
+    """Fence an adopted row when the canonical Goal it mirrors is terminal.
+
+    Adoption still never rewrites derived posture, but a non-terminal row
+    over a terminal canonical Goal is exactly the crash window that lets the
+    reconciler admit work for a Goal that can no longer be pursued, so the
+    canonical fact wins and the row is withdrawn loudly.
+    """
+    if goal.status in TERMINAL_GOAL_STATUSES and existing.status not in ControlGoalStatus.terminal():
+        return await reconciliation.cancel_goal(
+            goal.goal_id, reason=f"canonical goal {goal.status}"
+        )
+    return existing
 
 
 class EnrollingGoalStore:
@@ -148,9 +184,19 @@ class EnrollingGoalStore:
         actor: str,
         at: datetime | None = None,
     ) -> CanonicalGoal:
-        return await self._goals.transition_goal(
+        goal = await self._goals.transition_goal(
             goal_id, to_status, expected_revision=expected_revision, actor=actor, at=at
         )
+        # A terminal canonical Goal must fence the reconciliation plane in the
+        # same commit sequence, or the next sweep decides a stale READY row
+        # and admits a pursuit Run for work that can no longer happen.
+        if goal.status in TERMINAL_GOAL_STATUSES:
+            row = await self._reconciliation.get_goal(goal.goal_id)
+            if row is not None and row.status not in ControlGoalStatus.terminal():
+                await self._reconciliation.cancel_goal(
+                    goal.goal_id, reason=f"canonical goal {goal.status}"
+                )
+        return goal
 
     async def reassign_agent(
         self,
