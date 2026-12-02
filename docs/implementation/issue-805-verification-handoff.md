@@ -463,3 +463,54 @@ worker's driver-facing `final_result.json`, preserved untracked).
 No test was added or removed this round (inventory delta stays +2; no
 inventory-note change required). No `quality/*.json` row was added, removed,
 or amended.
+
+## Round 11 — verification-only recert at `d13f6bc27` (2026-12-02)
+
+Re-executed the acceptance battery at the assigned head `d13f6bc27` (exact
+starting head of this round) without assuming any earlier round's word,
+including the driver's own five deterministic checks (`check-0..4.log`, all
+green: `uv sync --locked --extra dev` ok, `ruff check .` ok, `ruff format
+--check .` 7631 files ok, production module 21 passed, suite inventory ok).
+No content change was needed; the repo tree was already clean at this head.
+
+- The previous block ("worker left uncommitted work") resolves as: the only
+  untracked path is the prior worker's driver-facing `final_result.json`,
+  reviewed and preserved untracked — it is not repo work. `git status` is
+  otherwise clean; every repo change is committed.
+- The named CI failure, `exact-debt-ledger`, re-proven green at CI's exact
+  `vulture-ratchet.yml` argv at `d13f6bc27`: `check-vulture-baseline.py
+  packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exit 0 —
+  **1210 reviewed identities == 1210 findings, unclassified 0,
+  never_allowlist 0**; both sibling steps exit 0 (`check-ratchet-provenance.py`:
+  0 violations, 55 provenance consumers; `check-shipped-surface-truth.py`:
+  matrix complete). The failure verdict remains anchored to the stale pushed
+  ref `origin/auto-805` at `5c0793693` (workers cannot push); `git fetch`
+  confirms develop tip `e8576fac1` is still the merge-base, so no sync
+  conflict exists at the branch head.
+- `quality/` and `docs/testing/inventory/baseline.json` are byte-identical to
+  develop (`git diff --numstat origin/develop -- quality/` empty; no ledger
+  amendment was needed — the gate passes without one).
+- Acceptance-named tests re-run explicitly at this head with fresh selections:
+  full goals suite 223 passed / 24 skipped; per-criterion selection 19 passed
+  (bound queued Run admission, failed-Run → replan → later success,
+  revision-bump replans ×2, composed-container reconciliation, subgoal
+  refusal, fail-closed missing revision, `TestTerminalProjection` 10,
+  create-enrolls-wakes-and-publishes); wait/blocked/wake/authorization
+  selection 28 passed (`TestBlockedGoalsSleep`, `TestBoundedSafetySweep`,
+  `TestCanonicalTriggersWake`, wake-driven wait, chosen-identity-no-bypass);
+  container-wiring seam selection 3 passed (goal-change seam activation,
+  fenced-and-idempotent composed admission, production decide-half).
+- Negative proof re-executed at this head: disabling the terminal fence in
+  `production.py` `admit()` (`if False and goal.status in
+  TERMINAL_GOAL_STATUSES:`) makes
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAIL; restored
+  byte-identical — sha256
+  `125dc4aa61373b8736e56741668404c7e0fcba10da13d13c74f01c52c4c2ddae`
+  before == after, test passes again.
+- No-second-executor re-proven: word-boundary grep for `OrchestratorRun`/
+  `GoalRun`/`AgentJob` over `packages/*/src` finds no source match;
+  `check-execution-lifecycles.py` exit 0 (19/19 classified, 3 CANONICAL).
+
+No test was added or removed this round (inventory delta stays +2; no
+inventory-note change required). No `quality/*.json` row was added, removed,
+or amended.
