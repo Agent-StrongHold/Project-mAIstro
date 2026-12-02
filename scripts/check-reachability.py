@@ -73,6 +73,22 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         # `admission_generation.py` was at the same commit; the entry returns
         # here only if that consumer is reverted.
         "packages/maistro-core/src/maistro/tasks/admission_codec.py",
+        # maistro-factory contract leaves (#2625): the productized build-system
+        # contracts (certification, dependency gates, completion measurement,
+        # provider-binding provisioning, ledger reconciliation) land as pure
+        # predicates first; the runtime consumer is a separately reviewed
+        # Factory product slice that imports them through `maistro.factory`
+        # (the #41 stage-1 pruning precedent above applies on that day).
+        # Classified per the #1893 inactive-contract-leaf precedent;
+        # classification keeps the source universe honest without expanding
+        # the reachability ratchet baseline.
+        "packages/maistro-core/src/maistro/factory/__init__.py",
+        "packages/maistro-core/src/maistro/factory/bindings.py",
+        "packages/maistro-core/src/maistro/factory/certification.py",
+        "packages/maistro-core/src/maistro/factory/completion.py",
+        "packages/maistro-core/src/maistro/factory/dependency_gates.py",
+        "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
+        "packages/maistro-core/src/maistro/factory/verdicts.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",
