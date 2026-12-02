@@ -231,3 +231,39 @@ re-opening the PR conflict and invalidating the ledger recert. This round:
   byte-identical (`git diff` empty).
 
 Inventory note unchanged this round (delta stays +2; no test added or removed).
+
+## Round 6 — develop-tip resync at merge `956b557fe` (2026-12-02)
+
+Develop advanced past the Round-5 base (`0644857f` -> tip `a51b1ad3a`: #2641 M1-E1
+canonical Event envelope convergence), re-opening the PR conflict. This round:
+
+- Merged `origin/develop` into the lane: zero overlapping paths (comm verified
+  empty), merge auto-resolved, commit `956b557fe` with parents `754494a13` and
+  `a51b1ad3a`; `git merge-base HEAD origin/develop` = `a51b1ad3a` (= develop
+  tip) — the PR-conflict block is resolved. `git diff --numstat origin/develop
+  -- quality/` is empty (no ledger rows gained or lost through the merge); the
+  lane diff vs develop stays exactly the 4 surface files.
+- The named CI failure, `exact-debt-ledger`, re-run at CI's exact
+  vulture-ratchet.yml argv (`packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'`) at the merge head: 1210 reviewed identities == 1210
+  findings, unclassified 0, never_allowlist 0, base resolves to `a51b1ad3a`,
+  exit 0 — no ledger amendment required. The job's other two steps also exit 0
+  (`check-ratchet-provenance.py`: 0 lifecycle violations, 55 provenance
+  consumers; `check-shipped-surface-truth.py`: matrix complete).
+- Post-merge battery: ruff check + format ok (7621 files); production module
+  21 passed; goals suite 223 passed / 24 skipped (unchanged vs Round 5);
+  develop's newly merged event suites pass on the merged tree
+  (`test_recovery_sink_wiring.py` + `test_container_wiring.py`: 83 passed /
+  1 skipped); suite inventory ok at 19836 (= develop tip's recorded count
+  including #2641's note deltas + the lane's documented +2);
+  execution-lifecycles 19/19 (3 CANONICAL).
+- Negative proof re-executed at the merge head with the correct node id:
+  fence removed -> `test_a_terminal_canonical_goal_refuses_physical_admission`
+  FAILS; restored byte-identical (`git diff --quiet`) and the test passes
+  again.
+- Adjacency check for #2641: the reconciliation plane composes canonical
+  events (`discovery.py`/`wiring.py` consume the canonical event publisher);
+  the goals suite passing unchanged across the event-envelope merge is the
+  cross-plane evidence.
+
+Inventory note unchanged this round (delta stays +2; no test added or removed).
