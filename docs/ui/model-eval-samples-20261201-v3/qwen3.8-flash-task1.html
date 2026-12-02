@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maistro · Fleet run overview</title>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#11151d; --panel-2:#151b25; --surface:#1a212c;
+    --line:#2a3340; --line-soft:#222b36;
+    --text:#e8eef6; --muted:#aab6c5; --faint:#7c8a9a;
+    --accent:#4c9aff;                 /* the single UI accent */
+    --accent-ink:#04101f;
+    --accent-soft:rgba(76,154,255,.14);
+    /* four fixed actor colours — colour answers "who decided this" */
+    --actor-platform:#b07cff;
+    --actor-agent:#3fb950;
+    --actor-human:#f0a03c;
+    --actor-external:#f25d8e;
+    --mono:ui-monospace,"SFMono-Regular",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --radius:10px;
+  }
+  *{box-sizing:border-box;}
+  html,body{overflow-x:hidden;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:var(--sans); font-size:16px; line-height:1.5;
+    -webkit-text-size-adjust:100%;
+  }
+  .wrap{max-width:1180px; margin:0 auto; padding:16px; }
+  a{color:var(--accent); text-decoration:underline; text-underline-offset:2px;}
+  a:focus-visible,button:focus-visible,summary:focus-visible,
+  [tabindex]:focus-visible,select:focus-visible,input:focus-visible{
+    outline:3px solid var(--accent); outline-offset:2px; border-radius:6px;
+  }
+  .mono{font-family:var(--mono); font-size:13px; letter-spacing:.2px;}
+  .kv{font-family:var(--mono); font-size:13px; color:var(--muted);
+      background:var(--panel-2); border:1px solid var(--line-soft);
+      border-radius:6px; padding:1px 6px; white-space:nowrap;}
+  .seq{font-family:var(--mono); font-size:13px; font-variant-numeric:tabular-nums;}
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+      overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+
+  /* ---------- top bar ---------- */
+  .topbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+      justify-content:space-between;padding:14px 16px;background:var(--panel);
+      border:1px solid var(--line);border-radius:var(--radius);}
+  .brand{display:flex;align-items:center;gap:12px;min-width:0;}
+  .logo{width:40px;height:40px;flex:0 0 auto;border-radius:9px;
+      background:var(--accent-soft);border:1px solid var(--accent);
+      display:grid;place-items:center;color:var(--accent);font-weight:800;
+      font-size:18px;}
+  .brand h1{font-size:20px;margin:0;line-height:1.2;}
+  .brand .sub{margin:2px 0 0;color:var(--muted);font-size:14px;}
+  .filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center;}
+  .filters label{font-size:14px;color:var(--muted);}
+  .filters select,.filters input{
+    min-height:44px;font-size:16px;color:var(--text);background:var(--surface);
+    border:1px solid var(--line);border-radius:8px;padding:0 12px;max-width:100%;}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    min-height:44px;min-width:44px;padding:0 16px;font-size:16px;font-weight:600;
+    color:var(--text);background:var(--surface);border:1px solid var(--line);
+    border-radius:8px;cursor:pointer;text-decoration:none;}
+  .btn-primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);}
+  .btn:hover{border-color:var(--accent);}
+
+  /* ---------- actor legend ---------- */
+  .legend{margin-top:14px;background:var(--panel);border:1px solid var(--line);
+      border-radius:var(--radius);padding:12px 14px;}
+  .legend h2{font-size:14px;margin:0 0 8px;color:var(--muted);
+      text-transform:uppercase;letter-spacing:.06em;font-weight:700;}
+  .legend ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:8px 18px;}
+  .legend li{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);}
+  .dot{width:12px;height:12px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 0 1px rgba(0,0,0,.4);}
+  .dot--platform{background:var(--actor-platform);}
+  .dot--agent{background:var(--actor-agent);}
+  .dot--human{background:var(--actor-human);}
+  .dot--external{background:var(--actor-external);}
+  .dot--none{background:transparent;border:2px dashed var(--faint);}
+
+  /* ---------- region faces (loading / empty / error / data) ---------- */
+  .faces{margin-top:14px;}
+  .faces h2{font-size:14px;margin:0 0 10px;color:var(--muted);
+      text-transform:uppercase;letter-spacing:.06em;font-weight:700;}
+  .faces-grid{display:grid;gap:12px;grid-template-columns:1fr;}
+  @media(min-width:680px){.faces-grid{grid-template-columns:1fr 1fr;}}
+  @media(min-width:1000px){.faces-grid{grid-template-columns:repeat(4,1fr);}}
+  .face{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+      padding:14px;display:flex;flex-direction:column;gap:10px;min-height:150px;}
+  .face .tag{align-self:flex-start;font-size:12px;font-weight:700;letter-spacing:.05em;
+      text-transform:uppercase;padding:3px 8px;border-radius:999px;border:1px solid var(--line);}
+  .tag-loading{color:var(--muted);}
+  .tag-empty{color:var(--muted);}
+  .tag-error{color:#ff9aa8;border-color:#5a2530;}
+  .tag-data{color:#9be6a8;border-color:#234a2c;}
+  .skel{height:14px;border-radius:6px;background:var(--surface);}
+  .skel.w1{width:70%;} .skel.w2{width:90%;} .skel.w3{width:50%;}
+  .face p{margin:0;font-size:15px;color:var(--muted);}
+  .face .big{font-size:16px;color:var(--text);font-weight:600;}
+  .face .stat{font-size:30px;font-weight:800;color:var(--text);line-height:1;}
+  .face .stat small{font-size:14px;color:var(--muted);font-weight:600;}
+
+  /* ---------- fleet table ---------- */
+  .fleet-head{display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;
+      justify-content:space-between;margin:22px 0 10px;}
+  .fleet-head h2{font-size:20px;margin:0;}
+  .fleet-head .meta{font-size:14px;color:var(--muted);}
+  .fleet{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;}
+
+  .colhead{display:none;}
+  @media(min-width:900px){
+    .colhead{display:grid;gap:12px;padding:8px 14px;color:var(--muted);
+      font-size:12px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+      grid-template-columns:minmax(200px,1.5fr) 132px 120px 168px minmax(150px,1fr);}
+  }
+
+  .run{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+      padding:14px;display:grid;gap:14px;}
+  @media(min-width:900px){
+    .run{grid-template-columns:minmax(200px,1.5fr) 132px 120px 168px minmax(150px,1fr);
+        align-items:start;}
+    .run .cell{display:flex;flex-direction:column;gap:6px;}
+  }
+  @media(max-width:899px){
+    .run .cell{display:flex;flex-direction:column;gap:6px;}
+    .run .cell::before{content:attr(data-label);font-size:12px;font-weight:700;
+        letter-spacing:.05em;text-transform:uppercase;color:var(--faint);}
+  }
+
+  .idline{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}
+  .ws{font-weight:700;font-size:16px;}
+  .goal{font-size:14px;color:var(--muted);margin:0;}
+  .goal a{font-size:14px;}
+
+  /* status chip — text is truth, dot colour is the deciding actor */
+  .chip{display:inline-flex;align-items:center;gap:8px;align-self:flex-start;
+      padding:6px 10px;border-radius:999px;border:1px solid var(--line);
+      background:var(--surface);font-size:14px;font-weight:600;min-height:34px;}
+  .chip .dot{width:10px;height:10px;}
+  .chip--unknown{border-style:dashed;color:var(--muted);}
+
+  .age{font-size:15px;color:var(--text);font-variant-numeric:tabular-nums;}
+  .age .lab{color:var(--faint);font-size:13px;}
+  .age--na{color:var(--muted);}
+
+  .progress{display:flex;flex-direction:column;gap:6px;}
+  .bar{height:8px;border-radius:6px;background:var(--surface);border:1px solid var(--line-soft);overflow:hidden;}
+  .bar > i{display:block;height:100%;background:var(--accent);}
+  .bar--fail > i{background:var(--actor-agent);}
+  .pcount{font-size:14px;color:var(--muted);}
+  .pcount b{color:var(--text);}
+  .fail-anchor{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;
+      font-size:14px;color:#ff9aa8;}
+  .fail-anchor .marker{width:10px;height:10px;border-radius:2px;background:var(--actor-agent);
+      transform:rotate(45deg);flex:0 0 auto;}
+  .fail-anchor a{color:#ff9aa8;}
+
+  .actions{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start;}
+  .why{width:100%;}
+  .why > summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;
+      min-height:44px;padding:0 14px;font-size:16px;font-weight:600;color:var(--text);
+      background:var(--surface);border:1px solid var(--line);border-radius:8px;}
+  .why > summary::-webkit-details-marker{display:none;}
+  .why > summary .chev{margin-left:auto;color:var(--muted);font-size:14px;}
+  .why[open] > summary{border-color:var(--accent);}
+  .why[open] > summary .chev{transform:rotate(90deg);}
+  .why-panel{margin-top:10px;padding:12px;border:1px solid var(--line);
+      border-left:4px solid var(--faint);border-radius:8px;background:var(--panel-2);}
+  .why-panel[data-actor="platform"]{border-left-color:var(--actor-platform);}
+  .why-panel[data-actor="agent"]{border-left-color:var(--actor-agent);}
+  .why-panel[data-actor="human"]{border-left-color:var(--actor-human);}
+  .why-panel[data-actor="external"]{border-left-color:var(--actor-external);}
+  .why-panel h3{margin:0 0 6px;font-size:14px;color:var(--muted);
+      text-transform:uppercase;letter-spacing:.05em;}
+  .why-panel p{margin:0 0 8px;font-size:15px;}
+  .why-panel .decider{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);}
+  .evidence{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;}
+  .evidence a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;
+      font-size:14px;border:1px solid var(--line);border-radius:8px;background:var(--surface);
+      text-decoration:none;color:var(--accent);}
+  .evidence a:hover{border-color:var(--accent);}
+
+  /* stale read — labelled, never hidden */
+  .stale{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;
+      font-size:13px;font-weight:600;color:#ffcf8a;background:rgba(240,160,60,.12);
+      border:1px solid rgba(240,160,60,.4);border-radius:6px;padding:4px 8px;}
+  .stale::before{content:"!";display:inline-grid;place-items:center;width:16px;height:16px;
+      border-radius:50%;background:#f0a03c;color:#1a1206;font-size:12px;font-weight:800;}
+
+  .note{margin-top:18px;font-size:14px;color:var(--faint);}
+  footer{margin-top:24px;padding-top:14px;border-top:1px solid var(--line);
+      color:var(--faint);font-size:14px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">m</span>
+      <div>
+        <h1>maistro · Fleet run overview</h1>
+        <p class="sub">Operator console — workflow runs across all workspaces</p>
+      </div>
+    </div>
+    <div class="filters" role="group" aria-label="Fleet filters">
+      <label for="f-ws">Workspace</label>
+      <select id="f-ws">
+        <option>All workspaces</option>
+        <option>billing-sync</option><option>onboarding</option>
+        <option>research</option><option>payments</option>
+        <option>compliance</option><option>build</option>
+        <option>legacy-migration</option>
+      </select>
+      <label for="f-status">Status</label>
+      <select id="f-status">
+        <option>Any status</option>
+        <option>created</option><option>queued</option><option>running</option>
+        <option>waiting</option><option>paused</option>
+        <option>completed</option><option>failed</option>
+        <option>cancelled</option><option>timed_out</option>
+      </select>
+      <button type="button" class="btn btn-primary">Apply</button>
+    </div>
+  </header>
+
+  <section class="legend" aria-labelledby="legend-h">
+    <h2 id="legend-h">Who decided this — actor colour key</h2>
+    <ul>
+      <li><span class="dot dot--platform" aria-hidden="true"></span> platform</li>
+      <li><span class="dot dot--agent" aria-hidden="true"></span> agent</li>
+      <li><span class="dot dot--human" aria-hidden="true"></span> human</li>
+      <li><span class="dot dot--external" aria-hidden="true"></span> external-service</li>
+      <li><span class="dot dot--none" aria-hidden="true"></span> no decision recorded</li>
+    </ul>
+  </section>
+
+  <section class="faces" aria-labelledby="faces-h">
+    <h2 id="faces-h">Data region states — every region wears exactly one face</h2>
+    <div class="faces-grid">
+      <div class="face" role="group" aria-label="Loading state preview">
+        <span class="tag tag-loading">Loading</span>
+        <div class="skel w1"></div><div class="skel w2"></div><div class="skel w3"></div>
+        <p>Fetching fleet snapshot… <span class="kv">cursor=0</span></p>
+      </div>
+      <div class="face" role="group" aria-label="Empty state preview">
+        <span class="tag tag-empty">Empty</span>
+        <p class="big">No runs match this filter</p>
+        <p>Try clearing the workspace or status filter.</p>
+        <a href="#f-ws" class="btn">Clear filters</a>
+      </div>
+      <div class="face" role="group" aria-label="Error state preview">
+        <span class="tag tag-error">Error</span>
+        <p class="big">Fleet snapshot unavailable</p>
+        <p>Upstream returned an error. <span class="kv">code=503</span> <span class="kv">trace=a91f</span></p>
+        <button type="button" class="btn btn-primary">Retry</button>
+      </div>
+      <div class="face" role="group" aria-label="Data state preview">
+        <span class="tag tag-data">Data</span>
+        <p class="stat">10 <small>runs</small></p>
+        <p><span class="seq">5</span> nonterminal · <span class="seq">4</span> terminal · <span class="seq">1</span> status not recorded</p>
+      </div>
+    </div>
+  </section>
+
+  <div class="fleet-head">
+    <h2 id="fleet-h">Runs</h2>
+    <span class="meta">Read as of <span class="mono">2024-06-11T14:22:07Z</span></span>
+  </div>
+
+  <ul class="fleet" aria-labelledby="fleet-h">
+    <li class="colhead" aria-hidden="true">
+      <span>Run / workspace / goal</span><span>Status</span><span>Age</span>
+      <span>Node progress</span><span>Actions</span>
+    </li>
+
+    <!-- 1 · created -->
+    <li class="run" aria-label="Run 7f2a91c, workspace billing-sync, status created">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">7f2a91c</span><span class="ws">billing-sync</span></div>
+        <p class="goal">Goal: <a href="#goal-3301">Close Q3 ledger</a> <span class="kv">goal=3301</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--platform" aria-hidden="true"></span>created</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 12s</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Not started</span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-7f2a91c" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 2 · queued -->
+    <li class="run" aria-label="Run b41d0e7, workspace onboarding, status queued">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">b41d0e7</span><span class="ws">onboarding</span></div>
+        <p class="goal">Goal: <a href="#goal-2210">Provision sandbox</a> <span class="kv">goal=2210</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--platform" aria-hidden="true"></span>queued</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 48s</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Position <span class="seq">3</span> in queue</span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-b41d0e7" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 3 · running, with failed-attempt anchor -->
+    <li class="run" aria-label="Run c93f2a1, workspace research, status running, node ingest failed at attempt 3">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">c93f2a1</span><span class="ws">research</span></div>
+        <p class="goal">Goal: <a href="#goal-1180">Summarize corpus</a> <span class="kv">goal=1180</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--agent" aria-hidden="true"></span>running</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 1m 20s</span></div>
+      <div class="cell" data-label="Node progress">
+        <div class="progress">
+          <div class="bar"><i style="width:58%"></i></div>
+          <span class="pcount"><b class="seq">7/12</b> nodes done</span>
+          <span class="fail-anchor">
+            <span class="marker" aria-hidden="true"></span>
+            <span>failed at <span class="kv">node=ingest</span> <span class="kv">attempt=3</span></span>
+            <a href="#attempt-c93f2a1-ingest-3">View attempt evidence</a>
+          </span>
+        </div>
+      </div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-c93f2a1" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 4 · waiting, stale read labelled -->
+    <li class="run" aria-label="Run d18b6f4, workspace payments, status waiting, evidence may be stale">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">d18b6f4</span><span class="ws">payments</span></div>
+        <p class="goal">Goal: <a href="#goal-4402">Reconcile batch</a> <span class="kv">goal=4402</span></p>
+        <span class="stale">Run evidence may be stale</span>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--external" aria-hidden="true"></span>waiting</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 6m 30s</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Held at <span class="kv">node=bank-callback</span></span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions">
+          <details class="why">
+            <summary>Why waiting? <span class="chev" aria-hidden="true">›</span></summary>
+            <div class="why-panel" data-actor="external">
+              <h3>Reason</h3>
+              <p>Run is blocked at <span class="kv">node=bank-callback</span> awaiting the settlement
+                 service's confirmation webhook, which has not arrived.</p>
+              <p class="decider"><span class="dot dot--external" aria-hidden="true"></span>
+                 Next decision owner: external-service (settlement).</p>
+              <div class="evidence">
+                <a href="#ev-d18b6f4-1">Evidence: last poll <span class="kv">t=14:15Z</span></a>
+                <a href="#ev-d18b6f4-2">Evidence: callback log</a>
+              </div>
+            </div>
+          </details>
+          <a href="#run-d18b6f4" class="btn">Open run</a>
+        </div>
+      </div>
+    </li>
+
+    <!-- 5 · paused -->
+    <li class="run" aria-label="Run e77c3d2, workspace compliance, status paused">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">e77c3d2</span><span class="ws">compliance</span></div>
+        <p class="goal">Goal: <a href="#goal-9007">Review policy diff</a> <span class="kv">goal=9007</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--human" aria-hidden="true"></span>paused</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 14m 05s</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Held at <span class="kv">node=policy-approval</span></span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions">
+          <details class="why">
+            <summary>Why paused? <span class="chev" aria-hidden="true">›</span></summary>
+            <div class="why-panel" data-actor="human">
+              <h3>Reason</h3>
+              <p>Paused by reviewer <span class="kv">user=r.okafor</span> at
+                 <span class="kv">node=policy-approval</span>; the diff requires a manual approve/reject.</p>
+              <p class="decider"><span class="dot dot--human" aria-hidden="true"></span>
+                 Next decision owner: human reviewer.</p>
+              <div class="evidence">
+                <a href="#ev-e77c3d2-1">Evidence: pause event <span class="kv">t=14:08Z</span></a>
+                <a href="#ev-e77c3d2-2">Evidence: policy diff</a>
+              </div>
+            </div>
+          </details>
+          <a href="#run-e77c3d2" class="btn">Open run</a>
+        </div>
+      </div>
+    </li>
+
+    <!-- 6 · completed -->
+    <li class="run" aria-label="Run f02a8b9, workspace research, status completed">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">f02a8b9</span><span class="ws">research</span></div>
+        <p class="goal">Goal: <a href="#goal-1179">Summarize corpus</a> <span class="kv">goal=1179</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--agent" aria-hidden="true"></span>completed</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 2h 11m</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount"><b class="seq">12/12</b> nodes done</span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-f02a8b9" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 7 · failed -->
+    <li class="run" aria-label="Run a59e1c3, workspace build, status failed">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">a59e1c3</span><span class="ws">build</span></div>
+        <p class="goal">Goal: <a href="#goal-6620">Publish artifact</a> <span class="kv">goal=6620</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--agent" aria-hidden="true"></span>failed</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 35m</span></div>
+      <div class="cell" data-label="Node progress">
+        <div class="progress">
+          <div class="bar bar--fail"><i style="width:66%"></i></div>
+          <span class="pcount"><b class="seq">8/12</b> nodes done</span>
+          <span class="fail-anchor">
+            <span class="marker" aria-hidden="true"></span>
+            <span>failed at <span class="kv">node=test-suite</span> <span class="kv">attempt=2</span></span>
+            <a href="#attempt-a59e1c3-test-suite-2">View attempt evidence</a>
+          </span>
+        </div>
+      </div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-a59e1c3" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 8 · cancelled -->
+    <li class="run" aria-label="Run 2cd47e8, workspace onboarding, status cancelled">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">2cd47e8</span><span class="ws">onboarding</span></div>
+        <p class="goal">Goal: <a href="#goal-2209">Provision sandbox</a> <span class="kv">goal=2209</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--human" aria-hidden="true"></span>cancelled</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 1h 02m</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Stopped at <span class="kv">node=create-tenant</span></span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-2cd47e8" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 9 · timed_out -->
+    <li class="run" aria-label="Run 9ab30f6, workspace payments, status timed out">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">9ab30f6</span><span class="ws">payments</span></div>
+        <p class="goal">Goal: <a href="#goal-4401">Reconcile batch</a> <span class="kv">goal=4401</span></p>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip"><span class="dot dot--platform" aria-hidden="true"></span>timed_out</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age"><span class="lab">since last transition</span> 3h 40m</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Deadline exceeded at <span class="kv">node=settle</span></span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions"><a href="#run-9ab30f6" class="btn">Open run</a></div>
+      </div>
+    </li>
+
+    <!-- 10 · status not recorded + stale read -->
+    <li class="run" aria-label="Run 4e0c7d1, workspace legacy-migration, status not recorded, evidence may be stale">
+      <div class="cell" data-label="Run">
+        <div class="idline"><span class="mono">4e0c7d1</span><span class="ws">legacy-migration</span></div>
+        <p class="goal">Goal: <a href="#goal-7700">Backfill archive</a> <span class="kv">goal=7700</span></p>
+        <span class="stale">Run evidence may be stale</span>
+      </div>
+      <div class="cell" data-label="Status">
+        <span class="chip chip--unknown"><span class="dot dot--none" aria-hidden="true"></span>Status not recorded</span>
+      </div>
+      <div class="cell" data-label="Age"><span class="age age--na"><span class="lab">since last transition</span> Age not recorded</span></div>
+      <div class="cell" data-label="Node progress"><span class="pcount">Progress not recorded</span></div>
+      <div class="cell" data-label="Actions">
+        <div class="actions">
+          <a href="#run-4e0c7d1" class="btn">Open run</a>
+          <button type="button" class="btn">Refresh evidence</button>
+        </div>
+      </div>
+    </li>
+  </ul>
+
+  <p class="note">Statuses are shown exactly as recorded by the platform. Rows are never
+     re-derived, guessed, or auto-completed client-side; where a status is absent the literal
+     text “Status not recorded” is shown, and stale reads are labelled in place rather than hidden.</p>
+
+  <footer>maistro operator console · 12px minimum type · one accent colour · motion only on user action</footer>
+</div>
+</body>
+</html>

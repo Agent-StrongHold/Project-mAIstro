@@ -142,6 +142,11 @@ CORE_PUBLIC_SURFACE = [
     # over the M2 sandbox substrate (digests, snapshots, forks, warm pool).
     # Pure-library surface, no extras required.
     "maistro.eval_workspace",
+    # maistro-factory machine contracts (#2625): the productized build-system
+    # predicates (certification, dependency gates, completion measurement,
+    # provider-binding provisioning, ledger reconciliation). Pure-library
+    # surface — stdlib-only imports, so the bare tier asserts the import.
+    "maistro.factory",
     "maistro.governance",
     "maistro.integrations",
     "maistro.interop",
