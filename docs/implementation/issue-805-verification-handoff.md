@@ -174,3 +174,34 @@ Repair executed (this round):
 Evidence for this round is in the validation log below (ruff, targeted pytest, both
 suite-inventory gates, vulture per-identity ledger at CI's exact arguments, execution
 lifecycles).
+
+## Round 4 — independent recertification at `da299f058` (2026-12-02)
+
+Verifier-driver checks all green (ruff check/format, 21 production tests, suite
+inventory). Fresh re-execution of every gate at this exact head, including the
+negative proof the verifier could not run:
+
+- develop tip fully merged: `git merge-base HEAD origin/develop` = `8f7cbf77c`
+  (= origin/develop tip) — the PR-conflict block is resolved; lane diff vs develop
+  is exactly the 4 surface files, `quality/` numstat-empty vs develop.
+- `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'` (CI's exact quality.yml:1691 argv): 1210 == 1210, exit 0 —
+  the `exact-debt-ledger` failure is confirmed fixed with no ledger amendment.
+- radon 124 == 124; reachability 1545/79 with 27 disposition groups OK; wiring
+  reads ledger matches; execution lifecycles 19 (3 CANONICAL); promotion surface
+  ok; durable tables 131; OwnedStore + agent store-write gates ok; both
+  suite-inventory gates (maistro-core/tests, hive-conductor/backend/tests) ok;
+  mypy clean on `packages/maistro-core/src/maistro/goals`.
+- Suites: goals 223 passed / 24 skipped; production module 21 passed; cadence
+  16 passed; subgoal/lineage selection 10 passed / 1 skipped.
+- Negative proof (not assumed from Round 3, re-executed): with the terminal fence
+  block removed from `GoalRunAdmitter.admit`,
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAILS; restored
+  byte-identical (cp backup, `git diff` empty) and the full 21 pass again.
+- Production composition re-read at this head: `container.py:3049-3058` wires the
+  durable store + `FactDrivenReconciliationPolicy` + `GoalRunAdmitter`;
+  `container.py:3393` wraps the canonical store in `CanonicalGoalChangeBridge`
+  below `ScopedGoalStore` — enrollment of every committed Goal change (chat or
+  not) with authorization unchanged.
+
+Inventory note unchanged this round (delta stays +2; no test added or removed).
