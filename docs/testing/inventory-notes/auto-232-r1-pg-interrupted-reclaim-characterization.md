@@ -63,3 +63,33 @@ Re-proved against the canonical durability target on this round's environment
   fresh replica's recovery pool (`recovery_pool`), which the first round built
   inline without keeping a reference — pure resource hygiene, no behavioral
   change; the full battery above ran with this fix in place.
+
+## Verification round 3 (recert, job 118d7959, head 4f2ea7c4a4eaf26b452d29de15010efa3c000339 == develop base)
+
+Independent re-run on this round's environment (pgvector:pgvector:pg18,
+`auto-232-validation-pg` on 127.0.0.1:15932, migrated to alembic head `075` =
+this tree's head; `uv sync --locked --extra dev` before any gate was trusted):
+
+- Collected node IDs (6, unchanged): `test_recovery_tick_rediscovers_reclaim_committed_before_reconcile[memory|sqlite|postgres]`,
+  `test_explicit_recovered_reconcile_parks_same_reclaimed_evidence[memory|sqlite|postgres]`.
+- No DSN: 4 passed, 2 skipped — skip reason is the standard
+  "MAISTRO_TEST_PG_DSN is not set" environmental gate only.
+- With `MAISTRO_TEST_PG_DSN`: **6 passed, 0 skipped** — both named nodes hold
+  on memory, SQLite, and the real `PgRunStore` with fresh per-process pools
+  and independent committed reads.
+- Full `packages/maistro-core/tests/runs -q` with DSN: **2106 passed,
+  4 skipped** in 166s — identical counts to round 2 at this SHA.
+- Fail-before/pass-after re-proven on the postgres leg: a temporary `return 0`
+  at the top of `Container._reconcile_unreconciled_terminal_attempts`
+  (disabling the P5a replay half) FAILED
+  `test_recovery_tick_rediscovers_reclaim_committed_before_reconcile[postgres]`;
+  reverted, both postgres nodes pass again (`2 passed`). No production diff
+  remains (`git status` clean apart from this note).
+- `uv run ruff check .` and `uv run ruff format --check .`: clean (7555 files).
+- `python scripts/check-suite-inventory.py` (CI invocation): ok — 21 suites
+  match the recorded inventory, 38752 unique node IDs.
+
+R1 boundary remains honored at this head: fixture/test-boundary change only,
+no production change, no subprocess harness, no xfail/skip/inversion. Parent
+acceptance items staged to R2–R5 (activation, RUNNING-worker kill, replica
+proof) stay blocked per the #232 dispatch scope and are not claimed here.
