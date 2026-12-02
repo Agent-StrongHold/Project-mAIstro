@@ -100,6 +100,17 @@ class GoalReconciliationStore(Protocol):
         """Durably cancel a Goal; fences admission across restarts."""
         ...
 
+    async def settle_goal(self, goal_id: str) -> Goal:
+        """Durably record the Goal authority's satisfied decision (#804).
+
+        Unfenced like `cancel_goal` and for the same reason: a canonical
+        terminal transition is an external authoritative fact, not a
+        reconciler decision, so it never waits on the claim/lease the
+        reconciler's own writes answer to. Terminal rows are idempotent
+        no-ops — the projection can be replayed by an at-least-once caller.
+        """
+        ...
+
     async def non_terminal_goals(self) -> list[Goal]:
         """Goals the control loop still owns (restart reconstruction)."""
         ...
@@ -242,6 +253,22 @@ class InMemoryGoalStore:
                 update={
                     "status": GoalStatus.WITHDRAWN,
                     "cancelled_reason": reason,
+                    "awake_after": None,
+                    "updated_at": _utcnow(),
+                }
+            )
+            self._goals[goal_id] = goal
+            self._claims.pop(goal_id, None)
+            return goal
+
+    async def settle_goal(self, goal_id: str) -> Goal:
+        async with self._lock:
+            goal = self._require_goal(goal_id)
+            if goal.status in GoalStatus.terminal():
+                return goal
+            goal = goal.model_copy(
+                update={
+                    "status": GoalStatus.SETTLED,
                     "awake_after": None,
                     "updated_at": _utcnow(),
                 }
@@ -729,6 +756,23 @@ class SqliteGoalStore:
         goal = await self.get_goal(goal_id)
         assert goal is not None
         return goal
+
+    async def settle_goal(self, goal_id: str) -> Goal:
+        goal = await self.get_goal(goal_id)
+        if goal is None:
+            raise GoalReconciliationError(f"unknown Goal {goal_id!r}")
+        if goal.status in GoalStatus.terminal():
+            return goal
+        await self._conn.execute(
+            """UPDATE goals SET status = 'settled', awake_after = NULL, updated_at = ?
+               WHERE goal_id = ?""",
+            (_iso(_utcnow()), goal_id),
+        )
+        await self._conn.execute("DELETE FROM goal_claims WHERE goal_id = ?", (goal_id,))
+        await self._conn.commit()
+        settled = await self.get_goal(goal_id)
+        assert settled is not None
+        return settled
 
     async def non_terminal_goals(self) -> list[Goal]:
         async with self._conn.execute(
