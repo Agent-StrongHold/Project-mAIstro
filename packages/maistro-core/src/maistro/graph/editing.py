@@ -39,7 +39,7 @@ canonical ``Goal -> Graph -> Run -> NodeRun -> Attempt``.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -362,10 +362,13 @@ class GraphCandidate:
         return self.graph.content_hash
 
 
-CandidateProducer = Any  # Callable[[Graph, int], Sequence[GraphCandidate]]
+# Real Callable aliases, not ``= Any`` placeholders: the core compatibility
+# fitness gate (test_import_boundaries) refuses unreviewed public ``X = Any``
+# aliases, and these types carry the actual protocol shape the modes rely on.
+CandidateProducer = Callable[[Graph, int], Sequence[GraphCandidate]]
 """``(incumbent, n) -> candidates``: pluggable generation for evolve/hill-climb."""
 
-Objective = Any  # Callable[[Graph], float]
+Objective = Callable[[Graph], float]
 """``(graph) -> score``: pluggable evaluation. Higher is better."""
 
 
