@@ -36,7 +36,7 @@ from maistro.goals.reconciliation import (
 from maistro.goals.store import InMemoryGoalStore as CanonicalInMemoryGoalStore
 from maistro.runs.consumption import CONSUMABLE_SOURCES
 from maistro.runs.goal_context import goal_context_of
-from maistro.runs.model import RunStatus
+from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE, GOAL_RECONCILIATION_SOURCE
 from maistro.runs.store import InMemoryRunStore
 from maistro.types.config import AgentConfig
@@ -44,6 +44,10 @@ from maistro.types.config import AgentConfig
 WORKSPACE = "ws-goal-production"
 PROJECT = "proj-goal-production"
 AGENT = "goal-agent"
+
+_GOAL_ID = "g-scenario"
+"""The scenario Goal's pre-minted identity: the same id the #1823 boundary
+would record durably before its first write."""
 
 DRAFT = GoalRevisionDraft(desired_state="Publish the milestone release notes", author=AGENT)
 
@@ -398,9 +402,6 @@ async def test_the_composed_container_reconciles_a_goal_into_a_canonical_run() -
             draft=DRAFT,
             goal_id="g-composed",
         )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
-        )
 
         assert await container.reconcile_goals() == 1
 
@@ -431,9 +432,6 @@ async def test_crash_after_run_insert_replays_one_canonical_run() -> None:
             agent_id=AGENT,
             draft=DRAFT,
             goal_id="g-restart-replay",
-        )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
         )
 
         class CrashAfterPhysicalAdmission:
@@ -492,9 +490,6 @@ async def test_reopened_container_sweep_repairs_the_lapsed_physical_admission(
             workspace_id=WORKSPACE, project_id=project_id, agent_id=AGENT, draft=DRAFT
         )
         control = first.goal_reconciliation_store
-        await control.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=project_id)
-        )
         claim = await control.claim(goal.goal_id, holder="lost-worker", ttl=ttl, now=start)
         assert claim is not None
         admission, created = await control.admit(
@@ -535,9 +530,6 @@ async def test_the_consumer_drives_the_admitted_pursuit_through_the_lineage() ->
             draft=DRAFT,
             goal_id="g-lineage",
         )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
-        )
         assert await container.reconcile_goals() == 1
 
         queued = await container.run_store.list_by_status(RunStatus.QUEUED)
@@ -572,9 +564,6 @@ async def test_a_goal_revision_bump_replans_under_a_new_decision_key() -> None:
             draft=DRAFT,
             goal_id="g-replan",
         )
-        await container.goal_reconciliation_store.create_goal(
-            Goal(goal_id=goal.goal_id, workspace_id=WORKSPACE, project_id=PROJECT)
-        )
         assert await container.reconcile_goals() == 1
         assert await container.reconcile_goals() == 0, "parked: no wake, no work"
 
@@ -602,5 +591,118 @@ async def test_a_goal_revision_bump_replans_under_a_new_decision_key() -> None:
         assert revision_two[0].graph.materialize().nodes[0].parameters["task"] == (
             "Publish the RC announcement"
         )
+    finally:
+        await container.aclose()
+
+
+# --- the failed-Run -> replan -> later-success scenario (#805 acceptance) ------
+
+
+async def _run_terminal_wake(container: Container, run_id: str) -> None:
+    """The canonical `run.terminal` change, recorded as the wake fact it is.
+
+    Production maps a terminal Run's canonical Event through
+    ``GOAL_WAKE_PATTERNS`` (``EventWakeBridge``) into exactly this durable
+    fact — reason RUN_TERMINAL, the event id as correlation. The scenario
+    records the same fact through the same store seam with a deterministic
+    correlation derived from the Run's identity.
+    """
+    created = await container.goal_reconciliation_store.record_wake(
+        _GOAL_ID,
+        reason=WakeReason.RUN_TERMINAL,
+        correlation_id=f"run-terminal:{run_id}",
+        unblocks=True,
+    )
+    assert created is not None, "a terminal Run's event is a new canonical change"
+
+
+async def test_a_failed_run_replans_and_a_later_run_earns_success() -> None:
+    """#805's scenario: failed Run -> replan -> later success.
+
+    One Goal, three canonical moments. The first pursuit Run fails: that is
+    evidence for reconciliation, not a terminal Goal failure — the spine's
+    own disposition write terminalizes it (FAILED cascades the open NodeRun,
+    exactly what a consumer failure does). The terminal event replans under
+    a new decision key; the new Run binds the same Goal identity and the
+    failed Run's row, NodeRun and Attempt evidence survive untouched. The
+    later Run is executed by the real consumer tick and earns completion.
+    Nothing in any Run outcome moves Goal state: the control row and the
+    canonical Goal are exactly where the desired-state authority left them.
+    """
+    container, project_id = await _container()
+    try:
+        goal = await container.goal_store.create_goal(
+            workspace_id=WORKSPACE,
+            project_id=project_id,
+            agent_id=AGENT,
+            draft=DRAFT,
+            goal_id=_GOAL_ID,
+        )
+        # No manual control-row write: enrollment is production composition.
+        assert await container.goal_reconciliation_store.get_goal(_GOAL_ID) is not None
+
+        # 1. First pursuit, with the physical lineage a consumer claim creates.
+        assert await container.reconcile_goals() == 1
+        queued = await container.run_store.list_by_status(RunStatus.QUEUED)
+        (first,) = [run for run in queued if run.goal_id == _GOAL_ID]
+        assert first.goal_revision == 1
+
+        await container.run_store.transition_run(first.run_id, RunStatus.RUNNING)
+        (node_id,) = [node.node_id for node in first.graph.materialize().nodes]
+        node_run = await container.run_store.create_node_run(first.run_id, node_id=node_id)
+        await container.run_store.transition_node_run(node_run.node_run_id, RunStatus.QUEUED)
+        await container.run_store.transition_node_run(node_run.node_run_id, RunStatus.RUNNING)
+        attempt = await container.run_store.create_attempt(node_run.node_run_id)
+        await container.run_store.transition_attempt(attempt.attempt_id, AttemptStatus.RUNNING)
+
+        # The execution domain reports failure: the spine's disposition write.
+        failed = await container.run_store.transition_run(
+            first.run_id, RunStatus.FAILED, error="delegation target unavailable"
+        )
+        assert failed.status is RunStatus.FAILED
+        failed_nodes = await container.run_store.list_node_runs(first.run_id)
+        assert len(failed_nodes) == 1
+        failed_attempts = await container.run_store.list_attempts(node_run.node_run_id)
+        assert len(failed_attempts) == 1
+
+        # 2. The failed Run is evidence: its terminal event replans.
+        await _run_terminal_wake(container, first.run_id)
+        assert await container.reconcile_goals() == 1
+
+        queued = await container.run_store.list_by_status(RunStatus.QUEUED)
+        pursuits = [run for run in queued if run.goal_id == _GOAL_ID]
+        assert len(pursuits) == 1, "the replan admitted exactly the new work"
+        second = pursuits[0]
+        assert second.run_id != first.run_id
+        assert second.goal_id == first.goal_id, "same Goal identity across the replan"
+        assert second.goal_revision == first.goal_revision
+
+        # Prior execution evidence is preserved, not rewritten by the replan.
+        still_failed = await container.run_store.get_run(first.run_id)
+        assert still_failed is not None and still_failed.status is RunStatus.FAILED
+        assert still_failed.error == "delegation target unavailable"
+        assert await container.run_store.list_node_runs(first.run_id) == failed_nodes
+        assert await container.run_store.list_attempts(node_run.node_run_id) == failed_attempts
+
+        # 3. The later Run succeeds through the real consumer tick.
+        accounting = await container.execute_admitted_runs_accounting()
+        assert accounting.attempted == 1 and accounting.succeeded == 1, (
+            "the consumer owns the pursuit source and executed the replanned Run"
+        )
+        done = await container.run_store.get_run(second.run_id)
+        assert done is not None and done.status is RunStatus.COMPLETED
+        done_nodes = await container.run_store.list_node_runs(second.run_id)
+        assert len(done_nodes) >= 1
+        (done_attempt,) = await container.run_store.list_attempts(done_nodes[0].node_run_id)
+        assert done_attempt.status.value == "completed"
+
+        # A successful Run is evidence, not Goal completion: neither the
+        # control row nor the canonical Goal moved because a Run went terminal.
+        row = await container.goal_reconciliation_store.get_goal(_GOAL_ID)
+        assert row is not None and row.status is not GoalStatus.SETTLED
+        canonical = await container.goal_store.get_goal(goal.goal_id)
+        assert canonical is not None and canonical.status == "active"
+        view = await container.goal_reconciliation_store.reconciliation_view(_GOAL_ID)
+        assert view is not None and view["admissions_total"] == 2
     finally:
         await container.aclose()

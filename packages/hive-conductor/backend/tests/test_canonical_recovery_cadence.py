@@ -23,9 +23,6 @@ from pydantic import BaseModel
 
 from maistro.container import Container, create_container
 from maistro.goals.reconciliation import (
-    Goal as ReconciliationGoal,
-)
-from maistro.goals.reconciliation import (
     WakeReason,
 )
 from maistro.graph import Graph, Node
@@ -439,6 +436,8 @@ async def _durable_goal(container: Container, goal_id: str) -> str:
     """A canonical Goal plus its reconciliation control row, on SQLite."""
     from maistro.goals.model import GoalRevisionDraft
 
+    # Committing through the Container's goal_store enrolls the control row
+    # (#805 production composition) — no manual control-row write here.
     canonical = await container.goal_store.create_goal(
         workspace_id="hive-canonical-recovery",
         project_id=await _root_project_id(container),
@@ -447,13 +446,6 @@ async def _durable_goal(container: Container, goal_id: str) -> str:
             desired_state="Ship the milestone release notes", author="goal-agent"
         ),
         goal_id=goal_id,
-    )
-    await container.goal_reconciliation_store.create_goal(
-        ReconciliationGoal(
-            goal_id=goal_id,
-            workspace_id="hive-canonical-recovery",
-            project_id=canonical.project_id,
-        )
     )
     return canonical.goal_id
 

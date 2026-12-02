@@ -39,6 +39,7 @@ from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
 from maistro.events.wiring import CanonicalProjection
 from maistro.goals.authorization import ScopedGoalStore
+from maistro.goals.reconciliation.enrollment import EnrollingGoalStore
 from maistro.goals.reconciliation.production import (
     FactDrivenReconciliationPolicy,
     GoalRunAdmitter,
@@ -3043,6 +3044,15 @@ async def create_container(
         # plane lives beside the Runs it reconciles, so a restart answers from
         # the same database the Runs do (M3 #806).
         goal_reconciliation_store = await wire_goal_reconciliation(pg_pool=pg_pool, db_pool=db_pool)
+        # #805 enrollment, the one production writer of reconciliation control
+        # rows: every canonical Goal this Container commits — the #1823
+        # interview boundary through `goal_reader`, the canonical service, any
+        # direct writer — is mirrored into the control plane, so the Workspace
+        # Agent's reconciliation loop can enumerate and decide it without a
+        # chat session. Transparent for reads and authorization; the control
+        # row carries the canonical Goal's own lineage, never caller-supplied
+        # identity, so no creation route broadens what reconciliation sees.
+        goal_store = EnrollingGoalStore(goal_store, goal_reconciliation_store)
         # The #805 decide-half, production composition: the fact-driven policy
         # answers each claimed Goal's consultation from durable facts, and the
         # admitter fulfils a run admission through the same admission seam as

@@ -375,6 +375,7 @@ class TestTheOtherTwoBackendsAreUnchanged:
         on the SQLite tier."""
         from maistro.goals import GoalRevisionDraft
         from maistro.goals.pg_store import PgGoalStore
+        from maistro.goals.reconciliation.enrollment import EnrollingGoalStore
 
         # Reset to bare inside the fixture's schema: each test starts from one
         # fresh canonical schema, so the qualified drop re-states the premise
@@ -390,7 +391,10 @@ class TestTheOtherTwoBackendsAreUnchanged:
 
         container = await wire(_config(), pg_pool=pg_pool)
 
-        assert isinstance(container.goal_store, PgGoalStore)
+        # #805 enrollment composes the wrapper over the store the backend
+        # selected; the durable PostgreSQL store sits underneath it.
+        assert isinstance(container.goal_store, EnrollingGoalStore)
+        assert isinstance(container.goal_store.canonical_store, PgGoalStore)
         goal = await container.goal_store.create_goal(
             workspace_id="ws-events",
             project_id="prj-events",

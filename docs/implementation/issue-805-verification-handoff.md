@@ -98,3 +98,38 @@ Next actions for the campaign:
 
 Scratch verification worktree `/home/dev/Git/worktrees/verify-805-develop` (detached at
 `7ad2e42`, read-only, no commits) may be pruned after review.
+
+## Round 2 (2026-12-02, lane head 2447d95 + develop merge 71811a6d) — F1/F4 resolved
+
+The prescribed develop-sync resolution was executed: `origin/develop` (exactly the declared
+base `71811a6d39df`) merged into `auto-805` with zero conflicts (merge commit `df0b28839`),
+bringing the landed `maistro.goals` + reconciliation substrate into the lane. The findings
+were then re-validated against the merged tree and repaired in place:
+
+- **F1 (enrollment gap) — RESOLVED.** New production writer of reconciliation control rows:
+  `maistro/goals/reconciliation/enrollment.py` (`enroll_goal` adopt-not-overwrite idempotent
+  mirror + `EnrollingGoalStore` transparent `GoalStore` wrapper), composed once in
+  `create_container` over the wired `goal_store`. Every creation route — the #1823 interview
+  boundary via `goal_reader` (`ScopedGoalStore` over the wrapper; the engine resolves exactly
+  this), the canonical service, direct writers — now lands the control row, so #1823 Goals
+  and canonical-service Goals enter the same reconciliation decision path. Authorization is
+  unchanged (the wrapper sits beneath `ScopedGoalStore`/WorkspaceAuthorizer and carries the
+  canonical Goal's own lineage, never caller-supplied identity).
+- **F4 (failed-Run scenario) — RESOLVED.** `test_a_failed_run_replans_and_a_later_run_earns_success`
+  in `test_goal_reconciliation_production.py`: claim lineage + spine disposition FAILED ->
+  `run.terminal` wake -> replan on the same Goal identity with prior evidence intact -> the
+  replanned Run executed by the real consumer tick to earned completion -> no Run outcome
+  moves Goal state.
+- **F2 (PG control-plane twin) — unchanged, #806-owned** (wiring warns loudly; documented
+  tracked follow-up). **F3 (delegated-Subgoal decomposition) — unchanged, deliberately
+  deferred with a loud refusal** (`GoalDelegationUnsupported`; decomposition is the planner's
+  desired-state language, store-level lineage/ accountability fully tested). **F5 (wake
+  bridge production wiring) — unchanged, #806-owned** pending canonical event producers.
+
+Evidence (all executed at the merged head): goals suite 192 passed/24 skipped; runs suite
+1692 passed; events suite 480 passed; hive-conductor backend 4769 passed (3 cadence tests
+updated to drop now-obsolete manual control-row writes); ruff check/format clean repo-wide;
+mypy clean (980 files); `check-execution-lifecycles.py` OK (19 lifecycles, 3 CANONICAL,
+unchanged vs base); `check-suite-inventory.py` OK with the new note
+`docs/testing/inventory-notes/805-goal-reconciliation-enrollment.md` (+10 node IDs);
+`check-durable-table-inventory.py` OK.
