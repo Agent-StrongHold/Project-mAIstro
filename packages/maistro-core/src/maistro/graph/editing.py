@@ -596,6 +596,52 @@ class GraphEditor:
             request, candidate, mode=GraphEditMode.DIRECT, score_before=None, score_after=None
         )
 
+    # -- shared search-mode scaffolding ---------------------------------------
+
+    def _search_incumbent(
+        self,
+        request: GraphEditRequest,
+        *,
+        mode: GraphEditMode,
+        adjective: str,
+        verb: str,
+    ) -> Graph:
+        """Precondition fence shared by the Workspace-scoped search modes.
+
+        Both search modes refuse Goal-scoped work, need a filed Graph to
+        improve, and need a configured producer; this states each refusal
+        once, so the modes cannot drift apart on what a search requires.
+        """
+        if request.scope is GraphEditScope.GOAL:
+            raise GraphEditRefused(
+                mode.value,
+                f"{adjective} search is not Goal-local: run it Workspace-scoped, or "
+                "make a bounded direct edit for the Goal's tactical need",
+            )
+        incumbent = self._current_graph(request)
+        if incumbent is None:
+            raise UnknownVersion(f"no filed Graph {request.graph_id!r} to {verb}")
+        if self._producer is None:
+            raise GraphEditRefused(mode.value, "no candidate producer is configured")
+        return incumbent
+
+    def _best_strict_improvement(
+        self, candidates: Sequence[GraphCandidate], floor: float
+    ) -> tuple[GraphCandidate, float] | None:
+        """Score every candidate; return the strictly best improver over ``floor``.
+
+        ``None`` means nothing evaluated above the floor — the caller keeps
+        its incumbent. Missing measurements stay pessimistic: the objective
+        raises through :meth:`_score` rather than contributing a value.
+        """
+        best: GraphCandidate | None = None
+        best_score = floor
+        for candidate in candidates:
+            score = self._score(candidate.graph)
+            if score > best_score:
+                best, best_score = candidate, score
+        return (best, best_score) if best is not None else None
+
     # -- evolve mode ------------------------------------------------------------
 
     def apply_evolve(self, request: GraphEditRequest, *, population: int = 4) -> GraphEditOutcome:
@@ -606,17 +652,9 @@ class GraphEditor:
         strictly beats the incumbent's measured score is committed, and the
         candidate committed is byte-for-byte the one evaluated (hash-checked).
         """
-        if request.scope is GraphEditScope.GOAL:
-            raise GraphEditRefused(
-                "evolve",
-                "evolutionary search is not Goal-local: run it Workspace-scoped, or "
-                "make a bounded direct edit for the Goal's tactical need",
-            )
-        incumbent = self._current_graph(request)
-        if incumbent is None:
-            raise UnknownVersion(f"no filed Graph {request.graph_id!r} to evolve")
-        if self._producer is None:
-            raise GraphEditRefused("evolve", "no candidate producer is configured")
+        incumbent = self._search_incumbent(
+            request, mode=GraphEditMode.EVOLVE, adjective="evolutionary", verb="evolve"
+        )
         base_score = self._score(incumbent)
         candidates = [
             GraphCandidate(graph=_revalidated(c.graph), origin=c.origin)
@@ -624,17 +662,13 @@ class GraphEditor:
         ]
         if not candidates:
             raise MissingEvidence("evolve", "the producer proposed no candidates to evaluate")
-        best: GraphCandidate | None = None
-        best_score = base_score
-        for candidate in candidates:
-            score = self._score(candidate.graph)
-            if score > best_score:
-                best, best_score = candidate, score
-        if best is None:
+        selected = self._best_strict_improvement(candidates, base_score)
+        if selected is None:
             raise MissingEvidence(
                 "evolve",
                 "no candidate beat the incumbent's measured score; nothing committed",
             )
+        best, best_score = selected
         self._check_bindings(best.graph, request)
         if best.graph.content_hash == incumbent.content_hash:
             raise NoOpEdit("evolve", "the selected candidate is byte-identical to the incumbent")
@@ -662,17 +696,9 @@ class GraphEditor:
         the step bound, at a local optimum, or when evidence runs out — the
         incumbent is kept, never degraded.
         """
-        if request.scope is GraphEditScope.GOAL:
-            raise GraphEditRefused(
-                "hill_climb",
-                "iterative search is not Goal-local: run it Workspace-scoped, or "
-                "make a bounded direct edit for the Goal's tactical need",
-            )
-        incumbent = self._current_graph(request)
-        if incumbent is None:
-            raise UnknownVersion(f"no filed Graph {request.graph_id!r} to improve")
-        if self._producer is None:
-            raise GraphEditRefused("hill_climb", "no candidate producer is configured")
+        incumbent = self._search_incumbent(
+            request, mode=GraphEditMode.HILL_CLIMB, adjective="iterative", verb="improve"
+        )
         limit = min(
             max_steps if max_steps is not None else self._max_hill_climb_steps,
             self._max_hill_climb_steps,
@@ -682,27 +708,10 @@ class GraphEditor:
         steps = 0
         outcome: GraphEditOutcome | None = None
         for _ in range(limit):
-            neighbors = [
-                GraphCandidate(graph=_revalidated(n.graph), origin=n.origin)
-                for n in self._producer(incumbent, 1)
-            ]
-            best: GraphCandidate | None = None
-            best_score = score
-            for neighbor in neighbors:
-                neighbor_score = self._score(neighbor.graph)
-                if neighbor_score > best_score:
-                    best, best_score = neighbor, neighbor_score
-            if best is None:
+            step = self._hill_climb_step(request, incumbent, score)
+            if step is None:
                 break  # local optimum (or no usable evidence): keep the incumbent
-            self._check_bindings(best.graph, request)
-            outcome = self._mint(
-                request,
-                best.graph,
-                mode=GraphEditMode.HILL_CLIMB,
-                score_before=score,
-                score_after=best_score,
-            )
-            incumbent, score = best.graph, best_score
+            incumbent, score, outcome = step
             steps += 1
         if outcome is None:
             raise MissingEvidence(
@@ -716,6 +725,34 @@ class GraphEditor:
             score_after=score,
             steps=steps,
         )
+
+    def _hill_climb_step(
+        self, request: GraphEditRequest, incumbent: Graph, floor: float
+    ) -> tuple[Graph, float, GraphEditOutcome] | None:
+        """One accepted hill-climb step: the best strictly-improving neighbor.
+
+        ``None`` means the producer offered nothing that measured above the
+        incumbent — a local optimum; the caller keeps the incumbent. An
+        accepted step is minted here so every measured improvement stays
+        addressable as its own version.
+        """
+        neighbors = [
+            GraphCandidate(graph=_revalidated(n.graph), origin=n.origin)
+            for n in self._producer(incumbent, 1)
+        ]
+        selected = self._best_strict_improvement(neighbors, floor)
+        if selected is None:
+            return None
+        best, best_score = selected
+        self._check_bindings(best.graph, request)
+        outcome = self._mint(
+            request,
+            best.graph,
+            mode=GraphEditMode.HILL_CLIMB,
+            score_before=floor,
+            score_after=best_score,
+        )
+        return best.graph, best_score, outcome
 
     # -- the promotion door (#21/#116) --------------------------------------------
 
