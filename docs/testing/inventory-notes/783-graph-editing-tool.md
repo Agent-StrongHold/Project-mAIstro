@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +26
+  packages/maistro-core/tests: +40
 ---
 
 # 783 — the canonical Graph editing tool
@@ -35,3 +35,15 @@ now a real fact (deny), and unrestricted editing requires the explicit
 `unrestricted_bindings=True` opt-out — the self-approval door test also pins
 that the fence fires on the original principal, not the editor-prefixed
 provenance string.
+
+A further +14 (9b253d2a6 and its test commit) close the branch-arc gaps the
+diff-coverage gate measured on the changed lines: op-level refusals and
+field-level updates in direct mode (duplicate node/edge, missing node/edge,
+rename-without-patch, an op outside the edit vocabulary), the request
+validation pair (blank author, goal_id on a Workspace request), the
+operation-bound expansion contract (raise-only, in place, non-positive
+refused), the shared search-mode fence (unknown Graph / missing producer for
+both evolve and hill-climb), evolve refusing an empty candidate population
+and a byte-identical candidate that scored strictly higher, and the promotion
+door's base search (the filing version is refused for want of a base; a
+tactical GOAL version between reusable versions is skipped as base).

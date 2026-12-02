@@ -39,6 +39,7 @@ from maistro.graph.editing import (
     InMemoryGraphVersionStore,
     MissingEvidence,
     NoOpEdit,
+    RemoveEdge,
     RemoveNode,
     SetGraphMetadata,
     UnknownVersion,
@@ -152,6 +153,78 @@ def test_direct_edit_true_no_op_is_refused_by_hash_equality() -> None:
         )
 
 
+def test_adding_a_node_that_already_exists_is_refused() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(GraphEditRefused, match="already exists"):
+        _editor(store).apply_direct(_request(), [AddNode(node=_node("n1", "again"))])
+    assert store.current("g1").version == 1
+
+
+def test_updating_a_node_the_graph_does_not_have_is_refused() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(GraphEditRefused, match="no node 'ghost'"):
+        _editor(store).apply_direct(_request(), [UpdateNode(node_id="ghost", name="x")])
+    assert store.current("g1").version == 1
+
+
+def test_update_node_may_rename_without_touching_parameters() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    outcome = _editor(store).apply_direct(_request(), [UpdateNode(node_id="n1", name="renamed")])
+    node = outcome.version.materialize().nodes[0]
+    assert node.name == "renamed"
+    assert node.parameters == {}
+
+
+def test_removing_a_node_the_graph_does_not_have_is_refused() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(GraphEditRefused, match="no node 'ghost'"):
+        _editor(store).apply_direct(_request(), [RemoveNode(node_id="ghost")])
+    assert store.current("g1").version == 1
+
+
+def test_adding_an_edge_that_already_exists_is_refused() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store, _graph(nodes=[_node("n1"), _node("n2")]))
+    edge = Edge(from_node="n1", to_node="n2", edge_id="e1")
+    _editor(store).apply_direct(_request(), [AddEdge(edge=edge)])
+    with pytest.raises(GraphEditRefused, match="edge 'e1' already exists"):
+        _editor(store).apply_direct(_request(), [AddEdge(edge=edge)])
+    assert store.current("g1").version == 2
+
+
+def test_removing_an_edge_removes_that_edge_and_only_that_edge() -> None:
+    store = InMemoryGraphVersionStore()
+    _file(store, _graph(nodes=[_node("n1"), _node("n2"), _node("n3")]))
+    _editor(store).apply_direct(
+        _request(),
+        [
+            AddEdge(edge=Edge(from_node="n1", to_node="n2", edge_id="e1")),
+            AddEdge(edge=Edge(from_node="n2", to_node="n3", edge_id="e2")),
+        ],
+    )
+    outcome = _editor(store).apply_direct(_request(), [RemoveEdge(edge_id="e1")])
+    remaining = [e.edge_id for e in outcome.version.materialize().edges]
+    assert remaining == ["e2"]
+    # Naming an edge that is not there is a refusal, not a silent mint.
+    with pytest.raises(GraphEditRefused, match="no edge 'ghost-edge'"):
+        _editor(store).apply_direct(_request(), [RemoveEdge(edge_id="ghost-edge")])
+
+
+def test_an_op_outside_the_edit_vocabulary_is_refused_by_name() -> None:
+    """Ops arrive from a boundary (tool calls, deserialized payloads), so the
+    dispatcher must refuse an unknown shape itself rather than crash or,
+    worse, mint."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(GraphEditRefused, match="unsupported edit op"):
+        _editor(store).apply_direct(_request(), ["drop the whole graph"])  # type: ignore[list-item]
+    assert store.current("g1").version == 1
+
+
 def test_direct_edit_is_bounded() -> None:
     store = InMemoryGraphVersionStore()
     _file(store)
@@ -195,6 +268,40 @@ def test_remove_node_also_removes_incident_edges() -> None:
     draft = outcome.version.materialize()
     assert [n.node_id for n in draft.nodes] == ["n2"]
     assert draft.edges == []
+
+
+def test_operation_bound_expansion_only_raises_and_mutates_in_place() -> None:
+    """Turing's expansion path widens the editor the root Agent already holds.
+
+    The one legitimate caller raises a bound on the *same* editor (never a
+    replacement copy), a value at or below the current bound is a no-op
+    rather than a silent tightening, and a non-positive bound is an error.
+    """
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    editor = GraphEditor(store, max_direct_ops=4)
+    with pytest.raises(GraphEditError, match="at least 1"):
+        editor.expand_operation_bound(0)
+    # At or below the current bound: unchanged, still the same editor.
+    assert editor.expand_operation_bound(4) is editor
+    assert editor.expand_operation_bound(2) is editor
+    assert editor.expand_operation_bound(64) is editor
+    # The expanded bound is the one the boundary now enforces: an edit that
+    # the old bound of 4 would refuse goes through.
+    ops = [SetGraphMetadata(key=f"k{i}", value=i) for i in range(32)]
+    with pytest.raises(GraphEditRefused, match="exceed the bounded direct edit limit"):
+        GraphEditor(store, max_direct_ops=4).apply_direct(_request(), ops)
+    outcome = editor.apply_direct(_request(), ops)
+    assert outcome.version.version == 2
+
+
+def test_a_request_must_name_its_author_and_respect_scope_pairing() -> None:
+    with pytest.raises(ValueError, match="must name the path"):
+        _request(author="   ")
+    # goal_id belongs to Goal-scoped edits only: a Workspace request carrying
+    # one is misstating its scope, not narrowing it.
+    with pytest.raises(ValueError, match="not Goal-local"):
+        _request(goal_id="goal-7")
 
 
 def test_goal_scoped_edit_requires_goal_and_records_it() -> None:
@@ -384,6 +491,25 @@ def test_evolve_is_pessimistic_about_missing_measurements() -> None:
     assert store.current("g1").version == 1
 
 
+def test_search_modes_refuse_unknown_graphs_and_missing_producers() -> None:
+    """The search fence is one fence: no filed Graph to improve, or no
+    producer to propose candidates, refuses both search modes alike."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(UnknownVersion, match="no filed Graph"):
+        _editor(
+            store, candidate_producer=_producer([_graph()]), objective=lambda g: 1.0
+        ).apply_evolve(_request(graph_id="missing"))
+    with pytest.raises(UnknownVersion, match="no filed Graph"):
+        _editor(
+            store, candidate_producer=_producer([_graph()]), objective=lambda g: 1.0
+        ).apply_hill_climb(_request(graph_id="missing"))
+    with pytest.raises(GraphEditRefused, match="no candidate producer"):
+        _editor(store).apply_evolve(_request())
+    with pytest.raises(GraphEditRefused, match="no candidate producer"):
+        _editor(store).apply_hill_climb(_request())
+
+
 def test_evolve_is_never_goal_scoped() -> None:
     store = InMemoryGraphVersionStore()
     _file(store)
@@ -393,6 +519,35 @@ def test_evolve_is_never_goal_scoped() -> None:
 
 
 # --- hill-climb mode -----------------------------------------------------------------
+
+
+def test_evolve_refuses_an_empty_candidate_population() -> None:
+    """A producer that proposes nothing has measured nothing: refusal, not
+    a silent keep-old that would look like an accepted no-op."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    editor = _editor(store, candidate_producer=_producer([]), objective=lambda g: 1.0)
+    with pytest.raises(MissingEvidence, match="proposed no candidates"):
+        editor.apply_evolve(_request())
+    assert store.current("g1").version == 1
+
+
+def test_evolve_never_commits_a_byte_identical_candidate() -> None:
+    """Measurement alone is not a mutation: a candidate that scores strictly
+    higher but is byte-for-byte the incumbent is refused by the hash fence
+    even though selection picked it."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    calls = {"n": 0}
+
+    def objective(graph: Graph) -> float:
+        calls["n"] += 1
+        return 1.0 if calls["n"] == 1 else 2.0
+
+    editor = _editor(store, candidate_producer=_producer([_graph()]), objective=objective)
+    with pytest.raises(NoOpEdit, match="byte-identical"):
+        editor.apply_evolve(_request())
+    assert store.current("g1").version == 1
 
 
 def test_hill_climb_climbs_one_version_per_accepted_step() -> None:
@@ -558,6 +713,45 @@ def test_promotion_door_emits_a_contract_candidate_with_independent_evidence() -
         current_content_hash=candidate.base_content_hash,
     )
     assert record.new_version == candidate.base_version + 1
+
+
+def test_promoting_the_filing_version_is_refused_for_want_of_a_base() -> None:
+    """Version 1 is the reusable baseline itself: production resolves nothing
+    earlier, so the door's base search finds no base — and the candidate
+    contract refuses a candidate carrying an empty base hash. The first
+    filing is not promotable material; a later version derived from it is."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    with pytest.raises(ValueError, match="must carry both base and proposed content hashes"):
+        _editor(store).to_promotion_candidate(
+            "g1",
+            1,
+            subject="initial filing",
+            evaluator_run_ids=("run-1",),
+            evaluator_versions={"fitness": "1.0"},
+        )
+
+
+def test_a_goal_tactic_between_reusable_versions_is_skipped_as_base() -> None:
+    """The promotion door's base is the newest *reusable* version before the
+    candidate — goal-7's tactical v2 is not what production resolves, so the
+    candidate's base is v1, not the tactical line it was minted beside."""
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    editor = _editor(store)
+    editor.apply_direct(
+        _request(scope=GraphEditScope.GOAL, goal_id="goal-7"), [AddNode(node=_node("n2"))]
+    )
+    outcome = editor.apply_direct(_request(), [AddNode(node=_node("n3"))])
+    assert outcome.version.version == 3
+    candidate = editor.to_promotion_candidate(
+        "g1",
+        outcome.version.version,
+        subject="review pipeline",
+        evaluator_run_ids=("run-1",),
+        evaluator_versions={"fitness": "1.0"},
+    )
+    assert candidate.base_version == 1
 
 
 def test_self_authorization_is_refused_at_the_contract() -> None:
