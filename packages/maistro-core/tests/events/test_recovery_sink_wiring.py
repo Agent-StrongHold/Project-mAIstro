@@ -295,7 +295,35 @@ def test_required_postgres_evidence_cannot_silently_skip(monkeypatch: pytest.Mon
     assert "MAISTRO_TEST_DATABASE_URL is empty" in str(raised.value)
 
 
-async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() -> None:
+@pytest.fixture
+async def pg_pool(canonical_event_schema: str):
+    """A pool scoped to the official 030 + 075 canonical Event schema.
+
+    The `durable-events` CI job runs against a plain, unmigrated
+    `postgres:17`; nothing there provisions `canonical_event_log` in
+    `public` and Alembic is the schema authority (#1871), so this suite
+    renders the real revisions through `canonical_event_schema` and points
+    every pool (including the “restarted process” pool) at that search path
+    rather than creating runtime DDL of its own.
+    """
+    import asyncpg
+
+    pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=4,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
+    try:
+        yield pool
+    finally:
+        await pool.close()
+
+
+async def test_pg_swept_attempt_persists_identity_that_survives_store_restart(
+    pg_pool,
+    canonical_event_schema: str,
+) -> None:
     """The #61/#2468 PG oracle: the sweep's envelope is durable with stable identity.
 
     The Container sweep must persist exactly one Workspace-scoped
@@ -309,8 +337,7 @@ async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() 
 
     from maistro.events.pg_envelope import PgEventStore
 
-    url = _require_postgres()
-    pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    pool = pg_pool
     container = None
     try:
         container = await create_container(AgentConfig(router_api_key="test-key"), pg_pool=pool)
@@ -346,11 +373,15 @@ async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() 
     finally:
         if container is not None:
             await container.aclose()
-        await pool.close()
 
     # A restarted process — a new pool and a fresh store instance — reads the
     # same canonical fact back with its identity and sequence intact.
-    restarted_pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    restarted_pool = await asyncpg.create_pool(
+        _require_postgres(),
+        min_size=1,
+        max_size=4,
+        server_settings={"search_path": f"{canonical_event_schema},public"},
+    )
     try:
         reloaded = await PgEventStore(restarted_pool).get(event.event_id)
         assert reloaded is not None
