@@ -31,6 +31,13 @@ from maistro_turing.protocols import (
     WorkingMemoryStore,
 )
 from maistro_turing.runtime import TuringContentBlocked
+from maistro_turing.self_edit import (
+    TURING_MAX_GRAPH_OPS,
+    TuringCapability,
+    TuringSelfEditInstall,
+    capability_notes,
+    install_turing_self_edit,
+)
 from maistro_turing.self_model import (
     ALL_FACETS,
     CANONICAL_FACETS,
@@ -81,6 +88,7 @@ __all__ = [
     "FACET_TO_TRAIT",
     "IMMUTABLE_FIELDS",
     "INHERITANCE_PRIORITY",
+    "TURING_MAX_GRAPH_OPS",
     "WEIGHT_BOUNDS",
     "ContributorOrigin",
     "EpisodicMemory",
@@ -113,17 +121,21 @@ __all__ = [
     "SyncLoopRunner",
     "TodoStatus",
     "Trait",
+    "TuringCapability",
     "TuringClassifierBridge",
     "TuringContentBlocked",
     "TuringMemoryBridge",
     "TuringProviderBridge",
     "TuringSecurityBridge",
+    "TuringSelfEditInstall",
     "WisdomDeferred",
     "WisdomInvariantViolation",
     "WorkingMemoryStore",
     "__version__",
+    "capability_notes",
     "clamp_weight",
     "current_level",
     "facet_node_id",
     "guess_node_kind",
+    "install_turing_self_edit",
 ]

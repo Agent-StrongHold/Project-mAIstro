@@ -8,6 +8,15 @@ from maistro.graph.definitions import (
     NodeTemplate,
     TemplateProvenance,
 )
+from maistro.graph.editing import (
+    GraphEditMode,
+    GraphEditor,
+    GraphEditRequest,
+    GraphEditScope,
+    GraphVersion,
+    GraphVersionStore,
+    InMemoryGraphVersionStore,
+)
 from maistro.graph.execution_state import GraphEdgeDecision, GraphExecutionState
 from maistro.graph.harness_executor import HarnessExecutionError, HarnessNodeExecutor
 from maistro.graph.harness_targets import (
@@ -77,11 +86,17 @@ __all__ = [
     "GraphConfig",
     "GraphEdge",
     "GraphEdgeDecision",
+    "GraphEditMode",
+    "GraphEditRequest",
+    "GraphEditScope",
+    "GraphEditor",
     "GraphExecutionState",
     "GraphNodeResult",
     "GraphOptimizer",
     "GraphTask",
     "GraphTemplate",
+    "GraphVersion",
+    "GraphVersionStore",
     "HarnessComponentTarget",
     "HarnessEvolutionProposal",
     "HarnessExecutionError",
@@ -92,6 +107,7 @@ __all__ = [
     "HarnessTargetKind",
     "HarnessTargetScopeMismatch",
     "HyperagentOutput",
+    "InMemoryGraphVersionStore",
     "Node",
     "NodeConfig",
     "NodeExecutor",
