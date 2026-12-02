@@ -1013,6 +1013,21 @@ async def _maybe_claim_seed(
     return await _claim_seed_objective(work_source, provenance, tree, actor=actor)
 
 
+def _require_canonical_pair(
+    work_source: RsiWorkSource | None, provenance: RsiCycleProvenance | None
+) -> None:
+    """Refuse the half-state before anything is claimed or run (#50).
+
+    A claimed backlog item must be worked under canonical Run identity, never
+    an RSI-private one.
+    """
+    if work_source is not None and provenance is None:
+        raise ValueError(
+            "work_source requires provenance: a claimed backlog item must be worked "
+            "under canonical Run identity, not an RSI-private one"
+        )
+
+
 def _wrap_canonical_executor(
     active_executor: ExecutorFn,
     provenance: RsiCycleProvenance | None,
@@ -1022,12 +1037,16 @@ def _wrap_canonical_executor(
     config: AutorunConfig,
     run_id: str,
     cycle_records: list[CanonicalCycleRecord],
+    sourced: SourcedObjective | None = None,
 ) -> ExecutorFn:
     """Wrap the campaign executor so each cycle is one canonical Run (#50).
 
     A claimed backlog item must be worked under canonical Run identity, never
-    an RSI-private one — the half-state is refused here, before any cycle
-    runs, rather than discovered mid-campaign.
+    an RSI-private one — the half-state is refused by the caller before any
+    claim is taken, rather than discovered mid-campaign. When the campaign
+    claimed a work item (``sourced``), the item's id and its canonical Goal
+    binding are copied by reference onto every Run the campaign admits, so the
+    Run alone says which authorized work it was (#50, #458).
     """
     if work_source is not None and provenance is None:
         raise ValueError(
@@ -1036,6 +1055,9 @@ def _wrap_canonical_executor(
         )
     if provenance is None:
         return active_executor
+    work_item_id = sourced.item_id if sourced is not None else None
+    goal_id = sourced.goal_id if sourced is not None else None
+    goal_revision = sourced.goal_revision if sourced is not None else None
     return provenance.wrap_executor(
         active_executor,
         campaign_id=run_id,
@@ -1045,6 +1067,9 @@ def _wrap_canonical_executor(
             "max_cycles": config.num_cycles,
         },
         records=cycle_records,
+        work_item_id=work_item_id,
+        goal_id=goal_id,
+        goal_revision=goal_revision,
     )
 
 
@@ -1348,16 +1373,10 @@ async def run_autonomous(
         correlation=run_correlation,
     )
     # Canonical convergence (#50): one Run/NodeRun/Attempt per executed cycle.
+    # The half-state (work source without canonical provenance) is refused
+    # here, before any claim is taken or any cycle runs.
+    _require_canonical_pair(work_source, provenance)
     cycle_records: list[CanonicalCycleRecord] = []
-    active_executor = _wrap_canonical_executor(
-        active_executor,
-        provenance,
-        work_source,
-        work_actor=work_actor,
-        config=config,
-        run_id=run_id,
-        cycle_records=cycle_records,
-    )
     active_proposer = proposer or make_llm_proposer(
         config.model,
         prior_learnings=prior_learnings,
@@ -1376,6 +1395,20 @@ async def run_autonomous(
     # node), so settlement can restrict closure to the item's own lineage
     # instead of the tree's cumulative best.
     sourced = await _maybe_claim_seed(work_source, provenance, tree, actor=work_actor)
+
+    # The claimed work item's identity and Goal binding ride on every Run the
+    # campaign admits (#50): wrap only after the claim, so the wrap can copy
+    # them by reference from the claim onto the canonical provenance.
+    active_executor = _wrap_canonical_executor(
+        active_executor,
+        provenance,
+        work_source,
+        work_actor=work_actor,
+        config=config,
+        run_id=run_id,
+        cycle_records=cycle_records,
+        sourced=sourced,
+    )
 
     # M5-B stall policy: N non-improving cycles trigger a lineage review over
     # the stalled branch's full evidence + the archived promising candidates,

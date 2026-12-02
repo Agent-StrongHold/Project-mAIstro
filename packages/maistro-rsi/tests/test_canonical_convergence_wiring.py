@@ -22,7 +22,11 @@ from maistro.runs.store import InMemoryRunStore
 from maistro.workspaces.backlog_history import InMemoryBacklogHistoryStore
 from maistro_evolve.improvement import ImprovementKind
 from maistro_rsi.autorun import AutorunConfig, _settle_sourced_objective, run_autonomous
-from maistro_rsi.canonical_provenance import CanonicalCycleRecord, RsiCycleProvenance
+from maistro_rsi.canonical_provenance import (
+    RSI_WORK_ITEM_ID_KEY,
+    CanonicalCycleRecord,
+    RsiCycleProvenance,
+)
 from maistro_rsi.coordinator import CoordinatorResult, ExecutionReport, HypothesisEvidence
 from maistro_rsi.htr import HypothesisTree
 from maistro_rsi.intervention import Intervention, ReseedDirection
@@ -129,6 +133,45 @@ class TestAutorunCanonicalWiring:
         assert any(
             ref.startswith("run:") and ref[4:] in {r.run_id for r in canonical} for ref in cited
         )
+
+    async def test_claimed_item_identity_rides_on_every_campaign_run(self, tmp_path):
+        """The claimed BacklogItem's id and Goal binding are copied by reference
+        onto every canonical Run the campaign admits (#50/#458): the Run alone
+        says which authorized work it was — claiming never reassigns the Goal."""
+        provenance, work_source, backlog, runs = await _stack()
+        await backlog.create_item(
+            workspace_id=WS,
+            title="Improve the router",
+            actor="human:owner",
+            item_id="eng-003",
+            goal_id="goal-9",
+            goal_revision=4,
+        )
+
+        async def executor(context):
+            return ExecutionReport(
+                evidence=HypothesisEvidence(
+                    tests_passed=True, benchmarks_won=1, battles=1, improved=True
+                )
+            )
+
+        await run_autonomous(
+            _autorun_config(tmp_path),
+            executor=executor,
+            proposer=lambda ctx: "next",
+            provenance=provenance,
+            work_source=work_source,
+            work_actor="rsi-campaign",
+        )
+
+        canonical = await runs.list_by_status(
+            RunStatus.COMPLETED, limit=100, admission_source="rsi"
+        )
+        assert canonical, "the campaign's cycles must exist as canonical Runs"
+        for run in canonical:
+            assert run.provenance[RSI_WORK_ITEM_ID_KEY] == "eng-003"
+            assert run.goal_id == "goal-9"
+            assert run.goal_revision == 4
 
     async def test_unimproved_campaign_releases_the_claim(self, tmp_path):
         provenance, work_source, backlog, _ = await _stack()

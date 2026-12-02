@@ -35,6 +35,7 @@ from typing import Any
 import structlog
 
 from maistro.graph.definitions import Graph, Node
+from maistro.runs.execution import AttemptContextFactory
 from maistro.runs.lifecycle import transition_path
 from maistro.runs.model import (
     TERMINAL_RUN_STATUSES,
@@ -255,6 +256,7 @@ class RsiCycleProvenance:
         cycle: Callable[[], Awaitable[Any]],
         *,
         timeout_s: float | None = None,
+        context_factory: AttemptContextFactory | None = None,
     ) -> CanonicalCycleRecord:
         """Execute one already-admitted cycle through the canonical spine.
 
@@ -264,6 +266,12 @@ class RsiCycleProvenance:
         the RunStore, and the Run is closed explicitly afterwards (the spine
         settles the single NodeRun, and this seam — the domain here — owns
         the Run's disposition, exactly as Canvas's stage adapter does).
+
+        ``context_factory`` is the spine's own seam for work that must name
+        the ``node_run_id`` / ``attempt_id`` it is executing under *while* it
+        executes (an Invocation filed against the Attempt, say): it is called
+        once the Attempt is persisted and its result is what the cycle's
+        executor receives as context. A cycle that files nothing needs none.
         """
         node_id = run.graph.materialize().nodes[0].node_id
         await self._resume_for_execution(run)
@@ -285,6 +293,7 @@ class RsiCycleProvenance:
                 executor=_execute,
                 executor_id=RSI_CYCLE_EXECUTOR_ID,
                 timeout_s=timeout_s,
+                context_factory=context_factory,
             )
         except BaseException as exc:
             # The spine terminalized the Attempt (the physical evidence) but
@@ -427,6 +436,9 @@ class RsiCycleProvenance:
         budget: dict[str, Any] | None = None,
         records: list[CanonicalCycleRecord] | None = None,
         timeout_s: float | None = None,
+        work_item_id: str | None = None,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
     ) -> Callable[..., Awaitable[Any]]:
         """Wrap one campaign executor so every call is one canonical cycle.
 
@@ -437,6 +449,13 @@ class RsiCycleProvenance:
         driver keeps its behavior and gains canonical provenance. The wrapped
         executor's report is returned unchanged: canonical ids travel on the
         records, not by mutating the report.
+
+        ``work_item_id`` and the ``goal_id``/``goal_revision`` pair are the
+        claimed BacklogItem's identity and its canonical Goal binding, copied
+        by reference from the claim onto every Run the campaign admits: the
+        Run alone then says which authorized work it was, and which Goal
+        (at which revision) that work was linked to — retained, never
+        re-resolved or reassigned here (#458).
         """
 
         async def _canonical(context: Any) -> Any:
@@ -446,6 +465,9 @@ class RsiCycleProvenance:
                 objective=_cycle_objective(context),
                 actor_principal_id=actor_principal_id,
                 budget=budget,
+                work_item_id=work_item_id,
+                goal_id=goal_id,
+                goal_revision=goal_revision,
             )
             produced: list[Any] = []
 
