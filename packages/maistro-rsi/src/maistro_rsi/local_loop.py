@@ -15,7 +15,11 @@ first, deliberately small increment underneath it:
   - **Tests gate every promotion.** A cycle's candidate is promoted to the new
     baseline only if it (a) actually changed something and (b) the repo's own
     test command passes. This is the recursive ratchet — each accepted cycle
-    becomes the base the next cycle builds on.
+    becomes the base the next cycle builds on. Since #392, a source-touching
+    candidate must additionally prove fail-first: a changed test that fails on
+    the exact base revision for the intended reason and passes on the candidate
+    (see ``maistro_rsi.fail_first``); declared refactors/docs owe their explicit
+    alternative evidence instead.
   - **Fixed cap.** The loop runs at most ``max_cycles`` cycles, so a first run
     is observable and can't run away. (Quota-headroom pacing via
     `maistro_rsi.quota_burn` is the next increment, not this one.)
@@ -29,6 +33,7 @@ native provider built here drops straight into `RsiCycle` later.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import re
@@ -37,6 +42,7 @@ import subprocess
 import time
 import uuid
 from collections import Counter
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -44,12 +50,23 @@ from typing import Any
 
 import structlog
 
+from maistro.security.warden.detector import Warden
 from maistro_evolve._candidate_env import candidate_env
 from maistro_evolve.improvement import BudgetTier, ImprovementKind
+from maistro_rsi.canonical_provenance import RsiCycleProvenance
 from maistro_rsi.competitors import Competitor
 from maistro_rsi.contained_validation import (
+    CONTAINED_PYTHON,
+    ContainedEvaluation,
     ContainmentUnavailable,
     run_validation_in_container,
+)
+from maistro_rsi.harvest_boundary import (
+    HarvestCorrelation,
+    HarvestInputRefused,
+    JsonlAuditSink,
+    WardenGuardedCallable,
+    WardenHarvestBoundary,
 )
 from maistro_rsi.merge import greedy_merge
 from maistro_rsi.protocols import ApplyPatchFn, MicroVmSandbox
@@ -78,15 +95,21 @@ def _prompt_cache_enabled() -> bool:
 
 _DEFAULT_OBJECTIVE = (
     "Make exactly one small, safe, self-contained improvement to this codebase, "
-    "in priority order: fix a real bug (test-first: add the failing test, then the "
-    "fix), add a focused unit test for currently-untested behavior, strengthen a "
-    "weak test assertion — and only if the code is already well-tested, improve a "
-    "type hint or docstring. Read files before you edit them, keep the diff "
-    "minimal, and do not break existing behavior. "
-    "Use only the read_file, write_file and search tools — do NOT run git, "
-    "commit, or shell commands: the harness stages, commits, and runs the tests "
-    "for you after you finish. If you cannot find a safe improvement, make no "
-    "changes and stop."
+    "in priority order: fix a real bug, or strengthen a weak test assertion — "
+    "both test-first: add or extend a test that FAILS against the current code "
+    "for the exact reason your change cures, then make it pass; alternatively add "
+    "a focused unit test for currently-untested behavior WITHOUT touching source "
+    "code. Every source change REQUIRES that failing-first proof: the harness "
+    "reverts your source change and re-runs your test to verify it fails on the "
+    "base revision — a test that already passes before your change (a behavior "
+    "snapshot) is NOT improvement evidence, and a source change without such a "
+    "failing test is rejected, docstring/type-hint polish included. If the code "
+    "is already well-tested and correct, make no changes and stop. Read files "
+    "before you edit them, keep the diff minimal, and do not break existing "
+    "behavior. Use only the read_file, write_file and search tools — do NOT run "
+    "git, commit, or shell commands: the harness stages, commits, and runs the "
+    "tests for you after you finish. If you cannot find a safe improvement, make "
+    "no changes and stop."
 )
 
 
@@ -95,22 +118,34 @@ def _targeted_objective(path: str) -> str:
 
     Naming the file removes the discovery step that weak models fail at (they
     can't reliably search for a target), so each cycle is a concrete, bounded
-    edit of a known file. Test-first by default: substantive verification work
-    (a new test, a stronger assertion, a bug-fix) outranks docstring/type
-    polish, which is a fallback only — mirroring the fitness signals
-    (new_test/coverage-delta reward, doc-regression veto).
+    edit of a known file. Test-first with an enforced fail-first proof (#392):
+    every source change must be justified by a test that fails on the current
+    code and passes after — the harness reverts the source change and re-runs
+    the test to verify. Test-only work (new cases, stronger assertions on
+    correct code) stays welcome and is judged by coverage/assertion strength;
+    docstring/type polish is no longer offered as a source-editing fallback,
+    because it cannot carry that proof — if the module needs none of the
+    above, the agent makes no changes. Mirrors the fitness contract enforced
+    by ``fail_first_gate``.
     """
     return (
-        f"Improve the module `{path}`, in priority order: (1) add ONE focused unit test for "
-        f"currently-untested behavior in it — create or extend its test file — and make sure it "
-        f"passes; (2) fix a real bug if you find one, test-first (add the failing test, then the "
-        f"fix); (3) strengthen a test assertion that checks too little. Only if the module is "
-        f"already well-tested and correct, improve a type hint or docstring instead. First read "
-        f"`{path}` with the read_file tool; use edit_file for targeted exact-string changes and "
-        f"write_file only to create a new test file — do NOT rewrite existing files wholesale, "
-        f"and do not reformat or touch lines unrelated to your change. Keep the diff minimal and "
-        f"do not alter runtime behavior except to fix a bug. Edit only this module and its test "
-        f"file. Do not run git or shell commands."
+        f"Improve the module `{path}`, in priority order: (1) fix a real bug in it "
+        f"test-first — add or extend its test with a case that FAILS against the "
+        f"current code for the reason your fix cures, then make it pass; (2) "
+        f"strengthen a test assertion that checks too little, so it fails against "
+        f"the current code and passes after your strengthening; (3) add ONE focused "
+        f"unit test for currently-untested behavior — create or extend its test "
+        f"file — without changing any source file. Every change to source code "
+        f"REQUIRES that failing-first test: the harness reverts your source change "
+        f"and re-runs your test to prove it fails on the base revision; a test that "
+        f"already passes before your change does not count as evidence, and source "
+        f"edits without that proof (docstring or type-hint polish included) are "
+        f"rejected. First read `{path}` with the read_file tool; use edit_file for "
+        f"targeted exact-string changes and write_file only to create a new test "
+        f"file — do NOT rewrite existing files wholesale, and do not reformat or "
+        f"touch lines unrelated to your change. Keep the diff minimal and do not "
+        f"alter runtime behavior except to fix a bug. Edit only this module and its "
+        f"test file. Do not run git or shell commands."
     )
 
 
@@ -155,6 +190,89 @@ def _git(
     if check and proc.returncode != 0:
         raise RuntimeError(f"git {' '.join(args)} failed in {cwd}: {proc.stderr.strip()}")
     return proc
+
+
+def _changed_file_names(cwd: Path, sha: str) -> list[str]:
+    """The non-empty file names one commit touches, in commit order."""
+    return [
+        ln.strip()
+        for ln in _git(cwd, "show", "--name-only", "--pretty=format:", sha).stdout.splitlines()
+        if ln.strip()
+    ]
+
+
+def _primary_changed_file(names: list[str]) -> str:
+    """The changed file a promotion manifest row names: the first changed
+    Python file when the commit touches one, else the first changed file,
+    else ``''`` (a commit with no file rows at all)."""
+    return next((n for n in names if n.endswith(".py")), names[0] if names else "")
+
+
+def _promotion_gate_evidence(note: Any) -> dict[str, Any] | None:
+    """A promotion's recorded gate evidence, or None when the trace note (or
+    the evidence itself) is absent — a legacy promotion must render as
+    unverified, never as gate-clean (#820)."""
+    if note is None or note.gate_evidence is None:
+        return None
+    return dict(note.gate_evidence)
+
+
+def _evaluator_versions(note: Any) -> dict[str, str]:
+    """Evaluator version provenance from a promotion's trace note (#109).
+
+    The shared M4 promotion contract requires every promotion record to name
+    the version of each evaluator that produced its evidence — a score
+    without the version of the thing that scored it cannot be reproduced.
+    The honest sources RSI already records: the evaluator-oracle digest the
+    integrity gate pinned (#109) and the trace-note format version. Absent
+    note → empty dict → the caller reports the promotion as skipped from the
+    shared contract rather than inventing versions.
+    """
+    if note is None:
+        return {}
+    versions: dict[str, str] = {}
+    evaluator = getattr(note, "evaluator", None)
+    if isinstance(evaluator, dict):
+        digest = evaluator.get("evaluator_digest")
+        if isinstance(digest, str) and digest:
+            versions["evaluator_oracle"] = digest
+    note_version = getattr(note, "version", None)
+    if isinstance(note_version, int):
+        versions["trace_note"] = f"v{note_version}"
+    return versions
+
+
+def _gate_evidence_entry(gate: Any) -> dict[str, Any]:
+    """#304: per-gate state + provenance (command/tool version/candidate
+    SHA/exit status/output digest where the gate recorded them)."""
+    return {
+        "state": gate.resolved_state().value,
+        "passed": gate.passed,
+        "reason": gate.reason,
+        **(
+            {"provenance": dict(gate.detail)}
+            if "command" in gate.detail or "cause" in gate.detail
+            else {}
+        ),
+    }
+
+
+def _named_gate_evidence(scorecard: Any) -> dict[str, Any]:
+    """Full detail rides along (never silent) for the gates whose detail is
+    an evidence payload: the protected inventory (#306), the fail-first
+    proof (#392), and the evaluator-oracle verdict (#109), keyed by their
+    trace-name rather than their gate name."""
+    evidence_keys = (
+        ("protected_test_inventory", "inventory"),
+        ("fail_first_evidence", "fail_first"),
+        ("evaluator_integrity", "evaluator"),
+    )
+    out: dict[str, Any] = {}
+    for gate_name, trace_key in evidence_keys:
+        detail = next((g.detail for g in scorecard.gates if g.name == gate_name), None)
+        if detail:
+            out[trace_key] = dict(detail)
+    return out
 
 
 def _git_apply(cwd: Path, patch: str) -> bool:
@@ -322,10 +440,32 @@ def _fixer_objective(path: str, kind: ImprovementKind, instruction: str) -> str:
             "compatibility unless the enhancement explicitly supersedes it. Use read_file, "
             "edit_file and write_file across the files involved. Do not run git or shell commands."
         )
+    if kind in (ImprovementKind.REFACTOR, ImprovementKind.DOC):
+        # Declared behavior-preserving polish (#392): the explicit ALTERNATIVE
+        # evidence contract — no failing test wanted (behavior must not move,
+        # so there is nothing to turn red), acceptance rides a measured
+        # code-quality improvement against the baseline plus the universal
+        # gates (all tests green, coverage not dropped).
+        return (
+            f"Improve this module WITHOUT changing behavior (`{path}`):\n  {instruction}\n"
+            "This is a declared refactor/polish: do NOT change what the code does, and "
+            "do not manufacture a failing test — none is wanted, because behavior must "
+            "not move and every existing test must stay green. Make the improvement "
+            "measurable: clearer names, less duplication, lower complexity, or more "
+            "precise docstrings/type hints — the harness accepts it only if the "
+            "module's static code-quality score measurably improves against the "
+            "baseline. Keep the diff minimal and focused on this one item — do not "
+            "reformat or touch unrelated lines. Edit only this module and its test "
+            "file, using read_file, edit_file and write_file. Do not run git or shell "
+            "commands."
+        )
     return (
         f"Implement this specific improvement to `{path}`:\n  {instruction}\n"
         "Work test-first: add or extend the test for this module (create or extend its test file) "
-        "so it fails against the current code, then change the code until it passes. Keep the diff "
+        "so it fails against the current code FOR THE REASON your change cures, then change the "
+        "code until it passes. The harness verifies the proof by reverting your source change "
+        "and re-running your test — a test that already passes before your change does not "
+        "count. Keep the diff "
         "minimal and focused on this one item — do not reformat or touch unrelated lines, and all "
         "existing tests must stay green. Edit only this module and its test file, using read_file, "
         "edit_file and write_file. Do not run git or shell commands."
@@ -644,6 +784,7 @@ def make_builders_apply_patch(
     max_agent_turns: int = 6,
     isolation: str = "local",
     image: str = "maistro-builders:latest",
+    source_repository: str | None = None,
 ) -> ApplyPatchFn:
     """Build an `ApplyPatchFn` that drives the native builders agent loop.
 
@@ -658,14 +799,19 @@ def make_builders_apply_patch(
     ``isolation`` selects the BuilderSandbox:
       - ``"local"``    — `LocalWorktreeSandbox`, edits run on the host (fast).
       - ``"container"``— `ContainerBuilderSandbox`, the agent's edits and commands
-        run inside an ephemeral Docker container (ADR-093), then sync back to the
-        worktree for the loop to commit. Requires ``image`` to be built.
+        run inside a sandbox selected by the canonical `maistro.sandbox`
+        selector under the builders policy (ADR-093/#76 — hardware-VM tier;
+        a host that cannot evidence such a backend refuses), then sync back
+        to the worktree for the loop to commit. Requires ``image`` to be
+        preloaded on the deployment.
 
     Model resolution is left to `ResponsesAPICallable` (``model=None`` →
     ``MAISTRO_BUILDERS_MODEL``/``DEFAULT_MODEL`` from the loaded ``.env``).
     """
 
-    async def _run_turns(session: object, cycle_model: str | None = None) -> None:
+    async def _run_turns(
+        session: object, cycle_model: str | None = None, *, workspace: str
+    ) -> None:
         from maistro_bootstrap.builders.agent_loop import AgentLoopConfig, TurnRunner
         from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
 
@@ -678,21 +824,38 @@ def make_builders_apply_patch(
         # 300s timeout: the code group load-balances across reasoning deployments
         # (gpt-oss-120b on Cerebras at 5 RPM) whose queueing + long generations
         # overran the default 120s in a live run (httpx.ReadTimeout).
-        runner.set_llm(
-            ResponsesAPICallable(
-                model=effective_model,
-                temperature=temperature,
-                reasoning_effort=reasoning_effort,
-                timeout=300.0,
-                prompt_cache=_prompt_cache_enabled(),
-            )
+        model_call = ResponsesAPICallable(
+            model=effective_model,
+            temperature=temperature,
+            reasoning_effort=reasoning_effort,
+            timeout=300.0,
+            prompt_cache=_prompt_cache_enabled(),
         )
+        # Tool results contain repository text and attacker-controlled filenames;
+        # this wrapper scans the exact transcript before every model call and
+        # refuses both a Warden block and an unavailable policy.
+        boundary = WardenHarvestBoundary(
+            Warden(),
+            correlation=HarvestCorrelation(
+                workspace_id=workspace,
+                source_repository=source_repository,
+                candidate_id=effective_model,
+            ),
+            audit_sink=JsonlAuditSink(str(Path(workspace).parent / "rsi-warden-audit.jsonl")),
+        )
+        system_content = system_prompt or config.system_prompt
+        system_admission = await boundary.scan({"system_prompt": system_content})
+        if not system_admission.admitted:
+            raise RuntimeError(
+                f"Warden did not admit RSI builder system context ({system_admission.outcome})"
+            )
+        runner.set_llm(WardenGuardedCallable(model_call, boundary, skip_system=True))
 
         # The genome's evolvable strategy prompt (when supplied) becomes the system
         # message; otherwise the builders default. The task (objective) is the user
         # message either way, so mutation tunes *approach*, not the task contract.
         messages: list[dict[str, object]] = [
-            {"role": "system", "content": system_prompt or config.system_prompt},
+            {"role": "system", "content": system_content},
             {"role": "user", "content": objective},
         ]
         for turn in range(max_agent_turns):
@@ -724,14 +887,18 @@ def make_builders_apply_patch(
             from maistro_bootstrap.builders.container_sandbox import ContainerBuilderSandbox
 
             with ContainerBuilderSandbox(work_path, image=image) as csbx:
-                await _run_turns(BuilderSession(sandbox=csbx), cycle_model)
+                await _run_turns(BuilderSession(sandbox=csbx), cycle_model, workspace=workspace)
                 # Agent ran isolated in the container; bring its edits back to the
                 # host worktree so the loop can stage/commit/test them.
                 csbx.sync_to_host()
         else:
             from maistro_bootstrap.builders.sandbox import LocalWorktreeSandbox
 
-            await _run_turns(BuilderSession(sandbox=LocalWorktreeSandbox(work_path)), cycle_model)
+            await _run_turns(
+                BuilderSession(sandbox=LocalWorktreeSandbox(work_path)),
+                cycle_model,
+                workspace=workspace,
+            )
 
     return apply
 
@@ -886,6 +1053,21 @@ class LocalRsiConfig:
     # disable (e.g. a test exercising unrelated checkpoint mechanics that
     # never anticipated a revert).
     promotion_review: bool = True
+    # Promotion containment gate (#302): every promotion crosses ONE canonical
+    # quarantine boundary (Warden + the sensitive-path classifier) before the
+    # baseline fast-forward, and a diff on the agent's own containment surface
+    # additionally requires a pre-existing, cryptographically signed approval
+    # (promotion_gate.SignedPromotionApproval) bound to candidate/diff sha,
+    # scope, approver, policy version and expiry. Fail-closed throughout: with
+    # no adversarial_review and no approval_provider (the defaults) a
+    # sensitive-surface candidate can NEVER promote — baseline unchanged.
+    # Whether approval is required is decided by matches_sensitive_pattern
+    # over the diff's real paths; no candidate- or model-populated boolean is
+    # ever consulted.
+    warden: Any = None  # the quarantine scanner; None builds a stock Warden
+    adversarial_review: Any = None  # AdversarialReview | None (None = park)
+    approval_provider: Any = None  # (candidate_sha, diff_sha, scope) -> approval | None
+    approval_signing_secret: str | None = None  # None -> promotion_gate default
     # Governance override for the protected_test_inventory gate (#306): when
     # True, a candidate that deletes/renames/disables tests still PASSES that
     # gate — but never silently: the gate logs a warning and the promotion
@@ -894,6 +1076,16 @@ class LocalRsiConfig:
     # change. Does NOT cover a test-config edit that shrinks the inventory
     # (that is presumed hiding and always vetoes).
     allow_test_inventory_shrink: bool = False
+    # Governance override for the evaluator-oracle veto (#109): when True, a
+    # candidate that mutated the score-defining artifacts (the scorer, its
+    # pinning tests, the scenario corpora, ratchet baselines, AC trees) is
+    # still scored — but never silently: the veto evidence (mutated paths plus
+    # the trusted base evaluator digest) rides the scorecard and the promotion
+    # record for human review. Default False: RSI may satisfy the oracle but
+    # may not edit it in the diff that is judged against it. This governs
+    # CANDIDATE diffs only — human edits to the oracle go through ordinary
+    # reviewed PRs and never pass through this loop.
+    allow_evaluator_mutation: bool = False
     # Checkpointing for long runs. Every ``report_every`` cycles (0 = only at the
     # end), write a progress report (markdown + JSON) into ``report_dir`` and
     # refresh a rolling, harvestable patch export of everything promoted so far.
@@ -905,6 +1097,8 @@ class LocalRsiConfig:
     # an isolated run without exposing them to the agent.
     report_every: int = 0
     report_dir: str | None = None
+    # Durable Warden admission evidence for standalone RSI runs.
+    audit_path: str | None = None
 
 
 @dataclass
@@ -961,6 +1155,12 @@ class CycleOutcome:
     sha: str = ""
     kind: ImprovementKind = ImprovementKind.DOC
     regression_judge_score: float | None = None
+    # Canonical evaluation Runs for this cycle's evidence (#50): the
+    # Run/NodeRun/Attempt identity the cycle was recorded under, when a
+    # provenance adapter was wired. Empty means the cycle ran without one —
+    # promotion records then say so honestly rather than citing ids that do
+    # not exist.
+    evaluation_run_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -1115,27 +1315,59 @@ class LocalRsiLoop:
     losers are discarded. Nothing leaves the work root.
     """
 
-    def __init__(self, config: LocalRsiConfig, apply_patch: ApplyPatchFn | None = None) -> None:
+    def __init__(
+        self,
+        config: LocalRsiConfig,
+        apply_patch: ApplyPatchFn | None = None,
+        *,
+        provenance: RsiCycleProvenance | None = None,
+        campaign_id: str = "",
+        actor_principal_id: str = "rsi-operator",
+    ) -> None:
         self._config = config
         self._injected_apply = apply_patch
+        # The promotion gate's quarantine scanner (#302): constructed once, at
+        # the same trust boundary as the loop itself, so a candidate can never
+        # influence which Warden instance scans its diff.
+        from maistro.security.warden.detector import Warden as _PromotionWarden
+
+        self._promotion_warden = config.warden or _PromotionWarden()
+        # Canonical convergence (#50): when a provenance adapter is wired,
+        # every executed cycle is recorded as one canonical
+        # Run/NodeRun/Attempt in the authorized Workspace/Project, and the
+        # promotion review can bind kept promotions to that canonical
+        # evaluation evidence through the shared M4 contract. Unwired, the
+        # loop behaves exactly as before and its promotion records say so.
+        self._provenance = provenance
+        # Provenance campaigns must not collide (#50): two loops sharing a
+        # provenance store each restart their cycle index at one, so a static
+        # default would file the second loop's cycles against the first's
+        # already-terminal Runs — _record_cycle_provenance would swallow the
+        # rejection and the new work would lose its canonical evidence. Give
+        # every instance a unique campaign unless the caller names one.
+        self._campaign_id = campaign_id or f"local-loop-{uuid.uuid4().hex[:8]}"
+        self._actor_principal_id = actor_principal_id
+        # Shared M4 promotion-contract state (#116): the lazily created
+        # contract and, per promoted subject, the (version, content hash)
+        # the next promotion's staleness fence compares against.
+        self._shared_contract_instance: Any = None
+        self._shared_promotions: dict[str, tuple[int, str]] = {}
         self._baseline = Path(config.work_root) / "baseline"
+        self._warden_audit_sink = JsonlAuditSink(
+            config.audit_path or str(Path(config.work_root) / "rsi-warden-audit.jsonl")
+        )
         self._baseline_cov: float | None = None  # cached; invalidated on promote
         # Protected test inventory of the current baseline (#306): cached the
         # same way as coverage — collection only (cheap), invalidated on
         # promote so the next cycle diffs against what was actually kept.
         self._baseline_test_inventory_cache: InventoryResult | None = None
         self._start_ref: str | None = None  # baseline sha before any promotion
-        # Checkpoint-time RLPHD review (promotion_review.py) scans only commits
-        # since the LAST review pass — set to _start_ref once the baseline is
-        # ready, advanced after each _review_promotions() call.
-        self._last_reviewed_ref: str | None = None
-        # Commits on baseline_branch that are real (a resume commit, a revert)
-        # but aren't in result.cycles as a promotion — _check_persistence_integrity
-        # must add these back in, or every resume/revert reads as a false
-        # "history diverged from the promotion count" alarm. export_promotions
-        # also excludes these shas: a reverted promotion and its own revert
-        # commit both represent "nothing net happened," not exportable work.
+        # Commits on baseline_branch that are real (a resume commit) but aren't
+        # in result.cycles as a promotion — _check_persistence_integrity must
+        # add these back in, or every resume reads as a false "history diverged
+        # from the promotion count" alarm.
         self._non_promotion_commits = 0
+        self._last_reviewed_ref: str | None = None
         self._excluded_from_export: set[str] = set()
         # Scout model fallback (scout_fallback.py): loaded lazily on first use
         # (needs report_dir, which _setup_baseline doesn't touch) so it survives
@@ -1188,6 +1420,56 @@ class LocalRsiLoop:
             )
             self._elo = EloTournament()
 
+    @contextlib.contextmanager
+    def _contained_baseline(
+        self,
+    ) -> Iterator[tuple[Callable[[list[str]], tuple[int, str, str]] | None, str | None]]:
+        """Where baseline-tree measurements run (#614), yielded as
+        ``(execute, interpreter)`` for the fitness signals that read the
+        BASELINE worktree rather than the candidate's.
+
+        The baseline is not operator-owned code for long: from the second
+        cycle on it is the previously PROMOTED candidate, so its suite and
+        its conftest are candidate-authored. Under container isolation those
+        measurements therefore run inside a sandbox seeded from the baseline
+        directory — the same hardening the candidate evaluation gets — and a
+        sandbox that cannot be established raises `ContainmentUnavailable`,
+        never a host fallback. Local isolation yields ``(None, None)``: the
+        operator's own machine was never the problem. One sandbox per
+        measurement, and the measurement caches make that once per baseline
+        state — the same cost discipline as one sandbox per evaluation.
+        """
+        if self._config.isolation != "container":
+            yield (None, None)
+            return
+        try:
+            from maistro_bootstrap.builders.container_sandbox import (
+                ContainerBuilderSandbox,
+            )
+        except ImportError as exc:  # pragma: no cover - exercised by the import test
+            raise ContainmentUnavailable(
+                f"container isolation needs maistro-bootstrap's container sandbox: {exc}"
+            ) from exc
+        try:
+            with ContainerBuilderSandbox(
+                self._baseline, image=self._config.sandbox_image
+            ) as sandbox:
+                timeout = self._config.test_timeout
+
+                def execute(argv: list[str]) -> tuple[int, str, str]:
+                    # The configured test timeout, not the sandbox default —
+                    # the same contract `ContainedEvaluation` applies to the
+                    # candidate's signals.
+                    return sandbox.run_argv_streams(argv, timeout=timeout)
+
+                yield (execute, CONTAINED_PYTHON)
+        except ContainmentUnavailable:
+            raise
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            raise ContainmentUnavailable(
+                f"could not open the baseline measurement sandbox under container isolation: {exc}"
+            ) from exc
+
     def _baseline_coverage(self) -> float | None:
         if not self._config.use_fitness:
             return None
@@ -1196,27 +1478,41 @@ class LocalRsiLoop:
 
             # One instrumented run yields both the total (the gate) and each
             # file's missing lines (the scout's real targets) — no extra cost.
-            self._baseline_cov, self._baseline_missing = measure_coverage_detailed(
-                self._baseline,
-                source=self._config.coverage_source,
-                pytest_args=self._config.coverage_pytest_args,
-            )
+            # Under container isolation the run executes the baseline's own
+            # suite — candidate-authored code from the previous promotion —
+            # so it crosses the baseline sandbox boundary (#614); refusing
+            # beats a host fallback (see `_contained_baseline`).
+            with self._contained_baseline() as (execute, interpreter):
+                self._baseline_cov, self._baseline_missing = measure_coverage_detailed(
+                    self._baseline,
+                    source=self._config.coverage_source,
+                    pytest_args=self._config.coverage_pytest_args,
+                    interpreter=interpreter,
+                    execute=execute,
+                )
         return self._baseline_cov
 
     def _baseline_test_inventory(self) -> InventoryResult | None:
         """The baseline's protected test inventory (#306), cached per cycle.
 
-        Collection only — no test execution — computed once per baseline state
-        (mirroring ``_baseline_coverage``) and reused by every candidate this
-        cycle scores. None when fitness is off: the inventory gate lives in the
-        Scorecard, which only the fitness path composes.
+        Collection only — no test execution — but collection IMPORTS the
+        baseline tree's test modules and conftest, so under container
+        isolation it still runs inside the baseline sandbox (#614). Computed
+        once per baseline state (mirroring ``_baseline_coverage``) and reused
+        by every candidate this cycle scores. None when fitness is off: the
+        inventory gate lives in the Scorecard, which only the fitness path
+        composes.
         """
         if not self._config.use_fitness:
             return None
         if self._baseline_test_inventory_cache is None:
-            self._baseline_test_inventory_cache = collect_inventory(
-                self._baseline, shlex.split(self._config.coverage_pytest_args)
-            )
+            with self._contained_baseline() as (execute, interpreter):
+                self._baseline_test_inventory_cache = collect_inventory(
+                    self._baseline,
+                    shlex.split(self._config.coverage_pytest_args),
+                    execute=execute,
+                    interpreter=interpreter,
+                )
         return self._baseline_test_inventory_cache
 
     def _uncovered_for(self, target: str) -> list[int]:
@@ -1320,7 +1616,15 @@ class LocalRsiLoop:
         """
         self._last_scout_model = None
         target = self._target_for_cycle(index)
-        fallback = [(self._objective_for_cycle(index), BudgetTier.BOUNDED, ImprovementKind.DOC)]
+        # The generic slot is declared NEW_TEST, not DOC (#392): the targeted/
+        # generic objective's ladder is verification work (bug-fix → assertion →
+        # new test), and NEW_TEST resolves to the BEHAVIOR evidence contract, so
+        # a source-touching candidate under the default objective owes the same
+        # fail-first proof as the scout-typed fixer slots. DOC would resolve to
+        # the refactor contract and let the default objective dodge fail-first.
+        fallback = [
+            (self._objective_for_cycle(index), BudgetTier.BOUNDED, ImprovementKind.NEW_TEST)
+        ]
         if not (self._config.scout and target):
             return fallback
         try:
@@ -1355,6 +1659,15 @@ class LocalRsiLoop:
                 llm,
                 spec_gaps=self._spec_gaps_text(),
                 max_items=3,
+                audit_sink=self._warden_audit_sink,
+                # Every scout admission must be attributable to this run's
+                # campaign/workspace and the repository it harvested from.
+                correlation=HarvestCorrelation(
+                    workspace_id=str(self._config.work_root),
+                    campaign_id=self._config.baseline_branch,
+                    source_repository=self._config.repo_path,
+                    candidate_id=model,
+                ),
             )
             if items:
                 scout_used = model
@@ -1563,11 +1876,67 @@ class LocalRsiLoop:
             max_agent_turns=turns,
             isolation=self._config.isolation,
             image=self._config.sandbox_image,
+            source_repository=self._config.repo_path,
         )
 
     def _changed_files(self, cwd: Path) -> list[str]:
         status = _git(cwd, "status", "--porcelain")
         return [ln[3:].strip() for ln in status.stdout.splitlines() if ln.strip()]
+
+    def _evaluator_integrity(self, cycle_dir: Path) -> tuple[list[str], str | None]:
+        """(#109) Did this candidate's committed diff mutate the evaluator oracle?
+
+        Returns ``(mutations, trusted_digest)``: the oracle paths the candidate
+        touched (edits, deletes, renames/moves, symlink swaps, committed
+        generated artifacts) and the SHA-256 of the score-defining artifacts at
+        the trusted base revision. Fail-closed — a git failure counts as a
+        mutation, because an integrity check that can be broken is broken in
+        exactly the direction that hides an edit.
+        """
+        from maistro_rsi.evaluator_oracle import oracle_digest, oracle_mutations
+
+        try:
+            mutations = oracle_mutations(cycle_dir, self._config.baseline_branch)
+            digest: str | None = oracle_digest(cycle_dir, self._config.baseline_branch)
+        except Exception as exc:  # pragma: no cover — defensive, fail closed
+            return [f"<evaluator integrity check failed: {exc}>"], None
+        return mutations, digest
+
+    def _veto_evaluator_mutation(
+        self,
+        index: int,
+        r: _VariantResult,
+        mutations: list[str],
+        digest: str | None,
+    ) -> None:
+        """(#109) Reject a candidate whose diff mutated the scoring oracle, BEFORE
+        the mutated oracle can produce its acceptance evidence.
+
+        Both acceptance paths route through here: with ``use_fitness`` the
+        scorecard never runs against the mutated tree (``evaluate_candidate``
+        short-circuits on the same evidence), and without it the bare test
+        command — itself part of the oracle — never executes. ``accepted``
+        stays False, so the #302 promotion prerequisites can never be met from
+        oracle self-mutation.
+        """
+        r.accepted = False
+        r.tests_passed = False
+        r.composite = 0.0
+        r.trace = {
+            "evaluator": {
+                "verdict": "vetoed",
+                "mutations": mutations,
+                "evaluator_digest": digest,
+                "authorized": False,
+            }
+        }
+        r.note = "evaluator oracle mutated; scoring withheld (#109): " + "; ".join(mutations[:5])
+        logger.warning(
+            "rsi_local_evaluator_mutation_vetoed",
+            index=index,
+            variant=r.label,
+            mutations=mutations[:10],
+        )
 
     def _load_saved_patches(self) -> None:
         """Resume from a prior run: reapply all saved patches to the baseline.
@@ -1591,6 +1960,16 @@ class LocalRsiLoop:
             export_dir=str(export_dir),
         )
         applied = 0
+        boundary = WardenHarvestBoundary(
+            Warden(),
+            correlation=HarvestCorrelation(
+                workspace_id=str(self._baseline),
+                source_repository=self._config.repo_path,
+                source_base=self._start_ref,
+                campaign_id=self._config.baseline_branch,
+            ),
+            audit_sink=self._warden_audit_sink,
+        )
         for patch_file in patches:
             # Plain `git apply` (NOT --reject) is ATOMIC: a patch that doesn't
             # apply cleanly writes NOTHING and leaves the tree untouched. This is
@@ -1599,13 +1978,26 @@ class LocalRsiLoop:
             # partial changes + `.rej` files would then be swept into the resume
             # commit below and poison the baseline. It stays idempotent, too:
             # an already-applied patch simply fails cleanly and is skipped.
-            result = _git(
-                self._baseline,
-                "apply",
-                str(patch_file),
-                check=False,
+            try:
+                patch_bytes = patch_file.read_bytes()
+                patch_text = patch_bytes.decode("utf-8", errors="replace")
+            except OSError:
+                logger.warning("rsi_local_patch_read_failed", patch=patch_file.name)
+                continue
+            admission = boundary.scan_sync(
+                {"patch_file": patch_file.name, "patch": patch_text}, allow_thread=True
             )
-            if result.returncode == 0:
+            if not admission.admitted:
+                logger.warning(
+                    "rsi_local_patch_warden_refused",
+                    patch=patch_file.name,
+                    outcome=admission.outcome,
+                )
+                continue
+            # Apply the exact bytes that were admitted, avoiding a read/check/use
+            # race on the export directory and preserving git apply atomicity.
+            result = _git_apply(self._baseline, patch_text)
+            if result:
                 applied += 1
                 logger.info("rsi_local_patch_applied", patch=patch_file.name)
             else:
@@ -1665,7 +2057,7 @@ class LocalRsiLoop:
         competitor: Competitor,
         objective: str,
         budget: BudgetTier = BudgetTier.BOUNDED,
-        kind: ImprovementKind = ImprovementKind.DOC,
+        kind: ImprovementKind = ImprovementKind.NEW_TEST,
     ) -> _VariantResult:
         """Run one competitor in its own worktree off the baseline and score it.
 
@@ -1704,19 +2096,17 @@ class LocalRsiLoop:
                 "-m",
                 f"RSI cycle {index} [{competitor.label}]: {objective[:50]}",
             )
-            if self._config.use_fitness:
-                (
-                    r.accepted,
-                    r.composite,
-                    r.note,
-                    r.tests_passed,
-                    r.regression_judge_score,
-                    r.trace,
-                ) = self._fitness_decision(index, cdir, r.changed_files, target=objective)
-            else:
-                r.tests_passed = self._run_tests(cdir)
-                r.accepted = r.tests_passed
-                r.note = "" if r.tests_passed else "test command failed"
+            # Evaluator-oracle immunity (#109): enforced BEFORE either scoring
+            # path runs. A candidate that mutated the score-defining artifacts
+            # is rejected without its modified oracle ever executing — the
+            # test command and the fitness gates ARE the oracle, so running
+            # either against the mutated tree would let the candidate judge
+            # its own diff.
+            mutations, oracle_digest_value = self._evaluator_integrity(cdir)
+            if mutations and not self._config.allow_evaluator_mutation:
+                self._veto_evaluator_mutation(index, r, mutations, oracle_digest_value)
+                return r
+            self._score_variant(r, index, cdir, objective, kind, mutations, oracle_digest_value)
         except Exception as exc:
             r.errored = True
             if _is_transient_provider_error(str(exc)):
@@ -1759,6 +2149,57 @@ class LocalRsiLoop:
             note=r.note,
         )
         return r
+
+    def _score_variant(
+        self,
+        r: _VariantResult,
+        index: int,
+        cdir: Path,
+        objective: str,
+        kind: ImprovementKind,
+        mutations: list[str],
+        oracle_digest_value: str | None,
+    ) -> None:
+        """Set acceptance evidence on ``r`` from the trusted scoring path.
+
+        One branch per scoring path, both fed the evaluator-oracle verdict
+        (#109): fitness derives its gate detail from it, and the bare test
+        command path — which has no scorecard — stashes the verdict in
+        ``r.trace`` for _annotate_promotion on EVERY bare-path decision, not
+        only authorized overrides: a promotion accepted by the trusted oracle
+        must still name the oracle version that judged it — digest,
+        possibly-empty mutation list, authorization — or the export manifest
+        emits a null evaluator_digest and the promotion can never be replayed
+        against the oracle that produced it.
+        """
+        if self._config.use_fitness:
+            (
+                r.accepted,
+                r.composite,
+                r.note,
+                r.tests_passed,
+                r.regression_judge_score,
+                r.trace,
+            ) = self._fitness_decision(
+                index,
+                cdir,
+                r.changed_files,
+                target=objective,
+                kind=kind,
+                evaluator_evidence=(mutations, oracle_digest_value),
+            )
+            return
+        r.trace = {
+            "evaluator": {
+                "verdict": "authorized" if mutations else "clean",
+                "mutations": mutations,
+                "evaluator_digest": oracle_digest_value,
+                "authorized": bool(mutations),
+            }
+        }
+        r.tests_passed = self._run_tests(cdir)
+        r.accepted = r.tests_passed
+        r.note = "" if r.tests_passed else "test command failed"
 
     def _apply_to_merge(self, merge_dir: Path, variant: _VariantResult) -> bool:
         patch = _git(
@@ -1841,79 +2282,17 @@ class LocalRsiLoop:
             promote_branch, composite, files, kept_n, judge_score, promoted_trace = (
                 self._select_and_merge(index, target, accepted, created)
             )
-            pre_promotion_sha = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
-            _git(self._baseline, "merge", "--ff-only", promote_branch)
-            promoted_sha = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
-            note = (
-                f"tournament: {len(competitors)} competitor(s), {len(accepted)} passed, "
-                f"kept {kept_n} (composite={composite})"
-            )
-            if not self._annotate_promotion(
-                promoted_sha,
-                index,
-                target,
-                accepted[0],
-                composite,
-                files,
-                note,
-                trace=promoted_trace,
-            ):
-                # The git-notes trace is the promotion's durable audit record
-                # (#342): a promotion that landed without it would be exactly
-                # the unaudited state change the formal conformance model
-                # forbids. Roll the fast-forward back and report the cycle as
-                # not promoted — the ratchet only advances with its evidence.
-                _git(self._baseline, "reset", "--hard", pre_promotion_sha)
-                logger.error(
-                    "rsi_local_promotion_audit_write_failed",
-                    index=index,
-                    sha=promoted_sha,
-                    target=target,
-                )
-                return CycleOutcome(
-                    index,
-                    changed=True,
-                    tests_passed=True,
-                    promoted=False,
-                    files_touched=files,
-                    target=target,
-                    composite=composite,
-                    note="promotion audit record failed to write — promotion rolled back",
-                    kind=accepted[0].kind,
-                    regression_judge_score=judge_score,
-                )
-            self._record_scout_success(self._last_scout_model)
-            # Baseline advanced — recompute coverage/uncovered/spec-gaps next
-            # cycle (a promotion may have covered lines or claimed AC gaps).
-            self._baseline_cov = None
-            self._baseline_missing = {}
-            self._spec_gaps = None
-            # ...and the protected test inventory (#306): the next cycle must
-            # diff against the suite as it NOW stands, not the one this cycle
-            # started from.
-            self._baseline_test_inventory_cache = None
-            logger.info(
-                "rsi_local_cycle_promoted",
+            return self._promote(
                 index=index,
                 target=target,
-                competitors=len(competitors),
-                passed=len(accepted),
-                kept=kept_n,
+                competitor_count=len(competitors),
+                accepted=accepted,
+                promote_branch=promote_branch,
                 composite=composite,
-                sha=promoted_sha,
-            )
-            return CycleOutcome(
-                index,
-                changed=True,
-                tests_passed=True,
-                promoted=True,
-                files_touched=files,
-                target=target,
-                composite=composite,
-                note=note,
-                sha=promoted_sha,
-                kind=accepted[0].kind,
-                regression_judge_score=judge_score,
+                files=files,
+                kept_n=kept_n,
+                judge_score=judge_score,
+                promoted_trace=promoted_trace,
             )
         finally:
             for branch, worktree_dir in created:
@@ -1921,6 +2300,388 @@ class LocalRsiLoop:
                     self._baseline, "worktree", "remove", "--force", str(worktree_dir), check=False
                 )
                 _git(self._baseline, "branch", "-D", branch, check=False)
+
+    def _promote(
+        self,
+        *,
+        index: int,
+        target: str,
+        competitor_count: int,
+        accepted: list[_VariantResult],
+        promote_branch: str,
+        composite: float,
+        files: int,
+        kept_n: int,
+        judge_score: float | None,
+        promoted_trace: dict[str, Any],
+    ) -> CycleOutcome:
+        """Gate, judge, evidence and apply ONE promotion (#302).
+
+        Split out of ``_run_cycle`` so the promotion boundary reads as one
+        ordered sequence: the canonical quarantine + signed-approval gate,
+        then the judgment on the still-unpromoted candidate, then the durable
+        evidence, and only then the fast-forward that moves the baseline.
+        """
+        # The promotion gate (#302): the ONE canonical quarantine + approval
+        # boundary. Runs BEFORE the fast-forward, so a refusal never moves
+        # the baseline — denial, expiry, an unavailable reviewer, malformed
+        # evidence, a Warden flag or a sensitive-path hit all leave the
+        # baseline exactly as it was.
+        gate_evidence, gate_note = self._run_promotion_gate(promote_branch)
+        if gate_evidence is None:
+            return CycleOutcome(
+                index,
+                changed=True,
+                tests_passed=True,
+                promoted=False,
+                files_touched=files,
+                target=target,
+                composite=composite,
+                note=gate_note,
+                kind=accepted[0].kind,
+                regression_judge_score=judge_score,
+            )
+        promoted_trace = {**promoted_trace, "gate": gate_evidence}
+        note = (
+            f"tournament: {competitor_count} competitor(s), {len(accepted)} passed, "
+            f"kept {kept_n} (composite={composite})"
+        )
+        # The RLPHD judgment now runs on the UNPROMOTED candidate (#302).
+        # It used to run at checkpoint time, AFTER the merge, and REVERT a
+        # promotion it did not like — so a "deny" could never prevent the
+        # change from having been in the baseline, which is the containment
+        # defect this issue is about. Same classification, same model, same
+        # features, same durable records; only the ORDER changed: a candidate
+        # the reviewer would not approve is parked while it is still
+        # unpromoted, and the baseline never moves. Mechanical candidates
+        # (#110: quarantine-clean, gates green, decisive evidence) need no
+        # judge on either side of the merge — the classification decides.
+        keep, review_note, kept_review = self._judge_unpromoted_candidate(
+            index=index,
+            target=target,
+            kind=accepted[0].kind,
+            composite=composite,
+            judge_score=judge_score,
+            candidate_sha=str(gate_evidence["candidate_sha"]),
+            promote_branch=promote_branch,
+            touched_paths=self._promote_branch_touched_paths(promote_branch),
+            governance_override=bool((promoted_trace.get("inventory") or {}).get("override")),
+        )
+        if not keep:
+            return CycleOutcome(
+                index,
+                changed=True,
+                tests_passed=True,
+                promoted=False,
+                files_touched=files,
+                target=target,
+                composite=composite,
+                note=review_note,
+                kind=accepted[0].kind,
+                regression_judge_score=judge_score,
+            )
+        # The promotion's durable evidence is written BEFORE the merge
+        # (#302). The fast-forward is the commit point, so the order is
+        # what makes "merged but unapproved" unconstructible: a crash
+        # between the two leaves an annotated-but-unmerged candidate
+        # (harmless), never a merged commit without its quarantine
+        # verdict and approval provenance. The old order had to roll the
+        # merge back when the write failed; here the merge simply never
+        # happens.
+        promoted_sha = str(gate_evidence["candidate_sha"])
+        if not self._annotate_promotion(
+            promoted_sha,
+            index,
+            target,
+            accepted[0],
+            composite,
+            files,
+            note,
+            trace=promoted_trace,
+        ):
+            # The git-notes trace is the promotion's durable audit record
+            # (#342): a promotion that landed without it would be exactly
+            # the unaudited state change the formal conformance model
+            # forbids. The baseline has not moved yet, so refusing is
+            # enough — the ratchet only advances with its evidence.
+            logger.error(
+                "rsi_local_promotion_audit_write_failed",
+                index=index,
+                sha=promoted_sha,
+                target=target,
+            )
+            return CycleOutcome(
+                index,
+                changed=True,
+                tests_passed=True,
+                promoted=False,
+                files_touched=files,
+                target=target,
+                composite=composite,
+                note="promotion audit record failed to write — promotion not applied",
+                kind=accepted[0].kind,
+                regression_judge_score=judge_score,
+            )
+        _git(self._baseline, "merge", "--ff-only", promote_branch)
+        head_sha = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
+        if head_sha != promoted_sha:
+            # The fast-forward did not land the candidate the gate cleared.
+            # Report the cycle as not promoted: the baseline is the
+            # authority on what landed, and the evidence on the record
+            # names a commit the baseline does not carry.
+            logger.error(
+                "rsi_local_promotion_merge_mismatch",
+                index=index,
+                expected=promoted_sha,
+                actual=head_sha,
+                target=target,
+            )
+            return CycleOutcome(
+                index,
+                changed=True,
+                tests_passed=True,
+                promoted=False,
+                files_touched=files,
+                target=target,
+                composite=composite,
+                note="promotion did not land on the baseline — promotion not applied",
+                kind=accepted[0].kind,
+                regression_judge_score=judge_score,
+            )
+        if kept_review is not None:
+            # The RLPHD "kept" record is written only once the promotion
+            # has actually landed, so the review list never names a
+            # promotion the baseline does not carry.
+            from maistro_rsi.promotion_review import save_kept_review
+
+            save_kept_review(
+                Path(self._config.report_dir or ".") / "kept",
+                kept_review,
+                _git(self._baseline, "show", promoted_sha).stdout,
+            )
+        self._record_scout_success(self._last_scout_model)
+        # Baseline advanced — recompute coverage/uncovered/spec-gaps next
+        # cycle (a promotion may have covered lines or claimed AC gaps).
+        self._baseline_cov = None
+        self._baseline_missing = {}
+        self._spec_gaps = None
+        # ...and the protected test inventory (#306): the next cycle must
+        # diff against the suite as it NOW stands, not the one this cycle
+        # started from.
+        self._baseline_test_inventory_cache = None
+        logger.info(
+            "rsi_local_cycle_promoted",
+            index=index,
+            target=target,
+            competitors=competitor_count,
+            passed=len(accepted),
+            kept=kept_n,
+            composite=composite,
+            sha=promoted_sha,
+        )
+        return CycleOutcome(
+            index,
+            changed=True,
+            tests_passed=True,
+            promoted=True,
+            files_touched=files,
+            target=target,
+            composite=composite,
+            note=note,
+            sha=promoted_sha,
+            kind=accepted[0].kind,
+            regression_judge_score=judge_score,
+        )
+
+    def _run_promotion_gate(self, promote_branch: str) -> tuple[dict[str, Any] | None, str]:
+        """#302: quarantine + signed approval for ONE promotion, fail-closed.
+
+        Returns ``(gate_evidence, "")`` when the promotion may proceed, or
+        ``(None, refusal_note)`` when it may not — the caller must not touch
+        the baseline in that case. The evidence dict rides the promotion's
+        trace note, so the durable record names the quarantine verdict and
+        (when required) the approval that authorized it.
+        """
+        from maistro_rsi.promotion_gate import evaluate_promotion, promotion_scope
+        from maistro_rsi.sensitive_paths import SENSITIVE_PATH_POLICY_VERSION
+
+        candidate_sha = _git(self._baseline, "rev-parse", promote_branch).stdout.strip()
+        revision = f"{self._config.baseline_branch}..{promote_branch}"
+        diff = _git(self._baseline, "diff", revision).stdout
+        touched = [
+            p.strip()
+            for p in _git(self._baseline, "diff", "--name-only", revision).stdout.splitlines()
+            if p.strip()
+        ]
+        scope = promotion_scope(self._config.repo_path, self._config.baseline_branch)
+        try:
+            verdict = asyncio.run(
+                evaluate_promotion(
+                    diff=diff,
+                    touched_paths=touched,
+                    candidate_sha=candidate_sha,
+                    scope=scope,
+                    warden=self._promotion_warden,
+                    adversarial_review=self._config.adversarial_review,
+                    approval_provider=self._config.approval_provider,
+                    signing_secret=self._config.approval_signing_secret,
+                )
+            )
+        except Exception as exc:  # a crashed gate is a refused gate
+            logger.warning(
+                "rsi_local_promotion_gate_crashed",
+                branch=promote_branch,
+                error=str(exc),
+                exc_info=True,
+            )
+            return None, f"quarantine gate failed: {type(exc).__name__}: {exc}"
+        if not verdict.cleared:
+            logger.warning(
+                "rsi_local_promotion_gate_refused",
+                branch=promote_branch,
+                requires_approval=verdict.requires_approval,
+                sensitive_paths=list(verdict.sensitive_paths),
+                reason=verdict.reason,
+                flags=list(verdict.flags),
+            )
+            return None, f"quarantine gate refused: {verdict.reason}"
+        evidence: dict[str, Any] = {
+            "quarantine_cleared": True,
+            "requires_approval": verdict.requires_approval,
+            "sensitive_paths": list(verdict.sensitive_paths),
+            "warden_flags": list(verdict.flags),
+            "policy_version": SENSITIVE_PATH_POLICY_VERSION,
+            "candidate_sha": candidate_sha,
+            "scope": scope,
+        }
+        if verdict.approval is not None:
+            evidence["approval"] = verdict.approval
+        return evidence, ""
+
+    def _promote_branch_touched_paths(self, promote_branch: str) -> list[str]:
+        """The candidate's changed files, read from the promote branch diff
+        against the baseline — the same surface the checkpoint classification
+        reads from the merged commits, computed BEFORE the fast-forward so
+        the pre-merge judgment (#302) routes on the same evidence."""
+        proc = _git(
+            self._baseline,
+            "diff",
+            "--name-only",
+            f"{self._config.baseline_branch}..{promote_branch}",
+        )
+        return [ln.strip() for ln in proc.stdout.splitlines() if ln.strip()]
+
+    def _judge_unpromoted_candidate(
+        self,
+        *,
+        index: int,
+        target: str,
+        kind: ImprovementKind,
+        composite: float,
+        judge_score: float | None,
+        candidate_sha: str,
+        promote_branch: str,
+        touched_paths: list[str] | None = None,
+        governance_override: bool = False,
+    ) -> tuple[bool, str, Any]:
+        """Judge the UNPROMOTED candidate before it can move the baseline.
+
+        This is the CONVERSION of the checkpoint-time promotion review, not a
+        second judgment: that path merged the promotion first and reverted it
+        afterwards, so a reviewer's "deny" could never prevent the change from
+        having been in the baseline — exactly the containment defect #302
+        describes. The classification (#110), the model, the action class, the
+        adaptive theta and the durable records are the same; only the ORDER
+        changed. A candidate the reviewer would not approve is parked while it
+        is still unpromoted, with its patch saved under ``flagged/`` for the
+        human decision that feeds the model back — the same record the old
+        path wrote, produced before the merge instead of after a revert.
+
+        Mechanical candidates (#110: no sensitive surface, no governance
+        override, decisive evidence) take no judgment here — the checkpoint
+        pass keeps them with their records, so the pre-merge boundary must
+        not invent a veto they would never have hit.
+
+        The judgment applies to exactly the runs the checkpoint review applied
+        to: a review-enabled run that has a report directory to keep the
+        model's state and its records in. A run without one has neither.
+
+        Fails CLOSED: an unavailable reviewer parks the candidate instead of
+        waving it through, and the cycle reports why.
+        """
+        if not self._config.promotion_review or not self._config.report_dir:
+            return True, "", None
+        try:
+            from maistro_rsi.promotion_review import (
+                PendingReview,
+                RlphdStateStore,
+                action_class_for,
+                classify_promotion,
+                extract_features,
+                flag_for_review,
+                now_iso,
+            )
+
+            classification = classify_promotion(
+                touched_paths=touched_paths if touched_paths is not None else [],
+                judge_score=judge_score,
+                composite=composite,
+                governance_override=governance_override,
+            )
+            if classification.review_path != "judgment":
+                # Mechanical path (#110): no LLM and no human judge — kept
+                # with its evidence at the checkpoint, so it is kept here too.
+                return True, "", None
+
+            report_dir = Path(self._config.report_dir)
+            action_class = action_class_for(kind)
+            features = extract_features(
+                regression_judge_score=judge_score, composite=composite, kind=kind
+            )
+            state = RlphdStateStore(report_dir / "rlphd_state.json")
+            p, theta = state.predict(action_class, features)
+            review = PendingReview(
+                sha=candidate_sha,
+                index=index,
+                target=target,
+                kind=kind.value,
+                action_class=action_class,
+                features=features,
+                predicted_p=p,
+                theta=theta,
+                flagged_at=now_iso(),
+                note=f"composite={composite} judge_score={judge_score}",
+            )
+            if p >= theta:
+                # The "kept" record is written by the caller once the
+                # promotion has actually landed, so the review list never
+                # names a promotion the baseline does not carry.
+                return True, "", review
+            patch_text = _git(self._baseline, "show", candidate_sha).stdout
+            flag_for_review(report_dir / "flagged", review, patch_text)
+            logger.warning(
+                "rsi_local_candidate_held_for_review",
+                index=index,
+                sha=candidate_sha,
+                branch=promote_branch,
+                predicted_p=p,
+                theta=theta,
+                note="candidate parked BEFORE promotion — baseline unchanged",
+            )
+            return (
+                False,
+                f"promotion review held the candidate (p={p:.3f} < theta={theta:.3f}) — "
+                "parked for human review, baseline unchanged",
+                None,
+            )
+        except Exception as exc:
+            logger.error("rsi_local_review_error", index=index, error=str(exc))
+            return (
+                False,
+                f"promotion review unavailable ({type(exc).__name__}) — candidate parked, "
+                "baseline unchanged",
+                None,
+            )
 
     def _live_evolution_step(self, index: int, variants: list[_VariantResult]) -> None:
         """The unified loop's between-cycle evolution — real work IS the evaluation.
@@ -1993,9 +2754,18 @@ class LocalRsiLoop:
                         score_b=b.composite,
                     )
         for v in fought:
-            elo = self._elo.get_avg_elo(v.genome_id)
-            if elo > 0:
-                by_id[v.genome_id].harness_params["avg_elo"] = elo
+            # Battle-evidence gate (#853): fitness's Elo term needs elo_battles.
+            battles = self._elo.get_total_battles(v.genome_id)
+            if battles > 0:
+                genome = by_id[v.genome_id]
+                genome.harness_params["avg_elo"] = self._elo.get_avg_elo(v.genome_id)
+                genome.harness_params["elo_battles"] = battles
+                # Write-back is mandatory: a DB-backed store's list_all()
+                # deserializes fresh objects, so without add() the evidence
+                # above lands on a throwaway copy — invisible to every later
+                # get()/fitness reader and lost on restart. Same write-back
+                # _fold_cycle_scores performs for the same reason.
+                self._population.add(genome)
 
     def _refit_cull_breed(self) -> list[Any]:
         """Fitness (reliability-multiplied) → cull the weakest → breed one child.
@@ -2055,8 +2825,23 @@ class LocalRsiLoop:
         callable_ = ResponsesAPICallable(
             model=self._config.scout_model or self._config.model, timeout=300.0
         )
+        hyper_boundary = WardenHarvestBoundary(
+            Warden(),
+            correlation=HarvestCorrelation(
+                workspace_id=str(self._config.work_root),
+                campaign_id=self._config.baseline_branch,
+                source_repository=self._config.repo_path,
+                candidate_id=self._config.scout_model or self._config.model,
+            ),
+            audit_sink=self._warden_audit_sink,
+        )
 
         async def llm(prompt: str) -> str:
+            # Hyper-mutation prompts include persisted candidate lineage and the
+            # operator goal; admit the exact serialized prompt before the model.
+            admission = await hyper_boundary.scan({"prompt": prompt})
+            if not admission.admitted:
+                raise HarvestInputRefused(admission)
             result = await asyncio.to_thread(callable_, [{"role": "user", "content": prompt}])
             content = result.get("content", "") if isinstance(result, dict) else result
             return content if isinstance(content, str) else str(content)
@@ -2194,7 +2979,7 @@ class LocalRsiLoop:
         )
         if self._config.use_fitness:
             m_ok, m_comp, reason, _tp, m_judge, m_trace = self._fitness_decision(
-                index, merge_dir, changed_files
+                index, merge_dir, changed_files, kind=kept[0].kind
             )
             if not m_ok:
                 logger.info("rsi_local_merge_regressed", index=index, reason=reason)
@@ -2244,7 +3029,20 @@ class LocalRsiLoop:
             from maistro_bootstrap.builders.responses_callable import ResponsesAPICallable
 
             llm = ResponsesAPICallable(model=self._config.scout_model or self._config.model)
-            verdict = judge_regression_verdict(diff_text, target, llm)
+            verdict = judge_regression_verdict(
+                diff_text,
+                target,
+                llm,
+                warden_boundary=WardenHarvestBoundary(
+                    Warden(),
+                    correlation=HarvestCorrelation(
+                        workspace_id=str(self._config.work_root),
+                        campaign_id=self._config.baseline_branch,
+                        source_repository=self._config.repo_path,
+                    ),
+                    audit_sink=self._warden_audit_sink,
+                ),
+            )
         except Exception:
             verdict = JudgeVerdict(
                 status="unavailable",
@@ -2258,31 +3056,80 @@ class LocalRsiLoop:
         return verdict
 
     def _fitness_decision(
-        self, index: int, cycle_dir: Path, changed_files: list[str], *, target: str = ""
+        self,
+        index: int,
+        cycle_dir: Path,
+        changed_files: list[str],
+        *,
+        target: str = "",
+        kind: ImprovementKind | None = None,
+        evaluator_evidence: tuple[list[str], str | None] | None = None,
     ) -> tuple[bool, float, str, bool, float | None, dict[str, Any]]:
         """Build the multi-signal Scorecard for the candidate and return
         (accepted, composite, reject_reason, tests_passed, regression_judge_score,
         trace). Logs explain(). The judge score (None if the judge never ran)
         survives past its pass/fail gate so the checkpoint-time RLPHD reviewer can
         use it as prediction evidence, not just the boolean veto. ``trace`` is a
-        compact per-gate/reward bundle for the commit's git-notes record."""
+        compact per-gate/reward bundle for the commit's git-notes record.
+        ``kind`` is the slot's declared ImprovementKind — the fail-first contract's
+        declaration input (#392); None keeps the strict default (source-touching
+        ⇒ behavior contract). ``evaluator_evidence`` is the precomputed (#109)
+        integrity verdict ``(mutations, trusted_digest)``; when absent it is
+        resolved here, so merge-dir re-scoring gets the same oracle immunity.
+
+        Under `isolation="container"` the whole evaluation runs inside ONE
+        sandbox seeded from the candidate directory (#614): a sandbox that
+        cannot be established raises `ContainmentUnavailable`, so a decision is
+        never composed from signals that could not run safely.
+        """
         from maistro_rsi.candidate_fitness import evaluate_candidate
 
-        scorecard = evaluate_candidate(
-            cycle_dir,
-            changed_files,
-            test_command=self._config.test_command,
-            test_argv=self._config.test_argv,
-            coverage_source=self._config.coverage_source,
-            coverage_pytest_args=self._config.coverage_pytest_args,
-            baseline_coverage=self._baseline_coverage(),
-            baseline_ref=self._config.baseline_branch,
-            timeout=self._config.test_timeout,
-            regression_judge_fn=self._judge_regression if self._config.regression_judge else None,
-            target=target,
-            baseline_inventory=self._baseline_test_inventory(),
-            allow_test_inventory_shrink=self._config.allow_test_inventory_shrink,
-        )
+        if evaluator_evidence is None:
+            evaluator_evidence = self._evaluator_integrity(cycle_dir)
+        evaluator_mutations, evaluator_digest = evaluator_evidence
+
+        def _score(contained: ContainedEvaluation | None) -> Any:
+            return evaluate_candidate(
+                cycle_dir,
+                changed_files,
+                test_command=self._config.test_command,
+                test_argv=self._config.test_argv,
+                coverage_source=self._config.coverage_source,
+                coverage_pytest_args=self._config.coverage_pytest_args,
+                baseline_coverage=self._baseline_coverage(),
+                baseline_ref=self._config.baseline_branch,
+                timeout=self._config.test_timeout,
+                regression_judge_fn=(
+                    self._judge_regression if self._config.regression_judge else None
+                ),
+                target=target,
+                baseline_inventory=self._baseline_test_inventory(),
+                allow_test_inventory_shrink=self._config.allow_test_inventory_shrink,
+                declared_kind=kind,
+                evaluator_digest=evaluator_digest,
+                evaluator_mutations=evaluator_mutations,
+                evaluator_mutation_authorized=self._config.allow_evaluator_mutation,
+                contained=contained,
+            )
+
+        # Under container isolation the evaluation opens ONE sandbox seeded
+        # from the candidate directory and every executing signal runs inside
+        # it (#614) — the same containment `_run_tests` applies, extended to
+        # the coverage run, the red/green replay, the mutation probe's reruns,
+        # per-file collection and the static tools. A sandbox that cannot be
+        # established raises `ContainmentUnavailable` here: no Scorecard is
+        # produced from signals that could not run safely. Local isolation
+        # passes `contained=None` and evaluates on the host, as before — an
+        # operator's own machine is the one place that was never the problem.
+        if self._config.isolation == "container":
+            with ContainedEvaluation(
+                cycle_dir,
+                image=self._config.sandbox_image,
+                timeout=self._config.test_timeout,
+            ) as contained:
+                scorecard = _score(contained)
+        else:
+            scorecard = _score(None)
         logger.info(
             "rsi_local_scorecard",
             index=index,
@@ -2300,23 +3147,7 @@ class LocalRsiLoop:
         # None when the judge was unavailable (fail closed, #307). That None
         # must survive to the promotion evidence, never coerced to a number.
         judge_score = float(judge_raw) if isinstance(judge_raw, int | float) else None
-        mut_raw = next(
-            (g.detail.get("score") for g in scorecard.gates if g.name == "tests_pin_behavior"),
-            None,
-        )
-        trace: dict[str, Any] = {
-            "gates": {g.name: g.passed for g in scorecard.gates},
-            "composite": scorecard.composite,
-            "mutation_score": float(mut_raw) if isinstance(mut_raw, int | float) else None,
-        }
-        # Inventory evidence rides the promotion record (#306): the gate's
-        # counts and (capped) deleted/added lists, including the override flag
-        # when a governance-authorized shrink passed — never silent.
-        inv_detail = next(
-            (g.detail for g in scorecard.gates if g.name == "protected_test_inventory"), None
-        )
-        if inv_detail:
-            trace["inventory"] = dict(inv_detail)
+        trace = self._scorecard_trace(scorecard)
         return (
             scorecard.accepted,
             scorecard.composite,
@@ -2325,6 +3156,30 @@ class LocalRsiLoop:
             judge_score,
             trace,
         )
+
+    @staticmethod
+    def _scorecard_trace(scorecard: Any) -> dict[str, Any]:
+        """The compact per-gate/reward bundle behind a fitness decision — the
+        promotion record's evidence payload. Gate details ride along in full
+        (never silent): the protected inventory (#306), the fail-first proof
+        (#392), the evaluator-oracle verdict with its trusted digest
+        (#109), and — #304 — every gate's state plus execution provenance,
+        so the promotion record (and every PR body rendered from it) can
+        state exactly which gates ran and which never did."""
+        mut_raw = next(
+            (g.detail.get("score") for g in scorecard.gates if g.name == "tests_pin_behavior"),
+            None,
+        )
+        trace: dict[str, Any] = {
+            "gates": {g.name: g.passed for g in scorecard.gates},
+            "composite": scorecard.composite,
+            "mutation_score": float(mut_raw) if isinstance(mut_raw, int | float) else None,
+            # #304: per-gate state + provenance (command/tool version/candidate
+            # SHA/exit status/output digest where the gate recorded them).
+            "gate_evidence": {g.name: _gate_evidence_entry(g) for g in scorecard.gates},
+            **_named_gate_evidence(scorecard),
+        }
+        return trace
 
     def _annotate_promotion(
         self,
@@ -2371,8 +3226,16 @@ class LocalRsiLoop:
                 regression_judge=top.regression_judge_score,
             ),
             gates={str(k): bool(v) for k, v in gates.items()},
+            gate_evidence=(
+                {str(k): dict(v) for k, v in source["gate_evidence"].items()}
+                if isinstance(source.get("gate_evidence"), dict)
+                else None
+            ),
             note=summary,
             inventory=source.get("inventory"),
+            gate=source.get("gate"),
+            fail_first=source.get("fail_first"),
+            evaluator=source.get("evaluator"),
         )
         return write_trace_note(self._baseline, sha, trace_note)
 
@@ -2393,29 +3256,6 @@ class LocalRsiLoop:
         if self._config.isolation == "container":
             return _NoHostExecSandbox(cycle_dir)
         return LocalSandbox(cycle_dir)
-
-    def _require_contained_signals(self) -> None:
-        """Refuse a configuration whose signals would execute on the host (#305).
-
-        `use_fitness` composes its Scorecard from signals that each run the
-        candidate's own code where the loop runs: `evaluate_candidate` invokes
-        the test vector, a coverage run, the red/green evidence replay and the
-        static tools, all with `cwd` pointing at the candidate worktree. Under
-        `isolation="container"` that is the same escape `_run_tests` just
-        closed, spread across six call sites instead of one.
-
-        Refused rather than silently downgraded to the bare test gate: a run
-        that scored a candidate on fewer signals than the operator asked for,
-        and said so nowhere, is how a promotion decision quietly changes
-        meaning. Containing those signals is #614.
-        """
-        if self._config.isolation == "container" and self._config.use_fitness:
-            raise ContainmentUnavailable(
-                "fitness scoring runs the candidate's coverage, red/green and "
-                "static-tool signals on the host, which container isolation "
-                "forbids (#614). Run with fitness disabled, or on the local "
-                "isolation an operator has chosen for their own machine."
-            )
 
     def _run_tests(self, cycle_dir: Path) -> bool:
         if self._config.isolation == "container":
@@ -2466,12 +3306,10 @@ class LocalRsiLoop:
         return proc.returncode == 0
 
     def run(self) -> LocalRsiResult:
-        self._require_contained_signals()
         self._setup_baseline()
         self._load_saved_patches()  # resume from a prior run by reapplying saved patches
         # Review starts AFTER any resume commit: a resumed patch is already-
-        # decided history from a prior run, not a fresh scored promotion — it
-        # must never be re-reviewed (it has no CycleOutcome/features to score).
+        # decided history from a prior run, not a fresh scored promotion.
         self._last_reviewed_ref = _git(self._baseline, "rev-parse", "HEAD").stdout.strip()
         result = LocalRsiResult(baseline_dir=str(self._baseline))
         for index in range(1, self._config.max_cycles + 1):
@@ -2483,6 +3321,7 @@ class LocalRsiLoop:
                 outcome = CycleOutcome(
                     index, changed=False, tests_passed=False, promoted=False, note=f"error: {exc}"
                 )
+            self._record_cycle_provenance(outcome)
             result.cycles.append(outcome)
             # Interim checkpoint every N cycles: a progress report + a refreshed
             # export of everything promoted so far. The baseline is not touched —
@@ -2507,6 +3346,124 @@ class LocalRsiLoop:
         if self._population is not None:
             logger.info("rsi_live_final_summary", **self._population_summary())
         return result
+
+    _KEPT_REVIEW_OUTCOMES = frozenset({"auto_keep_mechanical", "auto_keep_judgment"})
+
+    def _shared_contract_leg(
+        self,
+        outcome: CycleOutcome,
+        *,
+        sha: str,
+        built_on: str,
+        touched_paths: list[str],
+        note: Any,
+        decision: dict[str, Any],
+    ) -> dict[str, Any]:
+        """The shared M4 promotion-contract leg (#116 / epic #552).
+
+        A kept promotion is gated and minted through
+        ``maistro.governance.promotion`` — the one contract every definition
+        family promotes under — bound to the cycle's canonical evaluation
+        Runs (#50) and to the evaluator provenance on its trace note (#109).
+        Anything the contract needs but the cycle cannot honestly supply
+        (no canonical Runs, no evaluator provenance, a non-kept decision) is
+        REPORTED as skipped, never fabricated; a contract refusal on a
+        promotion the loop already kept is a governance discrepancy, so it is
+        recorded loudly rather than crashing the review pass.
+        """
+        from maistro.governance.promotion import PromotionRefused
+        from maistro_rsi.promotion_contract import record_kept_promotion
+
+        verb = str(decision.get("outcome", ""))
+        if verb not in self._KEPT_REVIEW_OUTCOMES:
+            return {"status": "skipped", "reason": f"decision {verb!r} is not a kept promotion"}
+        if not outcome.evaluation_run_ids:
+            return {
+                "status": "skipped",
+                "reason": "cycle recorded no canonical evaluation Run ids (provenance unwired)",
+            }
+        evaluator_versions = _evaluator_versions(note)
+        if not evaluator_versions:
+            return {
+                "status": "skipped",
+                "reason": "trace note carries no evaluator version provenance",
+            }
+        subject = f"rsi-baseline:{self._config.baseline_branch}"
+        version, content_hash = self._shared_promotions.get(subject, (0, built_on))
+        try:
+            record = record_kept_promotion(
+                self._shared_contract(),
+                subject=subject,
+                base_sha=content_hash,
+                candidate_sha=sha,
+                touched_paths=touched_paths,
+                evaluation_run_ids=outcome.evaluation_run_ids,
+                evaluator_versions=evaluator_versions,
+                approver=(
+                    "rsi-mechanical-policy"
+                    if verb == "auto_keep_mechanical"
+                    else "rsi-checkpoint-reviewer"
+                ),
+                reason=str(decision.get("reason", "checkpoint review keep")),
+                mechanical=verb == "auto_keep_mechanical",
+                current_version=version,
+            )
+        except PromotionRefused as exc:
+            logger.error(
+                "rsi_local_shared_contract_refused",
+                sha=sha,
+                reason=str(exc),
+            )
+            return {"status": "refused", "reason": str(exc)}
+        self._shared_promotions[subject] = (record.new_version, sha)
+        return {
+            "status": "recorded",
+            "record_id": record.record_id,
+            "new_version": record.new_version,
+            "policy": record.approval.policy_id,
+            "authority": record.approval.effective_authority,
+        }
+
+    def _shared_contract(self) -> Any:
+        """The loop's shared promotion contract, created once."""
+        if self._shared_contract_instance is None:
+            from maistro_rsi.promotion_contract import rsi_promotion_contract
+
+            self._shared_contract_instance = rsi_promotion_contract()
+        return self._shared_contract_instance
+
+    def _record_cycle_provenance(self, outcome: CycleOutcome) -> None:
+        """Record one executed cycle as canonical Run work (#50).
+
+        The loop's own execution is untouched; this files the receipt the
+        promotion review later binds kept promotions to. A recording failure
+        must not discard real improvement work, so it warns and leaves the
+        outcome without canonical ids — the promotion record then reports the
+        omission instead of citing evidence that does not exist.
+        """
+        if self._provenance is None:
+            return
+        try:
+            record = self._provenance.record_completed_cycle_sync(
+                campaign_id=self._campaign_id,
+                cycle_id=f"cycle-{outcome.index}",
+                objective=outcome.target or outcome.note or "RSI local cycle",
+                actor_principal_id=self._actor_principal_id,
+                outcome={
+                    "index": outcome.index,
+                    "changed": outcome.changed,
+                    "tests_passed": outcome.tests_passed,
+                    "promoted": outcome.promoted,
+                    "composite": outcome.composite,
+                    "sha": outcome.sha,
+                    "kind": outcome.kind.value,
+                },
+                failed=not outcome.tests_passed and not outcome.changed,
+                error=None if outcome.note == "" else outcome.note,
+            )
+            outcome.evaluation_run_ids = (record.run_id,)
+        except Exception as exc:
+            logger.warning("rsi_local_cycle_provenance_failed", index=outcome.index, error=str(exc))
 
     def _write_checkpoint(self, result: LocalRsiResult, *, label: str) -> None:
         """Write a progress report (markdown + JSON) and refresh the rolling,
@@ -2533,14 +3490,22 @@ class LocalRsiLoop:
             (report_dir / f"checkpoint-{slug}.json").write_text(
                 json.dumps(data, indent=2), encoding="utf-8"
             )
+            # The checkpoint review (#110) runs AFTER the cycle's promotion:
+            # the promote-time judgment (#302) already parked any candidate
+            # the reviewer would not hold approve BEFORE the fast-forward, so
+            # this pass records the kept promotions' evidence (mechanical and
+            # judgment records, shared-contract legs) against a baseline that
+            # only ever moved for candidates the pre-merge judge approved —
+            # and re-checks the same model, so a disagreement here reverts a
+            # promotion that never should have landed.
             self._review_promotions(result, report_dir)
             self._check_persistence_integrity(result, label)
             # Refresh a rolling, COMPLETE export of everything promoted so far, so
             # an interrupted long run stays harvestable from its last checkpoint.
             # Always clear+rewrite — even at zero promotions — so a reused report
             # dir can't leave stale patches/manifest that `harvest` would apply.
-            # Runs AFTER _review_promotions so a just-reverted promotion is never
-            # exported as if it were still kept.
+            # Runs AFTER _review_promotions so the records reflect what the
+            # review pass decided, not the pre-review state.
             self.export_promotions(report_dir / "export", clear=True)
             logger.info(
                 "rsi_local_checkpoint",
@@ -2553,13 +3518,14 @@ class LocalRsiLoop:
             logger.warning("rsi_local_checkpoint_error", label=label, error=str(exc))
 
     def _review_promotions(self, result: LocalRsiResult, report_dir: Path) -> None:
-        """Checkpoint-time RLPHD gate (promotion_review.py / SPEC-248): any
-        promotion since the last review pass whose predicted approval
-        confidence falls below its action-class's adaptive theta is REVERTED
-        NOW — so nothing keeps building on top of it — but the original patch
-        is saved to ``report_dir/flagged/``, queued for a human decision that
-        feeds straight back into the same dual-signal, surprise-weighted
-        update RLPHD already uses for tool-call approval.
+        """Checkpoint-time review pass (#110 / M4-A3): promotions are split by
+        classification into the mechanical non-judgment path (quarantine-clean,
+        protected gates and ratchets green, decisive evidence — no LLM and no
+        human judge, kept with its evidence) and the judgment path (sensitive
+        surface, governance override, or weak evidence — RLPHD predicts, and a
+        low-confidence promotion is REVERTED NOW — so nothing keeps building
+        on top of it — with the original patch saved to ``report_dir/flagged/``
+        for a human approve/reject/revise/resume ruling).
 
         A promotion a LATER commit already depends on (touched the same file)
         is never reverted: supersession makes a clean revert impossible
@@ -2570,7 +3536,7 @@ class LocalRsiLoop:
         if not self._config.promotion_review or self._last_reviewed_ref is None:
             return
         try:
-            from maistro_rsi.promotion_review import RlphdStateStore
+            from maistro_rsi.promotion_review import RlphdStateStore, classify_promotion
 
             revs = _git(
                 self._baseline,
@@ -2601,12 +3567,37 @@ class LocalRsiLoop:
                 for later_sha in revs[i + 1 :]:
                     later_files |= files_by_sha.get(later_sha, set())
                 superseded = bool(files_by_sha[sha] & later_files)
-                self._review_one_promotion(outcome, sha, superseded, state, report_dir)
+                touched_paths = sorted(files_by_sha[sha])
+                classification = classify_promotion(
+                    touched_paths=touched_paths,
+                    judge_score=outcome.regression_judge_score,
+                    composite=outcome.composite,
+                    governance_override=self._promotion_override(sha),
+                )
+                self._review_one_promotion(
+                    outcome,
+                    sha,
+                    superseded,
+                    state,
+                    report_dir,
+                    classification=classification,
+                    touched_paths=touched_paths,
+                )
             self._last_reviewed_ref = _git(
                 self._baseline, "rev-parse", self._config.baseline_branch
             ).stdout.strip()
         except Exception as exc:
             logger.warning("rsi_local_review_error", error=str(exc))
+
+    def _promotion_override(self, sha: str) -> bool:
+        """Whether the promotion's trace note records an exercised
+        test-inventory governance override (#306 evidence rides the note)."""
+        from maistro_rsi.trace_notes import read_trace_note
+
+        note = read_trace_note(self._baseline, sha)
+        if note is None or note.inventory is None:
+            return False
+        return bool(note.inventory.get("override"))
 
     def _review_one_promotion(
         self,
@@ -2615,18 +3606,29 @@ class LocalRsiLoop:
         superseded: bool,
         state: Any,
         report_dir: Path,
+        *,
+        classification: Any,
+        touched_paths: list[str],
     ) -> None:
-        """One commit's RLPHD verdict: keep, observe-but-skip (superseded), or
-        revert-and-flag. Split out of _review_promotions to keep that method's
-        branching within the project's complexity budget."""
+        """One commit's review verdict: mechanical keep (no judge), observe-but-
+        skip (superseded), judgment keep, or revert-and-flag. Split out of
+        _review_promotions to keep that method's branching within the
+        project's complexity budget."""
+        from dataclasses import asdict
+
         from maistro_rsi.promotion_review import (
+            MECHANICAL_COMPOSITE_FLOOR,
             PendingReview,
+            PromotionRecord,
             action_class_for,
             extract_features,
             flag_for_review,
             now_iso,
+            promotions_dir,
             save_kept_review,
+            write_promotion_record,
         )
+        from maistro_rsi.trace_notes import read_trace_note
 
         action_class = action_class_for(outcome.kind)
         features = extract_features(
@@ -2634,6 +3636,92 @@ class LocalRsiLoop:
             composite=outcome.composite,
             kind=outcome.kind,
         )
+        note = read_trace_note(self._baseline, sha)
+
+        def _record(decision: dict[str, Any], resulting_ref: str) -> None:
+            """The promotion record binding candidate ↔ evaluation ↔ decision
+            ↔ version (#110) — written for every review outcome."""
+            built_on = ""
+            parent = _git(self._baseline, "rev-parse", f"{sha}^", check=False)
+            if parent.returncode == 0:
+                built_on = parent.stdout.strip()
+            decision["shared_contract"] = self._shared_contract_leg(
+                outcome,
+                sha=sha,
+                built_on=built_on,
+                touched_paths=touched_paths,
+                note=note,
+                decision=decision,
+            )
+            write_promotion_record(
+                promotions_dir(report_dir),
+                PromotionRecord(
+                    candidate={
+                        "sha": sha,
+                        "cycle": outcome.index,
+                        "target": outcome.target,
+                        "kind": outcome.kind.value,
+                        "touched_paths": touched_paths,
+                    },
+                    evaluation={
+                        "gates": dict(note.gates) if note else {},
+                        "reward": asdict(note.reward) if note else {},
+                        "inventory": dict(note.inventory) if note and note.inventory else None,
+                        "model": note.model if note else "",
+                        "composite": outcome.composite,
+                        "judge_score": outcome.regression_judge_score,
+                        "source": "refs/notes/rsi trace note on the candidate commit",
+                    },
+                    classification={
+                        "review_path": classification.review_path,
+                        "reason": classification.reason,
+                        "sensitive_paths": list(classification.sensitive_paths),
+                        "governance_override": classification.governance_override,
+                    },
+                    decision=decision,
+                    version={"built_on": built_on, "resulting_ref": resulting_ref},
+                ),
+            )
+
+        if classification.review_path == "mechanical":
+            # The common safe path (#110): decisive deterministic evidence —
+            # no RLPHD prediction, no revert, no human. The review record is
+            # still saved (kept/) so a human can override after the fact.
+            kept_review = PendingReview(
+                sha=sha,
+                index=outcome.index,
+                target=outcome.target,
+                kind=outcome.kind.value,
+                action_class=action_class,
+                features=features,
+                predicted_p=1.0,
+                theta=MECHANICAL_COMPOSITE_FLOOR,
+                flagged_at=now_iso(),
+                note="mechanical non-judgment path: quarantine-clean, protected "
+                f"gates and ratchets green ({classification.reason}); no judge required",
+                review_path="mechanical",
+                classification_reason=classification.reason,
+            )
+            save_kept_review(
+                report_dir / "kept", kept_review, _git(self._baseline, "show", sha).stdout
+            )
+            _record(
+                {
+                    "outcome": "auto_keep_mechanical",
+                    "at": now_iso(),
+                    "reason": classification.reason,
+                    "rlphd_trained": False,
+                },
+                sha,
+            )
+            logger.info(
+                "rsi_local_review_mechanical_keep",
+                sha=sha,
+                index=outcome.index,
+                reason=classification.reason,
+            )
+            return
+
         p, theta = state.predict(action_class, features)
         if superseded:
             logger.info(
@@ -2643,6 +3731,16 @@ class LocalRsiLoop:
                 predicted_p=p,
                 theta=theta,
                 note="later work depends on this file — cannot cleanly revert",
+            )
+            _record(
+                {
+                    "outcome": "observed_superseded",
+                    "at": now_iso(),
+                    "predicted_p": p,
+                    "theta": theta,
+                    "rlphd_trained": False,
+                },
+                sha,
             )
             return
         if p >= theta:
@@ -2657,9 +3755,23 @@ class LocalRsiLoop:
                 theta=theta,
                 flagged_at=now_iso(),
                 note=f"auto-kept (p={p:.3f} >= theta={theta:.3f}); composite={outcome.composite} judge_score={outcome.regression_judge_score}",
+                review_path="judgment",
+                classification_reason=classification.reason,
+                sensitive_paths=list(classification.sensitive_paths),
+                governance_override=classification.governance_override,
             )
             save_kept_review(
                 report_dir / "kept", kept_review, _git(self._baseline, "show", sha).stdout
+            )
+            _record(
+                {
+                    "outcome": "auto_keep_judgment",
+                    "at": now_iso(),
+                    "predicted_p": p,
+                    "theta": theta,
+                    "rlphd_trained": False,
+                },
+                sha,
             )
             logger.info(
                 "rsi_local_review_kept", sha=sha, index=outcome.index, predicted_p=p, theta=theta
@@ -2695,8 +3807,22 @@ class LocalRsiLoop:
             theta=theta,
             flagged_at=now_iso(),
             note=f"composite={outcome.composite} judge_score={outcome.regression_judge_score}",
+            review_path="judgment",
+            classification_reason=classification.reason,
+            sensitive_paths=list(classification.sensitive_paths),
+            governance_override=classification.governance_override,
         )
         flag_for_review(report_dir / "flagged", review, patch_text)
+        _record(
+            {
+                "outcome": "escalated",
+                "at": now_iso(),
+                "predicted_p": p,
+                "theta": theta,
+                "rlphd_trained": False,
+            },
+            revert_sha,
+        )
         logger.warning(
             "rsi_local_review_reverted",
             sha=sha,
@@ -2704,6 +3830,7 @@ class LocalRsiLoop:
             target=outcome.target,
             predicted_p=p,
             theta=theta,
+            reason=classification.reason,
             note="reverted pending human review — patch saved, not discarded",
         )
 
@@ -2756,26 +3883,41 @@ class LocalRsiLoop:
             for stale in dest.glob("*.patch"):
                 stale.unlink()
             (dest / "manifest.json").unlink(missing_ok=True)
+
         rng = f"{self._start_ref}..{self._config.baseline_branch}"
         revs = [
             sha
             for sha in _git(self._baseline, "rev-list", "--reverse", rng).stdout.split()
             if sha not in self._excluded_from_export
         ]
-        manifest: list[dict[str, str]] = []
-        for i, sha in enumerate(revs, 1):
-            names = [
-                ln.strip()
-                for ln in _git(
-                    self._baseline, "show", "--name-only", "--pretty=format:", sha
-                ).stdout.splitlines()
-                if ln.strip()
-            ]
-            subject = _git(self._baseline, "show", "-s", "--pretty=format:%s", sha).stdout.strip()
-            patch_name = f"{i:04d}-{sha[:8]}.patch"
-            patch = _git(self._baseline, "format-patch", "-1", "--stdout", sha).stdout
-            (dest / patch_name).write_text(patch, encoding="utf-8")
-            src = next((n for n in names if n.endswith(".py")), names[0] if names else "")
-            manifest.append({"patch_file": patch_name, "file": src, "subject": subject})
+        manifest = [self._export_entry(dest, i, sha) for i, sha in enumerate(revs, 1)]
         (dest / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         return len(manifest)
+
+    def _export_entry(self, dest: Path, position: int, sha: str) -> dict[str, object]:
+        """One promotion's manifest row: the git-am-able patch file, the file
+        it edits, the subject — (#109) the evaluator provenance, and (#304/
+        #820) the promotion's recorded gate evidence. The harvest path opens
+        PRs from these manifests, so each row carries exactly which gates ran
+        against this candidate and which never did: a PR body rendered from
+        the manifest can name its real evidence and cannot claim a gate that
+        has no recorded result."""
+        names = _changed_file_names(self._baseline, sha)
+        subject = _git(self._baseline, "show", "-s", "--pretty=format:%s", sha).stdout.strip()
+        patch_name = f"{position:04d}-{sha[:8]}.patch"
+        patch = _git(self._baseline, "format-patch", "-1", "--stdout", sha).stdout
+        (dest / patch_name).write_text(patch, encoding="utf-8")
+        from maistro_rsi.trace_notes import read_trace_note
+
+        note = read_trace_note(self._baseline, sha)
+        evaluator = (note.evaluator if note is not None else None) or {}
+        entry: dict[str, object] = {
+            "patch_file": patch_name,
+            "file": _primary_changed_file(names),
+            "subject": subject,
+            "evaluator_digest": evaluator.get("evaluator_digest"),
+            "evaluator_authorized": bool(evaluator.get("authorized")),
+            "gates": dict(note.gates) if note is not None else {},
+            "gate_evidence": _promotion_gate_evidence(note),
+        }
+        return entry

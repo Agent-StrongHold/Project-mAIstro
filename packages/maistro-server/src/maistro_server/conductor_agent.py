@@ -20,13 +20,20 @@ roster, `agents_dir` populates `Container.agents` and this stops being reached.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import structlog
 
 from maistro.agents.conductor import run_task
+from maistro.capabilities.model_chat import ModelChatEgress
+from maistro.security._types import ANONYMOUS_AUTH, GateResult
+from maistro.security.sentinel.policy import Sentinel
+from maistro.security.warden.detector import Warden
 from maistro.tasks.models import TaskCreate
 from maistro.types.agent import AgentResponse
+
+if TYPE_CHECKING:
+    from maistro.providers.protocols import LLMRouter
 
 logger = structlog.get_logger()
 
@@ -54,6 +61,30 @@ class ConductorAgent:
     honouring the classification is the point.
     """
 
+    def __init__(
+        self,
+        *,
+        governed_egress: ModelChatEgress | None = None,
+        workspace_id: str = "default",
+        router: LLMRouter | None = None,
+        warden: Any | None = None,
+        sentinel: Any | None = None,
+    ) -> None:
+        self._governed_egress = governed_egress
+        self._workspace_id = workspace_id
+        # The container's cost-aware router (#1203): when a provider-scoped
+        # circuit is open, `run_task` falls forward through its declared
+        # fallback chain instead of failing the turn. `None` (no router wired)
+        # keeps the previous fail-fast behavior.
+        self._router = router
+        # The roster-floor fallback is a real product path, not a stub: its
+        # final answer crosses the same Sentinel output boundary as every other
+        # agent's (#66). Inbound scanning stays the Conduit gate's job — a
+        # second scan here would also rescan the projected-memory context block
+        # the gate deliberately treats as context, not input (#776).
+        self._warden = warden or Warden()
+        self._sentinel = sentinel or Sentinel(warden=self._warden, permission_table={})
+
     async def handle(
         self,
         messages: list[dict[str, Any]],
@@ -62,6 +93,7 @@ class ConductorAgent:
         intent: Any = None,
         session_id: str | None = None,
         classified_task_type: str = "",
+        turn_id: str | None = None,
         **_unused: Any,
     ) -> AgentResponse:
         """Run the conductor over the last user message.
@@ -71,13 +103,24 @@ class ConductorAgent:
         Accepting and ignoring them keeps the call site in `Conduit` uniform;
         declaring them individually would suggest they do something here.
         """
+        auth = auth if auth is not None else ANONYMOUS_AUTH
         description = _last_user_message(messages)
         if not description:
             return AgentResponse(content="No message provided.", agent_name=CONDUCTOR_AGENT_NAME)
 
         task = TaskCreate(description=description, **_tier_kwargs(intent))
         try:
-            result = await run_task(task)
+            result = await run_task(
+                task,
+                governed_egress=self._governed_egress,
+                # No stand-in identity here: the turn runs inside its
+                # Attempt's correlation scope (Container._execute_chat_turn),
+                # so the conductor consumes the persisted Run/NodeRun/Attempt
+                # the spine bound — never fixed node/attempt strings (#1084).
+                invocation_identity=None,
+                workspace_id=self._workspace_id,
+                router=self._router,
+            )
         except Exception as exc:
             # Raised rather than swallowed. `Conduit.route_request` catches
             # around this dispatch, and the endpoint above maps the exception
@@ -90,8 +133,19 @@ class ConductorAgent:
             )
             raise
 
+        final = result.final_answer or "Task completed successfully."
+        # compress_tool_result=False: this is the final-answer boundary, not a
+        # tool result — optimize_result would cap the client's answer at 4,000
+        # characters and append a tool-result truncation marker.
+        outcome: GateResult = await self._sentinel.process_output(
+            "assistant_response", final, auth, compress_tool_result=False
+        )
+        if outcome.blocked:
+            return AgentResponse.blocked_response(
+                outcome.block_reason or "Final response blocked by Warden"
+            )
         return AgentResponse(
-            content=result.final_answer or "Task completed successfully.",
+            content=outcome.sanitized_text,
             agent_name=CONDUCTOR_AGENT_NAME,
             intent_task_type=classified_task_type,
         )

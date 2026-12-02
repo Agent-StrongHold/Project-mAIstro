@@ -24,7 +24,8 @@ blocked-by: []
 contracts:
   - behavioral
 tests:
-  - packages/maistro-core/tests/memory/test_dynamics.py
+  - packages/maistro-core/tests/memory/episodic/test_decay.py
+  - packages/maistro-core/tests/memory/episodic/test_consolidation.py
 layer: Memory
 owners:
   - '@BlakeMatthews-dev'
@@ -78,6 +79,7 @@ class DecayStrategy(Protocol):
         """Return the weight after elapsed_seconds with no access/feedback."""
         ...
 
+
 @dataclass(frozen=True)
 class ExponentialDecay(DecayStrategy):
     """Default: weight * exp(-decay_rate * elapsed_seconds). Matches SPEC-240's existing curve."""
@@ -106,7 +108,8 @@ class ContradictionResolutionThreshold:
         floor = median_resolution_confidence + self.admin_offset
         start = 1.5  # > 1.0: unreachable since confidence in [0, 1]
         decay_rate = 0.9
-        return floor + (start - floor) * (decay_rate ** self.samples_seen)
+        return floor + (start - floor) * (decay_rate**self.samples_seen)
+
 
 class ContradictionResolver(Protocol):
     async def resolve(
@@ -149,11 +152,14 @@ of flagging, and increments `samples_seen`.
 
 ## Testing
 
-- `packages/maistro-core/tests/memory/test_dynamics.py` (new): decay-strategy injection
-  parity with the existing inline curve, threshold schedule convergence (property-based via
-  Hypothesis: theta is monotonically non-increasing in `samples_seen` and bounded below by
-  `median + admin_offset`), contradiction auto-apply vs. escalation branching with/without a
-  resolver.
+- The decay/consolidation dynamics this spec defines shipped under
+  `maistro.memory.episodic` (SPEC-240/241, ADR-080) and are covered by
+  `packages/maistro-core/tests/memory/episodic/test_decay.py` and
+  `test_consolidation.py`. The single `tests/memory/test_dynamics.py` file
+  cited at authoring time never landed under that name; front-matter `tests:`
+  points at the shipped coverage — dispositioned when cited test paths were
+  made to resolve (#812). Decay-strategy injection parity and the threshold
+  schedule invariants remain split across those two files.
 
 ## Open questions
 

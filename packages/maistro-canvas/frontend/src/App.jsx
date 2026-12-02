@@ -70,7 +70,7 @@ export default function App() {
               <div key={b.key} style={{ display: "flex", alignItems: "center", gap: 16, background: "var(--ink-1)", padding: "14px 18px", borderRadius: 6, border: "1px solid var(--border)", cursor: "pointer" }} onClick={() => resumeBook(b)}>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, color: "var(--text)" }}>{b.bookSpec?.title || b.title}</div>
-                  <div style={{ fontSize: 11, color: "var(--text-dim)", marginTop: 2 }}>
+                  <div style={{ fontSize: 12, color: "var(--text-dim)", marginTop: 2 }}>
                     Step: {(b.step || "").replace(/([A-Z])/g, " $1").trim()}
                     {b.savedAt ? ` — ${new Date(b.savedAt).toLocaleString()}` : ""}
                   </div>

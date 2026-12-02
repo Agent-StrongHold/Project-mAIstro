@@ -9,12 +9,12 @@ accepted: 2026-06-03
 implemented: 2026-06-03
 substrate:
   - maistro-engine#ADR-038
-  - maistro-engine#SPEC-190
 implements: []
 related:
   - maistro-engine#SPEC-201
   - maistro-engine#ADR-095
   - maistro-engine#ADR-049
+  - maistro-engine#SPEC-190
 contracts:
   - boundary
   - behavioral
@@ -34,7 +34,6 @@ history:
 
 # SPEC-200 — Builders Safety Layer: Execution Contexts + Ephemeral Workspace
 
-> **Status:** Implemented — the builders safety layer shipped to `develop` in #107
 > (`maistro-bootstrap/src/maistro_bootstrap/builders/`). This document is the spec of record.
 
 ---
@@ -173,9 +172,9 @@ Responsibilities (Janitor's interface):
 ```python
 # Usage contract:
 ctx = RepoContext(repo_path, github_client)
-prs = ctx.list_stale_prs(older_than_days=30)   # no token needed
+prs = ctx.list_stale_prs(older_than_days=30)  # no token needed
 token = hitl_gate.request_confirmation(f"Close {len(prs)} stale PRs?")
-ctx.close_pr(prs[0].number, token=token)        # token consumed
+ctx.close_pr(prs[0].number, token=token)  # token consumed
 # token is now expired — next action needs a new token
 ```
 
@@ -212,7 +211,7 @@ runtime.register(
     worker=WorkerName.MASON,
     stage="tests_written",
     handler=mason_write_tests,
-    context=ExecutionContext.SANDBOX,        # new required field
+    context=ExecutionContext.SANDBOX,  # new required field
 )
 ```
 

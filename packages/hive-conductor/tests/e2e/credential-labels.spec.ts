@@ -134,12 +134,9 @@ test.describe("Credential fields carry persistent labels", () => {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
     await expect(page.locator("form").first()).toBeVisible({ timeout: 15000 });
 
-    // `color-contrast` excluded and only that: the findings are palette
-    // decisions belonging to #376's contrast floors. Every naming rule runs.
-    const results = await new AxeBuilder({ page })
-      .include("form")
-      .disableRules(["color-contrast"])
-      .analyze();
+    // Keep color contrast enabled so this representative credential journey
+    // checks both persistent naming and the product's readable text palette.
+    const results = await new AxeBuilder({ page }).include("form").analyze();
 
     expect(results.violations).toEqual([]);
   });

@@ -39,6 +39,7 @@ def _no_env(monkeypatch: pytest.MonkeyPatch) -> None:
         "MAISTRO_AUTH_TOKEN_URL",
         "MAISTRO_AUTH_CLIENT_SECRET",
         "MAISTRO_CONFIG",
+        "MAISTRO_PROVIDER_GATEWAY_KEYS",
     ]:
         monkeypatch.delenv(var, raising=False)
 
@@ -94,6 +95,71 @@ class TestEnvOverrides:
         assert config.jwt_secret == "y" * 32
         assert config.phoenix_endpoint == "http://phoenix"
         assert config.webhook_secret == "z" * 16
+
+
+class TestProviderGatewayKeysOverride:
+    """MAISTRO_PROVIDER_GATEWAY_KEYS (#2614): per-pool gateway credentials
+    arrive as one JSON env var and merge under YAML-declared entries. The
+    fail-fast cases matter most: a typo'd ref id must stop startup, not
+    surface the first time a per-pool Binding resolves its credential."""
+
+    def test_env_object_reaches_the_loaded_config(
+        self, _no_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv(
+            "MAISTRO_PROVIDER_GATEWAY_KEYS",
+            '{"litellm-gateway:zai": "sk-zai", "litellm-gateway:qwen": "sk-qwen"}',
+        )
+        config = load_yaml_config(tmp_path / "missing.yaml")
+        assert config.provider_gateway_keys == {
+            "litellm-gateway:zai": "sk-zai",
+            "litellm-gateway:qwen": "sk-qwen",
+        }
+
+    def test_yaml_entry_wins_over_the_env_for_the_same_ref(
+        self, _no_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        path = tmp_path / "cfg.yaml"
+        path.write_text(
+            yaml.dump({"provider_gateway_keys": {"litellm-gateway:zai": "from-yaml"}}),
+            encoding="utf-8",
+        )
+        monkeypatch.setenv(
+            "MAISTRO_PROVIDER_GATEWAY_KEYS",
+            '{"litellm-gateway:zai": "from-env", "litellm-gateway:qwen": "sk-qwen"}',
+        )
+        config = load_yaml_config(path)
+        assert config.provider_gateway_keys == {
+            "litellm-gateway:zai": "from-yaml",
+            "litellm-gateway:qwen": "sk-qwen",
+        }
+
+    def test_malformed_json_stops_startup(
+        self, _no_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_PROVIDER_GATEWAY_KEYS", '{"litellm-gateway:zai": ')
+        with pytest.raises(ValueError, match="MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object"):
+            load_yaml_config(tmp_path / "missing.yaml")
+
+    def test_non_object_json_stops_startup(
+        self, _no_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_PROVIDER_GATEWAY_KEYS", '["litellm-gateway:zai"]')
+        with pytest.raises(
+            ValueError,
+            match="MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string",
+        ):
+            load_yaml_config(tmp_path / "missing.yaml")
+
+    def test_non_string_value_stops_startup(
+        self, _no_env: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MAISTRO_PROVIDER_GATEWAY_KEYS", '{"litellm-gateway:zai": 45000}')
+        with pytest.raises(
+            ValueError,
+            match="MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string",
+        ):
+            load_yaml_config(tmp_path / "missing.yaml")
 
 
 class TestValidateSecrets:

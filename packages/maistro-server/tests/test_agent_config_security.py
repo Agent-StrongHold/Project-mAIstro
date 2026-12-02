@@ -34,6 +34,9 @@ def test_configured_grants_reach_the_container_config(monkeypatch: pytest.Monkey
         security=SecurityConfig(
             permission_preset="dangerous_tools_admin", permissions={"shell": ["admin", "user"]}
         ),
+        model_bindings=[],
+        provider_config_path="",
+        provider_gateway_keys={},
     )
     monkeypatch.setattr(settings_module, "get_yaml_config", lambda: yaml_config)
 
@@ -41,3 +44,36 @@ def test_configured_grants_reach_the_container_config(monkeypatch: pytest.Monkey
 
     assert config.security.permission_preset == "dangerous_tools_admin"
     assert config.security.permissions == {"shell": ["admin", "user"]}
+
+
+def test_provider_catalog_seam_reaches_the_container_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A `provider_config_path` (and per-pool gateway keys) declared in
+    `maistro.yaml` must reach `AgentConfig` (#2614): before this mapping
+    existed, the Container's cost-aware router always composed against an
+    empty registry no matter what the operator declared."""
+    yaml_config = SimpleNamespace(
+        agents_dir="",
+        security=SecurityConfig(),
+        model_bindings=[],
+        provider_config_path="config/providers.yaml",
+        provider_gateway_keys={"litellm-gateway:zai": "sk-zai-pool"},
+    )
+    monkeypatch.setattr(settings_module, "get_yaml_config", lambda: yaml_config)
+
+    config = main._agent_config(Settings())
+
+    assert config.provider_config_path == "config/providers.yaml"
+    assert config.provider_gateway_keys == {"litellm-gateway:zai": "sk-zai-pool"}
+
+
+def test_without_a_yaml_file_the_catalog_seam_stays_empty_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings_module, "get_yaml_config", lambda: None)
+
+    config = main._agent_config(Settings())
+
+    assert config.provider_config_path == ""
+    assert config.provider_gateway_keys == {}

@@ -19,8 +19,8 @@ contracts:
   - boundary
   - behavioral
 tests:
-  - tests/ontology/test_registry.py
-  - tests/ontology/test_types.py
+  - packages/maistro-core/tests/ontology/test_registry.py
+  - packages/maistro-core/tests/ontology/test_types.py
 layer: Foundation
 owners:
   - '@BlakeMatthews-dev'
@@ -67,11 +67,12 @@ Kinetic and Dynamic are reserved for later product-driven specs.
 ```python
 class Facet(StrEnum):
     SEMANTIC = "semantic"
-    KINETIC = "kinetic"   # reserved
-    DYNAMIC = "dynamic"   # reserved
+    KINETIC = "kinetic"  # reserved
+    DYNAMIC = "dynamic"  # reserved
+
 
 class OntologyEntity(BaseModel):
-    id: UUID = Field(default_factory=uuid4)   # UUIDv7-style, time-ordered
+    id: UUID = Field(default_factory=uuid4)  # UUIDv7-style, time-ordered
     kind: str
     revision: int = 1
     facets: dict[Facet, dict[str, Any]] = Field(default_factory=dict)
@@ -120,7 +121,12 @@ such field exists on `MemoryEntry`/`EpisodicMemory` as of this writing.
 
 ## Testing
 
-Covered by `tests/ontology/test_registry.py` and `tests/ontology/test_types.py`.
+Covered by `packages/maistro-core/tests/ontology/test_registry.py` and
+`packages/maistro-core/tests/ontology/test_types.py`. This spec originally
+cited the monorepo-root `tests/ontology/` paths; the ontology layer shipped
+under `maistro.ontology` (maistro-core) and the coverage lives in the
+package suite — paths repointed when cited test paths were made to resolve
+(#812).
 
 ## Open questions
 

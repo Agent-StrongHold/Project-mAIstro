@@ -1,14 +1,15 @@
 """Production recovery dispositions carry canonical envelope identity (#61/#2468).
 
-Before this wiring the sweep and the graph recovery ticks handed the reconciler
-the compatibility ``EventBus`` directly. The bus's recovery projection mints a
-fresh event id per delivery and carries no Workspace scope, so a replayed
-recovery disposition -- recovery is deliberately at-least-once -- became a
-second canonical fact in a second stream. These tests prove the Container's
-canonical recovery sink persists dispositions first with stable identity, keeps
-one Workspace sequence across replays, and fails closed when canonical
-persistence fails, plus the negative regression for deliberately bypassing the
-canonical publisher.
+The sweep and the Conductor graph recovery ticks must hand the reconciler the
+Container's canonical recovery sink, not the compatibility ``EventBus``. A bus
+delivery mints a fresh event id per emission and carries no Workspace scope, so
+a replayed recovery disposition -- recovery is deliberately at-least-once --
+becomes either a second canonical fact or none at all. These tests prove the
+Container routes the ordinary recovery sweep through the persist-first
+canonical publisher (one Workspace-scoped envelope, stable identity across a
+store restart, one sequence across replays), fails closed when canonical
+persistence fails, and pins the defect that deliberately bypassing the
+canonical publisher produces.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ from maistro.runs.recovery_events import (
     CanonicalRecoveryEventSink,
     RecoveryDispositionEvent,
 )
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.types.config import AgentConfig
 
 
@@ -39,8 +41,17 @@ async def _container() -> Container:
     return await create_container(AgentConfig(router_api_key="test-key"))
 
 
+async def _provision_workspace(container: Container, workspace: str) -> None:
+    """Mint the Workspace scope the product way, so a Root Project can exist."""
+    if await container.workspace_store.get(workspace) is None:
+        await container.workspace_store.create(
+            creator_user_id="test", name=workspace, workspace_id=workspace
+        )
+
+
 async def _expired_attempt(container: Container, workspace: str) -> tuple[Any, Any, Any]:
     """One leased RUNNING Attempt whose holder has stopped renewing."""
+    await _provision_workspace(container, workspace)
     root = await container.project_scope_store.create_root(workspace)
     graph = Graph(
         workspace_id=workspace,
@@ -48,7 +59,11 @@ async def _expired_attempt(container: Container, workspace: str) -> tuple[Any, A
         name="one step",
         nodes=[Node(node_id="step", node_type="agent")],
     )
-    run = await container.run_store.create_run(graph, initial_status=RunStatus.QUEUED)
+    run = await container.run_store.create_run(
+        graph,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
     run = await container.run_store.transition_run(run.run_id, RunStatus.RUNNING)
     node_run = await container.run_store.create_node_run(run.run_id, node_id="step")
     await container.run_store.transition_node_run(node_run.node_run_id, RunStatus.QUEUED)
@@ -67,6 +82,13 @@ async def _expired_attempt(container: Container, workspace: str) -> tuple[Any, A
         fencing_token=attempt.execution_lease.fencing_token,
     )
     return root.project_id, node_run, attempt
+
+
+def _canonical_sink(container: Container) -> CanonicalRecoveryEventSink:
+    """The authority the sweep's reconciler announces dispositions through."""
+    sink = container._recovery_events()
+    assert isinstance(sink, CanonicalRecoveryEventSink)
+    return sink
 
 
 class _FailingStore:
@@ -88,18 +110,16 @@ class _FailingStore:
 
 
 async def test_container_wires_one_canonical_authority_for_recovery_and_effects() -> None:
-    """The recovery sink, governed effects and bus bridge share one store."""
+    """The recovery sink, governed effects and bus projection share one store."""
     container = await _container()
 
     assert isinstance(container.canonical_event_publisher, CanonicalEventPublisher)
-    sink = container.canonical_recovery_sink()
-    assert isinstance(sink, CanonicalRecoveryEventSink)
+    sink = _canonical_sink(container)
     assert container.canonical_event_publisher.store is container.capability_effects.event_store
     assert container.canonical_event_publisher.store is not None
-    # The sink is rebuilt per call over the Run store current at that moment,
-    # not a store captured at composition: a recovery sweep may run against a
-    # reopened durable store.
-    assert container.canonical_recovery_sink() is not sink
+    # The sink reads Runs through the store the sweep recovers, so a tick that
+    # runs against a reopened durable store persists what that store shows.
+    assert sink._runs is container.run_store
 
 
 async def test_swept_attempt_persists_one_workspace_scoped_envelope() -> None:
@@ -152,8 +172,7 @@ async def test_replayed_recovery_fact_keeps_one_sequence_and_one_legacy_delivery
         error=None,
         source="maistro.container.recover_abandoned_attempts",
     )
-    sink = container.canonical_recovery_sink()
-    assert sink is not None
+    sink = _canonical_sink(container)
     first = await sink.emit(fact)
     replay = await sink.emit(fact)
 
@@ -184,7 +203,11 @@ async def test_canonical_persistence_failure_is_never_reported_as_published() ->
         name="one step",
         nodes=[Node(node_id="step", node_type="agent")],
     )
-    run = await runs.create_run(graph, initial_status=RunStatus.QUEUED)
+    run = await runs.create_run(
+        graph,
+        initial_status=RunStatus.QUEUED,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
     fact = RecoveryDispositionEvent(
         run_id=run.run_id,
         node_run_id="node-run-1",
@@ -207,14 +230,15 @@ async def test_canonical_persistence_failure_is_never_reported_as_published() ->
     assert legacy_bus.get_history() == []
 
 
-async def test_bypassing_the_canonical_publisher_mints_a_second_canonical_fact() -> None:
-    """Negative regression: the pre-#2468 bus bridge duplicates on replay.
+async def test_bypassing_the_canonical_publisher_mints_no_canonical_fact() -> None:
+    """Negative regression: the pre-#2468 bus bridge loses canonical identity.
 
     Deliberately routes the same recovery fact through the compatibility bus
     twice -- what the sweep did before the canonical recovery sink was
-    injected -- to show the defect the injection prevents: each delivery
-    projects a legacy ``Event`` with a fresh event id and no Workspace scope,
-    so the store records two canonical facts and allocates two sequences.
+    injected. A bus delivery is not a canonical producer: no Workspace-scoped
+    envelope is ever persisted, and each delivery appends its own ADR-086 log
+    row under a fresh per-delivery id, so a replayed disposition is either a
+    duplicate legacy fact or no canonical fact at all.
     """
     container = await _container()
     workspace = "ws-bypass-regression"
@@ -234,13 +258,16 @@ async def test_bypassing_the_canonical_publisher_mints_a_second_canonical_fact()
     await container.event_bus.emit(fact)
     await container.event_bus.emit(fact)
 
+    # No canonical envelope exists for the disposition anywhere in its
+    # Workspace stream: the bypass never reached the canonical store.
     store = container.canonical_event_publisher.store
-    legacy = await store.list_stream("scope:legacy:system")
-    duplicated = [event for event in legacy if event.type == RECOVERY_EVENT_TYPE]
-    assert len(duplicated) == 2
-    assert duplicated[0].event_id != duplicated[1].event_id
-    assert duplicated[0].workspace_id == ""
-    assert duplicated[1].sequence == 2
+    stream = await store.list_stream(f"workspace:{workspace}")
+    assert [event for event in stream if event.type == RECOVERY_EVENT_TYPE] == []
+    # The ADR-086 log recorded one row per delivery under per-delivery ids --
+    # no canonical identity to dedupe a replay by.
+    rows = await container.durable_event_log.query(event_type=RECOVERY_EVENT_TYPE)
+    assert len(rows) == 2
+    assert rows[0].id != rows[1].id
 
 
 PG_DATABASE_URL = os.environ.get("MAISTRO_TEST_DATABASE_URL", "")
