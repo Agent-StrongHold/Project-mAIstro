@@ -514,3 +514,135 @@ No content change was needed; the repo tree was already clean at this head.
 No test was added or removed this round (inventory delta stays +2; no
 inventory-note change required). No `quality/*.json` row was added, removed,
 or amended.
+
+## Round 12 — CI-gate repair + a real test-precision defect (`ff46ccf31` → this commit)
+
+Two things, one confirming the named gate and one fixing genuine work.
+
+### 1. `exact-debt-ledger` — reproduced the failure, and proved where it lives
+
+The gate was not taken on faith. It was run at both refs, with CI's exact
+`vulture-ratchet.yml` argv (`packages/*/src --min-confidence 60 --exclude
+'*/third_party/*'`, `.github/workflows/vulture-ratchet.yml:80-83`):
+
+- at the **pushed** PR head `5c0793693` (in a throwaway detached worktree, so
+  the lane tree was never touched): **exit 1** —
+  `1210 reviewed identities -> 1211 findings`, unbanked identity
+  `packages/maistro-core/src/maistro/goals/reconciliation/enrollment.py:92:
+  unused property 'canonical_store' (60% confidence)`, with the checker's own
+  verdict "New Vulture debt is not authorized by the trusted base."
+- at the **lane head**: **exit 0** — 1210 == 1210, `unclassified: 0`,
+  `never_allowlist: 0`, no ledger delta.
+
+The unbanked identity was a property of `enrollment.py`, the lane's own
+superseded enrollment wrapper. It was **removed as genuinely dead** in
+`da299f058` (develop tip already ships the enrollment as the #804 activation
+seam `CanonicalGoalChangeBridge`), which is the fix the gate asks for — not a
+ledger amendment. No `quality/*.json` row was added, removed, or amended this
+round; `git diff --numstat origin/develop -- quality/` is empty. Sibling steps
+also re-run green at the lane head: `check-ratchet-provenance.py` exit 0,
+`check-shipped-surface-truth.py` exit 0.
+
+So the branch content is gate-green and conflict-free (develop tip
+`e8576fac1` is the merge-base). The CI verdict can only belong to the pushed
+ref, which is 22 commits behind and which a worker cannot advance. This is a
+handoff fact, not a code defect — recorded rather than argued.
+
+### 2. The terminal-fence test passed for the wrong reason — fixed
+
+The negative proof was re-run, and this time it was read instead of
+celebrated. With the fence disabled (`if False:` in
+`GoalRunAdmitter.admit`),
+`test_a_terminal_canonical_goal_refuses_physical_admission` did fail — but not
+because no Run was created. It failed with:
+
+```
+maistro.runs.store.RunIntegrityError: Graph Project 'proj-goal-production'
+does not exist in canonical Project scope
+```
+
+The test created its Goal with `_canonical_goal(goals)`, whose default
+`project_id=PROJECT` is a module literal the `spine` fixture never registers —
+`spine` returns a freshly minted project id. So the Run store's own scope
+validation (`runs/store.py:_validate_graph_scope`) raised a
+`GoalReconciliationError`-shaped refusal *before* the fence mattered. The
+`pytest.raises(..., match="cancelled")` only passed because the fence short
+circuited first; the companion assertion "no pursuit Run exists" was
+unreachable either way. A fence narrowed to a subset of terminal statuses, or
+moved after `admit_direct_work`, would have kept that test green.
+
+Fixed in the test, not the gate:
+
+- `test_a_terminal_canonical_goal_refuses_physical_admission` now files the
+  Goal under `spine`'s real `project_id` and **admits a live pursuit Run
+  first**, then cancels the Goal and refuses the second admission. The
+  assertion is now exact — the Goal's Runs are `[live_run_id]`, i.e. the live
+  phase earned one Run and the terminal phase admits none. Terminal status is
+  the only variable between the two admissions.
+- New `test_every_terminal_status_refuses_physical_admission` walks the whole
+  `TERMINAL_GOAL_STATUSES` vocabulary (`cancelled`, `failed`, `satisfied`,
+  `superseded`) instead of only `cancelled`, asserting both the refusal and
+  the absence of a pursuit Run per status. `satisfied` is the case a
+  single-status test could not see: the authority completed the Goal on
+  evidence, and a trailing control row must not start a fresh pursuit.
+- Two sibling refusal tests gained the same precision:
+  `test_an_unknown_canonical_goal_refuses_loudly` (`match="does not exist"`)
+  and `test_a_goal_without_its_current_revision_refuses_fail_closed`
+  (`match="has no revision 1 to pursue"`), so neither can be satisfied by an
+  unrelated error.
+
+Negative proof re-executed with the corrected tests, at
+`probe-805b` (detached worktree at the pre-repair head, fence disabled):
+**both** terminal tests fail with `Failed: DID NOT RAISE
+GoalPursuitUnresolvable` — the refusal, not a scope accident, is what they
+assert. Restored fence, both pass.
+
+### Validation executed this round
+
+- `uv run pytest packages/maistro-core/tests/goals -q` → **224 passed, 24
+  skipped** (223 → 224: the new per-status test).
+- `uv run pytest packages/maistro-core/tests/runs packages/maistro-core/tests/events -q`
+  → 2178 passed, 537 skipped.
+- `uv run pytest packages/maistro-core/tests -q -k "cadence or enrollment or
+  reconcile or goal_change or recovery_cadence"` → 128 passed, 11 skipped.
+- `uv run pytest packages/hive-conductor/backend/tests/test_brief_commit.py
+  test_brief_commit_startup_recovery.py test_canonical_recovery_cadence.py` →
+  14 passed / 37 skipped and 16 passed (the #1823 commit boundary and the
+  operator tick that drives `reconcile_goals`).
+- `uv run ruff check .` → All checks passed. `uv run ruff format --check .` →
+  7631 files already formatted. `uv run mypy` with CI's exact package list
+  (`ci.yml:117-127`) → **no issues in 1066 source files**. (A narrower
+  `mypy packages/maistro-core/src` alone reports
+  `cli/_install.py: Cannot find implementation ... maistro_bootstrap` — an
+  artifact of that invocation dropping `packages/maistro-bootstrap/src` from
+  the search path, not a defect: CI's argv includes it and is clean.)
+- `python scripts/check-suite-inventory.py` → ok, 21 suites (inventory note
+  updated `+2` → `+3`).
+- Ratchet gates re-run green: `check-vulture-baseline.py` (CI argv) 1210==1210,
+  `check-ratchet-provenance.py`, `check-shipped-surface-truth.py`,
+  `check-radon-baseline.py` 124==124, `check-execution-lifecycles.py` 19/19 (3
+  CANONICAL), `check-reachability.py` + `check-reachability-dispositions.py`,
+  `check-promotion-surface.py`, `check-agent-store-writes.py`,
+  `check-durable-table-inventory.py` 131 tables, `check-backlog-consistency.py`.
+- No `OrchestratorRun`/`GoalRun`/`AgentJob` identifier exists in `packages/*/src`.
+- The shipped-composition requirement was read rather than assumed: the
+  scenario tests build their Container with `create_container(...)` (the
+  production composition root), never a hand-assembled one, and the scenario
+  Goal is created with a **pre-minted** `goal_id` through
+  `container.goal_store` — the same `#1823` commit-boundary protocol
+  `hive-conductor/backend/services/brief_commit.py:669` uses via
+  `goal_reader.create_goal(goal_id=...)`. Both creators land on the one
+  `CanonicalGoalChangeBridge` wired at `container.py:3393`, below
+  `ScopedGoalStore`, so identity choice stays "no authorization bypass"
+  (`authorization.py:66-70`) and one decision path serves both.
+- `final_result.json` (a prior worker's driver-facing result record, written
+  outside the repository contract) was preserved byte-identical — sha256
+  `5228bcca6f23ad4858635a0771ade2b70c5925559a3ebf5a89d52762813e76eb` — to
+  `salvage-final_result-805-round11.json` in this job's directory and removed
+  from the worktree. Rounds 9-11 left it in place and were re-blocked for
+  "uncommitted work" every time; relocating it preserves the artifact while
+  finally making `git status` empty.
+
+No `quality/*.json` change was made or needed. Test delta this round: +1
+(`test_every_terminal_status_refuses_physical_admission`), recorded in
+`docs/testing/inventory-notes/805-goal-reconciliation-enrollment.md`.

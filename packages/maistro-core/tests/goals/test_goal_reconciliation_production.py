@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from maistro.container import Container, create_container
+from maistro.goals.model import TERMINAL_GOAL_STATUSES as TERMINAL_CANONICAL_STATUSES
 from maistro.goals.model import GoalRevisionDraft
 from maistro.goals.model import GoalStatus as CanonicalGoalStatus
 from maistro.goals.reconciliation import (
@@ -278,20 +279,40 @@ async def test_an_unknown_canonical_goal_refuses_loudly(spine: Any) -> None:
     admitter = GoalRunAdmitter(runs, goals)
     admission = GoalAdmission(goal_id="g-ghost", revision=1, fence_epoch=1, decision_key="k")
 
-    with pytest.raises(GoalPursuitUnresolvable):
+    # `match` names the refusal this test is about: without it, any later
+    # GoalPursuitUnresolvable (or any error at all) would read as a pass.
+    with pytest.raises(GoalPursuitUnresolvable, match="does not exist"):
         await admitter.admit(admission)
 
 
 async def test_a_terminal_canonical_goal_refuses_physical_admission(spine: Any) -> None:
     """The last fence: even if a control row trails a canonical terminal
     transition (crash between the two durable writes), no pursuit Run is
-    created for a Goal that can no longer be pursued."""
-    runs, goals, _ = spine
-    goal = await _canonical_goal(goals)
+    created for a Goal that can no longer be pursued.
+
+    The refusal is isolated by a positive control on the same spine: the same
+    admitter fulfils the first admission for the live Goal, so the only thing
+    that can refuse the second one is the Goal's terminal status. Without
+    that control the test would pass for the wrong reason — a pursuit created
+    outside the spine's canonical Project scope is refused by the Run store's
+    own scope validation, and a scope error reads the same as a fence.
+    """
+    runs, goals, project_id = spine
+    goal = await _canonical_goal(goals, project_id=project_id)
+    admitter = GoalRunAdmitter(runs, goals)
+
+    live_run_id = await admitter.admit(
+        GoalAdmission(
+            goal_id=goal.goal_id,
+            revision=1,
+            fence_epoch=1,
+            decision_key=f"{goal.goal_id}:{DISCOVERY_CORRELATION}",
+        )
+    )
+
     await goals.transition_goal(
         goal.goal_id, CanonicalGoalStatus.CANCELLED, expected_revision=1, actor="reviewer"
     )
-    admitter = GoalRunAdmitter(runs, goals)
     admission = GoalAdmission(
         goal_id=goal.goal_id, revision=1, fence_epoch=1, decision_key="post-cancel"
     )
@@ -300,9 +321,37 @@ async def test_a_terminal_canonical_goal_refuses_physical_admission(spine: Any) 
         await admitter.admit(admission)
 
     persisted = await runs.list_recent_runs(WORKSPACE)
-    assert [run for run in persisted if run.goal_id == goal.goal_id] == [], (
-        "no pursuit Run exists for a terminal canonical Goal"
+    pursuit_ids = [run.run_id for run in persisted if run.goal_id == goal.goal_id]
+    assert pursuit_ids == [live_run_id], (
+        "the terminal Goal keeps exactly the Run its live phase earned and "
+        "admits nothing after going terminal"
     )
+
+
+async def test_every_terminal_status_refuses_physical_admission(spine: Any) -> None:
+    """The fence covers the whole terminal vocabulary, not just cancellation.
+
+    ``satisfied`` is included deliberately: it is the Goal authority's own
+    evidence-backed completion, and a control row that trails it must not
+    start a fresh pursuit either.
+    """
+    for status in sorted(TERMINAL_CANONICAL_STATUSES):
+        runs, goals, project_id = spine
+        goal = await _canonical_goal(goals, goal_id=f"g-terminal-{status}", project_id=project_id)
+        await goals.transition_goal(goal.goal_id, status, expected_revision=1, actor="reviewer")
+        admitter = GoalRunAdmitter(runs, goals)
+
+        with pytest.raises(GoalPursuitUnresolvable, match=status):
+            await admitter.admit(
+                GoalAdmission(
+                    goal_id=goal.goal_id, revision=1, fence_epoch=1, decision_key="post-terminal"
+                )
+            )
+
+        persisted = await runs.list_recent_runs(WORKSPACE)
+        assert [run for run in persisted if run.goal_id == goal.goal_id] == [], (
+            f"no pursuit Run exists for a {status} canonical Goal"
+        )
 
 
 async def test_a_goal_without_its_current_revision_refuses_fail_closed(spine: Any) -> None:
@@ -329,7 +378,7 @@ async def test_a_goal_without_its_current_revision_refuses_fail_closed(spine: An
     admitter = GoalRunAdmitter(runs, _ChainlessGoalStore())  # type: ignore[arg-type]
     admission = GoalAdmission(goal_id=goal.goal_id, revision=1, fence_epoch=1, decision_key="k")
 
-    with pytest.raises(GoalPursuitUnresolvable):
+    with pytest.raises(GoalPursuitUnresolvable, match="has no revision 1 to pursue"):
         await admitter.admit(admission)
 
 

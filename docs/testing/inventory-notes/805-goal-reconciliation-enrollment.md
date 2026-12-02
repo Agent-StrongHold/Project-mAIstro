@@ -1,16 +1,17 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +2
+  packages/maistro-core/tests: +3
 ---
 
 # 805-goal-reconciliation-enrollment
 
-Two new tests, all additions, plus one production fence. Everything else this
+Three new tests, all additions, plus one production fence. Everything else this
 lane once touched has been reconciled back onto the develop tip (#2629 epic),
 which already ships the production enrollment this issue needs.
 
 - `tests/goals/test_goal_reconciliation_production.py`
-  (+2, `test_a_terminal_canonical_goal_refuses_physical_admission` and
+  (+3, `test_a_terminal_canonical_goal_refuses_physical_admission`,
+  `test_every_terminal_status_refuses_physical_admission` and
   `test_a_failed_run_replans_and_a_later_run_earns_success`):
 
   - The terminal-refusal test pins the last fence in
@@ -19,6 +20,24 @@ which already ships the production enrollment this issue needs.
     must not admit a pursuit Run for a Goal that can no longer be pursued —
     `GoalPursuitUnresolvable` is raised and no Run row is created. This is
     the one production-code delta the lane adds on top of develop.
+
+    Round-12 precision repair: as first written the test filed its Goal under
+    the module-level `PROJECT` literal, which the `spine` fixture's canonical
+    Project scope does not contain. The Run store's own
+    `_validate_graph_scope` then raised `RunIntegrityError`, so the test
+    passed with the fence removed — it asserted the fence while depending on
+    an unrelated refusal. It now files the Goal under the spine's real
+    project and admits a live pursuit Run first, so the Goal's status is the
+    only variable. Negative proof re-run with the fence replaced by
+    `if False:`: both terminal tests fail with `DID NOT RAISE
+    GoalPursuitUnresolvable`, and pass again with the fence restored.
+
+  - The per-status test closes the gap the single-status test left: the fence
+    is asserted over the whole `TERMINAL_GOAL_STATUSES` vocabulary
+    (`cancelled`, `failed`, `satisfied`, `superseded`) rather than only
+    `cancelled`. `satisfied` matters most — the Goal authority completed it
+    on evidence, and a control row that trails that transition must not
+    start a fresh pursuit either.
 
   - The failed-Run scenario is #805's required
     failed-Run → replan → later-success demonstration end to end in the
