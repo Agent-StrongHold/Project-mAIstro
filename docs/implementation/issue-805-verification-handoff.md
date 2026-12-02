@@ -205,3 +205,29 @@ negative proof the verifier could not run:
   not) with authorization unchanged.
 
 Inventory note unchanged this round (delta stays +2; no test added or removed).
+
+## Round 5 — develop-tip resync at merge `57a43fd11` (2026-12-02)
+
+Develop advanced past the Round-4 base (`8f7cbf77c` -> tip `0644857f`: #2636
+fleet-comms, #2639 CI coverage topology, #2640 Attempt -> ExecutionRuntime),
+re-opening the PR conflict and invalidating the ledger recert. This round:
+
+- Merged `origin/develop` into the lane: no overlapping paths (comm verified
+  empty), merge auto-resolved, commit `57a43fd11` with parents `01403f678` and
+  `0644857f`; `git merge-base HEAD origin/develop` = `0644857f` — the
+  PR-conflict block is resolved again. `quality/` numstat-empty vs develop
+  (no row loss through the merge); lane diff stays exactly the 4 surface files.
+- The named CI failure, `exact-debt-ledger`, re-run at CI's exact
+  quality.yml:1995 argv at the merge head: 1210 reviewed identities ==
+  1210 findings, base resolves to `0644857f`, exit 0 — develop's new code
+  (fleet-comms, ExecutionRuntime) is fully banked and the lane adds nothing
+  unbanked.
+- Post-merge battery: ruff check + format ok; production module 21 passed;
+  goals suite 223 passed / 24 skipped; suite inventory ok at 19828 (= develop's
+  recorded baseline + the lane's documented +2); execution-lifecycles 19/19
+  (3 CANONICAL); reachability ok; promotion surface ok.
+- Negative proof re-executed at the merge head: fence removed ->
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAILS; restored
+  byte-identical (`git diff` empty).
+
+Inventory note unchanged this round (delta stays +2; no test added or removed).
