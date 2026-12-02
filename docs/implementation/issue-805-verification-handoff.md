@@ -305,3 +305,51 @@ tip, without assuming any earlier round's word:
   passing.
 
 Inventory note unchanged this round (delta stays +2; no test added or removed).
+
+## Round 8 — resync onto develop tip `e8576fac1` and gate re-certification (2026-12-02)
+
+Develop moved past the Round-6 merge base: `origin/develop` tip became
+`e8576fac1` ([M7-A16] Design Studio time-travel, #2638) — matching the repair
+lane's stated develop base. This round synced and re-proved everything at the
+new head without assuming any earlier round's word:
+
+- Merge `origin/develop` (`e8576fac1`) into `auto-805` → merge commit
+  `0720569d6`, resolved with zero conflicts (disjoint file sets: the develop
+  commit touches `hive-conductor` time-travel routes/services, the
+  `durable_runs` timeline, `quality/shipped-surface-truth.json` (+10 rows) and
+  its own test files; this lane touches only the goals reconciliation fence,
+  its tests, and docs). Per the quality-JSON row-loss rule:
+  `git diff --numstat origin/develop -- quality/` is empty — no ledger rows
+  lost in the auto-merge.
+- `exact-debt-ledger` re-run at CI's exact
+  `.github/workflows/vulture-ratchet.yml` argv at `0720569d6` with
+  `RATCHET_BASE_REV=origin/develop`: `check-ratchet-provenance.py` exit 0
+  (all 9 ratchets, base resolves to `e8576fac1`), `check-shipped-surface-truth.py`
+  exit 0, `check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` exit 0 — 1210 reviewed identities == 1210
+  findings, unclassified 0, never_allowlist 0. No ledger amendment required;
+  the lane adds no vulture debt and `quality/` is byte-identical to develop.
+- Validation battery at `0720569d6`: `ruff check .` exit 0; `ruff format
+  --check .` exit 0 (7631 files); full goals suite 223 passed / 24 skipped;
+  seam + lineage + conformance suites 55 passed / 13 skipped;
+  `scripts/check-suite-inventory.py` full tree exit 0 (21 suites match the
+  recorded inventory, including the suites the merge brought in).
+- Negative proof re-executed at the merged head: terminal fence in
+  `production.py` `admit()` disabled (`if False and …`) →
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAILS (exit 1);
+  restored from backup — sha256 `125dc4aa61373b8736e56741668404c7e0fcba10da13d13c74f01c52c4c2ddae`
+  before == after, `git status` clean.
+- The eleven acceptance-named tests re-run explicitly at this head, 15 passed
+  / 2 skipped (parametrizations): settle-without-decision (already-satisfied),
+  HITL-blocked consumes no decisions, bound-queued admission (one-Run
+  success), failed-Run → replan → later success, no-change waits wake-driven,
+  Subgoal lineage, revision-bump language isolation, fail-closed missing
+  revision, container goal-change seam, authorized-member seam path, composed
+  container reconciles into a canonical Run.
+- `check-execution-lifecycles.py`: 19/19 classified (3 CANONICAL), exit 0 —
+  the merge introduced no new execution lifecycle.
+- Enrollment seam unchanged by the merge: `CanonicalGoalChangeBridge` still
+  composed at `container.py:3393` beneath the scoped canonical Goal store.
+
+Inventory note unchanged this round (delta stays +2; no test added or removed;
+the merge's new suites arrived with their own notes from develop).
