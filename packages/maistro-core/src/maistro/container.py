@@ -39,6 +39,7 @@ from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
 from maistro.events.wiring import CanonicalProjection
 from maistro.goals.authorization import ScopedGoalStore
+from maistro.goals.reconciliation.discovery import CanonicalGoalChangeBridge
 from maistro.goals.reconciliation.production import (
     FactDrivenReconciliationPolicy,
     GoalRunAdmitter,
@@ -3036,7 +3037,10 @@ async def create_container(
         # Without a PG pool, SQLite selects its twin and no database selects memory
         # with a warning.
         # The authorized `goal_reader` seam is derived on
-        # the Container from this store and the Workspace store.
+        # the Container from this store and the Workspace store. Later in this
+        # composition the store is wrapped by `CanonicalGoalChangeBridge` (the
+        # #804 activation seam) so committed changes reach the reconciliation
+        # control plane; the admitter below keeps the raw authority on purpose.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
         working_log = await _wire_working_memory_backend(db_pool, pg_pool=pg_pool)
         node_template_store = await wire_node_template_store(db_pool, pg_pool=pg_pool)
@@ -3389,6 +3393,22 @@ async def create_container(
         from maistro.runs.recovery_events import CanonicalRecoveryEventSink
 
         recovery_event_sink = CanonicalRecoveryEventSink(run_store, canonical_event_publisher)
+        # The #804 activation seam: wrap the canonical Goal store so every
+        # committed Goal change — any creator, chat or not, all flowing
+        # through the authorized `goal_reader` derived below — enrolls its
+        # reconciliation control row, records the durable wake, and persists
+        # the canonical `goal.changed` Event. Without this composition the
+        # control plane is dormant: the sweep has no Goal rows to claim, so
+        # the persistent Workspace Agent discovers nothing (the gap the
+        # milestone-3 handoff recorded — "the first canonical event producer
+        # for those types"). The wrapper adds no authority: the canonical
+        # store stays the Goal ontology owner, authorization still happens in
+        # `ScopedGoalStore` above it, and the control row is derived metadata
+        # the #806 store already defines. `GoalRunAdmitter` keeps the raw
+        # store on purpose — it reads the authority, not the projection.
+        goal_store = CanonicalGoalChangeBridge(
+            goal_store, goal_reconciliation_store, canonical_event_publisher
+        )
         # Operator-declared model.chat Bindings (#1079/#1522) load into the same
         # canonical Binding authority the provisioning seam above built, so model
         # egress and PM polling egress share one fail-closed door.
