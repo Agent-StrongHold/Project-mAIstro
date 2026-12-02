@@ -13,8 +13,10 @@ canonical publisher.
 
 from __future__ import annotations
 
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -239,3 +241,80 @@ async def test_bypassing_the_canonical_publisher_mints_a_second_canonical_fact()
     assert duplicated[0].event_id != duplicated[1].event_id
     assert duplicated[0].workspace_id == ""
     assert duplicated[1].sequence == 2
+
+
+PG_DATABASE_URL = os.environ.get("MAISTRO_TEST_DATABASE_URL", "")
+
+
+def _require_postgres() -> str:
+    """The PG URL, or a skip — mirroring the sibling PG evidence suites."""
+    if PG_DATABASE_URL:
+        return PG_DATABASE_URL
+    pytest.skip("MAISTRO_TEST_DATABASE_URL is unset; PostgreSQL evidence needs a real server")
+
+
+async def test_pg_swept_attempt_persists_identity_that_survives_store_restart() -> None:
+    """The #61/#2468 PG oracle: the sweep's envelope is durable with stable identity.
+
+    The Container sweep must persist exactly one Workspace-scoped
+    ``run.recovery_disposition`` envelope carrying the full Workspace / Project /
+    Run / NodeRun / Attempt identity into the backend-selected PostgreSQL store,
+    and a restarted process (new pool, new store instance) must read back the
+    same event id and sequence. A sweep replay over the same settled Attempt
+    must not allocate a second Workspace sequence.
+    """
+    import asyncpg
+
+    from maistro.events.pg_envelope import PgEventStore
+
+    url = _require_postgres()
+    pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    try:
+        container = await create_container(AgentConfig(router_api_key="test-key"), pg_pool=pool)
+        workspace = f"ws-pg-sweep-{uuid4().hex}"
+        project_id, node_run, attempt = await _expired_attempt(container, workspace)
+        after = datetime.now(UTC) + timedelta(minutes=1)
+
+        assert await container.recover_abandoned_attempts(now=after) == 1
+
+        store = container.canonical_event_publisher.store
+        assert isinstance(store, PgEventStore)
+        stream = f"workspace:{workspace}"
+        persisted = [
+            event for event in await store.list_stream(stream) if event.type == RECOVERY_EVENT_TYPE
+        ]
+        assert len(persisted) == 1
+        event = persisted[0]
+        assert event.workspace_id == workspace
+        assert event.project_id == project_id
+        assert event.run_id == node_run.run_id
+        assert event.node_run_id == node_run.node_run_id
+        assert event.attempt_id == attempt.attempt_id
+        assert event.event_id.startswith("recovery-")
+        assert event.sequence == 1
+
+        # The sweep is idempotent: the settled Attempt is not reclaimed again,
+        # so no second canonical fact can appear for the same disposition.
+        assert await container.recover_abandoned_attempts(now=after) == 0
+        still = [
+            event for event in await store.list_stream(stream) if event.type == RECOVERY_EVENT_TYPE
+        ]
+        assert len(still) == 1 and still[0].event_id == event.event_id
+    finally:
+        await pool.close()
+
+    # A restarted process — a new pool and a fresh store instance — reads the
+    # same canonical fact back with its identity and sequence intact.
+    restarted_pool = await asyncpg.create_pool(url, min_size=1, max_size=4)
+    try:
+        reloaded = await PgEventStore(restarted_pool).get(event.event_id)
+        assert reloaded is not None
+        assert reloaded.event_id == event.event_id
+        assert reloaded.sequence == 1
+        assert reloaded.workspace_id == workspace
+        assert reloaded.payload["disposition"] == "recovered_and_parked"
+        await restarted_pool.execute(
+            "DELETE FROM canonical_event_log WHERE stream_id = $1", f"workspace:{workspace}"
+        )
+    finally:
+        await restarted_pool.close()
