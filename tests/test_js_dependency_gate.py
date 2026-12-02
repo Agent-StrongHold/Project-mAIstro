@@ -11,6 +11,9 @@ its fail-closed properties — the issue's acceptance, not incidental behavior:
   typosquat shapes, and unreviewed install scripts fail;
 * a missing or unparseable scanner report is exit 3 (unavailable scanner is
   non-passing), never a silent pass;
+* a failed GuardDog scan attempt is retried a bounded number of times before
+  it is recorded (a transient slow scan must not fail a merge queue on its
+  own), and exhausted retries still record the last error;
 * every exception is owned (a reason), expiring (an ISO date the gate checks),
   and version-specific (a version list the gate binds through the lockfiles);
 * the real repo's inventory is complete, Dependabot covers every surface, and
@@ -579,10 +582,12 @@ class TestGuardDogScanDriver:
             return real_subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom")
 
         monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+        monkeypatch.setattr(scanner.time, "sleep", lambda _s: None)
         written = scanner.scan_direct_dependencies(
             {"packages/demo/frontend": {"react": "19.0.0"}},
             output_dir=tmp_path,
             guarddog="guarddog",
+            retry_pause=0.0,
         )
         report = json.loads(written["packages/demo/frontend"].read_text(encoding="utf-8"))
         assert report == {"react": {"errors": {"scan": "boom"}}}
@@ -596,14 +601,85 @@ class TestGuardDogScanDriver:
             raise scanner.subprocess.TimeoutExpired(cmd, 1.5)
 
         monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+        monkeypatch.setattr(scanner.time, "sleep", lambda _s: None)
         written = scanner.scan_direct_dependencies(
             {"packages/demo/frontend": {"react": "19.0.0"}},
             output_dir=tmp_path,
             guarddog="guarddog",
             timeout=1.5,
+            retry_pause=0.0,
         )
         report = json.loads(written["packages/demo/frontend"].read_text(encoding="utf-8"))
         assert report == {"react": {"errors": {"timeout": "scan exceeded 1.5s"}}}
+
+    def test_timed_out_scan_is_retried_and_second_attempt_recovers(
+        self, scanner: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A transient slow scan retries instead of failing the merge queue.
+
+        CI 2026-12-02 (run 46828134105, job 143278224338) failed on exactly
+        one finding: the 'express' GuardDog scan hit the 300s timeout once,
+        while the same gate passed on 11 of the 12 surrounding runs. The
+        first attempt timing out must not be the verdict when a second run
+        completes; a bounded retry absorbs the slow window.
+        """
+        import subprocess as real_subprocess
+
+        calls: list[list[str]] = []
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+            calls.append(list(cmd))
+            if len(calls) == 1:
+                raise scanner.subprocess.TimeoutExpired(cmd, 300.0)
+            return real_subprocess.CompletedProcess(
+                cmd, 0, stdout='{"results": {"typosquatting": []}}', stderr=""
+            )
+
+        monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+        pauses: list[float] = []
+        monkeypatch.setattr(scanner.time, "sleep", pauses.append)
+        written = scanner.scan_direct_dependencies(
+            {"packages/demo/frontend": {"react": "19.0.0"}},
+            output_dir=tmp_path,
+            guarddog="guarddog",
+            timeout=300.0,
+        )
+        report = json.loads(written["packages/demo/frontend"].read_text(encoding="utf-8"))
+        assert report == {"react": {"results": {"typosquatting": []}}}
+        assert len(calls) == 2, "the timed-out scan must run exactly one more time"
+        assert calls[0] == calls[1], "the retry must re-run the same scan command"
+        assert pauses == [scanner.DEFAULT_RETRY_PAUSE_S], (
+            "the default pause applies between the two attempts"
+        )
+
+    def test_exhausted_retries_record_the_last_error(
+        self, scanner: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Retry is not leniency: every attempt failing still records an error."""
+        import subprocess as real_subprocess
+
+        attempts_seen: list[int] = []
+
+        def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+            attempts_seen.append(len(attempts_seen) + 1)
+            return real_subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr=f"boom attempt {attempts_seen[-1]}"
+            )
+
+        monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+        monkeypatch.setattr(scanner.time, "sleep", lambda _s: None)
+        written = scanner.scan_direct_dependencies(
+            {"packages/demo/frontend": {"react": "19.0.0"}},
+            output_dir=tmp_path,
+            guarddog="guarddog",
+            attempts=3,
+            retry_pause=0.0,
+        )
+        report = json.loads(written["packages/demo/frontend"].read_text(encoding="utf-8"))
+        assert report == {"react": {"errors": {"scan": "boom attempt 3"}}}, (
+            "the last attempt's error is the recorded verdict"
+        )
+        assert len(attempts_seen) == 3, "exactly `attempts` runs, then stop"
 
     def test_parseable_scan_report_is_merged_verbatim(
         self, scanner: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -639,10 +715,12 @@ class TestGuardDogScanDriver:
             )
 
         monkeypatch.setattr(scanner.subprocess, "run", fake_run)
+        monkeypatch.setattr(scanner.time, "sleep", lambda _s: None)
         written = scanner.scan_direct_dependencies(
             {"packages/demo/frontend": {"react": "19.0.0"}},
             output_dir=tmp_path,
             guarddog="guarddog",
+            retry_pause=0.0,
         )
         report = json.loads(written["packages/demo/frontend"].read_text(encoding="utf-8"))
         assert report == {"react": {"errors": {"scan": "exit 0"}}}
