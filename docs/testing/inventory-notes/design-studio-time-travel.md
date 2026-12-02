@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +25
+  packages/hive-conductor/backend/tests: +26
   packages/maistro-core/tests: +3
 ---
 
@@ -57,10 +57,16 @@ and a fork action that creates a child Run with a reason through
   and an inspection with no Run store on the bridge still answers the
   durable state with honestly empty eval evidence.
 - `packages/hive-conductor/backend/tests/test_design_studio_time_travel_contract.py`
-  (+6, static source scan): the loop host's time-travel derivations stay pure
+  (+7, static source scan): the loop host's time-travel derivations stay pure
   evidence projection; the only fork write is the canonical time-travel route;
   no browser persistence of loop state; fence decisions render as first-class
-  timeline rows; the timeline is keyed by the server's event sequences.
+  timeline rows; the timeline is keyed by the server's event sequences; and a
+  superseded inspection answer is discarded — `stepTo` (an event-handler flow
+  with no effect cleanup) records the requested sequence in a ref and checks
+  it ahead of every settlement (ready, malformed, failed). The scan carries
+  its own negative control: with the two guard statements stripped it must
+  count three unguarded settlements, so it is a detector, not a tautology
+  (shown flagging all three against the pre-guard page source).
 
 - `packages/hive-conductor/tests/e2e/design-studio-time-travel.spec.ts`
   (Playwright, outside the pytest suite inventory): the shipped page and its
@@ -73,16 +79,24 @@ and a fork action that creates a child Run with a reason through
   non-blank reason is refused before any call; the fork POST carries the
   reason; and the child affordance re-points the host at the forked child
   (the in-page loop state resets when `?run=` names a different Run). Malformed
-  timeline and inspection answers fail closed. No loop state is persisted in
-  browser storage. This complements, and makes no claim about, the hosted
-  `hive-conductor-e2e-ui` run.
+  timeline and inspection answers fail closed. A superseded slow inspection
+  cannot overwrite a newer selection: sequence 1's answer is held until
+  sequence 2's is on screen, then released — the header, state hash, score
+  row, `aria-current` row and fork target all still name sequence 2 (with the
+  guard stripped this fails, showing sequence 1's state labelled "sequence 2").
+  No loop state is persisted in browser storage. This complements, and makes
+  no claim about, the hosted `hive-conductor-e2e-ui` run.
 
 The behavioral route tests fail against a tree without the time-travel routes
 (the handlers do not exist); the cross-linked-row GET refusal and the child
 affordance test fail against a tree without the attribution check / the
 `?run=`-param reset (both were shown failing before their fixes landed). The
 contract scan fails if the page grows a client-side snapshot store or a
-second fork path. No claim is made here about
+second fork path, and the supersession scan fails against the pre-guard
+`stepTo` (three unguarded settlements); the browser spec's supersession test
+fails against the page with the guard stripped (the panel then shows
+sequence 1's state hash, event count, and score under the header "Inspect at
+sequence 2"). No claim is made here about
 hosted e2e or integration acceptance; those remain separate gates.
 
 Reconciliation note: the inspection seam's canonical `goal_context_of` reader

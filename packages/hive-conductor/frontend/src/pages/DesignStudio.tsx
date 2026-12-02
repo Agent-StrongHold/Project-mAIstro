@@ -701,6 +701,10 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
   const [ttTimeline, setTtTimeline] = useState<TimeTravelTimeline | null>(null);
   const [ttFailure, setTtFailure] = useState<{ runId: string; cause: string } | null>(null);
   const [ttSelected, setTtSelected] = useState<number | null>(null);
+  // The sequence the latest inspection click asked for. A slower, earlier
+  // answer must never overwrite a newer selection's evidence, so every
+  // settlement (including errors) is discarded once superseded.
+  const ttRequestedRef = useRef<number | null>(null);
   const [ttInspection, setTtInspection] = useState<TimeTravelInspection | null>(null);
   const [ttInspectStatus, setTtInspectStatus] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [ttInspectCause, setTtInspectCause] = useState<string | null>(null);
@@ -806,6 +810,7 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
   const ttRows = useMemo(() => (ttTimeline ? deriveTimeTravelRows(ttTimeline) : []), [ttTimeline]);
 
   async function stepTo(sequence: number): Promise<void> {
+    ttRequestedRef.current = sequence;
     setTtSelected(sequence);
     setTtInspectStatus("loading");
     setTtInspectCause(null);
@@ -813,6 +818,7 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
       // frontend-api-routes: /v1/dag-runs/{id}/time-travel/{n} is the #1612
       // load at position n — inspect-only, writes nothing, starts no work.
       const raw = await apiGet<unknown>(`/v1/dag-runs/${encodeURIComponent(runId)}/time-travel/${sequence}`);
+      if (ttRequestedRef.current !== sequence) return;
       const parsed = parseTimeTravelInspection(raw);
       if (!parsed) {
         setTtInspection(null);
@@ -823,6 +829,7 @@ function DesignLoopHost({ runId, packs }: { runId: string; packs: PackSummary[] 
       setTtInspection(parsed);
       setTtInspectStatus("ready");
     } catch (err) {
+      if (ttRequestedRef.current !== sequence) return;
       setTtInspection(null);
       setTtInspectStatus("unavailable");
       setTtInspectCause(err instanceof ApiError ? `HTTP ${err.status} from ${err.path}: ${err.message}` : err instanceof Error ? err.message : String(err));

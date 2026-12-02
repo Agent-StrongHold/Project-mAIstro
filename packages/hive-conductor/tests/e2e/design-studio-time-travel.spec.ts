@@ -33,7 +33,11 @@
  * loop state resets when the ?run= param names a different Run) instead of
  * the host re-showing the parent. No loop state is persisted anywhere in the
  * browser: the only thing the page keeps in memory is the selected sequence
- * and the latest answers.
+ * and the latest answers — and an answer for a sequence the reviewer has
+ * already stepped away from is discarded, never installed over the newer
+ * selection (the seq buttons stay enabled while an answer is pending, so a
+ * slow earlier read would otherwise label its state as the newer sequence's
+ * and leave the fork aimed at a position whose evidence is not on screen).
  */
 import { build } from "esbuild";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -450,4 +454,87 @@ test("a malformed inspection answer fails closed", async () => {
 
   await page.getByRole("button", { name: "Inspect event sequence 1" }).click();
   await expect(page.getByTestId("tt-inspection-unavailable")).toContainText("malformed");
+});
+
+test("a superseded slow inspection cannot overwrite a newer selection", async () => {
+  await interceptChrome(page);
+  await interceptTimeTravel(page);
+
+  // Sequence 1's answer is held back until sequence 2's is on screen. The two
+  // positions carry distinct state hashes and score rows so the panel can be
+  // told apart by content, not by timing. (Later registrations win.)
+  let releaseFirst!: () => void;
+  const held = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  await page.route(`**/v1/dag-runs/${PARENT}/time-travel/1`, async (route) => {
+    await held;
+    await route.fulfill({ json: inspection(PARENT) });
+  });
+  const secondScore = {
+    eval_id: "eval-tt-2",
+    node_run_id: "nr-2",
+    attempt_id: "at-2",
+    goal_id: GOAL.goal_id,
+    goal_revision: 1,
+    rubric_id: "rubric-tt-1",
+    rubric_revision: 2,
+    dimension_id: "clarity",
+    raw_score: 2,
+    passed: false,
+    method: "deterministic",
+    evidence_pointers: [],
+    scored_at: "2026-11-30T12:09:00+00:00",
+  };
+  await page.route(`**/v1/dag-runs/${PARENT}/time-travel/2`, (route) =>
+    route.fulfill({
+      json: inspection(PARENT, {
+        sequence: 2,
+        state_hash: "state-hash-2",
+        graph_snapshot_hash: "graph-hash-2",
+        recorded_at: "2026-11-30T12:10:00+00:00",
+        event_count: 2,
+        eval_identity: { goal_id: GOAL.goal_id, goal_revision: 1, rubric_id: "rubric-tt-1", rubric_revision: 2 },
+        scores: [secondScore],
+        traversal_commit_sequences: [1, 2],
+        traversal_checkpoint_sequences: [1, 2],
+      }),
+    }),
+  );
+  await loadAt("/");
+
+  // Step to 1 (slow), then straight on to 2 (fast): both buttons are enabled
+  // while an answer is pending, which is exactly the overlap being guarded.
+  await page.getByRole("button", { name: "Inspect event sequence 1" }).click();
+  await page.getByRole("button", { name: "Inspect event sequence 2" }).click();
+  const panel = page.getByTestId("tt-inspection");
+  await expect(panel).toContainText("Inspect at sequence 2");
+  await expect(panel).toContainText("state-hash-2");
+  await expect(page.getByTestId("tt-scores")).toContainText("clarity · 2 · failed");
+
+  // Now the superseded answer for sequence 1 lands. Wait until the page has
+  // actually received it (body finished) and has had a frame boundary in
+  // which to render whatever it would do with it.
+  const staleArrived = page.waitForResponse(
+    (response) => response.url().endsWith(`/time-travel/1`) && response.status() === 200,
+  );
+  releaseFirst();
+  await (await staleArrived).finished();
+  await page.evaluate(
+    () =>
+    new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    ),
+  );
+
+  // Sequence 2's evidence is still what is shown: the header names 2, the
+  // state hash and score are 2's, the row button marks 2 as current, and the
+  // fork stays aimed at 2 — nothing of sequence 1's answer was installed.
+  await expect(panel).toContainText("Inspect at sequence 2");
+  await expect(panel).not.toContainText("state-hash-1");
+  await expect(page.getByTestId("tt-scores")).toContainText("clarity · 2 · failed");
+  await expect(page.getByTestId("tt-scores")).not.toContainText("4.5");
+  await expect(page.getByRole("button", { name: "Inspect event sequence 2" })).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("button", { name: "Inspect event sequence 1" })).not.toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("tt-fork-button")).toContainText("Fork at sequence 2");
 });

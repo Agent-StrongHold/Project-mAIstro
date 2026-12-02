@@ -14,7 +14,11 @@ and the fork control — must obey the same invariants as the #986 loop host:
 - the timeline is keyed by the server's event sequences, and fence decisions
   render as first-class rows, not chat bubbles;
 - a fork without a non-blank reason is impossible from the UI, and inspection
-  is a read (GET), never a mutation.
+  is a read (GET), never a mutation;
+- an inspection answer for a sequence the reviewer has already stepped away
+  from is discarded: the inspect-at-N read is an event-handler flow with no
+  effect cleanup to lean on, so `stepTo` carries its own supersession guard
+  ahead of every settlement (ready, malformed, failed).
 
 Like `test_design_loop_host_contract.py`, the scan is static source with
 comments stripped: the failure it guards is a code shape, and prose may
@@ -55,6 +59,33 @@ def _loop_host_component_source() -> str:
     index = source.find("function DesignLoopHost(")
     assert index >= 0, "DesignLoopHost went missing; there is no loop host component"
     return source[index:]
+
+
+def _step_to_source(page: str) -> str:
+    """The `stepTo` handler — the inspect-at-N read every seq button fires.
+
+    The handler is a two-space-indented member of the component, so its body
+    runs from its signature to the first line that closes at that indent.
+    """
+    index = page.find("async function stepTo(")
+    assert index >= 0, "stepTo went missing; the timeline could no longer inspect a sequence"
+    end = page.find("\n  }\n", index)
+    assert end > index, "stepTo has no closing brace at the component member indent"
+    return page[index:end]
+
+
+_SUPERSESSION_GUARD_RE = re.compile(r"if \(ttRequestedRef\.current !== sequence\) return;")
+_SETTLEMENT_RE = re.compile(r'setTtInspectStatus\("(?:ready|unavailable)"\)')
+
+
+def _unguarded_settlements(step_to: str) -> list[int]:
+    """Offsets of the inspections installs no supersession check precedes."""
+    guards = [match.start() for match in _SUPERSESSION_GUARD_RE.finditer(step_to)]
+    return [
+        match.start()
+        for match in _SETTLEMENT_RE.finditer(step_to)
+        if not any(guard < match.start() for guard in guards)
+    ]
 
 
 def test_time_travel_derivation_seam_exists_and_is_pure() -> None:
@@ -155,4 +186,47 @@ def test_fork_requires_reason_and_inspection_is_read_only() -> None:
     assert 'data-testid="tt-inspection"' in page
     assert "Inspect at sequence {ttSelected} (inspect-only)" in page, (
         "the inspection view lost its inspect-only disclosure"
+    )
+
+
+def test_superseded_inspection_answer_is_discarded() -> None:
+    """A late answer for an earlier sequence must never install over a newer one.
+
+    Every `seq N` button stays enabled while an answer is pending, the panel
+    header renders the *selected* sequence, and the fork acts on that same
+    selection — so without a guard, a slow read for sequence 2 landing after
+    sequence 5 was selected would label sequence 2's state as "sequence 5" and
+    leave the fork aimed at 5 while the reviewer reads 2's evidence. The
+    component's effect-driven reads already lean on their `cancelled` cleanup;
+    `stepTo` is an event-handler flow and has none, so it records the requested
+    sequence in a ref and refuses to settle once that ref has moved on.
+    """
+    host = _loop_host_component_source()
+    assert "const ttRequestedRef = useRef<number | null>(null);" in host, (
+        "the loop host no longer keeps the sequence the latest inspection click "
+        "asked for; stepTo cannot tell a superseded answer from the current one"
+    )
+    step_to = _step_to_source(_page_source())
+    assert "ttRequestedRef.current = sequence;" in step_to, (
+        "stepTo no longer records the sequence it was asked for before reading"
+    )
+    read = step_to.find("/time-travel/${sequence}`)")
+    assert read >= 0, "stepTo no longer reads the canonical #1612 inspect-at-N route"
+    settlements = _SETTLEMENT_RE.findall(step_to)
+    assert len(settlements) == 3, (
+        f"expected stepTo to settle exactly three ways (ready, malformed, failed); "
+        f"found {settlements} — re-read the handler before trusting this scan"
+    )
+    unguarded = _unguarded_settlements(step_to)
+    assert unguarded == [], (
+        "stepTo installs an inspection answer without first checking that the "
+        f"sequence is still the requested one (offsets {unguarded}); a slower, "
+        "earlier answer would overwrite the newer selection's evidence (#1615)"
+    )
+    # Negative control: the same scan refuses the handler with the guards
+    # stripped, so the assertion above is a detector, not a tautology.
+    stripped = step_to.replace("if (ttRequestedRef.current !== sequence) return;", "")
+    assert stripped != step_to, "the supersession guard text drifted; update the scan with it"
+    assert len(_unguarded_settlements(stripped)) == 3, (
+        "the scan no longer notices a missing supersession guard"
     )
