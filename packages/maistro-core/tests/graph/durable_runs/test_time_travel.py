@@ -954,3 +954,55 @@ async def test_fork_provenance_skips_none_eval_fields() -> None:
     assert "goal_revision" not in fact
     assert "rubric_revision" not in fact
     assert fact["rubric_id"] == "rubric-9"
+
+
+async def test_state_timeline_lists_every_recorded_position_in_order() -> None:
+    """#1615 read seam: the timeline listing is the same durable history the
+    load positions name -- one epoch per distinct persisted state, ordered,
+    and each entry agrees with ``load_state`` at its position."""
+    run_store, workspace_id, project_id = await _spine()
+    continuations = InMemoryGraphContinuationStore()
+    store = CanonicalDurableRunStore(run_store, continuations)
+    run_id = await _completed_chain(workspace_id, project_id, run_store=run_store, store=store)
+
+    timeline = await store.state_timeline(run_id)
+    assert timeline, "a completed chain recorded no epochs"
+    assert [epoch.sequence for epoch in timeline] == list(range(1, len(timeline) + 1))
+    for epoch in timeline:
+        load = await store.load_state(run_id, epoch.sequence)
+        assert load.state_hash == epoch.state_hash
+        assert load.graph_snapshot_hash == epoch.graph_snapshot_hash
+        assert load.events == timeline[: epoch.sequence]
+
+
+async def test_state_timeline_is_observation_only_and_deterministic() -> None:
+    """Listing writes nothing and repeats verbatim: the continuation version
+    and the Run row are untouched, and two listings are equal."""
+    run_store, workspace_id, project_id = await _spine()
+    continuations = InMemoryGraphContinuationStore()
+    store = CanonicalDurableRunStore(run_store, continuations)
+    run_id = await _completed_chain(workspace_id, project_id, run_store=run_store, store=store)
+    before = await continuations.get(run_id)
+    run_before = await run_store.get_run(run_id)
+
+    first = await store.state_timeline(run_id)
+    second = await store.state_timeline(run_id)
+
+    assert first == second
+    after = await continuations.get(run_id)
+    assert before is not None and after is not None
+    assert after.version == before.version
+    assert after.state_timeline == before.state_timeline
+    run_after = await run_store.get_run(run_id)
+    assert run_after is not None and run_before is not None
+    assert run_after.status is run_before.status
+    assert run_after.updated_at == run_before.updated_at
+
+
+async def test_state_timeline_unknown_run_fails_closed() -> None:
+    """A Run with no continuation is an error, never an empty history that
+    would read as a Run with no events."""
+    run_store, _workspace_id, _project_id = await _spine()
+    store = CanonicalDurableRunStore(run_store, InMemoryGraphContinuationStore())
+    with pytest.raises(UnknownGraphRunError):
+        await store.state_timeline("run-that-never-wrote")

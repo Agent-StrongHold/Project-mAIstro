@@ -50,6 +50,16 @@ COPY frontend/src/context/WorkspaceContext.tsx /tests/frontend/src/context/Works
 COPY frontend/src/lib/api.ts /tests/frontend/src/lib/api.ts
 COPY frontend/src/lib/appearance.ts /tests/frontend/src/lib/appearance.ts
 COPY frontend/src/lib/debug.ts /tests/frontend/src/lib/debug.ts
+# The #1615 time-travel spec bundles the shipped DesignStudio.tsx, which
+# imports these two loop modules — both predate that spec (they shipped with
+# #2615), so the spec's own diff never flagged them. esbuild resolves the
+# page's relative imports INSIDE the image, and one un-copied import fails
+# the whole hive-conductor-e2e-ui job at bundle time with "Could not
+# resolve". tests/test_playwright_harness_import_closure.py holds this
+# invariant closed: every allowlisted frontend file's repo-relative import
+# closure must itself be allowlisted.
+COPY frontend/src/lib/designLoop.ts /tests/frontend/src/lib/designLoop.ts
+COPY frontend/src/lib/designLoopHost.ts /tests/frontend/src/lib/designLoopHost.ts
 # The #1421 skeleton specs serve the shipped cascade into the harness page
 # and assert the .skeleton sizing/pulse rules (including the
 # prefers-reduced-motion guard) against the real stylesheet, so the files
