@@ -74,13 +74,29 @@ jobs:
   # So: every suite is measured exactly once, in a job that can actually run it,
   # and the floors are evaluated on the combined data.
   #
+  # Since #1605 the suites are grouped into parallel producer jobs and the
+  # gate is a collector: it runs no suite, validates each artifact against
+  # the candidate that produced it, then computes the thresholds.
+  #
   # ADDING A PRODUCER is one job plus one artifact name:
   #   1. run the suite under `coverage run --branch --source=<src>`;
-  #   2. upload `.coverage` as `coverage-<name>` with include-hidden-files;
-  #   3. add `coverage-<name>` to `coverage-gate`'s `needs:` and download list.
+  #   2. stamp `evidence.json` with ./.github/actions/stamp-coverage and upload
+  #      BOTH files as `coverage-<name>` with include-hidden-files;
+  #   3. add `coverage-<name>` to `coverage-gate`'s `needs:`, to the refusal
+  #      step's job list, to the evidence-verify step's `--producer` list, and
+  #      to the combine step's publish-set or non-publish list.
+  # The evidence stamp is not optional: the collector refuses any artifact it
+  # cannot bind to the exact candidate, run and attempt it is judging
+  # (scripts/coverage-evidence.py) — an upload without provenance is exactly
+  # the wrong-candidate evidence #1605 AC-4 exists to refuse.
   # Make skipping fatal in the producer (see MAISTRO_REQUIRE_* below) — a
   # producer that silently skips its legs contributes an empty file and shrinks
   # the denominator, which is the failure this whole structure exists to avoid.
+  #
+  # The publish set (the 87% aggregate floor's population) is
+  # coverage-unit + coverage-archive. Every other producer is held out of the
+  # floor and joins only for the per-file diff gate, evaluated after the
+  # floor has been computed (#1605 AC-3).
   #
   # `durable-events` and `migrations` are not producers yet: no PostgreSQL-gated
   # test exists on `develop`. They arrive with #181 and #178, each adding its own
@@ -194,6 +210,22 @@ jobs:
             -m pytest packages/maistro-rsi/tests --timeout=30 -q
           uv run coverage run --append --branch --source=packages/maistro-bootstrap/src/maistro_bootstrap \
             -m pytest packages/maistro-bootstrap/tests --timeout=30 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-unit
+          sources: |
+            packages/maistro-core/src/maistro
+            packages/maistro-canvas/src/maistro_canvas
+            packages/maistro-evolve/src/maistro_evolve
+            packages/maistro-rsi/src/maistro_rsi
+            packages/maistro-bootstrap/src/maistro_bootstrap
+          suites: |
+            packages/maistro-core/tests --timeout=30 -q
+            packages/maistro-canvas/tests --timeout=30 -q
+            packages/maistro-evolve/tests --timeout=30 -q
+            packages/maistro-rsi/tests --timeout=30 -q
+            packages/maistro-bootstrap/tests --timeout=30 -q
       - name: upload coverage data
         uses: actions/upload-artifact@v7
         with:
@@ -202,7 +234,9 @@ jobs:
           # by default — without this the artifact uploads empty and the gate
           # silently measures less than it claims to.
           include-hidden-files: true
-          path: .coverage
+          path: |
+            .coverage
+            evidence.json
           if-no-files-found: error
           retention-days: 1
 
@@ -316,12 +350,22 @@ jobs:
         run: |
           uv run coverage run --branch --source=packages/maistro-core/src/maistro \
             -m pytest packages/maistro-core/tests/archive -v --tb=short
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-archive
+          sources: |
+            packages/maistro-core/src/maistro
+          suites: |
+            packages/maistro-core/tests/archive -v --tb=short
       - name: upload coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-archive
           include-hidden-files: true
-          path: .coverage
+          path: |
+            .coverage
+            evidence.json
           if-no-files-found: error
           retention-days: 1
 
@@ -566,61 +610,259 @@ jobs:
             --source=packages/hive-conductor/backend/services \
             -m pytest packages/hive-conductor/backend/tests/test_brief_commit.py \
               --timeout=120 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-postgres
+          sources: |
+            packages/maistro-core/src/maistro
+            packages/maistro-canvas/src/maistro_canvas
+            packages/hive-conductor/backend/services
+          suites: |
+            tests/migrations -v --tb=short
+            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-core/tests/backlog -v --tb=short
+            packages/maistro-canvas/tests --timeout=30 -q
+            packages/hive-conductor/backend/tests/test_evolution_restart_replay.py packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q
+            packages/hive-conductor/backend/tests/test_brief_commit.py --timeout=120 -q
       - name: upload coverage data
         uses: actions/upload-artifact@v7
         with:
           name: coverage-postgres
           include-hidden-files: true
-          path: .coverage
+          path: |
+            .coverage
+            evidence.json
           if-no-files-found: error
           retention-days: 1
 
-  coverage-gate:
-    name: Coverage gate (publish-set floor + diff coverage)
+  # ----- Non-publish producers (#1605) -----
+  #
+  # These four jobs execute exactly what `coverage-gate`'s combine step used
+  # to run serially after the publish-set floor — the same pytest selections,
+  # the same `--source` roots, the same `uv sync --locked --all-extras`
+  # environment, the same per-leg process boundaries (one pytest invocation
+  # per leg, appended into one data file per job). Nothing about a leg's
+  # command or environment changed; only WHERE it runs: beside the other
+  # producers instead of inside the collector, so the wall clock is the
+  # longest producer instead of the sum of them, and the collector computes
+  # thresholds over evidence instead of re-executing the obligation it
+  # judges.
+  #
+  # The grouping is deliberate and small:
+  # - the four service-free FastAPI-package suites share one environment, so
+  #   they share one setup;
+  # - registry and the extension harness/SDK are the same profile too;
+  # - Hive keeps its own job because it installs requirements.txt OUTSIDE the
+  #   lock (the serial tail installed it after the pure-extras legs for the
+  #   same reason) — a separate job makes that ordering impossible to break;
+  # - the root gates tree keeps its own job because it is the longest leg
+  #   (7–18 minutes measured) and carries this workflow's two root-suite-only
+  #   env identities (MAISTRO_PROD_PROBE_DOCKER, RATCHET_BASE_REV).
+  # ci.yml's `test` job still runs the same trees under ITS profile (different
+  # extras, verbosity, no pytest-timeout, cross-suite leakage proof in one
+  # process): that is a distinct supported profile, not a duplicate (#1605
+  # keeps both obligations).
+  coverage-services:
+    name: coverage (server, Turing, Design suites)
     runs-on: ubuntu-latest
-    # 15 -> 30 on 2026-09-26: capacity, not scope. The `combine` step below
-    # runs the non-publish suites serially after the publish-set floor (six
-    # when measured; maistro-registry has since made it seven), and they are
-    # essentially the whole job: on #1591 (run 36207106537) it took 11m07s of
-    # 11m25s, of which the root `tests/` suite (the `--source=scripts`
-    # producer) was 7m49s and hive-conductor 2m16s with its requirements
-    # install. #1576 took ~14 min and #1581 was cancelled at 15 twice; a
-    # cancelled gate never reports, so it blocks the PR without measuring
-    # anything. The suites, sources, floor and diff thresholds are unchanged.
-    #
-    # 30 -> 45 on 2026-10-26: the same class again. #1532's gate (run
-    # 40380074341, job 121782351343) started 18:58:48Z and was killed at
-    # 19:29:06Z — 30m18s, eighteen seconds past this ceiling — leaving the
-    # run's conclusion `cancelled` and reding `gates-ran` on a measurement
-    # that never happened. The same serial combine step on a slower runner is
-    # the whole story; no suite, source, floor or diff threshold changes
-    # here. 45 keeps a 1.5x margin over the observed 30m18s, the same ratio
-    # the 15 -> 30 bump gave #1581.
-    #
-    # 30 -> 45 on 2026-11-24: capacity, not scope. The #1064 candidate grew
-    # the two heaviest serial producers with tests that measure real code:
-    # the hive-conductor backend producer rose 2m16s -> 7m16s (the Evolve
-    # restart/replay suites' server-less legs) and the root `tests/` producer
-    # measured 17m39s (6081 tests). Measured at head
-    # 8fc5b6d on run 45447298201, where every suite the gate executed PASSED
-    # (4486 passed/100 skipped, then 6081 passed/140 skipped) and the job was
-    # cancelled at 30m16s by THIS limit before `coverage xml` could run — so
-    # the required check reported nothing and gates-ran failed it as
-    # "non-executed". The remaining producers (~4m40s) plus floor/combine
-    # (~2m) put the need at ~32-33m; 45 keeps the gate under one hour while
-    # leaving headroom for runner variance. Same rationale as the 15 -> 30
-    # raise: a gate that cannot finish measures nothing and blocks every PR.
-    timeout-minutes: 45
-    needs: [coverage-unit, coverage-archive, coverage-postgres]
+    # Capacity, not scope: four suites that measured ~2-3 minutes each in the
+    # serial tail, plus the setup the tail's job already paid.
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: uv sync (full dev deps)
+        run: uv sync --locked --all-extras
+      - name: pytest with coverage (server, Turing source + backend, Design)
+        run: |
+          uv run coverage run --append --branch --source=packages/maistro-server/src/maistro_server \
+            -m pytest packages/maistro-server/tests --timeout=30 -q
+          uv run coverage run --append --branch --source=packages/maistro-turing/src/maistro_turing \
+            -m pytest packages/maistro-turing/tests --timeout=30 -q
+          # maistro-turing carries a second FastAPI service under backend/ with
+          # its own suite. Measuring only src/ would leave that half of the
+          # package silently unscored, which is the hole this item closes.
+          uv run coverage run --append --branch --source=packages/maistro-turing/backend \
+            -m pytest packages/maistro-turing/backend/tests --timeout=30 -q
+          uv run coverage run --append --branch --source=packages/maistro-design/src/maistro_design \
+            -m pytest packages/maistro-design/tests --timeout=30 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-services
+          sources: |
+            packages/maistro-server/src/maistro_server
+            packages/maistro-turing/src/maistro_turing
+            packages/maistro-turing/backend
+            packages/maistro-design/src/maistro_design
+          suites: |
+            packages/maistro-server/tests --timeout=30 -q
+            packages/maistro-turing/tests --timeout=30 -q
+            packages/maistro-turing/backend/tests --timeout=30 -q
+            packages/maistro-design/tests --timeout=30 -q
+      - name: upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-services
+          include-hidden-files: true
+          path: |
+            .coverage
+            evidence.json
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-registry-ext:
+    name: coverage (registry + extension suites)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: uv sync (full dev deps)
+        run: uv sync --locked --all-extras
+      - name: pytest with coverage (registry, ext-harness, ext-sdk)
+        run: |
+          # maistro-registry joins the measured set with #1096: its linker
+          # performs the caller-influenced GitHub fetch that the SSRF sweep
+          # (#67, ADR-102) routed through the central guard — the one tree
+          # where an unmeasured change would be indistinguishable from a
+          # tested one, because nothing else ran its suite under coverage.
+          # The #374 citation-status policy (maistro_registry.citations) is
+          # exercised by the root suite, not by this package's own five tests;
+          # without naming that file here the module's changed lines measure
+          # 0% in this producer and the diff-coverage gate fails on tests
+          # that exist and pass but were never pointed at this --source.
+          # The same holds for the #813 walk/disposition logic in
+          # maistro_registry.cli: its tests live in the root suite's
+          # tests/tools/registry/test_cli.py, and the root producer measures
+          # --source=scripts only, so cli.py's changed lines scored 0% here
+          # until that file was named in this producer's pytest args too.
+          # Same shape as #812 (merged from develop): the CLI's
+          # cited-test-path lint and the validator's test-evidence debts are
+          # exercised by root tests under tests/tools/registry/ (this
+          # package's own suite has no cli or validator cases), so those two
+          # files are named here or the changed lines measure 0% and the
+          # diff-coverage gate rejects the commit.
+          uv run coverage run --append --branch --source=packages/maistro-registry/src/maistro_registry \
+            -m pytest packages/maistro-registry/tests tests/test_check_citation_status.py \
+              tests/tools/registry/test_cli.py tests/tools/registry/test_validator.py --timeout=30 -q
+          # The extension host harness (#974) joins the measured set: it is
+          # the code third-party CI executes, so an unmeasured change there
+          # would be indistinguishable from a tested one. Its suite needs no
+          # services (stdlib-only runtime), so this producer cannot flake on
+          # infrastructure the job does not have.
+          uv run coverage run --append --branch --source=packages/maistro-ext-harness/src/maistro_ext_harness \
+            -m pytest packages/maistro-ext-harness/tests --timeout=30 -q
+          # maistro-ext-sdk joins the measured set with #949: the manifest
+          # contract an external author codes against is exactly the tree
+          # where an uncovered bug bites hardest, and nothing else runs its
+          # suite under coverage.
+          uv run coverage run --append --branch --source=packages/maistro-ext-sdk/src/maistro_ext_sdk \
+            -m pytest packages/maistro-ext-sdk/tests --timeout=30 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-registry-ext
+          sources: |
+            packages/maistro-registry/src/maistro_registry
+            packages/maistro-ext-harness/src/maistro_ext_harness
+            packages/maistro-ext-sdk/src/maistro_ext_sdk
+          suites: |
+            packages/maistro-registry/tests tests/test_check_citation_status.py tests/tools/registry/test_cli.py tests/tools/registry/test_validator.py --timeout=30 -q
+            packages/maistro-ext-harness/tests --timeout=30 -q
+            packages/maistro-ext-sdk/tests --timeout=30 -q
+      - name: upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-registry-ext
+          include-hidden-files: true
+          path: |
+            .coverage
+            evidence.json
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-hive:
+    name: coverage (Hive backend)
+    runs-on: ubuntu-latest
+    # 10: the backend suite measured 2m16s on the serial tail (#1591) before
+    # #1064's Evolve restart/replay legs grew it to 7m16s; the requirements
+    # install adds about a minute.
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: uv sync (full dev deps)
+        run: uv sync --locked --all-extras
+      - name: pytest with coverage (Hive backend)
+        run: |
+          # hive-conductor's pytest-bdd is declared in that workspace member's
+          # OWN `dev` extra, and `--all-extras` includes every optional
+          # dependency of the ROOT project only — not of each member. So the
+          # sync above actively REMOVES pytest-bdd (`- pytest-bdd==8.1.0` in a
+          # dry run) and the two BDD step-def modules abort collection.
+          #
+          # `uv sync --all-packages` is the obvious fix and does not work here:
+          # hive-conductor's wheel config rewrites a path prefix
+          # (`sources = { "backend" = "hive_conductor" }`), and hatchling
+          # refuses an editable install for a prefix rewrite rather than a
+          # removal (editables#20), so the sync fails to build the member. The
+          # dry run passes because it never builds. Do not re-try that flag
+          # without changing that `sources` mapping first.
+          #
+          # ci.yml's `test` job already installs this requirements file before
+          # the same suite. Installed HERE and in no other producer job: a
+          # version it resolves outside the lock cannot perturb any other
+          # producer's measurement — the property the serial tail could only
+          # approximate by installing this file last.
+          uv pip install -r packages/hive-conductor/backend/requirements.txt
+          uv run coverage run --append --branch --source=packages/hive-conductor/backend \
+            -m pytest packages/hive-conductor/backend/tests --timeout=30 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-hive
+          sources: |
+            packages/hive-conductor/backend
+          suites: |
+            packages/hive-conductor/backend/tests --timeout=30 -q
+      - name: upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-hive
+          include-hidden-files: true
+          path: |
+            .coverage
+            evidence.json
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-scripts:
+    name: coverage (root gates tree)
+    runs-on: ubuntu-latest
+    # 30: the root tree measured 7m49s on #1591 and 17m39s (6081 tests) after
+    # #1064; setup plus the leg keeps this ceiling with the same 1.5x margin
+    # the old gate's raises used.
+    timeout-minutes: 30
     env:
-      # The combine step re-runs the root suite as the `scripts` producer, and
-      # that suite carries the shipped-state `check-*` self-checks. On a push
-      # to `develop` the resolver's local fallback degenerates to HEAD and the
-      # #534 self-reference refusal fires, reding this job for "cannot
-      # compare" rather than any coverage regression (#1235). Name the event's
-      # own base, exactly as vulture-ratchet.yml does, so the trusted baseline is
-      # the revision this push replaces. tests/conftest.py captures this value
-      # and keeps it away from every test except the gate self-checks that opt in.
+      # The root suite carries the shipped-state `check-*` self-checks. On a
+      # push to `develop` the resolver's local fallback degenerates to HEAD
+      # and the #534 self-reference refusal fires, reding this job for
+      # "cannot compare" rather than any coverage regression (#1235). Name
+      # the event's own base, exactly as vulture-ratchet.yml does, so the
+      # trusted baseline is the revision this push replaces. tests/conftest.py
+      # captures this value and keeps it away from every test except the
+      # gate self-checks that opt in.
       #
       # `before` is right only for a protected-branch push, which really does
       # replace that revision. A topic branch's `before` is its own previous
@@ -644,6 +886,124 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          # Full history: the root suite's ratchet self-checks resolve their
+          # trusted base revision the same way quality.yml's ratchet jobs do;
+          # a shallow checkout leaves the base unresolvable, which is a
+          # documented non-passing state for a ratchet, not a pass.
+          fetch-depth: 0
+      - name: Install uv
+        uses: ./.github/actions/setup-uv
+      - name: Setup Python 3.12
+        run: uv python install 3.12
+      - name: uv sync (full dev deps)
+        run: uv sync --locked --all-extras
+      - name: pytest with coverage (root gates tree)
+        env:
+          # The root producer runs the whole tests/ tree under a 30s
+          # pytest-timeout to measure --source=scripts. A live Docker
+          # characterization test cannot honor that cap — `docker run` +
+          # initdb + the final server boot is 15-25s alone under runner load —
+          # and contributes nothing to scripts/ coverage. On 2026-11-25 it
+          # was killed by exactly that cap in the old serial tail (run
+          # 45589709654, job 139131975084: "Timeout (>30.0s) from
+          # pytest-timeout" on tests/test_prod_postgres_probe_live.py,
+          # 1 failed / 6256 passed) while simultaneously reding ci.yml's
+          # no-cap `test` leg by missing its own observation window under the
+          # same load. The probe's own documented opt-out (its
+          # MAISTRO_PROD_PROBE_DOCKER skipif) keeps it in the leg that can
+          # afford it and drops it from the one that cannot; this producer's
+          # pg-gated legs skip here by the same already-established pattern
+          # (no server). The 3 skipped node IDs are unchanged collection, so
+          # the suite inventory is untouched.
+          MAISTRO_PROD_PROBE_DOCKER: "0"
+        run: |
+          # The gates themselves (#257). Every one of #160's five mandates is
+          # enforced by a file in scripts/, and they were the only Python here
+          # that no gate governed. The root suite is what exercises them —
+          # tests/test_check_*.py import each script and drive its pure logic —
+          # so this is the producer that puts them in coverage.xml.
+          #
+          # Its PostgreSQL-dependent legs skip in this job, which has no
+          # server. That is fine for this --source: no gate script needs a
+          # database.
+          #
+          # The #981 lifecycle-proof test is named here for the same reason
+          # tests/test_check_citation_status.py is named in the registry
+          # producer above: the suite that exercises a measured scripts/ file
+          # lives in a package suite this producer would otherwise never run,
+          # so the file's changed lines would measure 0% and the diff-coverage
+          # gate would fail on evidence that exists and passes.
+          #
+          # tests/test_model_check_consumer_claim.py is named for #884 (M8-A4):
+          # it is in tests/ so this producer would run it anyway, but naming
+          # it also roots scripts/model_check_consumer_claim.py for
+          # scripts/check-reachability.py, which matches tooling call paths by
+          # literal filename in workflow text — the same reason the
+          # outcome-routing bench has its own workflow.
+          uv run coverage run --append --branch --source=scripts \
+            -m pytest tests/ tests/test_model_check_consumer_claim.py \
+              packages/maistro-core/tests/extensions/test_lifecycle_proof.py --timeout=30 -q
+      - name: stamp evidence manifest
+        uses: ./.github/actions/stamp-coverage
+        with:
+          producer: coverage-scripts
+          sources: |
+            scripts
+          suites: |
+            tests/ tests/test_model_check_consumer_claim.py packages/maistro-core/tests/extensions/test_lifecycle_proof.py --timeout=30 -q
+      - name: upload coverage data
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-scripts
+          include-hidden-files: true
+          path: |
+            .coverage
+            evidence.json
+          if-no-files-found: error
+          retention-days: 1
+
+  coverage-gate:
+    name: Coverage gate (publish-set floor + diff coverage)
+    runs-on: ubuntu-latest
+    # 45 -> 15 on 2026-12-01 (#1605): the job stopped being a test runner.
+    # Every ceiling raise in the history below (15 -> 30 -> 45) was the same
+    # defect wearing different sizes: this job executed the non-publish
+    # suites itself, serially, after the floor, so the required check's
+    # runtime grew with every suite a producer rule added — and when the
+    # ceiling clipped it (#1532 at 30m18s, #1064's candidate at 30m16s), the
+    # run ended `cancelled`, gates-ran failed it as "non-executed", and the
+    # PR was blocked by a measurement that never happened. The nine serial
+    # invocations now execute in four parallel producer jobs above
+    # (coverage-services, coverage-registry-ext, coverage-hive,
+    # coverage-scripts) with identical commands, environment and process
+    # boundaries, and THIS job only: downloads the artifacts, refuses any
+    # producer that did not record a success, validates the evidence against
+    # this exact candidate/run/attempt, combines the publish set for the
+    # 87% floor, appends the non-publish set for the diff gate, and computes
+    # both thresholds. The old runs needed ~2 minutes for combine + floor
+    # once the suites were subtracted (#1605's measurement: 11m58s combine
+    # INCLUDING the root suite's 557s); 15 keeps the same 1.5x-class margin
+    # over that work as the original ceiling carried.
+    timeout-minutes: 15
+    # `always()` is the dependency assessment, not leniency (#1605 AC-5): a
+    # failed, cancelled or skipped producer must turn into a RED gate, not
+    # into a missing or absent check. The first step below feeds toJSON(needs)
+    # to scripts/check_ci_job_results.py — the same fail-closed evaluator the
+    # quality summary uses — which refuses anything that is not a recorded
+    # success, so a cancelled workflow cannot leave an eligible decision
+    # behind.
+    if: ${{ always() }}
+    needs:
+      - coverage-unit
+      - coverage-archive
+      - coverage-postgres
+      - coverage-services
+      - coverage-registry-ext
+      - coverage-hive
+      - coverage-scripts
+    steps:
+      - uses: actions/checkout@v7
+        with:
           fetch-depth: 0   # full history: the diff gate needs the merge base
 
       - name: Install uv
@@ -660,42 +1020,74 @@ jobs:
           pattern: coverage-*
           path: coverage-data
 
+      # #1605 AC-5: this runs FIRST and on `always()`, so a failed, cancelled
+      # or unexpectedly skipped producer fails the gate with a named finding
+      # instead of letting a partial combine look like a verdict. The
+      # job-level `if: ${{ always() }}` is what brings the gate here when a
+      # producer died; this step is what turns that death into a red gate.
+      - name: Refuse failed, cancelled or skipped producers
+        env:
+          CHECK_RESULTS: ${{ toJSON(needs) }}
+        run: >-
+          uv run --no-sync python scripts/check_ci_job_results.py
+          coverage-unit
+          coverage-archive
+          coverage-postgres
+          coverage-services
+          coverage-registry-ext
+          coverage-hive
+          coverage-scripts
+
+      # #1605 AC-4: no artifact is trusted because its name matches. Every
+      # producer stamps an evidence manifest binding its .coverage to the
+      # candidate SHA, base identity, workflow run and attempt; this refuses
+      # missing, unexpected, malformed, wrong-candidate, mixed-attempt or
+      # unreadable evidence before anything is combined.
+      - name: Verify producer evidence against this candidate
+        env:
+          COVERAGE_EVIDENCE_BASE: >-
+            ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+        run: >-
+          uv run --no-sync python scripts/coverage-evidence.py verify
+          --dir coverage-data
+          --candidate "${{ github.sha }}"
+          --run-id "${{ github.run_id }}"
+          --run-attempt "${{ github.run_attempt }}"
+          --workflow "${{ github.workflow }}"
+          --event "${{ github.event_name }}"
+          --ref "${{ github.ref }}"
+          --base "$COVERAGE_EVIDENCE_BASE"
+          --producer coverage-unit
+          --producer coverage-archive
+          --producer coverage-postgres
+          --producer coverage-services
+          --producer coverage-registry-ext
+          --producer coverage-hive
+          --producer coverage-scripts
+
       # `coverage combine` consumes files named `.coverage.<suffix>` from one
       # directory. Each artifact arrives as `coverage-data/<name>/.coverage`, so
       # they are renamed by producer before combining — same basename in
       # different directories would collide on move.
       - name: combine
-        env:
-          # The root producer below runs the whole tests/ tree under a 30s
-          # pytest-timeout to measure --source=scripts. A live Docker
-          # characterization test cannot honor that cap — `docker run` +
-          # initdb + the final server boot is 15-25s alone under runner load —
-          # and contributes nothing to scripts/ coverage. On 2026-11-25 it
-          # was killed by exactly that cap here (run 45589709654, job
-          # 139131975084: "Timeout (>30.0s) from pytest-timeout" on
-          # tests/test_prod_postgres_probe_live.py, 1 failed / 6256 passed)
-          # while simultaneously reding ci.yml's no-cap `test` leg by missing
-          # its own observation window under the same load. The probe's own
-          # documented opt-out (its MAISTRO_PROD_PROBE_DOCKER skipif) keeps it
-          # in the leg that can afford it and drops it from the one that
-          # cannot; the producer's pg-gated legs skip here by the same
-          # already-established pattern. The 3 skipped node IDs are unchanged
-          # collection, so the suite inventory is untouched.
-          MAISTRO_PROD_PROBE_DOCKER: "0"
         run: |
           set -euo pipefail
-          shopt -s nullglob dotglob
+          # Phase 1 — the publish set ONLY (#1605 AC-3). The floor's evidence
+          # population is exactly what it was before the split: the two
+          # artifacts that measured it (coverage-unit, coverage-archive). The
+          # non-publish producers (coverage-postgres, coverage-services,
+          # coverage-registry-ext, coverage-hive, coverage-scripts) are held
+          # out until the floor has been computed — appending maistro-server
+          # (or any non-publish tree) first would have put it under this floor
+          # no matter what the comment said, and the doc and the arithmetic
+          # would have disagreed, silently, in the direction of a stricter
+          # gate than anyone signed up for.
+          PUBLISH_PRODUCERS=(coverage-unit coverage-archive)
+          NONPUBLISH_PRODUCERS=(coverage-postgres coverage-services coverage-registry-ext coverage-hive coverage-scripts)
           found=0
-          for dir in coverage-data/*/; do
-            name="$(basename "$dir")"
-            if [ "$name" = coverage-postgres ]; then
-              # Hive Conductor is measured for changed-line coverage below, but
-              # is outside the publish-set aggregate floor. Keep its producer
-              # data separate until that floor has been evaluated.
-              continue
-            fi
-            if [ -s "${dir}.coverage" ]; then
-              mv "${dir}.coverage" ".coverage.${name}"
+          for name in "${PUBLISH_PRODUCERS[@]}"; do
+            if [ -s "coverage-data/${name}/.coverage" ]; then
+              mv "coverage-data/${name}/.coverage" ".coverage.${name}"
               found=$((found + 1))
             else
               echo "::error::producer ${name} contributed no coverage data"
@@ -706,7 +1098,7 @@ jobs:
             echo "::error::no coverage artifacts found — every producer failed or uploaded nothing"
             exit 1
           fi
-          echo "combining $found producer(s)"
+          echo "combining $found publish-set producer(s)"
           uv run coverage combine
           uv run coverage report -m --skip-covered
 
@@ -745,12 +1137,13 @@ jobs:
           # for them would be the wrong move).
           uv run coverage report --fail-under=87 || \
             (echo "::error::publish-set coverage below the 87% floor" && exit 1)
-          # Now widen for the DIFF gate only. These packages are outside the
-          # publish set, so none of them is under the floor above, but "the file
-          # you touched" is well defined even where "the package's aggregate"
-          # is not yet governed (#163 item 6). The hive-conductor producer was
-          # held out of the initial combine for this same reason; append it now
-          # so its changed lines remain covered by the diff gate.
+          # Phase 2 — now widen for the DIFF gate only. These packages are
+          # outside the publish set, so none of them is under the floor above,
+          # but "the file you touched" is well defined even where "the
+          # package's aggregate" is not yet governed (#163 item 6). Every
+          # non-publish producer was held out of the phase-1 combine for this
+          # same reason; append it now so its changed lines remain covered by
+          # the diff gate.
           #
           # --append is load-bearing (#1064): plain `coverage combine` starts
           # clean and writes ONLY the merge of the current .coverage.* files,
@@ -762,113 +1155,24 @@ jobs:
           # surfaced it (#1064): the post-floor report printed the Evolve
           # durable-snapshot modules at 97-100%, the final coverage.xml had no
           # entry for them at all.
-          if [ -s coverage-data/coverage-postgres/.coverage ]; then
-            mv coverage-data/coverage-postgres/.coverage .coverage.hive-conductor
-            uv run coverage combine --append
-          else
-            echo "::error::producer coverage-postgres contributed no coverage data"
-            exit 1
-          fi
-          #
-          # Every --source here must also appear in MEASURED_ROOTS in
+          for name in "${NONPUBLISH_PRODUCERS[@]}"; do
+            if [ -s "coverage-data/${name}/.coverage" ]; then
+              mv "coverage-data/${name}/.coverage" ".coverage.${name}"
+            else
+              echo "::error::producer ${name} contributed no coverage data"
+              exit 1
+            fi
+          done
+          uv run coverage combine --append
+          # The collector executes no suite (#1605 AC-2): every non-publish
+          # evidence population arrives from its producer job. Every --source
+          # those producers measure must also appear in MEASURED_ROOTS in
           # scripts/check-diff-coverage.py; tests/test_check_diff_coverage.py
-          # asserts the two agree. Adding a producer here without declaring it
-          # there leaves the package unscored and the log says so; declaring it
-          # there without a producer here fails every PR that touches it.
-          uv run coverage run --append --branch --source=packages/maistro-server/src/maistro_server \
-            -m pytest packages/maistro-server/tests --timeout=30 -q
-          uv run coverage run --append --branch --source=packages/maistro-turing/src/maistro_turing \
-            -m pytest packages/maistro-turing/tests --timeout=30 -q
-          # maistro-turing carries a second FastAPI service under backend/ with
-          # its own suite. Measuring only src/ would leave that half of the
-          # package silently unscored, which is the hole this item closes.
-          uv run coverage run --append --branch --source=packages/maistro-turing/backend \
-            -m pytest packages/maistro-turing/backend/tests --timeout=30 -q
-          uv run coverage run --append --branch --source=packages/maistro-design/src/maistro_design \
-            -m pytest packages/maistro-design/tests --timeout=30 -q
-          # maistro-registry joins the measured set with #1096: its linker
-          # performs the caller-influenced GitHub fetch that the SSRF sweep
-          # (#67, ADR-102) routed through the central guard — the one tree
-          # where an unmeasured change would be indistinguishable from a
-          # tested one, because nothing else ran its suite under coverage.
-          # The #374 citation-status policy (maistro_registry.citations) is
-          # exercised by the root suite, not by this package's own five tests;
-          # without naming that file here the module's changed lines measure
-          # 0% in this producer and the diff-coverage gate fails on tests
-          # that exist and pass but were never pointed at this --source.
-          # The same holds for the #813 walk/disposition logic in
-          # maistro_registry.cli: its tests live in the root suite's
-          # tests/tools/registry/test_cli.py, and the root producer measures
-          # --source=scripts only, so cli.py's changed lines scored 0% here
-          # until that file was named in this producer's pytest args too.
-          # Same shape as #812 (merged from develop): the CLI's
-          # cited-test-path lint and the validator's test-evidence debts are
-          # exercised by root tests under tests/tools/registry/ (this
-          # package's own suite has no cli or validator cases), so those two
-          # files are named here or the changed lines measure 0% and the
-          # diff-coverage gate rejects the commit.
-          uv run coverage run --append --branch --source=packages/maistro-registry/src/maistro_registry \
-            -m pytest packages/maistro-registry/tests tests/test_check_citation_status.py \
-              tests/tools/registry/test_cli.py tests/tools/registry/test_validator.py --timeout=30 -q
-          # The extension host harness (#974) joins the measured set: it is
-          # the code third-party CI executes, so an unmeasured change there
-          # would be indistinguishable from a tested one. Its suite needs no
-          # services (stdlib-only runtime), so this producer cannot flake on
-          # infrastructure the job does not have.
-          uv run coverage run --append --branch --source=packages/maistro-ext-harness/src/maistro_ext_harness \
-            -m pytest packages/maistro-ext-harness/tests --timeout=30 -q
-          # maistro-ext-sdk joins the measured set with #949: the manifest
-          # contract an external author codes against is exactly the tree
-          # where an uncovered bug bites hardest, and nothing else runs its
-          # suite under coverage.
-          uv run coverage run --append --branch --source=packages/maistro-ext-sdk/src/maistro_ext_sdk \
-            -m pytest packages/maistro-ext-sdk/tests --timeout=30 -q
-          # hive-conductor's pytest-bdd is declared in that workspace member's
-          # OWN `dev` extra, and `--all-extras` includes every optional
-          # dependency of the ROOT project only — not of each member. So the
-          # sync above actively REMOVES pytest-bdd (`- pytest-bdd==8.1.0` in a
-          # dry run) and the two BDD step-def modules abort collection.
-          #
-          # `uv sync --all-packages` is the obvious fix and does not work here:
-          # hive-conductor's wheel config rewrites a path prefix
-          # (`sources = { "backend" = "hive_conductor" }`), and hatchling
-          # refuses an editable install for a prefix rewrite rather than a
-          # removal (editables#20), so the sync fails to build the member. The
-          # dry run passes because it never builds. Do not re-try that flag
-          # without changing that `sources` mapping first.
-          #
-          # ci.yml's `test` job already installs this requirements file before
-          # the same suite. Installed HERE rather than beside `uv sync`, so a
-          # version it resolves outside the lock (it pulls protobuf 5.29.6 ->
-          # 7.36.0) cannot perturb the three coverage runs above that are
-          # already recorded.
-          uv pip install -r packages/hive-conductor/backend/requirements.txt
-          uv run coverage run --append --branch --source=packages/hive-conductor/backend \
-            -m pytest packages/hive-conductor/backend/tests --timeout=30 -q
-          # The gates themselves (#257). Every one of #160's five mandates is
-          # enforced by a file in scripts/, and they were the only Python here
-          # that no gate governed. The root suite is what exercises them —
-          # tests/test_check_*.py import each script and drive its pure logic —
-          # so this is the producer that puts them in coverage.xml.
-          #
-          # Its PostgreSQL-dependent legs skip in this job, which has no server.
-          # That is fine for this --source: no gate script needs a database.
-          #
-          # The #981 lifecycle-proof test is named here for the same reason
-          # tests/test_check_citation_status.py is named in the registry
-          # producer above: the suite that exercises a measured scripts/ file
-          # lives in a package suite this producer would otherwise never run,
-          # so the file's changed lines would measure 0% and the diff-coverage
-          # gate would fail on evidence that exists and passes.
-          #
-          # tests/test_model_check_consumer_claim.py is named for #884 (M8-A4):
-          # it is in tests/ so this producer would run it anyway, but naming
-          # it also roots scripts/model_check_consumer_claim.py for
-          # scripts/check-reachability.py, which matches tooling call paths by
-          # literal filename in workflow text — the same reason the
-          # outcome-routing bench has its own workflow.
-          uv run coverage run --append --branch --source=scripts \
-            -m pytest tests/ tests/test_model_check_consumer_claim.py packages/maistro-core/tests/extensions/test_lifecycle_proof.py --timeout=30 -q
+          # asserts the two agree, and scripts/coverage-evidence.py verify
+          # refuses producer data measured outside the declared roots. Adding
+          # a producer here without declaring it there leaves the package
+          # unscored and the log says so; declaring it there without a
+          # producer here fails every PR that touches it.
           uv run coverage xml -o coverage.xml
 
       # ----- Pillar 1b: diff coverage (the lines this candidate added) -----
