@@ -1,0 +1,53 @@
+name: Stamp coverage evidence
+description: >-
+  Write evidence.json beside a coverage producer's .coverage, binding the
+  artifact to the exact candidate, base, run and attempt (#1605 AC-4).
+  The collector refuses any artifact whose manifest does not match its own
+  run identity, so a stale attempt's upload cannot pass as this candidate's
+  measurement.
+
+inputs:
+  producer:
+    description: The artifact name the .coverage was uploaded under.
+    required: true
+  sources:
+    description: >-
+      The measured roots, one `--source` value per line, in the order the
+      suite legs ran.
+    required: true
+  suites:
+    description: >-
+      The pytest invocations that produced the data, one per line, verbatim
+      as executed.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      # COVERAGE_EVIDENCE_BASE is the event's base identity — the PR base SHA
+      # or the merge-group base SHA, empty on pushes (a push has no merge
+      # base to name). Set here, once, so every producer stamps the same
+      # definition of "the base this candidate was measured against" instead
+      # of twelve drifted copies of the expression.
+      env:
+        COVERAGE_EVIDENCE_BASE: >-
+          ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+      run: |
+        set -euo pipefail
+        args=(--producer "${{ inputs.producer }}")
+        while IFS= read -r line; do
+          if [ -n "$line" ]; then
+            args+=(--source "$line")
+          fi
+        done <<'SOURCES_EOF'
+        ${{ inputs.sources }}
+        SOURCES_EOF
+        while IFS= read -r line; do
+          if [ -n "$line" ]; then
+            args+=(--suite "$line")
+          fi
+        done <<'SUITES_EOF'
+        ${{ inputs.suites }}
+        SUITES_EOF
+        uv run --no-sync python scripts/coverage-evidence.py stamp "${args[@]}"

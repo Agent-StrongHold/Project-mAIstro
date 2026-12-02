@@ -99,9 +99,13 @@ are visible in the read-back region below and recorded in `known_live_drift`.
 | `Supply chain (pip-audit)` | ● | ● |
 | `Validate ADR/spec front-matter` | ● | ● |
 | `block` | ● | ● |
+| `coverage (Hive backend)` | adv | adv |
 | `coverage (MinIO)` | ● | ● |
 | `coverage (PostgreSQL)` | ● | ● |
 | `coverage (no services)` | ● | ● |
+| `coverage (registry + extension suites)` | adv | adv |
+| `coverage (root gates tree)` | adv | adv |
+| `coverage (server, Turing, Design suites)` | adv | adv |
 | `cross-product-parity` | ● | ● |
 | `docker-build` | adv | ● |
 | `docker-rebuild-compare` | adv | ● |
@@ -205,9 +209,13 @@ The divergences recorded today are not cosmetic: six checks the policy declares 
 | `Supply chain (pip-audit)` | ● | ● |
 | `Validate ADR/spec front-matter` | ● | ● |
 | `block` | ● | ● |
+| `coverage (Hive backend)` | - | - |
 | `coverage (MinIO)` | ● | ● |
 | `coverage (PostgreSQL)` | ● | ● |
 | `coverage (no services)` | ● | ● |
+| `coverage (registry + extension suites)` | - | - |
+| `coverage (root gates tree)` | - | - |
+| `coverage (server, Turing, Design suites)` | - | - |
 | `cross-product-parity` | - | - |
 | `docker-build` | ● | ● |
 | `docker-rebuild-compare` | - | - |
