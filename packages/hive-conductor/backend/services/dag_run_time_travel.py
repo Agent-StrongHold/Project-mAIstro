@@ -37,6 +37,7 @@ from maistro.graph.durable_runs.time_travel import (
     UnknownGraphRunError,
 )
 from maistro.graph.execution_state import thaw_json_value
+from maistro.runs.goal_context import GOAL_ID_KEY, GOAL_REVISION_KEY
 from maistro.runs.model import DURABLE_GRAPH_FORK_PROVENANCE
 from services.dag_run_inspection import visible_run_detail
 
@@ -197,6 +198,34 @@ def _score_row(score: Any) -> dict[str, Any]:
     }
 
 
+def _goal_binding(detail: dict[str, Any], run: Any) -> dict[str, Any] | None:
+    """The Goal revision the Run was admitted under, as recorded.
+
+    The inspection seam's ``goal_context`` wins when it is disclosed. Its
+    canonical reader (``goal_context_of``) fails closed on a non-string
+    revision, and the #795 proof records its revision as an int -- so when
+    the seam discloses nothing, this relays the same canonical provenance
+    keys verbatim (``maistro.runs.goal_context``'s one spelling), stringifying
+    the recorded revision for display. A revision that was never recorded
+    stays absent: nothing is guessed here.
+    """
+    disclosed = detail.get("goal_context")
+    if isinstance(disclosed, Mapping) and disclosed.get("goal_id"):
+        return dict(disclosed)
+    provenance = getattr(run, "provenance", None)
+    if isinstance(provenance, Mapping):
+        goal_id = provenance.get(GOAL_ID_KEY)
+        revision = provenance.get(GOAL_REVISION_KEY)
+        if (
+            isinstance(goal_id, str)
+            and goal_id.strip()
+            and revision is not None
+            and str(revision).strip()
+        ):
+            return {"goal_id": goal_id, "goal_revision": str(revision)}
+    return None
+
+
 async def time_travel_inspection(uid: str, run_id: str, sequence: int) -> dict[str, Any] | None:
     """Inspect-only view at event position ``sequence``; None when not visible.
 
@@ -232,7 +261,7 @@ async def time_travel_inspection(uid: str, run_id: str, sequence: int) -> dict[s
         "graph_snapshot_hash": load.graph_snapshot_hash,
         "recorded_at": epoch.recorded_at.isoformat() if epoch.recorded_at else None,
         "event_count": len(load.events),
-        "goal_context": detail.get("goal_context"),
+        "goal_context": _goal_binding(detail, run),
         "eval_identity": (
             {
                 "goal_id": latest.goal_id,

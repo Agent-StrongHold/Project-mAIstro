@@ -480,3 +480,128 @@ async def test_routes_refuse_while_the_spine_is_unavailable(
         with pytest.raises(HTTPException) as exc:
             await call()
         assert exc.value.status_code == 503
+
+
+async def test_proof_run_opens_in_studio_time_travel_and_forks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Acceptance (#1615): Studio opens a #795/#989 proof Run, steps to an
+    earlier sequence, reads why the winning variant won from timeline +
+    eval-on-Run, and forks through #1612 — no sidecar.
+
+    The real `run_design_loop_proof` scenario runs unchanged; the test only
+    captures the durable store the proof builds internally so the product
+    routes can be bridged to the very same spine the proof wrote.
+    """
+    import services.engine as engine_mod
+    from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
+    from routes.dag_runs import get_time_travel_inspection as inspection_route
+    from routes.dag_runs import get_time_travel_timeline as timeline_route
+    from services.dag_run_store import get_dag_run_store
+    from services.workspace_authority import canonical_store_for_tests, create_workspace
+
+    import maistro_design.proof as proof_mod
+    from maistro.ontology import InMemoryOntology
+    from maistro.projects.rubric_store import RubricStore
+    from maistro_design.proof import (
+        PLANTED_DIMENSION_ID,
+        PROOF_GOAL_ID,
+        InMemoryGoalRevisionCatalog,
+        run_design_loop_proof,
+    )
+
+    captured: dict[str, Any] = {}
+    real_cont = proof_mod.InMemoryGraphContinuationStore
+    real_store = proof_mod.CanonicalDurableRunStore
+
+    class _CapturingCont(real_cont):  # type: ignore[misc,valid-type]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            captured["cont"] = self
+
+    class _CapturingStore(real_store):  # type: ignore[misc,valid-type]
+        def __init__(self, run_store: Any, cont: Any, *args: Any, **kwargs: Any) -> None:
+            super().__init__(run_store, cont, *args, **kwargs)
+            captured["durable"] = self
+
+    monkeypatch.setattr(proof_mod, "InMemoryGraphContinuationStore", _CapturingCont)
+    monkeypatch.setattr(proof_mod, "CanonicalDurableRunStore", _CapturingStore)
+
+    view = await create_workspace(
+        creator_user_id=_USER,
+        name="TT1615 proof",
+        persona_template_id="pm_fleet",
+        checklist=[],
+        theme_id="default",
+        voice_tone_override=None,
+    )
+    workspaces = canonical_store_for_tests()
+    project_store = workspaces.project_store
+    root = await project_store.root_for_workspace(view.id)
+    project = await project_store.create(
+        workspace_id=view.id, parent_project_id=root.project_id, name="proof"
+    )
+    run_store = InMemoryRunStore(project_store=project_store)
+    goals = InMemoryGoalRevisionCatalog()
+    rubrics = RubricStore(InMemoryOntology(), goals)
+    proof = await run_design_loop_proof(
+        run_store,
+        rubrics,
+        goals,
+        workspace_id=view.id,
+        project_id=project.project_id,
+        actor=_USER,
+    )
+    durable = captured["durable"]
+    reader = ScopedRunReader(run_store, workspaces, project_store)
+    monkeypatch.setattr(
+        engine_mod,
+        "_singleton",
+        SimpleNamespace(run_store=run_store, run_reader=reader, graph_run_store=durable),
+    )
+    await get_dag_run_store().start_run(
+        run_id="tt1615-proof",
+        user_id=_USER,
+        workspace_id=view.id,
+        canonical_run_id=proof.run_id,
+    )
+
+    # The timeline opens on the proof Run and carries both fence decisions as
+    # first-class rows: the redirect that restated the standard, then accept.
+    timeline = await timeline_route("tt1615-proof", _ScopedRequest(_USER))
+    assert timeline["canonical_run_id"] == proof.run_id
+    assert timeline["latest_sequence"] >= 3
+    decisions = {row["decision"] for row in timeline["fence_decisions"]}
+    assert {"redirect_rubric", "accept"} <= decisions
+
+    # Stepping to the launch position is inspect-only and inclusive.
+    first = await inspection_route("tt1615-proof", 1, _ScopedRequest(_USER))
+    assert first["sequence"] == 1
+    assert first["event_count"] == 1
+    assert first["goal_context"] == {"goal_id": PROOF_GOAL_ID, "goal_revision": "1"}
+
+    # "Why did this variant win?" is answerable from eval-on-Run alone: the
+    # planted failure at Rubric v1 and the passing re-evaluation at v2 are
+    # both score rows on the Run, with the exact revisions applied.
+    final = await inspection_route(
+        "tt1615-proof", timeline["latest_sequence"], _ScopedRequest(_USER)
+    )
+    planted = [row for row in final["scores"] if row["dimension_id"] == PLANTED_DIMENSION_ID]
+    assert any(row["rubric_revision"] == 1 and not row["passed"] for row in planted)
+    assert any(row["rubric_revision"] == 2 and row["passed"] for row in planted)
+    assert final["eval_identity"]["rubric_revision"] == 2
+
+    # Fork at the launch position through #1612: a queued child, reason durable.
+    receipt = await fork_route(
+        "tt1615-proof",
+        1,
+        TimeTravelForkRequest(reason="explore a different thesis"),
+        _ScopedRequest(_USER),
+    )
+    assert receipt["parent_run_id"] == proof.run_id
+    assert receipt["status"] == "queued"
+    child = await run_store.get_run(receipt["child_run_id"])
+    assert child is not None and child.parent_run_id == proof.run_id
+    source = await run_store.get_run(proof.run_id)
+    assert source is not None and source.status is RunStatus.COMPLETED

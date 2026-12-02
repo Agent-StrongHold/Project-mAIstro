@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +3
-  packages/hive-conductor/backend/tests: +14
+  packages/hive-conductor/backend/tests: +15
 ---
 
 # Design Studio time-travel: inspect and fork a loop at event sequence N (#1615)
@@ -18,12 +18,17 @@ and a fork action that creates a child Run with a reason through
   and writes nothing (continuation version and Run row untouched); an unknown
   Run fails closed instead of answering an empty history.
 - `packages/hive-conductor/backend/tests/test_dag_run_time_travel_routes.py`
-  (+8, behavioral): the scoped timeline/inspection/fork routes over a real
+  (+9, behavioral): the scoped timeline/inspection/fork routes over a real
   `InMemoryRunStore` + `CanonicalDurableRunStore` bridge — inspection projects
   only evidence recorded at or before the epoch; fork creates a QUEUED child
   with the #1612 provenance fact and never writes the source; out-of-range,
   unknown, foreign-Workspace, and non-initiator requests fail closed; a
-  bridge-less deployment answers 503, not a fabricated timeline.
+  bridge-less deployment answers 503, not a fabricated timeline. The ninth
+  test runs the real #795/#989 `run_design_loop_proof` scenario unchanged and
+  opens its Run through the product routes: both fence decisions are timeline
+  rows, the launch position is inspectable with its Goal binding, the planted
+  Rubric-v1 failure and the passing v2 re-evaluation are eval-on-Run score
+  rows, and a fork at sequence 1 yields a queued child.
 - `packages/hive-conductor/backend/tests/test_design_studio_time_travel_contract.py`
   (+6, static source scan): the loop host's time-travel derivations stay pure
   evidence projection; the only fork write is the canonical time-travel route;
@@ -34,3 +39,10 @@ The behavioral route tests fail against a tree without the time-travel routes
 (the handlers do not exist); the contract scan fails if the page grows a
 client-side snapshot store or a second fork path. No claim is made here about
 hosted e2e or integration acceptance; those remain separate gates.
+
+Reconciliation note: the inspection seam's canonical `goal_context_of` reader
+fails closed on a non-string Goal revision, and the #795 proof records its
+revision as an int. The time-travel inspection therefore relays the same
+canonical provenance keys verbatim when the seam discloses no binding
+(stringifying the recorded revision for display); an unrecorded revision stays
+absent. This is a read projection of durable facts, not a second Goal authority.
