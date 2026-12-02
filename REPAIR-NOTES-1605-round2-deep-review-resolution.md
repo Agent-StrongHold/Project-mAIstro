@@ -56,3 +56,41 @@ drift" per the gate). `--suite tests/` (the only inventory-affected suite): ok,
 
 Land the branch, then replace the audit doc's PENDING projection with the first
 landed run's measured PR/merge-group numbers (the doc says so explicitly).
+
+## Round 3 (job `8fd38b42ed694c3e900ed3acb2420bc9`) — complete dispatch context, fresh-develop sync
+
+- **Previous block resolved:** the re-dispatch captured the full context
+  (`complete_for_scope: true`, 87 sources incl. `issues/1609`), so the round-2
+  "dispatch context incomplete; unable to collect issues/1609" blocker no
+  longer applies. No new code findings arrived with it.
+- **Develop sync:** `origin/develop` advanced 4 commits past the round-2 merge
+  base (`091f4604e` → `656ef384e`: #2621/#2622/#2623/#2624 recert docs + one
+  canvas PG test). Zero file overlap with this change's allowlist; merged
+  conflict-free as `e245df391`. `git diff --numstat origin/develop -- quality/`
+  → empty (ledgers intact).
+- **Re-validation at `e245df391`:** topology suite 40 passed; related CI
+  contract suites (`ci_quality_split`, `gates_ran` ×3, `branch_policy`,
+  `required_checks`, `diff_coverage`, `workflow_inventory`,
+  `workflow_write_safety`) 367 passed. Gates with CI's exact arguments:
+  `check-required-checks.py` ok (83), `check-uv-setup.py` ok (79),
+  `check-workflow-write-safety.py` ok (34), `check-branch-protection.py` ok
+  (21/35), `check-workflow-inventory.py` clean, `check-doc-links.py` ok,
+  `check-compliance.py` ok. `ruff check .` + `ruff format --check .` clean.
+- **Suite inventory:** `check-suite-inventory.py` reports `tests/: 7077`
+  (= develop's 7037 + the note's +40, accepted); its overall failure is 6
+  pre-existing collection errors (extension suites + `maistro-ext-harness`,
+  extension modules not installed in this venv) verified byte-identical on a
+  detached `origin/develop` checkout — not drift from this branch. (Round 2's
+  note undercounted them as 2; the substance — outside the allowlist, failing
+  on develop too — is unchanged.)
+- **Independent negative-path evidence (this round, not just the tests):**
+  drove `scripts/coverage-evidence.py` stamp/verify against real fixtures:
+  wrong candidate, stale attempt, tampered stamp, missing stamp, empty
+  `.coverage`, unexpected artifact dir, sources outside `MEASURED_ROOTS`, and
+  ambiguous re-stamp all exit 1 with named findings; happy path exits 0.
+  Drove `scripts/check_ci_job_results.py` with cancelled / skipped / missing
+  producer payloads → exit 1; complete-success payload → exit 0.
+- **Inventory note:** fixed the stale post-round-1 test count (39 → 40, with
+  the round-2 addition named); delta `tests/: +40` unchanged.
+- **AC-9 live half:** still PENDING by necessity — no Actions access, push
+  prohibited. Unchanged from round 2's finding.
