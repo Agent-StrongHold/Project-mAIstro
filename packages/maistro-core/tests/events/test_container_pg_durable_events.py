@@ -390,7 +390,14 @@ class TestTheOtherTwoBackendsAreUnchanged:
 
         container = await wire(_config(), pg_pool=pg_pool)
 
-        assert isinstance(container.goal_store, PgGoalStore)
+        # Since the #804 activation round the Container serves the canonical
+        # Goal store wrapped in the discovery bridge; the authority it wraps
+        # must still be the pool's PostgreSQL store — never in memory, never
+        # on the SQLite tier.
+        from maistro.goals.reconciliation import CanonicalGoalChangeBridge
+
+        assert isinstance(container.goal_store, CanonicalGoalChangeBridge)
+        assert isinstance(container.goal_store.canonical_goal_store, PgGoalStore)
         goal = await container.goal_store.create_goal(
             workspace_id="ws-events",
             project_id="prj-events",
