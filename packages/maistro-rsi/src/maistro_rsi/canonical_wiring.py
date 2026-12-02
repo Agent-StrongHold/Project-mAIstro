@@ -177,16 +177,28 @@ async def wire_canonical_rsi(
             )
             from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
 
-            projects: ProjectScopeStore = SqliteProjectScopeStore(spine_conn)
-            await projects.ensure_schema()
-            runs: RunStore = SqliteRunStore(spine_conn, project_store=projects)
-            await runs.ensure_schema()
-            workspaces: WorkspaceStore = SqliteWorkspaceStore(spine_conn, project_store=projects)
-            await workspaces.ensure_schema()
-            backlog: BacklogStore = SqliteBacklogStore(backlog_conn)
-            await backlog.ensure_schema()
-            history: BacklogHistoryStore = SqliteBacklogHistoryStore(history_conn)
-            await history.ensure_schema()
+            # The durable stores are concrete until the adapters read through
+            # them: schema creation is a durable-store concern the cross-backend
+            # Protocol types deliberately do not carry, so the calls stay on the
+            # SQLite instances -- exactly as ``maistro.runs.wiring``'s spine
+            # selector and the workspace/backlog/history wirings do -- and only
+            # the wired result is handed to the cross-backend-typed adapters.
+            sqlite_projects = SqliteProjectScopeStore(spine_conn)
+            await sqlite_projects.ensure_schema()
+            sqlite_runs = SqliteRunStore(spine_conn, project_store=sqlite_projects)
+            await sqlite_runs.ensure_schema()
+            sqlite_workspaces = SqliteWorkspaceStore(spine_conn, project_store=sqlite_projects)
+            await sqlite_workspaces.ensure_schema()
+            sqlite_backlog = SqliteBacklogStore(backlog_conn)
+            await sqlite_backlog.ensure_schema()
+            sqlite_history = SqliteBacklogHistoryStore(history_conn)
+            await sqlite_history.ensure_schema()
+
+            projects: ProjectScopeStore = sqlite_projects
+            runs: RunStore = sqlite_runs
+            workspaces: WorkspaceStore = sqlite_workspaces
+            backlog: BacklogStore = sqlite_backlog
+            history: BacklogHistoryStore = sqlite_history
         else:
             await logger.awarning(
                 "rsi_canonical_wiring_ephemeral",
