@@ -127,6 +127,17 @@ class CanonicalGoalChangeBridge:
     Containers keep the raw store: without the bridge the control plane stays
     dormant and nothing decides (the same activation-by-composition contract
     `goal_reconciliation_policy` already has).
+
+    The wrapped canonical authority is deliberately **not** re-exposed: the
+    bridge is a composition seam, not a second authority, so reads and CAS
+    writes delegate unchanged while every mutation carries its control-plane
+    consequences. An accessor to the raw store would be an invitation to
+    bypass the seam — a caller committing a Goal around the bridge enrolls
+    nothing, wakes nothing and publishes no ``goal.changed`` Event, which is
+    exactly the dormancy this module exists to end. Callers that need the
+    authority hold it from the composition root (as `GoalRunAdmitter` does,
+    on purpose); wiring is proven by the durable facts a committed change
+    leaves behind, not by unwrapping the seam.
     """
 
     def __init__(
@@ -138,17 +149,6 @@ class CanonicalGoalChangeBridge:
         self._goals = goals
         self._control = control
         self._events = events
-
-    @property
-    def canonical_goal_store(self) -> GoalStore:
-        """The wrapped canonical Goal authority.
-
-        The bridge is a composition seam, not a second authority: reads and
-        CAS writes delegate here unchanged. Exposed for wiring assertions —
-        callers should use the bridge (or the scoped reader derived over it)
-        so committed changes keep reaching the control plane.
-        """
-        return self._goals
 
     # -- composed mutations: canonical commit → enroll → wake → publish ----
 

@@ -391,13 +391,16 @@ class TestTheOtherTwoBackendsAreUnchanged:
         container = await wire(_config(), pg_pool=pg_pool)
 
         # Since the #804 activation round the Container serves the canonical
-        # Goal store wrapped in the discovery bridge; the authority it wraps
-        # must still be the pool's PostgreSQL store — never in memory, never
+        # Goal store wrapped in the discovery bridge, which deliberately does
+        # not re-expose the store it wraps (an accessor would be a way to
+        # commit around the seam). The selection contract this test exists for
+        # is therefore proven the way a deployment would notice it: the Goal
+        # committed through the Container is readable from PostgreSQL itself,
+        # through a store built directly on the pool — never in memory, never
         # on the SQLite tier.
         from maistro.goals.reconciliation import CanonicalGoalChangeBridge
 
         assert isinstance(container.goal_store, CanonicalGoalChangeBridge)
-        assert isinstance(container.goal_store.canonical_goal_store, PgGoalStore)
         goal = await container.goal_store.create_goal(
             workspace_id="ws-events",
             project_id="prj-events",
@@ -406,6 +409,13 @@ class TestTheOtherTwoBackendsAreUnchanged:
         )
         read = await container.goal_store.get_goal(goal.goal_id)
         assert read is not None and read.current_revision == 1
+
+        # The bridge's authority is the pool's durable store: a second reader
+        # on the same pool sees the committed Goal and its first revision.
+        pooled = PgGoalStore(pg_pool)
+        assert await pooled.get_goal(goal.goal_id) == read
+        revisions = await pooled.list_goal_revisions(goal.goal_id)
+        assert [r.revision for r in revisions] == [1]
 
 
 class TestTheDurableCursorNeverSkipsALateCommit:

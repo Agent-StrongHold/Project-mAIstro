@@ -52,7 +52,17 @@ now), the crash-replay decision key moved from `:discovery` to the
 committed change's canonical event id, the never-notified cadence test was
 rewritten as the honest residual window (canonical commit + enrollment
 with the wake write lost — discovered under the stable discovery key), and
-the PG wiring leg asserts the bridge wraps the pool's `PgGoalStore`.
+the PG wiring leg proves the bridge's authority is the pool's durable
+store. That leg asserts the Container serves the bridge and then reads the
+committed Goal — and its first revision — back through a `PgGoalStore`
+built directly on the pool, so a split backend (in-memory authority behind
+a PostgreSQL-looking seam) fails the leg instead of passing a type check.
+The bridge deliberately exposes no accessor to the store it wraps: an
+unwrap seam is a way to commit around the activation contract, and a
+read-only property with no in-package reader is exactly the dead surface
+`exact-debt-ledger` ratchets. Mutation-probed at this branch: forcing
+`wire_goal_store` to return the in-memory twin while still creating the
+PG schema turns the leg red on `assert None == Goal(...)`.
 
 ## hive-conductor/backend/tests +3
 
