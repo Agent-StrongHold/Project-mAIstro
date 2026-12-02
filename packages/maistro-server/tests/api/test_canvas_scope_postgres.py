@@ -209,8 +209,15 @@ class _Tenant:
         self.label = label
 
     async def admit_scope(self) -> _AdmissionScope:
+        from maistro.testing.postgres import provision_workspace
+
         projects = PgProjectScopeStore(self._pool)
         workspace_id = f"canvas-scope-{self.label}-{uuid.uuid4().hex[:8]}"
+        # The canonical Workspace must exist before its Root Project (#37,
+        # #2525): create_root verifies authority instead of minting it, and
+        # PG-backed fixtures provision through the same idempotent helper the
+        # container's startup writes.
+        await provision_workspace(self._pool, workspace_id)
         root = await projects.create_root(workspace_id)
         # Minted, never "default": the assertion underneath is the whole point
         # of the issue, so the fixture refuses to look like the old defect.
