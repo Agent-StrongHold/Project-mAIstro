@@ -133,3 +133,44 @@ mypy clean (980 files); `check-execution-lifecycles.py` OK (19 lifecycles, 3 CAN
 unchanged vs base); `check-suite-inventory.py` OK with the new note
 `docs/testing/inventory-notes/805-goal-reconciliation-enrollment.md` (+10 node IDs);
 `check-durable-table-inventory.py` OK.
+
+## Round 3 (2026-12-02, repair at lane head c57d68b9 → repair commit) — reconcile with the develop tip
+
+The two develop-sync conflict resolutions on the lane (`1a67b3e0a`, `c57d68b9`) destroyed the
+very files they meant to reconcile: `container.py` was left as an 8-line import stub (4756
+lines of DI composition gone — `Container`/`create_container` unimportable), and
+`test_container_pg_durable_events.py` / `test_goal_reconciliation_production.py` were gutted
+(92 ruff errors incl. F821 undefined names; both suites failed collection). Round 2's F1
+resolution (the `EnrollingGoalStore` wrapper) was also overtaken by events: the develop tip
+`8f7cbf77c` (#2629 epic) landed the same production enrollment as the **#804 activation
+seam** (`CanonicalGoalChangeBridge`, `goals/reconciliation/discovery.py`) — enrollment of
+every committed canonical Goal change (explicitly including "Goals created outside chat",
+#805), deduplicated durable wakes keyed by deterministic canonical event ids, persisted
+`goal.changed` Events, and canonical terminal projections — composed once in
+`create_container`, with its own coverage (`test_goal_discovery_bridge.py`,
+`test_goal_container_wiring.py::test_create_container_activates_the_goal_change_seam`, the
+activated-seam cadence tests).
+
+Repair executed (this round):
+
+- Restored from `origin/develop` (`8f7cbf77c`) verbatim: `container.py`,
+  `tests/events/test_container_pg_durable_events.py`,
+  `hive-conductor/backend/tests/test_canonical_recovery_cadence.py` (develop's version is
+  the superset — the lane's only deltas there had regressed it), and
+  `tests/goals/test_goal_reconciliation_production.py` as the base.
+- Removed `goals/reconciliation/enrollment.py` and `tests/goals/test_goal_enrollment.py`:
+  superseded by the #804 bridge. Keeping both would be two competing production writers of
+  reconciliation control rows; keeping the wrapper unwired would be dead code (the vulture
+  per-identity ledger already flagged `enrollment.py::canonical_store` as unbanked new debt).
+- Kept the lane's one genuine production delta: the terminal-Goal fence in
+  `GoalRunAdmitter.admit` (`production.py`) — a control row trailing a canonical terminal
+  transition can no longer admit a pursuit Run (`GoalPursuitUnresolvable`), closing the
+  crash-window hole the issue's "stale decision cannot admit work" criterion leaves open.
+- Ported the two tests that carry that fence and the failed-Run acceptance scenario onto the
+  restored test module (`test_a_terminal_canonical_goal_refuses_physical_admission`,
+  `test_a_failed_run_replans_and_a_later_run_earns_success`); inventory note rewritten
+  (+2, `docs/testing/inventory-notes/805-goal-reconciliation-enrollment.md`).
+
+Evidence for this round is in the validation log below (ruff, targeted pytest, both
+suite-inventory gates, vulture per-identity ledger at CI's exact arguments, execution
+lifecycles).
