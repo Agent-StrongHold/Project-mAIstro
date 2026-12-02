@@ -33,13 +33,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from services.dag_run_inspection import visible_run_detail
-
 from maistro.graph.durable_runs.time_travel import (
     UnknownGraphRunError,
 )
 from maistro.graph.execution_state import thaw_json_value
 from maistro.runs.model import DURABLE_GRAPH_FORK_PROVENANCE
+from services.dag_run_inspection import visible_run_detail
 
 #: Blackboard namespace holding one durable record per produced artifact
 #: (maistro_design.creative_nodes). Inspection relays the records verbatim as
@@ -248,7 +247,9 @@ async def time_travel_inspection(uid: str, run_id: str, sequence: int) -> dict[s
         "artifact_refs": _artifact_refs(load.graph_state.blackboard_snapshot),
         "fence_decisions": _fence_decisions(load.graph_state.metadata),
         "traversal_commit_sequences": [c.commit_sequence for c in load.traversal_commits],
-        "traversal_checkpoint_sequences": [c.checkpoint_sequence for c in load.traversal_checkpoints],
+        "traversal_checkpoint_sequences": [
+            c.checkpoint_sequence for c in load.traversal_checkpoints
+        ],
         "fork": _fork_fact(run.provenance if run is not None else None),
     }
 
@@ -270,10 +271,9 @@ async def fork_at_sequence(
     engine, store, reader = _bridge()
     canonical_id = _canonical_run_id(detail, run_id)
 
-    from services.workspace_authority import EmbeddedRuntimeUnavailable, canonical_workspace_store
-
     from maistro.runs.scoped_reads import RunNotVisible
     from maistro.runs.store_boundary import RunStoreBoundary
+    from services.workspace_authority import EmbeddedRuntimeUnavailable, canonical_workspace_store
 
     run_store = getattr(engine, "run_store", None)
     if run_store is None:
@@ -296,9 +296,7 @@ async def fork_at_sequence(
     if run.workspace_id != str(detail.get("workspace_id") or ""):
         return None
 
-    child = await store.fork_from_state(
-        canonical_id, sequence, reason, actor_principal_id=uid
-    )
+    child = await store.fork_from_state(canonical_id, sequence, reason, actor_principal_id=uid)
     fact = _fork_fact(child.run.provenance) or {}
     return {
         "child_run_id": child.run.run_id,

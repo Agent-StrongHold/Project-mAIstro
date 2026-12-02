@@ -179,7 +179,8 @@ async def _completed_loop(user_id: str, monkeypatch: pytest.MonkeyPatch) -> Simp
 
     reader = ScopedRunReader(run_store, workspaces, project_store)
     monkeypatch.setattr(
-        engine_mod, "_singleton",
+        engine_mod,
+        "_singleton",
         SimpleNamespace(run_store=run_store, run_reader=reader, graph_run_store=durable),
     )
     await get_dag_run_store().start_run(
@@ -225,7 +226,9 @@ async def test_timeline_lists_sequences_and_fence_rows(monkeypatch: pytest.Monke
     assert response["fork"] is None, "the source Run is not a fork"
 
 
-async def test_inspection_projects_only_evidence_at_or_before_epoch(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_inspection_projects_only_evidence_at_or_before_epoch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from routes.dag_runs import get_time_travel_inspection as inspection_route
 
     env = await _completed_loop(_USER, monkeypatch)
@@ -273,9 +276,7 @@ async def test_inspection_projects_only_evidence_at_or_before_epoch(monkeypatch:
         "rubric_revision": 1,
     }
     # The later score is visible at the final position — append-only evidence.
-    final = await inspection_route(
-        "tt1615-row", len(timeline), _ScopedRequest(_USER)
-    )
+    final = await inspection_route("tt1615-row", len(timeline), _ScopedRequest(_USER))
     assert {row["eval_id"] for row in final["scores"]} == {"eval-early", "eval-late"}
     assert final["eval_identity"]["rubric_revision"] == 2
 
@@ -305,9 +306,11 @@ async def test_inspection_relays_blackboard_artifact_refs(monkeypatch: pytest.Mo
     assert updated.run.run_id == env.run_id
 
 
-async def test_fork_creates_queued_child_and_never_writes_source(monkeypatch: pytest.MonkeyPatch) -> None:
-    from routes.dag_runs import fork_time_travel as fork_route
+async def test_fork_creates_queued_child_and_never_writes_source(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from routes.dag_runs import TimeTravelForkRequest
+    from routes.dag_runs import fork_time_travel as fork_route
 
     from maistro.runs.model import DURABLE_GRAPH_FORK_PROVENANCE
 
@@ -317,7 +320,9 @@ async def test_fork_creates_queued_child_and_never_writes_source(monkeypatch: py
     timeline_before = len(await env.durable.state_timeline(env.run_id))
 
     receipt = await fork_route(
-        "tt1615-row", 1, TimeTravelForkRequest(reason="retry the explore wave"),
+        "tt1615-row",
+        1,
+        TimeTravelForkRequest(reason="retry the explore wave"),
         _ScopedRequest(_USER),
     )
     assert receipt["parent_run_id"] == env.run_id
@@ -345,16 +350,16 @@ async def test_fork_creates_queued_child_and_never_writes_source(monkeypatch: py
     after = await env.durable.get(env.run_id)
     assert after is not None
     assert after.run.status is before.run.status is RunStatus.COMPLETED
-    assert [nr.node_run_id for nr in after.node_runs] == [
-        nr.node_run_id for nr in before.node_runs
-    ]
+    assert [nr.node_run_id for nr in after.node_runs] == [nr.node_run_id for nr in before.node_runs]
     assert len(await env.durable.state_timeline(env.run_id)) == timeline_before
 
 
-async def test_fork_refuses_blank_reason_and_out_of_range_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_fork_refuses_blank_reason_and_out_of_range_positions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from routes.dag_runs import TimeTravelForkRequest
     from routes.dag_runs import fork_time_travel as fork_route
     from routes.dag_runs import get_time_travel_inspection as inspection_route
-    from routes.dag_runs import TimeTravelForkRequest
 
     env = await _completed_loop(_USER, monkeypatch)
     total = len(await env.durable.state_timeline(env.run_id))
@@ -371,7 +376,9 @@ async def test_fork_refuses_blank_reason_and_out_of_range_positions(monkeypatch:
         assert out.value.status_code == 404
         with pytest.raises(HTTPException) as out_fork:
             await fork_route(
-                "tt1615-row", bad, TimeTravelForkRequest(reason="why"),
+                "tt1615-row",
+                bad,
+                TimeTravelForkRequest(reason="why"),
                 _ScopedRequest(_USER),
             )
         assert out_fork.value.status_code == 404
@@ -381,7 +388,9 @@ async def test_fork_refuses_blank_reason_and_out_of_range_positions(monkeypatch:
     assert unknown.value.status_code == 404
 
 
-async def test_visible_run_without_graph_history_answers_honest_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_visible_run_without_graph_history_answers_honest_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     from routes.dag_runs import get_time_travel_inspection as inspection_route
     from routes.dag_runs import get_time_travel_timeline as timeline_route
     from services.dag_run_store import get_dag_run_store
@@ -406,10 +415,13 @@ async def test_visible_run_without_graph_history_answers_honest_empty(monkeypatc
     assert exc.value.status_code == 404
 
 
-async def test_reads_are_scoped_and_fork_needs_initiator_or_admin(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_reads_are_scoped_and_fork_needs_initiator_or_admin(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from routes.dag_runs import TimeTravelForkRequest
     from routes.dag_runs import fork_time_travel as fork_route
     from routes.dag_runs import get_time_travel_timeline as timeline_route
-    from routes.dag_runs import TimeTravelForkRequest
+
     from maistro.workspaces.model import WorkspaceRole
 
     env = await _completed_loop(_USER, monkeypatch)
@@ -430,7 +442,9 @@ async def test_reads_are_scoped_and_fork_needs_initiator_or_admin(monkeypatch: p
     for call in (
         lambda: timeline_route("tt1615-row", _ScopedRequest(_OUTSIDER)),
         lambda: fork_route(
-            "tt1615-row", 1, TimeTravelForkRequest(reason="outsider try"),
+            "tt1615-row",
+            1,
+            TimeTravelForkRequest(reason="outsider try"),
             _ScopedRequest(_OUTSIDER),
         ),
     ):
@@ -439,18 +453,21 @@ async def test_reads_are_scoped_and_fork_needs_initiator_or_admin(monkeypatch: p
         assert exc.value.status_code == 404
 
 
-async def test_routes_refuse_while_the_spine_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_routes_refuse_while_the_spine_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     import services.engine as engine_mod
+    from routes.dag_runs import TimeTravelForkRequest
     from routes.dag_runs import fork_time_travel as fork_route
     from routes.dag_runs import get_time_travel_inspection as inspection_route
     from routes.dag_runs import get_time_travel_timeline as timeline_route
-    from routes.dag_runs import TimeTravelForkRequest
 
     env = await _completed_loop(_USER, monkeypatch)
     # The projection stays readable, but no durable bridge is wired: the
     # routes must refuse with 503, never fabricate positions from projection.
     monkeypatch.setattr(
-        engine_mod, "_singleton",
+        engine_mod,
+        "_singleton",
         SimpleNamespace(run_store=env.run_store, run_reader=env.reader, graph_run_store=None),
     )
     for call in (

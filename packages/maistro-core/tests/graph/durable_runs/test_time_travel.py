@@ -963,9 +963,7 @@ async def test_state_timeline_lists_every_recorded_position_in_order() -> None:
     run_store, workspace_id, project_id = await _spine()
     continuations = InMemoryGraphContinuationStore()
     store = CanonicalDurableRunStore(run_store, continuations)
-    run_id = await _completed_chain(
-        workspace_id, project_id, run_store=run_store, store=store
-    )
+    run_id = await _completed_chain(workspace_id, project_id, run_store=run_store, store=store)
 
     timeline = await store.state_timeline(run_id)
     assert timeline, "a completed chain recorded no epochs"
@@ -983,9 +981,7 @@ async def test_state_timeline_is_observation_only_and_deterministic() -> None:
     run_store, workspace_id, project_id = await _spine()
     continuations = InMemoryGraphContinuationStore()
     store = CanonicalDurableRunStore(run_store, continuations)
-    run_id = await _completed_chain(
-        workspace_id, project_id, run_store=run_store, store=store
-    )
+    run_id = await _completed_chain(workspace_id, project_id, run_store=run_store, store=store)
     before = await continuations.get(run_id)
     run_before = await run_store.get_run(run_id)
 

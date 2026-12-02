@@ -150,8 +150,7 @@ def test_fork_requires_reason_and_inspection_is_read_only() -> None:
     )
     page = _page_source()
     assert "disabled={ttSelected === null || forkBusy || !forkReasonPayload(forkReason)}" in page, (
-        "the fork button is no longer disabled without a selected sequence "
-        "and a non-blank reason"
+        "the fork button is no longer disabled without a selected sequence and a non-blank reason"
     )
     assert 'data-testid="tt-inspection"' in page
     assert "Inspect at sequence {ttSelected} (inspect-only)" in page, (
