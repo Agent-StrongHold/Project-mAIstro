@@ -18,8 +18,12 @@ onto the same canonical ``Principal``. Resolution order is the selection
 contract: the API-key index classifies credentials it knows first (an OIDC
 provider reads any Bearer string as a JWT attempt), and everything else is
 judged by the issuer — a credential the issuer rejects fails its request
-rather than re-entering the index it already missed. The demo cookie backend
-is never selected: ``build_auth_providers`` has no construction path to it.
+rather than re-entering the index it already missed. A presented bearer is
+never reinterpreted as the ambient session cookie: the cookie backend is
+consulted only for a caller that named no bearer of its own, so an
+issuer-rejected credential gets 401 instead of somebody else's identity. The
+demo cookie backend is never selected: ``build_auth_providers`` has no
+construction path to it.
 
 The cookie surface carries ADR-077's CSRF mandate (and ports ADR-070426-e9da's
 defense-in-depth variant to this server, see ADR-113026-c5ef): a mutating
@@ -51,22 +55,33 @@ security_scheme = HTTPBearer(auto_error=False)
 #: this server's CORS preflight, so presence is the same-origin proof.
 CSRF_HEADER_NAME = "X-Maistro-Request"
 
+#: Providers that authenticate *ambient* browser state rather than the
+#: credential the caller presented. A presented bearer suppresses them (#2315).
+AMBIENT_CREDENTIAL_SCHEMES = frozenset({"session_cookie"})
+
 #: Methods the CSRF gate covers — ADR-077's state-changing set. Safe methods
 #: carry no authority to abuse, so they stay ungated.
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
-def _check_cookie_csrf(request: Request, settings: Settings) -> None:
+def _check_cookie_csrf(request: Request, settings: Settings, *, bearer_presented: bool) -> None:
     """Reject a cookie-riding mutating request without the CSRF header.
 
     The gate fires only on the shape that is actually attackable (a BFF
     deployment configured a session cookie, the request mutates, the cookie
     is the credential in play, and no custom header proves same-origin
-    intent): bearer callers attach ``Authorization`` themselves, safe methods
-    carry nothing to forge, and a bearer-only deployment has no ambient
-    credential a foreign page could ride. ADR-077 requires the CSRF check to
-    be independent of authority resolution and to run before it, so this
-    raises 403 without consulting any provider.
+    intent): a caller that presented its own bearer is not riding the cookie —
+    and cannot ride it, because :func:`_authenticate_via_providers` suppresses
+    the ambient backend for exactly that request — safe methods carry nothing
+    to forge, and a bearer-only deployment has no ambient credential a foreign
+    page could ride. ADR-077 requires the CSRF check to be independent of
+    authority resolution and to run before it, so this raises 403 without
+    consulting any provider.
+
+    ``bearer_presented`` is the parsed scheme's answer to "did the caller name a
+    bearer credential", not a truthiness test on the header: a request carrying
+    ``Authorization: Basic …`` (any scheme this server does not read) still has
+    the cookie as its effective credential, so it stays gated.
     """
     cookie_name = settings.auth_session_cookie
     if not cookie_name:
@@ -78,7 +93,7 @@ def _check_cookie_csrf(request: Request, settings: Settings) -> None:
         return
     if cookie_name not in request.cookies:
         return
-    if request.headers.get("authorization"):
+    if bearer_presented:
         return
     if request.headers.get(CSRF_HEADER_NAME.lower()) is None:
         raise HTTPException(
@@ -291,12 +306,24 @@ async def _authenticate_via_providers(
     provider regards every Bearer string as a JWT attempt, so the reverse
     order would make an API-key deployment with an issuer configured unable
     to authenticate its own keys.
+
+    A presented bearer also suppresses the ambient cookie backend (#2315).
+    ``CookieAuthProvider`` reads the session cookie and ignores its
+    ``authorization`` argument — by design, since the point of the BFF surface
+    is that the browser holds the token — so consulting it after a bearer had
+    been judged would turn "this credential was rejected" into "authenticated
+    as whoever the cookie names", with no ``X-Maistro-Request`` required (the
+    CSRF gate stands down for callers presenting their own credential). One
+    presented credential, one judgement: garbage gets 401, not an admin.
     """
     providers = build_auth_providers(settings)
     if not providers:
         return None
     headers_map = dict(headers) if headers else None
+    ambient_suppressed = bool(authorization and authorization.strip())
     for provider in providers:
+        if ambient_suppressed and getattr(provider, "scheme", "") in AMBIENT_CREDENTIAL_SCHEMES:
+            continue
         try:
             identity = await provider.authenticate(authorization, headers=headers_map)
         except CredentialNotApplicable:
@@ -326,6 +353,9 @@ async def resolve_principal(
     index_principal = resolve_token_principal(token, settings)
     if index_principal is not None:
         return index_principal
+    # A non-empty token is a bearer the caller named for itself: the ambient
+    # session cookie is not consulted, and the issuer's refusal is the answer
+    # (None) rather than a second opinion from another backend (#2315).
     try:
         return await _authenticate_via_providers(
             f"Bearer {token}" if token else None,
@@ -405,11 +435,13 @@ async def verify_api_key(
     credentials it knows first (an OIDC provider reads any Bearer string as a
     JWT attempt), and everything else is judged by the issuer — a credential
     the issuer rejected fails here rather than being reinterpreted by the
-    index. Before any of that, a cookie-riding mutating request without the
-    CSRF header is refused (ADR-113026-c5ef): the check is independent of
-    authority resolution and runs before it (ADR-077).
+    index. A caller that named no bearer is the only one the session cookie can
+    authenticate (#2315). Before any of that, a cookie-riding mutating request
+    without the CSRF header is refused (ADR-113026-c5ef): the check is
+    independent of authority resolution and runs before it (ADR-077).
     """
-    _check_cookie_csrf(request, settings)
+    bearer_presented = credentials is not None
+    _check_cookie_csrf(request, settings, bearer_presented=bearer_presented)
     if not auth_enabled(settings):
         # nosec B106 — auth is DISABLED (both key lists empty, no OIDC issuer),
         # so we construct a dev principal. Auth-off is a sentinel path, not a

@@ -1,11 +1,17 @@
 """#2315 — the remaining CONNECT-parked controls are enforced, not decorative.
 
 task_policy: TaskQueue.submit consults the acceptance policy before any claim,
-receipt or Run exists — a denial leaves nothing behind to reconcile.
+receipt or Run exists — a denial leaves nothing behind to reconcile, and the
+deny set is filled by configuration (``TASK_POLICY_DENIED_PAIRS``), not only by
+a caller holding the object.
 
 trust_boundary: every sandbox tool op is checked against its workspace's
 PermissionGrant; an expired grant denies (fail-closed), and execute authority
-plus command allowlists are grant decisions, not tool-code decisions.
+plus command allowlists are grant decisions, not tool-code decisions. That
+enforcement lives in ``maistro.tools.sandbox.server``, whose ops no shipped MCP
+catalog seeds — so this is the mechanism, tested where it runs, not a claim
+that a deployed Workspace agent calls it. The catalog seed is the named root in
+``quality/reachability-dispositions.json``.
 """
 
 from __future__ import annotations
@@ -14,8 +20,15 @@ import time
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from pydantic import ValidationError
 
-from maistro.security.task_policy import InMemoryTaskAcceptancePolicy, TaskPolicyDenied
+from maistro.config.settings import Settings
+from maistro.security.task_policy import (
+    InMemoryTaskAcceptancePolicy,
+    TaskPolicyDenied,
+    apply_configured_denials,
+    parse_denied_pair,
+)
 from maistro.security.trust_boundary import Action, PermissionGrant, check_permission
 from maistro.tasks.models import TaskCreate, TaskStatus
 from maistro.tasks.queue import TaskQueue
@@ -294,3 +307,44 @@ def test_check_permission_expiry_and_scoping_contract() -> None:
     assert check_permission(grant, Action.WRITE, path="/workspace/src/x.py") is False
     grant.expires_at = time.time() - 1
     assert check_permission(grant, Action.READ, path="/workspace/src/x.py") is False
+
+
+# --- the denial is configuration, not a caller holding the object -----------
+
+
+async def test_configured_denials_reach_the_admission_gate() -> None:
+    """``TASK_POLICY_DENIED_PAIRS`` is what lets a deployed gate say no.
+
+    Without a configuration surface the policy's deny set is only ever filled
+    by test code: every shipped submission answers "allow", which is a gate in
+    shape only. This walks the production chain — Settings entry -> policy ->
+    ``TaskQueue.submit`` — and pins the refusal.
+    """
+    settings = Settings(task_policy_denied_pairs=["ops:artificer"])
+    policy = InMemoryTaskAcceptancePolicy()
+    assert apply_configured_denials(policy, settings.task_policy_denied_pairs) == 1
+    queue = TaskQueue(acceptance_policy=policy)
+
+    with pytest.raises(TaskPolicyDenied) as denied:
+        await queue.submit(TaskCreate(description="ship it", agent_id="artificer"), user_id="ops")
+    assert (denied.value.user_id, denied.value.agent_name) == ("ops", "artificer")
+    assert queue._tasks == {}
+
+    # Only the named pair is denied.
+    assert (
+        await queue.submit(TaskCreate(description="ship it"), user_id="alice")
+    ).status == TaskStatus.QUEUED
+
+
+def test_denial_entry_syntax_is_stated_once_and_fails_closed() -> None:
+    """A malformed entry is configuration invalidity, never a dropped denial."""
+    assert parse_denied_pair("ops:artificer") == ("ops", "artificer")
+    # Splitting at the first colon keeps an agent id that spells like one.
+    assert parse_denied_pair(" ops : svc:artificer ") == ("ops", "svc:artificer")
+    for bad in ("", "ops", ":artificer", "ops:", "   ", "ops:   "):
+        assert parse_denied_pair(bad) is None, bad
+
+    with pytest.raises(ValidationError):
+        Settings(task_policy_denied_pairs=["oops"])
+    with pytest.raises(ValueError):
+        apply_configured_denials(InMemoryTaskAcceptancePolicy(), ["ops:artificer", "oops"])

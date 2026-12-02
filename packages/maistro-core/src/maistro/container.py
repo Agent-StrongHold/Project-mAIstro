@@ -116,7 +116,7 @@ from maistro.security._types import ANONYMOUS_AUTH
 from maistro.security.gate import Gate
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
 from maistro.security.sentinel.authz_types import Principal
-from maistro.security.task_policy import InMemoryTaskAcceptancePolicy
+from maistro.security.task_policy import InMemoryTaskAcceptancePolicy, apply_configured_denials
 from maistro.security.warden.detector import Warden
 from maistro.sessions.store import InMemorySessionStore
 from maistro.tasks.admission import WorkspaceRoutingAdmitter
@@ -3044,11 +3044,14 @@ async def create_container(
         # reconcile, or the tiers cannot answer a restart the same way.
         task_idempotency = await wire_task_idempotency(db_pool, pg_pool=pg_pool)
         # Task acceptance policy (#2315): the in-memory policy ships live on
-        # the admission path — every submission consults it, and an operator
-        # denies a (user, agent) pair by mutating the Container field's
-        # ``deny_agent``. A deployment with a durable backend replaces this
-        # one field; the queue never learns the difference.
+        # the admission path — every submission consults it — and an operator
+        # denies a (user, agent) pair by configuration
+        # (``TASK_POLICY_DENIED_PAIRS``), installed here from the same Settings
+        # the auth selector reads. A hand-built field mutation is the second
+        # way in, not the only one: a deployed process that could never say no
+        # would be a gate with the shape of a gate.
         task_acceptance_policy = InMemoryTaskAcceptancePolicy()
+        apply_configured_denials(task_acceptance_policy, get_settings().task_policy_denied_pairs)
         schedule_admitter = _wire_schedule_admission(
             run_store, graph_template_store, schedule_store
         )

@@ -30,6 +30,7 @@ ac-modules:
   AC-3: maistro_server.api.auth
   AC-4: maistro_server.api.auth
   AC-5: maistro_server.api.auth
+  AC-6: maistro_server.api.auth
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -86,9 +87,12 @@ forget it. It fires only on the attackable shape:
   ambient credential, hence no gate — the gate is invisible to deployments
   that did not opt into the session surface);
 - the request carries that cookie;
-- no `Authorization` header is present (a caller presenting its own
-  credential is not riding the cookie — exactly e9da's reason for rejecting
-  blanket enforcement);
+- no bearer credential was presented. The gate asks the parsed `HTTPBearer`
+  scheme whether it saw a bearer, not whether an `Authorization` header
+  happens to exist: `Authorization: Basic …` names a credential this server
+  does not read, so the cookie is still the effective credential and the
+  request stays gated (AC-6, and e9da's reason for rejecting blanket
+  enforcement);
 - the method mutates (safe methods carry nothing to forge);
 - `X-Maistro-Request` is absent.
 
@@ -142,6 +146,12 @@ gap ADR-077 exists to close.
 - Bearer callers (the `maistro` CLI, service integrations, CI webhooks) are
   unaffected: their credentials arrive in `Authorization`/signatures, and
   the gate never fires for them.
+- A client that sends both a bearer and the ambient cookie is answered by the
+  bearer alone. A BFF client that keeps a stale token beside a live session
+  now gets `401` instead of the session's identity — the stricter reading of
+  "the credential you presented is the credential we judged", and the reason
+  the cookie surface exists is that such clients should not hold a bearer at
+  all.
 - The auth-disabled sentinel (dev principal) is unchanged; deployments with
   `auth_session_cookie` unset see no behavioral difference anywhere.
 - ADR-070426-e9da's "no cookie-based auth surface" premise about
@@ -158,7 +168,11 @@ gap ADR-077 exists to close.
   passthrough; the refusal fires before provider resolution.
 - `packages/maistro-server/tests/api/test_auth_selector_2315.py` — the
   cookie-selection matrix keeps passing with the gate in place (safe-method
-  direct calls are ungated).
+  direct calls are ungated), and AC-6's precedence is pinned there: a live
+  session cookie beside a valid bearer answers the bearer's identity,
+  beside a rejected bearer answers no identity, and a caller that names no
+  bearer still authenticates through the cookie (the BFF surface is not
+  disabled by the fix).
 - Same-change fixture rule (e9da's prerequisite, applied to itself): every
   cookie-riding mutating test in the server suite carries the header; no
   follow-up is deferred.
@@ -185,3 +199,31 @@ gap ADR-077 exists to close.
       issuer, issuer-rejected credentials answer `401` or no identity, and
       a configured issuer means auth is on — the auth-disabled sentinel
       never yields the dev principal.
+- [x] **AC-6** A presented bearer is the only credential judged for that
+      request: the ambient session cookie backend is not consulted, so
+      neither a valid bearer belonging to someone else nor a forged one
+      resolves to the cookie's principal (the executed probe answers `401`,
+      through `verify_api_key` and through a mounted ASGI app), the CSRF
+      gate stands down only for a *parsed* bearer, and a caller presenting
+      no bearer still authenticates through the cookie.
+
+## Amendment (2026-12-02): a presented bearer is judged on its own (#2315 review round)
+
+The gate's premise — "a caller presenting its own credential is not riding
+the cookie" — is only true if resolution honors it. It did not at first:
+`build_auth_providers` returns `[CookieAuthProvider, JWTAuthProvider]`, and
+`CookieAuthProvider.authenticate` ignores its `authorization` argument (it
+must: the point of the BFF surface is that the browser holds a token
+JavaScript cannot read). A request presenting a bearer therefore reached the
+cookie backend first and got the cookie's identity, whatever the bearer said —
+including when the bearer was garbage. Any throwaway `Authorization` header
+also stepped the CSRF gate down, so the shadowing and the gate bypass were
+one shape.
+
+The decision is that a request has exactly one presented credential, and the
+ambient cookie counts as presented only when the caller named no bearer. A
+bearer is classified by the key index and then by the issuer; if both refuse
+it, the request fails. `CookieAuthProvider` is not consulted, so an
+issuer-rejected credential cannot come back as somebody else's admin identity,
+and the gate's stand-down now describes what resolution actually does.
+

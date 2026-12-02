@@ -14,6 +14,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from starlette.requests import Request
 
 from maistro.config.settings import Settings
+from maistro.protocols.auth import AuthError
 from maistro.security.auth_cookie import CookieAuthProvider
 from maistro.security.auth_demo_cookie import DemoCookieAuthProvider
 from maistro.security.auth_jwt import JWTAuthProvider
@@ -54,6 +55,23 @@ def _creds(token: str) -> HTTPAuthorizationCredentials:
 
 def _fake_decode(claims: dict[str, object]):
     async def decode(token: str) -> dict[str, object]:
+        return claims
+
+    return decode
+
+
+def _fake_decode_per_token(claims_by_token: dict[str, dict[str, object]]):
+    """An issuer that vouches for named credentials and rejects every other.
+
+    ``_fake_decode`` answers any token with one identity, which cannot express
+    the #2315 precedence probe: the bearer has to be judged — and refused — on
+    its own merits while the session cookie still names its holder.
+    """
+
+    async def decode(token: str) -> dict[str, object]:
+        claims = claims_by_token.get(token)
+        if claims is None:
+            raise AuthError(f"signature verification failed for {token!r}")
         return claims
 
     return decode
@@ -236,3 +254,86 @@ async def test_jwt_only_deployment_never_yields_the_dev_principal() -> None:
         await verify_api_key(_bare_request(), None, settings)
     assert raised.value.status_code == 401
     assert await resolve_principal("", settings) is None
+
+
+# #2315 — an ambient cookie must not shadow a credential the caller named.
+#
+# Executed probe from the review round, reproduced here so it stays closed:
+# the chain was [CookieAuthProvider, JWTAuthProvider] and the cookie provider
+# ignores its ``authorization`` argument, so a POST carrying both an
+# ``Authorization`` header and the victim's session cookie authenticated as
+# the cookie's principal. ``Bearer <alice jwt>`` answered carol/admin, and
+# ``Bearer garbage`` answered carol/admin too — the issuer was never consulted
+# on either. That falsified the premise the CSRF gate rests on (auth.py: "a
+# caller presenting its own credential is not riding the cookie"): any
+# throwaway header opened the gate, and the cookie walked through it.
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+async def test_presented_bearer_is_answered_by_the_issuer_not_the_cookie() -> None:
+    settings = _jwt_settings(auth_session_cookie="maistro_session")
+    cookie_provider, jwt_provider = build_auth_providers(settings)
+    jwt_provider._decode_token = _fake_decode_per_token(  # type: ignore[method-assign]
+        {"alice-jwt": {"sub": "alice", "realm_access": {"roles": ["user"]}}}
+    )
+    assert isinstance(cookie_provider, CookieAuthProvider)
+
+    principal = await verify_api_key(
+        _bare_request(cookie="maistro_session=carol-jwt"), _creds("alice-jwt"), settings
+    )
+    assert principal is not None
+    assert principal.user_id == "alice"
+    assert principal.is_admin is False
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+async def test_issuer_rejected_bearer_does_not_become_the_cookie_identity() -> None:
+    """Garbage bearer + ambient admin cookie is a 401, not an admin principal."""
+    settings = _jwt_settings(auth_session_cookie="maistro_session")
+    (_cookie_provider, jwt_provider) = build_auth_providers(settings)
+    jwt_provider._decode_token = _fake_decode_per_token(  # type: ignore[method-assign]
+        {
+            "alice-jwt": {"sub": "alice", "realm_access": {"roles": ["user"]}},
+            # The victim's session is live: the only reason it must not answer
+            # here is that the caller named a different credential.
+            "carol-admin-jwt": {"sub": "carol", "realm_access": {"roles": ["admin"]}},
+        }
+    )
+
+    with pytest.raises(HTTPException) as raised:
+        await verify_api_key(
+            _bare_request(cookie="maistro_session=carol-admin-jwt"), _creds("garbage"), settings
+        )
+    assert raised.value.status_code == 401
+    # The same answer through the resolver the WS handshake and the rate-limit
+    # bucket use: no identity, and never the ambient one.
+    assert (
+        await resolve_principal(
+            "garbage", settings, headers={"cookie": "maistro_session=carol-admin-jwt"}
+        )
+        is None
+    )
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+async def test_cookie_answers_only_a_caller_that_named_no_bearer() -> None:
+    """Suppressing the ambient backend must not disable the BFF surface."""
+    settings = _jwt_settings(auth_session_cookie="maistro_session")
+    (_cookie_provider, jwt_provider) = build_auth_providers(settings)
+    jwt_provider._decode_token = _fake_decode_per_token(  # type: ignore[method-assign]
+        {"carol-jwt": {"sub": "carol", "realm_access": {"roles": ["admin"]}}}
+    )
+
+    cookie_only = await verify_api_key(
+        _bare_request(cookie="maistro_session=carol-jwt"), None, settings
+    )
+    assert cookie_only is not None and cookie_only.user_id == "carol"
+    assert cookie_only.is_admin is True
+    # An empty token names no credential, so the session surface still answers.
+    resolved = await resolve_principal(
+        "", settings, headers={"cookie": "maistro_session=carol-jwt"}
+    )
+    assert resolved is not None and resolved.user_id == "carol"

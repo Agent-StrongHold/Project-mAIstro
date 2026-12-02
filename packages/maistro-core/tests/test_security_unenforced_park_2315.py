@@ -1,18 +1,23 @@
-"""#2315 — the remaining unenforced control stays CONNECT-parked, not fake-wired.
+"""#2315 — every remaining parked security control has a decision, not a shrug.
 
 Round 2 wired ``task_policy`` (task admission), ``trust_boundary`` (sandbox
-grants) and the OIDC auth selector; ``flag_response`` remains parked because
-its warn-and-show contract conflicts with the shipped fail-closed
-tool_result blocking — wiring it would weaken containment, so the park is
-pinned here until a Sentinel warn-class policy is accepted.
+grants) and the OIDC auth selector; round 11 turned the two leftovers into
+recorded decisions instead of open parks:
 
-Round 3 (deep-review resolution) turns that rationale into demonstrated
-evidence: the conflict test below runs ONE Warden-flagged tool result
-through both contracts and proves they are mutually exclusive on the same
-event, so the park cannot be closed by wiring — only by a Sentinel
-output-threshold policy decision (a warn-class tier keyed on
-``WardenVerdict.blocked``), which belongs to the security-policy owner,
-not to a wiring lane.
+* ``warden.flag_response`` is **RETIRE**d. Its warn-and-show contract cannot
+  coexist with the shipped fail-closed tool_result containment, and the
+  conflict is demonstrated below rather than asserted: one Warden-flagged tool
+  result run through both contracts yields mutually exclusive disclosures.
+* ``auth_static`` and ``auth_demo_cookie`` are **RETIRE**d out of the ship set
+  (the issue's alternative to wiring them), while ``auth_composite`` stays a
+  CONNECT park.
+
+The same round moved the task-acceptance denial onto a configuration surface,
+so "CONNECT" for ``task_policy`` means the shipped gate can refuse. For
+``trust_boundary`` it does not: the grant checks run inside the sandbox MCP
+server, which no shipped catalog seeds, and the ledger has to say that instead
+of letting an import edge read as a product path. ``test_trust_boundary_is_not
+_claimed_as_a_seeded_product_path`` pins the wording.
 """
 
 from __future__ import annotations
@@ -26,52 +31,95 @@ from maistro.security.warden.flag_response import build_flagged_response
 
 _DISPOSITIONS = Path(__file__).resolve().parents[3] / "quality" / "reachability-dispositions.json"
 
-_PARKED = {
-    "maistro.security.warden.flag_response",
-}
 
-_CONNECTED = {
+def _group(group_id: str) -> dict:
+    payload = json.loads(_DISPOSITIONS.read_text(encoding="utf-8"))
+    return next(g for g in payload["groups"] if g["id"] == group_id)
+
+
+#: Controls enforced on a shipped path, with a production caller for the
+#: refusal as well as the check.
+_ENFORCED = {
     "maistro.security.guardrail",
     "maistro.security.strike_recovery",
     "maistro.security.task_policy",
-    "maistro.security.trust_boundary",
 }
 
-_QUARANTINED = {
-    # Demo session backend: no production selector outcome (pinned by
-    # maistro-server tests/api/test_auth_selector_2315.py too).
-    "maistro.security.auth_demo_cookie",
-}
+#: Enforced inside its own module boundary; the product entry point is an open
+#: decision (the sandbox sidecar is not seeded into any shipped MCP catalog).
+_MECHANISM_AWAITING_SEED = {"maistro.security.trust_boundary"}
 
 
-def test_security_unenforced_controls_connect_and_park() -> None:
-    payload = json.loads(_DISPOSITIONS.read_text(encoding="utf-8"))
-    group = next(g for g in payload["groups"] if g["id"] == "security-unenforced-controls")
-    assert group["disposition"] == "CONNECT"
-    modules = set(group["modules"])
-    assert modules == _PARKED
-    assert modules.isdisjoint(_CONNECTED)
+def test_flag_response_is_retired_with_a_named_successor() -> None:
+    group = _group("security-unenforced-controls")
+    assert group["disposition"] == "RETIRE"
+    assert set(group["modules"]) == {"maistro.security.warden.flag_response"}
+    assert group["modules"].count("maistro.security.task_policy") == 0
+    for enforced in _ENFORCED:
+        assert enforced not in group["modules"]
+    replaced = str(group["replaced_by"])
+    assert "Sentinel.process_output" in replaced
+    assert "audit" in replaced.lower()
     rationale = str(group["rationale"])
+    for named in _ENFORCED | _MECHANISM_AWAITING_SEED:
+        assert named.rsplit(".", 1)[-1] in rationale
     assert "flag_response" in rationale
     assert "fail-closed" in rationale
-    assert "guardrail" in rationale.lower() or "ToolGuardrail" in rationale
-    assert "strike" in rationale.lower()
-    assert "task_policy" in rationale
-    assert "trust_boundary" in rationale
 
 
-def test_auth_backends_group_names_the_live_selector_and_quarantine() -> None:
-    payload = json.loads(_DISPOSITIONS.read_text(encoding="utf-8"))
-    group = next(g for g in payload["groups"] if g["id"] == "security-auth-backends")
-    assert group["disposition"] == "CONNECT"
-    modules = set(group["modules"])
-    # The live selector moved auth_jwt and auth_cookie out of the parked set.
-    assert "maistro.security.auth_jwt" not in modules
-    assert "maistro.security.auth_cookie" not in modules
-    assert _QUARANTINED.issubset(modules)
-    rationale = str(group["rationale"])
-    assert "auth_demo_cookie" in rationale
-    assert "quarantin" in rationale.lower()
+def test_trust_boundary_is_not_claimed_as_a_seeded_product_path() -> None:
+    """The ledger must name the missing catalog seed, not an import edge.
+
+    ``check-reachability.py`` treats trust_boundary as reachable because
+    ``maistro.tools.sandbox.server`` imports it, and that module's only
+    production import is the server's shutdown cleanup. A rationale that said
+    "connected" would turn an import edge into a product path — the exact
+    construction-vs-enforcement gap #2315 exists to close.
+    """
+    rationale = str(_group("security-unenforced-controls")["rationale"])
+    assert "maistro.tools.sandbox.server" in rationale
+    assert "unseeded" in rationale or "no shipped catalog" in rationale
+    assert "#29" in rationale
+
+
+def test_auth_backends_split_live_selector_from_retired_legacy_backends() -> None:
+    """Prod backends are wired; demo-only backends are out of the ship set."""
+    live = _group("security-auth-backends")
+    assert live["disposition"] == "CONNECT"
+    assert set(live["modules"]) == {"maistro.security.auth_composite"}
+    for wired in ("maistro.security.auth_jwt", "maistro.security.auth_cookie"):
+        assert wired not in live["modules"]
+    root = str(live["root"])
+    assert "build_auth_providers" in root
+
+    retired = _group("security-legacy-auth-backends")
+    assert retired["disposition"] == "RETIRE"
+    assert set(retired["modules"]) == {
+        "maistro.security.auth_demo_cookie",
+        "maistro.security.auth_static",
+    }
+    replaced = str(retired["replaced_by"])
+    assert "API_KEYS" in replaced and "build_auth_providers" in replaced
+
+
+def test_task_policy_denies_by_configuration_not_only_by_object_holding() -> None:
+    """A CONNECT claim must be enforceable in a deployed process.
+
+    ``deny_agent`` had no production caller, so every shipped submission
+    answered "allow". The Settings surface is now that caller, and the ledger
+    says so in as many words.
+    """
+    assert "TASK_POLICY_DENIED_PAIRS" in str(_group("security-unenforced-controls")["rationale"])
+    from maistro.config.settings import Settings
+    from maistro.security.task_policy import (
+        InMemoryTaskAcceptancePolicy,
+        apply_configured_denials,
+    )
+
+    settings = Settings(task_policy_denied_pairs=["ops:artificer"])
+    policy = InMemoryTaskAcceptancePolicy()
+    apply_configured_denials(policy, settings.task_policy_denied_pairs)
+    assert policy.check_task_creation("ops", "artificer") is False
 
 
 class _StubWarden:

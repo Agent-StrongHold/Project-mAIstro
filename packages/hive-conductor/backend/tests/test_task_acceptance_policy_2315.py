@@ -85,18 +85,51 @@ def test_engine_policy_reads_through_the_agent_port_container() -> None:
 
 
 def test_engine_policy_without_a_container_supplies_a_local_gate() -> None:
-    """No bridge is not a bypass: a stub-port engine still submits under a gate."""
+    """No bridge is not a bypass: a stub-port engine still submits under a gate.
+
+    The instance is the thing under test, not merely its type. The earlier
+    version of this test compared two *engines* and so passed while the engine
+    handed out a fresh policy on every property access — a denial written
+    through one access then vanished before the next, which is a gate shaped
+    like a gate. Two accesses of the same engine must be the same object, and
+    two different engines must still not share one global.
+    """
     from services.engine import EngineService
 
     service = EngineService()
     service._agent_port = SimpleNamespace(container=None)
     policy = service.task_acceptance_policy
     assert isinstance(policy, InMemoryTaskAcceptancePolicy)
-    # Fresh per construction — the deny set is empty until filled, and each
-    # engine holds its own instance, not a shared global.
+    # Stable across accesses on one engine: the deny set survives contact with
+    # the queue that reads it.
+    assert service.task_acceptance_policy is policy
+
     other = EngineService()
     other._agent_port = SimpleNamespace(container=None)
     assert policy is not other.task_acceptance_policy
+
+
+async def test_engine_stub_denial_reaches_the_queue_that_admits() -> None:
+    """The gate the engine installs is the gate the demo queue consults.
+
+    Executed against the same wiring `EngineService` performs when it builds a
+    ``LocalTaskBackend`` (``acceptance_policy=self.task_acceptance_policy``):
+    a (user, agent) pair denied through the property must refuse the next
+    submission, so the stub path cannot quietly answer "allow" forever.
+    """
+    from adapters.task_backend import LocalTaskBackend
+    from services.engine import EngineService
+
+    service = EngineService()
+    service._agent_port = SimpleNamespace(container=None)
+    service.task_acceptance_policy.deny_agent("ops", "artificer")
+
+    backend = LocalTaskBackend(executor=_no_exec, acceptance_policy=service.task_acceptance_policy)
+    assert backend._queue._acceptance_policy is service.task_acceptance_policy
+    with pytest.raises(TaskPolicyDenied) as raised:
+        await backend.submit(TaskCreate(description="ship it"), user_id="ops")
+    assert raised.value.agent_name == "artificer"
+    assert backend._queue._tasks == {}
 
 
 def test_a_policy_refused_mission_answers_403(admin_client, monkeypatch) -> None:

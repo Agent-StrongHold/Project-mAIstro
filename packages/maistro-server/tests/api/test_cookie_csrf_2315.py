@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from maistro.config.settings import Settings, get_settings
+from maistro.protocols.auth import AuthError
 from maistro_server.api import auth as auth_module
 from maistro_server.api.auth import (
     CSRF_HEADER_NAME,
@@ -242,3 +243,120 @@ def test_probe_cookie_post_with_header_authenticates() -> None:
     )
     assert r.status_code == 200
     assert r.json()["authenticated_as"] == "carol"
+
+
+# --- the header-presence bypass: a throwaway credential must not ride the cookie
+#
+# The gate stood down whenever an ``Authorization`` header existed, and the
+# provider chain then consulted ``CookieAuthProvider`` first — which ignores
+# that header. The executed probe therefore authenticated a cookie-riding POST
+# as the victim's admin principal with no ``X-Maistro-Request`` at all, just a
+# bearer nobody issued. Both halves are pinned closed here: the gate keys on a
+# *parsed bearer*, and a parsed bearer is judged by the issuer alone.
+
+
+def _arm_issuer(settings: Settings, claims_by_token: dict[str, dict[str, object]]) -> None:
+    """Vouch for named credentials only, so a refused bearer stays refused."""
+    (jwt_provider,) = [build_auth_providers(settings)[-1]]
+
+    async def decode(token: str) -> dict[str, object]:
+        claims = claims_by_token.get(token)
+        if claims is None:
+            raise AuthError(f"signature verification failed for {token!r}")
+        return claims
+
+    jwt_provider._decode_token = decode  # type: ignore[method-assign]
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+async def test_garbage_bearer_cannot_borrow_the_ambient_admin_identity() -> None:
+    settings = _cookie_settings(auth_session_cookie="maistro_session")
+    _arm_issuer(settings, {"cookie-jwt": {"sub": "carol", "realm_access": {"roles": ["admin"]}}})
+    with pytest.raises(HTTPException) as raised:
+        await verify_api_key(
+            _request(
+                method="POST",
+                cookie="maistro_session=cookie-jwt",
+                authorization="Bearer garbage",
+                origin="https://evil.example",
+            ),
+            _creds("garbage"),
+            settings,
+        )
+    # 401 from the issuer's refusal, not 403 and — decisively — not carol/admin.
+    assert raised.value.status_code == 401
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+async def test_valid_bearer_identity_wins_over_the_cookie() -> None:
+    """The caller's own credential is the answer; the cookie is never consulted."""
+    settings = _cookie_settings(auth_session_cookie="maistro_session")
+    _arm_issuer(
+        settings,
+        {
+            "alice-jwt": {"sub": "alice", "realm_access": {"roles": ["user"]}},
+            "cookie-jwt": {"sub": "carol", "realm_access": {"roles": ["admin"]}},
+        },
+    )
+    principal = await verify_api_key(
+        _request(
+            method="POST",
+            cookie="maistro_session=cookie-jwt",
+            authorization="Bearer alice-jwt",
+        ),
+        _creds("alice-jwt"),
+        settings,
+    )
+    assert principal is not None and principal.user_id == "alice"
+    assert principal.is_admin is False
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-1")
+async def test_foreign_authorization_scheme_leaves_the_gate_up() -> None:
+    """``Authorization: Basic`` is not a credential this server reads.
+
+    Treating any header value as "the caller presented its own credential"
+    was the bypass: the cookie remained the effective credential while the
+    gate stepped aside. The gate now keys on the parsed bearer scheme.
+    """
+    settings = _cookie_settings(auth_session_cookie="maistro_session")
+    _arm_carol(settings)
+    with pytest.raises(HTTPException) as raised:
+        await verify_api_key(
+            _request(
+                method="POST",
+                cookie="maistro_session=cookie-jwt",
+                authorization="Basic dXNlcjpwYXNz",
+                origin="https://evil.example",
+            ),
+            None,
+            settings,
+        )
+    assert raised.value.status_code == 403
+    assert CSRF_HEADER_NAME in raised.value.detail
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-113026-c5ef/AC-6")
+def test_probe_bearer_plus_cookie_post_never_reaches_the_route() -> None:
+    """The same probe through the real ASGI dependency: no admin identity.
+
+    ``Origin: https://evil.example`` plus the ambient cookie plus a bearer the
+    issuer never signed. Before the fix the route answered 200 as carol/admin.
+    """
+    settings = _cookie_settings(auth_session_cookie="maistro_session")
+    _arm_issuer(settings, {"cookie-jwt": {"sub": "carol", "realm_access": {"roles": ["admin"]}}})
+    client = _probe_app(settings)
+    r = client.post(
+        "/v1/echo",
+        headers={
+            "Cookie": "maistro_session=cookie-jwt",
+            "Authorization": "Bearer garbage",
+            "Origin": "https://evil.example",
+        },
+    )
+    assert r.status_code == 401
+    assert "authenticated_as" not in r.json()
