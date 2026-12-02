@@ -408,3 +408,58 @@ stale rather than a content defect:
 No test was added or removed this round (inventory delta stays +2; no
 inventory-note change required). No `quality/*.json` row was added, removed,
 or amended.
+
+## Round 10 — verification-only recert at `b955517ab` (2026-12-02)
+
+Re-executed every acceptance check at the assigned head without assuming any
+earlier round's word; no content change was needed this round (the tree was
+already clean at `b955517ab`; the only untracked path remains the prior
+worker's driver-facing `final_result.json`, preserved untracked).
+
+- The named CI failure, `exact-debt-ledger`, re-proven green at CI's exact
+  `vulture-ratchet.yml` argv at `b955517ab`:
+  `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+  '*/third_party/*'` exit 0 — **1210 reviewed identities == 1210 findings,
+  unclassified 0, never_allowlist 0**; both sibling steps exit 0
+  (`check-ratchet-provenance.py`: 0 violations, 55 provenance consumers;
+  `check-shipped-surface-truth.py`: matrix complete). The merge-queue failure
+  verdict remains anchored to the stale pushed ref `origin/auto-805` at
+  `5c0793693` (workers cannot push); develop tip `e8576fac1` is still the
+  merge-base, so no sync conflict exists at the branch head.
+- `quality/` is byte-identical to develop (`git diff --numstat origin/develop
+  -- quality/` empty) — no row loss or amendment; the lane diff vs develop is
+  exactly 4 files: the terminal fence (+11 lines in
+  `goals/reconciliation/production.py`), its tests (+144), the handoff doc,
+  and the inventory note.
+- Gates re-executed at this head: `ruff check .` exit 0; `ruff format
+  --check .` exit 0 (7631 files); `scripts/check-suite-inventory.py` exit 0
+  (21 suites match the recorded inventory, 39061 unique identities);
+  `check-execution-lifecycles.py` exit 0 (19/19 classified, 3 CANONICAL — no
+  second execution lifecycle; grep confirms no `OrchestratorRun`/`GoalRun`/
+  `AgentJob` vocabulary in production src).
+- Suites: full goals suite 223 passed / 24 skipped; production module 21
+  passed. Acceptance-named tests re-run explicitly with fresh selections:
+  `TestTerminalProjection` 10 passed (already-satisfied settles without a
+  reconciler decision; cancel/failed/superseded withdraw); scoped identity +
+  container goal-change seam 11 passed; HITL / blocked / wait 4 passed;
+  stop-condition + replayed-decision-key + HITL selection 6 passed; failed-Run
+  → replan → later success + revision-bump replans + lineage + composed
+  container 4 passed; subgoal lineage / transition legality / immutable
+  binding 2 passed, 1 skipped.
+- Negative proof re-executed at this head: disabling the terminal fence in
+  `production.py` `admit()` (`if False and goal.status in
+  TERMINAL_GOAL_STATUSES:`) makes
+  `test_a_terminal_canonical_goal_refuses_physical_admission` FAIL; restored
+  byte-identical — sha256 `125dc4aa61373b8736e56741668404c7e0fcba10da13d13c74f01c52c4c2ddae`
+  before == after, `git status` clean on the file, test passes again.
+- Production seam re-read at this head: `CanonicalGoalChangeBridge` composed
+  once in `create_container` (`container.py:3393`) beneath the scoped
+  canonical Goal store — every committed Goal change (any creator, chat or
+  not) enrolls its control row, records the durable wake, and persists the
+  canonical `goal.changed` Event; `GoalRunAdmitter` keeps the raw authority.
+  Authorization unchanged (`ScopedGoalStore`/`WorkspaceAuthorizer` above the
+  bridge; `test_a_chosen_identity_is_no_authorization_bypass` passing).
+
+No test was added or removed this round (inventory delta stays +2; no
+inventory-note change required). No `quality/*.json` row was added, removed,
+or amended.
