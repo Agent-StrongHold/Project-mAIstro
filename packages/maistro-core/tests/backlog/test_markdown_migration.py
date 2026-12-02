@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from maistro.backlog.cutover import ROOT_DOCUMENT_ID, import_document
+from maistro.backlog.cutover import ROOT_DOCUMENT_ID, CutoverError, import_document
 from maistro.backlog.markdown_io import (
     MarkdownBacklogError,
     is_terminal_word,
@@ -284,6 +284,33 @@ async def test_reimport_updates_changed_items_and_transitions_state() -> None:
     assert reopened.closure is None
     kinds = [event.kind.value for event in await store.events("eng-001")]
     assert "closed" in kinds and "reopened" in kinds
+
+
+async def test_import_refuses_an_item_id_already_stored_in_another_workspace() -> None:
+    """Item ids are globally unique, so a cross-workspace import is a collision.
+
+    ``get_item``/``update_item`` are keyed on the id alone, so without the
+    guard an import into workspace B of ids already stored in workspace A
+    would find A's rows and silently rewrite them — B would end up with no
+    items and A with a foreign workspace's text. The import must refuse, and
+    A's rows must be exactly as the first import left them (#50: a second
+    Workspace wiring the same interim ``BACKLOG.md`` on a shared store).
+    """
+    store = InMemoryBacklogStore()
+    text = "# B\n\n**[eng-001] Base — Proposed — M1**\n- work\n"
+    await import_document(store, text, workspace_id="ws-a")
+    before = await store.get_item("eng-001")
+    assert before is not None and before.workspace_id == "ws-a"
+
+    with pytest.raises(CutoverError, match="already exists in workspace 'ws-a'"):
+        await import_document(store, text, workspace_id="ws-b")
+
+    after = await store.get_item("eng-001")
+    assert after is not None
+    assert after.workspace_id == "ws-a"
+    assert after.version == before.version, "the collision must not touch ws-a's row"
+    assert len(await store.events("eng-001")) == 1, "only the original CREATED event"
+    assert await store.list_items("ws-b") == []
 
 
 async def test_imported_item_exports_byte_identically() -> None:

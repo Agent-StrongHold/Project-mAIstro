@@ -344,6 +344,25 @@ class CutoverError(RuntimeError):
     """The cutover cannot proceed; the message says what is unproven."""
 
 
+def _reject_foreign_workspace_row(
+    stored: BacklogItem | None, item_id: str, workspace_id: str
+) -> None:
+    """Refuse to import an item id that is already stored in another workspace.
+
+    Item ids are globally unique (PRIMARY KEY on ``item_id``), so a same-id
+    row in another workspace is a scope collision: skipping it would leave
+    this workspace with no rows for the id, and updating it would silently
+    rewrite another workspace's backlog (``update_item`` is keyed on the id
+    alone and never re-checks scope).
+    """
+    if stored is not None and stored.workspace_id != workspace_id:
+        raise CutoverError(
+            f"backlog item {item_id!r} already exists in workspace "
+            f"{stored.workspace_id!r}; refusing to import it into "
+            f"{workspace_id!r} (item ids are globally unique)"
+        )
+
+
 async def import_document(
     store: BacklogStore,
     text: str,
@@ -370,6 +389,7 @@ async def import_document(
     for index, item in enumerate(document.items):
         item_id = item.item_id
         stored = await store.get_item(item_id)
+        _reject_foreign_workspace_row(stored, item_id, workspace_id)
 
         dependencies = parse_dependencies(item, known)
         origin = BacklogOrigin(
