@@ -14,6 +14,8 @@ import pytest
 from maistro.fleet_comms import cli
 from maistro.fleet_comms.layer import FleetComms
 
+pytestmark = pytest.mark.contract("boundary")
+
 DAY = "2026-12-02"
 
 
@@ -21,6 +23,7 @@ def _run(envelope: dict[str, Any], layer: FleetComms | None = None) -> str:
     return cli.run_envelope(envelope, layer)
 
 
+@pytest.mark.ac("SPEC-286/AC-7")
 def test_envelope_end_to_end_renders_the_digest() -> None:
     envelope = {
         "day": DAY,
@@ -110,6 +113,7 @@ def test_envelope_end_to_end_renders_the_digest() -> None:
     assert "x1 (first 2026-12-02T08:00:00" in rendered  # deduped attention line
 
 
+@pytest.mark.ac("SPEC-286/AC-7")
 def test_unknown_op_is_a_command_error() -> None:
     with pytest.raises(cli.CommandError, match="unknown op"):
         _run({"day": DAY, "commands": [{"op": "nuke_everything"}]})
@@ -147,6 +151,7 @@ def test_missing_required_field_is_rejected() -> None:
         _run({"day": DAY, "commands": [{"op": "observe_lane", "condition": "blocked"}]})
 
 
+@pytest.mark.ac("SPEC-286/AC-7")
 def test_relay_prohibition_surfaces_as_command_error() -> None:
     with pytest.raises(cli.CommandError, match="owner-must-post"):
         _run(
@@ -187,6 +192,7 @@ def test_main_reads_stdin_and_prints_the_digest(
     assert "# Owner digest — 2026-12-02" in out
 
 
+@pytest.mark.ac("SPEC-286/AC-7")
 def test_main_rejects_invalid_json_with_exit_two(
     capsys: pytest.CaptureFixture[str],
 ) -> None:

@@ -91,6 +91,10 @@ CORE_PUBLIC_SURFACE = [
     #   pure-library surface — `cryptography` is a declared dependency and
     #   aiosqlite is TYPE_CHECKING-only — and the bare tier asserts that.
     "maistro.extensions",
+    # Fleet communication layer (SPEC-286, #2627): owner relay, bounded
+    # attention, decision relay, agent-to-agent handoffs, daily digest.
+    # Stdlib-only, so the bare tier asserts it imports without any extra.
+    "maistro.fleet_comms",
     "maistro.graph",
     "maistro.http",
     "maistro.memory",

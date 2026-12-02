@@ -17,7 +17,10 @@ from maistro.fleet_comms.attention import (
     AttentionLedger,
 )
 
+pytestmark = pytest.mark.contract("behavioral")
 
+
+@pytest.mark.ac("SPEC-286/AC-4")
 def test_identical_repeats_collapse_into_one_entry() -> None:
     ledger = AttentionLedger()
     event = AttentionEvent(lane="L2311", kind="surface-overlap", subject="pkg/x")
@@ -40,6 +43,7 @@ def test_differing_subjects_do_not_merge() -> None:
     assert len(ledger.entries()) == 3
 
 
+@pytest.mark.ac("SPEC-286/AC-4")
 def test_repeat_after_window_expires_starts_a_fresh_entry() -> None:
     ledger = AttentionLedger(dedupe_window_seconds=60)
     event = AttentionEvent(lane="L", kind="surface-overlap", subject="s")
@@ -52,6 +56,7 @@ def test_repeat_after_window_expires_starts_a_fresh_entry() -> None:
     assert len(ledger.entries()) == 1
 
 
+@pytest.mark.ac("SPEC-286/AC-4")
 def test_events_over_cap_are_counted_never_stored() -> None:
     ledger = AttentionLedger(per_lane_cap=2, total_cap=10)
     for index in range(3):
@@ -69,6 +74,7 @@ def test_events_over_cap_are_counted_never_stored() -> None:
     assert ledger.suppressed() == 2
 
 
+@pytest.mark.ac("SPEC-286/AC-4")
 def test_total_cap_binds_even_across_lanes() -> None:
     ledger = AttentionLedger(per_lane_cap=99, total_cap=3)
     for index in range(5):

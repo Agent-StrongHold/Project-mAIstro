@@ -8,7 +8,8 @@ created: 2026-12-02
 accepted: null
 implemented: null
 substrate: []
-implements: []
+implements:
+  - maistro-engine#ADR-058
 related:
   - maistro-engine#SPEC-184
   - maistro-engine#ADR-058
@@ -25,6 +26,14 @@ tests:
   - packages/maistro-core/tests/fleet_comms/test_handoffs.py
   - packages/maistro-core/tests/fleet_comms/test_digest.py
   - packages/maistro-core/tests/fleet_comms/test_cli.py
+ac-modules:
+  AC-1: maistro.fleet_comms.digest
+  AC-2: maistro.fleet_comms.escalation
+  AC-3: maistro.fleet_comms.escalation
+  AC-4: maistro.fleet_comms.attention
+  AC-5: maistro.fleet_comms.decision_relay
+  AC-6: maistro.fleet_comms.handoffs
+  AC-7: maistro.fleet_comms.cli
 layer: Orchestration
 owners:
   - '@BlakeMatthews-dev'
@@ -161,34 +170,34 @@ authority: the layer carries records and policy about lanes; the canonical
 
 ## Acceptance Criteria
 
-1. **One daily digest.** `OwnerDigestBuilder.build(day)` returns the same
+- **AC-1**: One daily digest. `OwnerDigestBuilder.build(day)` returns the same
    digest object for repeated same-day builds (identity), drains the relay
    exactly once, and its sections carry what moved, what's blocked, what
    needs a ruling, and bounded attention with the suppressed count.
    → `test_digest.py::test_one_daily_digest_is_structural`,
    `::test_digest_sections_carry_the_day`,
    `::test_suppressed_attention_is_visible_in_render`.
-2. **One-poll-cycle escalation delivery.** Any `page-owner` decision recorded
+- **AC-2**: One-poll-cycle escalation delivery. Any `page-owner` decision recorded
    at poll N is delivered by the next `OwnerRelay.poll()`; no page survives
    two polls; working lanes produce no pages.
    → `test_escalation.py::test_one_poll_cycle_delivers_every_pending_page`,
    `::test_ruling_requests_and_hard_blocks_page_immediately`,
    `::test_working_lanes_escalate_nothing`.
-3. **Bounded self-heal.** `blocked-recovery`/`no-artifact` self-heal exactly
+- **AC-3**: Bounded self-heal. `blocked-recovery`/`no-artifact` self-heal exactly
    `max_self_heal_attempts` times, then page with rule
    `self-heal-budget-exhausted-pages-owner`; `needs-deep-review` never
    self-heals.
    → `test_escalation.py::test_blocked_recovery_self_heals_within_budget_then_pages`,
    `::test_no_artifact_cycles_share_the_self_heal_budget`,
    `::test_deep_review_never_self_heals_even_under_budget`.
-4. **Noise policy.** 57 identical events collapse into one entry with
+- **AC-4**: Noise policy. 57 identical events collapse into one entry with
    `occurrences == 57`; caps bind per lane and overall with a visible
    suppressed count; window-expired repeats start fresh entries.
    → `test_attention.py::test_identical_repeats_collapse_into_one_entry`,
    `::test_events_over_cap_are_counted_never_stored`,
    `::test_total_cap_binds_even_across_lanes`,
    `::test_repeat_after_window_expires_starts_a_fresh_entry`.
-5. **Decision relay boundary.** Each documented scope maps to the documented
+- **AC-5**: Decision relay boundary. Each documented scope maps to the documented
    verdict; relaying an owner-must-post ruling raises `RelayProhibited`;
    executed relays carry full provenance; anonymous relays and unknown
    rulings are rejected; tampered re-recording is rejected.
@@ -196,8 +205,8 @@ authority: the layer carries records and policy about lanes; the canonical
    `::test_relaying_an_owner_must_post_ruling_is_prohibited`,
    `::test_relay_carries_full_provenance`,
    `::test_anonymous_relay_is_rejected`,
-   `::test_re_re_recording_a_ruling_with_different_text_is_a_protocol_error`.
-6. **Agent-to-agent needs no human relay.** A declared dependency plus a
+   `::test_re_recording_a_ruling_with_different_text_is_a_protocol_error`.
+- **AC-6**: Agent-to-agent needs no human relay. A declared dependency plus a
    producer's announcement make the work visible via `ready_for` with no
    other actor; one announcement unblocks all waiters; consumption is
    per-lane; cert evidence publishes and retrieves by work id.
@@ -205,7 +214,7 @@ authority: the layer carries records and policy about lanes; the canonical
    `::test_two_waiters_are_unblocked_by_one_announcement`,
    `::test_consuming_removes_only_your_own_ready_announcement`,
    `::test_cert_evidence_publish_and_retrieval`.
-7. **Production entry point.** The CLI applies a JSON command envelope
+- **AC-7**: Production entry point. The CLI applies a JSON command envelope
    covering every channel and prints the daily digest; malformed envelopes,
    unknown ops, unknown conditions, and prohibited relays exit 2 with an
    error on stderr.

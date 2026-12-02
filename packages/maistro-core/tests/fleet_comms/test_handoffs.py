@@ -20,6 +20,8 @@ from maistro.fleet_comms.handoffs import (
     PrerequisiteLanded,
 )
 
+pytestmark = pytest.mark.contract("behavioral")
+
 
 def _handoff(handoff_id: str = "H-1", to_lane: str = "B") -> HandoffRecord:
     return HandoffRecord(
@@ -53,6 +55,7 @@ def test_handoffs_are_private_to_their_receiving_lane() -> None:
         board.consume_handoff("H-1", lane="C")  # C cannot take B's handoff
 
 
+@pytest.mark.ac("SPEC-286/AC-6")
 def test_dependency_announcement_unblocks_without_a_human() -> None:
     """Lane B declares it waits on W-9; lane A announces the landing; the
     board routes the announcement to B. Nobody relays anything by hand."""
@@ -78,6 +81,7 @@ def test_dependency_announcement_unblocks_without_a_human() -> None:
     assert ready[0].producer_lane == "A"
 
 
+@pytest.mark.ac("SPEC-286/AC-6")
 def test_two_waiters_are_unblocked_by_one_announcement() -> None:
     board = HandoffBoard()
     for lane in ("B", "C"):
@@ -109,6 +113,7 @@ def test_announcement_without_waiters_unblocks_nobody() -> None:
     assert board.ready_for("B") == ()
 
 
+@pytest.mark.ac("SPEC-286/AC-6")
 def test_consuming_removes_only_your_own_ready_announcement() -> None:
     board = HandoffBoard()
     board.declare_dependency(
@@ -128,6 +133,7 @@ def test_consuming_removes_only_your_own_ready_announcement() -> None:
         board.consume_announcement("A-1", lane="C")  # never B's to begin with
 
 
+@pytest.mark.ac("SPEC-286/AC-6")
 def test_cert_evidence_publish_and_retrieval() -> None:
     board = HandoffBoard()
     board.publish_cert_evidence(

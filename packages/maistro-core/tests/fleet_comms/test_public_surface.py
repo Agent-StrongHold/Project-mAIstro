@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import pytest
+
 import maistro.fleet_comms as fleet_comms
+
+pytestmark = pytest.mark.contract("boundary")
 
 
 def test_all_names_resolve() -> None:

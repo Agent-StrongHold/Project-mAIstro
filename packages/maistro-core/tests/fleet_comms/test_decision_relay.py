@@ -21,6 +21,8 @@ from maistro.fleet_comms.decision_relay import (
     classify_ruling,
 )
 
+pytestmark = pytest.mark.contract("behavioral")
+
 
 def _ruling(decision_id: str = "D-1", scopes: tuple[str, ...] = ("status",)) -> Ruling:
     return Ruling(
@@ -48,6 +50,7 @@ def _ruling(decision_id: str = "D-1", scopes: tuple[str, ...] = ("status",)) -> 
         (("closure",), RelayVerdict.OWNER_MUST_POST),
     ],
 )
+@pytest.mark.ac("SPEC-286/AC-5")
 def test_scope_decides_relayability(scopes: tuple[str, ...], expected: RelayVerdict) -> None:
     assert classify_ruling(_ruling(scopes=scopes)) is expected
 
@@ -61,6 +64,7 @@ def test_owner_must_post_scope_set_is_exactly_the_documented_boundary() -> None:
     )
 
 
+@pytest.mark.ac("SPEC-286/AC-5")
 def test_relay_carries_full_provenance() -> None:
     ledger = DecisionLedger()
     ledger.record(_ruling())
@@ -72,6 +76,7 @@ def test_relay_carries_full_provenance() -> None:
     assert ledger.pending_relays() == ()
 
 
+@pytest.mark.ac("SPEC-286/AC-5")
 def test_relaying_an_owner_must_post_ruling_is_prohibited() -> None:
     ledger = DecisionLedger()
     ledger.record(_ruling("D-2", scopes=("gates",)))
@@ -87,6 +92,7 @@ def test_relaying_is_idempotent() -> None:
     assert again is first  # provenance of the executed relay never mutates
 
 
+@pytest.mark.ac("SPEC-286/AC-5")
 def test_anonymous_relay_is_rejected() -> None:
     ledger = DecisionLedger()
     ledger.record(_ruling())
@@ -102,6 +108,7 @@ def test_unknown_ruling_cannot_be_relayed_or_marked() -> None:
         ledger.mark_owner_posted("ghost", posted_at="t")
 
 
+@pytest.mark.ac("SPEC-286/AC-5")
 def test_re_recording_a_ruling_with_different_text_is_a_protocol_error() -> None:
     ledger = DecisionLedger()
     ledger.record(_ruling())

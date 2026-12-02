@@ -19,6 +19,8 @@ from maistro.fleet_comms.escalation import (
     OwnerRelay,
 )
 
+pytestmark = pytest.mark.contract("behavioral")
+
 T0 = "2026-12-02T08:00:00"
 T1 = "2026-12-02T08:05:00"
 T2 = "2026-12-02T08:10:00"
@@ -30,6 +32,7 @@ def _signal(condition: LaneCondition, **overrides: object) -> LaneSignal:
     return LaneSignal(**kwargs)  # type: ignore[arg-type]
 
 
+@pytest.mark.ac("SPEC-286/AC-2")
 def test_working_lanes_escalate_nothing() -> None:
     relay = OwnerRelay()
     for condition in (LaneCondition.HEALTHY, LaneCondition.IN_PROGRESS):
@@ -47,6 +50,7 @@ def test_working_lanes_escalate_nothing() -> None:
         (LaneCondition.BLOCKED, "blocked-without-recovery-pages-owner"),
     ],
 )
+@pytest.mark.ac("SPEC-286/AC-2")
 def test_ruling_requests_and_hard_blocks_page_immediately(
     condition: LaneCondition, rule: str
 ) -> None:
@@ -60,6 +64,7 @@ def test_ruling_requests_and_hard_blocks_page_immediately(
     assert relay.pending_count() == 1
 
 
+@pytest.mark.ac("SPEC-286/AC-3")
 def test_deep_review_never_self_heals_even_under_budget() -> None:
     relay = OwnerRelay()
     decision, page = relay.route(
@@ -80,6 +85,7 @@ def test_attention_threshold_pages_at_the_crossing() -> None:
     assert page is not None
 
 
+@pytest.mark.ac("SPEC-286/AC-3")
 def test_blocked_recovery_self_heals_within_budget_then_pages() -> None:
     relay = OwnerRelay(EscalationPolicy(max_self_heal_attempts=3))
     for attempt in range(3):
@@ -96,6 +102,7 @@ def test_blocked_recovery_self_heals_within_budget_then_pages() -> None:
     assert page is not None
 
 
+@pytest.mark.ac("SPEC-286/AC-3")
 def test_no_artifact_cycles_share_the_self_heal_budget() -> None:
     relay = OwnerRelay(EscalationPolicy(max_self_heal_attempts=1))
     decision, page = relay.route(_signal(LaneCondition.NO_ARTIFACT, recovery_attempts=0), now=T0)
@@ -119,6 +126,7 @@ def test_every_lane_condition_is_covered_by_the_rule_tables() -> None:
     assert covered == set(LaneCondition)
 
 
+@pytest.mark.ac("SPEC-286/AC-2")
 def test_one_poll_cycle_delivers_every_pending_page() -> None:
     """The acceptance guarantee: a page recorded at poll N is delivered by
     poll N+1; no page survives two polls and no second path is needed."""

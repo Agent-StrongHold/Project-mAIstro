@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from datetime import date
 
+import pytest
+
 from maistro.fleet_comms.attention import AttentionEvent, AttentionLedger
 from maistro.fleet_comms.decision_relay import DecisionLedger, RelayVerdict, Ruling
 from maistro.fleet_comms.digest import OwnerDigest, OwnerDigestBuilder
@@ -20,6 +22,8 @@ from maistro.fleet_comms.handoffs import (
     HandoffRecord,
     PrerequisiteLanded,
 )
+
+pytestmark = pytest.mark.contract("behavioral")
 
 DAY = date(2026, 12, 2)
 
@@ -66,6 +70,7 @@ def _populate(builder: OwnerDigestBuilder) -> None:
     )
 
 
+@pytest.mark.ac("SPEC-286/AC-1")
 def test_one_daily_digest_is_structural() -> None:
     builder = _builder()
     _populate(builder)
@@ -75,6 +80,7 @@ def test_one_daily_digest_is_structural() -> None:
     assert builder.relay.poll() == ()  # the relay was drained exactly once
 
 
+@pytest.mark.ac("SPEC-286/AC-1")
 def test_digest_sections_carry_the_day() -> None:
     builder = _builder()
     _populate(builder)
@@ -154,6 +160,7 @@ def test_owner_must_post_rulings_and_outbound_relays_surface() -> None:
     assert builder.decisions.verdict_for("D-1") is RelayVerdict.OWNER_MUST_POST
 
 
+@pytest.mark.ac("SPEC-286/AC-1")
 def test_suppressed_attention_is_visible_in_render() -> None:
     builder = _builder()
     for index in range(7):
