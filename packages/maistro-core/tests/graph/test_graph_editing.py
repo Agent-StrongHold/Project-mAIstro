@@ -213,6 +213,77 @@ def test_goal_scoped_edit_requires_goal_and_records_it() -> None:
     assert store.current_reusable("g1").version == 1
 
 
+def test_workspace_edit_does_not_inherit_a_goals_tactical_version() -> None:
+    """A Goal's parameter tweak must not be minted as reusable behavior.
+
+    The next edit's incumbent resolves within the requested edit scope: a
+    Workspace edit starts from the latest reusable version (not the chain
+    tip, which may be some Goal's tactical adaptation), and a Goal edit
+    starts from its own Goal-local line or the reusable baseline — never
+    from another Goal's tactics.
+    """
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    editor = _editor(store)
+    # goal-7 tactically retunes n1's parameters (v2, GOAL-scoped).
+    editor.apply_direct(
+        _request(scope=GraphEditScope.GOAL, goal_id="goal-7"),
+        [UpdateNode(node_id="n1", parameters_patch={"tone": "terse"})],
+    )
+    # A Workspace metadata edit mints v3 from the reusable base, not v2.
+    outcome = editor.apply_direct(_request(), [SetGraphMetadata(key="review", value="on")])
+    assert outcome.version.scope is GraphEditScope.WORKSPACE
+    assert outcome.prior_version == 2  # linear parent is the chain tip
+    assert outcome.version.materialize().nodes[0].parameters == {}  # no 'tone' leak
+    # A second Goal does not inherit goal-7's tactics either.
+    other = editor.apply_direct(
+        _request(scope=GraphEditScope.GOAL, goal_id="goal-8"),
+        [UpdateNode(node_id="n1", parameters_patch={"retries": 2})],
+    )
+    assert other.version.materialize().nodes[0].parameters == {"retries": 2}
+    # goal-7's own next tactical edit still continues its own line.
+    own = editor.apply_direct(
+        _request(scope=GraphEditScope.GOAL, goal_id="goal-7"),
+        [UpdateNode(node_id="n1", parameters_patch={"tone": "terse", "depth": 3})],
+    )
+    assert own.version.materialize().nodes[0].parameters == {"tone": "terse", "depth": 3}
+
+
+def test_workspace_edit_with_only_tactical_versions_has_no_incumbent() -> None:
+    """Tactical versions are not reusable material: nothing to inherit from.
+
+    With no reusable version filed, a Workspace edit is refused rather than
+    silently minting a Goal's tactics as Workspace behavior.
+    """
+    store = InMemoryGraphVersionStore()
+    _file(store)
+    editor = _editor(store)
+    editor.apply_direct(
+        _request(scope=GraphEditScope.GOAL, goal_id="goal-7"),
+        [UpdateNode(node_id="n1", parameters_patch={"tone": "terse"})],
+    )
+    fresh = _graph()
+    store.append(
+        GraphVersion(
+            graph_id="g2",
+            workspace_id=WS,
+            project_id=PROJECT,
+            version=1,
+            content_hash=fresh.content_hash,
+            definition_json=fresh.model_dump_json(),
+            scope=GraphEditScope.GOAL,
+            mode=GraphEditMode.DIRECT,
+            author=AUTHOR,
+            parent_version=None,
+            goal_id="goal-9",
+        )
+    )
+    with pytest.raises(UnknownVersion, match="no filed Graph"):
+        editor.apply_direct(
+            _request(graph_id="g2"), [SetGraphMetadata(key="review", value="on")]
+        )
+
+
 # --- implicit authorization -------------------------------------------------------
 
 

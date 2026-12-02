@@ -492,8 +492,30 @@ class GraphEditor:
         )
 
     def _current_graph(self, request: GraphEditRequest) -> Graph | None:
-        current = self._store.current(request.graph_id)
-        return current.materialize() if current else None
+        incumbent = self._incumbent_version(request)
+        return incumbent.materialize() if incumbent else None
+
+    def _incumbent_version(self, request: GraphEditRequest) -> GraphVersion | None:
+        """The version this edit inherits, scoped to the request.
+
+        ``current()`` alone would let one Goal's tactical version become the
+        base of the next edit: a Workspace edit would mint the Goal's
+        parameter changes as reusable behavior, and a second Goal would
+        inherit the first Goal's tactics. A Workspace edit therefore starts
+        from the latest reusable version; a Goal edit starts from its own
+        Goal-local line, falling back to the reusable baseline — never from
+        another Goal's tactical version.
+        """
+        if request.scope is GraphEditScope.WORKSPACE:
+            return self._store.current_reusable(request.graph_id)
+        own_goal_line: GraphVersion | None = None
+        reusable: GraphVersion | None = None
+        for version in self._store.versions(request.graph_id):
+            if version.scope is GraphEditScope.WORKSPACE:
+                reusable = version
+            elif version.goal_id == request.goal_id:
+                own_goal_line = version
+        return own_goal_line or reusable
 
     def _score(self, graph: Graph) -> float:
         """Evaluate, pessimistically.
