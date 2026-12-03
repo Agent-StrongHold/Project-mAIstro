@@ -337,7 +337,7 @@ class GovernedActionSpec(BaseModel):
     @field_validator("description")
     @classmethod
     def _clean_description(cls, value: str) -> str:
-        return _clean_text(value, "action description", 512)
+        return _clean_text(value, "action description")
 
     @field_validator("permission")
     @classmethod
@@ -384,7 +384,7 @@ class RepresentationSpec(BaseModel):
     @field_validator("description")
     @classmethod
     def _clean_description(cls, value: str) -> str:
-        return _clean_text(value, "representation description", 512)
+        return _clean_text(value, "representation description")
 
     @field_validator("hosts")
     @classmethod
@@ -473,7 +473,7 @@ class ModuleDescriptor(BaseModel):
     @field_validator("title", "description")
     @classmethod
     def _clean_text_fields(cls, value: str, info: Any) -> str:
-        return _clean_text(value, str(info.field_name), 512)
+        return _clean_text(value, str(info.field_name))
 
     @field_validator("optional_gate")
     @classmethod
@@ -559,18 +559,19 @@ class RepresentationEntry(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-def _clean_text(value: str, field: str, limit: int) -> str:
-    """Descriptor text: bounded, stripped, and free of control characters.
+def _clean_text(value: str, field: str) -> str:
+    """Descriptor text: stripped and free of control characters.
 
-    Control characters (and therefore smuggled newlines, NULs and terminal
-    escapes) make a descriptor hostile regardless of intent; refusal is at
-    registration, before the module can be discovered by anyone.
+    Length is bounded by the descriptor fields' own ``max_length`` (pydantic
+    enforces it before this validator runs); this check refuses what length
+    bounds cannot: control characters — and therefore smuggled newlines,
+    NULs and terminal escapes — make a descriptor hostile regardless of
+    intent, and the refusal lands at registration, before the module can be
+    discovered by anyone.
     """
     cleaned = value.strip()
     if not cleaned:
         raise ValueError(f"{field} must not be empty")
-    if len(cleaned) > limit:
-        raise ValueError(f"{field} exceeds {limit} characters")
     if _CONTROL_CHARS.search(cleaned):
         raise ValueError(f"{field} carries control characters")
     return cleaned

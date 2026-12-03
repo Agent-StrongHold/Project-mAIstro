@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +49
+  packages/hive-conductor/backend/tests: +63
 ---
 
 # Inventory note — #2552 host-owned module registry (M3-E)
 
-Forty-nine node IDs added to `packages/hive-conductor/backend/tests`, all in
+Sixty-three node IDs added to `packages/hive-conductor/backend/tests`, all in
 `test_module_registry.py`; no test removed or renamed.
 
 The registry (`services/module_registry.py`) is the host-owned catalog of
@@ -51,6 +51,14 @@ Coverage of the acceptance criteria, per test:
   `test_unavailable_dependency_hides_the_dependent_module`,
   `test_unavailable_module_refuses_instantiation`,
   `test_action_resolution_refuses_an_unavailable_module`.
+- Registration refusals, exhaustive: every descriptor validator's refusal
+  branch is exercised (bad ids/versions/gates, duplicate ids, unknown
+  permissions/hosts/kinds/resource types/scopes, empty and oversized text,
+  schema shape/depth/items/properties refusals) —
+  `test_dependency_with_bad_id_or_version_is_refused` through
+  `test_schema_rejections_for_shape_depth_and_items`,
+  `test_available_gate_and_dependency_paths_report_available` covers the
+  available-gate/dependency paths.
 - Real Goal/backlog registration: `test_first_party_modules_instantiate_against_a_real_goal_and_backlog_item`
   creates a canonical Goal through `maistro.goals.sqlite_store` and a real
   backlog item through `services.backlog.create_item`, instantiates the

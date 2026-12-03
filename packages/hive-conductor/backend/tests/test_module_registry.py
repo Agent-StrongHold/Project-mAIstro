@@ -717,3 +717,419 @@ async def test_first_party_modules_instantiate_against_a_real_goal_and_backlog_i
         assert {"goal.summary", "backlog.board"} <= discovered
     finally:
         stores.backlog_items.pop(item.id, None)
+
+
+# --- remaining refusal branches: every validator's no-door is exercised --------
+
+
+def test_dependency_with_bad_id_or_version_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match="governed module id"):
+        registry.register(_descriptor(dependencies=[{"module_id": "BAD ID", "version": "1.0.0"}]))
+    with pytest.raises(DescriptorRejected, match=r"exact x\.y\.z"):
+        registry.register(_descriptor(dependencies=[{"module_id": "core.goals", "version": "1.0"}]))
+
+
+def test_capability_ref_with_bad_names_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match="governed identifier"):
+        registry.register(
+            _descriptor(
+                actions=[
+                    {
+                        "action_id": "ok",
+                        "description": "Bad slot name.",
+                        "permission": "dags.write",
+                        "capability": {"slot": "NOT A SLOT", "provider": "inbox"},
+                    }
+                ]
+            )
+        )
+
+
+def test_action_with_bad_id_or_resource_type_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match="governed action id"):
+        registry.register(
+            _descriptor(
+                actions=[
+                    {
+                        "action_id": "Not.An-Action",
+                        "description": "Bad action id.",
+                        "permission": "dags.write",
+                        "service": {"seam": "runs.cancel"},
+                    }
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="canonical resource type"):
+        registry.register(
+            _descriptor(
+                actions=[
+                    {
+                        "action_id": "ok",
+                        "description": "Bad resource type.",
+                        "permission": "dags.write",
+                        "service": {"seam": "runs.cancel"},
+                        "resource_type": "wallet_balance",
+                    }
+                ]
+            )
+        )
+
+
+def test_representation_with_bad_id_hosts_kind_or_resources_is_refused() -> None:
+    registry = ModuleRegistry()
+
+    def _repr(**overrides: Any) -> dict[str, Any]:
+        base = {
+            "representation_id": "test.card",
+            "description": "A test representation.",
+            "hosts": ("home",),
+            "region_kind": "note",
+            "resource_types": ("none",),
+        }
+        base.update(overrides)
+        return base
+
+    with pytest.raises(DescriptorRejected, match="governed id"):
+        registry.register(_descriptor(representations=[_repr(representation_id="Bad Card")]))
+    with pytest.raises(DescriptorRejected, match="governed host surfaces"):
+        registry.register(_descriptor(representations=[_repr(hosts=("rocket",))]))
+    with pytest.raises(DescriptorRejected, match="duplicate host"):
+        registry.register(_descriptor(representations=[_repr(hosts=("home", "home"))]))
+    with pytest.raises(DescriptorRejected, match="governed composition kind"):
+        registry.register(_descriptor(representations=[_repr(region_kind="widgets")]))
+    with pytest.raises(DescriptorRejected, match="canonical references"):
+        registry.register(_descriptor(representations=[_repr(resource_types=("wallet_balance",))]))
+    with pytest.raises(DescriptorRejected, match="duplicate resource type"):
+        registry.register(_descriptor(representations=[_repr(resource_types=("goal", "goal"))]))
+
+
+def test_representation_with_unknown_scopes_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match="host-enforced permissions"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    {
+                        "representation_id": "test.card",
+                        "description": "A test representation.",
+                        "hosts": ("home",),
+                        "region_kind": "note",
+                        "resource_types": ("none",),
+                        "required_scopes": ("galaxy.write",),
+                    }
+                ]
+            )
+        )
+
+
+def test_descriptor_with_bad_version_gate_or_duplicate_ids_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match=r"exact x\.y\.z"):
+        registry.register(_descriptor(version="one"))
+    with pytest.raises(DescriptorRejected, match="governed module gate id"):
+        registry.register(_descriptor(optional_gate="Bad Gate"))
+    repeated = _descriptor(
+        representations=[
+            {
+                "representation_id": "same.card",
+                "description": "First.",
+                "hosts": ("home",),
+                "region_kind": "note",
+                "resource_types": ("none",),
+            },
+            {
+                "representation_id": "same.card",
+                "description": "Second.",
+                "hosts": ("home",),
+                "region_kind": "note",
+                "resource_types": ("none",),
+            },
+        ]
+    )
+    with pytest.raises(DescriptorRejected, match="repeats a representation id"):
+        registry.register(repeated)
+    repeated_action = _descriptor(
+        actions=[
+            {
+                "action_id": "same",
+                "description": "First action.",
+                "permission": "dags.write",
+                "service": {"seam": "runs.cancel"},
+            },
+            {
+                "action_id": "same",
+                "description": "Second action.",
+                "permission": "dags.write",
+                "service": {"seam": "approvals.resolve"},
+            },
+        ]
+    )
+    with pytest.raises(DescriptorRejected, match="repeats an action id"):
+        registry.register(repeated_action)
+    with pytest.raises(DescriptorRejected, match="names no availability gate"):
+        registry.register(_descriptor(module_id="core.previewless", release="preview"))
+
+
+def test_empty_or_oversized_descriptor_text_is_refused() -> None:
+    registry = ModuleRegistry()
+    with pytest.raises(DescriptorRejected, match="must not be empty"):
+        registry.register(_descriptor(title="   "))
+    with pytest.raises(DescriptorRejected, match="at most 512"):
+        registry.register(_descriptor(description="x" * 600))
+
+
+def test_schema_rejections_for_shape_depth_and_items() -> None:
+    registry = ModuleRegistry()
+
+    def _repr_with(schema: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "representation_id": "test.card",
+            "description": "A test representation.",
+            "hosts": ("home",),
+            "region_kind": "note",
+            "resource_types": ("none",),
+            "config_schema": schema,
+        }
+
+    with pytest.raises(DescriptorRejected, match="must declare type 'object'"):
+        registry.register(_descriptor(representations=[_repr_with({"type": "string"})]))
+    with pytest.raises(DescriptorRejected, match="invalid properties/required"):
+        registry.register(
+            _descriptor(
+                representations=[_repr_with({"type": "object", "properties": [], "required": []})]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="requires properties it does not declare"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with({"type": "object", "properties": {}, "required": ["missing"]})
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="additionalProperties must be a boolean"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with({"type": "object", "properties": {}, "additionalProperties": "yes"})
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="is not a schema object"):
+        registry.register(
+            _descriptor(
+                representations=[_repr_with({"type": "object", "properties": {"n": "string"}})]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="unsupported items schema"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with(
+                        {"type": "object", "properties": {"n": {"type": "array", "items": 4}}}
+                    )
+                ]
+            )
+        )
+    nested_deep = {"type": "object", "properties": {}}
+    cursor = nested_deep
+    for _ in range(_DEPTH_PROBE):
+        cursor["properties"] = {"n": {"type": "object", "properties": {}}}
+        cursor = cursor["properties"]["n"]
+    with pytest.raises(DescriptorRejected, match="nests deeper"):
+        registry.register(_descriptor(representations=[_repr_with(nested_deep)]))
+    with pytest.raises(DescriptorRejected, match="unsupported key"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with(
+                        {
+                            "type": "object",
+                            "properties": {
+                                "n": {"type": "object", "properties": {}, "patternProperties": {}}
+                            },
+                        }
+                    )
+                ]
+            )
+        )
+    # The happy deep path: a nested object schema within the depth bound.
+    registry.register(
+        _descriptor(
+            module_id="core.nested",
+            representations=[
+                _repr_with(
+                    {
+                        "type": "object",
+                        "properties": {
+                            "n": {"type": "object", "properties": {"m": {"type": "string"}}}
+                        },
+                    }
+                )
+            ],
+        )
+    )
+    instance = registry.instantiate(
+        "core.nested", "test.card", host="home", config={"n": {"m": "deep"}}
+    )
+    assert instance.config == {"n": {"m": "deep"}}
+
+
+_DEPTH_PROBE = 6
+
+
+def test_available_gate_and_dependency_paths_report_available(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("services.optional_modules.module_enabled", lambda gate: True)
+    registry = ModuleRegistry()
+    registry.register(
+        _descriptor(module_id="core.gated", optional_gate="pm_tooling", release="preview")
+    )
+    assert registry.availability("core.gated") == (True, None)
+    registry.register(
+        _descriptor(
+            module_id="core.dependent",
+            dependencies=[{"module_id": "core.gated", "version": "1.0.0"}],
+        )
+    )
+    assert registry.availability("core.dependent") == (True, None)
+    entries = registry.discover(host="home", include_unavailable=True)
+    assert all(e.available for e in entries)
+
+
+def test_config_payload_with_no_declared_schema_is_refused() -> None:
+    registry = module_registry.default_registry()
+    with pytest.raises(SchemaRejected, match="declares no config schema"):
+        registry.instantiate("core.goals", "goal.summary", host="home", config={"zoom": 1})
+
+
+class _FakeCapabilityRegistry:
+    """A stand-in for the engine's registry with scripted slot state."""
+
+    def __init__(
+        self,
+        *,
+        slots: tuple[str, ...],
+        installed: tuple[str, ...],
+        enabled: bool,
+        active: str | None,
+    ):
+        self._slots = slots
+        self._installed = installed
+        self._enabled = enabled
+        self._active = active
+
+    def slots(self) -> tuple[str, ...]:
+        return self._slots
+
+    def installed(self, slot: str) -> tuple[str, ...]:
+        return self._installed
+
+    def is_enabled(self, slot: str) -> bool:
+        return self._enabled
+
+    def active_name(self, slot: str) -> str | None:
+        return self._active
+
+
+def _ghost_module(registry: ModuleRegistry, slot: str, provider: str) -> None:
+    registry.register(
+        _descriptor(
+            module_id="core.capstate",
+            actions=[
+                {
+                    "action_id": "ghost",
+                    "description": "Names a capability whose state is scripted.",
+                    "permission": "dags.write",
+                    "capability": {"slot": slot, "provider": provider},
+                }
+            ],
+        )
+    )
+
+
+def test_capability_slot_that_does_not_exist_fails_honestly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.engine import get_engine
+
+    monkeypatch.setattr(
+        get_engine(),
+        "_capabilities",
+        _FakeCapabilityRegistry(slots=(), installed=(), enabled=True, active=None),
+    )
+    registry = ModuleRegistry()
+    _ghost_module(registry, "ghost-slot", "inbox")
+    with pytest.raises(ActionUnavailable, match="does not exist"):
+        registry.resolve_action("core.capstate", "ghost", _ADMIN)
+
+
+def test_disabled_capability_slot_fails_honestly(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.engine import get_engine
+
+    monkeypatch.setattr(
+        get_engine(),
+        "_capabilities",
+        _FakeCapabilityRegistry(
+            slots=("approval",), installed=("inbox",), enabled=False, active=None
+        ),
+    )
+    registry = ModuleRegistry()
+    _ghost_module(registry, "approval", "inbox")
+    with pytest.raises(ActionUnavailable, match="disabled"):
+        registry.resolve_action("core.capstate", "ghost", _ADMIN)
+
+
+def test_capability_slot_served_by_another_provider_fails_honestly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.engine import get_engine
+
+    monkeypatch.setattr(
+        get_engine(),
+        "_capabilities",
+        _FakeCapabilityRegistry(
+            slots=("approval",), installed=("inbox", "other"), enabled=True, active="other"
+        ),
+    )
+    registry = ModuleRegistry()
+    _ghost_module(registry, "approval", "inbox")
+    with pytest.raises(ActionUnavailable, match="served by"):
+        registry.resolve_action("core.capstate", "ghost", _ADMIN)
+
+
+def test_seam_handler_without_an_attr_shape_fails_honestly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from services.module_registry import GOVERNED_SEAMS, GovernedSeam
+
+    monkeypatch.setitem(
+        GOVERNED_SEAMS,
+        "runs.cancel",
+        GovernedSeam(
+            method="POST",
+            path="/v1/dag-runs/{run_id}/cancel",
+            handler="services/dag_runs/cancel_run",
+            authority="test-only",
+        ),
+    )
+    registry = ModuleRegistry()
+    registry.register(
+        _descriptor(
+            module_id="core.malformed",
+            actions=[
+                {
+                    "action_id": "cancel_run",
+                    "description": "Names the malformed seam handler.",
+                    "permission": "dags.write",
+                    "service": {"seam": "runs.cancel"},
+                }
+            ],
+        )
+    )
+    with pytest.raises(ActionUnavailable, match="module:attr"):
+        registry.resolve_action("core.malformed", "cancel_run", _ADMIN)
