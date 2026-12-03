@@ -45,6 +45,7 @@ from maistro_design.versions import (
     LockStateError,
     VersionState,
     VersionStateError,
+    content_hash,
 )
 
 ORG = "org-1"
@@ -1259,6 +1260,88 @@ class TestStoreEdgesKeepTheirPromises:
         )
         assert view.control.run_id == "run-7"
         assert first.updated_by == "user-9"
+
+
+class TestContentAddressing:
+    """Versions are content-addressed per the #783 digest pattern (#2650).
+
+    `content_sha` is a pure function of the carried content — not of the row
+    writing it: the same bytes under different orgs, projects and lineages
+    share one address, a one-byte change is a different address, blob content
+    addresses its stored URL, and the address survives a store reopen.
+    """
+
+    @pytest.mark.contract("behavioral")
+    async def test_the_same_content_in_different_lineages_shares_one_digest(
+        self, tmp_path: Path
+    ) -> None:
+        service = CreativeArtifactService(_open_store(tmp_path / "a.sqlite3"))
+        here = await _generate(service, "poster-a", "<main>same</main>")
+        there = await _generate(service, "poster-b", "<main>same</main>")
+        # A different org and project, written directly as a human edit: the
+        # digest must not read who wrote it or where it landed.
+        elsewhere = ArtifactVersion(
+            org_id="org-9",
+            project_id="proj-9",
+            lineage_id="poster-a",
+            version=1,
+            kind=ChangeKind.MANUAL_EDIT,
+            origin=ChangeOrigin.HUMAN,
+            content="<main>same</main>",
+            format="html",
+            author="user-5",
+        )
+        assert here.content_sha == there.content_sha == elsewhere.content_sha
+        # And it is exactly the documented digest of the carried content.
+        assert here.content_sha == content_hash("html", "<main>same</main>", None)
+        # A one-byte content change is a different address.
+        changed = await _generate(service, "poster-c", "<main>same!</main>")
+        assert changed.content_sha != here.content_sha
+
+    @pytest.mark.contract("behavioral")
+    async def test_blob_content_addresses_its_stored_url(self, tmp_path: Path) -> None:
+        store = _open_store(tmp_path / "blob.sqlite3")
+        blob = ArtifactVersion(
+            org_id=ORG,
+            project_id=PROJECT,
+            lineage_id="poster-a",
+            version=1,
+            kind=ChangeKind.GENERATION,
+            origin=ChangeOrigin.AGENT,
+            format="png",
+            content="",
+            url="https://blobs.example/poster.png",
+        )
+        assert blob.content_sha == content_hash("png", "", "https://blobs.example/poster.png")
+        await store.append_version(blob)
+        stored = await store.get_version(ORG, PROJECT, "poster-a", 1)
+        assert stored is not None
+        assert stored.content_sha == blob.content_sha
+        # The URL is part of what the digest pins: the same bytes at another
+        # URL are another address.
+        moved = ArtifactVersion(
+            org_id=ORG,
+            project_id=PROJECT,
+            lineage_id="poster-b",
+            version=1,
+            kind=ChangeKind.GENERATION,
+            origin=ChangeOrigin.AGENT,
+            format="png",
+            content="",
+            url="https://blobs.example/poster-v2.png",
+        )
+        assert moved.content_sha != blob.content_sha
+
+    @pytest.mark.contract("behavioral")
+    async def test_the_digest_survives_a_reopen_of_the_same_database(self, tmp_path: Path) -> None:
+        db = tmp_path / "a.sqlite3"
+        service = CreativeArtifactService(_open_store(db))
+        v1 = await _generate(service, "poster", "<main>v1</main>")
+        reopened = _open_store(db)
+        stored = await reopened.get_version(ORG, PROJECT, "poster", 1)
+        assert stored is not None
+        assert stored.content_sha == v1.content_sha
+        assert stored.content_sha == content_hash("html", "<main>v1</main>", None)
 
 
 class TestBackendRowHelpersAreDriverIndependent:
