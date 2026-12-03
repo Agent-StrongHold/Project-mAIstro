@@ -49,6 +49,7 @@ from routes import (
     missions,
     profile,
     program,
+    project_widgets,
     projects,
     providers,
     quotas,
@@ -418,6 +419,7 @@ def create_app() -> FastAPI:
     # route-permissions registry's existing entry covers it — no new prefix,
     # no new exemption.
     app.include_router(home.router, prefix="/v1/workspaces")
+    app.include_router(project_widgets.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")

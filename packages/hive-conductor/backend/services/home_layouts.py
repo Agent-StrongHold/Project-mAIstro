@@ -97,6 +97,7 @@ RESOURCE_TYPES: frozenset[str] = frozenset(
 MAX_REGIONS = 48
 
 _REGION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_MODULE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^.{1,256}$", re.DOTALL)
 
 
@@ -134,6 +135,13 @@ class HomeRegion(BaseModel):
     resource_id: str | None = None
     position: int = 0
     size: str = "1"
+    #: Which first-party module this region instantiates, when the host
+    #: tracks module identity on the instance (#2556). `None` on every Home
+    #: region and on regions composed before the field existed. The shape is
+    #: validated here; whether the named module exists is the Project
+    #: composition service's check, because that is the layer that owns the
+    #: module manifest — Home, which has no manifest, does not resolve it.
+    module: str | None = None
     #: Why this region is here. The Agent fills it when it composes adaptive
     #: space ("this lens fills the focal-range gap you planned"); a pinned
     #: region's reason is the user's, and is never rewritten by a compose.
@@ -160,6 +168,15 @@ class HomeRegion(BaseModel):
             return None
         if not _RESOURCE_ID.fullmatch(value):
             raise ValueError("resource_id must be 1-256 characters")
+        return value
+
+    @field_validator("module")
+    @classmethod
+    def _shape_module(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _MODULE_ID.fullmatch(value):
+            raise ValueError(f"module {value!r} is not a module id")
         return value
 
     @field_validator("reason")
