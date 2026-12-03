@@ -619,8 +619,13 @@ def _check_schema_property(prop_schema: Any, field: str, *, depth: int) -> None:
         _check_schema_object(prop_schema, field, depth=depth)
     if prop_type == "array" and "items" in prop_schema:
         items = prop_schema["items"]
-        if not isinstance(items, dict) or items.get("type") not in _SCHEMA_TYPE_NAMES:
+        if not isinstance(items, dict):
             raise ValueError(f"{field} has an unsupported items schema")
+        # The item schema must clear the same closed-key, type and structural
+        # checks as a top-level property: an admitted array is one whose
+        # contents the host validator can actually enforce, with no depth- or
+        # key-evading constraints smuggled inside ``items``.
+        _check_schema_property(items, f"{field} items", depth=depth + 1)
 
 
 def _version_compatible(requested: str, available: str) -> bool:
@@ -677,7 +682,14 @@ class ModuleRegistry:
             for dep in parsed.dependencies:
                 self._check_dependency(parsed, dep)
             self._modules[parsed.module_id] = parsed
+            # ``_kind_defaults`` is the Home composition seam: only a
+            # representation that is actually hosted on ``home`` may seed it,
+            # so an editor- or dialog-only representation can never become the
+            # default for its kind (Home would advertise and validate a region
+            # that ``instantiate(host="home")`` refuses).
             for representation in parsed.representations:
+                if "home" not in representation.hosts:
+                    continue
                 self._kind_defaults.setdefault(
                     representation.region_kind, (parsed.module_id, representation.representation_id)
                 )

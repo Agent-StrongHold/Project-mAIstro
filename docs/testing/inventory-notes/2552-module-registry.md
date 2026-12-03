@@ -1,12 +1,18 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +63
+  packages/hive-conductor/backend/tests: +65
+  packages/maistro-core/tests: +2
 ---
 
 # Inventory note — #2552 host-owned module registry (M3-E)
 
 Sixty-three node IDs added to `packages/hive-conductor/backend/tests`, all in
-`test_module_registry.py`; no test removed or renamed.
+`test_module_registry.py`; no test removed or renamed. The salvage repair adds
+two more nodes there: `test_instantiation_enforces_a_root_level_enum_on_the_payload`
+and `test_only_home_hosted_representations_seed_region_kind_defaults`, plus two
+in `packages/maistro-core/tests/tools/test_governed_contracts.py`, for the
+honest-enumeration repair of the host validator the registry defers to (detail
+at the end).
 
 The registry (`services/module_registry.py`) is the host-owned catalog of
 first-party Workspace modules, representations and governed actions (#2552,
@@ -59,6 +65,17 @@ Coverage of the acceptance criteria, per test:
   `test_schema_rejections_for_shape_depth_and_items`,
   `test_available_gate_and_dependency_paths_report_available` covers the
   available-gate/dependency paths.
+- Array `items` refusals (salvage): `test_schema_rejections_for_shape_depth_and_items`
+  also proves an `items` schema clears the same closed-key/type/structural
+  checks as a top-level property — smuggled `minLength`, an unsupported item
+  type, and an item object requiring undeclared properties are all refused.
+  Red-before: against the pre-salvage check (`items.get("type") in
+  _SCHEMA_TYPE_NAMES` only), HEAD **admitted** the smuggled-`minLength` and
+  undeclared-required payloads (observed by running HEAD's extracted
+  `_check_schema_property` on the exact payloads); the salvage recurses
+  `items` through `_check_schema_property` so admission matches what the host
+  validator (`contracts._validate_schema_value`) actually enforces on array
+  contents.
 - Real Goal/backlog registration: `test_first_party_modules_instantiate_against_a_real_goal_and_backlog_item`
   creates a canonical Goal through `maistro.goals.sqlite_store` and a real
   backlog item through `services.backlog.create_item`, instantiates the
@@ -66,6 +83,40 @@ Coverage of the acceptance criteria, per test:
   the shared `home_layouts.save_layout` path.
 - User/Agent shared seam: `test_home_save_and_agent_compose_share_the_registry_seam`,
   `test_public_save_path_consults_the_registry`.
+
+Salvage addendum — honest Home defaults. `register()` used to seed
+`_kind_defaults` from every representation; an editor-only representation
+(`hosts=("editor",)`) could become the default for its region kind, so Home
+would advertise and validate a region that `instantiate(host="home")` refuses
+— and it would hijack the default from a later Home-hosted module via
+`setdefault`. Now only representations hosted on `home` seed the defaults.
+`test_only_home_hosted_representations_seed_region_kind_defaults` pins both
+directions. Red-before: against the pre-salvage `register()` (guard stripped
+in a temp copy, worktree untouched), the editor-only representation seeded
+`_kind_defaults["note"] == ("core.editoronly", "editor.card")` and
+`validate_regions` **accepted** a Home `note` region it cannot instantiate,
+and it kept that hijacked default even after a Home-hosted module registered;
+the current code refuses the ungoverned region and seeds the Home-hosted
+default.
+
+Salvage addendum — honest enumeration in the host validator. The registry's
+schema story leans on `maistro.tools.contracts.validate_tool_arguments`: a
+schema it admits is one the validator can enforce at instantiation. Two gaps
+closed, each with a test on both sides of the seam:
+
+- Root-level `enum` was admitted by the registry (`enum` is a closed schema
+  key) but never enforced — `validate_tool_arguments` only checked enums on
+  nested property values. Now the root object's own `enum` is checked
+  (`contracts.py` calls `_reject_wrong_enum` before the type check), proven in
+  `test_governed_contracts.py::test_root_enum_violation_refuses_and_the_permitted_value_stays_open`
+  and mirrored on the registry seam by
+  `test_module_registry.py::test_instantiation_enforces_a_root_level_enum_on_the_payload`
+  (`SchemaRejected` for the violating payload, the permitted payload instantiates).
+- A malformed `enum` declaration (not a list/tuple) crashed with `TypeError`
+  on nested values and slipped through at the root; it now refuses with a
+  typed `ToolArgumentError` — `test_malformed_enum_declaration_refuses_rather_than_admits`.
+  Red-before: HEAD's `validate_tool_arguments` **admitted** both payloads
+  (observed on HEAD-extracted code); the salvage refuses both.
 
 Red-before evidence: `test_public_save_path_consults_the_registry` fails
 against the unwired save path (with the two `_validate_module_kinds` calls

@@ -94,6 +94,31 @@ def test_default_layout_validates_against_the_production_registry() -> None:
     home_layouts._validate_module_kinds(home_layouts.default_layout().regions)
 
 
+def test_only_home_hosted_representations_seed_region_kind_defaults() -> None:
+    """An editor-only representation is no Home default and blocks no Home one."""
+    editor_only = [
+        {
+            "representation_id": "editor.card",
+            "description": "An editor-only representation.",
+            "hosts": ("editor",),
+            "region_kind": "note",
+            "resource_types": ("none",),
+        }
+    ]
+    registry = ModuleRegistry()
+    registry.register(_descriptor(module_id="core.editoronly", representations=editor_only))
+    assert "note" not in registry._kind_defaults
+    assert "note" not in registry.default_home_region_kinds()
+    with pytest.raises(IncompatibleHost, match="no registered module representation"):
+        registry.validate_regions([HomeRegion(id="r1", kind="note")])
+
+    home = ModuleRegistry()
+    home.register(_descriptor(module_id="core.editoronly", representations=editor_only))
+    home.register(_descriptor(module_id="core.homenote"))
+    assert home._kind_defaults["note"] == ("core.homenote", "test.card")
+    home.validate_regions([HomeRegion(id="r1", kind="note")])
+
+
 # --- registration refusals ----------------------------------------------------
 
 
@@ -420,6 +445,31 @@ def test_instantiation_validates_config_against_the_typed_schema() -> None:
     )
     assert instance.config == {"title": "hello"}
     assert instance.module_version == "1.0.0"
+
+
+def test_instantiation_enforces_a_root_level_enum_on_the_payload() -> None:
+    """An enum advertised on the schema's root object is enforced, not just admitted."""
+    registry = ModuleRegistry()
+    registry.register(
+        _descriptor(
+            representations=[
+                {
+                    "representation_id": "test.card",
+                    "description": "A test representation.",
+                    "hosts": ("home",),
+                    "region_kind": "note",
+                    "resource_types": ("none",),
+                    "config_schema": {"type": "object", "enum": [{"mode": "safe"}]},
+                }
+            ]
+        )
+    )
+    with pytest.raises(SchemaRejected, match="not one of the permitted values"):
+        registry.instantiate("core.testmod", "test.card", host="home", config={"mode": "unsafe"})
+    instance = registry.instantiate(
+        "core.testmod", "test.card", host="home", config={"mode": "safe"}
+    )
+    assert instance.config == {"mode": "safe"}
 
 
 def test_unavailable_module_refuses_instantiation(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -930,6 +980,59 @@ def test_schema_rejections_for_shape_depth_and_items() -> None:
                 representations=[
                     _repr_with(
                         {"type": "object", "properties": {"n": {"type": "array", "items": 4}}}
+                    )
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="unsupported key"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with(
+                        {
+                            "type": "object",
+                            "properties": {
+                                "n": {
+                                    "type": "array",
+                                    "items": {"type": "string", "minLength": 3},
+                                }
+                            },
+                        }
+                    )
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="unsupported type"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with(
+                        {
+                            "type": "object",
+                            "properties": {"n": {"type": "array", "items": {"type": "graph"}}},
+                        }
+                    )
+                ]
+            )
+        )
+    with pytest.raises(DescriptorRejected, match="requires properties it does not declare"):
+        registry.register(
+            _descriptor(
+                representations=[
+                    _repr_with(
+                        {
+                            "type": "object",
+                            "properties": {
+                                "n": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {},
+                                        "required": ["missing"],
+                                    },
+                                }
+                            },
+                        }
                     )
                 ]
             )
