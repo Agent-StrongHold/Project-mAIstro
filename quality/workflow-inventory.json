@@ -65,7 +65,7 @@
         "workflow_dispatch",
         "workflow_run"
       ],
-      "rationale": "Enqueues eligible PRs into the merge queue after a qualifying workflow_run, with a scheduled sweep and a manual entry point."
+      "rationale": "Enqueues eligible PRs into the merge queue after a qualifying workflow_run, with a scheduled sweep and a manual entry point. Refuses work-start claims (WIP:/Draft:/claim-stake titles, 'do not review yet' bodies) and holds PRs whose linked RECERT issue lacks certification evidence (#2645); on admission posts an audit note on the linked issue, and on a develop push (a merge landing) closes linked issues that carry certification evidence, citing it."
     },
     {
       "id": "ethicalcheck",

@@ -19,27 +19,35 @@ on:
 
 permissions:
   # actions: read lists recent merge-group runs so a head that already failed
-  # inside the queue is quarantined instead of re-queued every scan.
+  # inside the queue is quarantined instead of re-queued every scan. issues:
+  # write is the #2645 issue-close coupling: the admission note on a linked
+  # issue, and the merge-reconcile job's evidence-cited closes. Both run only
+  # from this trusted checkout; candidate code is never executed here.
   actions: read
   checks: read
   contents: read
+  issues: write
   pull-requests: read
   statuses: read
 
 jobs:
   published-gate:
     # A PR or merge-group completion is relevant only if Gates Ran itself
-    # completed normally. The exact published status decides admission below.
+    # completed normally. The exact published status decides admission below;
+    # for a develop push (a merge landing, #2645) the same completion decides
+    # whether the issue-close reconcile may run.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       github.event_name == 'schedule' ||
       (github.event.workflow_run.conclusion == 'success' &&
        (github.event.workflow_run.event == 'pull_request' ||
-        github.event.workflow_run.event == 'merge_group'))
+        github.event.workflow_run.event == 'merge_group' ||
+        github.event.workflow_run.event == 'push'))
     name: verify published gates-ran
     runs-on: ubuntu-latest
     outputs:
       should_enqueue: ${{ steps.status.outputs.should_enqueue }}
+      may_reconcile: ${{ steps.status.outputs.may_reconcile }}
     steps:
       - id: status
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -48,6 +56,7 @@ jobs:
             if (context.eventName === 'workflow_dispatch' ||
                 context.eventName === 'schedule') {
               core.setOutput('should_enqueue', 'true');
+              core.setOutput('may_reconcile', 'false');
               return;
             }
 
@@ -55,6 +64,7 @@ jobs:
             if (!/^[0-9a-f]{40}$/.test(sha)) {
               core.warning(`Ignoring Gates Ran event with invalid head SHA: ${sha || '<empty>'}`);
               core.setOutput('should_enqueue', 'false');
+              core.setOutput('may_reconcile', 'false');
               return;
             }
 
@@ -68,9 +78,28 @@ jobs:
               .filter(status => status.context === 'gates-ran')
               .sort((left, right) => Date.parse(left.created_at) - Date.parse(right.created_at));
             const latest = statuses.at(-1);
-            const shouldEnqueue = latest?.state === 'success';
+            const green = latest?.state === 'success';
             core.info(`gates-ran for ${sha}: ${latest?.state || 'missing'}`);
-            core.setOutput('should_enqueue', shouldEnqueue ? 'true' : 'false');
+            // A push never enqueues: it is either a protected direct push or
+            // a merge landing, and neither is a candidate for the queue.
+            const queueable = green &&
+              (context.payload.workflow_run.event === 'pull_request' ||
+               context.payload.workflow_run.event === 'merge_group');
+            core.setOutput('should_enqueue', queueable ? 'true' : 'false');
+            // The reconcile gates on the landing's structure, not on this
+            // status read: the gates-ran publisher runs only for
+            // pull_request and merge_group completions, so the squash commit
+            // a queue landing pushes to develop never carries a gates-ran
+            // status and a green check on that status could never hold --
+            // gating the reconcile on a published gates-ran status made
+            // merge-reconcile dead code. Safety is not lost with it: a
+            // develop landing is a merge-queue verification product by
+            // construction (SQUASH per .github/merge-queue.json behind
+            // branch protection), and the reconcile re-checks every guard
+            // itself -- it only closes open issues whose merged PR body
+            // cites evidence and whose closure-eligibility record agrees.
+            const mayReconcile = context.payload.workflow_run.event === 'push';
+            core.setOutput('may_reconcile', mayReconcile ? 'true' : 'false');
 
   enqueue:
     needs: published-gate
@@ -104,3 +133,34 @@ jobs:
           MERGE_QUEUE_TOKEN: ${{ steps.app-token.outputs.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: python3 scripts/check-enqueue-merge-queue.py
+
+  merge-reconcile:
+    # #2645 issue-close coupling, merge half: a Gates Ran completion on a
+    # develop push is a queue merge (or a protected direct push) landing.
+    # Close each open linked issue the merged PR certified, citing the
+    # evidence note and the verified develop SHA; never close without it --
+    # that refusal is the whole point of the reconcile (#1199-rejected
+    # pattern). A direct push that merges no PR is a no-op by construction:
+    # the reconcile matches PRs on merge_commit_sha == the pushed head.
+    needs: published-gate
+    if: >-
+      needs.published-gate.outputs.may_reconcile == 'true' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'develop'
+    name: close certified issues
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout trusted controller
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Close the issues certified merges retired, citing evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          MERGED_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 scripts/check-merge-queue-issue-reconcile.py
