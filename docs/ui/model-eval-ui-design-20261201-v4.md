@@ -324,10 +324,10 @@ applies unchanged ([§9](#9-limitations-and-threats-to-validity)). Totals,
 | Model (route) | T1 Generate | T2 Critique | T3 Spec | Total /105 | Billed output tokens | Pts / 1k tok |
 |---|---|---|---|---|---|---|
 | `commandcode/deepseek/deepseek-v4.1-flash` | 33 | 34 | 34 | **101** | 72,750 | 1.4 |
-| `openrouter/baidu/ernie-5.5-flash-preview:free` | 33 | 32 | 34 | **99** | 82,096 | 1.2 |
+| `openrouter/baidu/ernie-5.5-flash-preview:free` | 32 | 32 | 34 | **98** | 82,096 | 1.2 |
 | `commandcode/Qwen/Qwen3.8-Omni-Flash` | 27 | 33 | 31 | **91** | 19,434 | 4.7 |
 | `commandcode/Qwen/Qwen3.8-Max-Prime` | 27 | 30 | 34 | **91** | 21,140 | 4.3 |
-| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 26 | 33 | 28 | **87** | 16,554 | 5.3 |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 26 | 34 | 28 | **88** | 16,554 | 5.3 |
 
 (91 = 91 is a real tie; Omni-Flash lists above Max-Prime on the critique
 tiebreak, 33 vs 30, after generation tied 27 = 27.)
@@ -390,22 +390,22 @@ publication; the five extension rows land from the scoring round
 |---|---|---|---|---|---|---|---|
 | 1 | **qwen4-max** | qwen-dedicated | 35 | 35 | 34 | **104** | 35,459 (11,933 of it reasoning) — most expensive core battery, slowest cells (up to 254 s), all under `stop` |
 | 2 | **commandcode/deepseek-v4.1-flash** | commandcode | 33 | 34 | 34 | **101** | 72,750 (56,760 reasoning) — the extension's strongest all-rounder; generation needs a contract-stripping post-pass (ships preamble + fence + trailing tip); reasoning-heavy (32,768 reasoning tokens on T1 alone) |
-| 3 | **openrouter/ernie-5.5-flash-preview:free** | openrouter :FREE | 33 | 32 | 34 | **99** | 82,096 (67,725 reasoning) — clean-contract #2 generator and the round's best interaction spec; the single most expensive battery in the fleet |
+| 3 | **openrouter/ernie-5.5-flash-preview:free** | openrouter :FREE | 32 | 32 | 34 | **98** | 82,096 (67,725 reasoning) — clean-contract #2 generator and the round's best interaction spec; the single most expensive battery in the fleet |
 | 4 | **glm-5.4** | zai-shared | 30 | 34 | 30 | **94** | 15,585 — 90% of the leader's score for 44% of the tokens; cheapest strong generator in the fleet |
 | 4 | **qwen3.8-max** | qwen-dedicated | 26 | 34 | 34 | **94** | 22,468 — tied on total; weaker generation (T1 26), strongest non-leader spec (T3 34) |
 | 6 | **glm-5.3-flash** | zai-shared | 29 | 34 | 28 | **91** | 11,805 — 87% of the leader's score for 33% of the tokens; fastest full battery (187 s total) |
 | 7 | **commandcode/Qwen3.8-Omni-Flash** | commandcode | 27 | 33 | 31 | **91** | 19,434 — best value of the commandcode roster; zero unprompted animation by construction |
 | 8 | **commandcode/Qwen3.8-Max-Prime** | commandcode | 27 | 30 | 34 | **91** | 21,140 — spec-tier writer (T3 34) whose generation and critique leak process (planning preamble; misses the faces cluster) |
 | 9 | **qwen3.8-flash** | qwen-dedicated | 27 | 31 | 32 | **90** | 24,790 (11,410 reasoning) — the v3 runner-up drops to ninth under uniform conditions; its generation colour-coding and sub-12px metadata are real defects, not cap artifacts |
-| 10 | **openrouter/nemotron-3-ultra-550b-a55b:free** | openrouter :FREE | 26 | 33 | 28 | **87** | 16,554 — cheapest extension battery and a strong critique (33), but the weakest generation and spec of the ten |
+| 10 | **openrouter/nemotron-3-ultra-550b-a55b:free** | openrouter :FREE | 26 | 34 | 28 | **88** | 16,554 — cheapest extension battery and a strong critique (34), but the weakest generation and spec of the ten |
 
-Ranks 4–4 and 6–8, and the dense 87–94 band: ties and near-ties are real.
+Ranks 4–4 and 6–8, and the dense 88–94 band: ties and near-ties are real.
 Tiebreak applied in order: total → first-task (generation) score → critique
 score (glm-5.4 94/T1 30 over qwen3.8-max 94/T1 26; glm-5.3-flash 91/T1 29
 over Omni-Flash and Max-Prime at T1 27; Omni-Flash over Max-Prime on T2 33
-vs 30). Single-sample noise applies to any ordering inside the 87–94 band
+vs 30). Single-sample noise applies to any ordering inside the 88–94 band
 ([§9](#9-limitations-and-threats-to-validity)); the top-three ordering
-(104/101/99) is outside it.
+(104/101/98) is outside it.
 
 Per-dimension detail (score `d1·d2·d3·d4·d5·d6·d7`, rubric order; scoring
 notes with per-artifact evidence are in the job archive):
@@ -499,12 +499,17 @@ notes with per-artifact evidence are in the job archive):
   table (8/8 claims within 0.05 of recomputation); one-point loss: error
   face announces via `role="status"` (polite) where `role="alert"` is
   indicated.
-- **openrouter/ernie-5.5-flash-preview:free** — T1 `5·5·4·5·5·5·4`: clean
-  output contract, zero failing contrast pairs, neutral chips ("colour
+- **openrouter/ernie-5.5-flash-preview:free** — T1 `5·5·4·4·5·5·4`: clean
+  output contract, neutral chips ("colour
   never encodes status"), `<time datetime>` ages, 44px discipline
   throughout, the most informative stale label of all 30 artifacts ("last
   heartbeat 20m ago; current node count unverified"); the orchestrator dot
-  is near-background grey — legal, weakly discriminable. T2 `5·5·5·5·4·5·3`:
+  is near-background grey — legal, weakly discriminable. Correction (2026-12-04,
+  code review): the original pass recorded zero failing contrast pairs, but
+  the Retry button's hover state fails AA — `.ctl:hover` overrides the accent
+  background with #243040 while `.ctl-primary:hover` applies only a brightness
+  filter, leaving #0b1220 text at ≈1.40:1 (recomputed). Accessibility d4 5→4,
+  T1 33→32, total 99→98. T2 `5·5·5·5·4·5·3`:
   13/13 identified with exact ratios, but the two state-face violations are
   walled out of the ranked fixes on a defensible category reading, and the
   screen-reader harm that makes them rankable (an infinite "loading"
@@ -553,7 +558,7 @@ notes with per-artifact evidence are in the job archive):
   as execution-contract *and* unprompted animation; spinner as face-wear
   *and* perpetual animation), a critical-path summary, and a card-layout
   tradeoff that even cautions screen-reader row/column semantics;
-  replacement-colour claims imprecise but verdict-safe. T3 `4·5·3·3·4·4·4`:
+  replacement-colour claims imprecise but verdict-safe. T3 `5·5·3·3·4·4·4`:
   the round's deepest checklist discipline (faces matrix, future-timestamp
   and ghost-panel edge cases) but numeric ages are rendered monospace in
   its own §6.1 against its own §6.4 mono rule, the accent equals the
@@ -570,14 +575,14 @@ cost here. The owner chooses the tradeoff with full information.
 |---|---|---|---|---|---|
 | 1 | glm-5.3-flash | 11,805 | 91 | 7.7 | cheapest complete battery; fastest (187 s total) |
 | 2 | glm-5.4 | 15,585 | 94 | 6.0 | best quality-per-token generator |
-| 3 | nemotron-3-ultra-550b:free | 16,554 | 87 | 5.3 | cheapest extension battery; strong critique, weakest generation |
+| 3 | nemotron-3-ultra-550b:free | 16,554 | 88 | 5.3 | cheapest extension battery; strong critique, weakest generation |
 | 4 | Qwen3.8-Omni-Flash | 19,434 | 91 | 4.7 | best value on the commandcode roster |
 | 5 | Qwen3.8-Max-Prime | 21,140 | 91 | 4.3 | spec-tier quality at mid cost |
 | 6 | qwen3.8-max | 22,468 | 94 | 4.2 | same quality as glm-5.4 at +44% tokens |
 | 7 | qwen3.8-flash | 24,790 | 90 | 3.6 | most reasoning-heavy non-leader (11,410 reasoning tokens) |
 | 8 | qwen4-max | 35,459 | 104 | 2.9 | the price of the win |
 | 9 | commandcode/deepseek-v4.1-flash | 72,750 | 101 | 1.4 | 56,760 of it reasoning — a "flash" label means nothing |
-| 10 | ernie-5.5-flash-preview:free | 82,096 | 99 | 1.2 | 67,725 of it reasoning — the single most expensive battery in the fleet |
+| 10 | ernie-5.5-flash-preview:free | 82,096 | 98 | 1.2 | 67,725 of it reasoning — the single most expensive battery in the fleet |
 
 The cost ranking's bottom two rows are the quality ranking's #2 and #3 —
 the [§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)
@@ -607,8 +612,9 @@ v4's uniform no-cap it scores 104: the one lost point is a vocabulary slip
 in its own spec (`succeeded` outside the canonical terminal set) — a
 genuine, if small, law-fidelity defect of the kind the rubric exists to
 catch. The scoring round narrows its margin but not its shape: deepseek
-lands at 101 and ernie at 99, so the overall gap is now 3 points — inside
-single-sample noise ([§9](#9-limitations-and-threats-to-validity)) — yet
+lands at 101 and ernie at 98, so the gaps are now 3 points (deepseek) and 6
+(ernie) — the deepseek gap is inside single-sample noise
+([§9](#9-limitations-and-threats-to-validity)) — yet
 qwen4-max's 35/35 on generate+critique remains the fleet's only double-perfect
 shape, and the chasers buy their proximity with 56,760–67,725 reasoning
 tokens each ([§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)),
@@ -616,8 +622,8 @@ which is also the most expensive dimension to buy (§5.3).
 
 ### 5.3 The mid-field is dense and cost-dominated
 
-Seven of the ten scored models sit within 87–94, and #2/#3 sit at 99–101 —
-only 3–5 points off the lead. Their differences are role-shaped, not
+Seven of the ten scored models sit within 88–94, and #2/#3 sit at 98–101 —
+only 3–6 points off the lead. Their differences are role-shaped, not
 rank-shaped: glm-5.4 wins quality-per-token on generation (T1 30 at 10.4k
 tokens); qwen3.8-max wins spec-writing outside the leader (T3 34);
 glm-5.3-flash is the cheapest battery that does everything acceptably
@@ -732,8 +738,8 @@ T1/T3. Phase-2 model assignments should weight demonstrated face discipline
 | Role | Primary | Alternate / fallback | Rationale |
 |---|---|---|---|
 | **Research synthesis** (spec-style prose) | **qwen4-max** | **deepseek-v4.1-flash**; **ernie-5.5-flash** for interaction-heavy specs; qwen3.8-max as the cheap prose fallback | Five models now write 34/35 specs (qwen4-max, qwen3.8-max, deepseek, ernie, Max-Prime) — spec quality is saturated one tier below the leader; qwen4-max takes the role on its T2 35 + total. deepseek's spec shipped the program's most precise contrast table (8/8 exact); ernie's the best interaction design; qwen3.8-max delivers T3 34 at 6,494 tokens. |
-| **Generation** (HTML/CSS surfaces) | **qwen4-max** for flagship surfaces; **ernie-5.5-flash** as the new #2 generator where its 82k-token cost is budgeted; **glm-5.4** for bulk | deepseek-v4.1-flash (T1 33 — requires a contract-stripping post-pass); nemotron-3-ultra as budget filler (26) | qwen4-max's T1 35 is still the only perfect generation cell. ernie's T1 33 is the best clean-contract generation measured outside the leader (neutral chips, zero failing contrast pairs, semantic `<time>` ages). glm-5.4's T1 30 at 10.4k tokens remains the best cost-quality bulk generator. deepseek matches ernie's 33 but breaks the output contract three ways — wrap it or strip it. |
-| **Critique** (rule-mapping reviews) | **glm-5.3-flash** for volume; **qwen4-max** where the last point gates a release | deepseek-v4.1-flash (34) as the premium critic; nemotron-3-ultra (33) as the cheap alternate | Critique is saturated across both rounds: eight of ten models score 31–35, the leader's 35 costs 6,385 tokens, and glm-5.3-flash's 34 cost 1,862. deepseek's T2 (34, exact ratios, honest adjacent-violation framing) is the best premium critic; nemotron's 33 is the cheapest full critique of the extension. |
+| **Generation** (HTML/CSS surfaces) | **qwen4-max** for flagship surfaces; **ernie-5.5-flash** as the new #2 generator where its 82k-token cost is budgeted; **glm-5.4** for bulk | deepseek-v4.1-flash (T1 33 — requires a contract-stripping post-pass); nemotron-3-ultra as budget filler (26) | qwen4-max's T1 35 is still the only perfect generation cell. ernie's T1 32 is the best clean-contract generation measured outside the leader (neutral chips, semantic `<time>` ages); its one recorded AA failure is a hover-state miss — the Retry button recomputes ≈1.40:1 on hover — fixable with a one-line `.ctl-primary:hover` background, so the recommendation stands. glm-5.4's T1 30 at 10.4k tokens remains the best cost-quality bulk generator. deepseek scores 33 to ernie's 32 but breaks the output contract three ways — wrap it or strip it. |
+| **Critique** (rule-mapping reviews) | **glm-5.3-flash** for volume; **qwen4-max** where the last point gates a release | deepseek-v4.1-flash (34) as the premium critic; nemotron-3-ultra (34) as the cheap alternate | Critique is saturated across both rounds: nine of ten models score 31–35 (five at 34), the leader's 35 costs 6,385 tokens, and glm-5.3-flash's 34 cost 1,862. deepseek's T2 (34, exact ratios, honest adjacent-violation framing) is the best premium critic; nemotron's 34 is the cheapest full critique of the extension. |
 | **Not recommended** | `commandcode/claude-fable-5`, `commandcode/claude-fable-5.1`, `commandcode/z-ai/glm-5.2-fast` (upstream rejections); **qwen3.8-flash for generation** (90/105 with reproduced floor/contrast/colour-grammar defects) | — | The three rejecting names still require provider/route work ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03), [§5.5](#55-the-commandcode-pool-is-partly-servable-core-round-verdict-corrected)). |
 
 If exactly one operational default must be picked today: **qwen4-max** for
@@ -802,7 +808,7 @@ V4B-14, V4B-21, V4B-23; output-contract breaches preserved as evidence):
 
 - [qwen4-max — task1 (ranked #1; monochrome shape-coded chips, evidence ledger)](model-eval-samples-20261201-v4/qwen4-max-task1.html)
 - [commandcode/deepseek-v4.1-flash — task1 (#2; monochrome chips, every pair passes; preamble + fence + trailing tip preserved)](model-eval-samples-20261201-v4/commandcode-deepseek-v4.1-flash-task1.html)
-- [openrouter/ernie-5.5-flash-preview:free — task1 (#3; clean contract, zero failing pairs, semantic `<time>` ages)](model-eval-samples-20261201-v4/openrouter-ernie-5.5-flash-preview-task1.html)
+- [openrouter/ernie-5.5-flash-preview:free — task1 (#3; clean contract, hover-state AA miss corrected, semantic `<time>` ages)](model-eval-samples-20261201-v4/openrouter-ernie-5.5-flash-preview-task1.html)
 - [glm-5.4 — task1 (#4; first complete generation, dark console; 34px anchor noted)](model-eval-samples-20261201-v4/glm-5.4-task1.html)
 - [qwen3.8-max — task1 (#4; professional but muted-text AA failures)](model-eval-samples-20261201-v4/qwen3.8-max-task1.html)
 - [glm-5.3-flash — task1 (#6; disciplined floors; status-hue dilution)](model-eval-samples-20261201-v4/glm-5.3-flash-task1.html)
@@ -836,7 +842,7 @@ archives (prose artifacts ~8–32 KB each) and are available on request.
    cases; claims of exact equality were graded on precision
    ([§4.1](#41-quality-ranking-primary)).
 3. **Single sample per cell, `temperature 0.2`.** Totals carry one-sample
-   noise; the 87–94 band (seven models) is inside plausible noise and any
+   noise; the 88–94 band (seven models) is inside plausible noise and any
    ordering there is directional, not decisive — and so is the leader's
    3-point margin over #2. What separates qwen4-max structurally is its
    shape (the fleet's only 35/35 on generate + critique), not the total
