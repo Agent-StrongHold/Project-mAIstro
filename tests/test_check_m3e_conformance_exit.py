@@ -225,6 +225,24 @@ def test_empty_claims_lists_every_requirement(gate, exit_ready_tree):
         assert any(required in finding for finding in findings), required
 
 
+@pytest.mark.parametrize("claim_name", gate_module.REQUIRED_CLAIMS)
+@pytest.mark.parametrize("malformed", [None, [], "", 0, False])
+def test_non_object_required_claim_rejects_closure_in_cli(
+    gate, exit_ready_tree, tmp_path, capsys, claim_name, malformed
+):
+    # Start with otherwise complete claims so unrelated missing evidence cannot
+    # hide the bypass: key presence alone must not skip a required validator.
+    claims = _full_claims(exit_ready_tree)
+    claims[claim_name] = malformed
+    path = tmp_path / "malformed-claim.json"
+    path.write_text(json.dumps(_ledger(claims=claims)))
+
+    assert gate.main(["--ledger", str(path), "--root", str(exit_ready_tree)]) == 1
+    output = capsys.readouterr().out
+    assert f"exit claim {claim_name!r} must be an object" in output
+    assert "closure claim substantiated" not in output
+
+
 def test_missing_ci_conclusion_rejects_journey(gate, exit_ready_tree):
     claims = _full_claims(exit_ready_tree)
     claims["browser-journeys"]["journeys"]["first-run"]["evidence"]["ci"]["conclusion"] = "skipped"

@@ -333,6 +333,8 @@ def validate(ledger: dict[str, Any], root: Path) -> list[str]:
     for required in REQUIRED_CLAIMS:
         if required not in claims:
             findings.append(f"exit claim missing required acceptance claim: {required!r}")
+        elif not isinstance(claims[required], dict):
+            findings.append(f"exit claim {required!r} must be an object")
     _CHECKS = {
         "nav-gate": _nav_findings,
         "owner-html-fixture": _owner_html_findings,
