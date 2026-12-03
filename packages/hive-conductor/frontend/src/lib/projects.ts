@@ -8,7 +8,7 @@
  * tree before anything renders as if it were real.
  */
 
-import { apiDelete, apiGet, apiPatch, apiPost } from "./api";
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "./api";
 
 export type Project = {
   project_id: string;
@@ -52,7 +52,37 @@ export function projectPath(workspaceId: string, projectId: string): string {
 }
 
 async function getProject(path: string): Promise<Project> {
-  return apiGet<Project>(path);
+  const data = await apiGet<unknown>(path);
+  return asProject(data);
+}
+
+/** Runtime shape guards: a Project exists here only in the canonical shape.
+ * A malformed answer (a proxy SPA-fallback, a stub answering `{}`) must
+ * surface as a failed read — the strip's error state, the host's refusal —
+ * never as a tab or a page rendered from a shape nobody produced (#2553:
+ * no fake frontend ids, and no crash taking the shell down with it). */
+function isProjectShape(value: unknown): value is Project {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    typeof (value as Project).project_id === "string" &&
+    typeof (value as Project).workspace_id === "string" &&
+    typeof (value as Project).name === "string"
+  );
+}
+
+function asProject(value: unknown): Project {
+  if (!isProjectShape(value)) {
+    throw new ApiError("Project store returned a malformed project", 502, "projects");
+  }
+  return value;
+}
+
+function asProjectArray(value: unknown): Project[] {
+  if (!Array.isArray(value)) {
+    throw new ApiError("Project store returned a malformed project list", 502, "projects");
+  }
+  return value.map(asProject);
 }
 
 /** The Workspace's canonical Root Project — the tab strip's anchor. */
@@ -70,17 +100,25 @@ export function getProjectById(workspaceId: string, projectId: string): Promise<
 }
 
 /** Direct children of one Project — the tabs beneath the Root anchor. */
-export function getProjectChildren(workspaceId: string, projectId: string): Promise<Project[]> {
-  return apiGet<Project[]>(
+export async function getProjectChildren(
+  workspaceId: string,
+  projectId: string,
+): Promise<Project[]> {
+  const data = await apiGet<unknown>(
     `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/children`,
   );
+  return asProjectArray(data);
 }
 
 /** Root-first ancestry for the host's context breadcrumb. */
-export function getProjectLineage(workspaceId: string, projectId: string): Promise<Project[]> {
-  return apiGet<Project[]>(
+export async function getProjectLineage(
+  workspaceId: string,
+  projectId: string,
+): Promise<Project[]> {
+  const data = await apiGet<unknown>(
     `/v1/workspaces/${encodeURIComponent(workspaceId)}/projects/${encodeURIComponent(projectId)}/lineage`,
   );
+  return asProjectArray(data);
 }
 
 /** Create a generic Project — a named scope under an existing parent.

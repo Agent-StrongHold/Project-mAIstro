@@ -44,5 +44,18 @@ the Workspace rename never forking the Root Project.
 
 Frontend behavior (tab strip, Project host deep-link page, landing-restore
 of Project paths) is exercised by `tsc`, the ESLint ratchet, and the
-keyboard-control check in this branch; browser-level proof via Playwright
-needs the composed stack and is not part of this delta.
+keyboard-control check in this branch, plus browser-level proof in the new
+`tests/e2e/project-tabs.spec.ts` (Playwright, runs in CI's
+`hive-conductor-e2e-ui` job): five browser+API specs against the real
+composed stack — create/select/rename with the canonical API cross-checked,
+a foreign id refusing in both the browser and the API, a deleted Project's
+tab disappearing while its deep link stays dead, two Projects in one
+Workspace alternating rapidly with each host showing its own id, and
+recent-return restore landing on the last Project under the #1050 contract
+(with the restore-aggressiveness band pinned as the test's own input and
+put back, so shared stacks carrying `off` stay correct). Tab lookups are
+scoped to the Projects tablist with `exact` names: the Workspace strip is a
+sibling tablist, and substring tab matching makes any "Root…" workspace tab
+a strict-mode ambiguity that is a test bug, not a product one. The suite is
+Playwright-collected, not pytest-collected, so it adds no row to the
+`check-suite-inventory` counts above.

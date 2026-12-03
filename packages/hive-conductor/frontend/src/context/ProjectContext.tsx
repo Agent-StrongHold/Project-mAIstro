@@ -89,6 +89,11 @@ export function ProjectProvider({ children: kids }: { children: ReactNode }) {
   // Each in-flight tree read carries a sequence number; only the newest one
   // may commit — the same rule the Workspace tab strip already applies.
   const loadSeq = useRef(0);
+  // Which Workspace the tree currently on screen belongs to. A switch must
+  // clear the previous Workspace's tabs immediately: tabs the user could
+  // still click from a Workspace they just left are a stale context offered
+  // as the current one (#2553 working-context isolation).
+  const loadedForRef = useRef<string | null>(null);
 
   const commit = useCallback(
     (seq: number, anchor: Project, kidsList: Project[]) => {
@@ -118,7 +123,7 @@ export function ProjectProvider({ children: kids }: { children: ReactNode }) {
         setStatus("idle");
         return;
       }
-      setStatus((current) => (current === "ready" ? current : "loading"));
+      setStatus((current) => (current === "ready" && loadedForRef.current === workspaceId ? current : "loading"));
       try {
         const anchor = await getRootProject(workspaceId);
         const kidsList = await getProjectChildren(workspaceId, anchor.project_id);
@@ -139,6 +144,12 @@ export function ProjectProvider({ children: kids }: { children: ReactNode }) {
     // work in an effect here; the sequence guard above does the rest.
     let cancelled = false;
     const workspaceId = activeWorkspaceId;
+    if (loadedForRef.current !== workspaceId) {
+      loadedForRef.current = workspaceId;
+      setRoot(null);
+      setProjectChildren([]);
+      setStatus(workspaceId ? "loading" : "idle");
+    }
     (async () => {
       if (cancelled) return;
       await loadTree(workspaceId);
