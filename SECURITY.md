@@ -152,12 +152,14 @@ docstring for what it cannot check):
 | Rate limiter window / burst window | 60 s / 1 s | `security/rate_limiter.py` (`self._window`, `self._burst_window`) | Sliding-window + burst limiting per key |
 | Rate limiter key eviction age | 300 s | `security/rate_limiter.py` (`_KEY_EVICTION_AGE_S`) | Bounds in-memory key table growth |
 | Circuit breaker defaults | N=5 failures / W=60s window / T=30s cooldown | ADR-038 §2 (implemented in `resilience/`) | Per-upstream-dependency failure isolation |
+| Active root Runs per principal / per Workspace | 8 / 32 | `runs/concurrency.py` (`RunConcurrencyLimits`), enforced inside every `RunStore.create_run` (#1182) | One principal or Workspace cannot hold all execution capacity; WAITING/PAUSED hold no slot and a refused admission is backpressure, not a failure |
 | Secret-redaction entropy fallback | 4.0 bits/char, over runs of 32 chars or more | `security/redact.py` (`_ENTROPY_BITS_PER_CHAR_THRESHOLD`, `_MIN_SECRET_LENGTH`), ADR-064, installed by `security/log_redaction.py` | 30+ named patterns plus this fallback for unknown key formats, merged in a single span pass. Scrubs API keys, JWTs, private-key blocks, connection strings, etc. **Operative on both log pipelines** — every stdlib handler (Conductor + uvicorn) and the structlog processor chain (`maistro-server`), covering `%`-args and exception tracebacks. `/health` reports `log_redaction_active`. It does **not** cover anything that bypasses logging — `print()`, an HTTP response body, or a value written straight to disk |
 
 ### Configurable limits and their enforced floors
 
-Six of the caps above are deployment policy rather than code constants
-(`SPEC-082226-2a10`, `security/resource_policy.py`). **The shipped default and the
+Eight of the caps above are deployment policy rather than code constants
+(`SPEC-082226-2a10`, `security/resource_policy.py`; the governed values live in
+`quality/security-resource-floors.json`). **The shipped default and the
 enforced floor are the same number** — the value the engine has always shipped is
 also the weakest one it will accept. Tightening is always allowed; crossing the
 floor in the weakening direction fails `Settings` validation at startup, naming
@@ -171,6 +173,15 @@ the setting and the override that would permit it.
 | `RATE_LIMIT_BURST` | 10 | smaller | `security/rate_limiter.py` |
 | `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | 5 | smaller | `agents/circuit_breaker.py` (LLM provider) |
 | `CIRCUIT_BREAKER_RECOVERY_TIMEOUT_S` | 60.0 | **larger** | `agents/circuit_breaker.py` (LLM provider) |
+| `MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL` | 8 | smaller | `runs/concurrency.py`, at `RunStore.create_run` (#1182) |
+| `MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE` | 32 | smaller | `runs/concurrency.py`, at `RunStore.create_run` (#1182) |
+
+`MAX_ACTIVE_ROOT_RUNS_SYSTEM` is the opt-in system-wide admission ceiling beside
+the two governed per-principal and per-Workspace floors: unset is the baseline,
+so configuring it can only tighten admission and it is not a floor. The
+ceilings are *admission* limits — they bound how much concurrent root-Run
+work one tenant may hold — and they compose with the *runtime* limits above
+and the *deployment* ceilings below rather than replacing either.
 
 Recovery timeout is the one that inverts: a shorter cooldown reopens the circuit
 to a failing provider sooner, so *larger* is the safer direction.
@@ -194,6 +205,35 @@ its floor, and it exists for development and deliberate unsafe deployments.
 not a flag another subsystem might set for unrelated reasons. Non-positive values
 are rejected in every mode, unsafe included.
 
+#### Defaults, enforced minima, and what no override grants
+
+The three layers are told apart by what an operator may do to each:
+
+- **Application defaults** (request/webhook body, rate limit and burst, LLM
+  circuit breaker): tighten freely; loosen only with the explicit unsafe override
+  above, which is a development posture and must not certify a release.
+- **Admission ceilings** (active root Runs per principal and per Workspace): the
+  same rule — lower freely, raise only with the override. The system-wide ceiling
+  is opt-in and can only tighten.
+- **Deployment ceilings** (`mem_limit`, `memswap_limit`, `pids_limit`, `cpus` on
+  every service of the supported Compose profiles, #862): tuned only within the
+  checked safety ranges of `scripts/check-compose-resources.py`. **No supported
+  profile offers an override that removes a container ceiling or makes it
+  effectively unbounded**; an operator who wants that is outside the support
+  contract, not configuring a flag. See
+  [`docs/install/resource-containment.md`](docs/install/resource-containment.md)
+  for the per-role values, the OOM/restart semantics, and the distinction between
+  a security containment ceiling and performance tuning.
+
+The release soak record (`scripts/soak-compose-pressure.py --output`, run by the
+`soak-pressure` workflow for #860) carries all three: the replayed deployment
+`ceiling`, plus `resource_floors.application` and `resource_floors.admission`
+resolved from the same profile's environment through the engine's own
+`Settings` defaults and startup validation, so the evidence states what the
+stack enforces rather than only what the Compose text says. A profile whose
+environment would run below a floor without the override, or would be refused
+at startup, fails that driver closed.
+
 The anonymous health endpoints intentionally return only liveness/readiness
 status. The secured metrics interface and deployment policy are documented in
 [`docs/security/metrics-endpoint.md`](docs/security/metrics-endpoint.md); do
@@ -216,17 +256,21 @@ carries a valid admin-scoped bearer token against an auth-enabled deployment.
 Every other caller gets the status-only minimal contract, because `/health`
 is unauthenticated and exempt from rate limiting, and dependency/policy/backend
 detail helps an attacker size an attack.
-The same admin-gated response carries `container_limits`: the cgroup v2 memory,
+The same admin-gated response carries `run_concurrency_limits` (the effective
+per-principal, per-Workspace and opt-in system admission ceilings beside the
+governed floors) and `container_limits`: the cgroup v2 memory,
 PID and CPU ceilings set at the hierarchy root. Under a private cgroup
 namespace, which is the Docker/containerd default on v2 hosts, that root is the
 container's own cgroup. `"unbounded"` means no limit is set at that level,
 though an enclosing cgroup may still impose one. `"unknown"` means nothing
 readable is there: cgroup v1, a non-namespaced host-root view, or unparseable
 content. Deployment capacity helps an attacker size a resource-exhaustion
-attempt, so `container_limits` — like the rest of the detailed payload — is
+attempt, so both — like the rest of the detailed payload — are
 withheld from non-admin callers, and an auth-disabled deployment serves the
 minimal contract to everyone. The engine reports these values but does not
-enforce them, and the supported Compose profiles do not set them yet (#862).
+enforce them; the supported Compose profiles set them (#862), and
+`container_limits` is how an operator confirms the running container actually
+received them.
 
 ### Gaps against Stronghold's inventory
 
@@ -421,8 +465,9 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    [`docs/security/SANDBOX-SUPPORT-MATRIX.md`](docs/security/SANDBOX-SUPPORT-MATRIX.md); the
    M2-B1 reconciliation of this lane is recorded in
    [`docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md`](docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md).
-9. **The configurable floors cover six limits, not every cap in the inventory.** Request/webhook
-   body size, rate limit and burst, and the LLM circuit breaker's threshold and recovery timeout
+9. **The configurable floors cover eight limits, not every cap in the inventory.** Request/webhook
+   body size, rate limit and burst, the LLM circuit breaker's threshold and recovery timeout,
+   and the per-principal/per-Workspace active-root-Run ceilings
    are deployment policy with an enforced floor (see *Configurable limits and their enforced
    floors* above). Everything else in the inventory — the Warden scan window and pattern timeout,
    skill body size, the learning-store caps, tool-result truncation, the grant TTLs, ADR-038's
