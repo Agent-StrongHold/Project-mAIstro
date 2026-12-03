@@ -14,6 +14,26 @@ model ran the identical battery under the identical no-cap budget, so the
 ranking below is directly comparable across all five models. No production
 code is changed by this document. Phase 2/3 remain not started in this lane.
 
+> **Status of this document (repair round, 2026-12-03): LEADERBOARD
+> PROVISIONAL — DO NOT LOCK PHASE-2 ASSIGNMENTS FROM §4/§6 YET.** The issue
+> body's model roster was expanded *after* the v4 run executed (captured body
+> 3,446 chars at 2026-12-03T13:36:30Z → 4,940 chars at 14:50:02Z): codex moved
+> from EXCLUDED to included (quota reset), commandcode from 3 names to the full
+> 7-model roster, and four pools were added outright (openrouter `:FREE`, the go
+> pool, `nous`/`google`/`kilo`, and a renamed groq route). This repair round
+> re-verified **every** route in the current roster live ([§2.1](#21-infrastructure-premises-verified-live-not-assumed)),
+> found **8 reachable models the original run never attempted**, executed the
+> byte-identical v4 battery on 7 of them (15/15 cells `finish_reason=stop`,
+> [§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker)),
+> and hit the issue's 300k circuit breaker, which refused the last 6 cells.
+> The 15 new artifacts are archived under opaque blind ids with mechanical
+> audits already computed; their **rubric scoring is the remaining Phase-1
+> work** ([§10](#10-phase-gate)). Two claims in the original v4 text were
+> falsified by that live evidence and are corrected here in place: the
+> commandcode pool is **not** unservable (4 of 7 roster routes answer), and
+> codex is **not** excluded by the issue any more (its routes are instead
+> unconfigured upstream).
+
 ## 1. Mission
 
 Identical UI-design prompt battery across every reachable model in the
@@ -34,8 +54,10 @@ v4 changes from v3, exactly as ordered by the owner:
 
 1. **No output cap.** Requests carry **no `max_tokens` parameter at all**;
    every model runs to its own maximum. A scoreable artifact requires
-   `finish_reason=stop`. Every one of the 15 scored cells finished `stop` —
-   zero truncations fleet-wide for the first time in this eval program
+   `finish_reason=stop`. Every one of the 15 cells of the core v4 round
+   finished `stop`, and so did all 15 cells of the repair-round extension
+   ([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker))
+   — zero truncations fleet-wide for the first time in this eval program
    ([§3](#3-what-actually-ran)). *Documented interpretation:* the gateway's
    `/v1/models` publishes no per-model max-output metadata, so "the model's
    own maximum" was implemented by omitting the parameter (the provider's
@@ -59,9 +81,17 @@ Uniform knobs, unchanged from v2/v3: `temperature 0.2`, `reasoning_effort
 low` on every call, serial per pool, 429 → pause pool (never triggered).
 
 **Circuit breaker:** eval-total ≤ 300,000 billed output tokens per the
-issue body. Actual: **110,107** (37% of the breaker; never approached).
+issue body. Core v4 round: **110,107** (37%). Repair-round extension:
+**+211,974**, for an eval total of **322,081** — the breaker engaged during
+the extension and refused the final 6 cells as `PARTIAL-BUDGET`
+([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker)).
+The 2,803-token threshold crossing plus one 19,278-token cell that was
+already in flight when the threshold was crossed account for the 7% overshoot:
+the breaker is checked *before* each call, and the two pool chains ran in
+parallel, so cells launched legally below the line still billed. No call was
+launched after the breaker tripped.
 **zai allowance:** ≤ 12 calls; actual 6 (3 × `glm-5.4`, 3 ×
-`glm-5.3-flash`).
+`glm-5.3-flash`) — untouched by the extension (no zai route was called).
 
 ### 2.1 Infrastructure premises, verified live (not assumed)
 
@@ -73,14 +103,58 @@ issue body. Actual: **110,107** (37% of the breaker; never approached).
 - **Gateway timeout 600s** (`litellm_settings.request_timeout: 600`,
   `num_retries: 2` in the live mounted config) — verified before the run;
   the premise v3's run established still holds.
-- **Pool catalog checks (verified live this round):** `/v1/models` exposes
+- **Pool catalog checks (core v4 round):** `/v1/models` exposes
   the five scored models; `groq/gpt-oss-120b` is absent from the catalog
   (only `groq/llama-3.3-70b-versatile`); the local llama.cpp endpoint
   (`127.0.0.1:11436`) serves only `inkling-2-mini` — no qwen3.8-27b.
   The `commandcode/*` wildcard route lists only OpenAI-catalog names —
-  none of the three issue-named commandcode models appear, and direct
+  none of the three then-named commandcode models appear, and direct
   calls confirm the upstream rejections ([§3](#3-what-actually-ran)).
-- **codex pool:** EXCLUDED per issue (weekly 88%).
+- **codex pool:** treated as EXCLUDED by the core v4 round on the roster text
+  then current ("EXCLUDED (weekly 88%)"). **Corrected in this repair round:**
+  the governing body now reads "quota RESET — now included, ≤3 calls each,
+  ≤12 total". All four named `openai-codex/*` routes were probed live and
+  every one rejects with `litellm.BadRequestError: LLM Provider NOT provided`
+  — the `openai-codex/` prefix is not configured on this gateway at all
+  ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)).
+  Codex is therefore UNAVAILABLE for a gateway-routing reason, not an
+  eval-lane exclusion; adding the route is provider/gateway work.
+
+### 2.1.1 Repair-round live re-verification of the current roster (2026-12-03)
+
+Every model named by the *current* issue body was checked twice: against the
+live catalog (`GET /v1/models`, 701 routes) and, because wildcard routes do not
+populate that listing (the v3 lesson), with a one-line direct reachability probe
+through the gateway (`probe_routes.py`, 26 probes, 154 completion tokens total,
+verbatim errors in the job archive's `probe-log.jsonl`). Probes are not battery
+cells: no prompt from `prompts.py` was sent and nothing here was scored.
+
+| Route (issue-named) | Catalog | Direct probe | Disposition |
+|---|---|---|---|
+| `glm-5.4`, `glm-5.3-flash` (zai) | present | not re-probed (scored in the core round; zai ≤12 budget) | SCORED (core v4) |
+| `qwen4-max`, `qwen3.8-max`, `qwen3.8-flash` | present | not re-probed (scored) | SCORED (core v4) |
+| `commandcode/Qwen/Qwen3.8-Max-Prime` | absent (wildcard) | **HTTP 200** | **RAN in extension** |
+| `commandcode/Qwen/Qwen3.8-Omni-Flash` | absent (wildcard) | **HTTP 200** | **RAN in extension** |
+| `commandcode/deepseek/deepseek-v4.1-flash` | absent (wildcard) | **HTTP 200** | **RAN in extension** |
+| `commandcode/xiaomi/mimo-v2.6-flash` | absent (wildcard) | **HTTP 200** | reachable — `PARTIAL-BUDGET` (breaker) |
+| `commandcode/claude-fable-5` | absent | HTTP 400 `must be called via /provider/v1/messages (Anthropic Messages shape)` | UNAVAILABLE on this gateway posture |
+| `commandcode/claude-fable-5.1` | absent | HTTP 400 `Model "claude-fable-5.1" is not supported on this endpoint` | UNAVAILABLE |
+| `commandcode/z-ai/glm-5.2-fast` | absent | HTTP 400 `Model "z-ai/glm-5.2-fast" is not supported on this endpoint` | UNAVAILABLE |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | **present** | **HTTP 200** | **RAN in extension** |
+| `openrouter/baidu/ernie-5.5-flash-preview:free` | **present** | **HTTP 200** | **RAN in extension** |
+| `openrouter/particle-ai/particle-1:free` | absent | **HTTP 200** | reachable — `PARTIAL-BUDGET` (breaker) |
+| `openrouter/moonshotai/kimi-k3.1-pro` (go pool) | absent | **HTTP 200** | reachable — **NOT RUN**, policy hold ([§2.2](#22-documented-interpretations-record-not-drift)) |
+| `opencode/grok-4.7`, `minimax-m2.7`, `claude-haiku-5-5`, `gpt-6-luna`, `mimo-v2.6-pro`, `deepseek-v4.1-flash` (go pool ×6) | absent (no `opencode/` prefix) | HTTP 400 ×6 `LLM Provider NOT provided` | UNAVAILABLE (route prefix unconfigured) |
+| `openai-codex/gpt-6.2-sol`, `gpt-6.1-terra`, `gpt-6.2-astra`, `gpt-6-luna` (codex ×4) | absent (no `openai-codex/` prefix) | HTTP 400 ×4 `LLM Provider NOT provided` | UNAVAILABLE (route prefix unconfigured) |
+| `groq/openai/gpt-oss-120b` | absent | **HTTP 401** `GroqException - {"message":"Invalid API Key"}` | UNAVAILABLE (upstream credential invalid). The core round's "absent from catalog" note covered the older route name `groq/gpt-oss-120b`; the renamed route resolves to a groq deployment whose key the gateway rejects. |
+| `nous/deepseek-v4.1-flash-1017` | absent | HTTP 400 `LLM Provider NOT provided` | UNAVAILABLE (issue already anticipated "UNAVAILABLE if unroutable") |
+| `gemini/gemma-4-31b-it` | absent | **HTTP 500** `Missing Gemini API key. Set the GEMINI_API_KEY or GOOGLE_API_KEY environment variable.` | UNAVAILABLE (no upstream credential) |
+| `kilo/nvidia/nemotron-3.5-lightning` | absent | HTTP 400 `LLM Provider NOT provided` | UNAVAILABLE |
+| `qwen3.8-27b-local` (llama.cpp) | absent from gateway | gateway HTTP 400 `LLM Provider NOT provided`; `127.0.0.1:11436/v1/models` re-checked live and still serves only `inkling-2-mini` | UNAVAILABLE (endpoint exists, model does not) |
+
+Net: of the 28 issue-named routes outside the five already-scored models,
+**8 answer live**. That is the material correction this repair round makes to
+the fleet-coverage picture.
 
 ### 2.2 Documented interpretations (record, not drift)
 
@@ -98,7 +172,24 @@ issue body. Actual: **110,107** (37% of the breaker; never approached).
   outage mid-run (below) consumed 6 ids on transport failures that were
   later re-run, and the pool was extended to 30 (deterministic shuffle
   extension, already-consumed ids never reassigned). 24 of 30 ids were
-  consumed; the map records every consumption.
+  consumed; the map records every consumption. The repair-round extension
+  used a **fresh id range** (`V4B-01`…`V4B-24`, same seed 26194, own
+  `blind-map-v4b.json`) so no consumed `V4-xx` id could be reused.
+- **Roster expansion discovered mid-repair.** The battery was executed against
+  the roster text current at run time; the body was edited afterwards. Rather
+  than re-run the five scored models (identical prompts, identical knobs —
+  nothing about them changed), this round extends coverage to the routes the
+  new text added and corrects every claim the new evidence falsifies.
+- **`openrouter/moonshotai/kimi-k3.1-pro` — reachable, deliberately NOT run.**
+  The issue files it under the *go pool (monthly allowance)*, but the only
+  gateway route for it is the `openrouter/` credential, and the binding owner
+  policy on that credential is ":FREE only — the paid balance must never be
+  spent". The route carries no `:free` suffix, so a full battery would spend
+  the protected balance. One 1-token-class reachability probe was sent (part of
+  the 154 probe tokens, disclosed here); the 3-cell battery is held for an
+  owner routing decision (either a `:free`/go-pool route, or an explicit
+  exception). This is the only issue-named reachable route left unrun for a
+  policy reason rather than a budget one.
 
 ### 2.3 Gateway outage during the run (recorded, worked around, not a model result)
 
@@ -148,10 +239,70 @@ skips):
   provider directly would violate the issue's binding "route ALL calls
   through the fleet gateway". → **UNAVAILABLE on this gateway posture**.
 
-Fleet availability summary for v4: **5 named models scored (all complete,
-15/15 cells `stop`, 0 PARTIAL)**, 3 commandcode routes UNAVAILABLE (with
-9-cell recorded upstream-error evidence), groq `gpt-oss-120b` absent
-(verified live), local qwen3.8-27b absent (verified live), codex EXCLUDED.
+Fleet availability summary for the **core v4 round** (roster as it read at run
+time): 5 named models scored (all complete, 15/15 cells `stop`, 0 PARTIAL),
+3 then-named commandcode routes UNAVAILABLE (with 9-cell recorded
+upstream-error evidence), groq `gpt-oss-120b` absent, local qwen3.8-27b absent,
+codex excluded by the roster text. **That summary is incomplete against the
+current roster** — see [§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)
+and [§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker).
+
+### 3.1 Repair-round extension: 15 new cells executed, 6 refused by the breaker
+
+The current roster's 8 live-but-unrun routes were re-checked
+([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03))
+and 7 of them ran the **byte-identical** battery under the identical v4 posture
+(`prompts.py` sha256 `679e6e55…` re-verified in the extension workspace before
+the first call; no `max_tokens`; `temperature 0.2`; `reasoning_effort low`;
+serial within each pool, the two pools in parallel chains; 429 → pause pool —
+never triggered). The eighth (`kimi-k3.1-pro`) is held on the openrouter
+`:FREE`-only policy ([§2.2](#22-documented-interpretations-record-not-drift)).
+
+15 of 21 attempted cells completed, **all 15 with `finish_reason=stop`** (zero
+truncations, zero empty artifacts, zero self-identifying outputs). The remaining
+6 were refused by the 300k circuit breaker before any call was made and are
+recorded as `PARTIAL-BUDGET` — protocol-legal, not a model result.
+
+| Model (route) | Pool | T1 / T2 / T3 latency | T1 / T2 / T3 billed output tokens (reasoning) | finish | Chars delivered | Blind ids |
+|---|---|---|---|---|---|---|
+| `commandcode/Qwen/Qwen3.8-Max-Prime` | commandcode | 86 / 35 / 60 s | 10,602 (1,024) / 3,685 (1,024) / 6,853 (1,024) = **21,140** | stop ×3 | 30,549 / 10,782 / 18,793 | V4B-21/06/13 |
+| `commandcode/Qwen/Qwen3.8-Omni-Flash` | commandcode | 199 / 81 / 117 s | 5,946 (1,024) / 5,236 (1,024) / 8,252 (421) = **19,434** | stop ×3 | 14,433 / 17,079 / 25,606 | V4B-23/05/22 |
+| `commandcode/deepseek/deepseek-v4.1-flash` | commandcode | 252 / 92 / 145 s | 42,243 (32,768) / 11,229 (9,303) / 19,278 (14,689) = **72,750** | stop ×3 | 32,308 / 8,182 / 15,775 | V4B-03/15/24 |
+| `commandcode/xiaomi/mimo-v2.6-flash` | commandcode | — | — | **PARTIAL-BUDGET ×3** | — | not allocated |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | openrouter :FREE | 293 / 183 / 117 s | 6,860 (604) / 6,149 (3,397) / 3,545 (331) = **16,554** | stop ×3 | 18,980 / 9,731 / 10,790 | V4B-04/18/01 |
+| `openrouter/baidu/ernie-5.5-flash-preview:free` | openrouter :FREE | 170 / 133 / 62 s | 41,819 (34,591) / 26,674 (24,248) / 13,603 (8,886) = **82,096** | stop ×3 | 26,563 / 10,899 / 17,879 | V4B-14/08/17 |
+| `openrouter/particle-ai/particle-1:free` | openrouter :FREE | — | — | **PARTIAL-BUDGET ×3** | — | not allocated |
+
+Extension spend: **211,974** billed output tokens (eval total 322,081).
+
+**Mechanical audits are already computed for the five new T1 artifacts**
+(`audit_t1.py`, the core round's identity-independent checker, retargeted at the
+extension's blind dir — it reads files by opaque id only). All five: all 9
+canonical statuses present, `Status not recorded` present, stale label present,
+why-panel present, failed-attempt anchor present, all four state faces present,
+real `<table>` semantics, `:focus-visible` present, viewport meta present. The
+audits also already separate the five on the rubric's mechanical floors:
+
+- **sub-12px type:** `V4B-03` clean (12px floor held); `V4B-21` clean;
+  `V4B-14` ships an 11px tier; `V4B-04` and `V4B-23` ship `0.625rem`/`0.6875rem`
+  (10px/11px) — floor breaches.
+- **unprompted animation** (prompt: nothing animates unprompted): `V4B-04`
+  (2 `@keyframes`, 2 `animation:` declarations) and `V4B-23` (1 / 2) animate with
+  **no** `prefers-reduced-motion` block anywhere; the other three are static.
+- **recomputed contrast** (WCAG relative luminance, chip hues against each
+  artifact's own light background): `V4B-03` has no failing pair; `V4B-04`,
+  `V4B-14`, `V4B-21`, `V4B-23` each carry 6–9 sub-4.5:1 pairs (worst measured
+  1.39:1 `#fbbf24` on `#e8eaed`).
+- **320px floor:** `V4B-03` declares a 1600px fixed width and no 320px media
+  query; the others ship viewport-relative layouts.
+
+Rubric scoring of the extension (0–5 × 7 per task, blind, notes-before-totals,
+including reading the T2/T3 prose artifacts) is the **outstanding Phase-1 work
+item**; no scores are published here for cells that were not scored, because a
+half-scored row is not comparable with a fully scored one
+([§10](#10-phase-gate)). The artifacts, blind map, usage log, probe log and
+audit output are archived intact in the job archive so the next round scores
+them without re-spending a single token.
 
 ## 4. Leaderboard
 
@@ -163,6 +314,13 @@ aesthetic judgment. All five models completed all three tasks — totals are
 directly comparable with no normalization.
 
 ### 4.1 Quality ranking (primary)
+
+> **Provisional.** This ranking covers the five models scored in the core v4
+> round. Five further models completed the identical battery in the repair-round
+> extension and are **not yet scored** ([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker));
+> two of them (`Qwen3.8-Max-Prime`, `deepseek-v4.1-flash`) are stronger-catalogue
+> routes than anything in the table below, so the ordering and the role
+> assignments in [§6](#6-recommended-assignments) may move when scoring lands.
 
 | Rank | Model | T1 Generate /35 | T2 Critique /35 | T3 Spec /35 | Total /105 | Cost notes (billed output tokens; reasoning spend is cost — not a quality penalty) |
 |---|---|---|---|---|---|---|
@@ -308,14 +466,30 @@ uniform, so this is model disposition, not harness hinting. Any
 cost-per-call budgeting for fleet work should use the reasoning-inclusive
 numbers in [§3](#3-what-actually-ran), not visible-text counts.
 
-### 5.5 The commandcode pool remains unservable through this gateway
+### 5.5 The commandcode pool is partly servable (core-round verdict corrected)
 
-Nine direct attempts (3 models × 3 tasks) reproduced v3's deterministic
-upstream rejections exactly: the two Qwen3.8 routes are "not supported on
-this endpoint"; claude-fable-5 requires the Anthropic Messages shape, which
-the OpenAI-compatible route cannot carry. This is now a twice-replicated,
-nine-cell-evidenced upstream catalog fact. Serving these models requires
-provider-side/route work, not eval-lane work.
+The core v4 round attempted the three commandcode routes the roster named at
+the time and got nine deterministic upstream rejections: the two then-named
+Qwen3.8 routes (`commandcode/Qwen3.8-Max`, `commandcode/Qwen3.8-Flash`) are
+"not supported on this endpoint", and `commandcode/claude-fable-5` requires the
+Anthropic Messages shape, which the OpenAI-compatible route cannot carry. That
+evidence stands — but the current roster names **seven** commandcode models, and
+live probing of the full roster splits the pool:
+
+- **4 of 7 answer HTTP 200** through the same gateway posture:
+  `commandcode/Qwen/Qwen3.8-Max-Prime`, `commandcode/Qwen/Qwen3.8-Omni-Flash`,
+  `commandcode/deepseek/deepseek-v4.1-flash`, `commandcode/xiaomi/mimo-v2.6-flash`.
+  Three of them ran the full battery in the extension (15 cells' worth of the
+  round's 15 `stop` artifacts); the fourth was refused by the breaker.
+- **3 of 7 reject deterministically**: both `claude-fable-5*` routes and
+  `commandcode/z-ai/glm-5.2-fast` (verbatim errors in
+  [§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)).
+
+The lesson is procedural, not model-shaped: a wildcard route's *reachability*
+is per-model-name, so a pool-level UNAVAILABLE verdict generalizes only to the
+names actually probed. The corrected per-name table is
+[§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03);
+serving the three rejected names still requires provider-side/route work.
 
 ### 5.6 A shared-gateway outage hit mid-run and was contained
 
@@ -327,14 +501,37 @@ durable mitigations are procedural: per-call logging (which caught and
 bounded the damage), re-run-until-`stop` on transport failures, and never
 scoring an HTTP-0 as a model result.
 
+### 5.7 Two `:free`/flash routes burned the eval breaker on reasoning tokens
+
+The breaker tripped inside the extension, and the spend profile explains why:
+`openrouter/baidu/ernie-5.5-flash-preview:free` billed **82,096** output tokens
+for three cells — 67,725 of it reasoning (34,591 on T1 alone) — and
+`commandcode/deepseek/deepseek-v4.1-flash` billed **72,750**, 56,760 of it
+reasoning. Together they are 73% of the extension's spend for 2 of its 5
+models, while `nemotron-3-ultra-550b-a55b:free` delivered a complete battery for
+16,554. Under protocol v4 that is exactly the intended reading — cost is a
+column, not a penalty, and none of these cells truncated — but for *fleet
+budgeting* the operational consequence is sharp: a "free"/"flash" label says
+nothing about reasoning-token spend, and two cheap-sounding routes consumed the
+eval's whole remaining 300k allowance, costing the round the `particle-1:free`
+and `mimo-v2.6-flash` batteries. Any per-call budget the fleet adopts should be
+reasoning-inclusive ([§5.4](#54-reasoning-tokens-are-a-real-cost-line)) and
+should treat `:free` as a *billing-source* label, not a cost bound.
+
 ## 6. Recommended assignments
+
+> **Provisional — do not lock Phase-2 assignments from this table yet.** Five
+> extension models are executed but unscored, and two reachable routes
+> (`particle-1:free`, `mimo-v2.6-flash`) have no battery at all because the
+> breaker refused them ([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker)).
+> The recommendation below is the best-supported reading of the *scored* five.
 
 | Role | Primary | Alternate / fallback | Rationale |
 |---|---|---|---|
 | **Research synthesis** (spec-style prose) | **qwen4-max** | qwen3.8-max | The leader's T3 34 + T2 35 (35 total leader points on the two prose tasks); qwen3.8-max delivers T3 34 at 40% of the token cost when the leader is contended. |
 | **Generation** (HTML/CSS surfaces) | **qwen4-max** for flagship surfaces; **glm-5.4** for bulk | qwen3.8-max | qwen4-max's T1 35 is the battery's only perfect generation cell (monochrome chips, evidence ledger, zero mechanical defects found). glm-5.4's T1 30 at 10.4k tokens is the best quality-per-token generator; it needs a contrast/target review pass (its 34px fail-anchor and status-hue dilution are enumerable, known defect classes). |
 | **Critique** (rule-mapping reviews) | **glm-5.3-flash** | qwen4-max where the last point matters | T2 is saturated: four models at 34, leader at 35. glm-5.3-flash's T2 (34/35) billed **1,862 tokens / 36 s** — 3× cheaper than the leader's T2 and easier on the shared zai lane. qwen4-max's 35 is for reviews that will gate a release. |
-| **Not recommended** | commandcode/* (all three) | — | Upstream rejects the named models ([§3](#3-what-actually-ran), [§5.5](#55-the-commandcode-pool-remains-unservable-through-this-gateway)); re-evaluate after the provider catalog or route shape changes. |
+| **Not recommended** | `commandcode/claude-fable-5`, `commandcode/claude-fable-5.1`, `commandcode/z-ai/glm-5.2-fast` | — | Upstream rejects these three names ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03), [§5.5](#55-the-commandcode-pool-is-partly-servable-core-round-verdict-corrected)); re-evaluate after the provider catalog or route shape changes. The other four commandcode routes **are** servable and ran in the extension. |
 
 If exactly one operational default must be picked today: **qwen4-max** for
 flagship generation and release-gating review, **glm-5.3-flash** as the
@@ -347,22 +544,48 @@ conditions, with reproducible floor/contrast defects in its generation).
 
 Planned battery per model: 3 calls. Budgets per protocol v4: no per-call
 or per-model output cap (parameter omitted). Circuit breaker 300,000
-eval-total; zai ≤ 12 calls. Neither approached.
+eval-total; zai ≤ 12 calls. The zai allowance was never approached (6/12);
+the **breaker was reached and enforced** in the repair-round extension
+(322,081 billed, last 6 cells refused) — see
+[§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker).
+
+Table 1 — core v4 round (roster as it read at run time):
+
 
 | Pool | Planned calls | Actual calls | Actual billed output tokens | Notes |
 |---|---|---|---|---|
 | qwen dedicated (`qwen4-max`, `qwen3.8-max`, `qwen3.8-flash`) | 9 | 9 (+6 failed transport attempts, re-run) | 82,717 | 9/9 OK all `stop`; the 6 transport failures are gateway-recreate events ([§2.3](#23-gateway-outage-during-the-run-recorded-worked-around-not-a-model-result)), re-run clean, not billed twice |
 | zai shared (`glm-5.4`, `glm-5.3-flash`) | 6 planned (≤12 hard cap) | 6 | 27,390 | 6/6 OK all `stop`; 6 calls of the 12-call allowance remain |
-| commandcode (`Qwen3.8-Max`, `Qwen3.8-Flash`, `claude-fable-5`) | 9 | 9 attempted, 0 serviceable | 0 | all 9 cells attempted, deterministic upstream HTTP-400 each ([§3](#3-what-actually-ran)); zero tokens billed |
-| groq (`gpt-oss-120b`) | 0 planned | 0 | 0 | absent from gateway catalog (verified live this round) |
-| local llama.cpp (qwen3.8-27b) | 0 planned | 0 | 0 | endpoint serves `inkling-2-mini` only (verified live this round) |
-| codex | excluded | 0 | 0 | excluded per issue |
-| **v4 total** | **24** | **24** | **110,107** | ≤ 300,000 breaker ✓ (37% used) |
+| commandcode (`Qwen3.8-Max`, `Qwen3.8-Flash`, `claude-fable-5` — the three then-named routes) | 9 | 9 attempted, 0 serviceable | 0 | all 9 cells attempted, deterministic upstream HTTP-400 each ([§3](#3-what-actually-ran)); zero tokens billed |
+| groq (`gpt-oss-120b` — old route name) | 0 planned | 0 | 0 | absent from the gateway catalog |
+| local llama.cpp (qwen3.8-27b) | 0 planned | 0 | 0 | endpoint serves `inkling-2-mini` only |
+| codex | excluded by the then-current roster text | 0 | 0 | roster has since changed to *included*; routes reject live ([§2.1](#21-infrastructure-premises-verified-live-not-assumed)) |
+| **core-round total** | **24** | **24** | **110,107** | 37% of the 300,000 breaker |
 
-Per-model v4 billed output tokens: qwen4-max 35,459; qwen3.8-flash 24,790;
-qwen3.8-max 22,468; glm-5.4 15,585; glm-5.3-flash 11,805. Per-call
+Per-model core-round billed output tokens: qwen4-max 35,459; qwen3.8-flash
+24,790; qwen3.8-max 22,468; glm-5.4 15,585; glm-5.3-flash 11,805. Per-call
 latencies, reasoning-token spend, and finish reasons in
 [§3](#3-what-actually-ran).
+
+Table 2 — repair round against the **current** roster (26 reachability probes,
+then the battery on every live unrun route; probe spend 154 tokens, listed
+separately because probes are not battery cells):
+
+| Pool (current roster) | Routes | Planned cells | Actual cells | Billed output tokens | Status |
+|---|---|---|---|---|---|
+| commandcode (full roster) | 7 | 12 on the 4 live routes | 9 run + 3 refused | 113,324 | `Qwen3.8-Max-Prime` 21,140 · `Qwen3.8-Omni-Flash` 19,434 · `deepseek-v4.1-flash` 72,750 — all 9 cells `stop`; `xiaomi/mimo-v2.6-flash` live but `PARTIAL-BUDGET` ×3; `claude-fable-5`, `claude-fable-5.1`, `z-ai/glm-5.2-fast` reject (HTTP 400, verbatim in [§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)) |
+| openrouter `:FREE` | 3 | 9 | 6 run + 3 refused | 98,650 | `nemotron-3-ultra-550b-a55b:free` 16,554 · `ernie-5.5-flash-preview:free` 82,096 — all 6 cells `stop`; `particle-ai/particle-1:free` live but `PARTIAL-BUDGET` ×3 |
+| go pool | 7 | 0 | 0 | 0 | `opencode/*` ×6: HTTP 400 `LLM Provider NOT provided` (prefix unconfigured). `openrouter/moonshotai/kimi-k3.1-pro`: **live but NOT RUN** — no `:free` suffix and the binding owner policy forbids spending the openrouter paid balance ([§2.2](#22-documented-interpretations-record-not-drift)) |
+| codex | 4 | 12 (≤3 each, ≤12 total) | 0 | 0 | all four `openai-codex/*` routes: HTTP 400 `LLM Provider NOT provided` — UNAVAILABLE for a gateway-routing reason, not an eval-lane exclusion |
+| groq | 1 | 3 | 0 | 0 | `groq/openai/gpt-oss-120b`: HTTP 401 `GroqException - Invalid API Key` |
+| nous | 1 | 3 | 0 | 0 | HTTP 400 `LLM Provider NOT provided` (issue anticipates "UNAVAILABLE if unroutable") |
+| google | 1 | 3 | 0 | 0 | `gemini/gemma-4-31b-it`: HTTP 500 `Missing Gemini API key` |
+| kilo | 1 | 3 | 0 | 0 | HTTP 400 `LLM Provider NOT provided` |
+| local llama.cpp | 1 | 0 | 0 | 0 | `127.0.0.1:11436/v1/models` re-checked live in this round: still only `inkling-2-mini` |
+| zai (already scored) | 2 | 0 | 0 | 0 | no zai call was made in the repair round; allowance stays 6/12 |
+| qwen dedicated (already scored) | 3 | 0 | 0 | 0 | identical prompts/knobs — nothing to re-run |
+| **repair-round battery** | 7 models | **21** | **15 run + 6 refused** | **211,974** | 15/15 `stop`, 0 truncated |
+| **eval total (both rounds)** | — | 45 | 39 run + 6 refused | **322,081** (+154 probe tokens = **322,235**) | breaker 300,000 crossed at cell 37 and enforced on the last 6 |
 
 ## 8. Sample outputs (one per scored model, task 1)
 
@@ -376,6 +599,12 @@ Committed under [`model-eval-samples-20261201-v4/`](model-eval-samples-20261201-
 
 Task 2/3 outputs and the full per-artifact scoring notes stay in the job
 archive (prose artifacts ~7–39KB each) and are available on request.
+
+The repair-round extension's 15 artifacts (`V4B-01`…`V4B-24`, 8–32 KB each)
+are archived in the extension job directory under their blind ids and are
+**deliberately not linked here yet**: a sample linked next to an unscored row
+invites the reader to score it themselves and contaminates the blind pass. They
+ship as samples in the same commit that publishes their scores.
 
 ## 9. Limitations and threats to validity
 
@@ -408,19 +637,54 @@ archive (prose artifacts ~7–39KB each) and are available on request.
    outage was bounded by per-call logging and re-run discipline.
 5. **No per-model max-output metadata.** The gateway does not publish
    per-model output maxima, so "the model's own maximum" was implemented
-   by parameter omission ([§2](#2-protocol-v4-binding-parameters)). All 15
-   cells finished `stop`, so no score in this round depends on that
-   interpretation; it matters only if a future round observes `length`.
+   by parameter omission ([§2](#2-protocol-v4-binding-parameters)). All 30
+   cells across both rounds finished `stop`, so no score in this program
+   depends on that interpretation; it matters only if a future round observes
+   `length`.
+6. **The leaderboard is not yet comparable across the whole roster.** Five
+   extension models have complete, audited, unscored artifacts; two reachable
+   routes have no battery (breaker); one reachable route was held on the
+   openrouter `:FREE`-only policy. Until scoring lands, [§4](#4-leaderboard)
+   and [§6](#6-recommended-assignments) describe the scored five only.
+7. **Breaker semantics under parallel pool chains.** The breaker is evaluated
+   before each call, so with two pools running as parallel chains the eval
+   finished at 322,081 (107%) — one cell was already in flight when the
+   threshold was crossed. Strictly-serial execution would have stopped at
+   ~302,803. Recorded, not hidden; the guard did its job (no call was launched
+   after the trip).
+8. **Probe spend is outside the battery.** 26 reachability probes billed 154
+   output tokens in total and are counted separately in
+   [§7](#7-planned-vs-actual-per-pool) so the battery accounting stays exact.
 
 ## 10. Phase gate
 
-Phase 1 deliverable is complete for protocol v4, the owner-directed final
-protocol: every scored model has a full battery under the identical
-no-cap regime (5/5 models, 15/15 cells, 0 PARTIAL, 0 truncated), every
-unreachable model has recorded evidence (9 commandcode upstream
-rejections, 2 verified-absent endpoints, 1 excluded pool), the circuit
-breaker and zai allowance were respected (110,107/300,000; 6/12), and the
-deliverable supersedes v2/v3 in full. Phase 2 (practices research) and
-Phase 3 (owner-feedback rounds) were **not** started in this lane and
-dispatch separately after the owner reads the v4 leaderboard and locks
-model assignments.
+**Phase 1 is NOT complete.** The v4 protocol was executed faithfully in both
+rounds — every model that ran has a full battery under the identical no-cap
+regime (10 models × 3 tasks, 30/30 cells `stop`, 0 truncated, 0 empty), every
+route in the current roster now has live per-name evidence
+([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)),
+and the breaker and zai allowance were enforced rather than ignored
+(322,081/300,000 with the last 6 cells refused; zai 6/12). What remains:
+
+1. **Score the 15 extension artifacts blind** (rubric 0–5 × 7 per task,
+   notes-before-totals, mechanical audits already computed) and merge the five
+   models into [§4.1](#41-quality-ranking-primary) /
+   [§4.2](#42-cost-ranking-secondary) — this is what makes the leaderboard
+   decision-grade. No token spend required; the artifacts are archived.
+2. **Owner routing decisions** for the three reachable-but-unrun routes:
+   `openrouter/particle-ai/particle-1:free` and
+   `commandcode/xiaomi/mimo-v2.6-flash` (both need ~3 cells each, i.e. a
+   breaker lift above 300k or a re-scoped budget), and
+   `openrouter/moonshotai/kimi-k3.1-pro` (needs a go-pool/`:free` route or an
+   explicit exception to the openrouter paid-balance ban).
+3. **Gateway/provider work** (outside this lane) for the routes that reject:
+   `openai-codex/*` and `opencode/*` prefixes are not configured at all,
+   `groq/openai/gpt-oss-120b` has an invalid upstream key,
+   `gemini/gemma-4-31b-it` has no Gemini key, and `nous`/`kilo` prefixes are
+   unconfigured.
+
+Until item 1 lands, [§4](#4-leaderboard) and [§6](#6-recommended-assignments)
+are provisional and **Phase 2 must not lock model assignments from them**.
+Phase 2 (practices research) and Phase 3 (owner-feedback rounds) were **not**
+started in this lane and dispatch separately after the owner reads the completed
+v4 leaderboard and locks model assignments.
