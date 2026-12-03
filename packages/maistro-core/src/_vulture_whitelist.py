@@ -9,6 +9,7 @@ Invocation execution API.
 
 from maistro import identity as identity_package
 from maistro.a2a.external import ExternalAgentRegistry
+from maistro.agents.self_edit import SelfEditGate, UserConfirmation
 from maistro.agents.spec.agent_spec import AgentRole
 from maistro.backlog.markdown_io import ParsedItem
 from maistro.backlog.model import (
@@ -104,6 +105,7 @@ from maistro.goals.reconciliation.store import (
 )
 from maistro.governance.promotion import PromotionContract, PromotionLedger
 from maistro.graph.durable_runs.execution_store import DurableRunExecutionStore
+from maistro.graph.editing import GraphEditor, InMemoryGraphVersionStore
 from maistro.graph.harness_targets import HarnessEvolutionProposal, HarnessTargetKind
 from maistro.identity import __getattr__ as identity_getattr
 from maistro.identity._crypto import ConductorSeed, DerivedKey
@@ -788,4 +790,32 @@ _VULTURE_WHITELIST = (
     # which this packages/*/src scan does not walk. Whitelist the identity, not
     # a stub -- the route names the rule set a `clean` verdict was judged by.
     SKILL_SECURITY_SCAN_VERSION,
+    # M4 #783's root-Agent self-edit surface. The GraphEditor's three modes
+    # and the promotion door are the canonical mutation boundary the #804
+    # root Agent (or a human editor) calls; the in-tree consumers today are
+    # the behavioral suite
+    # (packages/maistro-core/tests/graph/test_graph_editing.py), with the
+    # agent-runtime wiring that invokes them per turn landing in later M4
+    # work — the same ship-contract-first posture the M9 pack registry rows
+    # above record. `current_reusable` is the fence that keeps Goal-scoped
+    # tactical versions from resolving as reusable production material;
+    # both the protocol and the reference store carry it.
+    GraphEditor.apply_direct,
+    GraphEditor.apply_evolve,
+    GraphEditor.apply_hill_climb,
+    GraphEditor.to_promotion_candidate,
+    InMemoryGraphVersionStore.current_reusable,
+    # The SelfEditGate's per-domain checks are the acceptance gates #783
+    # names (prompt sections, tool authorization, memory contract, Warden
+    # -scanned Skills, Persona confirmation); their in-tree consumers are
+    # packages/maistro-core/tests/agents/test_self_edit.py plus the Turing
+    # expansion suite, with per-turn tool dispatch wiring following in M4.
+    # `confirmed_at` is the recorded timestamp of an explicit Persona
+    # confirmation — data the audit trail reads, not dead structure.
+    SelfEditGate.check_prompt,
+    SelfEditGate.check_tool,
+    SelfEditGate.check_memory_retrieval,
+    SelfEditGate.check_skill_activation,
+    SelfEditGate.check_persona,
+    UserConfirmation.confirmed_at,
 )
