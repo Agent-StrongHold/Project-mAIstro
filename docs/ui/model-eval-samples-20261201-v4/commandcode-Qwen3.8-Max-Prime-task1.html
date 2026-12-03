@@ -1,0 +1,976 @@
+Wait, I also need a stale read. Let me make one of the waiting/paused rows have a stale label.
+
+Let me also include the four state faces:
+- Data: the main table
+- Loading: a skeleton/spinner region (maybe a "recent events" panel)
+- Empty: a "notifications" or "alerts" panel that's empty
+- Error: a "workspace health" panel showing an error
+
+Now let me think about the why-panels. These should be expandable or visible inline. Since no JS is required, I'll use `<details>` elements for the why-panels.
+
+Let me also think about the "failed-attempt anchor" - this should be a visible marker on running rows that names the failed node and links to attempt evidence.
+
+Let me now write the complete HTML file.
+
+For contrast, I need to be careful:
+- Dark background with light text, or light background with dark text
+- I'll go with a dark theme (operator console feel) with careful contrast ratios
+
+Dark theme colours:
+- Background: #0f1419 (very dark)
+- Surface: #1a2332
+- Text primary: #e8edf4 (contrast ~14:1 on #1a2332)
+- Text secondary: #94a3b8 (contrast ~5.5:1 on #1a2332)
+- Accent: #38bdf8 (sky blue) - contrast on dark bg is good
+
+Actor colours (need 4.5:1 contrast for text, or used as indicators):
+- Human: #60a5fa (blue)
+- Agent: #4ade80 (green)  
+- System: #c084fc (purple)
+- Policy: #fbbf24 (amber)
+
+These are all light enough to have good contrast on dark backgrounds.
+
+Status chip colours:
+- created: #94a3b8 (gray)
+- queued: #a78bfa (light purple)
+- running: #38bdf8 (accent blue)
+- waiting: #fbbf24 (amber)
+- paused: #fb923c (orange)
+- completed: #4ade80 (green)
+- failed: #f87171 (red)
+- cancelled: #94a3b8 (gray)
+- timed_out: #f87171 (red)
+
+Wait, I need to be more careful. The accent colour should be exactly one. Let me use #38bdf8 as the single accent. All other colours are functional (status, actor) not accent.
+
+Actually re-reading: "Exactly one accent colour" - this means one colour used for interactive/brand emphasis. Status colours and actor colours are semantic, not accent. So I'll use one accent for links, focus rings, primary buttons, etc.
+
+Let me set accent = #38bdf8.
+
+Now let me write the full HTML. I'll make it comprehensive and dense.
+
+For the responsive table at 320px, I'll use a pattern where the table cells stack vertically on narrow viewports using CSS.
+
+Let me draft this now. I'll be thorough.
+
+Actually, let me reconsider the layout. At 320px, a table with many columns won't work. I'll use a card-based approach where each run is a card, and on wider screens they can be in a table-like grid. But the requirement says "a real table or semantic list" - so I'll use a real `<table>` with responsive CSS that transforms it on narrow screens.
+
+The standard responsive table pattern:
+```css
+@media (max-width: 768px) {
+  table, thead, tbody, th, td, tr {
+    display: block;
+  }
+  thead { display: none; }
+  tr { margin-bottom: 1rem; border: 1px solid ...; }
+  td { position: relative; padding-left: 50%; }
+  td::before { content: attr(data-label); position: absolute; left: 0; }
+}
+```
+
+This works well and maintains semantics.
+
+Let me now write the complete file. I'll aim for a professional, dense operator console look.
+
+One more thing - "Nothing animates unprompted" - so no CSS animations that auto-play. Transitions on hover/focus are fine since they're user-prompted.
+
+Let me also make sure interactive elements (details toggles, links, buttons) have at least 44px touch targets.
+
+Here's my plan for the four state faces:
+1. **Data face**: The main fleet table
+2. **Loading face**: A "Live event stream" panel showing skeleton loading state
+3. **Empty face**: An "Operator notes" panel showing empty state
+4. **Error face**: A "Workspace: dev-sandbox health" panel showing an error
+
+Let me write this now.
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>maistro — Fleet Run Overview</title>
+<style>
+:root {
+  --bg-root: #0c1117;
+  --bg-surface: #151d28;
+  --bg-surface-raised: #1c2736;
+  --bg-surface-inset: #0f1620;
+  --border-subtle: #2a3a4e;
+  --border-strong: #3d5068;
+  --text-primary: #e8edf4;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
+  --accent: #38bdf8;
+  --accent-dim: #0c4a6e;
+  --actor-human: #60a5fa;
+  --actor-agent: #4ade80;
+  --actor-system: #c084fc;
+  --actor-policy: #fbbf24;
+  --status-created: #94a3b8;
+  --status-queued: #a78bfa;
+  --status-running: #38bdf8;
+  --status-waiting: #fbbf24;
+  --status-paused: #fb923c;
+  --status-completed: #4ade80;
+  --status-failed: #f87171;
+  --status-cancelled: #6b7280;
+  --status-timed-out: #f87171;
+  --status-unknown: #6b7280;
+  --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "SF Mono", "Fira Code", "JetBrains Mono", Consolas, monospace;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html {
+  font-size: 16px;
+}
+
+body {
+  font-family: var(--font-body);
+  background: var(--bg-root);
+  color: var(--text-primary);
+  line-height: 1.5;
+  min-width: 320px;
+  padding: 0;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
+a:focus-visible,
+button:focus-visible,
+summary:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+/* Header */
+.console-header {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.console-header h1 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.console-header .subtitle {
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+
+.header-meta {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+/* Layout */
+.console-body {
+  padding: 16px;
+  display: grid;
+  gap: 16px;
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 1200px) {
+  .console-body {
+    grid-template-columns: 1fr 320px;
+  }
+  .side-panels {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+}
+
+/* Panels */
+.panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.panel-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-secondary);
+}
+
+.panel-body {
+  padding: 16px;
+}
+
+/* Status chips */
+.status-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.status-chip::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-chip--created { background: #1e293b; color: var(--status-created); }
+.status-chip--created::before { background: var(--status-created); }
+.status-chip--queued { background: #1e1b3a; color: var(--status-queued); }
+.status-chip--queued::before { background: var(--status-queued); }
+.status-chip--running { background: #0c2d3f; color: var(--status-running); }
+.status-chip--running::before { background: var(--status-running); }
+.status-chip--waiting { background: #2d2305; color: var(--status-waiting); }
+.status-chip--waiting::before { background: var(--status-waiting); }
+.status-chip--paused { background: #2d1a05; color: var(--status-paused); }
+.status-chip--paused::before { background: var(--status-paused); }
+.status-chip--completed { background: #052e16; color: var(--status-completed); }
+.status-chip--completed::before { background: var(--status-completed); }
+.status-chip--failed { background: #2d0505; color: var(--status-failed); }
+.status-chip--failed::before { background: var(--status-failed); }
+.status-chip--cancelled { background: #1e293b; color: var(--status-cancelled); }
+.status-chip--cancelled::before { background: var(--status-cancelled); }
+.status-chip--timed-out { background: #2d0505; color: var(--status-timed-out); }
+.status-chip--timed-out::before { background: var(--status-timed-out); }
+.status-chip--unknown { background: #1e293b; color: var(--status-unknown); font-style: italic; text-transform: none; }
+.status-chip--unknown::before { background: var(--status-unknown); }
+
+/* Actor dots */
+.actor-dot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.actor-dot::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.actor-dot--human::before { background: var(--actor-human); }
+.actor-dot--agent::before { background: var(--actor-agent); }
+.actor-dot--system::before { background: var(--actor-system); }
+.actor-dot--policy::before { background: var(--actor-policy); }
+
+.actor-dot--human { color: var(--actor-human); }
+.actor-dot--agent { color: var(--actor-agent); }
+.actor-dot--system { color: var(--actor-system); }
+.actor-dot--policy { color: var(--actor-policy); }
+
+/* Fleet table */
+.fleet-table-wrap {
+  overflow-x: auto;
+}
+
+.fleet-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+
+.fleet-table thead th {
+  text-align: left;
+  padding: 10px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--border-strong);
+  white-space: nowrap;
+}
+
+.fleet-table tbody tr {
+  border-bottom: 1px solid var(--border-subtle);
+  vertical-align: top;
+}
+
+.fleet-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.fleet-table tbody td {
+  padding: 12px;
+  vertical-align: top;
+}
+
+.run-id {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.workspace-name {
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.goal-link {
+  font-size: 13px;
+  color: var(--text-secondary);
+  display: block;
+  margin-top: 2px;
+}
+
+.age-badge {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+  background: var(--bg-surface-inset);
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  white-space: nowrap;
+}
+
+.age-badge--stale {
+  border: 1px dashed var(--status-waiting);
+  color: var(--status-waiting);
+}
+
+.node-progress {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.node-progress .count {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.failed-anchor {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--status-failed);
+  background: #2d0505;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+}
+
+.failed-anchor a {
+  color: var(--status-failed);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* Why panel */
+.why-panel {
+  margin-top: 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-inset);
+}
+
+.why-panel summary {
+  padding: 10px 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+
+.why-panel summary::before {
+  content: "▸";
+  font-size: 12px;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.why-panel[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.why-panel summary::-webkit-details-marker {
+  display: none;
+}
+
+.why-panel-content {
+  padding: 12px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.why-panel-content .reason {
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.why-panel-content .decider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.why-panel-content .evidence-link {
+  display: inline-block;
+  margin-top: 8px;
+  font-size: 13px;
+}
+
+/* Stale banner */
+.stale-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #2d2305;
+  border: 1px solid var(--status-waiting);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--status-waiting);
+  margin-top: 6px;
+}
+
+.stale-banner::before {
+  content: "⚠";
+  font-size: 14px;
+}
+
+/* State faces */
+/* Loading face */
+.face-loading {
+  padding: 24px 16px;
+}
+
+.skeleton-line {
+  height: 14px;
+  background: var(--bg-surface-raised);
+  border-radius: var(--radius-sm);
+  margin-bottom: 10px;
+}
+
+.skeleton-line:nth-child(1) { width: 80%; }
+.skeleton-line:nth-child(2) { width: 60%; }
+.skeleton-line:nth-child(3) { width: 90%; }
+.skeleton-line:nth-child(4) { width: 45%; }
+.skeleton-line:nth-child(5) { width: 70%; }
+
+.face-loading .loading-label {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 12px;
+  text-align: center;
+}
+
+/* Empty face */
+.face-empty {
+  padding: 32px 16px;
+  text-align: center;
+}
+
+.face-empty .empty-icon {
+  font-size: 32px;
+  margin-bottom: 12px;
+  opacity: 0.4;
+}
+
+.face-empty .empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+}
+
+.face-empty .empty-desc {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+/* Error face */
+.face-error {
+  padding: 20px 16px;
+}
+
+.error-box {
+  background: #2d0505;
+  border: 1px solid var(--status-failed);
+  border-radius: var(--radius-md);
+  padding: 14px;
+}
+
+.error-box .error-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--status-failed);
+  margin-bottom: 6px;
+}
+
+.error-box .error-detail {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.error-box .error-code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-top: 8px;
+}
+
+.error-box .retry-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 12px;
+  padding: 10px 16px;
+  min-height: 44px;
+  min-width: 44px;
+  background: var(--bg-surface-raised);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  font-family: var(--font-body);
+}
+
+.error-box .retry-btn:hover {
+  background: var(--border-subtle);
+}
+
+/* Actor legend */
+.actor-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+/* Responsive table */
+@media (max-width: 900px) {
+  .fleet-table thead {
+    display: none;
+  }
+  .fleet-table,
+  .fleet-table tbody,
+  .fleet-table tr,
+  .fleet-table td {
+    display: block;
+    width: 100%;
+  }
+  .fleet-table tbody tr {
+    padding: 12px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-md);
+    background: var(--bg-surface-raised);
+  }
+  .fleet-table tbody td {
+    padding: 4px 0;
+    border: none;
+  }
+  .fleet-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-muted);
+    margin-bottom: 2px;
+  }
+  .fleet-table tbody td:first-child {
+    padding-top: 0;
+  }
+}
+
+/* Utility */
+.mono {
+  font-family: var(--font-mono);
+}
+
+.text-muted {
+  color: var(--text-muted);
+}
+
+.mt-4 { margin-top: 4px; }
+.mt-8 { margin-top: 8px; }
+
+/* Key-value pairs in monospace */
+.kv {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Terminal row dimming */
+.row-terminal {
+  opacity: 0.7;
+}
+
+.row-terminal:hover {
+  opacity: 1;
+}
+</style>
+</head>
+<body>
+
+<header class="console-header">
+  <h1>maistro</h1>
+  <span class="subtitle">Fleet Run Overview</span>
+  <span class="header-meta">snapshot=2025-01-15T09:42:07Z</span>
+</header>
+
+<main class="console-body">
+  <!-- DATA FACE: Fleet Table -->
+  <section class="panel" aria-label="Fleet run table">
+    <div class="panel-header">
+      <h2>Active &amp; Recent Runs</h2>
+    </div>
+    <div class="fleet-table-wrap">
+      <table class="fleet-table">
+        <thead>
+          <tr>
+            <th scope="col">Run ID</th>
+            <th scope="col">Workspace / Goal</th>
+            <th scope="col">Status</th>
+            <th scope="col">Age</th>
+            <th scope="col">Progress</th>
+            <th scope="col">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          <!-- Row 1: running with failed attempt anchor -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">a3f7c2</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Customer onboarding pipeline</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--running">running</span></td>
+            <td data-label="Age"><span class="age-badge">4m 12s</span></td>
+            <td data-label="Progress">
+              <span class="node-progress"><span class="count">7/12</span> nodes done</span>
+              <div class="failed-anchor">
+                ✗ <span>validate-identity</span>
+                <a href="#attempt-a3f7c2-n5-r2" aria-label="View attempt evidence for node validate-identity, attempt 2">attempt #2</a>
+              </div>
+            </td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--agent">Agent</span>
+              <span class="kv mt-4">seq=0042</span>
+            </td>
+          </tr>
+
+          <!-- Row 2: waiting with why-panel and stale read -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">b8e1d4</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">staging</span>
+              <span class="goal-link">Goal: Data migration v2</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--waiting">waiting</span></td>
+            <td data-label="Age">
+              <span class="age-badge age-badge--stale">23m 07s</span>
+              <div class="stale-banner">Run evidence may be stale</div>
+            </td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">5/9</span> nodes done</span></td>
+            <td data-label="Details">
+              <details class="why-panel">
+                <summary>Why waiting?</summary>
+                <div class="why-panel-content">
+                  <p class="reason">Node <strong class="mono">schema-check</strong> is blocked: upstream table <span class="mono">users_v2</span> has not emitted a completion signal. The run cannot proceed until the schema contract is satisfied.</p>
+                  <p class="decider">
+                    <span class="actor-dot actor-dot--policy">Policy</span>
+                    <span>decides next action</span>
+                  </p>
+                  <a class="evidence-link" href="#evidence-b8e1d4-wait">View wait evidence →</a>
+                </div>
+              </details>
+            </td>
+          </tr>
+
+          <!-- Row 3: paused with why-panel -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">c92f01</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Invoice processing batch</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--paused">paused</span></td>
+            <td data-label="Age"><span class="age-badge">1h 12m</span></td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">3/8</span> nodes done</span></td>
+            <td data-label="Details">
+              <details class="why-panel">
+                <summary>Why paused?</summary>
+                <div class="why-panel-content">
+                  <p class="reason">Operator <strong>J. Chen</strong> paused execution at node <span class="mono">approval-gate</span> pending manual review of extracted invoice fields. Confidence score <span class="mono">0.71</span> is below the <span class="mono">threshold=0.85</span> set by policy.</p>
+                  <p class="decider">
+                    <span class="actor-dot actor-dot--human">Human</span>
+                    <span>decides next action</span>
+                  </p>
+                  <a class="evidence-link" href="#evidence-c92f01-pause">View pause evidence →</a>
+                </div>
+              </details>
+            </td>
+          </tr>
+
+          <!-- Row 4: queued -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">f1d2e8</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">staging</span>
+              <span class="goal-link">Goal: Model evaluation sweep</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--queued">queued</span></td>
+            <td data-label="Age"><span class="age-badge">2m 44s</span></td>
+            <td data-label="Progress"><span class="node-progress text-muted">—</span></td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--system">System</span>
+              <span class="kv mt-4">queue=eval-priority-2</span>
+            </td>
+          </tr>
+
+          <!-- Row 5: created -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">a2b9c7</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">dev-sandbox</span>
+              <span class="goal-link">Goal: Feature extraction test</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--created">created</span></td>
+            <td data-label="Age"><span class="age-badge">31s</span></td>
+            <td data-label="Progress"><span class="node-progress text-muted">—</span></td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--agent">Agent</span>
+              <span class="kv mt-4">trigger=api-call</span>
+            </td>
+          </tr>
+
+          <!-- Row 6: waiting (second waiting row, no stale) -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">e4c8a9</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Compliance document scan</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--waiting">waiting</span></td>
+            <td data-label="Age"><span class="age-badge">8m 55s</span></td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">2/6</span> nodes done</span></td>
+            <td data-label="Details">
+              <details class="why-panel">
+                <summary>Why waiting?</summary>
+                <div class="why-panel-content">
+                  <p class="reason">Node <span class="mono">external-api-call</span> is waiting for a response from the third-party compliance API. Timeout budget: <span class="mono">300s</span>, elapsed: <span class="mono">535s</span>. The system will retry once before escalating.</p>
+                  <p class="decider">
+                    <span class="actor-dot actor-dot--system">System</span>
+                    <span>decides next action (auto-retry)</span>
+                  </p>
+                  <a class="evidence-link" href="#evidence-e4c8a9-wait">View wait evidence →</a>
+                </div>
+              </details>
+            </td>
+          </tr>
+
+          <!-- Row 7: completed (terminal) -->
+          <tr class="row-terminal">
+            <td data-label="Run ID"><span class="run-id">d4a8b3</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">dev-sandbox</span>
+              <span class="goal-link">Goal: Test pipeline validation</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--completed">completed</span></td>
+            <td data-label="Age"><span class="text-muted">—</span></td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">10/10</span> nodes done</span></td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--agent">Agent</span>
+              <span class="kv mt-4">duration=3m 22s</span>
+            </td>
+          </tr>
+
+          <!-- Row 8: failed (terminal) -->
+          <tr class="row-terminal">
+            <td data-label="Run ID"><span class="run-id">e7c5f9</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Report generation Q4</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--failed">failed</span></td>
+            <td data-label="Age"><span class="text-muted">—</span></td>
+            <td data-label="Progress">
+              <span class="node-progress"><span class="count">4/7</span> nodes done</span>
+              <div class="failed-anchor">
+                ✗ <span>render-pdf</span>
+                <a href="#attempt-e7c5f9-n5-r1" aria-label="View failure evidence for node render-pdf">evidence</a>
+              </div>
+            </td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--system">System</span>
+              <span class="kv mt-4">error=OOM-killed</span>
+            </td>
+          </tr>
+
+          <!-- Row 9: missing status -->
+          <tr>
+            <td data-label="Run ID"><span class="run-id">c8f4d6</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">staging</span>
+              <span class="goal-link">Goal: Batch inference job</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--unknown">Status not recorded</span></td>
+            <td data-label="Age"><span class="text-muted">—</span></td>
+            <td data-label="Progress"><span class="node-progress text-muted">—</span></td>
+            <td data-label="Details">
+              <span class="text-muted" style="font-size:13px;">No status field in run record</span>
+            </td>
+          </tr>
+
+          <!-- Row 10: cancelled (terminal) -->
+          <tr class="row-terminal">
+            <td data-label="Run ID"><span class="run-id">b5e3a1</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Compliance scan weekly</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--cancelled">cancelled</span></td>
+            <td data-label="Age"><span class="text-muted">—</span></td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">1/5</span> nodes done</span></td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--human">Human</span>
+              <span class="kv mt-4">cancelled_by=ops-admin</span>
+            </td>
+          </tr>
+
+          <!-- Row 11: timed_out (terminal) -->
+          <tr class="row-terminal">
+            <td data-label="Run ID"><span class="run-id">d1a7e2</span></td>
+            <td data-label="Workspace / Goal">
+              <span class="workspace-name">prod-agents</span>
+              <span class="goal-link">Goal: Sentiment analysis batch</span>
+            </td>
+            <td data-label="Status"><span class="status-chip status-chip--timed-out">timed_out</span></td>
+            <td data-label="Age"><span class="text-muted">—</span></td>
+            <td data-label="Progress"><span class="node-progress"><span class="count">6/14</span> nodes done</span></td>
+            <td data-label="Details">
+              <span class="actor-dot actor-dot--system">System</span>
+              <span class="kv mt-4">budget=600s exceeded</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <!-- Actor legend -->
+    <div class="actor-legend" aria-label="Actor colour legend">
+      <span class="actor-dot actor-dot--human">Human</span>
+      <span class="actor-dot actor-dot--agent">Agent</span>
+      <span class="actor-dot actor-dot--system">System</span>
+      <span class="actor-dot actor-dot--policy">Policy</span>
+    </div>
+  </section>
+
+  <!-- Side panels showing other state faces -->
+  <div class="side-panels">
+    <!-- LOADING FACE -->
+    <section class="panel" aria-label="Live event stream (loading)">
+      <div class="panel-header">
+        <h2>Live Event Stream</h2>
+      </div>
+      <div class="face-loading" role="status" aria-live="polite" aria-label="Loading events">
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+        <p class="loading-label">Connecting to event stream…</p>
+      </div>
+    </section>
+
+    <!-- EMPTY FACE -->
+    <section class="panel" aria-label="Operator notes (empty)">
+      <div class="panel-header">
+        <h2>Operator Notes</h2>
+      </div>
+      <div class="face-empty">
+        <div class="empty-icon" aria-hidden="true">📋</div>
+        <p class="empty-title">No notes yet</p>
+        <p class="empty-desc">Annotations and shift-handoff notes will appear here.</p>
+      </div>
+    </section>
+
+    <!-- ERROR FACE -->
+    <section class="panel" aria-label="Workspace health (error)">
+      <div class="panel-header">
+        <h2>Workspace Health: dev-sandbox</h2>
+      </div>
+      <div class="face-error">
+        <div class="error-box" role="alert">
+          <p class="error-title">Connection failed</p>
+          <p class="error-detail">Unable to reach the dev-sandbox workspace agent runtime. Last successful heartbeat was <span class="mono">2025-01-15T09:38:02Z</span>.</p>
+          <p class="error-code">code=WORKSPACE_UNREACHABLE retry_count=3</p>
+          <button class="retry-btn" type="button" aria-label="Retry connection to dev-sandbox workspace">Retry connection</button>
+        </div>
+      </div>
+    </section>
+  </div>
+</main>
+
+</body>
+</html>
