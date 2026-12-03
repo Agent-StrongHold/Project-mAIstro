@@ -193,7 +193,10 @@ def _policy_environment(raw_service: dict[str, Any], where: str) -> dict[str, st
     knob the daemon would resolve from somewhere other than the profile -- an
     ``env_file``, a bare pass-through name, or a ``${...}`` interpolation -- is
     refused: the evidence must say what the stack enforces, and the driver
-    cannot read the daemon host's environment or the project's ``.env``.
+    cannot read the daemon host's environment or the project's ``.env``. Knob
+    names are normalized to upper case because ``Settings`` resolves its
+    environment case-insensitively; a mixed-case declaration must certify
+    exactly what the engine would read.
     """
     if raw_service.get("env_file"):
         raise PolicyError(f"{where}: reads env_file; its resource floors cannot be resolved")
@@ -210,7 +213,7 @@ def _policy_environment(raw_service: dict[str, Any], where: str) -> dict[str, st
     resolved: dict[str, str] = {}
     for entry in entries:
         name, separator, value = entry.partition("=")
-        name = name.strip()
+        name = name.strip().upper()
         if name not in POLICY_KNOBS:
             continue
         if not separator:

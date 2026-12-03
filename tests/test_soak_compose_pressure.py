@@ -799,6 +799,34 @@ def test_resolve_profile_floors_accepts_a_mapping_environment_too(driver: Any) -
     assert floors["application"]["rate_limit_burst"] == 1
 
 
+def test_resolve_profile_floors_matches_mixed_case_names_like_settings_does(
+    driver: Any,
+) -> None:
+    """Settings reads the environment case-insensitively; certification must too."""
+    tightened = driver.resolve_profile_floors(
+        _service(environment={"rate_limit_per_minute": "30"}), "compose.yml: service 'app'"
+    )
+    assert tightened["application"]["rate_limit_per_minute"] == 30
+
+    mixed_case_override = driver.resolve_profile_floors(
+        _service(
+            environment=["Allow_Unsafe_Resource_Overrides=true", "Rate_Limit_Per_Minute=6000"]
+        ),
+        "x",
+    )
+    assert mixed_case_override["unsafe_overrides_enabled"] is True
+    assert mixed_case_override["application"]["rate_limit_per_minute"] == 6000
+
+    with pytest.raises(
+        driver.PolicyError,
+        match=r"would be refused at startup.*rate_limit_per_minute>60",
+    ):
+        driver.resolve_profile_floors(
+            _service(environment={"rate_limit_per_minute": "6000"}),
+            "compose.yml: service 'app'",
+        )
+
+
 def test_resolve_profile_floors_refuses_a_weakening_profile_without_the_override(
     driver: Any,
 ) -> None:
