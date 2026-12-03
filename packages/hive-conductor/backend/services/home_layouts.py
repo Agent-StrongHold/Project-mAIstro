@@ -724,11 +724,13 @@ def add_region(
             raise LayoutError(f"duplicate region id {region.id!r}")
         if position is None:
             region.position = len(regions)
+            regions.append(region)
         else:
             if position < 0 or position > len(regions):
                 raise LayoutError(f"position {position} is outside the layout (0..{len(regions)})")
-            region.position = position
-        regions.append(region)
+            # An in-range position is an insert index: the instance takes that
+            # ordinal and the later instances shift down one.
+            regions.insert(position, region)
         # Re-rank by list order so the stored dense ordinal matches the
         # insert semantics: save_layout re-sorts by (position, id), so stale
         # positions on the untouched regions would reorder the insert away.

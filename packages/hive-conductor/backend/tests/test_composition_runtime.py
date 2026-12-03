@@ -230,10 +230,18 @@ def test_add_refuses_out_of_contract_bindings_and_positions() -> None:
         )
     home_layouts.save_composition(_home("ws-pos"), HomeLayout())  # explicitly emptied
     home_layouts.add_region(_home("ws-pos"), module="note", instance_id="first")
+    home_layouts.add_region(_home("ws-pos"), module="note", instance_id="second")
     with pytest.raises(LayoutError, match="outside the layout"):
         home_layouts.add_region(_home("ws-pos"), module="note", position=99)
     with pytest.raises(LayoutError, match="duplicate region id"):
         home_layouts.add_region(_home("ws-pos"), module="note", instance_id="first")
+    # An in-range position is an insert index, not a silent append: the new
+    # instance takes that ordinal and the later instances shift down one.
+    record = home_layouts.add_region(
+        _home("ws-pos"), module="note", instance_id="inserted", position=1
+    )
+    assert [r.id for r in record.layout.regions] == ["first", "inserted", "second"]
+    assert [r.position for r in record.layout.regions] == [0, 1, 2]
 
 
 # --- The granular controls ----------------------------------------------------
