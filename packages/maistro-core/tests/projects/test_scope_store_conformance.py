@@ -46,6 +46,7 @@ from maistro.projects.scope import (
     ProjectScopedResource,
 )
 from maistro.testing.postgres import postgres_dsn
+from maistro.workspaces import InMemoryWorkspaceStore
 
 
 class _MemoryBackend:
@@ -429,6 +430,84 @@ async def test_a_move_reparents_and_relineages(backend) -> None:
     assert [p.project_id for p in lineage] == [root.project_id, right.project_id, moved.project_id]
     assert [p.project_id for p in await store.list_children(left.project_id)] == []
     assert [p.project_id for p in await store.list_children(right.project_id)] == [moved.project_id]
+
+
+async def test_a_rename_changes_the_name_and_nothing_else(backend) -> None:
+    """`rename_project` is identity-preserving, and the rename is durable.
+
+    #2553's Project tabs rename a Project in place: a tab, a deep link, or a
+    restored path must keep resolving to the same scope row, so every other
+    field -- id, parent, workspace, defaults -- must survive byte-identical
+    through a fresh store on the same substrate, not just on the object that
+    wrote the rename.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    project = await store.create(
+        workspace_id=workspace_id,
+        parent_project_id=root.project_id,
+        name="Before",
+        defaults={"model": "fast"},
+    )
+
+    renamed = await store.rename_project(project.project_id, name="After")
+    assert renamed.project_id == project.project_id
+    assert renamed.name == "After"
+    assert renamed.parent_project_id == project.parent_project_id
+    assert renamed.workspace_id == workspace_id
+    assert renamed.defaults == {"model": "fast"}
+    assert renamed.updated_at >= project.updated_at
+
+    # The rename survives the object that wrote it: a fresh store on the
+    # same durable substrate reads "After", not the creation-time name.
+    fresh = await backend.store()
+    reread = await fresh.get(project.project_id)
+    assert reread is not None
+    assert reread.name == "After"
+    # Children of a renamed Project still resolve their lineage through it.
+    child = await store.create(
+        workspace_id=workspace_id, parent_project_id=project.project_id, name="Child"
+    )
+    lineage = await fresh.lineage(child.project_id)
+    assert [p.name for p in lineage] == ["Root", "After", "Child"]
+
+
+async def test_a_rename_refuses_root_and_enforces_authority(backend) -> None:
+    """Root immutability and the ADMINISTER boundary hold for renames.
+
+    The Root Project's name is the Workspace's own scope label, so renaming
+    it is refused the way moving and deleting it are. And because a rename
+    is a structure write, an acting principal without Workspace ADMINISTER
+    meets the same scoped denial every other write raises -- never a
+    disclosure that the Project exists.
+    """
+    store = await backend.store()
+    workspaces = InMemoryWorkspaceStore(project_store=store)
+    store.bind_workspace_store(workspaces)
+    workspace = await workspaces.create(creator_user_id="owner", name="Rename ws")
+    workspace_id = workspace.workspace_id
+    root = await store.root_for_workspace(workspace_id)
+    project = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Named"
+    )
+
+    with pytest.raises(ProjectIntegrityError):
+        await store.rename_project(root.project_id, name="Not root")
+
+    # Unknown Project with a principal: the scoped denial, not a KeyError.
+    with pytest.raises(ProjectScopeDenied):
+        await store.rename_project("no-such-project", name="X", principal_id="owner")
+
+    # A principal with no Workspace membership is denied the same way the
+    # other structure writes deny them.
+    with pytest.raises(ProjectScopeDenied):
+        await store.rename_project(project.project_id, name="X", principal_id="outsider")
+    # The owner succeeds; the name really changed.
+    renamed = await store.rename_project(
+        project.project_id, name="Named by owner", principal_id="owner"
+    )
+    assert renamed.name == "Named by owner"
 
 
 async def test_updated_defaults_reach_a_descendants_resolution(backend) -> None:

@@ -390,6 +390,25 @@ class PgProjectScopeStore:
             await self._update_project(updated, conn=conn)
         return updated
 
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project and persist the renamed payload."""
+
+        project = await self._authorize_administer(project_id, principal_id)
+        if project.is_root:
+            raise ProjectIntegrityError("Root Project cannot be renamed")
+        updated = project.model_copy(
+            deep=True,
+            update={"name": name, "updated_at": datetime.now(UTC)},
+        )
+        await self._update_project(updated)
+        return updated
+
     async def update_defaults(
         self,
         project_id: str,
