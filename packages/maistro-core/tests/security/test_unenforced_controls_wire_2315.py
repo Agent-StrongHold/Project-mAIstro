@@ -7,11 +7,16 @@ a caller holding the object.
 
 trust_boundary: every sandbox tool op is checked against its workspace's
 PermissionGrant; an expired grant denies (fail-closed), and execute authority
-plus command allowlists are grant decisions, not tool-code decisions. That
-enforcement lives in ``maistro.tools.sandbox.server``, whose ops no shipped MCP
-catalog seeds — so this is the mechanism, tested where it runs, not a claim
-that a deployed Workspace agent calls it. The catalog seed is the named root in
-``quality/reachability-dispositions.json``.
+plus the command allowlist are grant decisions, not tool-code decisions. The
+grant production mints comes from the one factory, ``create_grant_for_task``,
+so it carries that factory's allowlist — a command the dangerous-pattern scan
+passes but the allowlist does not name is refused (the production-mint tests
+below install no grant by hand). Path scope mirrors the container mount, so
+for reads and writes the grant's own contribution is the TTL-bound refusal.
+That enforcement lives in ``maistro.tools.sandbox.server``, whose ops no
+shipped MCP catalog seeds — so this is the mechanism, tested where it runs,
+not a claim that a deployed Workspace agent calls it. The catalog seed is the
+named root in ``quality/reachability-dispositions.json``.
 """
 
 from __future__ import annotations
@@ -23,13 +28,19 @@ import pytest
 from pydantic import ValidationError
 
 from maistro.config.settings import Settings
+from maistro.security.dangerous_tools import is_dangerous_command
 from maistro.security.task_policy import (
     InMemoryTaskAcceptancePolicy,
     TaskPolicyDenied,
     apply_configured_denials,
     parse_denied_pair,
 )
-from maistro.security.trust_boundary import Action, PermissionGrant, check_permission
+from maistro.security.trust_boundary import (
+    Action,
+    PermissionGrant,
+    check_permission,
+    create_grant_for_task,
+)
 from maistro.tasks.models import TaskCreate, TaskStatus
 from maistro.tasks.queue import TaskQueue
 from maistro.tools.sandbox import server as sandbox_server
@@ -192,12 +203,63 @@ async def test_every_tool_op_checks_a_live_grant() -> None:
     grant = sandbox_server._workspace_grant("/ws", container)
     assert grant.can_execute is True
     assert grant.read_paths and grant.write_paths
+    # Execute authority is bounded: an empty allowlist is an unbounded grant.
+    assert grant.allowed_commands
 
     assert (await sandbox_read("/ws", "src/main.py"))["success"] is True
     assert (await sandbox_write("/ws", "src/main.py", "x"))["success"] is True
     assert (await sandbox_exec("/ws", "uv run pytest -q"))["success"] is True
     # The grant minted for the container's lifetime is the same one consulted.
     assert sandbox_server._grants["/ws"] is grant
+
+
+async def test_production_minted_grant_refuses_what_the_pattern_scan_passes() -> None:
+    """The grant production mints denies on its own account.
+
+    No grant is installed by hand: ``_get_or_create`` runs for real (only
+    ``create_sandbox`` is doubled), so the grant is the one ``_mint_grant``
+    issues. ``make build`` and ``ls -la`` match no dangerous-command pattern,
+    so the refusal can only come from the grant's allowlist. The earlier
+    mint (``can_execute=True`` + ``allowed_commands=[]``) let both run —
+    the grant could deny by expiry alone, which is the construction-vs-
+    enforcement gap #2315 names.
+    """
+    container = _FakeContainer()
+    for command in ("make build", "ls -la"):
+        assert is_dangerous_command(command) == [], command
+    with patch(
+        "maistro.tools.sandbox.server.create_sandbox", new=AsyncMock(return_value=container)
+    ):
+        await sandbox_server._get_or_create("/ws")
+
+    for command in ("make build", "ls -la"):
+        result = await sandbox_exec("/ws", command)
+        assert result == sandbox_server._permission_denied_result(Action.EXECUTE), command
+    assert container.exec_calls == []
+
+    # What the allowlist names still runs, through the same grant.
+    assert (await sandbox_exec("/ws", "ruff check src"))["success"] is True
+    assert container.exec_calls == ["ruff check src"]
+
+
+async def test_production_grant_comes_from_the_one_factory() -> None:
+    """One grant authority: the sandbox mints through ``create_grant_for_task``.
+
+    The factory's allowlist is the sandbox's allowlist. A second, weaker
+    grant shape minted beside the factory is the duplicate-authority defect
+    this pins against.
+    """
+    container = _FakeContainer()
+    _wire_fake("/ws", container)
+    minted = sandbox_server._workspace_grant("/ws", container)
+    factory = create_grant_for_task("probe", "/workspace")
+    assert minted.allowed_commands == factory.allowed_commands
+    assert minted.allowed_commands, "the shared allowlist must not be empty"
+    assert set(minted.read_paths) == set(factory.read_paths)
+    assert set(minted.write_paths) == set(factory.write_paths)
+    assert minted.grantee == "sandbox:/ws"
+    # Minted for the container's remaining lifetime, not a module default.
+    assert minted.expires_at <= time.time() + container.ttl
 
 
 async def test_expired_grant_denies_fail_closed() -> None:

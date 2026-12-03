@@ -22,7 +22,12 @@ from pydantic import Field
 from maistro.constants import PERMISSION_TTL
 from maistro.observability.metrics import sandbox_containers_active
 from maistro.security.dangerous_tools import is_blocked_path, is_dangerous_command
-from maistro.security.trust_boundary import Action, PermissionGrant, check_permission
+from maistro.security.trust_boundary import (
+    Action,
+    PermissionGrant,
+    check_permission,
+    create_grant_for_task,
+)
 from maistro.tools.result import fail, ok
 from maistro.tools.sandbox.canonical import CanonicalSandboxContainer, create_sandbox
 
@@ -37,27 +42,33 @@ _container_lock = asyncio.Lock()
 # Per-workspace permission grants (#2315). Every sandbox tool op is checked
 # against its workspace's grant before the container is touched: reads and
 # writes are scoped to the workspace tree, and execution requires a grant
-# that says so. The grant is minted when the container is created and lives
-# exactly as long as it — an expired grant is a denial (fail-closed) until
-# the sandbox lifecycle mints the next one.
+# that both says so and allowlists the command. The grant is minted when the
+# container is created and lives exactly as long as it — an expired grant is
+# a denial (fail-closed) until the sandbox lifecycle mints the next one.
 _grants: dict[str, PermissionGrant] = {}
 
 
 def _mint_grant(workspace: str, ttl_seconds: int) -> PermissionGrant:
-    """Mint the workspace grant: scoped to the container's /workspace tree.
+    """Mint the workspace grant through the one grant factory.
 
-    ``allowed_commands`` is deliberately empty — the sandbox's command
-    surface is governed by the dangerous-command patterns, and the grant adds
-    path scoping and explicit execute authority on top. A deployment that
-    wants a command allowlist mints stricter grants here, not in the tools.
+    The sandbox does not author its own ``PermissionGrant``: it asks
+    ``create_grant_for_task`` — the factory every task grant comes from — for
+    the container's ``/workspace`` tree, for the container's remaining TTL.
+    That is what makes the grant a control rather than a restatement of the
+    container mount: execute authority is bounded by the factory's command
+    allowlist, so a command the dangerous-pattern scan does not name is still
+    refused unless the grant lists it. An earlier shape of this function set
+    ``can_execute=True`` with an empty ``allowed_commands``, which
+    ``check_permission`` reads as "any command" — a grant that could only
+    ever deny by expiry. A deployment that needs a different command surface
+    changes the factory's list in one place; it does not mint a second,
+    weaker grant here.
     """
-    return PermissionGrant(
+    return create_grant_for_task(
         grantee=f"sandbox:{workspace}",
-        read_paths=["/workspace", "/workspace/**"],
-        write_paths=["/workspace", "/workspace/**"],
+        workspace="/workspace",
+        ttl_seconds=ttl_seconds,
         can_execute=True,
-        allowed_commands=[],
-        expires_at=time.time() + ttl_seconds,
     )
 
 

@@ -1052,7 +1052,6 @@
         "packages/maistro-core/src/maistro/security/task_policy.py::unused method 'check_budget'",
         "packages/maistro-core/src/maistro/security/task_policy.py::unused method 'set_budget_limit'",
         "packages/maistro-core/src/maistro/security/trust_boundary.py::unused class 'TaskSpec'",
-        "packages/maistro-core/src/maistro/security/trust_boundary.py::unused function 'create_grant_for_task'",
         "packages/maistro-core/src/maistro/security/trust_boundary.py::unused method 'validate_spec'",
         "packages/maistro-core/src/maistro/security/warden/_regex.py::unused function 'compile_all'",
         "packages/maistro-core/src/maistro/security/warden/_regex.py::unused function 're2_available'",
