@@ -24,7 +24,12 @@ import asyncio
 import pytest
 
 from maistro.runtime import RuntimeDeadlineExceeded
-from maistro_canvas.canvas.executor import CanvasExecutor, _sanitise_error
+from maistro_canvas.canvas.executor import (
+    CanvasExecutor,
+    _ModelRegistryProtocol,
+    _sanitise_error,
+    _WardenProtocol,
+)
 from maistro_canvas.canvas.retry_policy import JobFailureClass, classify_failure
 from maistro_canvas.protocols import ImageData
 from maistro_canvas.types import (
@@ -862,3 +867,38 @@ class TestLayerLocks:
         """A fresh lock per call would serialise nothing."""
         assert executor._layer_lock("x") is executor._layer_lock("x")
         assert executor._layer_lock("x") is not executor._layer_lock("y")
+
+
+class TestDependencyContracts:
+    """The warden/registry seams are structural contracts, not dead ends (#2647).
+
+    ``scan_prompt``/``is_registered``/``get_default_draft`` were read as
+    call-it-and-crash stubs because their contracts were plain classes whose
+    bodies raised ``NotImplementedError`` with no overrides. They are Protocol
+    seams: behavior comes from the injected dependency — production wires
+    ``WardenPromptScan``/``GatewayModelRegistry`` (``maistro_server.canvas_runtime``)
+    through ``composition.build_canvas_runtime`` — and the contract classes
+    themselves can never be constructed, so no reachable path executes their
+    bodies. The executor-side behavior of each verb is pinned by the admission
+    tests above (default draft resolved, unregistered model rejected, blocked
+    prompt rejected); these pin the seam's shape.
+    """
+
+    def test_the_contract_classes_cannot_be_instantiated(self):
+        """The dead-end reading is impossible, loudly.
+
+        As plain classes these constructed fine and only crashed when the
+        method was called — the call-it-and-crash shape #2647 named. A Protocol
+        refuses construction, so the stub bodies are unreachable: misuse fails
+        at the seam, not mid-generation.
+        """
+        with pytest.raises(TypeError):
+            _ModelRegistryProtocol()
+        with pytest.raises(TypeError):
+            _WardenProtocol()
+
+    def test_an_injected_dependency_satisfies_the_contracts_structurally(self):
+        """Conformance is structural — the fakes above never subclass anything,
+        exactly like the production implementations."""
+        assert isinstance(FakeRegistry(), _ModelRegistryProtocol)
+        assert isinstance(FakeWarden(), _WardenProtocol)
