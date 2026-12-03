@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import sys
+import urllib.error
 from pathlib import Path
 from types import ModuleType
 
@@ -245,3 +246,201 @@ def test_main_requires_owner_slash_repo(
 
     assert reconcile.main() == 2
     assert "owner/repo" in capsys.readouterr().err
+
+
+# --------------------------------------------------------------------------
+# What sits under the scripted transport above: the real request handling,
+# the loader guards, and the entry point's fail-closed env contract. The
+# tests above script ``_request``; these exercise it, so a request-shape or
+# decode regression fails here and not in a live reconcile.
+# --------------------------------------------------------------------------
+
+
+class FakeResponse:
+    """A ``urlopen`` stand-in: one payload, usable as a context manager."""
+
+    def __init__(self, raw: bytes) -> None:
+        self._raw = raw
+
+    def read(self) -> bytes:
+        return self._raw
+
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+def test_the_real_transport_builds_requests_and_parses_replies(
+    reconcile: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = reconcile.GitHubApi("token", "acme/widgets")
+    assert api.repository == "acme/widgets"
+    seen: dict[str, object] = {}
+
+    def fake_urlopen(request: object, timeout: object = None) -> FakeResponse:
+        seen["method"] = request.get_method()  # type: ignore[attr-defined]
+        seen["url"] = request.full_url  # type: ignore[attr-defined]
+        seen["auth"] = request.headers.get("Authorization")  # type: ignore[attr-defined]
+        return FakeResponse(b'{"number": 1199, "state": "open"}')
+
+    monkeypatch.setattr(reconcile.urllib.request, "urlopen", fake_urlopen)
+
+    # A GET with no payload builds the trusted-controller request and parses.
+    data = api._request("GET", "/repos/acme/widgets/issues/1199")
+    assert data == {"number": 1199, "state": "open"}
+    assert seen["method"] == "GET"
+    assert seen["url"] == "https://api.github.com/repos/acme/widgets/issues/1199"
+    assert seen["auth"] == "Bearer token"
+
+    # A mutating call serializes its payload into the request body.
+    def posting(request: object, timeout: object = None) -> FakeResponse:
+        return FakeResponse(b'{"id": 1}')
+
+    monkeypatch.setattr(reconcile.urllib.request, "urlopen", posting)
+    assert api._request(
+        "POST", "/repos/acme/widgets/issues/1199/comments", {"body": "evidence"}
+    ) == {"id": 1}
+
+    # An empty body is a no-content reply: None, not a decode failure.
+    monkeypatch.setattr(
+        reconcile.urllib.request,
+        "urlopen",
+        lambda request, timeout=None: FakeResponse(b""),
+    )
+    assert api._request("GET", "/repos/acme/widgets/issues/1199") is None
+
+    # Undecodable bytes fail loudly rather than parsing to something falsy.
+    monkeypatch.setattr(
+        reconcile.urllib.request,
+        "urlopen",
+        lambda request, timeout=None: FakeResponse(b"\xff\xfe{"),
+    )
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        api._request("GET", "/repos/acme/widgets/issues/1199")
+
+    # Valid UTF-8 that is not JSON fails the same way.
+    monkeypatch.setattr(
+        reconcile.urllib.request,
+        "urlopen",
+        lambda request, timeout=None: FakeResponse(b"<html>not json</html>"),
+    )
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        api._request("GET", "/repos/acme/widgets/issues/1199")
+
+
+def test_issue_404_is_not_an_issue_and_other_transport_errors_stay_loud(
+    reconcile: ModuleType,
+) -> None:
+    api = reconcile.GitHubApi("token", "acme/widgets")
+
+    def transport(code: int) -> object:
+        def raise_it(method: str, path: str, payload: object = None) -> object:
+            raise urllib.error.HTTPError(path, code, "nope", None, None)  # type: ignore[arg-type]
+
+        return raise_it
+
+    api._request = transport(404)  # type: ignore[method-assign]
+    assert api.issue(1199) is None
+    # A missing sub_issues endpoint counts as no children, not a crash.
+    assert api.has_open_sub_issues(1199) is False
+
+    api._request = transport(500)  # type: ignore[method-assign]
+    with pytest.raises(urllib.error.HTTPError):
+        api.issue(1199)
+    with pytest.raises(urllib.error.HTTPError):
+        api.has_open_sub_issues(1199)
+
+
+def test_the_sub_issue_scan_is_bounded_by_pages(reconcile: ModuleType) -> None:
+    """Ten full pages of closed children end the scan: the loop cap returns
+    False instead of paging forever at a hostile backend's pace."""
+
+    api = reconcile.GitHubApi("token", "acme/widgets")
+    pages_requested: list[int] = []
+
+    def every_page_full(method: str, path: str, payload: object = None) -> list[dict[str, object]]:
+        pages_requested.append(int(path.split("page=")[-1]))
+        return [{"number": n, "state": "closed"} for n in range(100)]
+
+    api._request = every_page_full  # type: ignore[method-assign]
+    assert api.has_open_sub_issues(1199) is False
+    assert pages_requested == list(range(1, 11))
+
+
+def test_the_loader_guards_refuse_an_unloadable_spec(
+    reconcile: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(reconcile.importlib.util, "spec_from_file_location", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="cannot load merge-queue certification"):
+        reconcile._load_certification()
+    with pytest.raises(RuntimeError, match="cannot load check-closure-targets"):
+        reconcile._load_closure_checks()
+
+
+def test_a_no_evidence_merge_with_a_gone_issue_is_silent(
+    reconcile: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The loud refusal is for an issue still open; an issue that is gone
+    needs neither a close nor a warning."""
+
+    responses = base_responses([merged_pr(body=UNCERTIFIED_BODY)])
+    responses[("GET", "/repos/acme/widgets/issues/1199")] = None
+    api, calls = make_api(reconcile, responses)
+
+    assert reconcile.run(api, MERGE_SHA) == 0
+    assert not mutators(calls)
+    assert "stays open" not in capsys.readouterr().err
+
+
+def test_main_requires_a_token(
+    reconcile: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/widgets")
+    monkeypatch.setenv("MERGED_SHA", MERGE_SHA)
+
+    assert reconcile.main() == 2
+    assert "GH_TOKEN" in capsys.readouterr().err
+
+
+def test_main_builds_the_transport_and_runs_the_reconcile(
+    reconcile: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "token")
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/widgets")
+    monkeypatch.setenv("MERGED_SHA", MERGE_SHA)
+    seen: dict[str, object] = {}
+
+    def fake_run(api: object, merge_commit_sha: str) -> int:
+        seen["repository"] = api.repository  # type: ignore[attr-defined]
+        seen["sha"] = merge_commit_sha
+        return 0
+
+    monkeypatch.setattr(reconcile, "run", fake_run)
+    assert reconcile.main() == 0
+    assert seen == {"repository": "acme/widgets", "sha": MERGE_SHA}
+
+
+def test_the_module_entry_fails_closed_without_a_token(
+    reconcile: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``python check-merge-queue-issue-reconcile.py`` with no GH_TOKEN is a
+    refusal at the entry point, not a crash and not a partial run."""
+
+    import runpy
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_REPOSITORY", "acme/widgets")
+    monkeypatch.setenv("MERGED_SHA", MERGE_SHA)
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert excinfo.value.code == 2

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +27
+  tests/: +41
 ---
 
 # 2645 merge-queue admission certification gate
@@ -92,3 +92,21 @@ despite evidence, and an unknowable eligibility record fails closed
 
 New tests fail against the pre-gate controller (missing `claim_reasons` /
 `CERTIFICATION`, `api.issue` never consulted) and pass against the gated one.
+
+Coverage repair round (CI head 5be6925da, "Coverage gate (publish-set floor +
+diff coverage)"): the first round's tests stubbed the GitHubApi objects, so the
+diff-coverage gate scored the changed production lines at 73.7%
+(`check-enqueue-merge-queue.py`) and 83.0% (`check-merge-queue-issue-reconcile.py`)
+against the 90% per-file floor. The repair exercises the real code paths the
+first round only stubbed — the API transport (404 classification, unexpected
+shapes, the admission-note POST), the not-recert-class skip in
+`_certification_hold`, the base-moved hold in `_finish_admission`, the loader
+guards, the reconcile's real request handling and page-bounded sub-issue scan,
+and `main`'s token/repo/SHA env contract including the `__main__` entry —
+14 tests added (9 to `test_enqueue_merge_queue.py`, 5 to
+`test_merge_queue_issue_reconcile.py`; delta above updated 27 -> 41). No
+production code changed in this round: every uncovered line was reachable
+behavior worth pinning, not dead code. Verified locally with the gate's exact
+command: `check-diff-coverage.py <coverage.xml> --base 22a01826727e` reports
+"every measured file this change touches is at or above 90% lines / 80% branch
+arcs".

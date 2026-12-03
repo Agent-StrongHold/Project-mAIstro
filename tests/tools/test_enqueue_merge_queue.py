@@ -1360,3 +1360,155 @@ def test_merge_reconcile_gates_on_the_landing_not_an_unpublished_status() -> Non
     assert "gates_green" not in reconcile_if
     raw = (root / ".github/workflows/enqueue-merge-queue.yml").read_text(encoding="utf-8")
     assert "gates_green" not in raw
+
+
+# --------------------------------------------------------------------------
+# The real GitHubApi surface behind the certification gate. The fakes above
+# script the decisions; these exercise the API methods themselves -- 404
+# classification, the admission-note POST -- over a scripted transport, so
+# an API-shape regression fails here and not in a live scan.
+# --------------------------------------------------------------------------
+
+
+def make_real_api(
+    enqueue: ModuleType,
+    responses: dict[tuple[str, str], object],
+) -> tuple[object, list[tuple[str, str, object]]]:
+    """The module's real GitHubApi whose ``_request`` is a scripted lookup
+    keyed on ``(method, path-without-query)``; values that are exceptions
+    are raised instead of returned."""
+
+    api = enqueue.GitHubApi("read-token", "queue-token", "acme/widgets")
+    calls: list[tuple[str, str, object]] = []
+
+    def fake_request(
+        method: str,
+        path: str,
+        payload: dict[str, object] | None = None,
+        *,
+        token: str | None = None,
+    ) -> object:
+        key = (method, path.split("?")[0])
+        calls.append((method, path.split("?")[0], payload))
+        value = responses[key]
+        if isinstance(value, Exception):
+            raise value
+        return value
+
+    api._request = fake_request  # type: ignore[method-assign]
+    return api, calls
+
+
+def test_issue_classification_over_the_real_transport(enqueue: ModuleType) -> None:
+    """issue() judges only readable issues: a 404, a pull-request payload,
+    or an unexpected shape is None so the certification gate scopes itself
+    to issues it can actually judge; non-404 transport errors stay loud."""
+
+    responses = {
+        ("GET", "/repos/acme/widgets/issues/1199"): recert_issue(),
+        ("GET", "/repos/acme/widgets/issues/404"): urllib.error.HTTPError(
+            "url", 404, "Not Found", None, None
+        ),
+        ("GET", "/repos/acme/widgets/issues/500"): urllib.error.HTTPError(
+            "url", 500, "boom", None, None
+        ),
+        ("GET", "/repos/acme/widgets/issues/2650"): {"pull_request": {"merged_at": None}},
+        ("GET", "/repos/acme/widgets/issues/42"): ["not", "a", "dict"],
+    }
+    api, _ = make_real_api(enqueue, responses)
+
+    assert api.repository == "acme/widgets"
+    assert api.issue(1199) == recert_issue()
+    assert api.issue(404) is None
+    assert api.issue(2650) is None
+    assert api.issue(42) is None
+    with pytest.raises(urllib.error.HTTPError):
+        api.issue(500)
+
+
+def test_issue_comments_read_the_certification_record(enqueue: ModuleType) -> None:
+    """#1199's contract lives in a comment, so the comment page is part of
+    the issue's record; a missing issue has an empty record, and transport
+    errors other than 404 are controller failures, not an empty record."""
+
+    responses = {
+        ("GET", "/repos/acme/widgets/issues/1199/comments"): recert_comments(),
+        ("GET", "/repos/acme/widgets/issues/404/comments"): urllib.error.HTTPError(
+            "url", 404, "Not Found", None, None
+        ),
+        ("GET", "/repos/acme/widgets/issues/500/comments"): urllib.error.HTTPError(
+            "url", 500, "boom", None, None
+        ),
+    }
+    api, _ = make_real_api(enqueue, responses)
+
+    assert api.issue_comments(1199) == recert_comments()
+    assert api.issue_comments(404) == []
+    with pytest.raises(urllib.error.HTTPError):
+        api.issue_comments(500)
+
+
+def test_post_admission_note_only_notes_an_open_issue(enqueue: ModuleType) -> None:
+    note_path = "/repos/acme/widgets/issues/1199/comments"
+    responses: dict[tuple[str, str], object] = {
+        ("GET", "/repos/acme/widgets/issues/1199"): recert_issue(state="open"),
+        ("POST", note_path): {"id": 1},
+    }
+    api, calls = make_real_api(enqueue, responses)
+
+    assert api.post_admission_note(568, 1199) is True
+    assert calls[-1] == (
+        "POST",
+        note_path,
+        {"body": enqueue.CERTIFICATION.admission_note(568)},
+    )
+
+    # A closed or gone issue has no note to post; the audit trail stays
+    # honest by not writing one.
+    responses[("GET", "/repos/acme/widgets/issues/1199")] = recert_issue(state="closed")
+    assert api.post_admission_note(568, 1199) is False
+    responses[("GET", "/repos/acme/widgets/issues/1199")] = None
+    assert api.post_admission_note(568, 1199) is False
+    assert len([call for call in calls if call[0] == "POST"]) == 1
+
+
+def test_an_open_issue_without_the_contract_does_not_hold(enqueue: ModuleType) -> None:
+    """The evidence hold demands certification only where the campaign's
+    contract does: an open linked issue without the marker never holds a
+    PR, so the gate costs nothing on ordinary issue links."""
+
+    class OrdinaryIssueApi(RecordingApi):
+        def issue_comments(self, number: int) -> list[dict[str, str]]:
+            return []  # no certification marker in title, body, or comments
+
+    api = OrdinaryIssueApi(body=uncertified_body())
+    assert enqueue.run(api) == 0
+    assert api.enqueued and api.assessed
+    assert api.notes == [(568, 1199)]
+
+
+def test_a_base_that_moves_before_enqueue_holds_without_noting(
+    enqueue: ModuleType,
+) -> None:
+    """Between policy assessment and the queue PUT the PR can rebase; the
+    stale assessment must neither enqueue nor note issues for an admission
+    that never happened."""
+
+    class BaseMovedApi(RecordingApi):
+        def enqueue(self, current: object) -> str:
+            self.enqueued.append(current)
+            return "base-moved"
+
+    api = BaseMovedApi(body=certified_body())
+    assert enqueue.run(api) == 0
+    assert api.enqueued  # the PUT was attempted
+    assert api.notes == []  # ...but nothing was admitted, so nothing is noted
+
+
+def test_the_certification_loader_refuses_an_unloadable_spec(
+    enqueue: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(enqueue.importlib.util, "spec_from_file_location", lambda *a, **k: None)
+    with pytest.raises(RuntimeError, match="cannot load merge-queue certification"):
+        enqueue._load_certification()
