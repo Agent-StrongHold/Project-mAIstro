@@ -25,7 +25,7 @@ Historical snapshots ([DECISION-BACKLOG.md](adr/DECISION-BACKLOG.md), [testing/i
 | [ci/](ci/) | 11 | Branch protection, merge queue, autonomous merges, ratchets |
 | [install/](install/) | 17 | Bootstrap, Copier answers, deployment topology |
 | [product/](product/) | 4 | Terminology, deployment stance, Design Studio |
-| [ui/](ui/) | 10 | UI options catalogs + Phase-1 model-eval leaderboards (v2 + protocol-v3 re-run) with sample outputs (research artifacts, owner selection) |
+| [ui/](ui/) | 16 | UI options catalogs + Phase-1 model-eval leaderboards (v2 + v3 + final protocol-v4 re-run, uniform no-cap) with sample outputs (research artifacts, owner selection) |
 | [security/](security/) | 7 | Identity/sandbox matrices, rendering hardening, DAG-shape admission |
 | [testing/](testing/) | ~760 | Suite inventory + per-change `inventory-notes/` (CI ratchet evidence) |
 | [extensions/](extensions/) | 5 | Extension SDK boundary: authoring guide, manifest reference, lifecycle, capabilities |
