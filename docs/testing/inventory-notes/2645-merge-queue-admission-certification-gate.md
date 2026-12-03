@@ -1,0 +1,69 @@
+---
+inventory-delta:
+  tests/: +22
+---
+
+# 2645 merge-queue admission certification gate
+
+Issue #2645: refuse WIP/claim-stake PRs without certification evidence, and
+couple a certified merge to its issue. The #2613/#2630 pattern — claim-stake
+work merged while its issue sat uncertified — was possible because the
+admission scan read almost nothing a work-start claim says, and because the
+campaign's progress template avoids closing keywords, so certified merges left
+their issues open with no evidence-cited close.
+
+Changes:
+
+- `scripts/merge_queue_certification.py` (new): the markers both controllers
+  classify with — claim-stake title/body rules, the certification-contract
+  marker, evidence-note and develop-SHA citation rules, linked-issue
+  extraction. Side-effect-free; loaded by file path from both controllers
+  (the autonomous-merge policy pattern).
+- `scripts/check-enqueue-merge-queue.py`: refuses admission on `WIP:` /
+  `Draft:` / `claim-stake` title prefixes and the body 'do not review yet'
+  marker (`_pre_evidence_hold`, actionable reasons); holds a PR whose linked
+  RECERT-class issue lacks certification evidence — an evidence-note path and
+  the verified develop SHA in the PR body — before policy evidence is spent
+  (`_certification_hold`; the contract is read from the issue's comments too,
+  because #1199's contract lives only there); posts the admission note
+  ("PR #N admitted — certification evidence claimed") on each linked issue of
+  a freshly accepted enqueue, best-effort (`_notify_admission`).
+- `scripts/check-merge-queue-issue-reconcile.py` (new): the merge half of the
+  coupling. After Gates Ran reports a develop push, closes each open linked
+  issue the merged PR certified, citing the evidence note and the verified
+  develop SHA; never closes without evidence (the #1199-rejected pattern) —
+  absence is logged loudly and the issue stays open.
+- `.github/workflows/enqueue-merge-queue.yml`: `issues: write` for the
+  admission note and the reconcile; `published-gate` exposes `gates_green`;
+  new `merge-reconcile` job gated to a Gates Ran completion on a develop push
+  (`github.event.workflow_run.event == 'push'`). Triggers unchanged.
+- `quality/workflow-inventory.json`: the `enqueue-merge-queue` rationale now
+  states the certification gate and reconcile duties (triggers untouched, so
+  the declared trigger list still matches the file).
+
+Tests (all in the root `tests/` tree; 14 added to
+`tests/tools/test_enqueue_merge_queue.py`, 8 in the new
+`tests/tools/test_merge_queue_issue_reconcile.py`; no tests removed or
+renamed, no parametrization):
+
+- WIP/Draft/claim-stake titles and the 'do not review yet' body are refused
+  with an actionable hold naming the fix, while title lookalikes ("WIPed
+  state machine", "Drafty: notes") and review-ready prose stay admissible;
+  both refusals fire before `statuses` or policy evidence is read (the fake
+  API raises if they are).
+- A PR linked to a RECERT-class issue without evidence is held before policy
+  assessment; the same PR with an evidence-note path plus develop SHA is
+  enqueued and notes its issue exactly once per fresh acceptance (an
+  already-requested head is never re-noted; a failed note does not fail the
+  controller). A closed or non-issue linked number never holds admission,
+  and a bare `#N` mention fetches nothing at all.
+- Certification evidence requires both halves (note without SHA = unverifiable,
+  SHA without note = untestable claim); hex-looking prose away from a develop
+  mention is not a SHA.
+- The reconcile closes only PRs the push actually merged
+  (`merge_commit_sha` == the pushed head), cites the evidence before closing,
+  never re-closes a closed issue, skips PR-number refs, and no-ops on a
+  direct push; env validation refuses an unusable `MERGED_SHA`.
+
+New tests fail against the pre-gate controller (missing `claim_reasons` /
+`CERTIFICATION`, `api.issue` never consulted) and pass against the gated one.

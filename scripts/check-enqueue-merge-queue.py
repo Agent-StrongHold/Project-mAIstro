@@ -8,6 +8,15 @@ classifies the candidate's contribution to the prospective merge tree against
 the fetched current base. Only policy-green changes whose exact head has
 completed ``gates-ran`` successfully may be requested for the merge queue.
 
+Before any queue evidence is spent, the controller refuses work-start claims
+(#2645): a ``WIP:``/``Draft:``/``claim-stake`` title prefix or a body carrying
+the claim-stake marker or 'do not review yet' is held with an actionable
+message, and a PR whose linked issue demands certification (the campaign's
+RECERT contract) must cite its evidence note and the verified develop SHA.
+On a fresh acceptance it posts the admission note on the linked issues; the
+merge half of that coupling -- closing certified issues, citing evidence --
+lives in ``scripts/check-merge-queue-issue-reconcile.py``.
+
 The policy is only trustworthy for the revision it was loaded from: if the
 fetched base has advanced past the workflow's own checkout, a protected commit
 in between may have tightened the policy, and assessing the newer base with the
@@ -50,8 +59,8 @@ from typing import Any
 API_VERSION = "2026-03-10"
 BASE_BRANCH = "develop"
 GATES_CONTEXT = "gates-ran"
-CLAIM_STAKE_MARKER = re.compile(r"(?<![\w-])claim-stake(?![\w-])", re.IGNORECASE)
 POLICY_PATH = Path(__file__).with_name("check-autonomous-merge.py")
+CERTIFICATION_PATH = Path(__file__).with_name("merge_queue_certification.py")
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 #: Pages of merge-group runs (100 each) the quarantine reads. Every queued PR
@@ -90,7 +99,21 @@ def _load_policy() -> ModuleType:
     return module
 
 
+def _load_certification() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "maistro_merge_queue_certification",
+        CERTIFICATION_PATH,
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load merge-queue certification from {CERTIFICATION_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 AUTONOMOUS_POLICY = _load_policy()
+CERTIFICATION = _load_certification()
 
 
 @dataclass(frozen=True)
@@ -103,6 +126,12 @@ class Candidate:
     draft: bool
     claim_stake: bool = False
     auto_merge_requested: bool = False
+    #: The PR body, kept so the certification gate and the admission note can
+    #: couple to the issues it explicitly names without a second PR read.
+    body: str = ""
+    #: Each work-start claim the title/body makes, with its fix (#2645). Empty
+    #: unless ``claim_stake`` is set; the join is the actionable refusal text.
+    claim_reasons: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -129,6 +158,9 @@ class UnmergeableCandidate(RuntimeError):
 
 def candidate_from_pr(pr: dict[str, Any]) -> Candidate:
     try:
+        title = str(pr.get("title") or "")
+        body = str(pr.get("body") or "")
+        reasons = CERTIFICATION.claim_stake_reasons(title, body)
         return Candidate(
             number=int(pr["number"]),
             head_sha=str(pr["head"]["sha"]),
@@ -136,8 +168,10 @@ def candidate_from_pr(pr: dict[str, Any]) -> Candidate:
             base_sha=str(pr["base"]["sha"]),
             state=str(pr["state"]),
             draft=bool(pr.get("draft", False)),
-            claim_stake=bool(CLAIM_STAKE_MARKER.search(str(pr.get("body") or ""))),
+            claim_stake=bool(reasons),
             auto_merge_requested=pr.get("auto_merge") is not None,
+            body=body,
+            claim_reasons=reasons,
         )
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError("GitHub returned an invalid pull request payload") from exc
@@ -548,6 +582,63 @@ class GitHubApi:
         assert isinstance(data, dict)
         return data
 
+    def issue(self, number: int) -> dict[str, Any] | None:
+        """The issue payload, or None when the number is not a readable issue.
+
+        A ``#N`` a PR body names may be a pull request, a deleted number, or
+        an object this token cannot read; None on any of those keeps the
+        certification gate scoped to issues it can actually judge instead of
+        failing the whole scan on prose. Transport errors stay loud.
+        """
+
+        try:
+            data = self._request("GET", f"/repos/{self._repository}/issues/{number}")
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+            raise
+        if not isinstance(data, dict) or data.get("pull_request") is not None:
+            return None
+        return data
+
+    def issue_comments(self, number: int) -> list[dict[str, Any]]:
+        """The issue's comments; its certification contract may live there.
+
+        #1199's certification pass was posted as a comment, not in the title
+        or body, so classifying an issue without its comments would miss the
+        very issues this gate exists for. First page only: the contract is
+        recent by construction (it is the reopen contract for current work).
+        """
+
+        try:
+            data = self._request(
+                "GET",
+                f"/repos/{self._repository}/issues/{number}/comments?per_page=100",
+            )
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return []
+            raise
+        assert isinstance(data, list)
+        return data
+
+    def post_admission_note(self, pr_number: int, issue_number: int) -> bool:
+        """Post the admission audit note (#2645); False when there is no open
+        issue to note on. The comment lands from the workflow's ``issues:
+        write`` grant, so the note is attributable to the repository's own
+        automation rather than to any candidate-controlled identity.
+        """
+
+        issue = self.issue(issue_number)
+        if issue is None or issue.get("state") != "open":
+            return False
+        self._request(
+            "POST",
+            f"/repos/{self._repository}/issues/{issue_number}/comments",
+            {"body": CERTIFICATION.admission_note(pr_number)},
+        )
+        return True
+
     def statuses(self, sha: str) -> list[dict[str, Any]]:
         data = self._request(
             "GET",
@@ -631,6 +722,8 @@ class GitHubApi:
             draft=candidate.draft,
             claim_stake=candidate.claim_stake,
             auto_merge_requested=candidate.auto_merge_requested,
+            body=candidate.body,
+            claim_reasons=candidate.claim_reasons,
         )
         assessment = policy_assessment(self._repo, current)
         self._assessed_bases[(candidate.number, candidate.head_sha)] = current_base
@@ -695,17 +788,135 @@ def _admission_hold(
 def _pre_evidence_hold(candidate: Candidate) -> str | None:
     """Why this head is held before any status or policy evidence is read.
 
-    ``None`` means the head may proceed to evidence collection. A
-    claim-stake PR is a work-start claim, not a review request: holding it
-    before ``gates-ran`` is even read keeps unverified work out of the
-    queue rather than merely failing its admission later.
+    ``None`` means the head may proceed to evidence collection. A work-start
+    claim is not a review request: holding it before ``gates-ran`` is even
+    read keeps unverified work out of the queue rather than merely failing
+    its admission later. The hold names each claim with its fix (#2645), so
+    the refusal is a to-do list -- rename the title, finish verification --
+    rather than a dead end.
     """
 
     if candidate.auto_merge_requested:
         return f"already requested on {candidate.head_sha}"
     if candidate.claim_stake:
-        return "claim-stake marker present; independent verification required"
+        detail = "; ".join(candidate.claim_reasons) or "claim-stake marker present"
+        return f"admission refused ({detail})"
     return None
+
+
+def _certification_hold(api: GitHubApi, candidate: Candidate) -> str | None:
+    """Why this head lacks certification evidence its linked issues demand (#2645).
+
+    Only issues the PR body explicitly couples to are consulted (the progress
+    template's ``Issue: #N`` line and closing keywords), and only those the
+    campaign's certification contract marks -- a contract that may live in an
+    issue comment (#1199's does) -- promote an issue to certification class.
+    Evidence means the PR body cites an evidence-note path *and* the develop
+    SHA that note was verified at; either half alone is the unverifiable half
+    of a certification. A missing marker is an actionable hold, not a
+    controller failure: the next body edit re-admits the PR.
+    """
+
+    for number in CERTIFICATION.linked_issue_numbers(candidate.body):
+        issue = api.issue(number)
+        if issue is None or issue.get("state") != "open":
+            continue
+        if not CERTIFICATION.issue_is_recert_class(issue, api.issue_comments(number)):
+            continue
+        if CERTIFICATION.has_certification_evidence(candidate.body):
+            return None
+        return (
+            f"RECERT issue #{number} requires certification evidence: cite the "
+            "evidence note path (docs/testing/inventory-notes/... or "
+            f"docs/issue-{number}-recert...) and the verified develop SHA "
+            "in the PR body"
+        )
+    return None
+
+
+def _notify_admission(api: GitHubApi, candidate: Candidate) -> None:
+    """The audit trail admission promises (#2645): one note per linked issue.
+
+    Notification, not decision: the queue request above has already been
+    accepted, so a failed note is printed loudly but is never a controller
+    failure -- red-flagging an admission that happened would misreport the
+    one state the repository most needs to read correctly.
+    """
+
+    for number in CERTIFICATION.linked_issue_numbers(candidate.body):
+        try:
+            posted = api.post_admission_note(candidate.number, number)
+        except (urllib.error.URLError, RuntimeError) as exc:
+            print(
+                f"PR #{candidate.number}: admission note for issue #{number} failed: {exc}",
+                file=sys.stderr,
+            )
+            continue
+        if posted:
+            print(f"PR #{candidate.number}: admission note posted on issue #{number}")
+
+
+def _evidence_holds(
+    api: GitHubApi,
+    candidate: Candidate,
+    statuses: list[dict[str, Any]],
+    quarantine: dict[int, list[QueueFailure]],
+) -> tuple[str, bool] | None:
+    """Every hold that needs fetched evidence, as ``(message, failure)``.
+
+    ``None`` means the head may proceed to policy assessment. The
+    ``gates-ran`` and quarantine holds come first -- cheapest and most
+    fundamental -- then the #2645 certification-evidence hold.
+    """
+
+    hold = _admission_hold(candidate, statuses, quarantine)
+    if hold is not None:
+        return hold
+    cert_hold = _certification_hold(api, candidate)
+    if cert_hold is not None:
+        return (cert_hold, False)
+    return None
+
+
+def _policy_verdict(
+    api: GitHubApi,
+    candidate: Candidate,
+) -> tuple[str, Any | None]:
+    """Assess one candidate, or explain why assessment could not proceed.
+
+    ``("held" | "failed", None)`` when the head cannot be classified;
+    ``("ok", assessment)`` when it can.
+    """
+
+    try:
+        assessment = api.policy_assessment(candidate)
+    except UnmergeableCandidate as exc:
+        print(f"PR #{candidate.number}: not queueable: {exc}")
+        return "held", None
+    except RuntimeError as exc:
+        print(
+            f"PR #{candidate.number}: trusted policy evidence failed: {exc}",
+            file=sys.stderr,
+        )
+        return "failed", None
+    if assessment is None:
+        print(f"PR #{candidate.number}: head moved; waiting for new exact-head gates")
+        return "held", None
+    return "ok", assessment
+
+
+def _finish_admission(api: GitHubApi, candidate: Candidate, outcome: str) -> str:
+    """Interpret one queue-request outcome; note the issues on a fresh accept."""
+
+    print(f"PR #{candidate.number}: {outcome} on {candidate.head_sha}")
+    if outcome in {"accepted", "already-requested"}:
+        # Only a fresh acceptance notes the issues; an "already-requested"
+        # outcome means a prior scan admitted this head and posted then, so
+        # re-noting every scan would turn the audit trail into spam.
+        if outcome == "accepted":
+            _notify_admission(api, candidate)
+        return "enqueued"
+    return "held"
 
 
 def _admit(
@@ -722,7 +933,7 @@ def _admit(
         return "held"
 
     statuses = api.statuses(candidate.head_sha)
-    hold = _admission_hold(candidate, statuses, quarantine)
+    hold = _evidence_holds(api, candidate, statuses, quarantine)
     if hold is not None:
         message, controller_failure = hold
         if controller_failure:
@@ -731,20 +942,9 @@ def _admit(
         print(f"PR #{candidate.number}: {message}")
         return "held"
 
-    try:
-        assessment = api.policy_assessment(candidate)
-    except UnmergeableCandidate as exc:
-        print(f"PR #{candidate.number}: not queueable: {exc}")
-        return "held"
-    except RuntimeError as exc:
-        print(
-            f"PR #{candidate.number}: trusted policy evidence failed: {exc}",
-            file=sys.stderr,
-        )
-        return "failed"
-    if assessment is None:
-        print(f"PR #{candidate.number}: head moved; waiting for new exact-head gates")
-        return "held"
+    verdict, assessment = _policy_verdict(api, candidate)
+    if verdict != "ok":
+        return verdict
 
     print(f"PR #{candidate.number}: {AUTONOMOUS_POLICY.render(assessment)}")
     if not is_admissible(
@@ -756,14 +956,10 @@ def _admit(
         return "held"
 
     try:
-        outcome = api.enqueue(candidate)
+        return _finish_admission(api, candidate, api.enqueue(candidate))
     except RuntimeError as exc:
         print(f"PR #{candidate.number}: queue request failed: {exc}", file=sys.stderr)
         return "failed"
-    print(f"PR #{candidate.number}: {outcome} on {candidate.head_sha}")
-    if outcome in {"accepted", "already-requested"}:
-        return "enqueued"
-    return "held"
 
 
 def run(api: GitHubApi) -> int:
