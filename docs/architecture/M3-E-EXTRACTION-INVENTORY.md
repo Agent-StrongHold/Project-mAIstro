@@ -5,7 +5,7 @@
 **Re-verification:** every route/line citation, all 21 per-page read/write call counts, the KnowledgeBase direct-fetch list, `DeckBuilder.tsx:68` chat-complete call + sanitizer sinks, `rsi.ts:137/:178`, the gated nav entries (`schedules.write`/`containers.control`, Attention `dags.write` comment) and the zero-hit `ModuleRegistry`/`register_module` grep were independently re-run and confirmed at merged head `b724bad87` (develop `3caeb79dd` merged 2026-12-03). #2551–#2554 and draft PR #2558 remained open at capture time 2026-12-03T22:00:04Z; the sequencing claim below is current.
 **Re-verification (3rd pass, job 6243564a, head `33088c2e2`):** all citations, op counts and the zero-hit `ModuleRegistry`/`register_module` grep independently re-reproduced at this head; local gates green (`ruff check`/`format`, `verify-monorepo-layout.sh`, `check-backlog-consistency.py` 167 items, `check-workspace-retirement.py` CI-exact 78→78 importers / 89 rows, `check-suite-inventory.py` 21 suites / 39,221 identities after a full `uv sync --locked --extra dev` — the 9 earlier suite-collection errors were an incomplete venv sync, not code). #2551–#2554 + draft PR #2558 still open per dispatch snapshot 2026-12-03T22:23:44Z; items 2–5 remain sequenced behind them.
 **Re-verification (4th pass, head `2b24d8416`):** all 26 route line numbers, 21/21 per-page call-site op counts, KnowledgeBase 9-endpoint fetch span (`KnowledgeBase.tsx:55-131`), `DeckBuilder.tsx:68` + sanitizer sinks, `rsi.ts:137/:178`, gated nav scopes and the zero-hit `ModuleRegistry`/`register_module` grep (production tree only; `.venv` site-package name collisions excluded) re-reproduced at this head; gates re-run green (`ruff check`/`format --check` 7663 files, `verify-monorepo-layout.sh`, `check-backlog-consistency.py`, `check-workspace-retirement.py` CI-exact 78→78 / 89 rows, `check-suite-inventory.py` 21 suites / 39,221 identities). #2551–#2554 open + PR #2558 open/draft per dispatch snapshot 2026-12-03T22:50Z; branch diff vs develop remains docs-only (`quality/`, `docs/testing/` untouched).
-**Scope:** checklist item 1 of #2555 — inventory every shipped supported page/function and assign module, representation, operation, security/release disposition and owner. This document inventories; it extracts nothing. Items 2–5 of #2555 (extraction, contextual hosts, discovery, parity evidence) are sequenced behind [#2551](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2551)–[#2554](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2554) and the draft contract PR [#2558](https://github.com/Agent-StrongHold/Project-mAIstro/pull/2558), all open at the evidence commit.
+**Scope:** checklist item 1 of #2555 — inventory shipped pages/functions and assign module, representation, operation, security/release disposition and owner. Route citations and counts below are historical at the evidence commit, not a new all-functions acceptance claim. A first production extraction now exists for Goal Run history (see below); this is not a registered contextual module or issue completion. Remaining extraction, contextual hosts, discovery and parity evidence are sequenced behind [#2551](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2551)–[#2554](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2554) and the draft contract PR [#2558](https://github.com/Agent-StrongHold/Project-mAIstro/pull/2558), all open at the evidence commit.
 
 **Authority clause.** This inventory is evidence, not execution authority. Like [shipped-surface-truth.md](shipped-surface-truth.md) it must point at the canonical owner; it creates no second Run, Graph, Invocation, product, identity, or security-policy lifecycle, and no new nav destination. Extraction rows below describe *future* reuse of module actions registered under #2552; none of that runtime exists at the evidence commit (repo-wide `ModuleRegistry`/`register_module` grep: zero hits in `packages/*/src`).
 
@@ -73,15 +73,33 @@ What exists at the evidence commit:
 - **WidgetMicroChat** ([WidgetMicroChat.tsx](../../packages/hive-conductor/frontend/src/components/WidgetMicroChat.tsx)): inline/conversation micro-chat with `ask`/`edit` modes and a local `expanded` flag — the only existing expand/collapse seed, with local-only state and no module-action backing.
 - **WorkspaceAgentDock** ([WorkspaceAgentDock.tsx](../../packages/hive-conductor/frontend/src/components/WorkspaceAgentDock.tsx)): Agent dock in the shell.
 
-What does **not** exist at the evidence commit (therefore items 2–5 of #2555 are open, not partially done):
+What does **not** exist at the evidence commit (items 2–5 remain open; the later independent presentation extraction below does not satisfy them):
 
 - No module registry or registered module actions (repo-wide `ModuleRegistry`/`register_module` grep over `packages/*/src`: zero hits); modules cannot yet be discovered "via library and Agent".
-- No inspector/full-screen contextual hosts for subsystem functions; every subsystem function is reachable only as a full page.
+- No registered inspector/full-screen contextual hosts for subsystem functions. The later route-free Goal Run history component is consumed by the existing page, not a persistent contextual host.
 - No focus/selection/draft persistence across expand/collapse/reopen (only WidgetMicroChat's local expanded flag).
 - No per-module browser-parity evidence set linked to the retirement inventory.
 
 ## Sequencing
 
-- Checklist item 1 (this inventory) is runtime-independent and lands first.
+- Checklist item 1 (this inventory) is runtime-independent and lands first. Stateless presentation extraction may also proceed without inventing registry or host contracts; registration and contextual acceptance still require the dependencies below.
 - Items 2–5 depend on #2551 (composition architecture + contract), #2552 (module/representation/action registration), #2553 (Project tabs + working context), #2554 (shared persistent composition runtime). Draft contract: PR #2558 (`docs/architecture/PROJECT-FIRST-WORKSPACE-COMPOSITION.md`) — implementation slices consume the **accepted** contract, not this draft.
 - Extraction is additive reuse; **no delete row** in [WORKSPACE-RETIREMENT-DELETE-MAP.md](WORKSPACE-RETIREMENT-DELETE-MAP.md) changes because of #2555. Coordinated delete remains #2274. When extraction slices land, each row here gains its parity/security evidence link per the last #2555 checklist item.
+
+## First production slice — Goal Run history (partial, not acceptance)
+
+[`GoalRunInspector`](../../packages/hive-conductor/frontend/src/components/goals/GoalInspector.tsx)
+now renders canonical Run history, lineage and provenance outside the page
+module. [`Goals.tsx`](../../packages/hive-conductor/frontend/src/pages/Goals.tsx)
+consumes it and retains its existing canonical read, Goal outcome banner,
+selection and Run-navigation callbacks. No route, registry, store, execution or
+authorization path was added. Existing Evolve/RSI/Deck boundaries are untouched.
+
+[Executed browser evidence and residual blockers](../testing/inventory-notes/2555-goal-inspector-extraction.md):
+four tests exercise the actual component and page integration, including two
+hosts for one Run, keyboard actions, literal hostile provenance, empty history
+and replacement props. These are fixture-driven interaction tests, **not**
+per-module server authorization or full contextual parity proof. Frontend lint
+still requires a prohibited-in-this-lane baseline reduction, and the adjacent
+legacy whole-row-click test needs reconciliation with the semantic Run button.
+Items 2–5 and the issue DoD remain unfulfilled.
