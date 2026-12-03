@@ -124,14 +124,26 @@ def required_permission(method: str, path: str) -> str | None:
     # exceptions below; a path's spelling grants no authority.
     if path.endswith("/feedback"):
         return None
-    # Workspace Home (#1048): per-member presentation surface carve-out.
+    # Workspace Home (#1048) and the shared composition runtime (#2554):
+    # per-member presentation surface carve-out. Home writes and the
+    # composition controls (Home granular regions, Project host
+    # compositions) are preference state gated in-route by workspace
+    # membership, the canonical Project tree (#38) and the viewer refusal —
+    # the same posture, so a member who can already compose Home is not
+    # asked for a global capability the route never needed. The shape
+    # constraints keep this on composition paths only:
+    #   /v1/workspaces/{id}/home/...                     (writes)
+    #   /v1/workspaces/{id}/projects/{pid}/composition... (writes)
     _parts = path.split("/")
     if (
-        method in {"PUT", "POST"}
+        method in {"PUT", "POST", "DELETE"}
         and len(_parts) >= 5
         and _parts[1] == "v1"
         and _parts[2] == "workspaces"
-        and _parts[4] == "home"
+        and (
+            _parts[4] == "home"
+            or (_parts[4] == "projects" and len(_parts) >= 7 and _parts[6] == "composition")
+        )
     ):
         return None
     # Workspace Attention (#1049): defer/dismiss is preference evidence on

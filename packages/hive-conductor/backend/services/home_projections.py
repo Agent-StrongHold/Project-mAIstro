@@ -470,3 +470,126 @@ async def adaptive_items(user_id: str, workspace_id: str) -> dict[str, Any]:
         "candidates": candidates,
         "dismissed": counts,
     }
+
+
+# ---------------------------------------------------------------------------
+# Bound widget-instance data (#2554) — one named canonical read per type
+# ---------------------------------------------------------------------------
+
+
+async def _goal_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import goal_inspection
+
+    return await goal_inspection.goal_view(user_id, resource_id, workspace_id=workspace_id)
+
+
+async def _backlog_item_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import backlog as backlog_service
+
+    try:
+        return await backlog_service.get_detail(user_id, resource_id)
+    except backlog_service.BacklogNotFoundError:
+        return None
+
+
+async def _run_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import dag_run_inspection
+
+    detail = await dag_run_inspection.visible_run_detail(user_id, resource_id)
+    if detail is None:
+        return None
+    if str(detail.get("workspace_id") or "") != workspace_id:
+        # A run the caller can see in another Workspace is not this
+        # Workspace's widget's content; the answer is the same refusal a
+        # foreign id gets, so the route is not a cross-Workspace oracle.
+        return None
+    return detail
+
+
+#: The closed dispatch table. A widget instance binds a canonical resource
+#: TYPE, and this table — not a URL from the instance's config, not a
+#: model-selected endpoint — decides which canonical service answers. Adding
+#: a type means adding one named reader that already exists; there is no
+#: path here that can reach an arbitrary destination.
+_WIDGET_READERS = {
+    "goal": _goal_widget,
+    "backlog_item": _backlog_item_widget,
+    "run": _run_widget,
+}
+
+
+async def widget_data(
+    user_id: str,
+    workspace_id: str,
+    *,
+    resource_type: str,
+    resource_id: str,
+) -> dict[str, Any]:
+    """One bound widget instance's data, read from its canonical service.
+
+    Statuses are honest and closed:
+
+    - `ok` — the canonical read answered; the payload is that answer, shaped
+      by the owning service, never re-shaped into plausibility here;
+    - `denied` — the canonical read refused (missing, foreign, or beyond the
+      caller's boundary answer identically, the #1174 no-oracle shape), or
+      the caller is not a member of this Workspace;
+    - `unavailable` — the owning service raised; the reason names the
+      exception kind only, the way every other projection here does;
+    - `unsupported` — no compact read exists for that resource type yet
+      (#2555 extracts those widgets); honest, not a stand-in row.
+
+    Membership is checked before any read, like `list_projections`.
+    """
+    if await workspace_authority.visible_view(user_id, workspace_id) is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "denied",
+            "reason": "missing or not visible to this caller",
+            "data": None,
+        }
+    reader = _WIDGET_READERS.get(resource_type)
+    if reader is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "unsupported",
+            "reason": f"no compact read for resource_type {resource_type!r} yet",
+            "data": None,
+        }
+    try:
+        data = await reader(user_id, workspace_id, resource_id)
+    except PermissionError:
+        data = None
+    except LookupError:
+        data = None
+    except Exception as exc:
+        logger.warning("widget data %s/%s failed: %s", resource_type, resource_id, exc)
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "unavailable",
+            "reason": f"{type(exc).__name__} while reading {resource_type}",
+            "data": None,
+        }
+    if data is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "denied",
+            "reason": "missing or not visible to this caller",
+            "data": None,
+        }
+    return {
+        "workspace_id": workspace_id,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
+        "status": "ok",
+        "reason": None,
+        "data": data,
+    }
