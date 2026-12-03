@@ -1,30 +1,34 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +41
+  packages/hive-conductor/backend/tests: +59
 ---
 
 # 2556 Project composition — the persistent Agent composes Project widgets
 
 Adds the Project-scoped composition authority (#2556) and its tests. The
-measured delta is **+41 node IDs** in `packages/hive-conductor/backend/tests`
-(4932 → 4973, collected with the suite's own CI recipe: bare
+measured delta is **+59 node IDs** in `packages/hive-conductor/backend/tests`
+(4932 → 4991, collected with the suite's own CI recipe: bare
 `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 python3 -m pytest
 packages/hive-conductor/backend/tests --collect-only -q`).
 
-`check-suite-inventory.py --update` was attempted first and could not complete
-in this environment: it collects **every** suite, and the pre-existing
-`extensions/reference-greeter` / `extensions/reference-gallery/*` collection
-errors (services not running in this sandbox — the same environment
-limitation the lane brief records as ~34 full-tree collection errors) abort it
-before the note is written. Those suites fail identically at the base commit
-`5d3ce4e6f` (verified on a throwaway worktree, then removed), so they are not
-this change's drift. The delta above is the measured number for the one suite
-this change touches, and `--suite packages/hive-conductor/tests` passes with
-it recorded.
+`scripts/check-suite-inventory.py` passes in full in this environment after a
+`uv sync --locked --extra dev` aligned the worktree venv with the lockfile:
+all 21 suites collect, extensions included, and the changed suite's count
+matches. An earlier draft of this note recorded the extension suites
+(`extensions/reference-greeter`, `extensions/reference-gallery/*`,
+`packages/maistro-ext-harness/tests`) as failing collection "identically at
+the base commit"; that comparison was an environment artifact — the throwaway
+base worktree had a freshly synced venv while this worktree's venv was stale
+(the extension packages were not installed in it). `uv.lock` and
+`pyproject.toml` are byte-identical between base `5d3ce4e6f` and the change
+head, and after re-syncing, the identical full gate passes here. The
+"pre-existing ~34 full-tree collection errors" the lane brief mentions were
+not reproducible as a property of either commit; do not cite them as drift
+without re-checking venv state first.
 
-## What the 41 node IDs cover
+## What the 59 node IDs cover
 
-Three new files, one per seam, matching the three acceptance seams of #2556:
+Four seams, one per acceptance surface of #2556:
 
 - `tests/test_project_composition.py` (24) — the Project-scoped composition
   service: (Workspace, Project) keying with no cross-Project leakage;
@@ -51,6 +55,17 @@ Three new files, one per seam, matching the three acceptance seams of #2556:
   clean ids; stream done-frames carry the binding; and a turn bound to
   Project A composes A only, even after the session switched to B — the
   late-frame isolation the issue names.
+- `tests/test_auth_middleware.py` (+18) — the review round's regression lock
+  for the app-gate carve-out (`services/authorization.py`):
+  `TestPerMemberPresentationCarveout` pins that exactly the PUT/POST shapes of
+  Home (#1048) and Project composition (#2556) writes are deferred from the
+  app-level `workspaces.write` gate, while GET, DELETE, sibling Project
+  writes (`…/projects/{p}/backlog`), sibling path spellings
+  (`compositionX`/`compositionary`), too-short paths, and non-workspace
+  paths still hit the gate — the last group asserted end-to-end through
+  `required_permission` returning `workspaces.write`. Without it, a future
+  edit could widen the carve-out into a general Project-write bypass with no
+  failing test.
 
 No existing test was removed, renamed, or re-parametrized: two adjacent
 suites (`test_home_layout_service.py`, `test_home_routes.py`) gained zero node
