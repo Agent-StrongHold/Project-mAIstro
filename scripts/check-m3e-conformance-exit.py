@@ -125,7 +125,9 @@ APPSHELL = "packages/hive-conductor/frontend/src/components/AppShell.tsx"
 E2E_DIR = "packages/hive-conductor/frontend/e2e"
 OWNER_HTML = "docs/product/reference/rooted-craft-co.html"
 CANONICAL_NAV = frozenset({"/home", "/projects"})
-_NAV_DESTINATION = re.compile(r'\{\s*to:\s*"([^"]+)"')
+# TSX allows "/dags", '/dags' and `/dags`; a quoting style must never let a
+# legacy destination evade the re-derivation, so all three are matched.
+_NAV_DESTINATION = re.compile(r"""\{\s*to:\s*(["'`])([^"'`]+)\1""")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -192,7 +194,7 @@ def _nav_findings(claim: dict[str, Any], root: Path) -> list[str]:
     match = re.search(r"const fullNav = \[(.*?)\n\];", text, re.S)
     if match is None:
         return [f"nav-gate: could not parse fullNav from {APPSHELL}"]
-    destinations = _NAV_DESTINATION.findall(match.group(1))
+    destinations = [m.group(2) for m in _NAV_DESTINATION.finditer(match.group(1))]
     approved = claim.get("approved_utilities")
     if not isinstance(approved, dict) or not approved:
         return ["nav-gate: approved_utilities must map destination -> justification"]

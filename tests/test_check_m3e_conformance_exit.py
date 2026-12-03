@@ -288,6 +288,36 @@ def test_nav_claim_with_legacy_destination_rejected(gate, exit_ready_tree):
     assert any("/dags" in finding and "legacy subsystem" in finding for finding in findings)
 
 
+@pytest.mark.parametrize("quote", ["'", "`"])
+def test_nav_legacy_destination_hidden_by_quoting_style_rejected(gate, exit_ready_tree, quote):
+    # TSX accepts '/dags' and `/dags`; a quoting style must not evade the
+    # re-derivation of the rail from AppShell.tsx (regression: only "/dags"
+    # was matched, so a single-quoted or template-literal legacy destination
+    # silently passed the nav claim).
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(
+        "const fullNav = [\n"
+        f"  {{ to: {quote}/dags{quote}, icon: Home, label: 'DAG' }},\n"
+        '  { to: "/home", icon: Home, label: "Home" },\n'
+        "];\n"
+    )
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("/dags" in finding and "legacy subsystem" in finding for finding in findings)
+
+
+def test_nav_canonical_entries_in_alternate_quoting_still_accepted(gate, exit_ready_tree):
+    # The widened matcher must not break legitimate rails: canonical
+    # destinations written as '/home' and `/projects` remain acceptable.
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(
+        "const fullNav = [\n"
+        "  { to: '/home', icon: Home, label: 'Home' },\n"
+        "  { to: `/projects`, icon: Home, label: 'Projects' },\n"
+        "];\n"
+    )
+    assert gate.validate(_ledger(claims=claims), exit_ready_tree) == []
+
+
 def test_nav_claim_without_projects_rejected(gate, exit_ready_tree):
     claims = _full_claims(exit_ready_tree)
     (exit_ready_tree / APPSHELL).write_text(_appshell("/home", "/settings"))
