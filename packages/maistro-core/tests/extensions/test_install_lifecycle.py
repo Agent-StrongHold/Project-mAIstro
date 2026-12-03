@@ -25,6 +25,7 @@ from maistro.extensions import (
     InMemoryExtensionStore,
     InspectionConflict,
     InvalidTransition,
+    LoaderNotWiredError,
     ManifestRejected,
     TrustPolicy,
     UnknownInstall,
@@ -543,6 +544,63 @@ class TestTruthfulActivation:
             ExtensionState.AUTHORIZED,
         ]
         assert loader.calls == []  # type: ignore[attr-defined]
+
+
+class TestUnwiredLoaderTypedFailure:
+    """#2649: the fail-closed default loader raises a typed lifecycle marker,
+    not a generic ``NotImplementedError`` — callers can distinguish "this
+    deployment has no activation substrate" from "this verb is unimplemented
+    everywhere" without string-matching."""
+
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
+    async def test_unwired_load_raises_the_typed_marker_directly(self) -> None:
+        service, _store, _loader, _clock = make_service(loader=UnwiredExtensionLoader())
+        record = await inspect_default(service)
+        with pytest.raises(LoaderNotWiredError) as caught:
+            await UnwiredExtensionLoader().load(record, PAYLOAD)
+        assert isinstance(caught.value, ExtensionLifecycleError)
+        assert not isinstance(caught.value, NotImplementedError)
+        message = str(caught.value)
+        assert record.extension_id in message
+        assert record.version in message
+        assert "no activation loader is wired" in message
+
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
+    async def test_install_failure_wraps_the_typed_marker_as_cause(self) -> None:
+        """The service's outer ``ExtensionLifecycleError`` must carry the
+        typed marker as ``__cause__`` while the record truthfully moves to
+        FAILED — the typed signal survives the install boundary."""
+        service = ExtensionInstallService(
+            InMemoryExtensionStore(),
+            loader=UnwiredExtensionLoader(),
+            trust_policy=POLICY,
+            clock=DeterministicClock(),
+        )
+        record = await inspect_default(service)
+        await service.authorize(
+            record.install_id, actor="operator-1", scope=SCOPE, approve=True, reason="ok"
+        )
+        with pytest.raises(ExtensionLifecycleError, match="recorded FAILED") as caught:
+            await service.install(
+                record.install_id, actor="operator-1", scope=SCOPE, payload=PAYLOAD
+            )
+        assert isinstance(caught.value.__cause__, LoaderNotWiredError)
+        failed = await service.get(record.install_id, scope=SCOPE)
+        assert failed.state is ExtensionState.FAILED
+        assert "no activation loader is wired" in (failed.failure_reason or "")
+        assert await service.active(SCOPE, record.extension_id) is None
+
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
+    def test_the_typed_marker_is_public_surface(self) -> None:
+        import maistro.extensions as public
+        from maistro.extensions import service as service_module
+
+        assert public.LoaderNotWiredError is service_module.LoaderNotWiredError
+        assert issubclass(public.LoaderNotWiredError, ExtensionLifecycleError)
+        assert "LoaderNotWiredError" in public.__all__
 
 
 class TestRetriesAndIdempotency:
