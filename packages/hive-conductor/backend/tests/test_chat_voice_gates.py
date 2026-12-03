@@ -578,6 +578,24 @@ async def test_tool_result_gate_scans_exact_serialized_mapping_keys(
     assert '"Account Owner"' in serialized
 
 
+def test_project_composition_tools_effects_pass_the_dispatch_gate() -> None:
+    """#2556: the three composition tools are registered by effect class.
+
+    Without a TOOL_EFFECTS entry a tool defaults to destroy and
+    gate_tool_dispatch refuses it, which would leave the Agent unable to read
+    the composition context it is instructed to consult before composing.
+    """
+    _reset_audit()
+    assert chat_gate.tool_effect("project_composition_context") == chat_gate.TOOL_EFFECT_READ
+    assert chat_gate.tool_effect("compose_project_adaptive") == chat_gate.TOOL_EFFECT_MUTATE
+    assert chat_gate.tool_effect("record_project_module_preference") == chat_gate.TOOL_EFFECT_MUTATE
+    assert chat_gate.gate_tool_dispatch("project_composition_context", "user-1") is None
+    for tool in ("compose_project_adaptive", "record_project_module_preference"):
+        refused = chat_gate.gate_tool_dispatch(tool, "user-1")
+        assert refused is not None
+        assert refused.reason == "approval_required"
+
+
 def test_run_workflow_is_privileged_and_requires_scoped_approval() -> None:
     _reset_audit()
     refused = chat_gate.gate_tool_dispatch("run_workflow", "user-1", workflow_id="dag-1")
