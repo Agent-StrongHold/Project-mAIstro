@@ -166,6 +166,21 @@ class ExtensionCodeLoader(Protocol):
     async def load(self, record: ExtensionInstallRecord, payload: bytes) -> LoadedExtension: ...
 
 
+class LoaderNotWiredError(ExtensionLifecycleError):
+    """The host did not wire any activation loader — the only code-execution seam.
+
+    Raised by :class:`UnwiredExtensionLoader`, which is the fail-closed default
+    installed when a deployment has no activation substrate. The service records
+    the install as ``FAILED`` and wraps this error as its cause inside an
+    :class:`~maistro.extensions.types.ExtensionLifecycleError` on the call site,
+    but callers that inspect the inner exception will see this typed marker
+    instead of a generic ``NotImplementedError``.
+
+    A platform that cannot activate extensions must say so at the activation
+    step, never improvise an import at authorization time.
+    """
+
+
 class UnwiredExtensionLoader(ExtensionCodeLoader):
     """Fail-closed default loader for deployments without an activation substrate.
 
@@ -175,7 +190,7 @@ class UnwiredExtensionLoader(ExtensionCodeLoader):
     """
 
     async def load(self, record: ExtensionInstallRecord, payload: bytes) -> LoadedExtension:
-        raise NotImplementedError(
+        raise LoaderNotWiredError(
             f"no activation loader is wired for {record.extension_id} "
             f"{record.version}; extension code cannot run without one"
         )
