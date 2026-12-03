@@ -1,0 +1,308 @@
+"""Tests for the M3-E conformance exit gate (#2557).
+
+The exit gate is only worth having if it cannot be satisfied by inadequate
+evidence: a closure claim carried by mock-only records, skipped scenarios,
+token-only screenshots, isolated component results, or specs that do not even
+exist in the tree must all fail. Conversely, an honest not-exit-ready ledger
+must pass — the gate forbids premature closure, not the open state.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "check-m3e-conformance-exit.py"
+
+APPSHELL = "packages/hive-conductor/frontend/src/components/AppShell.tsx"
+E2E = "packages/hive-conductor/frontend/e2e"
+
+
+def _load_gate():
+    spec = importlib.util.spec_from_file_location("check_m3e_conformance_exit", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+gate_module = _load_gate()
+
+
+@pytest.fixture(scope="module")
+def gate():
+    return gate_module
+
+
+def _write(root: Path, rel: str, text: str = "") -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def _browser_run(**overrides: Any) -> dict[str, Any]:
+    record: dict[str, Any] = {
+        "evidence_class": "production-browser-run",
+        "ci": {
+            "check_run": "hive-conductor-e2e",
+            "url": "https://ci.example/run/1",
+            "conclusion": "success",
+        },
+    }
+    record.update(overrides)
+    return record
+
+
+def _appshell(*destinations: str) -> str:
+    entries = "".join(f'  {{ to: "{dest}", icon: Home, label: "X" }},\n' for dest in destinations)
+    return f"const fullNav = [\n{entries}];\n"
+
+
+def _full_claims(root: Path) -> dict[str, Any]:
+    """A complete, admissible claim set over a tree the test builds."""
+    journeys = {
+        name: {"spec": f"{E2E}/{name}.spec.ts", "evidence": _browser_run()}
+        for name in gate_module.JOURNEYS  # type: ignore[attr-defined]
+    }
+    scenarios = {
+        name: {
+            "test": f"packages/x/tests/test_{name}.py",
+            "evidence": {"evidence_class": "api-conformance-test"},
+        }
+        for name in gate_module.SCENARIOS  # type: ignore[attr-defined]
+    }
+    screenshots = {
+        axis: {"evidence_class": "gate-log", "paths": [f"docs/shots/{axis}.txt"]}
+        for axis in gate_module.SCREENSHOT_MATRIX  # type: ignore[attr-defined]
+    }
+    return {
+        "nav-gate": {
+            "approved_utilities": {
+                "/settings": {
+                    "justification": "account utilities allowed outside Project",
+                    "owner": "#2551",
+                },
+            }
+        },
+        "owner-html-fixture": {
+            "fixture": "docs/fixtures/owner-fixture.json",
+            "screenshots": screenshots,
+        },
+        "browser-journeys": {"journeys": journeys},
+        "composition-conformance": {
+            "scenarios": scenarios,
+            "negative_controls": [
+                {"evidence_class": "api-conformance-test", "paths": ["tests/neg.txt"]}
+            ],
+        },
+        "migration-inventory": {
+            "inventory": "docs/migration/inventory.md",
+            "linked_commits": ["a" * 40],
+            "ac_links": ["https://example/ac"],
+            "preserved_gates": ["scripts/check-workspace-retirement.py"],
+        },
+        "uat": {"evidence_class": "uat-record", "paths": ["docs/uat/report.md"]},
+    }
+
+
+def _populate_tree(root: Path) -> None:
+    _write(root, APPSHELL, _appshell("/home", "/projects", "/settings"))
+    _write(
+        root,
+        "docs/product/reference/rooted-craft-co.html",
+        "provenance source https://owner.example/rev",
+    )
+    _write(root, "docs/fixtures/owner-fixture.json", "{}")
+    for axis in gate_module.SCREENSHOT_MATRIX:  # type: ignore[attr-defined]
+        _write(root, f"docs/shots/{axis}.txt", "ok")
+    for name in gate_module.JOURNEYS:  # type: ignore[attr-defined]
+        _write(root, f"{E2E}/{name}.spec.ts", "// journey")
+    for name in gate_module.SCENARIOS:  # type: ignore[attr-defined]
+        _write(root, f"packages/x/tests/test_{name}.py", "def test_x():\n    pass\n")
+    _write(root, "tests/neg.txt", "")
+    _write(root, "docs/migration/inventory.md", "# inventory")
+    _write(root, "scripts/check-workspace-retirement.py", "")
+    _write(root, "docs/uat/report.md", "# UAT")
+
+
+@pytest.fixture
+def exit_ready_tree(tmp_path: Path) -> Path:
+    _populate_tree(tmp_path)
+    return tmp_path
+
+
+def _ledger(**overrides: Any) -> dict[str, Any]:
+    ledger: dict[str, Any] = {
+        "schema_version": 1,
+        "issue": 2557,
+        "exit_ready": True,
+        "claims": {},
+    }
+    ledger.update(overrides)
+    return ledger
+
+
+# --- the ledger itself must be intact ---------------------------------------
+
+
+def test_missing_ledger_fails(gate, tmp_path):
+    with pytest.raises(gate.GateError, match="missing"):
+        gate.load_ledger(tmp_path / "absent.json")
+
+
+def test_wrong_issue_fails(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({"schema_version": 1, "issue": 1048, "exit_ready": False}))
+    with pytest.raises(gate.GateError, match="issue"):
+        gate.load_ledger(path)
+
+
+def test_non_boolean_exit_ready_fails(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({"schema_version": 1, "issue": 2557, "exit_ready": "yes"}))
+    with pytest.raises(gate.GateError, match="boolean"):
+        gate.load_ledger(path)
+
+
+# --- honest incomplete state passes, forbids nothing ------------------------
+
+
+def test_honest_incomplete_passes(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(
+        json.dumps({**_ledger(exit_ready=False), "waiting_on": [{"ac": "nav-gate", "issue": 2553}]})
+    )
+    assert gate.validate(gate.load_ledger(path), tmp_path) == []
+
+
+def test_incomplete_with_bad_waiting_on_shape_fails_in_main(gate, tmp_path, capsys):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({**_ledger(exit_ready=False), "waiting_on": [{"ac": "nav-gate"}]}))
+    assert gate.main(["--ledger", str(path), "--root", str(tmp_path)]) == 1
+    assert "waiting_on" in capsys.readouterr().out
+
+
+# --- closure forbiddance: the issue's evidence classes, verbatim -------------
+
+
+@pytest.mark.parametrize(
+    "evidence_class",
+    [
+        "mock-only",
+        "skipped",
+        "unavailable-required-scenario",
+        "token-only-screenshot",
+        "isolated-component",
+    ],
+)
+def test_forbidden_evidence_class_rejects_closure(gate, exit_ready_tree, evidence_class):
+    claims = _full_claims(exit_ready_tree)
+    claims["uat"]["evidence_class"] = evidence_class
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(evidence_class in finding and "forbidden" in finding for finding in findings)
+
+
+def test_unknown_evidence_class_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["uat"]["evidence_class"] = "vibes"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("'vibes'" in finding for finding in findings)
+
+
+# --- a closure claim must cover every acceptance criterion -------------------
+
+
+def test_empty_claims_lists_every_requirement(gate, exit_ready_tree):
+    findings = gate.validate(_ledger(claims={}), exit_ready_tree)
+    for required in gate_module.REQUIRED_CLAIMS:  # type: ignore[attr-defined]
+        assert any(required in finding for finding in findings), required
+
+
+def test_missing_ci_conclusion_rejects_journey(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["browser-journeys"]["journeys"]["first-run"]["evidence"]["ci"]["conclusion"] = "skipped"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("first-run" in finding and "conclusion" in finding for finding in findings)
+
+
+def test_journey_spec_absent_from_tree_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / E2E / "first-run.spec.ts").unlink()
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("first-run" in finding and "not found" in finding for finding in findings)
+
+
+def test_missing_screenshot_matrix_axis_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["owner-html-fixture"]["screenshots"]["dark"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("'dark'" in finding for finding in findings)
+
+
+def test_owner_html_without_provenance_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / "docs/product/reference/rooted-craft-co.html").write_text("<html></html>")
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("provenance" in finding for finding in findings)
+
+
+def test_migration_inventory_gates_must_exist(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["preserved_gates"] = ["scripts/gate-that-never-existed.py"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("preserved gate missing" in finding for finding in findings)
+
+
+# --- the nav claim is re-derived from the tree, not taken on faith -----------
+
+
+def test_nav_claim_with_legacy_destination_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(_appshell("/home", "/projects", "/settings", "/dags"))
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("/dags" in finding and "legacy subsystem" in finding for finding in findings)
+
+
+def test_nav_claim_without_projects_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(_appshell("/home", "/settings"))
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("no Projects entry" in finding for finding in findings)
+
+
+def test_approved_utility_needs_justification_and_owner(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["nav-gate"]["approved_utilities"] = {"/settings": {"justification": ""}}
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("needs justification" in finding for finding in findings)
+    assert any("needs owner issue" in finding for finding in findings)
+
+
+# --- a fully substantiated claim passes --------------------------------------
+
+
+def test_complete_admissible_claim_passes(gate, exit_ready_tree):
+    assert gate.validate(_ledger(claims=_full_claims(exit_ready_tree)), exit_ready_tree) == []
+
+
+def test_main_exit_codes(gate, tmp_path, exit_ready_tree, capsys):
+    honest = tmp_path / "honest.json"
+    honest.write_text(json.dumps(_ledger(exit_ready=False, waiting_on=[])))
+    assert gate.main(["--ledger", str(honest), "--root", str(tmp_path)]) == 0
+
+    unsubstantiated = tmp_path / "claimed.json"
+    unsubstantiated.write_text(json.dumps(_ledger(claims={})))
+    assert gate.main(["--ledger", str(unsubstantiated), "--root", str(exit_ready_tree)]) == 1
+    assert "REJECTED" in capsys.readouterr().out
+
+    substantiated = tmp_path / "proven.json"
+    substantiated.write_text(json.dumps(_ledger(claims=_full_claims(exit_ready_tree))))
+    assert gate.main(["--ledger", str(substantiated), "--root", str(exit_ready_tree)]) == 0
+    assert "substantiated" in capsys.readouterr().out
