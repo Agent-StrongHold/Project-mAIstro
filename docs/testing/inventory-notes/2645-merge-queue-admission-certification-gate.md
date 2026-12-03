@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +26
+  tests/: +27
 ---
 
 # 2645 merge-queue admission certification gate
@@ -34,14 +34,28 @@ Changes:
   develop SHA; never closes without evidence (the #1199-rejected pattern) —
   absence is logged loudly and the issue stays open.
 - `.github/workflows/enqueue-merge-queue.yml`: `issues: write` for the
-  admission note and the reconcile; `published-gate` exposes `gates_green`;
+  admission note and the reconcile; `published-gate` exposes `may_reconcile`;
   new `merge-reconcile` job gated to a Gates Ran completion on a develop push
   (`github.event.workflow_run.event == 'push'`). Triggers unchanged.
+  Repair round: the reconcile originally gated on a `gates_green` output read
+  from the `gates-ran` status of the pushed SHA — but the gates-ran publisher
+  (gates-ran.yml `publish-gates-ran` job `if`) runs only for
+  `pull_request`/`merge_group` completions, so the squash commit a queue
+  landing pushes to develop never carries that status and the gate could
+  never hold: the reconcile was dead code, and the certified-close acceptance
+  would have passed its unit tests and never fired in production. The gate is
+  now structural (`may_reconcile` = a valid-SHA push event): a develop
+  landing is a merge-queue verification product by construction (SQUASH per
+  `.github/merge-queue.json` behind branch protection), and the reconcile
+  re-checks every guard itself — it only closes open issues whose merged PR
+  body cites evidence and whose closure-eligibility record agrees. Pinned by
+  `test_merge_reconcile_gates_on_the_landing_not_an_unpublished_status`, which
+  fails against the pre-repair wiring.
 - `quality/workflow-inventory.json`: the `enqueue-merge-queue` rationale now
   states the certification gate and reconcile duties (triggers untouched, so
   the declared trigger list still matches the file).
 
-Tests (all in the root `tests/` tree; 15 added to
+Tests (all in the root `tests/` tree; 16 added to
 `tests/tools/test_enqueue_merge_queue.py`, 11 in the new
 `tests/tools/test_merge_queue_issue_reconcile.py`; no tests removed or
 renamed, no parametrization):

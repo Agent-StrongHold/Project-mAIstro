@@ -1306,3 +1306,57 @@ def test_close_comments_cite_the_evidence_they_closed_on(enqueue: ModuleType) ->
     assert "PR #2650" in comment
     assert "docs/testing/inventory-notes/1199-recert-round-4f2ea7c.md" in comment
     assert "22a01826727e" in comment
+
+
+def test_merge_reconcile_gates_on_the_landing_not_an_unpublished_status() -> None:
+    """The reconcile's workflow gate must stay reachable on a merge landing.
+
+    The gates-ran publisher runs only for pull_request and merge_group
+    completions (its job-level ``if`` in gates-ran.yml), so the squash commit
+    a queue landing pushes to develop never carries a ``gates-ran`` status.
+    A reconcile gated on that status read is dead code: the certified-close
+    acceptance (#2645) would hold in unit tests and never fire in
+    production. The gate must therefore be structural (a valid-SHA develop
+    push), with the reconcile's own evidence and closure-eligibility guards
+    carrying the safety.
+    """
+
+    import yaml
+
+    root = SCRIPT.parents[1]
+    with (root / ".github/workflows/enqueue-merge-queue.yml").open() as fh:
+        workflow = yaml.safe_load(fh)
+    with (root / ".github/workflows/gates-ran.yml").open() as fh:
+        gates_ran = yaml.safe_load(fh)
+
+    # The fact that makes a status-gated reconcile impossible: the publisher
+    # never runs for push completions, so no landing SHA is ever green.
+    publisher = gates_ran["jobs"]["publish-gates-ran"]
+    publisher_if = " ".join(str(publisher["if"]).split())
+    assert "pull_request" in publisher_if and "merge_group" in publisher_if
+    assert "push" not in publisher_if
+
+    published = workflow["jobs"]["published-gate"]
+    assert "may_reconcile" in published["outputs"]
+    script = published["steps"][0]["with"]["script"]
+    # The reconcile decision comes from the landing's event shape, and never
+    # from the gates-ran status this step reads (which is missing on landings).
+    assert "may_reconcile" in script
+    assert "workflow_run.event === 'push'" in script
+    assert "mayReconcile =" in script
+    may_lines = [
+        line.strip() for line in script.splitlines() if "setOutput('may_reconcile'" in line
+    ]
+    assert may_lines, "the status step must decide may_reconcile"
+    assert all("green" not in line for line in may_lines)
+    assert any("mayReconcile" in line for line in may_lines)
+
+    reconcile = workflow["jobs"]["merge-reconcile"]
+    reconcile_if = " ".join(str(reconcile["if"]).split())
+    assert "outputs.may_reconcile == 'true'" in reconcile_if
+    assert "workflow_run.event == 'push'" in reconcile_if
+    assert "workflow_run.head_branch == 'develop'" in reconcile_if
+    # The dead gate by name: if it reappears the reconcile is unreachable.
+    assert "gates_green" not in reconcile_if
+    raw = (root / ".github/workflows/enqueue-merge-queue.yml").read_text(encoding="utf-8")
+    assert "gates_green" not in raw
