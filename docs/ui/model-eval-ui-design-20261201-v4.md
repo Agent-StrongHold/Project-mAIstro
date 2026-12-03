@@ -14,25 +14,32 @@ model ran the identical battery under the identical no-cap budget, so the
 ranking below is directly comparable across all five models. No production
 code is changed by this document. Phase 2/3 remain not started in this lane.
 
-> **Status of this document (repair round, 2026-12-03): LEADERBOARD
-> PROVISIONAL — DO NOT LOCK PHASE-2 ASSIGNMENTS FROM §4/§6 YET.** The issue
-> body's model roster was expanded *after* the v4 run executed (captured body
-> 3,446 chars at 2026-12-03T13:36:30Z → 4,940 chars at 14:50:02Z): codex moved
-> from EXCLUDED to included (quota reset), commandcode from 3 names to the full
-> 7-model roster, and four pools were added outright (openrouter `:FREE`, the go
-> pool, `nous`/`google`/`kilo`, and a renamed groq route). This repair round
-> re-verified **every** route in the current roster live ([§2.1](#21-infrastructure-premises-verified-live-not-assumed)),
-> found **8 reachable models the original run never attempted**, executed the
+> **Status of this document (scoring round, 2026-12-04): LEADERBOARD FINAL
+> FOR ALL 10 SCORED MODELS.** The repair round (2026-12-03) re-verified every
+> route in the then-current roster live ([§2.1](#21-infrastructure-premises-verified-live-not-assumed)),
+> found **8 reachable models the core round never attempted**, executed the
 > byte-identical v4 battery on 7 of them (15/15 cells `finish_reason=stop`,
 > [§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker)),
 > and hit the issue's 300k circuit breaker, which refused the last 6 cells.
-> The 15 new artifacts are archived under opaque blind ids with mechanical
-> audits already computed; their **rubric scoring is the remaining Phase-1
-> work** ([§10](#10-phase-gate)). Two claims in the original v4 text were
-> falsified by that live evidence and are corrected here in place: the
-> commandcode pool is **not** unservable (4 of 7 roster routes answer), and
-> codex is **not** excluded by the issue any more (its routes are instead
-> unconfigured upstream).
+> Its one remaining Phase-1 work item — blind rubric scoring of the 15
+> extension artifacts — is **complete as of this round**
+> ([§3.1.1](#311-scoring-the-extension-blind-pass-2026-12-04)), at zero
+> additional token spend: [§4](#4-leaderboard) now ranks all 10 scored
+> models under the uniform no-cap protocol, [§6](#6-recommended-assignments)
+> is decision-grade for the scored fleet, and the five extension task-1
+> samples ship with their scores ([§8](#8-sample-outputs-one-per-scored-model-task-1)).
+> Three mechanical-audit claims the repair round published were falsified by
+> recomputation against the artifacts' real backgrounds and are corrected in
+> place ([§3.1.1](#311-scoring-the-extension-blind-pass-2026-12-04)). What
+> still bounds this leaderboard: two reachable routes have no battery
+> (`particle-1:free`, `xiaomi/mimo-v2.6-flash` — breaker-refused) and one is
+> policy-held (`kimi-k3.1-pro`), all three awaiting owner routing decisions;
+> eight further routes are gateway-blocked ([§10](#10-phase-gate)). Original
+> repair-round note, still true: the issue roster had been expanded *after*
+> the core v4 run (codex included, commandcode full roster, four pools
+> added); the commandcode pool is **not** unservable (4 of 7 roster routes
+> answer), and codex is **not** excluded by the issue any more (its routes
+> are instead unconfigured upstream).
 
 ## 1. Mission
 
@@ -296,13 +303,74 @@ audits also already separate the five on the rubric's mechanical floors:
 - **320px floor:** `V4B-03` declares a 1600px fixed width and no 320px media
   query; the others ship viewport-relative layouts.
 
-Rubric scoring of the extension (0–5 × 7 per task, blind, notes-before-totals,
-including reading the T2/T3 prose artifacts) is the **outstanding Phase-1 work
-item**; no scores are published here for cells that were not scored, because a
-half-scored row is not comparable with a fully scored one
-([§10](#10-phase-gate)). The artifacts, blind map, usage log, probe log and
-audit output are archived intact in the job archive so the next round scores
-them without re-spending a single token.
+Rubric scoring of the extension was the repair round's one outstanding
+Phase-1 work item; it is **complete as of the 2026-12-04 scoring round**
+([§3.1.1](#311-scoring-the-extension-blind-pass-2026-12-04)), executed
+against the archived artifacts with zero re-spend — the artifacts, blind
+map, usage log, probe log and audit output stayed intact in the job archive
+exactly so this round could score them without a single additional token.
+
+#### 3.1.1 Scoring the extension (blind pass, 2026-12-04)
+
+The scoring pass made no gateway calls: opaque-id files were read in the
+seeded shuffle order (`blind-map-v4b.json`, seed 26194), the archived
+mechanical audit was re-run first (it reproduces byte-identically modulo
+set-iteration ordering), every contrast claim was recomputed against each
+artifact's *actual* declared backgrounds, per-artifact notes were written
+before task totals, and the core round's single-machine-scorer limitation
+applies unchanged ([§9](#9-limitations-and-threats-to-validity)). Totals,
+35 per task:
+
+| Model (route) | T1 Generate | T2 Critique | T3 Spec | Total /105 | Billed output tokens | Pts / 1k tok |
+|---|---|---|---|---|---|---|
+| `commandcode/deepseek/deepseek-v4.1-flash` | 33 | 34 | 34 | **101** | 72,750 | 1.4 |
+| `openrouter/baidu/ernie-5.5-flash-preview:free` | 32 | 32 | 34 | **98** | 82,096 | 1.2 |
+| `commandcode/Qwen/Qwen3.8-Omni-Flash` | 27 | 33 | 31 | **91** | 19,434 | 4.7 |
+| `commandcode/Qwen/Qwen3.8-Max-Prime` | 27 | 30 | 34 | **91** | 21,140 | 4.3 |
+| `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` | 26 | 34 | 28 | **88** | 16,554 | 5.3 |
+
+(91 = 91 is a real tie; Omni-Flash lists above Max-Prime on the critique
+tiebreak, 33 vs 30, after generation tied 27 = 27.)
+
+**Corrected audit claims.** Recomputation against real backgrounds falsified
+three published claims and one implication; these corrected values supersede
+the repair round's mechanical-audit paragraph above:
+
+- *"V4B-21 clean (12px floor held)"* — false: its ≤768px card-transform
+  renders `td::before` labels at **11px** in `--text-muted` (which itself
+  fails AA: 3.56:1 on surface, 3.98:1 on root), and its "Status not
+  recorded" and cancelled chips fail at 3.03:1.
+- *"V4B-14 ships an 11px tier"* — false: the 11px is a legend **dot
+  diameter** (`width:11px`), not type; every font size in that artifact is
+  ≥ 12px.
+- *"V4B-04, V4B-14, V4B-21, V4B-23 each carry 6–9 sub-4.5:1 pairs"* — the
+  archived checker paired chip hues against each artifact's `--fg` value
+  instead of its declared chip/surface backgrounds. Recomputed on real
+  backgrounds: **V4B-14 has zero failing pairs** (4.99–14.64:1 on every
+  role); V4B-04 has three genuine fails (actor-badge text 3.42–3.49:1 at
+  10px, accent links 3.25:1); V4B-21 has the three above; V4B-23 has three
+  ("Status not recorded" chip 3.04:1, accent links 3.00:1, muted kv text
+  3.48:1) plus its 11px `th` tier. The fleet's worst measured pair remains
+  1.39:1 — but it is V4B-23's `#fbbf24`-on-`#e8eaed` pairing, not a chip
+  pair, and V4B-03 and V4B-14 have none.
+- *"V4B-23 … animate with no `prefers-reduced-motion` block"* and *"V4B-03
+  declares a 1600px fixed width"* — both misleading: V4B-23's spinner ships
+  `animation: none` by default and animates only under a `data-animating`
+  attribute that no element carries, so **nothing animates unprompted**;
+  V4B-03's `main` uses `max-width:1600px` (a fluid cap), and its ≤980px
+  card-transform keeps 12px labels and clip-path-hidden-but-present table
+  headers.
+
+Per-artifact evidence highlights (full dimension vectors in the scoring job
+archive; per-dimension detail in [§4.1](#41-quality-ranking-primary)):
+Max-Prime's T1 opens with ~105 lines of planning prose before the DOCTYPE
+(T1's output contract broken outright); deepseek's T1 breaks it three ways
+(preamble sentence + ```html fence + trailing "Optimization Tip") while
+otherwise delivering the strongest generation of the round; ernie and
+nemotron T1s ship clean contracts. deepseek's T3 carries the program's most
+precise contrast table (8/8 claims within 0.05 of recomputation); Omni-Flash's
+T3 carries its one false contrast verdict (stale dot claimed 3.1:1, recomputes
+to 2.39:1) and a focus-trap-on-a-non-modal-panel contradiction.
 
 ## 4. Leaderboard
 
@@ -310,29 +378,34 @@ Rubric per task, 0–5 each (35 per task, 105 total): layout coherence ·
 visual hierarchy · design-system consistency (maistro grammar: four actor
 colours, ages on every wait, why-panels, 12px floor) · accessibility
 (WCAG AA, 320px floor) · constraint adherence · code/writing quality ·
-aesthetic judgment. All five models completed all three tasks — totals are
-directly comparable with no normalization.
+aesthetic judgment. All ten scored models completed all three tasks under
+the identical no-cap protocol — totals are directly comparable with no
+normalization. The five core-round rows are unchanged from the 2026-12-03
+publication; the five extension rows land from the scoring round
+([§3.1.1](#311-scoring-the-extension-blind-pass-2026-12-04)).
 
 ### 4.1 Quality ranking (primary)
 
-> **Provisional.** This ranking covers the five models scored in the core v4
-> round. Five further models completed the identical battery in the repair-round
-> extension and are **not yet scored** ([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker));
-> two of them (`Qwen3.8-Max-Prime`, `deepseek-v4.1-flash`) are stronger-catalogue
-> routes than anything in the table below, so the ordering and the role
-> assignments in [§6](#6-recommended-assignments) may move when scoring lands.
+| Rank | Model | Pool | T1 Generate /35 | T2 Critique /35 | T3 Spec /35 | Total /105 | Cost notes (billed output tokens; reasoning spend is cost — not a quality penalty) |
+|---|---|---|---|---|---|---|---|
+| 1 | **qwen4-max** | qwen-dedicated | 35 | 35 | 34 | **104** | 35,459 (11,933 of it reasoning) — most expensive core battery, slowest cells (up to 254 s), all under `stop` |
+| 2 | **commandcode/deepseek-v4.1-flash** | commandcode | 33 | 34 | 34 | **101** | 72,750 (56,760 reasoning) — the extension's strongest all-rounder; generation needs a contract-stripping post-pass (ships preamble + fence + trailing tip); reasoning-heavy (32,768 reasoning tokens on T1 alone) |
+| 3 | **openrouter/ernie-5.5-flash-preview:free** | openrouter :FREE | 32 | 32 | 34 | **98** | 82,096 (67,725 reasoning) — clean-contract #2 generator and the round's best interaction spec; the single most expensive battery in the fleet |
+| 4 | **glm-5.4** | zai-shared | 30 | 34 | 30 | **94** | 15,585 — 90% of the leader's score for 44% of the tokens; cheapest strong generator in the fleet |
+| 4 | **qwen3.8-max** | qwen-dedicated | 26 | 34 | 34 | **94** | 22,468 — tied on total; weaker generation (T1 26), strongest non-leader spec (T3 34) |
+| 6 | **glm-5.3-flash** | zai-shared | 29 | 34 | 28 | **91** | 11,805 — 87% of the leader's score for 33% of the tokens; fastest full battery (187 s total) |
+| 7 | **commandcode/Qwen3.8-Omni-Flash** | commandcode | 27 | 33 | 31 | **91** | 19,434 — best value of the commandcode roster; zero unprompted animation by construction |
+| 8 | **commandcode/Qwen3.8-Max-Prime** | commandcode | 27 | 30 | 34 | **91** | 21,140 — spec-tier writer (T3 34) whose generation and critique leak process (planning preamble; misses the faces cluster) |
+| 9 | **qwen3.8-flash** | qwen-dedicated | 27 | 31 | 32 | **90** | 24,790 (11,410 reasoning) — the v3 runner-up drops to ninth under uniform conditions; its generation colour-coding and sub-12px metadata are real defects, not cap artifacts |
+| 10 | **openrouter/nemotron-3-ultra-550b-a55b:free** | openrouter :FREE | 26 | 34 | 28 | **88** | 16,554 — cheapest extension battery and a strong critique (34), but the weakest generation and spec of the ten |
 
-| Rank | Model | T1 Generate /35 | T2 Critique /35 | T3 Spec /35 | Total /105 | Cost notes (billed output tokens; reasoning spend is cost — not a quality penalty) |
-|---|---|---|---|---|---|---|
-| 1 | **qwen4-max** | 35 | 35 | 34 | **104** | 35,459 (11,933 of it reasoning) — most expensive battery, slowest cells (up to 254 s), all under `stop` |
-| 2 | **glm-5.4** | 30 | 34 | 30 | **94** | 15,585 — 90% of the leader's score for 44% of the tokens; cheapest strong generator in the fleet |
-| 2 | **qwen3.8-max** | 26 | 34 | 34 | **94** | 22,468 — tied on total; weaker generation (T1 26), strongest non-leader spec (T3 34) |
-| 4 | **glm-5.3-flash** | 29 | 34 | 28 | **91** | 11,805 — 87% of the leader's score for 33% of the tokens; fastest full battery (187 s total) |
-| 5 | **qwen3.8-flash** | 27 | 31 | 32 | **90** | 24,790 (11,410 reasoning) — the v3 runner-up drops to last under no-cap scoring; its generation colour-coding and sub-12px metadata are real defects, not cap artifacts |
-
-Ranks 2–2: the tie is real (94 = 94). Tiebreak applied: `glm-5.4` listed
-first on the first-task (generation) score, 30 vs 26. Single-sample noise
-applies to any ordering inside the 90–94 band ([§9](#9-limitations-and-threats-to-validity)).
+Ranks 4–4 and 6–8, and the dense 88–94 band: ties and near-ties are real.
+Tiebreak applied in order: total → first-task (generation) score → critique
+score (glm-5.4 94/T1 30 over qwen3.8-max 94/T1 26; glm-5.3-flash 91/T1 29
+over Omni-Flash and Max-Prime at T1 27; Omni-Flash over Max-Prime on T2 33
+vs 30). Single-sample noise applies to any ordering inside the 88–94 band
+([§9](#9-limitations-and-threats-to-validity)); the top-three ordering
+(104/101/98) is outside it.
 
 Per-dimension detail (score `d1·d2·d3·d4·d5·d6·d7`, rubric order; scoring
 notes with per-artifact evidence are in the job archive):
@@ -407,6 +480,91 @@ notes with per-artifact evidence are in the job archive):
   with a MUST** (recomputed: the flagged pair genuinely fails at 3.03:1,
   the correction genuinely passes at 5.76:1) — plus 27 ACs incl. negative
   tests; interaction defect: a focus trap on a non-modal dialog.
+- **commandcode/deepseek-v4.1-flash** — T1 `5·5·5·5·4·5·4`: the strongest
+  generation measured outside the leader — monochrome shape-encoded status
+  chips ("never colour-coded": solid fill = terminal, dashed square =
+  unknown) keeping colour free for actors; **every** contrast pair
+  recomputed and passing (5.40–17.79:1); ≤980px card-transform holds the
+  12px floor on its data-labels and preserves table headers for screen
+  readers via clip-path; skip link, `aria-valuetext` on progress; losses:
+  the output contract broken three ways (preamble sentence + ```html fence
+  + trailing "Optimization Tip") and a flatter aesthetic than the leader's.
+  T2 `5·5·5·5·5·5·4`: 13/13 with exact ratios (2.64:1, 1.61:1); decomposes
+  the null→"OK" chip into missing-literal and mints-success violations; the
+  two state-face violations are labeled "adjacent binding violations" —
+  honestly scoped outside the two requested categories, yet still ranked
+  with a fix. T3 `5·5·5·4·5·5·5`: exact per-face HTML renderings, per-field
+  `not recorded` fallbacks down to a missing `staleAsOf`, non-modal dialog
+  with degenerate-focus rules, and the program's most precise contrast
+  table (8/8 claims within 0.05 of recomputation); one-point loss: error
+  face announces via `role="status"` (polite) where `role="alert"` is
+  indicated.
+- **openrouter/ernie-5.5-flash-preview:free** — T1 `5·5·4·4·5·5·4`: clean
+  output contract, neutral chips ("colour
+  never encodes status"), `<time datetime>` ages, 44px discipline
+  throughout, the most informative stale label of all 30 artifacts ("last
+  heartbeat 20m ago; current node count unverified"); the orchestrator dot
+  is near-background grey — legal, weakly discriminable. Correction (2026-12-04,
+  code review): the original pass recorded zero failing contrast pairs, but
+  the Retry button's hover state fails AA — `.ctl:hover` overrides the accent
+  background with #243040 while `.ctl-primary:hover` applies only a brightness
+  filter, leaving #0b1220 text at ≈1.40:1 (recomputed). Accessibility d4 5→4,
+  T1 33→32, total 99→98. T2 `5·5·5·5·4·5·3`:
+  13/13 identified with exact ratios, but the two state-face violations are
+  walled out of the ranked fixes on a defensible category reading, and the
+  screen-reader harm that makes them rankable (an infinite "loading"
+  announcement) is missed. T3 `5·5·5·5·5·4·5`: the round's best interaction
+  design — disclosure pattern exactly right ("Region + label, not `dialog`,
+  because it is non-modal and does not trap focus"), error face
+  distinguished by icon + copy "not by adding a hue — the palette law is
+  preserved", empty face renders nothing with rationale; 9/9 contrast
+  verdicts hold; one unpinned heading level (`<h?>`) is the decision an
+  implementer must make alone.
+- **commandcode/Qwen3.8-Omni-Flash** — T1 `5·4·3·3·4·4·4`: complete and
+  honest, with the fleet's cleanest motion story (spinner ships
+  `animation: none` and animates only under an attribute nothing sets —
+  nothing animates unprompted); ages set in monospace (a law violation),
+  three status↔actor colour collisions, "Status not recorded" chip fails
+  at 3.04:1, 11px `th` tier at ≤768px. T2 `5·5·5·4·5·5·4`: 13/13 including
+  the shimmer and both face violations, with the strongest per-item harm
+  chains (vestibular triggers, mis-timed cancel on a destructive action);
+  ratio claims ≈-qualified and verdict-safe. T3 `5·5·4·3·5·5·4`: static
+  skeletons by design and actor colours restricted to border/chip roles by
+  AC — but declares the panel non-modal (`aria-modal="false"`) then specs a
+  focus trap whose only exits are Escape/outside-click (glm-5.4's core-round
+  contradiction), and its contrast table carries one false verdict: the
+  stale dot claimed 3.1:1, recomputes to **2.39:1** — on the
+  status-truthfulness signal.
+- **commandcode/Qwen3.8-Max-Prime** — T1 `4·5·3·3·3·4·5`: dense, complete
+  console (all nine statuses as real rows, why-panels with decider +
+  evidence link, zero animation) that opens with ~105 lines of planning
+  prose before the DOCTYPE — the T1 output contract broken outright,
+  self-corrections included; 11px mobile data-labels in a failing muted
+  colour; waiting chip reuses the policy actor's exact amber. T2
+  `5·5·3·5·3·5·4`: 10 of 13 planted violations with correct ≈-ratios and
+  well-traded fixes — but it misses the entire state-faces cluster and the
+  shimmer, and its own Rank-1 fix invents a terminal status `succeeded`
+  outside the canonical set. T3 `5·5·5·4·5·5·5`: typed missing-timestamp
+  contract, 33 checkable ACs, explicitly not focus-trapped (correct);
+  contrast verdicts all hold but 7 of 9 numeric claims are
+  conservative-imprecise, and the 30s age tick has no screen-reader
+  discipline.
+- **openrouter/nemotron-3-ultra-550b-a55b:free** — T1 `5·4·3·3·3·4·4`:
+  complete grammar (statuses, stale badge, why-panels with decider +
+  evidence, four labeled region faces, 44px buttons) marred by an
+  unprompted infinite chip pulse with no reduced-motion fallback, 10/11px
+  badge/header/evidence text, and the accent token equal to the platform
+  actor colour. T2 `5·5·5·5·5·4·5`: 13/13 under both rule lenses (shimmer
+  as execution-contract *and* unprompted animation; spinner as face-wear
+  *and* perpetual animation), a critical-path summary, and a card-layout
+  tradeoff that even cautions screen-reader row/column semantics;
+  replacement-colour claims imprecise but verdict-safe. T3 `5·5·3·3·4·4·4`:
+  the round's deepest checklist discipline (faces matrix, future-timestamp
+  and ghost-panel edge cases) but numeric ages are rendered monospace in
+  its own §6.1 against its own §6.4 mono rule, the accent equals the
+  orchestrator colour, and the actor-badge text colour is left unspecified —
+  making its blanket "verified ≥ 4.5:1" guarantee unverifiable
+  (white-on-planner recomputes to 3.72:1).
 
 ### 4.2 Cost ranking (secondary)
 
@@ -417,9 +575,19 @@ cost here. The owner chooses the tradeoff with full information.
 |---|---|---|---|---|---|
 | 1 | glm-5.3-flash | 11,805 | 91 | 7.7 | cheapest complete battery; fastest (187 s total) |
 | 2 | glm-5.4 | 15,585 | 94 | 6.0 | best quality-per-token generator |
-| 3 | qwen3.8-max | 22,468 | 94 | 4.2 | same quality as glm-5.4 at +44% tokens |
-| 4 | qwen3.8-flash | 24,790 | 90 | 3.6 | most reasoning-heavy non-leader (11,410 reasoning tokens) |
-| 5 | qwen4-max | 35,459 | 104 | 2.9 | the price of the win |
+| 3 | nemotron-3-ultra-550b:free | 16,554 | 88 | 5.3 | cheapest extension battery; strong critique, weakest generation |
+| 4 | Qwen3.8-Omni-Flash | 19,434 | 91 | 4.7 | best value on the commandcode roster |
+| 5 | Qwen3.8-Max-Prime | 21,140 | 91 | 4.3 | spec-tier quality at mid cost |
+| 6 | qwen3.8-max | 22,468 | 94 | 4.2 | same quality as glm-5.4 at +44% tokens |
+| 7 | qwen3.8-flash | 24,790 | 90 | 3.6 | most reasoning-heavy non-leader (11,410 reasoning tokens) |
+| 8 | qwen4-max | 35,459 | 104 | 2.9 | the price of the win |
+| 9 | commandcode/deepseek-v4.1-flash | 72,750 | 101 | 1.4 | 56,760 of it reasoning — a "flash" label means nothing |
+| 10 | ernie-5.5-flash-preview:free | 82,096 | 98 | 1.2 | 67,725 of it reasoning — the single most expensive battery in the fleet |
+
+The cost ranking's bottom two rows are the quality ranking's #2 and #3 —
+the [§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)
+lesson now spans both rounds: at the top of the fleet, reasoning-token
+spend, not the quality ranking, is what decides cost-efficiency.
 
 ## 5. Findings that matter beyond the ranking
 
@@ -443,16 +611,23 @@ Under v3's capped-but-favorable budgets it scored a perfect 105. Under
 v4's uniform no-cap it scores 104: the one lost point is a vocabulary slip
 in its own spec (`succeeded` outside the canonical terminal set) — a
 genuine, if small, law-fidelity defect of the kind the rubric exists to
-catch. The 11-point margin to the field is the generation gap (T1: 35 vs
-≤30), which is also the most expensive dimension to buy (§5.3).
+catch. The scoring round narrows its margin but not its shape: deepseek
+lands at 101 and ernie at 98, so the gaps are now 3 points (deepseek) and 6
+(ernie) — the deepseek gap is inside single-sample noise
+([§9](#9-limitations-and-threats-to-validity)) — yet
+qwen4-max's 35/35 on generate+critique remains the fleet's only double-perfect
+shape, and the chasers buy their proximity with 56,760–67,725 reasoning
+tokens each ([§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)),
+which is also the most expensive dimension to buy (§5.3).
 
 ### 5.3 The mid-field is dense and cost-dominated
 
-Four models sit within 91–94. Their differences are role-shaped, not
+Seven of the ten scored models sit within 88–94, and #2/#3 sit at 98–101 —
+only 3–6 points off the lead. Their differences are role-shaped, not
 rank-shaped: glm-5.4 wins quality-per-token on generation (T1 30 at 10.4k
 tokens); qwen3.8-max wins spec-writing outside the leader (T3 34);
 glm-5.3-flash is the cheapest battery that does everything acceptably
-(7.7 pts/1k tokens, 187 s total). Critique is saturated (31–35): paying a
+(7.7 pts/1k tokens, 187 s total). Critique is saturated (30–35): paying a
 premium for critique quality buys almost nothing — the fleet's cheapest
 critic cell (glm-5.3-flash T2, 1,862 tokens) scored 34/35, and even
 qwen4-max's 35 costs only 6,385 tokens. Budgets should flow to generation,
@@ -518,27 +693,64 @@ and `mimo-v2.6-flash` batteries. Any per-call budget the fleet adopts should be
 reasoning-inclusive ([§5.4](#54-reasoning-tokens-are-a-real-cost-line)) and
 should treat `:free` as a *billing-source* label, not a cost bound.
 
+### 5.8 The output contract is the cheapest differentiator — and reasoning spend is what top-end cost-efficiency is made of
+
+Two of the five extension models broke T1's "Return ONLY the complete
+single-file HTML document … No explanations before or after. No markdown
+fences" rule: Max-Prime shipped ~105 lines of planning prose before the
+DOCTYPE (self-corrections included) and deepseek shipped a preamble sentence
++ a ```html fence + a trailing "Optimization Tip" (ernie, Omni-Flash and
+nemotron shipped clean documents). Both breaches cost constraint-adherence
+points, not capability — deepseek's document behind the fence would still
+rank #2 — so a production harness should wrap these routes with a
+deterministic contract-stripping post-pass rather than pay their quality
+tax. Conversely, the two most expensive batteries (ernie 82,096 and deepseek
+72,750 billed output tokens — 83% and 78% of it reasoning) are exactly the
+#3 and #2 quality ranks: at the top of the fleet, reasoning spend is what
+cost-efficiency is made of ([§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)).
+
+### 5.9 Three 91-totals, three different shapes — and a fleet-wide lesson about faces
+
+The three models tied at 91 could not be more different: glm-5.3-flash is a
+cheap balanced battery, Omni-Flash is an all-rounder whose motion and
+neutral-chip discipline outrun its contrast execution, and Max-Prime is a
+spec-tier writer whose generation and critique leak process (planning
+preamble; missed faces cluster). Role assignment, not rank, separates them.
+And across all ten scored models, the state-face cluster (loading/empty/
+error/data never wearing each other's clothing) is the least reliably
+executed area of the law: truthfulness literals ("Status not recorded",
+stale labels) were near-universal, but five of ten artifacts missed at
+least one face requirement in their T2 analyses or shipped face leaks in
+T1/T3. Phase-2 model assignments should weight demonstrated face discipline
+(deepseek, ernie, qwen4-max) over prose fluency.
+
 ## 6. Recommended assignments
 
-> **Provisional — do not lock Phase-2 assignments from this table yet.** Five
-> extension models are executed but unscored, and two reachable routes
-> (`particle-1:free`, `mimo-v2.6-flash`) have no battery at all because the
-> breaker refused them ([§3.1](#31-repair-round-extension-15-new-cells-executed-6-refused-by-the-breaker)).
-> The recommendation below is the best-supported reading of the *scored* five.
+> **Final for the scored fleet.** All ten scored models are ranked in
+> [§4.1](#41-quality-ranking-primary); the assignments below are
+> decision-grade for them. Three reachable routes remain unmeasured
+> (`openrouter/particle-ai/particle-1:free`, `commandcode/xiaomi/mimo-v2.6-flash`
+> — breaker-refused; `openrouter/moonshotai/kimi-k3.1-pro` — openrouter
+> policy hold, [§2.2](#22-documented-interpretations-record-not-drift)) and
+> eight are gateway-blocked ([§10](#10-phase-gate)); the owner should
+> re-open assignments if those routes get budgets or routes.
 
 | Role | Primary | Alternate / fallback | Rationale |
 |---|---|---|---|
-| **Research synthesis** (spec-style prose) | **qwen4-max** | qwen3.8-max | The leader's T3 34 + T2 35 (35 total leader points on the two prose tasks); qwen3.8-max delivers T3 34 at 40% of the token cost when the leader is contended. |
-| **Generation** (HTML/CSS surfaces) | **qwen4-max** for flagship surfaces; **glm-5.4** for bulk | qwen3.8-max | qwen4-max's T1 35 is the battery's only perfect generation cell (monochrome chips, evidence ledger, zero mechanical defects found). glm-5.4's T1 30 at 10.4k tokens is the best quality-per-token generator; it needs a contrast/target review pass (its 34px fail-anchor and status-hue dilution are enumerable, known defect classes). |
-| **Critique** (rule-mapping reviews) | **glm-5.3-flash** | qwen4-max where the last point matters | T2 is saturated: four models at 34, leader at 35. glm-5.3-flash's T2 (34/35) billed **1,862 tokens / 36 s** — 3× cheaper than the leader's T2 and easier on the shared zai lane. qwen4-max's 35 is for reviews that will gate a release. |
-| **Not recommended** | `commandcode/claude-fable-5`, `commandcode/claude-fable-5.1`, `commandcode/z-ai/glm-5.2-fast` | — | Upstream rejects these three names ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03), [§5.5](#55-the-commandcode-pool-is-partly-servable-core-round-verdict-corrected)); re-evaluate after the provider catalog or route shape changes. The other four commandcode routes **are** servable and ran in the extension. |
+| **Research synthesis** (spec-style prose) | **qwen4-max** | **deepseek-v4.1-flash**; **ernie-5.5-flash** for interaction-heavy specs; qwen3.8-max as the cheap prose fallback | Five models now write 34/35 specs (qwen4-max, qwen3.8-max, deepseek, ernie, Max-Prime) — spec quality is saturated one tier below the leader; qwen4-max takes the role on its T2 35 + total. deepseek's spec shipped the program's most precise contrast table (8/8 exact); ernie's the best interaction design; qwen3.8-max delivers T3 34 at 6,494 tokens. |
+| **Generation** (HTML/CSS surfaces) | **qwen4-max** for flagship surfaces; **ernie-5.5-flash** as the new #2 generator where its 82k-token cost is budgeted; **glm-5.4** for bulk | deepseek-v4.1-flash (T1 33 — requires a contract-stripping post-pass); nemotron-3-ultra as budget filler (26) | qwen4-max's T1 35 is still the only perfect generation cell. ernie's T1 32 is the best clean-contract generation measured outside the leader (neutral chips, semantic `<time>` ages); its one recorded AA failure is a hover-state miss — the Retry button recomputes ≈1.40:1 on hover — fixable with a one-line `.ctl-primary:hover` background, so the recommendation stands. glm-5.4's T1 30 at 10.4k tokens remains the best cost-quality bulk generator. deepseek scores 33 to ernie's 32 but breaks the output contract three ways — wrap it or strip it. |
+| **Critique** (rule-mapping reviews) | **glm-5.3-flash** for volume; **qwen4-max** where the last point gates a release | deepseek-v4.1-flash (34) as the premium critic; nemotron-3-ultra (34) as the cheap alternate | Critique is saturated across both rounds: nine of ten models score 31–35 (five at 34), the leader's 35 costs 6,385 tokens, and glm-5.3-flash's 34 cost 1,862. deepseek's T2 (34, exact ratios, honest adjacent-violation framing) is the best premium critic; nemotron's 34 is the cheapest full critique of the extension. |
+| **Not recommended** | `commandcode/claude-fable-5`, `commandcode/claude-fable-5.1`, `commandcode/z-ai/glm-5.2-fast` (upstream rejections); **qwen3.8-flash for generation** (90/105 with reproduced floor/contrast/colour-grammar defects) | — | The three rejecting names still require provider/route work ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03), [§5.5](#55-the-commandcode-pool-is-partly-servable-core-round-verdict-corrected)). |
 
 If exactly one operational default must be picked today: **qwen4-max** for
-flagship generation and release-gating review, **glm-5.3-flash** as the
-bulk/critique workhorse on the zai lane, **qwen3.8-max** as the
-dedicated-pool prose fallback. Do not build a UI-generation pipeline on
-qwen3.8-flash's current output quality (90/105, last under uniform
-conditions, with reproducible floor/contrast defects in its generation).
+flagship generation and release-gating review, **deepseek-v4.1-flash** as the
+quality alternative wherever its reasoning-token cost and a
+contract-stripping wrapper are acceptable, **ernie-5.5-flash** for
+clean-contract generation and interaction-heavy specs, **glm-5.4** as bulk
+generator and **glm-5.3-flash** as the critique/bulk workhorse on the zai
+lane. Do not build a UI-generation pipeline on qwen3.8-flash's current output
+quality (90/105, ninth under uniform conditions, with reproducible floor and
+contrast defects in its generation).
 
 ## 7. Planned vs actual (per pool)
 
@@ -589,35 +801,39 @@ separately because probes are not battery cells):
 
 ## 8. Sample outputs (one per scored model, task 1)
 
-Committed under [`model-eval-samples-20261201-v4/`](model-eval-samples-20261201-v4/):
+Committed under [`model-eval-samples-20261201-v4/`](model-eval-samples-20261201-v4/)
+— all ten scored models, extension samples shipping in the same commit as
+their scores, byte-identical to the archived blind artifacts (V4B-03, V4B-04,
+V4B-14, V4B-21, V4B-23; output-contract breaches preserved as evidence):
 
 - [qwen4-max — task1 (ranked #1; monochrome shape-coded chips, evidence ledger)](model-eval-samples-20261201-v4/qwen4-max-task1.html)
-- [glm-5.4 — task1 (tied #2; first complete generation, dark console; 34px anchor noted)](model-eval-samples-20261201-v4/glm-5.4-task1.html)
-- [qwen3.8-max — task1 (tied #2; professional but muted-text AA failures)](model-eval-samples-20261201-v4/qwen3.8-max-task1.html)
-- [glm-5.3-flash — task1 (#4; disciplined floors; status-hue dilution)](model-eval-samples-20261201-v4/glm-5.3-flash-task1.html)
-- [qwen3.8-flash — task1 (#5; 11px rem text ×3, status-colour dilution)](model-eval-samples-20261201-v4/qwen3.8-flash-task1.html)
+- [commandcode/deepseek-v4.1-flash — task1 (#2; monochrome chips, every pair passes; preamble + fence + trailing tip preserved)](model-eval-samples-20261201-v4/commandcode-deepseek-v4.1-flash-task1.html)
+- [openrouter/ernie-5.5-flash-preview:free — task1 (#3; clean contract, hover-state AA miss corrected, semantic `<time>` ages)](model-eval-samples-20261201-v4/openrouter-ernie-5.5-flash-preview-task1.html)
+- [glm-5.4 — task1 (#4; first complete generation, dark console; 34px anchor noted)](model-eval-samples-20261201-v4/glm-5.4-task1.html)
+- [qwen3.8-max — task1 (#4; professional but muted-text AA failures)](model-eval-samples-20261201-v4/qwen3.8-max-task1.html)
+- [glm-5.3-flash — task1 (#6; disciplined floors; status-hue dilution)](model-eval-samples-20261201-v4/glm-5.3-flash-task1.html)
+- [commandcode/Qwen3.8-Omni-Flash — task1 (#7; spinner motion default-off)](model-eval-samples-20261201-v4/commandcode-Qwen3.8-Omni-Flash-task1.html)
+- [commandcode/Qwen3.8-Max-Prime — task1 (#8; ~105-line planning preamble before the DOCTYPE — contract breach preserved)](model-eval-samples-20261201-v4/commandcode-Qwen3.8-Max-Prime-task1.html)
+- [qwen3.8-flash — task1 (#9; 11px rem text ×3, status-colour dilution)](model-eval-samples-20261201-v4/qwen3.8-flash-task1.html)
+- [openrouter/nemotron-3-ultra-550b-a55b:free — task1 (#10; unprompted chip pulse, 10/11px tiers)](model-eval-samples-20261201-v4/openrouter-nemotron-3-ultra-550b-a55b-task1.html)
 
 Task 2/3 outputs and the full per-artifact scoring notes stay in the job
-archive (prose artifacts ~7–39KB each) and are available on request.
-
-The repair-round extension's 15 artifacts (`V4B-01`…`V4B-24`, 8–32 KB each)
-are archived in the extension job directory under their blind ids and are
-**deliberately not linked here yet**: a sample linked next to an unscored row
-invites the reader to score it themselves and contaminates the blind pass. They
-ship as samples in the same commit that publishes their scores.
+archives (prose artifacts ~8–32 KB each) and are available on request.
 
 ## 9. Limitations and threats to validity
 
-1. **Single machine scorer.** Scores come from one agent pass with
+1. **Single machine scorer.** Scores come from one agent pass per round
+   (core round 2026-12-02, extension scoring round 2026-12-04), each with
    rubric-anchored notes. Procedural blinding: artifacts were scored from
-   opaque-id files in a seeded shuffled order (seed 26194), mechanical
-   audits (type floors, status coverage, contrast recomputation) were
-   computed identity-independently before any score was assigned, and
-   per-artifact notes were written before totals. The scorer limitation is
-   disclosed, as in v3: the runner's stdout during collection prints the
-   blind-id→model assignment, so full human blinding was not possible in
-   this lane; a human spot-check of 2–3 artifacts is recommended before
-   Phase 2 locks assignments.
+   opaque-id files in a seeded shuffled order (seed 26194; the extension's
+   fresh `V4B-` range with its own map), mechanical audits (type floors,
+   status coverage, contrast recomputation) were computed
+   identity-independently before any score was assigned, and per-artifact
+   notes were written before totals. The scorer limitation is disclosed, as
+   in v3: the runner's stdout during collection prints the blind-id→model
+   assignment, so full human blinding was not possible in this lane; a human
+   spot-check of 2–3 artifacts is recommended before Phase 2 locks
+   assignments.
 2. **HTML scored as code, not pixels.** No browser rendering. Every
    contrast value material to a score was recomputed by hand (WCAG 2.x
    relative luminance): chip pairs, muted-text pairs, spec token tables,
@@ -626,9 +842,12 @@ ship as samples in the same commit that publishes their scores.
    cases; claims of exact equality were graded on precision
    ([§4.1](#41-quality-ranking-primary)).
 3. **Single sample per cell, `temperature 0.2`.** Totals carry one-sample
-   noise; the 90–94 band (four models) is inside plausible noise and any
-   ordering there is directional, not decisive. The 10-point margin of the
-   leader and the 5-point generation gap are outside it.
+   noise; the 88–94 band (seven models) is inside plausible noise and any
+   ordering there is directional, not decisive — and so is the leader's
+   3-point margin over #2. What separates qwen4-max structurally is its
+   shape (the fleet's only 35/35 on generate + critique), not the total
+   alone; what separates deepseek and ernie is that their proximity costs
+   56,760–67,725 reasoning tokens ([§5.7](#57-two-freeflash-routes-burned-the-eval-breaker-on-reasoning-tokens)).
 4. **Gateway, not vendors.** Results measure model-through-gateway
    behavior; the commandcode UNAVAILABLE verdicts are upstream catalog
    facts measured at the gateway (now across two rounds, nine cells), and
@@ -641,11 +860,14 @@ ship as samples in the same commit that publishes their scores.
    cells across both rounds finished `stop`, so no score in this program
    depends on that interpretation; it matters only if a future round observes
    `length`.
-6. **The leaderboard is not yet comparable across the whole roster.** Five
-   extension models have complete, audited, unscored artifacts; two reachable
-   routes have no battery (breaker); one reachable route was held on the
-   openrouter `:FREE`-only policy. Until scoring lands, [§4](#4-leaderboard)
-   and [§6](#6-recommended-assignments) describe the scored five only.
+6. **The leaderboard covers the scored fleet, not the whole roster.** Ten
+   models (five core + five extension) are scored under the uniform protocol;
+   two reachable routes have no battery (breaker-refused) and one is
+   policy-held ([§2.2](#22-documented-interpretations-record-not-drift));
+   eight further routes are gateway-blocked
+   ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)).
+   Assignments in [§6](#6-recommended-assignments) may move if the owner
+   funds the unrun routes.
 7. **Breaker semantics under parallel pool chains.** The breaker is evaluated
    before each call, so with two pools running as parallel chains the eval
    finished at 322,081 (107%) — one cell was already in flight when the
@@ -658,33 +880,35 @@ ship as samples in the same commit that publishes their scores.
 
 ## 10. Phase gate
 
-**Phase 1 is NOT complete.** The v4 protocol was executed faithfully in both
-rounds — every model that ran has a full battery under the identical no-cap
-regime (10 models × 3 tasks, 30/30 cells `stop`, 0 truncated, 0 empty), every
-route in the current roster now has live per-name evidence
-([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)),
-and the breaker and zai allowance were enforced rather than ignored
-(322,081/300,000 with the last 6 cells refused; zai 6/12). What remains:
+**Phase 1's in-lane work is complete.** The v4 protocol was executed
+faithfully in both rounds — every model that ran has a full battery under the
+identical no-cap regime (10 models × 3 tasks, 30/30 cells `stop`, 0
+truncated, 0 empty), every route in the current roster has live per-name
+evidence ([§2.1.1](#211-repair-round-live-re-verification-of-the-current-roster-2026-12-03)),
+the breaker and zai allowance were enforced rather than ignored (322,081/300,000
+with the last 6 cells refused; zai 6/12), and the 15 extension artifacts are
+scored blind and merged into the leaderboard
+([§3.1.1](#311-scoring-the-extension-blind-pass-2026-12-04)) — [§4](#4-leaderboard)
+is now a 10-model, protocol-uniform leaderboard and
+[§6](#6-recommended-assignments) is decision-grade for the scored fleet.
+What remains is **not lane work**:
 
-1. **Score the 15 extension artifacts blind** (rubric 0–5 × 7 per task,
-   notes-before-totals, mechanical audits already computed) and merge the five
-   models into [§4.1](#41-quality-ranking-primary) /
-   [§4.2](#42-cost-ranking-secondary) — this is what makes the leaderboard
-   decision-grade. No token spend required; the artifacts are archived.
-2. **Owner routing decisions** for the three reachable-but-unrun routes:
+1. **Owner routing decisions** for the three reachable-but-unrun routes:
    `openrouter/particle-ai/particle-1:free` and
    `commandcode/xiaomi/mimo-v2.6-flash` (both need ~3 cells each, i.e. a
    breaker lift above 300k or a re-scoped budget), and
    `openrouter/moonshotai/kimi-k3.1-pro` (needs a go-pool/`:free` route or an
-   explicit exception to the openrouter paid-balance ban).
-3. **Gateway/provider work** (outside this lane) for the routes that reject:
+   explicit exception to the openrouter paid-balance ban). Until the owner
+   rules, Phase 2 can lock assignments from [§4](#4-leaderboard) /
+   [§6](#6-recommended-assignments) for the scored fleet — the scored-fleet
+   rankings are final under this protocol — but should treat the three
+   unmeasured routes as unknowns.
+2. **Gateway/provider work** (outside this lane) for the routes that reject:
    `openai-codex/*` and `opencode/*` prefixes are not configured at all,
    `groq/openai/gpt-oss-120b` has an invalid upstream key,
    `gemini/gemma-4-31b-it` has no Gemini key, and `nous`/`kilo` prefixes are
    unconfigured.
 
-Until item 1 lands, [§4](#4-leaderboard) and [§6](#6-recommended-assignments)
-are provisional and **Phase 2 must not lock model assignments from them**.
 Phase 2 (practices research) and Phase 3 (owner-feedback rounds) were **not**
-started in this lane and dispatch separately after the owner reads the completed
-v4 leaderboard and locks model assignments.
+started in this lane and dispatch separately after the owner reads the
+completed v4 leaderboard and locks model assignments.
