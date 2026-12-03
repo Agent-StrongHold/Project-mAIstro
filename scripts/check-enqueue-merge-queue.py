@@ -60,7 +60,13 @@ API_VERSION = "2026-03-10"
 BASE_BRANCH = "develop"
 GATES_CONTEXT = "gates-ran"
 POLICY_PATH = Path(__file__).with_name("check-autonomous-merge.py")
-CERTIFICATION_PATH = Path(__file__).with_name("merge_queue_certification.py")
+#: The certification module's stem, spelled as a plain string constant and
+#: used to build both its path and its registered module name: the module is
+#: loaded by file path, so a bare attribute call would leave the import
+#: graph blind to the live edge (the reachability gate names dynamically
+#: loaded siblings by their stem, the ac_outcome_plugin precedent).
+CERTIFICATION_STEM = "merge_queue_certification"
+CERTIFICATION_PATH = Path(__file__).with_name(f"{CERTIFICATION_STEM}.py")
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 #: Pages of merge-group runs (100 each) the quarantine reads. Every queued PR
@@ -101,7 +107,7 @@ def _load_policy() -> ModuleType:
 
 def _load_certification() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
-        "maistro_merge_queue_certification",
+        f"maistro_{CERTIFICATION_STEM}",
         CERTIFICATION_PATH,
     )
     if spec is None or spec.loader is None:
@@ -523,6 +529,10 @@ class GitHubApi:
         self._controller_revision = controller_revision
         self._assessed_bases: dict[tuple[int, str], str] = {}
 
+    @property
+    def repository(self) -> str:
+        return self._repository
+
     def _request(
         self,
         method: str,
@@ -817,7 +827,9 @@ def _certification_hold(api: GitHubApi, candidate: Candidate) -> str | None:
     controller failure: the next body edit re-admits the PR.
     """
 
-    for number in CERTIFICATION.linked_issue_numbers(candidate.body):
+    for number in CERTIFICATION.linked_issue_numbers(
+        candidate.body, getattr(api, "repository", None)
+    ):
         issue = api.issue(number)
         if issue is None or issue.get("state") != "open":
             continue
@@ -843,7 +855,9 @@ def _notify_admission(api: GitHubApi, candidate: Candidate) -> None:
     one state the repository most needs to read correctly.
     """
 
-    for number in CERTIFICATION.linked_issue_numbers(candidate.body):
+    for number in CERTIFICATION.linked_issue_numbers(
+        candidate.body, getattr(api, "repository", None)
+    ):
         try:
             posted = api.post_admission_note(candidate.number, number)
         except (urllib.error.URLError, RuntimeError) as exc:

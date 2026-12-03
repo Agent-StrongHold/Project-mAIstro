@@ -15,7 +15,13 @@ For every PR the push actually merged (``merge_commit_sha`` equals the pushed
 head, so a direct push that merges nothing reconciles nothing), it closes each
 *open* issue the PR body explicitly couples to -- but only when the PR body
 carries the certification evidence: an evidence-note path and the verified
-develop SHA. The close comment cites both. Closing without evidence is the
+develop SHA -- *and* the issue passes the closure-eligibility record CI
+already applies to closing keywords (``check-closure-targets.problems_for``).
+A progress ``Issue: #56`` reference never produces a closing-keyword target,
+so that gate never sees it; the reconcile re-checks it itself -- an epic, a
+parent with open children, or an issue with unticked acceptance criteria
+stays open even with evidence. The close comment cites the evidence and the
+SHA. Closing without evidence is the
 #1199-rejected pattern, so evidence absence is logged loudly and the issue
 stays open; a human close remains the only alternative.
 
@@ -33,9 +39,10 @@ import re
 import sys
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 from types import ModuleType
-from typing import Any
+from typing import Any, cast
 
 API_VERSION = "2026-03-10"
 BASE_BRANCH = "develop"
@@ -43,12 +50,16 @@ BASE_BRANCH = "develop"
 #: turning every reconcile into a full-history walk.
 CLOSED_PR_PAGES = 5
 
-CERTIFICATION_PATH = Path(__file__).with_name("merge_queue_certification.py")
+CERTIFICATION_STEM = "merge_queue_certification"
+CERTIFICATION_PATH = Path(__file__).with_name(f"{CERTIFICATION_STEM}.py")
+#: The closure-eligibility gate CI runs on closing keywords; the reconcile
+#: applies the same verdict to its own closes.
+CLOSURE_CHECKS_PATH = Path(__file__).with_name("check-closure-targets.py")
 
 
 def _load_certification() -> ModuleType:
     spec = importlib.util.spec_from_file_location(
-        "maistro_merge_queue_certification",
+        f"maistro_{CERTIFICATION_STEM}",
         CERTIFICATION_PATH,
     )
     if spec is None or spec.loader is None:
@@ -62,10 +73,30 @@ def _load_certification() -> ModuleType:
 CERTIFICATION = _load_certification()
 
 
+def _load_closure_checks() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "maistro_check_closure_targets",
+        CLOSURE_CHECKS_PATH,
+    )
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load check-closure-targets from {CLOSURE_CHECKS_PATH}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+CLOSURE_CHECKS = _load_closure_checks()
+
+
 class GitHubApi:
     def __init__(self, token: str, repository: str) -> None:
         self._token = token
         self._repository = repository
+
+    @property
+    def repository(self) -> str:
+        return self._repository
 
     def _request(
         self,
@@ -138,6 +169,36 @@ class GitHubApi:
             return None
         return data
 
+    def has_open_sub_issues(self, number: int) -> bool:
+        """Whether ``number`` has any open direct child (sub-issue).
+
+        The bounded scan mirrors check-closure-targets.fetch_target: page
+        until an open child is found, a short page ends the listing, or the
+        cap is hit; a missing endpoint counts as no children, any other API
+        failure raises so the caller can fail closed.
+        """
+        for page in range(1, 11):
+            try:
+                subs = self._request(
+                    "GET",
+                    f"/repos/{self._repository}/issues/{number}/sub_issues"
+                    f"?per_page=100&page={page}",
+                )
+            except urllib.error.HTTPError as exc:
+                if exc.code == 404:
+                    subs = []
+                else:
+                    raise
+            if not isinstance(subs, list):
+                raise RuntimeError(
+                    f"sub_issues endpoint for #{number} returned an unexpected shape",
+                )
+            if any(isinstance(sub, dict) and sub.get("state") == "open" for sub in subs):
+                return True
+            if len(subs) < 100:
+                return False
+        return False
+
     def close_issue_with_evidence(
         self,
         number: int,
@@ -164,6 +225,77 @@ class GitHubApi:
         )
 
 
+def closure_problems(
+    api: GitHubApi,
+    pr_body: str,
+    issue: dict[str, Any],
+    number: int,
+) -> list[str]:
+    """Why the repository's own record refuses closing ``number``.
+
+    Certification proves the PR's work landed at the cited SHA, not that the
+    whole issue is done, and an ``Issue: #N`` progress reference never
+    reaches CI's closing-keyword gate -- so the same verdict is applied here:
+    an epic, a parent with open children, or an issue with unticked
+    acceptance criteria stays open, and a claimed criterion must be ticked.
+    """
+    target = CLOSURE_CHECKS.Target(
+        number=number,
+        title=str(issue.get("title") or ""),
+        state=str(issue.get("state") or "open"),
+        body=str(issue.get("body") or ""),
+        has_open_sub_issues=api.has_open_sub_issues(number),
+    )
+    claims = CLOSURE_CHECKS.claimed_criteria(pr_body, [number]).get(number, set())
+    return cast("list[str]", CLOSURE_CHECKS.problems_for(target, claims))
+
+
+def close_if_eligible(
+    api: GitHubApi,
+    pr_number: int,
+    pr_body: str,
+    paths: tuple[str, ...],
+    sha: str,
+    number: int,
+) -> None:
+    """Close ``number`` citing the evidence -- unless its record refuses.
+
+    An epic, a parent with open children, or unticked acceptance criteria
+    stays open loudly, as does any issue whose eligibility record cannot be
+    evaluated: the refusal is fail-closed, never a pass.
+    """
+    issue = api.issue(number)
+    if issue is None:
+        print(f"PR #{pr_number}: linked #{number} is not an issue; skipped")
+        return
+    if issue.get("state") != "open":
+        return
+    try:
+        problems = closure_problems(api, pr_body, issue, number)
+    except (urllib.error.URLError, OSError, RuntimeError) as exc:
+        # An unknowable eligibility record is a refusal, not a pass: fail
+        # closed loudly rather than close a possibly unfinished issue.
+        print(
+            f"PR #{pr_number}: closure eligibility for #{number} could "
+            f"not be evaluated ({exc}); issue stays open",
+            file=sys.stderr,
+        )
+        return
+    if problems:
+        print(
+            f"PR #{pr_number}: certification evidence names #{number}, "
+            f"but the closure-eligibility record refuses: "
+            f"{'; '.join(problems)}; issue stays open",
+            file=sys.stderr,
+        )
+        return
+    api.close_issue_with_evidence(number, pr_number, paths, sha)
+    print(
+        f"issue #{number} closed citing {len(paths)} evidence note(s) "
+        f"at develop {sha} (merged by PR #{pr_number})"
+    )
+
+
 def run(api: GitHubApi, merge_commit_sha: str) -> int:
     merged = api.prs_merged_at(merge_commit_sha)
     if not merged:
@@ -179,7 +311,9 @@ def run(api: GitHubApi, merge_commit_sha: str) -> int:
         if not paths or sha is None:
             # No evidence in the merged body: any linked issue stays open,
             # loudly. Closing without evidence is the #1199-rejected pattern.
-            for number in CERTIFICATION.linked_issue_numbers(body):
+            for number in CERTIFICATION.linked_issue_numbers(
+                body, getattr(api, "repository", None)
+            ):
                 issue = api.issue(number)
                 if issue is None or issue.get("state") != "open":
                     continue
@@ -191,18 +325,8 @@ def run(api: GitHubApi, merge_commit_sha: str) -> int:
                 )
                 uncited += 1
             continue
-        for number in CERTIFICATION.linked_issue_numbers(body):
-            issue = api.issue(number)
-            if issue is None:
-                print(f"PR #{pr_number}: linked #{number} is not an issue; skipped")
-                continue
-            if issue.get("state") != "open":
-                continue
-            api.close_issue_with_evidence(number, pr_number, paths, sha)
-            print(
-                f"issue #{number} closed citing {len(paths)} evidence note(s) "
-                f"at develop {sha} (merged by PR #{pr_number})"
-            )
+        for number in CERTIFICATION.linked_issue_numbers(body, getattr(api, "repository", None)):
+            close_if_eligible(api, pr_number, body, paths, sha, number)
     return 0
 
 

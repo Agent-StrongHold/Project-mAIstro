@@ -1009,6 +1009,8 @@ class RecordingApi:
     the test asserts, not just in the run's exit code.
     """
 
+    repository = "acme/widgets"
+
     def __init__(self, body: str, issue_state: str = "open", issue_payload=None):
         self.enqueued: list[object] = []
         self.assessed = False
@@ -1231,6 +1233,46 @@ def test_bare_issue_mentions_do_not_trigger_the_evidence_gate(
     api = NoLinkApi(body="see #1199 for context")
     assert enqueue.run(api) == 0
     assert api.enqueued
+
+
+def test_qualified_closing_references_couple_the_same_repository_issue(
+    enqueue: ModuleType,
+) -> None:
+    cert = enqueue.CERTIFICATION
+    assert cert.linked_issue_numbers("Fixes acme/widgets#1199", "acme/widgets") == (1199,)
+    assert cert.linked_issue_numbers(
+        "Closes https://github.com/acme/widgets/issues/1199", "acme/widgets"
+    ) == (1199,)
+    # A closing keyword aimed at another repository is that repo's issue and
+    # never couples this repository's #1199:
+    assert cert.linked_issue_numbers("Fixes other/repo#1199", "acme/widgets") == ()
+    assert (
+        cert.linked_issue_numbers(
+            "Closes https://github.com/other/repo/issues/1199", "acme/widgets"
+        )
+        == ()
+    )
+    # With no repository to compare against, a qualified reference is not
+    # trusted -- it could belong to any repo.
+    assert cert.linked_issue_numbers("Fixes acme/widgets#1199") == ()
+
+    # The gate reads the controller's repository, so a same-repo qualified
+    # closing reference holds an uncertified PR exactly like the progress
+    # template's link does:
+    held = RecordingApi(body="Fixes acme/widgets#1199")
+    assert enqueue.run(held) == 0
+    assert not held.enqueued and not held.assessed
+
+    certified = RecordingApi(
+        body=(
+            "Fixes acme/widgets#1199\n\n"
+            "Certification evidence: docs/testing/inventory-notes/1199-recert-round-4f2ea7c.md\n"
+            "Verified against develop head `22a01826727e`."
+        )
+    )
+    assert enqueue.run(certified) == 0
+    assert certified.enqueued and certified.assessed
+    assert certified.notes == [(568, 1199)]
 
 
 def test_certification_evidence_needs_both_the_note_and_the_develop_sha(

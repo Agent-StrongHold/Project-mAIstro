@@ -81,9 +81,18 @@ TEMPLATE_ISSUE_REF = re.compile(
 )
 
 #: The closing keywords ``scripts/check-closure-targets.py`` already judges:
-#: a PR that says it closes an issue has coupled itself to that issue.
+#: a PR that says it closes an issue has coupled itself to that issue. Both
+#: spellings GitHub itself closes on are matched -- the ``#N`` shorthand
+#: (optionally qualified as ``owner/repo#N``) and the full issues URL -- so a
+#: ``Fixes acme/widgets#1199`` reaches this gate under the same rule the
+#: closure-target CI applies, not a narrower reading of the same words.
 CLOSING_ISSUE_REF = re.compile(
-    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s*#(?P<number>\d+)",
+    r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?\s+"
+    r"(?:"
+    r"(?:(?P<repo>[\w.-]+/[\w.-]+))?#(?P<number>\d+)\b"
+    r"|"
+    r"https?://github\.com/(?P<url_repo>[\w.-]+/[\w.-]+)/issues/(?P<url_number>\d+)\b"
+    r")",
     re.IGNORECASE,
 )
 
@@ -112,13 +121,19 @@ def claim_stake_reasons(title: str, body: str) -> tuple[str, ...]:
     return tuple(reasons)
 
 
-def linked_issue_numbers(body: str | None) -> tuple[int, ...]:
+def linked_issue_numbers(body: str | None, repository: str | None = None) -> tuple[int, ...]:
     """Issue numbers a PR body explicitly couples to, in first-mention order.
 
-    Two conventions carry links here: the progress template's ``Issue: #N``
-    line and the closing keywords. A bare ``#N`` is a mention, not a link --
-    prose cites issues it does not own, and holding (or closing) on a passing
-    reference would couple the wrong issue to the decision.
+    Three conventions carry links here: the progress template's ``Issue: #N``
+    line, the closing keywords, and the qualified forms GitHub closes on --
+    ``Fixes owner/repo#N`` and ``Closes https://github.com/owner/repo/issues/N``
+    (the same two forms ``check-closure-targets.closing_targets`` judges).
+    A bare ``#N`` is a mention, not a link -- prose cites issues it does not
+    own, and holding (or closing) on a passing reference would couple the
+    wrong issue to the decision. A qualified reference counts only when it
+    names ``repository`` itself; with no repository to compare against, a
+    qualified reference is skipped rather than trusted, so a cross-repo
+    ``Fixes`` can never pull another repository's issue into this gate.
     """
 
     text = str(body or "")
@@ -127,7 +142,10 @@ def linked_issue_numbers(body: str | None) -> tuple[int, ...]:
         for token in re.findall(r"#(\d+)", match.group("refs")):
             found.setdefault(int(token), None)
     for match in CLOSING_ISSUE_REF.finditer(text):
-        found.setdefault(int(match.group("number")), None)
+        other = match.group("repo") or match.group("url_repo")
+        if other and (repository is None or other.lower() != repository.lower()):
+            continue
+        found.setdefault(int(match.group("number") or match.group("url_number")), None)
     return tuple(found)
 
 

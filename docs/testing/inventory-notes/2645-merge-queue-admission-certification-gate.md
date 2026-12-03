@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +22
+  tests/: +26
 ---
 
 # 2645 merge-queue admission certification gate
@@ -41,8 +41,8 @@ Changes:
   states the certification gate and reconcile duties (triggers untouched, so
   the declared trigger list still matches the file).
 
-Tests (all in the root `tests/` tree; 14 added to
-`tests/tools/test_enqueue_merge_queue.py`, 8 in the new
+Tests (all in the root `tests/` tree; 15 added to
+`tests/tools/test_enqueue_merge_queue.py`, 11 in the new
 `tests/tools/test_merge_queue_issue_reconcile.py`; no tests removed or
 renamed, no parametrization):
 
@@ -56,7 +56,13 @@ renamed, no parametrization):
   enqueued and notes its issue exactly once per fresh acceptance (an
   already-requested head is never re-noted; a failed note does not fail the
   controller). A closed or non-issue linked number never holds admission,
-  and a bare `#N` mention fetches nothing at all.
+  and a bare `#N` mention fetches nothing at all. Closing keywords in the
+  two spellings GitHub itself closes on — `Fixes owner/repo#N` and
+  `Closes https://github.com/owner/repo/issues/N` — couple the issue only
+  when they name this repository (the same rule
+  `check-closure-targets.closing_targets` applies), so the same-repo
+  qualified form holds an uncertified PR exactly like the template link,
+  while a cross-repo `Fixes` couples nothing.
 - Certification evidence requires both halves (note without SHA = unverifiable,
   SHA without note = untestable claim); hex-looking prose away from a develop
   mention is not a SHA.
@@ -64,6 +70,11 @@ renamed, no parametrization):
   (`merge_commit_sha` == the pushed head), cites the evidence before closing,
   never re-closes a closed issue, skips PR-number refs, and no-ops on a
   direct push; env validation refuses an unusable `MERGED_SHA`.
+- A close additionally passes the closure-eligibility record CI already
+  applies to closing keywords (`check-closure-targets.problems_for`): an
+  epic with unticked criteria and a parent with open children stay open
+despite evidence, and an unknowable eligibility record fails closed
+(never assumed eligible).
 
 New tests fail against the pre-gate controller (missing `claim_reasons` /
 `CERTIFICATION`, `api.issue` never consulted) and pass against the gated one.

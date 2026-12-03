@@ -58,6 +58,7 @@ def base_responses(
             "title": "[M1-B6] ScheduleStore authority",
             "body": "Parent: #46",
         },
+        ("GET", "/repos/acme/widgets/issues/1199/sub_issues"): [],
         ("POST", "/repos/acme/widgets/issues/1199/comments"): {"id": 1},
         ("PATCH", "/repos/acme/widgets/issues/1199"): {"state": "closed"},
     }
@@ -162,6 +163,62 @@ def test_a_linked_pr_number_is_skipped_not_closed(reconcile: ModuleType) -> None
 
     assert reconcile.run(api, MERGE_SHA) == 0
     assert not mutators(calls)
+
+
+def test_an_ineligible_issue_stays_open_despite_evidence(
+    reconcile: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Certification proves the work landed at the cited SHA, not that the
+    issue is done: the same closure-eligibility record CI applies to closing
+    keywords refuses the reconcile's close for an epic with an unticked
+    criterion -- the #56 keyword-close failure must not reappear via a
+    progress reference."""
+    responses = base_responses([merged_pr()])
+    responses[("GET", "/repos/acme/widgets/issues/1199")] = {
+        "number": 1199,
+        "state": "open",
+        "title": "[EPIC M1-B] ScheduleStore authority",
+        "body": "Parent: #46\n\n## Acceptance\n\n- [ ] canonical sandbox authority\n",
+    }
+    api, calls = make_api(reconcile, responses)
+
+    assert reconcile.run(api, MERGE_SHA) == 0
+    assert not mutators(calls)
+    err = capsys.readouterr().err
+    assert "closure-eligibility record refuses" in err
+    assert "is tagged EPIC" in err
+    assert "1 of 1 registered criteria unproven" in err
+
+
+def test_a_parent_with_open_children_stays_open_despite_evidence(
+    reconcile: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    responses = base_responses([merged_pr()])
+    responses[("GET", "/repos/acme/widgets/issues/1199/sub_issues")] = [
+        {"number": 1201, "state": "open", "title": "child slice"},
+    ]
+    api, calls = make_api(reconcile, responses)
+
+    assert reconcile.run(api, MERGE_SHA) == 0
+    assert not mutators(calls)
+    assert "open direct children" in capsys.readouterr().err
+
+
+def test_an_unknowable_eligibility_record_fails_closed(
+    reconcile: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A sub_issues response of the wrong shape leaves eligibility
+    unknowable, so the close is refused, not assumed eligible."""
+    responses = base_responses([merged_pr()])
+    responses[("GET", "/repos/acme/widgets/issues/1199/sub_issues")] = {"message": "boom"}
+    api, calls = make_api(reconcile, responses)
+
+    assert reconcile.run(api, MERGE_SHA) == 0
+    assert not mutators(calls)
+    assert "could not be evaluated" in capsys.readouterr().err
 
 
 def test_main_requires_a_40_hex_merged_sha(
