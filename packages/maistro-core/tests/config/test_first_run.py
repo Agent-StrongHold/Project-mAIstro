@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import get_args
 
+import pytest
+
 from maistro.config.first_run import (
     DEFAULT_ADMIN_USERNAME,
     DEFAULT_CONDUCTOR_NAME,
@@ -93,8 +95,9 @@ def test_every_declared_default_is_the_constant_it_names() -> None:
     )
 
 
+@pytest.mark.ac("SPEC-287/AC-2")
 def test_conductor_name_default_carries_the_orchestra_vocabulary() -> None:
-    """#2671 AC-3: the shared default is the new copy, not the retired brand.
+    """#2671 AC-2: the shared default is the new copy, not the retired brand.
 
     The declaration module is the one place both provisioning paths read the
     default from, so pinning the literal here pins it everywhere: the SPA

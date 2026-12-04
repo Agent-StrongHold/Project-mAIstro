@@ -42,6 +42,7 @@ def _tree(tmp_path: Path, rel: str, text: str) -> Path:
 # --- the committed state ------------------------------------------------------
 
 
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_the_committed_frontend_passes(gate) -> None:
     """The cutover tree is clean; if this fails, the branch ships branding."""
     assert gate.main([]) == 0
@@ -50,6 +51,7 @@ def test_the_committed_frontend_passes(gate) -> None:
 # --- the defect this gate was written for -------------------------------------
 
 
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_the_surrogate_escape_the_plain_grep_missed(gate, tmp_path: Path) -> None:
     """The #2671 method note: 6 of 8 emoji sites stored `\\uD83D\\uDC1D`.
 
@@ -61,6 +63,7 @@ def test_the_surrogate_escape_the_plain_grep_missed(gate, tmp_path: Path) -> Non
     assert any("src/pages/Setup.tsx:1" in f and "emoji" in f for f in findings)
 
 
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_the_literal_emoji_is_caught(gate, tmp_path: Path) -> None:
     _tree(tmp_path, "src/components/Onboarding.tsx", 'const icon = "🐝";\n')
     assert any("emoji" in f for f in gate.find_violations(tmp_path))
@@ -71,17 +74,44 @@ def test_the_literal_emoji_is_caught(gate, tmp_path: Path) -> None:
     [
         ('"\\u{1F41D}"', "codepoint escape"),
         ('"\\U0001F41D"', "python-style escape"),
-        ("&#128137;", "decimal HTML entity"),
+        ("&#128029;", "decimal HTML entity"),
         ("&#x1F41D;", "hex HTML entity"),
         ('"\\uDC1D\\uD83D"', "reversed surrogate pair"),
     ],
 )
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_every_other_escape_form_is_caught(gate, tmp_path: Path, text: str, label: str) -> None:
     _tree(tmp_path, "src/lib/deckTemplates.ts", f"const glyph = {text};\n")
     findings = gate.find_violations(tmp_path)
     assert any("emoji" in f for f in findings), f"{label} form escaped the gate"
 
 
+def test_the_decimal_entity_pattern_is_derived_from_the_codepoint(gate, tmp_path: Path) -> None:
+    """The decimal form comes from U+1F41D, not from a typed number.
+
+    The gate's pattern once read `&#128137;` — U+1F489, a lookalike decimal
+    that matches nothing #2671 names — and the parametrized case above
+    asserted the same wrong digits, so the suite was green while the real bee
+    entity walked straight through. Deriving the entity from the codepoint is
+    the assertion that cannot drift that way again.
+    """
+    entity = f"&#{0x1F41D};"
+    assert entity == "&#128029;"
+
+    dirty = tmp_path / "dirty"
+    _tree(dirty, "src/lib/deckTemplates.ts", f'const glyph = "{entity}";\n')
+    assert any("emoji" in f for f in gate.find_violations(dirty)), (
+        "the derived decimal entity escaped the gate"
+    )
+
+    # And the pattern is pinned to the bee, not to any `&#...;`: the lookalike
+    # the gate used to carry is not retired branding and must not be reported.
+    clean = tmp_path / "clean"
+    _tree(clean, "src/lib/deckTemplates.ts", 'const dose = "&#128137;";\n')
+    assert gate.find_violations(clean) == []
+
+
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_the_brand_string_is_caught(gate, tmp_path: Path) -> None:
     _tree(tmp_path, "index.html", "<title>Hive Conductor</title>\n")
     findings = gate.find_violations(tmp_path)
@@ -92,6 +122,7 @@ def test_the_brand_string_is_caught(gate, tmp_path: Path) -> None:
     "word",
     ["hive", "Hive", "hives", "bee", "Bees", "swarm", "honeycomb"],
 )
+@pytest.mark.ac("SPEC-287/AC-1")
 def test_retired_vocabulary_words_are_caught(gate, tmp_path: Path, word: str) -> None:
     _tree(tmp_path, "src/pages/Docs.tsx", f"const copy = 'welcome to the {word}';\n")
     assert gate.find_violations(tmp_path), f"{word!r} escaped the gate"
@@ -112,6 +143,7 @@ def test_retired_vocabulary_words_are_caught(gate, tmp_path: Path, word: str) ->
         "playwright specs in hive-conductor-e2e-ui time out at exactly 60s.",
     ],
 )
+@pytest.mark.ac("SPEC-287/AC-4")
 def test_out_of_scope_identifier_forms_do_not_fail_the_gate(
     gate, tmp_path: Path, line: str
 ) -> None:
@@ -121,6 +153,7 @@ def test_out_of_scope_identifier_forms_do_not_fail_the_gate(
     assert gate.find_violations(tmp_path) == []
 
 
+@pytest.mark.ac("SPEC-287/AC-4")
 def test_the_identifier_allowlist_does_not_shield_brand_copy(gate, tmp_path: Path) -> None:
     """A line may carry an allowlisted identifier AND retired copy."""
     _tree(tmp_path, "src/lib/setup.ts", 'const q = "name your hive"; // serves hive_onboarded\n')

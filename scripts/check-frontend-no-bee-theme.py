@@ -18,7 +18,7 @@ the emoji can take in the trees it scans:
 - the literal character (U+1F41D)
 - the JS/JSON surrogate pair `\\uD83D\\uDC1D` (and its reversed order)
 - the codepoint escapes `\\u{1F41D}` / `\\U0001F41D`
-- the HTML entities `&#128137;` / `&#x1f41d;`
+- the HTML entities `&#128029;` / `&#x1f41d;`
 
 ...plus the retired brand vocabulary as words: hive, bee, swarm, honeycomb,
 and the exact strings "Hive Conductor" / "Welcome to Hive".
@@ -82,7 +82,7 @@ EMOJI_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\\uDC1D\\uD83D", re.IGNORECASE),
     re.compile(r"\\u\{1F41D\}", re.IGNORECASE),
     re.compile(r"\\U0001F41D", re.IGNORECASE),
-    re.compile(r"&#128137;"),
+    re.compile(r"&#128029;"),
     re.compile(r"&#x1F41D;", re.IGNORECASE),
 )
 

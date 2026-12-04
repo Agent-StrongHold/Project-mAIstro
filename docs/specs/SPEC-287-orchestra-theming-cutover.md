@@ -13,16 +13,21 @@ history:
   - status: Implemented
     date: 2026-12-04
 substrate: []
-implements: []
+implements:
+  - maistro-engine#ADR-020
 related:
   - maistro-engine#SPEC-180
-  - maistro-engine#ADR-020
 contracts:
   - boundary
 tests:
   - tests/test_check_frontend_no_bee_theme.py
   - packages/maistro-core/tests/config/test_first_run.py
   - packages/hive-conductor/backend/tests/test_setup_first_run_questions.py
+ac-modules:
+  AC-1: '@tool/check-frontend-no-bee-theme'
+  AC-2: maistro.config.first_run
+  AC-3: '@flat/hive-conductor/routes.setup'
+  AC-4: '@tool/check-frontend-no-bee-theme'
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -40,6 +45,59 @@ branch and worktree. This spec records the cutover that dispatches it, and the
 vocabulary decisions taken in the absence of a ratified naming table
 (#2671's blocker asked for one; the owner's in-issue direction is the only
 ratified statement available).
+
+## Acceptance criteria
+
+Every criterion is pinned by a test carrying `@pytest.mark.ac("SPEC-287/AC-N")`,
+and the `ac-modules:` front matter names the module each criterion asserts
+about, so the ladder can reach `reachable` instead of stopping at "a test
+passed". The wording is #2671's own; the parenthetical evidence is what this
+branch ships.
+
+- [x] **AC-1** No user-facing bee/hive string and no bee emoji — **literal or
+  `\uD83D\uDC1D` escape** — in `packages/hive-conductor/frontend`, enforced by
+  an escape-aware grep gate in CI (`scripts/check-frontend-no-bee-theme.py`,
+  wired into `.github/workflows/ci.yml`).
+  `tests/test_check_frontend_no_bee_theme.py` pins the committed tree passing
+  and each retired form failing it: the literal emoji, the surrogate pair in
+  both orders, `\u{1F41D}`, `\U0001F41D`, and the decimal and hexadecimal HTML
+  entities — the six escape-form sites the issue's method note showed a plain
+  emoji grep reporting as two.
+- [x] **AC-2** `<title>`, `shellTitle`, and the setup / login / docs /
+  onboarding copy use the ratified orchestra vocabulary. The seam every served
+  surface reads is `maistro.config.first_run.DEFAULT_CONDUCTOR_NAME`, pinned as
+  a literal — not through the constant — by
+  `test_conductor_name_default_carries_the_orchestra_vocabulary`; the DOM copy
+  is asserted in the browser by the e2e specs under AC-3, and the retired
+  vocabulary is held out continuously by the AC-1 gate.
+- [x] **AC-3** `e2e/setup.spec.ts` and the BFF first-run contract tests assert
+  the new copy. Across the real HTTP boundary,
+  `test_the_served_conductor_name_default_is_the_orchestra_copy` pins
+  `GET /v1/setup/questions` serving the orchestra default — that test carries
+  `@pytest.mark.contract("boundary")`, which is the evidence for this
+  document's `contracts: [boundary]` claim (ADR-032). In the browser,
+  `e2e/setup.spec.ts`, `e2e/setup-model-discovery.spec.ts`, `e2e/app.spec.ts`
+  and `e2e/fixtures.ts` assert the same copy.
+- [x] **AC-4** Non-UI identifiers (`hive-conductor` package, `HIVE_*` /
+  `MAISTRO_HIVE_*` env vars, `maistro-hive-conductor` container, `hive_*`
+  storage keys, `hive.rum.v1`, agent role slugs, the `conductor_name` key) are
+  explicitly recorded as out of scope — no silent half-rename. The record is
+  the "Out of scope" section below, and the gate allowlists those identifiers
+  **by shape rather than by file**, pinned by
+  `test_out_of_scope_identifier_forms_do_not_fail_the_gate` and
+  `test_the_identifier_allowlist_does_not_shield_brand_copy`: a new identifier
+  use stays visible in review, and retired copy cannot ride in on an
+  allowlisted line.
+
+## What decision this implements
+
+`implements: maistro-engine#ADR-020` (Setup Wizard — browser-first install
+ceremony). ADR-020's step 1 is *"Name your conductor … flows into dashboard
+header"*, and the ceremony it decides is exactly the surface this cutover
+changes: the wizard's copy, the served first-run declaration the wizard seeds
+from, and the product name the app declares about itself. The claim is that
+narrow. ADR-020's other acceptance criteria (browser matrix, smoke tests,
+resume across crash) are untouched by this spec and stay unticked there.
 
 ## Vocabulary decisions (and their evidence)
 

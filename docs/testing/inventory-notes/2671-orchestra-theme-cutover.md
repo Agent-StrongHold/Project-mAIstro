@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: 28
+  tests/: 29
   packages/maistro-core/tests: 1
   packages/hive-conductor/backend/tests: 1
 ---
@@ -9,7 +9,7 @@ inventory-delta:
 
 ## What moved
 
-- `tests/test_check_frontend_no_bee_theme.py` (new, **+28**): pins every
+- `tests/test_check_frontend_no_bee_theme.py` (new, **+29**): pins every
   acceptance behavior of the escape-aware bee-theme gate
   (`scripts/check-frontend-no-bee-theme.py`) — each emoji textual form
   (literal, `\uD83D\uDC1D` surrogate pair in both orders, `\u{1F41D}`,
@@ -17,6 +17,12 @@ inventory-delta:
   shape-allowlisted identifier forms recorded out of scope in SPEC-287, the
   generated-artifact exclusions (`types.gen.ts`, `openapi.json`), and that
   the committed frontend passes the gate.
+  `test_the_decimal_entity_pattern_is_derived_from_the_codepoint` derives the
+  decimal entity from `0x1F41D` instead of typing it: the pattern was first
+  committed as `&#128137;` (U+1F489) with the parametrized case asserting the
+  same wrong digits, so the suite passed while the real bee entity
+  `&#128029;` escaped. Demonstrated against the committed script: it reports
+  nothing for `&#128029;` and flags `&#128137;`.
 - `packages/maistro-core/tests/config/test_first_run.py` (**+1**):
   `test_conductor_name_default_carries_the_orchestra_vocabulary` pins the
   shared first-run default to `Maistro Conductor` and asserts it carries no

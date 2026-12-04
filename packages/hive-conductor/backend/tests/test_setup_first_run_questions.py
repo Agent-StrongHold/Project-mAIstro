@@ -90,10 +90,16 @@ def test_identical_answers_produce_identical_payloads_whichever_path_collected_t
     assert SetupCompleteBody.model_validate(terminal) == SetupCompleteBody.model_validate(spa)
 
 
+@pytest.mark.ac("SPEC-287/AC-3")
+@pytest.mark.contract("boundary")
 def test_the_served_conductor_name_default_is_the_orchestra_copy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2671 AC-3: the BFF serves the new first-run copy, over the wire.
+
+    Marked ``contract("boundary")`` because that is what it proves: the value
+    is read off a real ``GET /v1/setup/questions`` response, which is the
+    evidence SPEC-287's ``contracts: [boundary]`` claim rests on (ADR-032).
 
     The SPA wizard's placeholder seeds its ``conductor_name`` field from this
     exact served default, so the value crossing the HTTP boundary is the
