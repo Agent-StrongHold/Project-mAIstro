@@ -101,6 +101,36 @@ against the CI job's exact steps:
   spec edit changes a selector inside an existing test), so the zero delta in
   the front matter still holds.
 
+## Repair round 2 (job 2f894bb1, head f1b0bf404 → develop-sync 2eb606bd9)
+
+The merge-queue evaluation flagged `test: failure`. Hosted CI at f1b0bf404
+(now completed) confirms the round-1 repair landed: `test`,
+`hive-conductor-e2e-ui`, `integration-scope` and `exact-debt-ledger` all
+concluded **success** with zero failed check-runs (only infra-gated skips:
+object-storage MinIO, strike-ladder, durable-events). The branch was missing
+develop tip 13dd8e660 (auto-75 soak-pressure repair, #2664), so the lane base
+was synced locally by merging `origin/develop` (clean auto-resolve; new head
+2eb606bd9), and every `test`-job leg was re-proven at that head:
+
+- Root suite `RATCHET_BASE_REV=origin/develop REQUIRE_AUTH=false
+  MAISTRO_DRY_RUN=1 uv run pytest tests/ --ignore=tests/tools/registry -q`:
+  **6906 passed**, exit 0 (+13 vs round 1 — the merged soak-pressure tests).
+- Other pytest legs: server **781 passed**; turing **245**; turing/backend
+  **138**; ext-harness **273**; ext-sdk **147**; hive backend **4812 passed**
+  — all exit 0.
+- Cross-suite leakage leg `pytest tests/ packages/hive-conductor/backend/tests
+  packages/maistro-design/tests -q --timeout=60`: **12583 passed**, exit 0.
+- Merged sandbox tests `pytest packages/maistro-core/tests/sandbox -q`:
+  238 passed, 50 skipped (their delta is banked by l80-verifier-round41.md).
+- hive frontend: `npm ci` (0 vulnerabilities), `npm run lint` (keyboard
+  control check passed), `npm run build`, and the #1048 OpenAPI types round
+  trip: `git diff --exit-code` clean. canvas frontend: `npm run test:ci`,
+  lint, build — all exit 0.
+- Gates: `check-suite-inventory.py` (21 suites match, 39,236 unique
+  identities), `check-test-duplicates.py`, `check-frontend-accessibility.py`,
+  `ruff check .`, `ruff format --check .` — all exit 0. `quality/` untouched;
+  no ledger edit in this round.
+
 ## Handoff / unresolved
 
 - Full extraction of the remaining subsystem functions, registered actions,
