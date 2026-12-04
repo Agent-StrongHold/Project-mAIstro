@@ -1631,13 +1631,17 @@ require_safe_override_file() {
 
 compose_files() {
     COMPOSE_FILES=(-f "$COMPOSE_FILE")
-    COMPOSE_UP_ARGS=(up -d --build)
+    # --remove-orphans: a pre-rename (#2672) stack still runs the old
+    # `maistro-engine` container, which the renamed compose file no longer
+    # defines; without the flag it survives `up` as an orphan holding the
+    # published API port, and the new service cannot bind it.
+    COMPOSE_UP_ARGS=(up -d --build --remove-orphans)
     if [[ "$(effective_delivery_mode)" == "image_pull" ]]; then
         # Standalone file: no build: keys anywhere, and no --build — pinned
         # images only. --project-directory keeps .env interpolation and
         # relative bind mounts anchored at the repo root.
         COMPOSE_FILES=(--project-directory "$PWD" -f "$PLAN_DIR/compose.install.yml")
-        COMPOSE_UP_ARGS=(up -d)
+        COMPOSE_UP_ARGS=(up -d --remove-orphans)
         info "Delivery: image_pull — pinned images (tag ${MAISTRO_IMAGE_TAG}) from $PLAN_DIR/compose.install.yml (no local build)."
     elif [[ "$(delivery_mode)" == "image_pull" ]]; then
         warn "delivery_mode=image_pull selected, but pinned images are not published yet."

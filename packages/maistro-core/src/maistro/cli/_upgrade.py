@@ -482,7 +482,7 @@ class _Upgrade:
             # artifacts; restore the pre-upgrade snapshot so `up -d`
             # restarts the previous release, not the failed new one.
             _run(self._image_restore_cmd())
-        _run_sequence(self._compose_cmds("up", "-d"))
+        _run_sequence(self._compose_cmds("up", "-d", "--remove-orphans"))
 
     def _source_rewind_candidate(self) -> bool:
         return self.install_type in ("git", "tag", "archive")
@@ -814,7 +814,11 @@ class _Upgrade:
     def cutover_cmds(self) -> list[_Cmd]:
         if self.install_type == "package":
             return [_Cmd(["uv", "tool", "upgrade", "maistro-core"])]
-        return self._compose_cmds("up", "-d")
+        # --remove-orphans: the compose file this release ships may no longer
+        # define services a pre-upgrade stack is still running (e.g. the
+        # #2672 `maistro-engine` → `maistro-server` rename); without the flag
+        # the old container survives as an orphan holding the published port.
+        return self._compose_cmds("up", "-d", "--remove-orphans")
 
     def readiness_cmds(self) -> list[_Cmd]:
         """Post-cutover proof that the running artifacts match the target release."""

@@ -415,7 +415,9 @@ def test_image_pull_upgrade_pulls_and_verifies_before_cutover(
     inspect_idx = next(
         i for i, a in enumerate(argv) if a[0] in ("docker", "podman") and a[1] == "inspect"
     )
-    up_idx = next(i for i, a in enumerate(argv) if a[-1] == "-d" and a[-2] == "up")
+    up_idx = next(
+        i for i, a in enumerate(argv) if a[-1] == "--remove-orphans" and a[-3:-1] == ["up", "-d"]
+    )
     # Images are pulled and verified BEFORE the cutover (compose up).
     assert pull_idx < inspect_idx < up_idx
 
