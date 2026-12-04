@@ -88,13 +88,14 @@ def _add_card(
     project_id: str,
     *,
     module: str = "backlog-card",
+    resource_type: str = "backlog_item",
     resource_id: str | None = None,
     config: dict[str, Any] | None = None,
     expected_revision: int | None = None,
 ) -> dict[str, Any]:
     body: dict[str, Any] = {"module": module}
     if resource_id is not None:
-        body["resourceType"] = "backlog_item"
+        body["resourceType"] = resource_type
         body["resourceId"] = resource_id
     if config is not None:
         body["config"] = config
@@ -404,6 +405,155 @@ def test_widget_data_answers_from_canonical_reads_only(admin_client, authed_clie
     answer = authed_client.get(f"{base}/widget-data/{visible_id}").json()
     assert answer["resource_id"] == item
     assert answer["instance_id"] == visible_id
+
+
+def test_widget_data_drives_a_real_goal_and_run_through_the_canonical_seams(
+    admin_client: TestClient,
+    authed_client: TestClient,
+    chat_run_spine: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Goal and Run widget readers answer from the canonical seams (#2554).
+
+    A real Goal is created in the canonical Goal store the Container wires,
+    and a real Run is admitted against it through the canonical admission
+    binding (`Run.goal_id`/`goal_revision`). Bound `goal-card` and `run-card`
+    instances then read their widget data through the same
+    `home_projections.widget_data` dispatch the route serves — no fixture
+    goal id, no fabricated row: the view carries the canonical Goal's own
+    state and revision, and the admitted Run as its execution evidence.
+
+    The spine fixture bridges only the write-side seams; the Goal/Run
+    projections read through `run_reader`/`goal_reader`, so this test
+    completes the bridge with the Container's own read seams — exactly the
+    wiring `create_container` builds for production.
+    """
+    from types import SimpleNamespace
+
+    from services.engine import get_engine
+
+    from maistro.goals import GoalRevisionDraft
+    from maistro.graph import Graph, Node
+    from maistro.runs import RunStatus
+    from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+
+    ws = _create_workspace(admin_client, "Composition goal widget WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project = _create_project(ws, "Goal widget project")
+
+    spine = get_engine()._agent_port.container
+    monkeypatch.setattr(
+        get_engine(),
+        "_agent_port",
+        SimpleNamespace(
+            container=SimpleNamespace(
+                **vars(spine),
+                run_reader=chat_run_spine.run_reader,
+                goal_reader=chat_run_spine.goal_reader,
+            )
+        ),
+    )
+
+    root = asyncio.run(chat_run_spine.project_scope_store.root_for_workspace(ws))
+    goal_id = "goal-composition-widget"
+    goal = asyncio.run(
+        chat_run_spine.goal_store.create_goal(
+            workspace_id=ws,
+            project_id=root.project_id,
+            agent_id="workspace-agent-1",
+            goal_id=goal_id,
+            draft=GoalRevisionDraft(
+                desired_state="the launch report is shipped",
+                success_conditions=("report accepted by requester",),
+                stop_conditions=("requester withdraws the request",),
+                author="user",
+            ),
+        )
+    )
+    graph = Graph(
+        workspace_id=ws,
+        project_id=root.project_id,
+        name="Goal composition work",
+        nodes=[Node(node_id="n", node_type="agent")],
+    )
+    run = asyncio.run(
+        chat_run_spine.run_store.create_run(
+            graph,
+            provenance={},
+            actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+            goal_id=goal_id,
+            goal_revision=goal.current_revision,
+        )
+    )
+    for step in (RunStatus.QUEUED, RunStatus.RUNNING):
+        asyncio.run(chat_run_spine.run_store.transition_run(run.run_id, step))
+
+    bound = _add_card(
+        authed_client,
+        ws,
+        project,
+        module="goal-card",
+        resource_type="goal",
+        resource_id=goal_id,
+    )
+    bound_id = bound["regions"][-1]["id"]
+    missing = _add_card(
+        authed_client,
+        ws,
+        project,
+        module="goal-card",
+        resource_type="goal",
+        resource_id="goal-not-there",
+    )
+    missing_id = missing["regions"][-1]["id"]
+    run_card = _add_card(
+        authed_client,
+        ws,
+        project,
+        module="run-card",
+        resource_type="run",
+        resource_id=run.run_id,
+    )
+    run_card_id = run_card["regions"][-1]["id"]
+    base = _composition_path(ws, project)
+
+    # The Goal widget's data is the Goal inspection view the canonical seam
+    # serves: the recorded Goal state, the bound revision's desired state,
+    # and the admitted Run as its execution evidence.
+    r = authed_client.get(f"{base}/widget-data/{bound_id}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["resource_type"] == "goal"
+    assert body["resource_id"] == goal_id
+    assert body["data"]["goal_id"] == goal_id
+    assert body["data"]["workspace_id"] == ws
+    assert body["data"]["goal_state_source"] == "canonical_goal"
+    assert body["data"]["desired_state"] == "the launch report is shipped"
+    evidence = next(row for row in body["data"]["runs"] if row["run_id"] == run.run_id)
+    assert evidence["status"] == "running"
+
+    # The Run widget's data is the run detail the canonical seam serves, with
+    # the immutable Goal binding carried from admission.
+    r = authed_client.get(f"{base}/widget-data/{run_card_id}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "ok"
+    assert body["resource_type"] == "run"
+    assert body["data"]["id"] == run.run_id
+    assert body["data"]["status"] == "running"
+    assert body["data"]["goal_context"] == {
+        "goal_id": goal_id,
+        "goal_revision": str(goal.current_revision),
+    }
+
+    # A bound id the canonical store does not own answers denied — the same
+    # no-oracle refusal the backlog reader pins, never a fabricated row.
+    r = authed_client.get(f"{base}/widget-data/{missing_id}")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["status"] == "denied"
+    assert body["data"] is None
 
 
 def test_home_widget_data_and_home_granular_controls(admin_client, authed_client) -> None:
