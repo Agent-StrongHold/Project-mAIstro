@@ -131,6 +131,65 @@ was synced locally by merging `origin/develop` (clean auto-resolve; new head
   `ruff check .`, `ruff format --check .` — all exit 0. `quality/` untouched;
   no ledger edit in this round.
 
+## Salvage round (job c98c8431, head 92ce5cd0a1, develop-sync 501a428e33)
+
+The prior attempt left one uncommitted line; it was preserved (backed up as a
+patch first) and validated rather than redone. The evidence it answers, read
+from the frozen dispatch snapshot rather than inferred:
+
+- Hosted check-runs at the exact head: **85/85** concluded `success` or
+  infra-gated `skipped`; the latest `gates-ran` status is `success` (run
+  47301700364). The round-2 CI repair holds at this head.
+- The one hosted finding on changed code is the code-scanning `devskim`
+  check-run (GitHub Advanced Security): "1 new alert — 1 note", i.e.
+  [alert 4557](https://github.com/Agent-StrongHold/Project-mAIstro/security/code-scanning/4557)
+  "Accessing localhost could indicate debug code, or could hinder scaling"
+  (DS162092). A note is not a check failure — that check-run concluded
+  `success` — but it is the only unresolved hosted remark on this diff.
+- The PR diff adds exactly one loopback literal:
+  `packages/hive-conductor/frontend/e2e/goal-inspector.spec.ts:35`
+  (`host: "127.0.0.1", port: 0`). `frontend/e2e/*.spec.ts` is inside the
+  Actions DevSkim scan scope (its ignore-globs cover `**/tests/**` and
+  `*.test.ts(x)`, not this directory).
+
+Change: a same-line `// DevSkim: ignore DS162092 until 2027-12-31` on that
+line. The spec's Vite harness deliberately binds loopback on an ephemeral
+port — the "debug code in production" concern does not apply to a browser
+test harness. The form, rule ID and expiry match the 108 existing DS162092
+suppressions in this tree, including the sibling
+`packages/hive-conductor/frontend/vite.config.ts:17,21`. No production file,
+  scan scope, workflow or gate setting changed.
+
+Executed evidence (working tree with the line present):
+
+- `npx playwright test -c playwright.config.ts goal-inspector.spec.ts`
+  (hive frontend): **4 passed**, exit 0 — the line is inert to the suite.
+- `npx eslint e2e/goal-inspector.spec.ts e2e/fixtures/goal-inspector.tsx`:
+  exit 0; `npm run lint`: exit 0 ("Frontend ESLint clean; 93 baselined warning
+  groups remain", keyboard control check passed);
+  `python3 scripts/check-frontend-accessibility.py`: exit 0.
+- `green` admission class, with the controller's own invocation
+  (`scripts/check-enqueue-merge-queue.py` loads the policy and calls
+  `assess(..., force_autonomous=True)`), reproduced through
+  `scripts/check-autonomous-merge.py --base 501a428e33… --head 92ce5cd0a1…
+  --head-ref refs/heads/auto-2555 --check all`: **risk=green, eligible=true**,
+  exit 0 — for the committed head and for the working tree with this line
+  (a DevSkim ignore is not one of the policy's `SUPPRESSION_PATTERNS`; no
+  RED, YELLOW or INTEGRITY reason).
+- Suite inventory: comment-only change, no pytest identity added or removed;
+  the zero delta in the front matter still holds.
+
+Residual, stated plainly:
+
+- DevSkim has no local CLI here (no dotnet), so the suppression's effect on
+  alert 4557 is not locally reproducible; the next hosted scan confirms it.
+  It cannot regress a gate: the `devskim` check-run already concluded
+  `success` with the alert open.
+- Queue admission at this head is held by the claim-stake only (the PR title
+  opens with `WIP:` and the body carries the claim-stake marker; see
+  `scripts/merge_queue_certification.py:claim_stake_reasons`). That is PR
+  metadata outside this worktree and outside this role's permitted actions.
+
 ## Handoff / unresolved
 
 - Full extraction of the remaining subsystem functions, registered actions,

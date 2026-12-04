@@ -32,7 +32,7 @@ test.beforeAll(async () => {
   const { createServer } = await import("vite");
   server = await createServer({
     root: fileURLToPath(new URL("..", import.meta.url)),
-    server: { host: "127.0.0.1", port: 0 },
+    server: { host: "127.0.0.1", port: 0 }, // DevSkim: ignore DS162092 until 2027-12-31
   });
   await server.listen();
   serverUrl = server.resolvedUrls!.local[0];
