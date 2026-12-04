@@ -3,10 +3,10 @@ import { useState } from "react";
 const SECTIONS = [
   {
     id: "welcome",
-    title: "What is Hive Conductor?",
-    content: `Hive Conductor is your personal AI assistant platform. It connects AI "agents" to your smart home, web browser, and other services so you can control everything through natural language chat.
+    title: "What is Maistro Conductor?",
+    content: `Maistro Conductor is your personal AI assistant platform. It connects AI "agents" to your smart home, web browser, and other services so you can control everything through natural language chat.
 
-Think of it as a team of AI assistants (like a hive of bees) that work together. You talk to the Queen Bee (the Conductor), and she delegates tasks to specialized worker bees — one handles your smart home, another browses the web, another manages your schedule.
+Think of it as an orchestra of AI assistants playing together. You talk to the Conductor, and it directs specialized players — one handles your smart home, another browses the web, another manages your schedule.
 
 You don't need to know any of this to use it. Just open Chat and type what you want in plain English.`,
   },
@@ -21,7 +21,7 @@ You don't need to know any of this to use it. Just open Chat and type what you w
 - **System Health**: Whether everything is connected and running
 - **Provider Quotas**: How much of each AI service you've used this month
 
-The hexagonal grid shows all your agents as a honeycomb — each hex is one agent. Click one to see details.`,
+The hexagonal grid shows all your agents — each hex is one agent. Click one to see details.`,
   },
   {
     id: "cli",
@@ -55,14 +55,14 @@ The AI understands context — it remembers your conversation and can use tools 
   },
   {
     id: "agents",
-    title: "Agents (The Hive)",
-    content: `Agents are the AI workers in your hive. Each agent has a specific role:
+    title: "Agents (The Orchestra)",
+    content: `Agents are the players in your orchestra. Each agent has a specific role:
 
-- **Queen** (Conductor): The boss. Routes your requests to the right worker.
-- **Worker**: General-purpose agents that handle tasks like research or coding.
-- **Scout**: Research agents that find information.
-- **Drone**: Monitoring agents that watch things and report back.
-- **Guard**: Security agents that scan for threats and enforce safety rules.
+- **Conductor** (the \`queen\` role): The boss. Routes your requests to the right player.
+- **Worker** (the \`worker\` role): General-purpose agents that handle tasks like research or coding.
+- **Scout** (the \`scout\` role): Research agents that find information.
+- **Monitor** (the \`drone\` role): Monitoring agents that watch things and report back.
+- **Guard** (the \`guard\` role): Security agents that scan for threats and enforce safety rules.
 
 Each agent has:
 - A **model** — which AI brain it uses (GPT-4, Claude, Gemini, etc.)
@@ -118,7 +118,7 @@ You generally don't need to manage skills manually — they come pre-configured.
   {
     id: "mcp",
     title: "MCP (Tool Connections)",
-    content: `MCP (Model Context Protocol) is how Hive Conductor connects to external tools and services. Each MCP server provides a set of tools that agents can use.
+    content: `MCP (Model Context Protocol) is how Maistro Conductor connects to external tools and services. Each MCP server provides a set of tools that agents can use.
 
 For example:
 - A "Browser" MCP server provides tools like "visit webpage" and "click button"
@@ -153,7 +153,7 @@ This is mostly for understanding the big picture. If something isn't working, th
   {
     id: "messages",
     title: "Messages",
-    content: `The Message Board is where agents post updates and alerts. Think of it as an inbox for your AI hive:
+    content: `The Message Board is where agents post updates and alerts. Think of it as an inbox for your AI orchestra:
 
 - **Security alerts**: When the guard agent detects something suspicious
 - **Mission updates**: When a mission completes or fails
@@ -237,7 +237,7 @@ When the AI uses the browser, you'll see a \`browser_task\` tool call in the cha
     title: "Home Automation",
     content: `Home Automation is **not shipped in Workspaces v1.0** (#2320). The hand-wired Home Assistant / CoinSwarm / ntfy bridges under maistro.integrations are retired for this release.
 
-External tools that *are* shipped go through the Capabilities MCP surface (the hive MCP server registry), not those bridges. Do not expect Chat to turn lights on or talk to a Home Assistant instance out of the box.`,
+External tools that *are* shipped go through the Capabilities MCP surface (the MCP server registry), not those bridges. Do not expect Chat to turn lights on or talk to a Home Assistant instance out of the box.`,
   },
   {
     id: "strategies",
@@ -250,7 +250,7 @@ External tools that *are* shipped go through the Capabilities MCP surface (the h
 
 - **Direct**: Single-shot — the agent responds immediately without planning. Fastest option, best for simple questions.
 
-- **Delegate**: The agent doesn't do the work itself — it routes the request to a more specialized agent. Best for the Conductor/Queen agent.
+- **Delegate**: The agent doesn't do the work itself — it routes the request to a more specialized agent. Best for the Conductor agent.
 
 Most users don't need to worry about this. The system picks the right strategy automatically. But if you're creating a custom agent, you can choose which strategy it uses.`,
   },
@@ -274,7 +274,7 @@ export default function Docs() {
         <div>
           <h1 style={{ fontFamily: "var(--hand)", fontSize: 28, fontWeight: 700 }}>Documentation</h1>
           <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginTop: 4 }}>
-            Everything you need to know about Hive Conductor
+            Everything you need to know about Maistro Conductor
           </div>
         </div>
       </div>

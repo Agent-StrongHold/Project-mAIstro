@@ -36,7 +36,8 @@ function providerCard(current: Page) {
 }
 
 /**
- * The admin's first visit raises the "Welcome to Hive" onboarding modal, which
+ * The admin's first visit raises the "Welcome to Maistro Conductor" onboarding
+ * modal (#2671 renamed it with the rest of the retired branding), which
  * covers the page and swallows every click below it. Dismiss it when present;
  * absence (every run after the first) skips the click, so this is an if, not
  * a wait.

@@ -20,6 +20,8 @@ from __future__ import annotations
 
 from typing import get_args
 
+import pytest
+
 from maistro.config.first_run import (
     DEFAULT_ADMIN_USERNAME,
     DEFAULT_CONDUCTOR_NAME,
@@ -91,6 +93,24 @@ def test_every_declared_default_is_the_constant_it_names() -> None:
         not key.endswith("_password") or FIRST_RUN_QUESTIONS[key].default is None
         for key in FIRST_RUN_QUESTIONS
     )
+
+
+@pytest.mark.ac("SPEC-287/AC-2")
+def test_conductor_name_default_carries_the_orchestra_vocabulary() -> None:
+    """#2671 AC-2: the shared default is the new copy, not the retired brand.
+
+    The declaration module is the one place both provisioning paths read the
+    default from, so pinning the literal here pins it everywhere: the SPA
+    wizard placeholder seeds from ``GET /v1/setup/questions``, the terminal
+    installer stages the same value, and the value is what the provisioned
+    ``conductor_name`` config carries. #2671 retired the bee theme — "we went
+    full orchestra theme" — so the default must be the ratified orchestra
+    vocabulary and must never regress to the retired branding.
+    """
+    assert DEFAULT_CONDUCTOR_NAME == "Maistro Conductor"
+    lowered = DEFAULT_CONDUCTOR_NAME.lower()
+    assert "hive" not in lowered
+    assert "bee" not in lowered
 
 
 def test_declaration_keys_are_the_canonical_set_in_served_order() -> None:
