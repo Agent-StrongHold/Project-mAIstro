@@ -63,6 +63,14 @@
       "reason": "Reviewed M1 convergence freeze specification, not a generated measurement."
     },
     {
+      "id": "m3e-conformance-evidence",
+      "kind": "specification",
+      "paths": [
+        "quality/m3e-conformance-evidence.json"
+      ],
+      "reason": "The M3-E evidence ledger is the candidate-authored closure-claim specification for issue #2557: the gate reads the candidate tree's own claims to validate them against the candidate tree, so there is no prior-state oracle to resolve against a base; a closure claim is the substantive change reviewers read."
+    },
+    {
       "id": "ratchet-authorizations",
       "kind": "specification",
       "paths": [
