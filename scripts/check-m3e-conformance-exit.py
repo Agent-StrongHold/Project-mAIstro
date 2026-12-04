@@ -128,6 +128,13 @@ CANONICAL_NAV = frozenset({"/home", "/projects"})
 # TSX allows "/dags", '/dags' and `/dags`; a quoting style must never let a
 # legacy destination evade the re-derivation, so all three are matched.
 _NAV_DESTINATION = re.compile(r"""\{\s*to:\s*(["'`])([^"'`]+)\1""")
+#: Comment / string-literal stripping used by the fail-closed structural
+#: checks (a destination that is not a static string literal must be
+#: reported, not silently skipped).
+_TS_LINE_COMMENT = re.compile(r"//[^\n]*")
+_TS_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
+_TS_STRING = re.compile(r"""(["'`])(?:\\.|(?!\1).)*\1""", re.S)
+_NAV_OBJECT = re.compile(r"\{[^{}]*\}")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -185,6 +192,39 @@ def _ci_findings(where: str, ci: Any) -> list[str]:
     return findings
 
 
+def _nav_structure_findings(body: str, literal_count: int) -> list[str]:
+    """Fail closed on fullNav entries the literal matcher cannot see.
+
+    A destination built from a variable, a parenthesised expression or a
+    concatenation contains no quoted literal, and entries spread into the
+    rail from elsewhere carry no ``to:`` text at all — either can hide a
+    legacy subsystem reintroduction from the re-derivation. The gate must
+    reject closure whenever the rail cannot be fully re-derived, mirroring
+    the quoting-style hardening on the same fail-open class.
+    """
+    findings: list[str] = []
+    stripped = _TS_STRING.sub('""', body)
+    code_tos = len(re.findall(r"\bto\s*:", stripped))
+    if code_tos != literal_count:
+        findings.append(
+            f"nav-gate: fullNav carries {code_tos} 'to:' entries but only "
+            f"{literal_count} static string-literal destinations; a non-literal "
+            "destination cannot be re-derived"
+        )
+    remainder = stripped
+    while True:
+        collapsed = _NAV_OBJECT.sub("", remainder)
+        if collapsed == remainder:
+            break
+        remainder = collapsed
+    residue = remainder.replace(",", "").strip()
+    if residue:
+        findings.append(
+            f"nav-gate: fullNav contains a non-object entry {residue!r} (cannot be re-derived)"
+        )
+    return findings
+
+
 def _nav_findings(claim: dict[str, Any], root: Path) -> list[str]:
     """Re-derive the nav gate from AppShell.tsx, not from the ledger's word."""
     shell = root / APPSHELL
@@ -194,12 +234,13 @@ def _nav_findings(claim: dict[str, Any], root: Path) -> list[str]:
     match = re.search(r"const fullNav = \[(.*?)\n\];", text, re.S)
     if match is None:
         return [f"nav-gate: could not parse fullNav from {APPSHELL}"]
-    destinations = [m.group(2) for m in _NAV_DESTINATION.finditer(match.group(1))]
+    body = _TS_BLOCK_COMMENT.sub("", _TS_LINE_COMMENT.sub("", match.group(1)))
+    destinations = [m.group(2) for m in _NAV_DESTINATION.finditer(body)]
+    findings = _nav_structure_findings(body, len(destinations))
     approved = claim.get("approved_utilities")
     if not isinstance(approved, dict) or not approved:
         return ["nav-gate: approved_utilities must map destination -> justification"]
     allowed = CANONICAL_NAV | frozenset(approved)
-    findings: list[str] = []
     if "/projects" not in destinations:
         findings.append("nav-gate: no Projects entry in fullNav")
     for destination in destinations:

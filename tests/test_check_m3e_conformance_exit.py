@@ -318,6 +318,63 @@ def test_nav_canonical_entries_in_alternate_quoting_still_accepted(gate, exit_re
     assert gate.validate(_ledger(claims=claims), exit_ready_tree) == []
 
 
+@pytest.mark.parametrize(
+    ("name", "legacy_entry"),
+    [
+        (
+            "variable",
+            '  { to: LEGACY_DAGS, icon: Workflow, label: "DAG" },\n',
+        ),
+        (
+            "parenthesised",
+            '  { to: ("/dags"), icon: Workflow, label: "DAG" },\n',
+        ),
+        (
+            "spread",
+            "  ...legacyRailEntries,\n",
+        ),
+    ],
+)
+def test_nav_entry_that_evades_literal_extraction_rejected(
+    gate, exit_ready_tree, name, legacy_entry
+):
+    # A destination with no quoted literal (variable, parenthesised
+    # expression) or an entry spread into the rail from elsewhere carries
+    # nothing the destination matcher can see, so it silently passed the
+    # nav claim — the same fail-open class as the quoting-style hole. The
+    # gate must fail closed: a rail it cannot fully re-derive rejects
+    # closure instead of skipping what it cannot parse.
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(
+        "const fullNav = [\n"
+        '  { to: "/home", icon: Home, label: "Home" },\n'
+        '  { to: "/projects", icon: Home, label: "Projects" },\n'
+        f"{legacy_entry}"
+        "];\n"
+    )
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert findings, f"{name} entry must not evade the nav re-derivation"
+    assert any("cannot be re-derived" in finding for finding in findings)
+
+
+def test_nav_comments_and_realistic_rail_fully_re_derived(gate, exit_ready_tree):
+    # A realistic rail carries comments (with quotes/backticks/apostrophes)
+    # between entries; comment text must not perturb the structural count
+    # and every literal destination in it must still be re-derived.
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text(
+        "const fullNav = [\n"
+        "  // #1048: Home is the default Workspace landing (owner's `scope`\n"
+        "  // note keeps the rail honest; isn't this a comment?).\n"
+        '  { to: "/home", icon: Home, label: "Home" },\n'
+        '  { to: "/projects", icon: Home, label: "Projects" },\n'
+        "  /* block comment with 'quotes' and \"double\" */\n"
+        '  { to: "/settings", icon: Home, label: "Settings" },\n'
+        "];\n"
+    )
+    assert gate.validate(_ledger(claims=claims), exit_ready_tree) == []
+
+
 def test_nav_claim_without_projects_rejected(gate, exit_ready_tree):
     claims = _full_claims(exit_ready_tree)
     (exit_ready_tree / APPSHELL).write_text(_appshell("/home", "/settings"))
