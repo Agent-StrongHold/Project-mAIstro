@@ -37,6 +37,22 @@ Defaults (override via environment, all names prefixed `STAGING_`):
 | `STAGING_PROJECT` | `maistro-staging` | compose project (AC-4) |
 | `STAGING_STATE` | `/home/dev/maistro/staging-deployed-revision` | last deployed SHA |
 | `STAGING_ENV_FILE` | `$STAGING_REPO/.env` | live secrets/ports |
+| `STAGING_MERGED_ENV` | a private `mktemp -d` under `$TMPDIR` | where the merged env (live `.env` + backfilled credentials + stamp) is written; see [Secrets hygiene](#secrets-hygiene) |
+
+### Secrets hygiene
+
+The merged env is a copy of the live secrets, so the deployer treats it as
+one: by default it is created `0600` inside a private `0700` directory
+(`mktemp -d`), never world-readable whatever the caller's umask, and
+removed on **every** exit path — `--check`, a refused context, a failed
+smoke, success. `STAGING_MERGED_ENV` may pin it to a path of your choosing,
+but never to the live `.env` (refused, exit 2: the merged env is rewritten
+and then removed). The restriction is deliberately applied to the file and
+not as a process-wide `umask`: the same script checks the build context
+out, and `git checkout` creates worktree files as `0666 & ~umask` — a
+`umask 077` would land `0600` sources in the tree, which the engine image
+`COPY`s verbatim before `USER 65532` (unreadable at runtime, invisible to
+`git status`).
 
 Guards, in order: the tree must be a checkout of the canonical repository
 (a side clone is exit 6), it must be clean (a dirty UAT tree is exit 4 —

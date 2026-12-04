@@ -63,7 +63,51 @@ DEV_REQUIRED = {
 }
 
 
-def _bash(script: Path, *args: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+#: The fake `docker` the deploy tests run against. It answers only what the
+#: deploy script asks (compose OK; Langfuse's runtime env for the backfill;
+#: `healthy` for the liveness smoke; the provenance probe passes unless it
+#: would have to cite a SHA other than STUB_REPORTS_SHA) and records every
+#: `compose --env-file` it is handed — content, file mode and parent-directory
+#: mode — because that env is what the stack would really boot with, and the
+#: merged env itself is owner-only and removed on exit (so no test can read it
+#: after the fact, which is the point).
+STUB_DOCKER = r"""#!/bin/bash
+set -u
+n=$(cat "$STUB_COUNT" 2>/dev/null || echo 0)
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "--env-file" ]; then
+    n=$((n + 1)); echo "$n" > "$STUB_COUNT"
+    cp -- "$a" "$STUB_CAPTURE/env-$n" || exit 1
+    stat -c '%a' -- "$a" > "$STUB_CAPTURE/env-$n.mode" || exit 1
+    stat -c '%a' -- "$(dirname -- "$a")" > "$STUB_CAPTURE/env-$n.dirmode" || exit 1
+  fi
+  prev="$a"
+done
+case "${1:-}" in
+  compose) exit 0 ;;
+  inspect)
+    if [ "${4:-}" = maistro-langfuse ] && [ -f "$STUB_LANGFUSE_ENV" ]; then
+      cat "$STUB_LANGFUSE_ENV"
+    elif [ "${3:-}" = '{{.State.Health.Status}}' ]; then
+      echo healthy
+    fi
+    exit 0 ;;
+  exec)
+    if [ "${2:-}" = maistro-server ] && [[ "${5:-}" =~ ==\ \'([0-9a-f]+)\' ]]; then
+      # the provenance probe: ...['build_sha'] == '<sha>'
+      want=${BASH_REMATCH[1]}
+      if [ -n "${STUB_REPORTS_SHA:-}" ] && [ "$STUB_REPORTS_SHA" != "$want" ]; then exit 1; fi
+    fi
+    exit 0 ;;
+esac
+exit 0
+"""
+
+
+def _bash(
+    script: Path, *args: str, env: dict[str, str], umask: int | None = None
+) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["bash", str(script), *args],
         capture_output=True,
@@ -71,6 +115,9 @@ def _bash(script: Path, *args: str, env: dict[str, str]) -> subprocess.Completed
         env={**os.environ, **env},
         check=False,
         timeout=120,
+        # The deployer must not depend on the caller's umask for the merged
+        # env's mode; the secrets-hygiene tests run it permissive on purpose.
+        preexec_fn=(lambda: os.umask(umask)) if umask is not None else None,
     )
 
 
@@ -141,6 +188,72 @@ def _deploy_env(scratch: dict[str, Path], **overrides: str) -> dict[str, str]:
 
 def _drift_env(scratch: dict[str, Path], **overrides: str) -> dict[str, str]:
     return _deploy_env(scratch, **overrides)
+
+
+def _stub_docker(
+    scratch: dict[str, Path], langfuse_env: str = "", reports_sha: str | None = None
+) -> dict[str, str]:
+    """Install the fake docker (STUB_DOCKER) and return the env that selects it.
+
+    ``langfuse_env`` is what ``maistro-langfuse``'s runtime env carries (the
+    backfill source); ``reports_sha`` is the build_sha the running stack cites.
+    The provenance probe fails for any other SHA — how a test makes the
+    forward deploy's smoke fail while the rollback's verification passes.
+    """
+    tmp = scratch["tmp"]
+    bin_dir = tmp / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(STUB_DOCKER, encoding="utf-8")
+    stub.chmod(0o755)
+    (tmp / "captured").mkdir(exist_ok=True)
+    (tmp / "langfuse.env").write_text(langfuse_env, encoding="utf-8")
+    env = {
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "STUB_CAPTURE": str(tmp / "captured"),
+        "STUB_COUNT": str(tmp / "count"),
+        "STUB_LANGFUSE_ENV": str(tmp / "langfuse.env"),
+    }
+    if reports_sha is not None:
+        env["STUB_REPORTS_SHA"] = reports_sha
+    return env
+
+
+def _deploy_to_stack(
+    scratch: dict[str, Path],
+    *args: str,
+    langfuse_env: str = "",
+    reports_sha: str | None = None,
+    umask: int | None = None,
+    smoke_timeout: str = "5",
+) -> subprocess.CompletedProcess[str]:
+    """Run the deployer through build, roll and smoke against the fake docker."""
+    return _bash(
+        DEPLOY,
+        *args,
+        env={
+            **_deploy_env(scratch),
+            **_stub_docker(scratch, langfuse_env, reports_sha),
+            "STAGING_SMOKE_TIMEOUT": smoke_timeout,
+        },
+        umask=umask,
+    )
+
+
+def _captured_envs(scratch: dict[str, Path]) -> list[tuple[str, str, str]]:
+    """Every compose ``--env-file`` the fake docker was handed, in order:
+    ``(content, file mode, parent-directory mode)``."""
+    count_file = scratch["tmp"] / "count"
+    if not count_file.exists():
+        return []
+    capture = scratch["tmp"] / "captured"
+    out = []
+    for i in range(1, int(count_file.read_text(encoding="utf-8")) + 1):
+        content = (capture / f"env-{i}").read_text(encoding="utf-8")
+        mode = (capture / f"env-{i}.mode").read_text(encoding="utf-8").strip()
+        dirmode = (capture / f"env-{i}.dirmode").read_text(encoding="utf-8").strip()
+        out.append((content, mode, dirmode))
+    return out
 
 
 # --- the staging composition carries the ratified vocabulary -----------------
@@ -411,18 +524,29 @@ def test_deployer_fails_cleanly_without_an_env_file(scratch: dict[str, Path]) ->
     assert "FATAL" in proc.stderr
 
 
-def test_deployer_stamps_the_pin_into_the_deploy_env(scratch: dict[str, Path]) -> None:
-    """AC-3's plumbing: the merged env the stack boots with carries
-    MAISTRO_BUILD_SHA == the pinned HEAD, so /health/version can cite it."""
+def test_deployer_hands_the_stack_an_env_stamped_with_the_pin(scratch: dict[str, Path]) -> None:
+    """AC-3's plumbing, end to end: the env compose boots the stack with
+    (`--env-file`) carries MAISTRO_BUILD_SHA == the pinned HEAD, so
+    /health/version can cite it, and a stale stamp remembered by the live
+    .env is replaced, never duplicated. The merged env is owner-only and
+    removed on exit, so the env the stack was handed — recorded by the fake
+    docker — is the only honest place to assert this."""
     _commit(scratch["repo"], "tip-advances")
-    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
-    proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch))
-    assert proc.returncode == 0, proc.stdout + proc.stderr
-    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
-    assert f"MAISTRO_BUILD_SHA={_tip_of(scratch['repo'])}" in merged
-    assert merged.count("MAISTRO_BUILD_SHA=") == 1, (
-        "a stale stamp in .env must be replaced, not duplicated"
+    (scratch["repo"] / ".env").write_text(
+        "DB_PASSWORD=x\nMAISTRO_BUILD_SHA=stale-stamp-in-live-env\n", encoding="utf-8"
     )
+    proc = _deploy_to_stack(scratch)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    envs = _captured_envs(scratch)
+    assert len(envs) == 2, "build and up each hand compose the env file"
+    for content, _, _ in envs:
+        assert f"MAISTRO_BUILD_SHA={_tip_of(scratch['repo'])}" in content
+        assert content.count("MAISTRO_BUILD_SHA=") == 1, (
+            "a stale stamp in .env must be replaced, not duplicated"
+        )
+        assert "DB_PASSWORD=x" in content, "the live secrets ride along"
+    recorded = (scratch["tmp"] / "state").read_text(encoding="utf-8").strip()
+    assert recorded == _tip_of(scratch["repo"]), "a verified deploy records its pin"
 
 
 def test_allow_drift_stamps_the_built_head_not_the_tip(scratch: dict[str, Path]) -> None:
@@ -431,12 +555,13 @@ def test_allow_drift_stamps_the_built_head_not_the_tip(scratch: dict[str, Path])
     building an older tree is precisely the #2673 defect wearing a new hat."""
     _commit(scratch["repo"], "tip-advances")
     stale = _tip_of(scratch["tree"])
-    proc = _bash(DEPLOY, "--check", "--allow-drift", env=_deploy_env(scratch))
+    proc = _deploy_to_stack(scratch, "--allow-drift")
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
-    assert f"MAISTRO_BUILD_SHA={stale}" in merged
     tip = _tip_of(scratch["repo"])
-    assert tip not in merged or f"MAISTRO_BUILD_SHA={tip}" not in merged
+    for content, _, _ in _captured_envs(scratch):
+        assert f"MAISTRO_BUILD_SHA={stale}" in content
+        assert f"MAISTRO_BUILD_SHA={tip}" not in content
+    assert (scratch["tmp"] / "state").read_text(encoding="utf-8").strip() == stale
 
 
 def test_deployer_is_a_noop_when_the_state_already_matches(scratch: dict[str, Path]) -> None:
@@ -496,13 +621,13 @@ def test_state_matching_tip_does_not_skip_a_requested_allow_drift_deploy(
     _write_state(scratch, _tip_of(scratch["repo"]))
     stale = _tip_of(scratch["tree"])
     (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
-    proc = _bash(DEPLOY, "--check", "--allow-drift", env=_deploy_env(scratch))
+    proc = _deploy_to_stack(scratch, "--allow-drift")
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "already deployed" not in proc.stdout, (
         "the requested older-build deploy must not be skipped as a no-op"
     )
-    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
-    assert f"MAISTRO_BUILD_SHA={stale}" in merged
+    for content, _, _ in _captured_envs(scratch):
+        assert f"MAISTRO_BUILD_SHA={stale}" in content
 
 
 def _require_langfuse(scratch: dict[str, Path]) -> None:
@@ -522,26 +647,6 @@ def _require_langfuse(scratch: dict[str, Path]) -> None:
     _commit(scratch["repo"], "langfuse-required")
 
 
-def _stub_docker(scratch: dict[str, Path], langfuse_env: str) -> dict[str, str]:
-    """A fake `docker` whose `inspect` reports only what the named running
-    container would carry; returns the PATH override that selects it."""
-    bin_dir = scratch["tmp"] / "bin"
-    bin_dir.mkdir(exist_ok=True)
-    stub = bin_dir / "docker"
-    stub.write_text(
-        "#!/bin/bash\n"
-        "name=$4\n"
-        'if [ "$1" = inspect ] && [ "$name" = maistro-langfuse ]; then\n'
-        "  cat <<'STUB_EOF'\n"
-        f"{langfuse_env}\n"
-        "STUB_EOF\n"
-        "fi\n",
-        encoding="utf-8",
-    )
-    stub.chmod(0o755)
-    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
-
-
 def test_backfill_maps_langfuse_runtime_names_to_compose_inputs(
     scratch: dict[str, Path],
 ) -> None:
@@ -551,18 +656,17 @@ def test_backfill_maps_langfuse_runtime_names_to_compose_inputs(
     not exit 3 while the stack already runs those credentials."""
     _require_langfuse(scratch)
     (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
-    path_env = _stub_docker(
-        scratch, "NEXTAUTH_SECRET=lf-nextauth\nSALT=lf-salt\nNEXTAUTH_URL=http://x\n"
+    proc = _deploy_to_stack(
+        scratch, langfuse_env="NEXTAUTH_SECRET=lf-nextauth\nSALT=lf-salt\nNEXTAUTH_URL=http://x\n"
     )
-    proc = _bash(DEPLOY, "--check", env={**_deploy_env(scratch), **path_env})
     assert proc.returncode == 0, proc.stdout + proc.stderr
-    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
-    assert "LANGFUSE_NEXTAUTH_SECRET=lf-nextauth" in merged
-    assert "LANGFUSE_SALT=lf-salt" in merged
-    assert not any(
-        line.startswith(("NEXTAUTH_SECRET=", "SALT=", "NEXTAUTH_URL="))
-        for line in merged.splitlines()
-    ), "raw container runtime names must not leak into the merged env"
+    for content, _, _ in _captured_envs(scratch):
+        assert "LANGFUSE_NEXTAUTH_SECRET=lf-nextauth" in content
+        assert "LANGFUSE_SALT=lf-salt" in content
+        assert not any(
+            line.startswith(("NEXTAUTH_SECRET=", "SALT=", "NEXTAUTH_URL="))
+            for line in content.splitlines()
+        ), "raw container runtime names must not leak into the merged env"
 
 
 def test_backfill_still_exits_3_when_langfuse_is_not_running(
@@ -578,3 +682,190 @@ def test_backfill_still_exits_3_when_langfuse_is_not_running(
     assert proc.returncode == 3, proc.stdout + proc.stderr
     assert "LANGFUSE_NEXTAUTH_SECRET" in proc.stderr
     assert "LANGFUSE_SALT" in proc.stderr
+
+
+# --- secrets hygiene: the merged env is owner-only and never outlives the run ---
+
+
+def _assert_no_merged_env_left(scratch: dict[str, Path]) -> None:
+    tmp = scratch["tmp"]
+    assert not (tmp / "merged.env").exists(), (
+        "the merged env — a copy of the live secrets — outlived the run"
+    )
+    assert not (tmp / "merged.env.tmp").exists()
+
+
+@pytest.mark.parametrize(
+    ("scenario", "expected_rc"),
+    [
+        ("check", 0),
+        ("success", 0),
+        ("dirty-tree", 4),
+        ("require-current", 5),
+        ("foreign-repo", 6),
+        ("missing-env", 3),
+        ("failed-smoke", 1),
+    ],
+)
+def test_merged_env_is_removed_on_every_exit_path(
+    scratch: dict[str, Path], scenario: str, expected_rc: int
+) -> None:
+    """The merged env is the live .env plus backfilled credentials, so no exit
+    path may leave it behind — least of all --check, the mode an operator runs
+    by hand to look at a plan, and the refusals, which exit before anyone is
+    watching. The failed-smoke path exits through rollback."""
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    match scenario:
+        case "check":
+            proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch))
+        case "success":
+            proc = _deploy_to_stack(scratch)
+        case "dirty-tree":
+            (scratch["tree"] / "uncommitted.txt").write_text("poison", encoding="utf-8")
+            proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch))
+        case "require-current":
+            _commit(scratch["repo"], "tip-advances")
+            proc = _bash(DEPLOY, "--check", "--require-current", env=_deploy_env(scratch))
+        case "foreign-repo":
+            other = scratch["tmp"] / "unrelated"
+            other.mkdir()
+            _git(other, "init", "-q", "-b", "main")
+            _git(other, "config", "user.email", "t@example.test")
+            _git(other, "config", "user.name", "t")
+            _commit(other, "unrelated")
+            proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch, STAGING_TREE=str(other)))
+        case "missing-env":
+            (scratch["repo"] / ".env").unlink()
+            proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch))
+        case "failed-smoke":
+            # smoke_timeout 0: the liveness probe times out at once -> rollback
+            proc = _deploy_to_stack(scratch, smoke_timeout="0")
+    assert proc.returncode == expected_rc, (scenario, proc.stdout + proc.stderr)
+    _assert_no_merged_env_left(scratch)
+
+
+@pytest.mark.parametrize("umask", [0o022, 0o000], ids=["umask-022", "umask-000"])
+def test_merged_env_is_owner_only_whatever_the_callers_umask(
+    scratch: dict[str, Path], umask: int
+) -> None:
+    """A copy of the live secrets in a shared temp directory must be 0600 in a
+    0700 directory by construction — not by inheritance from the deployer's
+    umask, which is 022 on a default host and 000 on a careless one. The
+    default path is exercised (no STAGING_MERGED_ENV): a private mktemp
+    directory under TMPDIR, gone when the run ends. The deploy script's own
+    checkouts are not under that umask: git writes worktree files as
+    0666 & ~umask and the engine image COPYs them verbatim for USER 65532."""
+    tmpdir = scratch["tmp"] / "tmp"
+    tmpdir.mkdir()
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    env = {
+        **_deploy_env(scratch),
+        **_stub_docker(scratch),
+        "STAGING_SMOKE_TIMEOUT": "5",
+        "TMPDIR": str(tmpdir),
+    }
+    env.pop("STAGING_MERGED_ENV")
+    proc = _bash(DEPLOY, env=env, umask=umask)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    envs = _captured_envs(scratch)
+    assert envs, "the stack must have been handed an env file"
+    for content, mode, dirmode in envs:
+        assert "DB_PASSWORD=x" in content
+        assert mode == "600", mode
+        assert dirmode == "700", dirmode
+    assert not list(tmpdir.iterdir()), "the private env directory outlived the run"
+
+
+def test_converging_the_context_leaves_worktree_file_modes_alone(
+    scratch: dict[str, Path],
+) -> None:
+    """The converge step checks files out in the shared build context. git
+    creates them as 0666 & ~umask and the engine image COPYs packages/
+    verbatim for USER 65532, so the deployer must never impose a restrictive
+    umask on its own checkouts: a 0600 source file is unreadable by the
+    non-root runtime and `git status` never shows it. Secrets hygiene is
+    applied to the merged env file itself, not to the process."""
+    _commit(scratch["repo"], "tip-advances")  # rewrites file.txt in the tree
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch), umask=0o022)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _tip_of(scratch["tree"]) == _tip_of(scratch["repo"])
+    mode = (scratch["tree"] / "file.txt").stat().st_mode & 0o777
+    assert mode == 0o644, f"the context's files were re-created {oct(mode)} by the converge"
+
+
+def test_a_preexisting_world_readable_merged_env_is_not_trusted(scratch: dict[str, Path]) -> None:
+    """open(2) keeps the mode of a file that already exists, so a merged env
+    left behind by an older, leaky revision of this script (0644) must be
+    tightened on write rather than inherited — and its stale content gone."""
+    merged = scratch["tmp"] / "merged.env"
+    merged.write_text("OLD_SECRET=stale\n", encoding="utf-8")
+    merged.chmod(0o644)
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _deploy_to_stack(scratch)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    for content, mode, _ in _captured_envs(scratch):
+        assert mode == "600", mode
+        assert "OLD_SECRET" not in content
+        assert "DB_PASSWORD=x" in content
+    _assert_no_merged_env_left(scratch)
+
+
+def test_refuses_a_merged_env_that_is_the_live_env_file(scratch: dict[str, Path]) -> None:
+    """The merged env is rewritten and then removed on exit, so pointing
+    STAGING_MERGED_ENV at the live .env would destroy the deploy's own
+    secrets source — refused before anything is written."""
+    live = scratch["repo"] / ".env"
+    live.write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _bash(DEPLOY, "--check", env=_deploy_env(scratch, STAGING_MERGED_ENV=str(live)))
+    assert proc.returncode == 2, proc.stdout + proc.stderr
+    assert "STAGING_MERGED_ENV" in proc.stderr
+    assert live.read_text(encoding="utf-8") == "DB_PASSWORD=x\n"
+
+
+def test_rollback_restamps_and_verifies_the_restored_revision(
+    scratch: dict[str, Path],
+) -> None:
+    """The rollback half of AC-3. A forward deploy whose /health/version does
+    not echo the pin rolls the tree back to the recorded revision — and the
+    env the restored stack boots with must cite THAT revision, not the failed
+    one: a rollback still stamped with the failed SHA is the wrong-tree defect
+    with a rollback's name on it. The restored stack is verified through the
+    same endpoint before the script exits non-zero."""
+    old = _tip_of(scratch["tree"])
+    _write_state(scratch, old)
+    _commit(scratch["repo"], "tip-advances")
+    tip = _tip_of(scratch["repo"])
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    # The running stack keeps citing the revision it was built from, so the
+    # forward deploy's provenance smoke fails and the rollback's passes.
+    proc = _deploy_to_stack(scratch, reports_sha=old)
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert _tip_of(scratch["tree"]) == old, "the tree must return to the recorded revision"
+    envs = _captured_envs(scratch)
+    assert len(envs) == 4, "forward build+up, then rollback build+up"
+    forward, restored = envs[0][0], envs[-1][0]
+    assert f"MAISTRO_BUILD_SHA={tip}" in forward
+    assert f"MAISTRO_BUILD_SHA={old}" in restored
+    assert restored.count("MAISTRO_BUILD_SHA=") == 1, "the failed stamp is replaced, not kept"
+    assert f"rollback verified: /health/version reports {old}" in proc.stdout
+    recorded = (scratch["tmp"] / "state").read_text(encoding="utf-8").strip()
+    assert recorded == old, "a failed deploy must not be recorded as deployed"
+    _assert_no_merged_env_left(scratch)
+
+
+def test_rollback_warns_when_the_restored_stack_cannot_be_verified(
+    scratch: dict[str, Path],
+) -> None:
+    """If the restored stack still does not cite the restored revision, the
+    rollback must say so rather than claim success — the operator is told to
+    cite the running tree by hand before raising a UAT finding."""
+    old = _tip_of(scratch["tree"])
+    _write_state(scratch, old)
+    _commit(scratch["repo"], "tip-advances")
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _deploy_to_stack(scratch, reports_sha="0" * 40)  # cites neither revision
+    assert proc.returncode == 1, proc.stdout + proc.stderr
+    assert f"rollback WARNING: could not confirm /health/version reports {old}" in proc.stdout
+    assert "rollback verified" not in proc.stdout
+    _assert_no_merged_env_left(scratch)

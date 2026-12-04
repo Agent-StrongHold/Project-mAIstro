@@ -45,7 +45,16 @@ BASE_REF=${STAGING_BASE_REF:-origin/develop}
 PROJECT=${STAGING_PROJECT:-maistro-staging}
 STATE=${STAGING_STATE:-/home/dev/maistro/staging-deployed-revision}
 ENV_FILE=${STAGING_ENV_FILE:-$REPO/.env}                 # live secrets/ports
-MERGED_ENV=${STAGING_MERGED_ENV:-/tmp/staging-deploy.env}
+# Secrets hygiene. The merged env is a copy of the live .env plus the
+# credentials backfilled from the running stack, so it is created owner-only
+# inside a private directory and removed on EVERY exit path (success, --check,
+# a refused context, a failed smoke). The restriction is applied to the file
+# itself, never as a process-wide umask: this script also checks the build
+# context out, git creates worktree files as 0666 & ~umask, and the engine
+# image COPYs packages/ verbatim before USER 65532 — a global `umask 077`
+# would land 0600 source files in the tree that the non-root runtime cannot
+# read. STAGING_MERGED_ENV pins the file to a path of the operator's
+# choosing (never the live .env: the merged env is rewritten, then removed).
 SMOKE_TIMEOUT=${STAGING_SMOKE_TIMEOUT:-180}
 STAGING_OVERRIDE="$TREE/deploy/staging/docker-compose.staging.override.yml"
 
@@ -70,6 +79,38 @@ compose() { docker compose -p "$PROJECT" "${COMPOSE_FILES[@]}" --env-file "$MERG
 
 step() { printf '[staging-deploy] %s\n' "$*"; }
 die() { printf '[staging-deploy] FATAL: %s\n' "$*" >&2; exit "${2:-1}"; }
+
+# Restamp provenance ($1 = the revision the stack must cite): strip any
+# previous MAISTRO_BUILD_SHA, then append the given one. The replacement is
+# created owner-only by a SUBSHELL umask (never the script's own — see the
+# secrets-hygiene note) and `mv` promotes it over the old file, so the merged
+# env never widens. grep's rc 1 (nothing to keep) is fine; rc 2 (unreadable)
+# aborts instead of replacing the secrets with an empty file.
+restamp() {
+  local rc=0
+  ( umask 077; grep -v '^MAISTRO_BUILD_SHA=' "$MERGED_ENV" > "$MERGED_ENV.tmp" ) || rc=$?
+  if [ "$rc" -gt 1 ]; then rm -f -- "$MERGED_ENV.tmp"; return 1; fi
+  mv "$MERGED_ENV.tmp" "$MERGED_ENV"
+  printf 'MAISTRO_BUILD_SHA=%s\n' "$1" >> "$MERGED_ENV"
+}
+
+if [ -n "${STAGING_MERGED_ENV:-}" ]; then
+  MERGED_ENV=$STAGING_MERGED_ENV
+  [ "$(realpath -m "$MERGED_ENV")" != "$(realpath -m "$ENV_FILE")" ] \
+    || die "STAGING_MERGED_ENV must not be the live .env ($ENV_FILE) — the merged env is rewritten and removed on exit" 2
+  ENV_DIR=""
+else
+  ENV_DIR=$(mktemp -d "${TMPDIR:-/tmp}/staging-deploy.XXXXXX") \
+    || die "cannot create a private directory for the merged env" 1
+  MERGED_ENV=$ENV_DIR/staging-deploy.env
+fi
+# Installed before anything below can create the merged env, so --check and
+# every refusal exit through it: no copy of the live secrets outlives the
+# run that needed it.
+cleanup() {
+  if [ -n "$ENV_DIR" ]; then rm -rf -- "$ENV_DIR"; else rm -f -- "$MERGED_ENV" "$MERGED_ENV.tmp"; fi
+}
+trap cleanup EXIT
 
 # --- 1. learn the target -------------------------------------------------------
 if [ "${STAGING_FETCH:-1}" = "1" ]; then
@@ -155,7 +196,7 @@ fi
 # is force-stamped AFTER the merge: the provenance must be the pin, never a
 # stale value remembered by .env.
 python3 - "$ENV_FILE" "$MERGED_ENV" "$TREE" <<'PYEOF'
-import re, subprocess, sys
+import os, re, subprocess, sys
 env_path, out_path, tree = sys.argv[1], sys.argv[2], sys.argv[3]
 required_re = re.compile(r'\$\{([A-Z_]+):\?')
 composes = [f"{tree}/deploy/staging/docker-compose.staging.yml", f"{tree}/docker-compose.yml"]
@@ -214,14 +255,17 @@ if missing:
           "Add them to " + env_path + " or start the stack so they can be backfilled.",
           file=sys.stderr)
     sys.exit(3)
-with open(out_path, 'w') as f:
+# Owner-only by creation (0600 & ~umask cannot widen) and by an explicit
+# fchmod, because open(2) keeps the mode of a file that already exists — e.g.
+# one an older revision of this script left world-readable in /tmp.
+fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.fchmod(fd, 0o600)
+with os.fdopen(fd, 'w') as f:
     for k, v in merged.items():
         f.write(f'{k}={v}\n')
 PYEOF
 # The deploy stamp (AC-3): what /health/version must report after this deploy.
-grep -v '^MAISTRO_BUILD_SHA=' "$MERGED_ENV" > "$MERGED_ENV.tmp" || true
-mv "$MERGED_ENV.tmp" "$MERGED_ENV"
-printf 'MAISTRO_BUILD_SHA=%s\n' "$PIN" >> "$MERGED_ENV"
+restamp "$PIN"
 
 if [ "$MODE" = "check" ]; then
   step "CHECK: would build+roll maistro-server & hive-conductor from $PIN in project $PROJECT"
@@ -232,13 +276,11 @@ rollback() {
   step "SMOKE FAILED — rolling back to ${OLD:-unknown}"
   if [ -n "$OLD" ] && [ "$OLD" != "$PIN" ]; then
     git -C "$TREE" checkout --detach --quiet "$OLD" || true
-    # Re-stamp provenance with the restored revision (same strip-and-append
-    # as the AC-3 stamp): $MERGED_ENV still carries MAISTRO_BUILD_SHA=$PIN,
-    # and a rollback that cites the failed revision is the wrong-tree defect
-    # this script exists to kill.
-    grep -v '^MAISTRO_BUILD_SHA=' "$MERGED_ENV" > "$MERGED_ENV.tmp" 2>/dev/null || true
-    mv "$MERGED_ENV.tmp" "$MERGED_ENV" 2>/dev/null || true
-    printf 'MAISTRO_BUILD_SHA=%s\n' "$OLD" >> "$MERGED_ENV" 2>/dev/null || true
+    # Re-stamp provenance with the restored revision (the same helper as the
+    # AC-3 stamp): $MERGED_ENV still carries MAISTRO_BUILD_SHA=$PIN, and a
+    # rollback that cites the failed revision is the wrong-tree defect this
+    # script exists to kill.
+    restamp "$OLD" || true
     compose build maistro-server hive-conductor >/dev/null 2>&1 || true
     compose up -d --no-deps maistro-server hive-conductor >/dev/null 2>&1 || true
     if docker exec maistro-server python -c "import json,urllib.request; assert json.load(urllib.request.urlopen('http://localhost:8000/health/version', timeout=5))['build_sha'] == '$OLD'" >/dev/null 2>&1; then

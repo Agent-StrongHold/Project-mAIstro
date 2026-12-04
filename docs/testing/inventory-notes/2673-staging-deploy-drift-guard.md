@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +23
+  tests/: +37
   packages/maistro-server/tests: +5
 ---
 
@@ -84,12 +84,66 @@ reports the deployer stamp, reports `"unknown"` when unstamped, treats blank
 stamps as unknown, is public without credentials, and names nothing
 operational (`{service, version, build_sha}` exactly).
 
+## Salvage round 2: the merged env is a secrets copy (+23 → +37)
+
+The Codex review of `138f9cf732` raised a P1 the committed head still had:
+the merged env (the live `.env` plus the credentials backfilled from the
+running stack) was written to `/tmp/staging-deploy.env` as `0644` under a
+`022` umask and outlived the run. The orphaned working-tree attempt fixed
+that with a process-wide `umask 077`, which this round **rejected on
+evidence**: the same script checks the build context out, git creates
+worktree files as `0666 & ~umask` (reproduced: `git checkout` under `umask
+077` lands `0600` files that `git status` cannot see), and the root
+`Dockerfile` does `COPY packages/maistro-server packages/maistro-server`
+before `USER 65532` (reproduced with a real `docker build`: the file is
+`600 root` in the image and uid 65532 gets `Permission denied`). That would
+have broken the engine image on exactly the AC-1 converge path.
+
+`deploy/staging/staging-deploy.sh` instead applies the restriction to the
+file: by default the merged env lives in a private `mktemp -d` (0700), is
+created through `os.open(..., 0o600)` plus `fchmod` (a pre-existing file
+keeps its old mode on `open(2)`), its `.tmp` restamp replacement is created
+under a *subshell* umask, and the `EXIT` trap that removes it is installed
+before anything can create it — so `--check` and every refusal exit through
+it. `STAGING_MERGED_ENV` still pins the path, but never to the live `.env`
+(refused, exit 2: that file is rewritten and then removed). Both the AC-3
+stamp and the rollback re-stamp go through one `restamp` helper, which
+refuses to replace the secrets with an empty file when `grep` cannot read
+them.
+
+Tests (+14 nodes net). The fake `docker` now records every
+`compose --env-file` it is handed (content, file mode, parent-directory
+mode) — the env the stack would really boot with — because the merged env is
+owner-only and removed on exit, so the four tests that read it after a
+`--check` were asserting on the very leak being fixed; they were reworked to
+the recorded env. New: the merged env is removed on every exit path
+(`--check`, success, dirty tree, `--require-current`, foreign repo, missing
+env, failed smoke → rollback; 7 nodes); it is `0600` in a `0700` directory
+by construction under both a `022` and a `000` caller umask through the
+default `TMPDIR` path (2 nodes); a pre-existing `0644` file is tightened
+and its stale content dropped; a merged env pointed at the live `.env` is
+refused before anything is written; the rollback re-stamps the restored
+revision (exactly one stamp, the failed one gone), verifies it through
+`/health/version`, leaves the failed deploy unrecorded, and warns rather
+than claims success when it cannot (2 nodes); and converging the context
+leaves worktree file modes at `0644` — the assertion that encodes the
+`COPY` + `USER 65532` hazard above.
+
+Each new node was run against the three prior versions of the script (same
+test file, script swapped): committed head `613948b945` fails the 9 hygiene
+nodes (`644`, "outlived the run", overwrites the live `.env`); the orphaned
+`umask 077` attempt fails the converge-modes node (`0o600`), the `--check`
+leak and the directory-mode node (`/tmp` is `1777`); `138f9cf732` additionally
+fails the Langfuse backfill and both rollback nodes (restored env still
+stamped with the failed pin; no verification at all).
+
 ## Verification
 
-- `uv run pytest tests/test_staging_deploy_tooling.py -q` — 18 passed.
+- `uv run pytest tests/test_staging_deploy_tooling.py -q` — 37 passed
+  (23 after the first salvage round).
 - `uv run pytest packages/maistro-server/tests/api/test_health.py -q` —
   33 passed (28 prior + 5 new).
-- `bash -n` + `shellcheck -S warning` on both new scripts — clean.
+- `bash -n` + `shellcheck -S warning` on both scripts — clean.
 - `docker compose -f deploy/staging/docker-compose.staging.yml config`
   renders project `maistro-staging` with the ratified names (run manually and
   by the docker-CLI-gated tests).
