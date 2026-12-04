@@ -19,7 +19,11 @@ production code changes.
 - `test_acceptance_reference_identifies_fixture_only_content` (+1): the
   acceptance reference names the pinned hashes, the simulated ledger/approvals
   fixtures, the external font links, and the canonical-state/visual-regression/
-  e2e requirements that replace them.
+  e2e requirements that replace them. Its literal fixture counts (one
+  `localStorage` write plus one read, four `setTimeout` calls, two font links,
+  `offline=false` + `guard()`) are re-derived from the HTML asset, so the
+  reference cannot drift from the thing it describes (repair round: the
+  reference had claimed two writes; the asset has one).
 - `test_conformance_pins_match_canonical_authorities` (+1): the spec's
   machine-readable pin block names exactly the five canonical authorities with
   their governing ADRs, decides A2UI/AG-UI as non-authority explicitly, pins

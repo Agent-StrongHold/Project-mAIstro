@@ -98,6 +98,17 @@ def test_acceptance_reference_identifies_fixture_only_content() -> None:
         "visual regression",
     ):
         assert claim in text, f"acceptance reference must state: {claim}"
+    # The reference enumerates the fixture mechanics as literal counts of the
+    # asset. Re-derive each from the HTML so the reference cannot drift from
+    # the thing it describes (it previously claimed two localStorage writes;
+    # the asset has one write and one read).
+    html = OWNER_HTML.read_text(encoding="utf-8")
+    assert "var ledger=58, offline=false;" in html and "function guard()" in html
+    assert html.count("localStorage.setItem") == 1, "reference: one write"
+    assert html.count("localStorage.getItem") == 1, "reference: plus one read"
+    assert "One `localStorage` write (plus one read)" in text
+    assert html.count("setTimeout") == 4, "reference: four timer-driven calls"
+    assert html.count("fonts.googleapis.com") == 2, "reference: two font links"
 
 
 @pytest.mark.contract("boundary")

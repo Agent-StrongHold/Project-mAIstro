@@ -13,9 +13,9 @@ The single self-contained page simulates the product with hardcoded demo data an
 - **Demo persona and sample data.** The actor "Jules / as owner"; the craft-shop domain objects (Etsy listing "Monstera albo", Instagram carousel `ig-3402`, Square reconnection, photo watermarks `IMG_4471`/`IMG_4473`, quilts/stones/frog checklist items) are literal strings in the script section. No real product data exists behind them.
 - **Simulated ledger.** `var ledger=58` plus the `bump()` counter — "Ledger verified, N records" is an incremented number, not the canonical effect ledger.
 - **Simulated approvals, undo and retry outcomes.** The `approvals` map and the `data-approve`/`data-undo`/`data-retry` handlers synthesize success/refusal text on click, including the honest-refusal demo ("Undo refused honestly, and the refusal is in the ledger"). These demonstrate the *interaction grammar*; real approvals must resolve canonical governed actions and land as canonical Runs.
-- **Simulated offline guard.** `var offline=false` and `guard()` produce a kept-action toast; there is no network layer at all (`fetch` appears nowhere in the file).
+- **Simulated offline guard.** `offline=false` (declared alongside `var ledger=58`) and `guard()` produce a kept-action toast; there is no network layer at all (`fetch` appears nowhere in the file).
 - **Timer-driven UI.** Four `setTimeout` calls animate toasts and transient states; none represents production timing.
-- **Two `localStorage` writes** persist demo UI state only.
+- **One `localStorage` write (plus one read)** persists demo checklist state only (`rooted.<checkbox-id>`).
 - **External font references.** `fonts.googleapis.com` links for Bricolage Grotesque and JetBrains Mono — production ships the bundled first-party design system (ADR-091626-ba4f) instead; the file is never fetched for production styling.
 
 ## What the reference *does* pin
