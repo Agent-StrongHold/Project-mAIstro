@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import runpy
 import subprocess
 import sys
 from pathlib import Path
@@ -552,3 +553,254 @@ def test_main_exit_codes(gate, tmp_path, exit_ready_tree, capsys):
     substantiated.write_text(json.dumps(_ledger(claims=_full_claims(exit_ready_tree))))
     assert gate.main(["--ledger", str(substantiated), "--root", str(exit_ready_tree)]) == 0
     assert "substantiated" in capsys.readouterr().out
+
+
+# --- every rejection branch of every validator is reachable ------------------
+# The earlier tests pin what the gate rejects; these pin that it rejects for
+# the *named* reason. Each drives one specific finding branch — a validator
+# that silently skipped a malformed shape, or stopped emitting its finding,
+# fails here by name.
+
+
+def test_ledger_invalid_json_rejected(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text("{oops")
+    with pytest.raises(gate.GateError, match="not valid JSON"):
+        gate.load_ledger(path)
+
+
+def test_ledger_non_object_rejected(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text("[1, 2]")
+    with pytest.raises(gate.GateError, match="must be an object"):
+        gate.load_ledger(path)
+
+
+def test_ledger_wrong_schema_version_rejected(gate, tmp_path):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({"schema_version": 2, "issue": 2557, "exit_ready": False}))
+    with pytest.raises(gate.GateError, match="schema_version must be 1"):
+        gate.load_ledger(path)
+
+
+def test_evidence_path_that_does_not_exist_rejected(gate, exit_ready_tree):
+    # An admissible class citing a path absent from the tree verifies nothing.
+    claims = _full_claims(exit_ready_tree)
+    claims["uat"]["paths"] = ["docs/uat/absent-report.md"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("evidence path does not exist" in finding for finding in findings)
+
+
+def test_nav_claim_without_appshell_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).unlink()
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("not found in tree" in finding for finding in findings)
+
+
+def test_nav_claim_unparsable_fullnav_rejected(gate, exit_ready_tree):
+    # The shell existing is not enough: text without a parseable fullNav block
+    # must be named, not silently treated as a compliant rail.
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / APPSHELL).write_text("export const navItems = [];\n")
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("could not parse fullNav" in finding for finding in findings)
+
+
+def test_nav_approved_utilities_non_map_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["nav-gate"]["approved_utilities"] = ["/settings"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(
+        "approved_utilities must map destination -> justification" in finding
+        for finding in findings
+    )
+
+
+def test_nav_canonical_destination_cannot_be_an_approved_utility(gate, exit_ready_tree):
+    # /home and /projects are canonical: approving one as a "utility" would
+    # let a justification-less entry slip past the utility checks.
+    claims = _full_claims(exit_ready_tree)
+    claims["nav-gate"]["approved_utilities"] = {
+        "/home": {"justification": "redundant with canonical", "owner": "#2551"},
+    }
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("is canonical, not a utility" in finding for finding in findings)
+
+
+def test_owner_html_absent_from_tree_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    (exit_ready_tree / "docs/product/reference/rooted-craft-co.html").unlink()
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("not found in tree" in finding for finding in findings)
+
+
+def test_owner_html_fixture_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["owner-html-fixture"]["fixture"] = "docs/fixtures/absent-fixture.json"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("deterministic fixture missing" in finding for finding in findings)
+
+
+def test_owner_html_screenshots_matrix_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["owner-html-fixture"]["screenshots"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("screenshots matrix missing" in finding for finding in findings)
+
+
+def test_journeys_map_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["browser-journeys"]["journeys"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("journeys map missing" in finding for finding in findings)
+
+
+def test_journey_without_evidence_entry_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["browser-journeys"]["journeys"]["approval-to-canonical-run"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(
+        "journey 'approval-to-canonical-run' has no evidence entry" in finding
+        for finding in findings
+    )
+
+
+def test_journey_spec_not_a_spec_ts_path_rejected(gate, exit_ready_tree):
+    # A journey pointing at a plain .ts helper fails the suffix rule before
+    # the e2e-directory rule can apply.
+    claims = _full_claims(exit_ready_tree)
+    claims["browser-journeys"]["journeys"]["first-run"]["spec"] = f"{E2E}/helpers/first-run.ts"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("spec must be a .spec.ts path" in finding for finding in findings)
+
+
+def test_scenarios_map_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["composition-conformance"]["scenarios"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("scenarios map missing" in finding for finding in findings)
+
+
+def test_scenario_without_test_entry_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["composition-conformance"]["scenarios"]["revision-conflict"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("scenario 'revision-conflict' has no test entry" in finding for finding in findings)
+
+
+def test_scenario_test_path_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    name = gate_module.SCENARIOS[0]  # type: ignore[attr-defined]
+    claims["composition-conformance"]["scenarios"][name]["test"] = "packages/x/tests/test_absent.py"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(name in finding and "test path missing" in finding for finding in findings)
+
+
+def test_scenario_test_outside_the_suite_rejected(gate, exit_ready_tree):
+    # A conformance case may not live outside the suite: a path that exists
+    # but is not under packages/ or tests/ is rejected even though it resolves.
+    claims = _full_claims(exit_ready_tree)
+    name = gate_module.SCENARIOS[0]  # type: ignore[attr-defined]
+    (exit_ready_tree / "docs").mkdir(exist_ok=True)
+    (exit_ready_tree / "docs" / "loose_case.py").write_text("def test_x():\n    pass\n")
+    claims["composition-conformance"]["scenarios"][name]["test"] = "docs/loose_case.py"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(name in finding and "test must live in the suite" in finding for finding in findings)
+
+
+def test_negative_controls_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["composition-conformance"]["negative_controls"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("negative_controls list missing" in finding for finding in findings)
+
+
+def test_linked_commit_wrong_shape_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["linked_commits"] = ["abc123"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("not a full sha" in finding for finding in findings)
+
+
+def test_migration_inventory_document_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["inventory"] = "docs/migration/absent.md"
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("inventory document missing" in finding for finding in findings)
+
+
+def test_migration_linked_commits_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    del claims["migration-inventory"]["linked_commits"]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("linked_commits missing" in finding for finding in findings)
+
+
+def test_migration_ac_links_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["ac_links"] = []
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("ac_links" in finding and "missing" in finding for finding in findings)
+
+
+def test_migration_preserved_gates_missing_rejected(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["preserved_gates"] = []
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("preserved_gates" in finding and "missing" in finding for finding in findings)
+
+
+def test_exit_claim_with_no_claims_object_rejected(gate, exit_ready_tree):
+    ledger = _ledger()
+    del ledger["claims"]
+    assert gate.validate(ledger, exit_ready_tree) == ["exit_ready=true but claims object missing"]
+
+
+def test_main_unreadable_ledger_prints_fail_and_exits_one(gate, tmp_path, capsys):
+    path = tmp_path / "broken.json"
+    path.write_text("{oops")
+    assert gate.main(["--ledger", str(path), "--root", str(tmp_path)]) == 1
+    assert "FAIL" in capsys.readouterr().out
+
+
+def test_main_waiting_on_not_a_list_fails(gate, tmp_path, capsys):
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps({**_ledger(exit_ready=False), "waiting_on": "nav-gate"}))
+    assert gate.main(["--ledger", str(path), "--root", str(tmp_path)]) == 1
+    assert "waiting_on must be a list" in capsys.readouterr().out
+
+
+def test_main_honest_state_prints_each_waiting_entry(gate, tmp_path, capsys):
+    path = tmp_path / "ledger.json"
+    path.write_text(
+        json.dumps(
+            {
+                **_ledger(exit_ready=False),
+                "waiting_on": [
+                    {"ac": "browser-journeys", "issue": 2549, "note": "UAT pending"},
+                ],
+            }
+        )
+    )
+    assert gate.main(["--ledger", str(path), "--root", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert "NOT exit-ready" in out
+    assert "browser-journeys -> #2549: UAT pending" in out
+
+
+def test_dunder_main_tail_exits_zero_on_honest_ledger(gate, tmp_path, monkeypatch, capsys):
+    # The `if __name__ == "__main__": sys.exit(main())` tail only runs when the
+    # script is executed as a script — the importlib loading above never
+    # reaches it. Execute the file the way a shell does and observe the exit.
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps(_ledger(exit_ready=False, waiting_on=[])))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check-m3e-conformance-exit.py", "--ledger", str(path), "--root", str(tmp_path)],
+    )
+    with pytest.raises(SystemExit) as excinfo:
+        runpy.run_path(str(SCRIPT), run_name="__main__")
+    assert excinfo.value.code == 0
+    assert "NOT exit-ready" in capsys.readouterr().out
