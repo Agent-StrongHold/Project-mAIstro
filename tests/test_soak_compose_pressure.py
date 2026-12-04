@@ -692,3 +692,244 @@ def test_main_reports_a_containment_failure(
     assert record["result"] == "containment-failure"
     assert record["failures"]
     assert "FAIL" in captured.err
+
+
+# --- Release evidence carries every resource floor, not only the container one (#75) ---
+#
+# `ceiling` says what the container boundary enforces. The application floors
+# and the admission ceilings are the other two layers of #75's "Admission,
+# runtime, and deployment limits must compose", and the release record is
+# where #75 asks for them to be observable. These tests resolve them from a
+# profile the way a booting container would and pin the fail-closed refusals.
+
+_DECLARATION = ROOT / "quality" / "security-resource-floors.json"
+
+
+def _declared_floors() -> dict[str, int | float]:
+    """The independently governed declaration (#321), not the implementation."""
+    declared = json.loads(_DECLARATION.read_text(encoding="utf-8"))["floors"]
+    return {name: spec["value"] for name, spec in declared.items()}
+
+
+def _service(**extra: Any) -> dict[str, Any]:
+    return {**IN_POLICY_PROFILE["services"]["app"], **extra}
+
+
+def _fake_contained_daemon(monkeypatch: Any, module: Any) -> list[list[str]]:
+    """A daemon that applies the ceiling, dies for OOM, restarts, and contains.
+
+    Records every ``docker run`` so a test can prove none was launched.
+    """
+    runs: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **kwargs: Any) -> Any:
+        if cmd[:2] == ["docker", "run"]:
+            runs.append(cmd)
+        return _completed(cmd)
+
+    monkeypatch.setattr(module, "docker_version", lambda: "27.0.0")
+    monkeypatch.setattr(module, "_run", fake_run)
+    pids = iter([100, 103])
+    monkeypatch.setattr(module, "host_pid_count", lambda: next(pids))
+    monkeypatch.setattr(
+        module,
+        "memory_kill_phase",
+        lambda ceiling, image: {
+            "oom_killed": True,
+            "exit_code": 137,
+            "applied_matches_profile": True,
+        },
+    )
+    monkeypatch.setattr(
+        module,
+        "memory_restart_phase",
+        lambda ceiling, image: {"restart_count": 1, "running_after_restart": True},
+    )
+    monkeypatch.setattr(
+        module,
+        "pid_fanout_phase",
+        lambda ceiling, image: {"spawned": 120, "attempts": module.SPAWN_ATTEMPTS, "exit_code": 0},
+    )
+    return runs
+
+
+def test_resolve_profile_floors_reports_the_declared_floors_the_shipped_stack_runs(
+    driver: Any,
+) -> None:
+    """The shipped engine profile sets no policy knob, so it runs the governed defaults."""
+    floors = driver.resolve_profile_floors(
+        driver._load_service(ROOT / "docker-compose.yml", "maistro-engine"), "docker-compose.yml"
+    )
+
+    admission = floors["admission"]
+    assert floors["application"] == {
+        name: value
+        for name, value in _declared_floors().items()
+        if not name.startswith("max_active_root_runs_")
+    }
+    assert admission == {
+        "per_principal": _declared_floors()["max_active_root_runs_per_principal"],
+        "per_workspace": _declared_floors()["max_active_root_runs_per_workspace"],
+        "system": None,
+    }
+    assert floors["unsafe_overrides_enabled"] is False
+
+
+def test_resolve_profile_floors_honours_a_tightened_service_environment(driver: Any) -> None:
+    floors = driver.resolve_profile_floors(
+        _service(
+            environment=[
+                "RATE_LIMIT_PER_MINUTE=30",
+                "MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE=16",
+                "MAX_ACTIVE_ROOT_RUNS_SYSTEM=64",
+                "UNRELATED=yes",
+            ]
+        ),
+        "compose.yml: service 'app'",
+    )
+
+    assert floors["application"]["rate_limit_per_minute"] == 30
+    assert floors["admission"] == {"per_principal": 8, "per_workspace": 16, "system": 64}
+    assert floors["unsafe_overrides_enabled"] is False
+
+
+def test_resolve_profile_floors_accepts_a_mapping_environment_too(driver: Any) -> None:
+    floors = driver.resolve_profile_floors(_service(environment={"RATE_LIMIT_BURST": 1}), "x")
+
+    assert floors["application"]["rate_limit_burst"] == 1
+
+
+def test_resolve_profile_floors_matches_mixed_case_names_like_settings_does(
+    driver: Any,
+) -> None:
+    """Settings reads the environment case-insensitively; certification must too."""
+    tightened = driver.resolve_profile_floors(
+        _service(environment={"rate_limit_per_minute": "30"}), "compose.yml: service 'app'"
+    )
+    assert tightened["application"]["rate_limit_per_minute"] == 30
+
+    mixed_case_override = driver.resolve_profile_floors(
+        _service(
+            environment=["Allow_Unsafe_Resource_Overrides=true", "Rate_Limit_Per_Minute=6000"]
+        ),
+        "x",
+    )
+    assert mixed_case_override["unsafe_overrides_enabled"] is True
+    assert mixed_case_override["application"]["rate_limit_per_minute"] == 6000
+
+    with pytest.raises(
+        driver.PolicyError,
+        match=r"would be refused at startup.*rate_limit_per_minute>60",
+    ):
+        driver.resolve_profile_floors(
+            _service(environment={"rate_limit_per_minute": "6000"}),
+            "compose.yml: service 'app'",
+        )
+
+
+def test_resolve_profile_floors_refuses_a_weakening_profile_without_the_override(
+    driver: Any,
+) -> None:
+    """A stack whose environment would be refused at startup is not certified."""
+    with pytest.raises(
+        driver.PolicyError,
+        match=r"would be refused at startup.*rate_limit_per_minute>60.*ALLOW_UNSAFE_RESOURCE_OVERRIDES",
+    ):
+        driver.resolve_profile_floors(
+            _service(environment={"RATE_LIMIT_PER_MINUTE": "6000"}), "compose.yml: service 'app'"
+        )
+
+
+def test_resolve_profile_floors_licenses_an_unsafe_profile_but_never_an_incoherent_one(
+    driver: Any,
+) -> None:
+    unsafe = driver.resolve_profile_floors(
+        _service(
+            environment=["ALLOW_UNSAFE_RESOURCE_OVERRIDES=true", "RATE_LIMIT_PER_MINUTE=6000"]
+        ),
+        "x",
+    )
+    assert unsafe["unsafe_overrides_enabled"] is True
+    assert unsafe["application"]["rate_limit_per_minute"] == 6000
+
+    with pytest.raises(driver.PolicyError, match="finite and positive: max_request_body_bytes"):
+        driver.resolve_profile_floors(
+            _service(
+                environment=["ALLOW_UNSAFE_RESOURCE_OVERRIDES=true", "MAX_REQUEST_BODY_BYTES=0"]
+            ),
+            "x",
+        )
+    with pytest.raises(driver.PolicyError, match="finite and positive"):
+        driver.resolve_profile_floors(
+            _service(environment=["CIRCUIT_BREAKER_RECOVERY_TIMEOUT_S=nan"]), "x"
+        )
+    with pytest.raises(driver.PolicyError, match="MAX_ACTIVE_ROOT_RUNS_SYSTEM=0 must be positive"):
+        driver.resolve_profile_floors(_service(environment=["MAX_ACTIVE_ROOT_RUNS_SYSTEM=0"]), "x")
+
+
+@pytest.mark.parametrize(
+    ("environment", "reason"),
+    [
+        (["RATE_LIMIT_PER_MINUTE"], "host pass-through"),
+        (["RATE_LIMIT_PER_MINUTE=${RPM:-60}"], "interpolated"),
+        ({"RATE_LIMIT_PER_MINUTE": "sixty"}, "not a valid int"),
+        ("RATE_LIMIT_PER_MINUTE=60", "not a Compose mapping or list"),
+    ],
+)
+def test_resolve_profile_floors_refuses_a_knob_it_cannot_read_from_the_profile(
+    driver: Any, environment: Any, reason: str
+) -> None:
+    with pytest.raises(driver.PolicyError, match=reason):
+        driver.resolve_profile_floors(_service(environment=environment), "x")
+
+
+def test_resolve_profile_floors_refuses_an_env_file_it_cannot_read(driver: Any) -> None:
+    with pytest.raises(driver.PolicyError, match="env_file"):
+        driver.resolve_profile_floors(_service(env_file=".env"), "x")
+
+
+def test_main_records_every_resource_floor_beside_the_deployment_ceiling(
+    driver: Any, monkeypatch: Any, tmp_path: Path
+) -> None:
+    _fake_contained_daemon(monkeypatch, driver)
+    profile = tmp_path / "compose.yml"
+    profile.write_text(
+        yaml.safe_dump(
+            {"services": {"app": _service(environment=["MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE=16"])}}
+        ),
+        encoding="utf-8",
+    )
+    output = tmp_path / "evidence" / "soak.json"
+
+    assert (
+        driver.main(["--profile", str(profile), "--service", "app", "--output", str(output)])
+        == driver.EXIT_OK
+    )
+
+    record = json.loads(output.read_text(encoding="utf-8"))
+    assert record["ceiling"]["pids_limit"] == 128
+    assert record["resource_floors"] == {
+        "application": {
+            name: value
+            for name, value in _declared_floors().items()
+            if not name.startswith("max_active_root_runs_")
+        },
+        "admission": {"per_principal": 8, "per_workspace": 16, "system": None},
+        "unsafe_overrides_enabled": False,
+    }
+
+
+def test_main_fails_closed_before_any_pressure_run_when_the_profile_would_run_below_a_floor(
+    driver: Any, monkeypatch: Any, tmp_path: Path, capsys: Any
+) -> None:
+    runs = _fake_contained_daemon(monkeypatch, driver)
+    profile = tmp_path / "compose.yml"
+    profile.write_text(
+        yaml.safe_dump({"services": {"app": _service(environment=["RATE_LIMIT_PER_MINUTE=6000"])}}),
+        encoding="utf-8",
+    )
+
+    assert driver.main(["--profile", str(profile), "--service", "app"]) == driver.EXIT_FAIL
+
+    assert "would be refused at startup" in capsys.readouterr().err
+    assert runs == []
