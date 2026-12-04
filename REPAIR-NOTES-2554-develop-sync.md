@@ -61,3 +61,21 @@ develop's pinned empty-default + manifest vocabulary) or re-pointing our granula
 directions rewrite a delivered lane's pinned contract; issue #2554's "No parallel
 authoritative store" criterion is therefore NOT fully proven in the merged tree and is the
 round's headline residual.
+
+## Gate evidence (this round, all executed locally at 48dc5a188)
+
+- Backend suite (both lanes'): `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 pytest packages/hive-conductor/backend/tests -q` → **4993 passed, 120 skipped** (includes develop's test_project_composition.py, test_project_widget_routes.py, test_module_registry.py and this branch's composition suites)
+- Composition-surface suites specifically: **152 passed** (test_project_composition_routes 36, test_project_widget_routes, test_composition_runtime, test_project_composition, test_module_registry)
+- Root gates tree (coverage producer's selection): `MAISTRO_PROD_PROBE_DOCKER=0 RATCHET_BASE_REV=origin/develop pytest tests/ tests/test_model_check_consumer_claim.py packages/maistro-core/tests/extensions/test_lifecycle_proof.py --timeout=30 -q` → **7026 passed, 144 skipped, 32 subtests**; `check-shipped-surface-truth.py` → "matrix is complete"; test_shipped_surface_truth.py 45 passed
+- Package suites: maistro-core governed contracts + server + turing + ext-sdk → **1364 passed, 18 skipped**; mypy (AGENTS.md tree list) → **Success: no issues in 999 source files**
+- exact-debt-ledger leg: `check-ratchet-provenance.py` exit 0 (55 consumers), `check-shipped-surface-truth.py` complete, `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` → **1208 reviewed → 1208 findings, exact match** vs base 41a75f853
+- Suite inventory: `check-suite-inventory.py` → **ok: 21 suites match the recorded inventory** (test edits changed no counts; no inventory note required)
+- ruff check . → clean; ruff format --check . → 7693 files formatted
+- **hive-conductor-e2e-ui (the named failing gate): `docker compose -f docker-compose.test.yml --profile test up --build --abort-on-container-exit --exit-code-from e2e-tests e2e-tests` → 262 passed (4.0m), exit 0**, stack torn down afterwards
+- OpenAPI/types: regenerated from the merged backend (`scripts/dump-hive-openapi.py` + `npm run gen:api`) — 277 paths, 165 schemas; committed types match (CI gen-diff clean)
+
+## Residual risks
+
+- **Project composition dual authority (headline, needs a product decision):** see the finding table above. Issue #2554's "No parallel authoritative store" criterion is not provable in the merged tree: `home_layouts` project-scope rows (granular routes) and `project_composition` `project_layouts` rows (GET/PUT/pin/adaptive + chat tool) coexist, with disjoint module vocabularies (#2552 registry ids vs #2556 manifest ids; only `note` is common). Unifying rewrites one lane's pinned contract.
+- `POST .../adaptive/compose` (ours) and `POST .../composition/adaptive` (develop's) are two doors to the same operation backed by different stores; the chat tool uses develop's.
+- OpenAPI generation logs duplicate-operation-id warnings for the shadowed composition.py Project routes (harmless: doc + types are deterministic and committed); removing the shadowed handlers is a follow-up cleanup once the authority question is decided.
