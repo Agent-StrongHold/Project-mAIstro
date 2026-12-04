@@ -37,9 +37,15 @@ How it works
   - migration inventory, linked merged commits, preserved M1/M2 gates and the
     integrated UAT record must all be present and resolvable.
 
-The gate is deliberately not wired into CI yet: wiring a browser-evidence gate
-before the journeys exist would red every PR. It ships as the enforcement
-instrument and is wired when the sibling chain lands (issue DoD).
+The gate is wired into CI as a required step of the ``quality-convergence``
+job in ``.github/workflows/quality.yml``: while the ledger honestly records
+``exit_ready: false`` the check passes, and a closure claim that fails
+verification reds the PR. Naming the script in a workflow step also keeps it
+a root of the reachability import graph, so the lane that introduces the gate
+does not simultaneously add unreachable debt the two-merge authorization
+rule could never approve in the same branch. The browser-evidence journeys
+themselves still land with the sibling chain (issue DoD); until then the
+gate enforces the honest open state and rejects any premature closure.
 
 Exit codes: 0 = honest-incomplete or exit claim fully substantiated; 1 = the
 ledger is malformed, or a closure claim failed verification.
@@ -169,7 +175,14 @@ def load_ledger(path: Path) -> dict[str, Any]:
     return ledger
 
 
-def _record_findings(where: str, record: Any, root: Path, *, browser_journey: bool = False) -> list[str]:
+def _record_findings(
+    where: str,
+    record: Any,
+    root: Path,
+    *,
+    browser_journey: bool = False,
+    require_artifacts: bool = False,
+) -> list[str]:
     """Validate one evidence record: class admissible, artifacts real.
 
     Browser journeys must cite a ``production-browser-run`` whose CI check
@@ -177,6 +190,11 @@ def _record_findings(where: str, record: Any, root: Path, *, browser_journey: bo
     ...) cannot substitute for a real production run. The CI requirement is
     enforced for every journey record regardless of the class it declares,
     so a mislabelled record still cannot dodge the CI check.
+
+    Records validated with ``require_artifacts`` (screenshot matrix, UAT)
+    must cite at least one artifact: the evidence itself is the artifact,
+    so an admissible class label with no paths would otherwise satisfy the
+    claim while verifying nothing.
     """
     if not isinstance(record, dict):
         return [f"{where}: evidence record must be an object"]
@@ -186,7 +204,14 @@ def _record_findings(where: str, record: Any, root: Path, *, browser_journey: bo
         findings.append(f"{where}: closure on {evidence_class!r} evidence is forbidden by #2557")
     elif evidence_class not in ADMISSIBLE:
         findings.append(f"{where}: evidence_class {evidence_class!r} not in {sorted(ADMISSIBLE)}")
-    for rel in record.get("paths", []):
+    paths = record.get("paths")
+    if paths is None:
+        paths = []
+    if require_artifacts and (not isinstance(paths, list) or not paths):
+        findings.append(
+            f"{where}: evidence_class {evidence_class!r} requires at least one artifact path"
+        )
+    for rel in paths:
         if not isinstance(rel, str) or not (root / rel).exists():
             findings.append(f"{where}: evidence path does not exist: {rel!r}")
     if browser_journey and evidence_class != "production-browser-run":
@@ -222,9 +247,32 @@ def _nav_structure_findings(body: str, literal_count: int) -> list[str]:
     legacy subsystem reintroduction from the re-derivation. The gate must
     reject closure whenever the rail cannot be fully re-derived, mirroring
     the quoting-style hardening on the same fail-open class.
+
+    An entry may also *start* with an allowed literal and continue as an
+    expression: ``to: "/home" + "/../dags"`` records only the literal
+    prefix yet resolves to a legacy route, and ``to: X, ...overrides`` can
+    spread a different destination on top of an allowed ``to:``. Both
+    markers survive string-stripping (``+``, ``...``) and a template
+    literal with ``${...}`` interpolation strips to a plain ``""``, so
+    each is detected explicitly and rejected.
     """
     findings: list[str] = []
+    if re.search(r"`(?:\\[\s\S]|[^`\\])*?\$\{", body):
+        findings.append(
+            "nav-gate: fullNav contains a template-literal with ${...} "
+            "interpolation; a computed destination cannot be re-derived"
+        )
     stripped = _TS_STRING.sub('""', body)
+    # After stripping, a declarative rail holds only keys, identifiers and
+    # punctuation — any `+` (concatenation: the recorded literal is only a
+    # destination prefix) or `...` (spread: can override an allowed `to:`)
+    # means the entry cannot be fully re-derived and must fail closed.
+    for marker, what in (("...", "spread"), ("+", "concatenation")):
+        if marker in stripped:
+            findings.append(
+                f"nav-gate: fullNav contains {what} ({marker!r}) next to an "
+                "allowed destination literal; the entry cannot be re-derived"
+            )
     code_tos = len(re.findall(r"\bto\s*:", stripped))
     if code_tos != literal_count:
         findings.append(
@@ -309,7 +357,11 @@ def _owner_html_findings(claim: dict[str, Any], root: Path) -> list[str]:
         if record is None:
             findings.append(f"owner-html-fixture: screenshot matrix missing {axis!r}")
         else:
-            findings.extend(_record_findings(f"owner-html-fixture[{axis}]", record, root))
+            findings.extend(
+                _record_findings(
+                    f"owner-html-fixture[{axis}]", record, root, require_artifacts=True
+                )
+            )
     return findings
 
 
@@ -414,7 +466,7 @@ def validate(ledger: dict[str, Any], root: Path) -> list[str]:
         claim = claims.get(name)
         if isinstance(claim, dict):
             findings.extend(check(claim, root))
-    findings.extend(_record_findings("uat", claims.get("uat"), root))
+    findings.extend(_record_findings("uat", claims.get("uat"), root, require_artifacts=True))
     return findings
 
 

@@ -286,6 +286,44 @@ def test_missing_screenshot_matrix_axis_rejected(gate, exit_ready_tree):
     assert any("'dark'" in finding for finding in findings)
 
 
+@pytest.mark.parametrize("paths", [None, []])
+def test_screenshot_record_without_artifact_rejected(gate, exit_ready_tree, paths):
+    # A class label alone cannot satisfy the screenshot matrix: every axis
+    # record must cite at least one artifact path, or dropping "paths" would
+    # skip artifact verification entirely while the matrix still "passes".
+    claims = _full_claims(exit_ready_tree)
+    record = {"evidence_class": "visual-diff"}
+    if paths is not None:
+        record["paths"] = paths
+    for axis in gate_module.SCREENSHOT_MATRIX:  # type: ignore[attr-defined]
+        claims["owner-html-fixture"]["screenshots"][axis] = dict(record)
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("requires at least one artifact path" in finding for finding in findings)
+
+
+def test_uat_record_without_artifact_rejected(gate, exit_ready_tree):
+    # Same fail-closed rule for UAT: an admissible class with no report path
+    # verifies nothing and must not substantiate the uat claim.
+    claims = _full_claims(exit_ready_tree)
+    claims["uat"] = {"evidence_class": "uat-record"}
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any(
+        "uat" in finding and "requires at least one artifact path" in finding
+        for finding in findings
+    )
+
+
+def test_screenshot_and_uat_records_with_real_paths_still_pass(gate, exit_ready_tree):
+    claims = _full_claims(exit_ready_tree)
+    for axis in gate_module.SCREENSHOT_MATRIX:  # type: ignore[attr-defined]
+        claims["owner-html-fixture"]["screenshots"][axis] = {
+            "evidence_class": "visual-diff",
+            "paths": [f"docs/shots/{axis}.txt"],
+        }
+    claims["uat"] = {"evidence_class": "uat-record", "paths": ["docs/uat/report.md"]}
+    assert gate.validate(_ledger(claims=claims), exit_ready_tree) == []
+
+
 def test_owner_html_without_provenance_rejected(gate, exit_ready_tree):
     claims = _full_claims(exit_ready_tree)
     (exit_ready_tree / "docs/product/reference/rooted-craft-co.html").write_text("<html></html>")
@@ -355,6 +393,18 @@ def test_nav_canonical_entries_in_alternate_quoting_still_accepted(gate, exit_re
             "spread",
             "  ...legacyRailEntries,\n",
         ),
+        (
+            "concatenated-after-literal",
+            '  { to: "/home" + "/../dags", icon: Workflow, label: "DAG" },\n',
+        ),
+        (
+            "spread-after-literal",
+            '  { to: "/projects", ...legacyOverrides },\n',
+        ),
+        (
+            "interpolated-template",
+            '  { to: `/home${suffix}`, icon: Workflow, label: "DAG" },\n',
+        ),
     ],
 )
 def test_nav_entry_that_evades_literal_extraction_rejected(
@@ -365,7 +415,11 @@ def test_nav_entry_that_evades_literal_extraction_rejected(
     # nothing the destination matcher can see, so it silently passed the
     # nav claim — the same fail-open class as the quoting-style hole. The
     # gate must fail closed: a rail it cannot fully re-derive rejects
-    # closure instead of skipping what it cannot parse.
+    # closure instead of skipping what it cannot parse. Entries that begin
+    # with an allowed literal but continue as an expression (concatenation,
+    # spread override, template interpolation) also fail closed: the
+    # matcher must never treat a matching literal prefix as the final
+    # destination.
     claims = _full_claims(exit_ready_tree)
     (exit_ready_tree / APPSHELL).write_text(
         "const fullNav = [\n"
