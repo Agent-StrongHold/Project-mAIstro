@@ -62,7 +62,7 @@ export default function Setup() {
   // even if the seed arrives after a toggle.
   const touchedModules = useRef<Set<string>>(new Set());
 
-  const steps = ["Hive", "Hardware", "Accounts", "Modules", "Confirm"];
+  const steps = ["Workspace", "Hardware", "Accounts", "Modules", "Confirm"];
 
   // The hardware preset the wizard states when the operator made no explicit
   // pick: the declared default (the same "auto" the terminal path states).
@@ -82,7 +82,7 @@ export default function Setup() {
     (identityStatus === "misconfigured" && identityReason !== "setup_incomplete")
   );
 
-  // Load available models from the LLM gateway via Hive's
+  // Load available models from the LLM gateway via the app's
   // /v1/settings/models proxy. The user's LITELLM key stays server-side.
   // Setup runs BEFORE any login, so the auth-gated /v1/settings/models will
   // 401: the curated list below is only ever a baseline for offline setup,
@@ -370,7 +370,7 @@ export default function Setup() {
 
   async function autoLogin() {
     await loginSession(userUsername, userPassword);
-    // When Hive is served behind the maistro gateway at a sub-path,
+    // When the app is served behind the maistro gateway at a sub-path,
     // redirecting to "/" dumps the user at the maistro catalog with no obvious
     // way back. Use the Vite base path so they land on the app index, which
     // redirects to the dashboard.
@@ -385,7 +385,7 @@ export default function Setup() {
           <div style={{ width: "100%", maxWidth: 520, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8 }}>
           <div style={{ padding: "16px 20px", borderBottom: "2px solid var(--ink)", background: "rgba(196,69,42,0.08)" }}>
             <div style={{ fontFamily: "var(--hand)", fontSize: 22, fontWeight: 700, color: "var(--danger)" }}>Recovery Seed Phrase</div>
-            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--danger)", marginTop: 4 }}>WRITE THESE DOWN. They will never be shown again. This is the root of trust for your hive.</div>
+            <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--danger)", marginTop: 4 }}>WRITE THESE DOWN. They will never be shown again. This is the root of trust for your workspace.</div>
           </div>
           <div style={{ padding: 16 }}>
             <div style={{ display: "grid", gridTemplateColumns: "repeat(4, 1fr)", gap: 6 }}>
@@ -406,7 +406,7 @@ export default function Setup() {
             </div>
           </div>
           <div style={{ padding: "12px 20px", borderTop: "1px solid var(--rule)", display: "flex", justifyContent: "flex-end" }}>
-            <button className="btn btn-accent" disabled={!mnemonicConfirmed} onClick={() => void autoLogin()}>enter the hive {"\uD83D\uDC1D"}</button>
+            <button className="btn btn-accent" disabled={!mnemonicConfirmed} onClick={() => void autoLogin()}>enter your workspace</button>
           </div>
           </div>
         </main>
@@ -417,14 +417,14 @@ export default function Setup() {
   return (
     <>
       <a className="skip-link" href="#setup-content">Skip to setup content</a>
-      <main id="setup-content" tabIndex={-1} aria-label="Hive Conductor setup" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
+      <main id="setup-content" tabIndex={-1} aria-label="Maistro Conductor setup" style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "#e9e3d3", padding: 20 }}>
       <div style={{ width: "100%", maxWidth: 560, background: "var(--paper)", border: "2px solid var(--ink)", borderRadius: 8, overflow: "hidden" }}>
         <div style={{ padding: "16px 20px", borderBottom: "2px solid var(--ink)", background: "var(--honey-light)" }}>
           <div style={{ fontFamily: "var(--hand)", fontSize: 30, fontWeight: 700 }}>
-            {"\uD83D\uDC1D"} Hive Conductor
+            🎼 Maistro Conductor
           </div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 14, color: "var(--pencil)", marginTop: 2 }}>
-            First boot — configure your hive before the swarm can work
+            First boot — configure your workspace before your agents can work
           </div>
         </div>
 
@@ -452,9 +452,9 @@ export default function Setup() {
           {step === 0 && (
             <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
               <div style={{ fontFamily: "var(--hand)", fontSize: 18, fontWeight: 600 }}>
-                Name your hive
+                Name your workspace
               </div>
-              <TextField label="Conductor name" value={conductorName} onChange={setConductorName} placeholder="Hive Conductor" />
+              <TextField label="Conductor name" value={conductorName} onChange={setConductorName} placeholder="Maistro Conductor" />
               <div>
                 {/* One label for whichever control this branch renders, so the
                     field keeps its name when the models list arrives and the
@@ -524,7 +524,7 @@ export default function Setup() {
                   </div>
                 )}
                 <div style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", marginTop: 4 }}>
-                  The queen bee's brain — classifies intent, complexity, and cost to route each request to the best worker model. Needs to be fast and cheap, not the strongest. <code>gemini-3.1-flash-lite</code> is a good default.{" "}
+                  The router's brain — classifies intent, complexity, and cost to route each request to the best worker model. Needs to be fast and cheap, not the strongest. <code>gemini-3.1-flash-lite</code> is a good default.{" "}
                   <a
                     href="https://latest.llm-gateway-admin.example.com/ui/?page=model-hub"
                     target="_blank"
@@ -632,7 +632,7 @@ export default function Setup() {
             <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
               <div style={{ fontFamily: "var(--hand)", fontSize: 18, fontWeight: 600 }}>Confirm configuration</div>
               <div className="card">
-                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginBottom: 4 }}>HIVE</div>
+                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginBottom: 4 }}>WORKSPACE</div>
                 <div style={{ fontFamily: "var(--hand)", fontSize: 16 }}>{conductorName}</div>
                 <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginTop: 2 }}>
                   router: {routerModel || "server default"}
@@ -692,7 +692,7 @@ export default function Setup() {
             </button>
           ) : (
             <button className="btn btn-accent" onClick={() => void finish()} disabled={loading || (!resolvedHardware && Object.keys(presets).length > 0)}>
-              {loading ? "configuring..." : "launch the hive \uD83D\uDC1D"}
+              {loading ? "configuring..." : "launch your workspace"}
             </button>
           )}
         </div>

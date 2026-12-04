@@ -51,7 +51,7 @@ export default function Login({ onAuthenticated }: LoginProps) {
   const [registrationMode, setRegistrationMode] = useState<RegistrationMode | null>(null);
   const [invitationCode, setInvitationCode] = useState("");
 
-  // The hive publishes its registration policy on the public setup status
+  // The app publishes its registration policy on the public setup status
   // (#313): closed by default after setup, opened only by an administrator,
   // or crossed with a one-time invitation. The signup form follows it — an
   // invitation code is required exactly when the policy is not open, so the
@@ -171,7 +171,7 @@ export default function Login({ onAuthenticated }: LoginProps) {
                 : !passwordsMatch
                   ? "Passwords do not match."
                   : invitationRequired && !invitationProvided
-                    ? "Registration is invitation-only on this hive — enter your invitation code."
+                    ? "Registration is invitation-only — enter your invitation code."
                     : null;
 
   return (
@@ -186,12 +186,12 @@ export default function Login({ onAuthenticated }: LoginProps) {
     >
       <div style={formShell}>
         <div style={{ textAlign: "center" }}>
-          <div style={{ fontFamily: "var(--hand)", fontSize: 32, fontWeight: 700 }}>{"\uD83D\uDC1D"}</div>
+          <div style={{ fontFamily: "var(--hand)", fontSize: 32, fontWeight: 700 }}>🎼</div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 20, fontWeight: 600, marginTop: 4 }}>
-            {"Hive Conductor"}
+            {"Maistro Conductor"}
           </div>
           <div style={{ fontFamily: "var(--hand)", fontSize: 12, color: "var(--pencil)", marginTop: 2 }}>
-            {mode === "login" ? "Sign in to your hive" : "Create a new account"}
+            {mode === "login" ? "Sign in to your workspace" : "Create a new account"}
           </div>
         </div>
 
@@ -275,7 +275,7 @@ export default function Login({ onAuthenticated }: LoginProps) {
               disabled={loading || !username.trim() || !password}
               style={{ width: "100%", marginTop: 4 }}
             >
-              {loading ? "signing in..." : "enter the hive"}
+              {loading ? "signing in..." : "enter your workspace"}
             </button>
           </form>
         ) : (

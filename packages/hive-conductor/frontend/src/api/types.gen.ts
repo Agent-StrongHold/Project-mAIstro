@@ -8395,7 +8395,7 @@ export interface components {
             admin_username: string;
             /**
              * Conductor Name
-             * @default Hive Conductor
+             * @default Maistro Conductor
              */
             conductor_name: string;
             /** Default Model */
