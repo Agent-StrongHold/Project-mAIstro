@@ -69,6 +69,10 @@ def _mint_grant(workspace: str, ttl_seconds: int) -> PermissionGrant:
         workspace="/workspace",
         ttl_seconds=ttl_seconds,
         can_execute=True,
+        # MCP server sandbox restricts commands to the developer-tool set.
+        # The microvm harness path uses an open allowlist because the VMM
+        # is the real isolation boundary for foreign harness binaries.
+        allowed_commands=[r"^(python|pytest|ruff|mypy|git|npm|pip|uv)\b"],
     )
 
 

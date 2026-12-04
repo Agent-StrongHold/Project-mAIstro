@@ -106,18 +106,34 @@ def check_permission(
     return False
 
 
+_DEFAULT_COMMAND_ALLOWLIST: list[str] = [r"^(python|pytest|ruff|mypy|git|npm|pip|uv)\b"]
+
+
 def create_grant_for_task(
     grantee: str,
     workspace: str,
     ttl_seconds: int = PERMISSION_TTL,
     can_execute: bool = True,
+    allowed_commands: list[str] | None = None,
 ) -> PermissionGrant:
-    """Create a standard permission grant for a task execution."""
+    """Create a standard permission grant for a task execution.
+
+    ``allowed_commands`` controls which commands the grant permits beyond the
+    dangerous-pattern scan.  The default (``None``) applies a hardcoded
+    allowlist of developer-tool commands; passing an explicit empty list
+    produces a grant that authorises any command the dangerous-pattern scan
+    does not block — useful for harness execution where the sandbox VMM is
+    the isolation boundary rather than a command allowlist.
+    """
     return PermissionGrant(
         grantee=grantee,
         read_paths=[f"{workspace}/**", "/workspace/**"],
         write_paths=[f"{workspace}/**", "/workspace/**"],
         can_execute=can_execute,
-        allowed_commands=[r"^(python|pytest|ruff|mypy|git|npm|pip|uv)\b"],
+        allowed_commands=(
+            list(allowed_commands)
+            if allowed_commands is not None
+            else list(_DEFAULT_COMMAND_ALLOWLIST)
+        ),
         expires_at=time.time() + ttl_seconds,
     )

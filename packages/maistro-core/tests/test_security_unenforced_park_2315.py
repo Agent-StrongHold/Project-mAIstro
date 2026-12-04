@@ -2,7 +2,9 @@
 
 Round 2 wired ``task_policy`` (task admission), ``trust_boundary`` (sandbox
 grants) and the OIDC auth selector; round 11 turned the two leftovers into
-recorded decisions instead of open parks:
+recorded decisions instead of open parks; round 17 wired ``trust_boundary``
+onto the MicroVM harness execution path so the grant check is on-path for
+production sandbox workloads, not only inside the unseeded MCP server.
 
 * ``warden.flag_response`` is **RETIRE**d. Its warn-and-show contract cannot
   coexist with the shipped fail-closed tool_result containment, and the
@@ -43,11 +45,16 @@ _ENFORCED = {
     "maistro.security.guardrail",
     "maistro.security.strike_recovery",
     "maistro.security.task_policy",
+    # Round 17: trust_boundary is now on the MicroVM harness execution path.
+    # ``MicroVMSandbox`` mints a grant through ``create_grant_for_task`` at
+    # construction and checks it on every ``exec()``, so the grant is a live
+    # control on the same production path the capability providers use.
+    "maistro.security.trust_boundary",
 }
 
-#: Enforced inside its own module boundary; the product entry point is an open
-#: decision (the sandbox sidecar is not seeded into any shipped MCP catalog).
-_MECHANISM_AWAITING_SEED = {"maistro.security.trust_boundary"}
+#: No controls are now awaiting seed; every named control has a shipped
+#: enforcement path or a RETIRE decision.
+_MECHANISM_AWAITING_SEED: set[str] = set()
 
 
 def test_flag_response_is_retired_with_a_named_successor() -> None:
@@ -67,19 +74,21 @@ def test_flag_response_is_retired_with_a_named_successor() -> None:
     assert "fail-closed" in rationale
 
 
-def test_trust_boundary_is_not_claimed_as_a_seeded_product_path() -> None:
-    """The ledger must name the missing catalog seed, not an import edge.
+def test_trust_boundary_is_on_the_microvm_production_path() -> None:
+    """trust_boundary is enforced where the real sandbox workloads run.
 
-    ``check-reachability.py`` treats trust_boundary as reachable because
-    ``maistro.tools.sandbox.server`` imports it, and that module's only
-    production import is the server's shutdown cleanup. A rationale that said
-    "connected" would turn an import edge into a product path — the exact
-    construction-vs-enforcement gap #2315 exists to close.
+    Round 17 wired trust_boundary onto the MicroVM execution path:
+    ``MicroVMSandbox`` mints a ``PermissionGrant`` through the one factory
+    at construction and checks it on every ``exec()`` call, so an expired
+    or workspace-mismatched grant refuses the command (fail-closed) before
+    reaching the VMM launcher.  The MCP server path remains unseeded
+    (filesystem-local catalog, #29), but the production harness execution
+    path now goes through the trust boundary.
     """
     rationale = str(_group("security-unenforced-controls")["rationale"])
-    assert "maistro.tools.sandbox.server" in rationale
-    assert "unseeded" in rationale or "no shipped catalog" in rationale
-    assert "#29" in rationale
+    # The ledger must name both enforcement paths.
+    assert "MicroVMSandbox" in rationale or "microvm" in rationale.lower()
+    assert "create_grant_for_task" in rationale
 
 
 def test_auth_backends_split_live_selector_from_retired_legacy_backends() -> None:
