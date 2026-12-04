@@ -20,6 +20,19 @@ It also verifies the daemon applied the profile ceiling verbatim
 count and the Docker daemon stayed healthy. Evidence is printed as JSON and
 can be saved with ``--output`` for the release soak record.
 
+The record carries all three resource floors, not only the deployment one
+(#75): beside ``ceiling`` (what the container boundary enforces) it resolves
+``resource_floors.application`` and ``resource_floors.admission`` from the
+same service's ``environment`` through the engine's own ``Settings`` defaults
+and ``validate_resource_policy`` -- the startup check -- so a profile whose
+environment would be refused at startup, or that would run below a declared
+floor, fails the soak closed instead of being certified. A policy knob the
+profile leaves unset is the shipped default. A knob written as a Compose
+``${...}`` reference, a bare host pass-through, or read from ``env_file``
+cannot be resolved from the profile alone, so -- exactly as the Compose gate
+refuses an interpolated ``mem_limit`` -- the driver refuses it rather than
+guess what the daemon would apply.
+
 Exit codes: ``0`` containment proven, ``1`` policy or containment failure,
 ``77`` no Docker/Podman daemon (skipped, not failed).
 """
@@ -37,6 +50,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from pydantic import TypeAdapter, ValidationError
 
 ROOT = Path(__file__).resolve().parents[1]
 GATE_SCRIPT = ROOT / "scripts" / "check-compose-resources.py"
@@ -81,6 +95,32 @@ class PolicyError(Exception):
     """The requested service does not carry a finite, in-policy ceiling."""
 
 
+#: The governed application and admission floors the engine reads from its
+#: environment, as (env var, ``Settings`` field). Values come from the shipped
+#: ``Settings`` default unless the profile's service sets the variable, which
+#: is the same resolution a container boot performs. The env var is the field
+#: name upper-cased because ``Settings`` declares no prefix or alias.
+APPLICATION_KNOBS: tuple[tuple[str, str], ...] = (
+    ("MAX_REQUEST_BODY_BYTES", "max_request_body_bytes"),
+    ("MAX_WEBHOOK_BODY_BYTES", "max_webhook_body_bytes"),
+    ("RATE_LIMIT_PER_MINUTE", "rate_limit_per_minute"),
+    ("RATE_LIMIT_BURST", "rate_limit_burst"),
+    ("CIRCUIT_BREAKER_FAILURE_THRESHOLD", "circuit_breaker_failure_threshold"),
+    ("CIRCUIT_BREAKER_RECOVERY_TIMEOUT_S", "circuit_breaker_recovery_timeout_s"),
+)
+ADMISSION_KNOBS: tuple[tuple[str, str], ...] = (
+    ("MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL", "max_active_root_runs_per_principal"),
+    ("MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE", "max_active_root_runs_per_workspace"),
+)
+#: Opt-in system-wide ceiling: unset is the baseline, so it is reported but is
+#: not a floor. Reported in the shape ``/health/ready`` uses.
+SYSTEM_KNOB = ("MAX_ACTIVE_ROOT_RUNS_SYSTEM", "max_active_root_runs_system")
+OVERRIDE_KNOB = ("ALLOW_UNSAFE_RESOURCE_OVERRIDES", "allow_unsafe_resource_overrides")
+POLICY_KNOBS = frozenset(
+    env for env, _ in (*APPLICATION_KNOBS, *ADMISSION_KNOBS, SYSTEM_KNOB, OVERRIDE_KNOB)
+)
+
+
 @dataclass(frozen=True)
 class Ceiling:
     """The four enforceable containment values replayed onto the daemon."""
@@ -114,6 +154,18 @@ def _load_gate() -> Any:
     return module
 
 
+def _load_service(profile: Path, service: str) -> dict[str, Any]:
+    """Return the raw service mapping of a shipped profile, or fail closed."""
+    if not profile.is_file():
+        raise PolicyError(f"profile {profile} does not exist")
+    document = yaml.safe_load(profile.read_text(encoding="utf-8"))
+    services = document.get("services", {}) if isinstance(document, dict) else {}
+    raw = services.get(service)
+    if not isinstance(raw, dict):
+        raise PolicyError(f"{profile}: service {service!r} not found")
+    return raw
+
+
 def load_ceiling(profile: Path, service: str) -> Ceiling:
     """Return the enforceable ceiling of ``service`` or fail closed.
 
@@ -122,13 +174,7 @@ def load_ceiling(profile: Path, service: str) -> Ceiling:
     declared safety ranges.
     """
     gate = _load_gate()
-    if not profile.is_file():
-        raise PolicyError(f"profile {profile} does not exist")
-    document = yaml.safe_load(profile.read_text(encoding="utf-8"))
-    services = document.get("services", {}) if isinstance(document, dict) else {}
-    raw = services.get(service)
-    if not isinstance(raw, dict):
-        raise PolicyError(f"{profile}: service {service!r} not found")
+    raw = _load_service(profile, service)
     findings = [finding.render() for finding in gate._check_service(service, raw, profile)]
     if findings:
         raise PolicyError(f"{profile}: {service} is out of policy: " + "; ".join(findings))
@@ -138,6 +184,98 @@ def load_ceiling(profile: Path, service: str) -> Ceiling:
     cpus = gate._finite_number(raw.get("cpus"))
     assert memory and swap and pids and cpus  # guaranteed by the gate check above
     return Ceiling(memory_bytes=memory, swap_bytes=swap, pids_limit=pids, cpus=cpus)
+
+
+def _policy_environment(raw_service: dict[str, Any], where: str) -> dict[str, str]:
+    """The policy knobs the service sets, as env var -> literal value.
+
+    Only ``POLICY_KNOBS`` matter; other environment entries are ignored. A
+    knob the daemon would resolve from somewhere other than the profile -- an
+    ``env_file``, a bare pass-through name, or a ``${...}`` interpolation -- is
+    refused: the evidence must say what the stack enforces, and the driver
+    cannot read the daemon host's environment or the project's ``.env``. Knob
+    names are normalized to upper case because ``Settings`` resolves its
+    environment case-insensitively; a mixed-case declaration must certify
+    exactly what the engine would read.
+    """
+    if raw_service.get("env_file"):
+        raise PolicyError(f"{where}: reads env_file; its resource floors cannot be resolved")
+    raw_env = raw_service.get("environment")
+    entries: list[str]
+    if raw_env is None:
+        entries = []
+    elif isinstance(raw_env, dict):
+        entries = [f"{key}={value}" for key, value in raw_env.items()]
+    elif isinstance(raw_env, list) and all(isinstance(item, str) for item in raw_env):
+        entries = list(raw_env)
+    else:
+        raise PolicyError(f"{where}: environment is not a Compose mapping or list")
+    resolved: dict[str, str] = {}
+    for entry in entries:
+        name, separator, value = entry.partition("=")
+        name = name.strip().upper()
+        if name not in POLICY_KNOBS:
+            continue
+        if not separator:
+            raise PolicyError(f"{where}: {name} is a host pass-through, not a profile value")
+        if "${" in value:
+            raise PolicyError(f"{where}: {name} is interpolated ({value!r}), not a profile value")
+        resolved[name] = value
+    return resolved
+
+
+def resolve_profile_floors(raw_service: dict[str, Any], where: str) -> dict[str, Any]:
+    """Resolve the application and admission floors the service would enforce.
+
+    Each governed knob takes the profile's value when it sets one and the
+    engine's shipped ``Settings`` default otherwise, parsed the way
+    ``Settings`` parses environment strings. The result goes through
+    ``validate_resource_policy`` -- the same check that refuses to start a
+    process configured below a declared floor without the explicit unsafe
+    override -- so a weakening profile fails the soak closed here rather than
+    being certified as release evidence. The system-wide admission ceiling is
+    opt-in: unset is the baseline, so it is validated for coherence only.
+    """
+    # Imported lazily: the ceiling half of the driver stays stdlib + yaml.
+    from maistro.config.settings import Settings
+    from maistro.security.resource_policy import EffectiveResourcePolicy, validate_resource_policy
+
+    configured = _policy_environment(raw_service, where)
+
+    def value(env: str, field: str, kind: type) -> Any:
+        if env in configured:
+            try:
+                return TypeAdapter(kind).validate_python(configured[env])
+            except ValidationError as exc:
+                raise PolicyError(
+                    f"{where}: {env}={configured[env]!r} is not a valid {kind.__name__}: {exc}"
+                ) from exc
+        return Settings.model_fields[field].default
+
+    floors: dict[str, Any] = {}
+    for env, field in (*APPLICATION_KNOBS, *ADMISSION_KNOBS):
+        kind = float if field == "circuit_breaker_recovery_timeout_s" else int
+        floors[field] = value(env, field, kind)
+    unsafe = bool(value(*OVERRIDE_KNOB, bool))
+    system = value(*SYSTEM_KNOB, int)
+    if system is not None and system < 1:
+        raise PolicyError(f"{where}: {SYSTEM_KNOB[0]}={system!r} must be positive")
+    policy = EffectiveResourcePolicy(unsafe_overrides_enabled=unsafe, **floors)
+    try:
+        validate_resource_policy(policy)
+    except ValueError as exc:
+        raise PolicyError(f"{where}: would be refused at startup: {exc}") from exc
+    application = {field: getattr(policy, field) for _, field in APPLICATION_KNOBS}
+    admission = {
+        "per_principal": policy.max_active_root_runs_per_principal,
+        "per_workspace": policy.max_active_root_runs_per_workspace,
+        "system": system,
+    }
+    return {
+        "application": application,
+        "admission": admission,
+        "unsafe_overrides_enabled": unsafe,
+    }
 
 
 def docker_run_args(
@@ -414,8 +552,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         return EXIT_SKIP
 
+    profile = args.profile.resolve()
     try:
-        ceiling = load_ceiling(args.profile.resolve(), args.service)
+        ceiling = load_ceiling(profile, args.service)
+        floors = resolve_profile_floors(
+            _load_service(profile, args.service), f"{profile}: service {args.service!r}"
+        )
     except PolicyError as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return EXIT_FAIL
@@ -437,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
             "pids_limit": ceiling.pids_limit,
             "cpus": ceiling.cpus,
         },
+        "resource_floors": floors,
     }
 
     host_pids_start = host_pid_count()
