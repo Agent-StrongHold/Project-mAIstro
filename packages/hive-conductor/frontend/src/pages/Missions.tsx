@@ -325,7 +325,7 @@ export default function Missions() {
           id: threadNextId.current++,
           role: "agent",
           text: detail.includes("PM POC")
-            ? `${detail} Restart Hive with HIVE_POC_MODE=pm.`
+            ? `${detail} Restart the app with HIVE_POC_MODE=pm.`
             : detail,
           ts: Date.now(),
         },

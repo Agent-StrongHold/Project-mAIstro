@@ -7,10 +7,10 @@ import { expect, test, type Page } from "@playwright/test";
 // wizard's states. The curated fallback list must never be presented as
 // successfully discovered gateway state.
 
-async function gotoHiveStep(page: Page) {
+async function gotoWorkspaceStep(page: Page) {
   await mockBaseline(page);
   await page.goto("/");
-  await expect(page.getByText("🐝 Hive Conductor")).toBeVisible({ timeout: 10000 });
+  await expect(page.getByText("🎼 Maistro Conductor")).toBeVisible({ timeout: 10000 });
 }
 
 function mockModels(page: Page, respond: () => { status: number; body: string } | null) {
@@ -36,6 +36,25 @@ async function mockBaseline(page: Page) {
   await page.route("**/v1/setup/presets", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ presets: {} }) }),
   );
+  // The wizard seeds account defaults from the first-run declaration (#443);
+  // without a backend there is no declaration and the SPA refuses to invent
+  // one, so the Accounts step could never satisfy its own gate. Serve the
+  // declaration here — pinned to the defaults the backend serves — and assert
+  // the conductor-name default while at it (#2671: the served copy is the
+  // orchestra vocabulary).
+  await page.route("**/v1/setup/questions", async (route) => {
+    const questions = {
+      admin_username: { key: "admin_username", label: "Admin username", default: "maistro-admin", required: false },
+      user_username: { key: "user_username", label: "Daily user username", default: "maistro-user", required: false },
+      admin_password: { key: "admin_password", label: "Admin password", default: null, required: true },
+      user_password: { key: "user_password", label: "Daily user password", default: null, required: true },
+      hardware_preset: { key: "hardware_preset", label: "Hardware preset", default: "auto", required: false },
+      optional_modules: { key: "optional_modules", label: "Optional modules", default: ["crypto_identity"], required: false },
+      conductor_name: { key: "conductor_name", label: "Conductor name", default: "Maistro Conductor", required: false },
+      default_model: { key: "default_model", label: "Router model", default: null, required: false },
+    };
+    return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ kind: "first_run_questions", questions }) });
+  });
   await page.route("**/health", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ identity: { status: "operational" } }) }),
   );
@@ -44,7 +63,11 @@ async function mockBaseline(page: Page) {
 test.describe("Setup wizard — gateway model discovery", () => {
   test("successful discovery shows the gateway catalog as verified", async ({ page }) => {
     await mockModels(page, () => ({ status: 200, body: JSON.stringify({ models: ["gw-alpha", "gw-beta"], discovered: true, source: "gateway", error: null }) }));
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
+
+    // The wizard seeds the conductor-name default from the served declaration
+    // (#443/#2671): the orchestra copy, not the retired branding.
+    await expect(page.locator('input[placeholder="Maistro Conductor"]')).toHaveValue("Maistro Conductor");
 
     const status = page.getByTestId("model-discovery-status");
     await expect(status).toContainText("2 models discovered from the gateway");
@@ -52,13 +75,13 @@ test.describe("Setup wizard — gateway model discovery", () => {
     await expect(page.locator("#setup-router-model")).toHaveValue(/gw-(alpha|beta)/);
     // …so no unverified acknowledgement is required and next is enabled.
     await expect(page.getByTestId("unverified-ack")).toHaveCount(0);
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeEnabled();
   });
 
   test("an auth failure is distinguishable and blocks next until acknowledged", async ({ page }) => {
     await mockModels(page, () => ({ status: 401, body: JSON.stringify({ detail: "Not authenticated" }) }));
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
 
     const alert = page.getByTestId("model-error-auth");
     await expect(alert).toContainText("Gateway authentication failed");
@@ -67,7 +90,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     await expect(page.locator("#setup-router-model")).not.toBeEmpty();
     // …but never as verified state: retry is offered and next stays locked.
     await expect(page.getByTestId("model-retry")).toBeVisible();
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
 
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
@@ -86,7 +109,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     ];
     for (const c of cases) {
       await mockModels(page, c.respond);
-      await gotoHiveStep(page);
+      await gotoWorkspaceStep(page);
       await expect(page.getByTestId(c.testid)).toContainText(c.text);
       await expect(page.getByTestId("model-retry")).toBeVisible();
     }
@@ -98,7 +121,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     // mount effect only in development builds, so a production bundle under
     // any served deployment issues exactly one initial request.
     await mockModels(page, () => null);
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
 
     await expect(page.getByTestId("model-error-network")).toBeVisible();
     // Playwright matches routes most-recent-first, so this handler serves
@@ -119,11 +142,11 @@ test.describe("Setup wizard — gateway model discovery", () => {
 
   test("manual entry requires the unverified acknowledgement", async ({ page }) => {
     await mockModels(page, () => ({ status: 200, body: JSON.stringify({ models: ["gw-alpha"], discovered: true, source: "gateway", error: null }) }));
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
 
     await page.getByTestId("model-manual-toggle").click();
     await expect(page.getByTestId("model-discovery-status")).toContainText("UNVERIFIED");
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
 
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
@@ -141,7 +164,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
       body: JSON.stringify({ models: ["stored-default"], discovered: false, source: "stored_default", error: { kind, message } }),
     });
     await mockModels(page, () => notDiscovered("not_configured", "No LLM gateway is configured; the stored default is the only known-good model."));
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
 
     const status = page.getByTestId("model-discovery-status");
     await expect(status).toContainText("UNVERIFIED");
@@ -151,7 +174,7 @@ test.describe("Setup wizard — gateway model discovery", () => {
     // curated suggestions and from a discovered catalog.
     await expect(page.getByTestId("model-cached-default")).toContainText("stored-default");
     await expect(page.getByTestId("model-retry")).toBeVisible();
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await expect(page.locator("button", { hasText: "next" })).toBeDisabled();
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
     await expect(page.locator("button", { hasText: "next" })).toBeEnabled();
@@ -165,9 +188,9 @@ test.describe("Setup wizard — gateway model discovery", () => {
 
   test("the confirm step marks an unverified router model", async ({ page }) => {
     await mockModels(page, () => ({ status: 401, body: JSON.stringify({ detail: "Not authenticated" }) }));
-    await gotoHiveStep(page);
+    await gotoWorkspaceStep(page);
 
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await page.getByTestId("unverified-ack").getByRole("checkbox").check();
     await page.locator("button", { hasText: "next" }).click();
     // Hardware step: no presets are served by the bare dev server, so next

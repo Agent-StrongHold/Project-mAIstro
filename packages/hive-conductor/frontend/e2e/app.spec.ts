@@ -1,10 +1,10 @@
 import { test, expect } from "./fixtures";
 
 test.describe("App Shell", () => {
-  test("has icon sidebar with bee emoji", async ({ page }) => {
+  test("has icon sidebar", async ({ page }) => {
     await page.goto("/chat");
-    const bee = page.locator(".icon-sidebar").first();
-    await expect(bee).toBeVisible({ timeout: 10000 });
+    const sidebar = page.locator(".icon-sidebar").first();
+    await expect(sidebar).toBeVisible({ timeout: 10000 });
   });
 
   test("sidebar navigation links work", async ({ page }) => {
@@ -18,7 +18,7 @@ test.describe("App Shell", () => {
 test.describe("Chat Page", () => {
   test("shows chat empty state with suggestions", async ({ page }) => {
     await page.goto("/chat");
-    await expect(page.locator("text=Hive Conductor").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("text=Maistro Conductor").first()).toBeVisible({ timeout: 10000 });
   });
 
   test("has message input", async ({ page }) => {
@@ -138,7 +138,7 @@ test.describe("Design System", () => {
     }
   });
 
-  test("honeycomb dot pattern on background", async ({ page }) => {
+  test("background dot pattern renders", async ({ page }) => {
     await page.goto("/chat");
     const shell = page.locator(".app-shell").first();
     await expect(shell).toBeVisible({ timeout: 10000 });

@@ -35,8 +35,12 @@ DEFAULT_DAILY_DRIVER_USERNAME: str = "maistro-user"
 #: The SPA offers the choice but defaults to the same value, so the default is
 #: one declaration rather than two silent restatements (#443 AC-2/DOD-2).
 DEFAULT_HARDWARE_PRESET: str = "auto"
-#: Human-readable conductor display name.
-DEFAULT_CONDUCTOR_NAME: str = "Hive Conductor"
+#: Human-readable conductor display name. #2671: the owner retired the bee
+#: theme ("we went full orchestra theme"), so the default carries the
+#: README-ratified product vocabulary — the Maistro family name plus this
+#: app's Conductor identity (README: the "Agent Conductor" app) — not the
+#: retired bee branding.
+DEFAULT_CONDUCTOR_NAME: str = "Maistro Conductor"
 #: Default crypto profile — the terminal wizard's default and the SPA's mapping
 #: seed both come from here (#443 AC-6: crypto-profile mapping).
 DEFAULT_CRYPTO_PROFILE: CryptoProfile = "distributed_identity_root"
