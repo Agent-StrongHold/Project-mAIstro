@@ -891,7 +891,7 @@ PM_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "project_composition_context",
-            "description": "Get the current Project's composition context (#2556): the authorized Project, the module manifest you may instantiate (goal-tracker, backlog-board, approval-queue, creative-studio, run-lens, conversation, attention, note), the canonical resource references visible from the Project, the durable layout with its revision, and recorded module preferences (dismiss/more/less). Use this before composing. No parameters: the Project comes from the turn's context, never from your arguments.",
+            "description": "Get the current Project's composition context (#2556): the authorized Project, the module manifest you may instantiate (goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note), the canonical resource references visible from the Project, the durable layout with its revision, and recorded module preferences (dismiss/more/less). Use this before composing. No parameters: the Project comes from the turn's context, never from your arguments.",
             "parameters": {"type": "object", "properties": {}},
         },
     },
@@ -899,7 +899,7 @@ PM_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "compose_project_adaptive",
-            "description": "Compose the current Project's unpinned widget space (#2556). Pass the widget instances to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, module?, position, size?, resource_type?, resource_id?, reason?}. kind: goals, backlog, runs, chat, design, attention, note. module: goal-tracker, backlog-board, approval-queue, creative-studio, run-lens, conversation, attention, note. Always give each region a reason grounded in the Project's own evidence.",
+            "description": "Compose the current Project's unpinned widget space (#2556). Pass the widget instances to show; the user's pinned regions are never touched, and a payload that tries to pin, unpin, move or drop one is refused. Each region: {id, kind, module?, position, size?, resource_type?, resource_id?, reason?}. kind: goals, backlog, runs, chat, design, attention, note. module: goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note (use project_composition_context for the authoritative manifest). Always give each region a reason grounded in the Project's own evidence.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -915,7 +915,7 @@ PM_TOOLS: list[dict[str, Any]] = [
                                 },
                                 "module": {
                                     "type": "string",
-                                    "description": "goal-tracker, backlog-board, approval-queue, creative-studio, run-lens, conversation, attention, note",
+                                    "description": "goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note",
                                 },
                                 "position": {"type": "integer"},
                                 "size": {"type": "string"},
@@ -952,7 +952,7 @@ PM_TOOLS: list[dict[str, Any]] = [
                 "properties": {
                     "module": {
                         "type": "string",
-                        "description": "goal-tracker, backlog-board, approval-queue, creative-studio, run-lens, conversation, attention, note",
+                        "description": "goal-list, backlog-list, run-list, run-card, design-surface, chat-sessions, attention-inbox, note",
                     },
                     "preference": {
                         "type": "string",

@@ -292,6 +292,46 @@ def test_a_compose_payload_touching_pinned_space_is_refused(payload: list[HomeRe
     assert after.layout == before.layout
 
 
+def test_a_compose_never_moves_a_pinned_position() -> None:
+    """A pinned region *behind* unpinned ones keeps its stored position.
+
+    Re-ranking the combined list would drag it toward 0 as the Agent drops or
+    fills the unpinned space ahead of it — but the pinned position is the
+    user's, not the Agent's to renumber: only the adaptive regions re-rank,
+    into the slots the pinned positions leave free.
+    """
+    home_layouts.save_layout(
+        "ws-pinned-pos",
+        HomeLayout(
+            regions=[
+                _region("r-runs", "runs", pinned=False, position=0),
+                _region("r-lens", "backlog", pinned=False, position=1),
+                _region("r-goals", "goals", pinned=True, position=2),
+            ]
+        ),
+    )
+
+    # Composing into the unpinned space keeps the payload's own visual order
+    # and leaves the pinned region exactly where the user put it.
+    record = home_layouts.compose_adaptive(
+        "ws-pinned-pos",
+        [
+            _region("agent-second", "backlog", position=9),
+            _region("agent-first", "runs", position=0),
+        ],
+    )
+    assert [(r.id, r.position) for r in record.layout.regions] == [
+        ("agent-first", 0),
+        ("agent-second", 1),
+        ("r-goals", 2),
+    ]
+
+    # An empty compose then drops the unpinned space and still must not drag
+    # the pinned region toward the front.
+    record = home_layouts.compose_adaptive("ws-pinned-pos", [])
+    assert [(r.id, r.position) for r in record.layout.regions] == [("r-goals", 2)]
+
+
 def test_pinning_100_percent_leaves_the_agent_nothing_to_compose() -> None:
     home_layouts.save_layout(
         "ws-full-pin",

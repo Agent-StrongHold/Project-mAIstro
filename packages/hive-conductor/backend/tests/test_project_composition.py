@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from services import home_layouts, project_composition
+from services import composition_modules, home_layouts, project_composition
 from services.home_layouts import (
     HomeLayout,
     HomeRegion,
@@ -134,10 +134,10 @@ def test_two_projects_in_one_workspace_never_share_a_layout() -> None:
     b = _child(projects, ws, a, "second")
 
     project_composition.save_layout(
-        ws, a, HomeLayout(regions=[_region("a-goals", "goals", module="goal-tracker")])
+        ws, a, HomeLayout(regions=[_region("a-goals", "goals", module="goal-list")])
     )
     project_composition.save_layout(
-        ws, b, HomeLayout(regions=[_region("b-design", "design", module="creative-studio")])
+        ws, b, HomeLayout(regions=[_region("b-design", "design", module="design-surface")])
     )
 
     assert [r.id for r in project_composition.load(ws, a).layout.regions] == ["a-goals"]
@@ -212,7 +212,7 @@ def _partially_pinned(ws: str, project: str) -> None:
         project,
         HomeLayout(
             regions=[
-                _region("r-goals", "goals", pinned=True, module="goal-tracker", position=0),
+                _region("r-goals", "goals", pinned=True, module="goal-list", position=0),
                 _region("r-backlog", "backlog", pinned=True, position=1),
                 _region("r-runs", "runs", pinned=False, position=2),
             ]
@@ -251,14 +251,14 @@ def test_compose_keeps_pinned_space_and_owns_the_unpinned_composition() -> None:
     ws, project = "ws-pin4", "proj-pin4"
     _partially_pinned(ws, project)
     record = project_composition.compose_adaptive(
-        ws, project, [_region("a-lens", "attention", module="attention", position=0)]
+        ws, project, [_region("a-lens", "attention", module="attention-inbox", position=0)]
     )
     by_id = {r.id: r for r in record.layout.regions}
     assert by_id["r-goals"].pinned is True
     assert by_id["r-backlog"].pinned is True
     # The unpinned region the user left is gone: the Agent owns that space.
     assert "r-runs" not in by_id
-    assert by_id["a-lens"].module == "attention"
+    assert by_id["a-lens"].module == "attention-inbox"
 
 
 # ---------------------------------------------------------------------------
@@ -282,19 +282,55 @@ def test_the_manifest_is_bounded_and_first_party() -> None:
     """The modules the Agent can name are exactly the published ones, each
     bound to a region kind the composition vocabulary already validates."""
     assert set(project_composition.PROJECT_MODULES) == {
-        "goal-tracker",
-        "backlog-board",
-        "approval-queue",
-        "creative-studio",
-        "run-lens",
-        "conversation",
-        "attention",
+        "goal-list",
+        "backlog-list",
+        "run-card",
+        "design-surface",
+        "run-list",
+        "chat-sessions",
+        "attention-inbox",
         "note",
     }
     for module in project_composition.PROJECT_MODULES.values():
         assert module["kind"] in home_layouts.REGION_KINDS
         assert module["representations"]
         assert module["description"]
+
+
+def test_the_manifest_is_the_canonical_registry_vocabulary() -> None:
+    """The Project host mints no second catalog.
+
+    Every module it offers is a registered first-party module (#2552), at the
+    build's version, projecting the same kind — so a row composed through
+    Home, the granular Project controls (#2554) or the Agent names one
+    identity, and there is no translation layer to drift.
+    """
+    registered = {spec["module_id"] for spec in composition_modules.list_modules()}
+    assert set(project_composition.PROJECT_MODULES) <= registered
+    for module_id, entry in project_composition.PROJECT_MODULES.items():
+        spec = composition_modules.resolve(module_id)
+        assert spec.version == composition_modules.VERSION
+        assert spec.kind == entry["kind"]
+
+
+def test_the_project_layout_lives_in_the_one_home_layouts_store() -> None:
+    """One durable authority for both hosts: a Project write is a row in the
+    `home_layouts` store under the project scope key, readable by the same
+    scope functions Home uses — never a second `project_layouts` store."""
+    ws, project = "ws-one-store", "proj-one-store"
+    saved = project_composition.save_layout(
+        ws, project, HomeLayout(regions=[_region("r1", "goals", module="goal-list")])
+    )
+    scope = home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=project)
+    from_store = home_layouts.load_scope(scope)
+    assert from_store.revision == saved.revision == 1
+    assert from_store.layout == project_composition.load(ws, project).layout
+    assert project_composition._key(ws, project) in home_layouts._store()
+    # A Project tab's untouched default is empty, and Home's default is not
+    # leaked into it through the shared store.
+    fresh = project_composition.effective("ws-one-store", "proj-never-saved")
+    assert fresh.revision == 0
+    assert fresh.layout.regions == []
 
 
 # ---------------------------------------------------------------------------
@@ -313,18 +349,19 @@ def test_a_saved_composition_survives_the_store_being_closed_and_reopened(
     from maistro.state import PersistedStore, State
 
     db = tmp_path / "project-state.db"
+    original_store = home_layouts._store
 
     first = State(db_path=str(db))
     persisted = PersistedStore(first)
     persisted.initialize()
-    before = JsonStore("project_layouts", persisted)
+    before = JsonStore(home_layouts.STORE_NAME, persisted)
     before.initialize()
-    monkeypatch.setattr(project_composition, "_store", lambda: before)
+    monkeypatch.setattr(home_layouts, "_store", lambda: before)
 
     saved = project_composition.save_layout(
         "ws-durable",
         "proj-durable",
-        HomeLayout(regions=[_region("keep-me", "goals", module="goal-tracker", pinned=True)]),
+        HomeLayout(regions=[_region("keep-me", "goals", module="goal-list", pinned=True)]),
     )
     assert saved.revision == 1
     first.flush()
@@ -333,18 +370,20 @@ def test_a_saved_composition_survives_the_store_being_closed_and_reopened(
     second = State(db_path=str(db))
     reopened = PersistedStore(second)
     reopened.initialize()
-    after = JsonStore("project_layouts", reopened)
+    after = JsonStore(home_layouts.STORE_NAME, reopened)
     after.initialize()
-    monkeypatch.setattr(project_composition, "_store", lambda: after)
+    monkeypatch.setattr(home_layouts, "_store", lambda: after)
     try:
         record = project_composition.load("ws-durable", "proj-durable")
     finally:
         second.close()
+        # Hand the autouse cleanup fixture a live store, not this closed one.
+        monkeypatch.setattr(home_layouts, "_store", original_store)
 
     assert record.revision == 1
     regions = {r.id: r for r in record.layout.regions}
     assert regions["keep-me"].pinned is True
-    assert regions["keep-me"].module == "goal-tracker"
+    assert regions["keep-me"].module == "goal-list"
 
 
 # ---------------------------------------------------------------------------
@@ -356,7 +395,7 @@ def test_preferences_validate_module_and_direction() -> None:
     with pytest.raises(project_composition.ModulePreferenceError):
         project_composition.record_module_preference("ws", "p", "crypto-widget", "more", actor="u")
     with pytest.raises(project_composition.ModulePreferenceError):
-        project_composition.record_module_preference("ws", "p", "goal-tracker", "always", actor="u")
+        project_composition.record_module_preference("ws", "p", "goal-list", "always", actor="u")
 
 
 def test_preferences_are_per_project_and_count_repetitions() -> None:
@@ -365,21 +404,19 @@ def test_preferences_are_per_project_and_count_repetitions() -> None:
     _root(projects, "ws-pref2")
 
     project_composition.record_module_preference(
-        "ws-pref", "p1", "backlog-board", "less", actor="user-9", reason="not our workflow"
+        "ws-pref", "p1", "backlog-list", "less", actor="user-9", reason="not our workflow"
     )
-    project_composition.record_module_preference(
-        "ws-pref", "p1", "backlog-board", "less", actor="u"
-    )
-    project_composition.record_module_preference("ws-pref", "p2", "goal-tracker", "more", actor="u")
+    project_composition.record_module_preference("ws-pref", "p1", "backlog-list", "less", actor="u")
+    project_composition.record_module_preference("ws-pref", "p2", "goal-list", "more", actor="u")
 
     p1 = project_composition.module_preferences("ws-pref", "p1")
-    assert p1["backlog-board"]["preference"] == "less"
-    assert p1["backlog-board"]["count"] == 2
-    assert p1["backlog-board"]["reason"] == "not our workflow"
-    assert p1["backlog-board"]["last_at"]
+    assert p1["backlog-list"]["preference"] == "less"
+    assert p1["backlog-list"]["count"] == 2
+    assert p1["backlog-list"]["reason"] == "not our workflow"
+    assert p1["backlog-list"]["last_at"]
     # The other Project in the same Workspace is untouched.
-    assert "goal-tracker" in project_composition.module_preferences("ws-pref", "p2")
-    assert "backlog-board" not in project_composition.module_preferences("ws-pref", "p2")
+    assert "goal-list" in project_composition.module_preferences("ws-pref", "p2")
+    assert "backlog-list" not in project_composition.module_preferences("ws-pref", "p2")
     # Another Workspace is untouched.
     assert project_composition.module_preferences("ws-pref2", "p1") == {}
 
@@ -433,24 +470,24 @@ async def test_context_carries_this_project_only(scoped_projects: tuple[Any, Any
     other = _child(projects, ws, root, "sibling")
 
     project_composition.save_layout(
-        ws, root, HomeLayout(regions=[_region("root-goals", "goals", module="goal-tracker")])
+        ws, root, HomeLayout(regions=[_region("root-goals", "goals", module="goal-list")])
     )
     project_composition.save_layout(
         ws, other, HomeLayout(regions=[_region("other-design", "design", pinned=True)])
     )
-    project_composition.record_module_preference(ws, root, "goal-tracker", "more", actor="owner-1")
+    project_composition.record_module_preference(ws, root, "goal-list", "more", actor="owner-1")
 
     context = await project_composition.composition_context("owner-1", ws, root)
     assert context.project_id == root
     assert context.is_root is True
     assert [r["id"] for r in context.regions] == ["root-goals"]
-    assert context.preferences["goal-tracker"]["preference"] == "more"
+    assert context.preferences["goal-list"]["preference"] == "more"
     assert context.revision == 1
     # The manifest is present, so the Agent can choose what it can name.
     assert {m["module_id"] for m in context.modules} == set(project_composition.PROJECT_MODULES)
     # The sibling Project's layout and preferences are absent — not empty, absent.
     assert "other-design" not in {r["id"] for r in context.regions}
-    assert "creative-studio" not in context.preferences
+    assert "design-surface" not in context.preferences
 
 
 async def test_context_refuses_what_authorization_refuses(
@@ -506,7 +543,7 @@ async def test_tools_refuse_without_a_turn_binding(
     # preference recording — the refusal names the missing context, not the
     # module the model asked about.
     preference = await chat_completion._tool_record_project_module_preference(
-        {"module": "goal-tracker", "preference": "more"}, "owner-1", None
+        {"module": "goal-list", "preference": "more"}, "owner-1", None
     )
     assert preference["recorded"] is False
     assert "no authorized Project context" in preference["error"]
@@ -524,14 +561,14 @@ async def test_compose_tool_and_route_land_in_the_same_durable_row(
                 {
                     "id": "goal-widget",
                     "kind": "goals",
-                    "module": "goal-tracker",
+                    "module": "goal-list",
                     "position": 0,
                     "reason": "three active Goals give it evidence",
                 },
                 {
                     "id": "approval-widget",
                     "kind": "runs",
-                    "module": "approval-queue",
+                    "module": "run-card",
                     "position": 1,
                     "reason": "a Run is paused awaiting settlement",
                 },
@@ -590,17 +627,17 @@ async def test_preference_tool_records_through_the_canonical_service(
     from services import chat_completion
 
     result = await chat_completion._tool_record_project_module_preference(
-        {"module": "backlog-board", "preference": "less", "reason": "team tracks work in Runs"},
+        {"module": "backlog-list", "preference": "less", "reason": "team tracks work in Runs"},
         "owner-1",
         None,
     )
     assert result["recorded"] is True
     stored = project_composition.module_preferences(ws, root)
-    assert stored["backlog-board"]["preference"] == "less"
-    assert stored["backlog-board"]["reason"] == "team tracks work in Runs"
+    assert stored["backlog-list"]["preference"] == "less"
+    assert stored["backlog-list"]["reason"] == "team tracks work in Runs"
 
     bad = await chat_completion._tool_record_project_module_preference(
-        {"module": "backlog-board", "preference": "ban"}, "owner-1", None
+        {"module": "backlog-list", "preference": "ban"}, "owner-1", None
     )
     assert bad["recorded"] is False
 
@@ -652,7 +689,7 @@ def test_the_canonical_key_refuses_malformed_ids() -> None:
     """`:` is the namespace separator of the durable key: an id carrying one
     (or an empty one) must be refused at the door, never mangled into a key
     that collides with another Project's row."""
-    assert project_composition._key("ws-9", "proj-9") == "ws-9:proj-9"
+    assert project_composition._key("ws-9", "proj-9") == "project:ws-9:proj-9"
     for workspace_id, project_id in (
         ("ws-9", "evil:proj"),
         ("ws:evil", "proj-9"),
@@ -726,7 +763,7 @@ async def test_authorize_denies_when_the_store_rejects_the_lookup(
 def test_an_unreadable_saved_layout_degrades_to_empty() -> None:
     """A corrupted durable row is a preference loss, not a broken Project tab:
     the read serves empty and says so, instead of raising out of the read."""
-    project_composition.layout_store["ws-corrupt:proj-corrupt"] = {"revision": "not-an-int"}
+    home_layouts._store()["project:ws-corrupt:proj-corrupt"] = {"revision": "not-an-int"}
     record = project_composition.load("ws-corrupt", "proj-corrupt")
     assert record.revision == 0
     assert record.layout.regions == []
@@ -742,8 +779,8 @@ def test_a_refused_write_is_a_persistence_failure_not_a_silent_ok(
         def __setitem__(self, key: str, value: Any) -> None:
             raise OSError("simulated store refusal")
 
-    monkeypatch.setattr(project_composition, "_store", lambda: _RefusingStore())
-    with pytest.raises(project_composition.LayoutPersistenceError, match="refused the write"):
+    monkeypatch.setattr(home_layouts, "_store", lambda: _RefusingStore())
+    with pytest.raises(home_layouts.LayoutPersistenceError, match="refused the write"):
         project_composition.save_layout("ws-ref", "proj-ref", HomeLayout(regions=[_region("r1")]))
 
 
@@ -762,15 +799,15 @@ def test_read_back_refuses_a_durable_row_that_diverged(
         def get_raw(self, store_name: str, key: str) -> str:
             return json.dumps(
                 {
-                    "schema_version": project_composition.SCHEMA_VERSION,
+                    "schema_version": home_layouts.SCHEMA_VERSION,
                     "revision": 99,
                     "updated_at": datetime.now(UTC).isoformat(),
                     "layout": {"regions": []},
                 }
             )
 
-    monkeypatch.setattr(project_composition, "_backend", lambda store: _DivergentBackend())
-    with pytest.raises(project_composition.LayoutPersistenceError, match="read back at revision"):
+    monkeypatch.setattr(home_layouts, "_backend", lambda store: _DivergentBackend())
+    with pytest.raises(home_layouts.LayoutPersistenceError, match="read back at revision"):
         project_composition.save_layout("ws-rb", "proj-rb", HomeLayout())
 
 
@@ -778,7 +815,7 @@ def test_the_durable_document_decoder_degrades_to_empty() -> None:
     """Backend documents are decoded defensively: absent, empty, malformed
     JSON, and a well-formed document for another schema all serve empty."""
     for document in (None, "", "{not json", '{"revision": "not-an-int"}'):
-        record = project_composition._from_document(document, "ws-d:proj-d")
+        record = home_layouts._from_document(document, "project:ws-d:proj-d")
         assert record.revision == 0
         assert record.layout.regions == []
 
@@ -935,7 +972,7 @@ async def test_a_viewer_turn_cannot_record_preferences(
     chat_completion._chat_workspace_id.set(ws)
     chat_completion._chat_project_id.set(root)
     result = await chat_completion._tool_record_project_module_preference(
-        {"module": "goal-tracker", "preference": "more"}, "viewer-3", None
+        {"module": "goal-list", "preference": "more"}, "viewer-3", None
     )
     assert result == {
         "recorded": False,
