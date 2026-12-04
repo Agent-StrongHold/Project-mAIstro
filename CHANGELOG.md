@@ -99,6 +99,24 @@ or placeholder-only section.
   `Container.strike_recovery`. `task_policy`, `trust_boundary`, and
   `flag_response` stay CONNECT-parked until honest callers exist.
 
+- **Release soak evidence records every resource floor (#75).**
+  `scripts/soak-compose-pressure.py --output` now resolves the engine's
+  application floors (request/webhook body, rate limit and burst, LLM circuit
+  breaker) and admission ceilings (active root Runs per principal and per
+  Workspace, plus the opt-in system ceiling) from the same Compose service
+  `environment` a booting container would read, through the shipped
+  `Settings` defaults and `validate_resource_policy`, and records them beside
+  the replayed deployment `ceiling` as `resource_floors.application` and
+  `resource_floors.admission`. A profile whose environment would be refused
+  at startup, or would run below a declared floor without
+  `ALLOW_UNSAFE_RESOURCE_OVERRIDES=true`, fails the driver closed before any
+  pressure run; a policy knob written as a `${...}` reference, bare host
+  pass-through, or `env_file` entry is refused rather than guessed.
+  `SECURITY.md` now lists all eight governed floors (the two admission ceilings
+  were missing), says the supported Compose profiles *do* set container
+  ceilings, and separates defaults, enforced minima, and the overrides no
+  supported profile grants.
+
 ### Changed
 
 - **Collaboration stays CONNECT / parked until A2UI (#2323).** Disposition
