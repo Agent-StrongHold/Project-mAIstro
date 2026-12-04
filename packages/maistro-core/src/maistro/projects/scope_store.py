@@ -88,6 +88,17 @@ class ProjectScopeStore(Protocol):
 
         ...
 
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project in place, preserving its scope identity."""
+
+        ...
+
     async def update_defaults(
         self,
         project_id: str,
@@ -534,6 +545,34 @@ class InMemoryProjectScopeStore:
                 "parent_project_id": parent_project_id,
                 "updated_at": datetime.now(UTC),
             }
+        )
+        self._projects[project_id] = updated
+        return updated.model_copy(deep=True)
+
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project, preserving every other identity field.
+
+        Renaming changes presentation, not structure: the Project's id,
+        parent, workspace, memberships, resources, and defaults all stay.
+        The Root Project is refused the same way `move_project` and `delete`
+        refuse it -- its name is the Workspace's own scope label, managed
+        with the Workspace, so two names for one Workspace identity cannot
+        drift apart. Authorization matches every other structure write:
+        ADMINISTER at the target Project, enforced inside the store (#1150).
+        """
+
+        project = await self._authorize_administer(project_id, principal_id)
+        if project.is_root:
+            raise ProjectIntegrityError("Root Project cannot be renamed")
+        updated = project.model_copy(
+            deep=True,
+            update={"name": name, "updated_at": datetime.now(UTC)},
         )
         self._projects[project_id] = updated
         return updated.model_copy(deep=True)
