@@ -2542,6 +2542,15 @@ jobs:
       # (#605); `--census` prints the exact counts.
       - name: convergence matrix (subsystem ownership stays current)
         run: uv run python scripts/check-convergence-matrix.py
+      # The M3-E conformance exit gate (#2557) runs as a required CI check:
+      # while quality/m3e-conformance-evidence.json honestly records
+      # exit_ready=false the gate passes, and any closure claim is verified
+      # against this tree. Naming the script in a workflow step also keeps it
+      # a root of the reachability import graph, so the lane that adds the
+      # gate does not also add unreachable debt that the two-merge
+      # authorization rule could never approve in the same branch.
+      - name: M3-E conformance exit gate (#2557; closure claims verified against the tree)
+        run: uv run python scripts/check-m3e-conformance-exit.py
 
   quality-dispositions:
     name: Quality / Reachability dispositions

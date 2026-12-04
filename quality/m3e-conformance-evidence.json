@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "issue": 2557,
+  "exit_ready": false,
+  "waiting_on": [
+    {
+      "ac": "nav-gate",
+      "issue": 2553,
+      "note": "Canonical Project navigation lands via #2553 on the #2551 contract; AppShell.tsx still carries the 20-entry legacy rail"
+    },
+    {
+      "ac": "owner-html-fixture",
+      "issue": 2558,
+      "note": "Versioned owner HTML + provenance is on DRAFT PR #2558; deterministic fixture and the screenshot/visual-diff matrix are pending"
+    },
+    {
+      "ac": "browser-journeys",
+      "issue": 1048,
+      "note": "Integrated journeys need the composition runtime (#2554), contextual hosting (#2555) and Agent composition (#2556), then production CI browser runs"
+    },
+    {
+      "ac": "composition-conformance",
+      "issue": 2554,
+      "note": "Same-resource/revision/pin/isolation conformance needs the composition runtime (#2554) and module registry (#2552)"
+    },
+    {
+      "ac": "migration-inventory",
+      "issue": 2551,
+      "note": "Module/representation/action inventory is owned by contract #2551, registry #2552 and retirement #2274"
+    },
+    {
+      "ac": "uat",
+      "issue": 2549,
+      "note": "Integrated owner UAT evidence (#2549)"
+    }
+  ],
+  "claims": {}
+}
