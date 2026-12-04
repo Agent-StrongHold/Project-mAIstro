@@ -78,8 +78,18 @@ export default function ProjectHost() {
 
   // Deep links adopt their Workspace: a link into another Workspace lands
   // there, and the tab strips re-read both axes from canonical stores.
+  // Adoption is scoped to route changes, not to activeWorkspaceId: while
+  // this host is mounted, an explicit switch (a WorkspaceTabs click, or a
+  // create/archive that re-picks the selection) moves the active Workspace
+  // while the URL still names the old one, and re-asserting the route here
+  // on every render would silently undo it. The route wins only when the
+  // route itself changes; explicit switches leave the Project instead
+  // (WorkspaceTabs navigates to Home), keeping both axes consistent.
+  const routeWorkspaceRef = useRef<string | null>(null);
   useEffect(() => {
-    if (workspaceId && activeWorkspaceId !== workspaceId) {
+    if (!workspaceId || routeWorkspaceRef.current === workspaceId) return;
+    routeWorkspaceRef.current = workspaceId;
+    if (activeWorkspaceId !== workspaceId) {
       selectWorkspace(workspaceId);
     }
   }, [workspaceId, activeWorkspaceId, selectWorkspace]);

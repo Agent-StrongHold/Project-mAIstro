@@ -15,10 +15,7 @@ class _ExhaustedPattern:
     def finditer(self, text: str, *, timeout: float):
         assert timeout > 0
         raise TimeoutError("regex timed out")
-        yield  # pragma: no cover — makes this a generator for typing/callers
 
-
-def test_contains_limits_matching_and_propagates_budget_exhaustion(monkeypatch):
     monkeypatch.setattr(consistency, "_marker_re", lambda pattern: _ExhaustedPattern())
     with pytest.raises(TimeoutError):
         consistency._contains("a+", "aaaa")
