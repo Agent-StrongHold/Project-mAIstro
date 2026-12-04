@@ -1,0 +1,89 @@
+# Staging stack composition (#2673 AC-1, AC-4).
+#
+# Why this file exists: the staging UAT stack was built from a dated side
+# worktree (`wt/staging-webui-20261128`, pinned at 14acce617c, 110 commits
+# behind develop). Nothing detected the drift, so UAT ran for days against a
+# tree that predated the Workspace route table, and every UAT finding
+# described code that no longer exists as shipped. This composition is the
+# committed antidote: `deploy/staging/staging-deploy.sh` brings it up ONLY
+# from a tree pinned to `origin/develop`'s tip (by default the shared
+# `fleet-deploy-tree` checkout), under the compose project `maistro-staging`.
+#
+# Design: every service here `extends` the trunk compose's service of the
+# same role, so staging never forks a definition it must not own — the only
+# local keys are the ratified staging names and the build-provenance stamp.
+# When the trunk-side `maistro-server` rename lands, this file shrinks to a
+# rename-only diff and eventually to `docker compose -p maistro-staging -f
+# docker-compose.yml` alone.
+#
+# Ratified vocabulary (#2673 AC-4): compose project `maistro-staging`;
+# engine service/image/container `maistro-server` (see the `maistro-server`
+# rename issue for the repo-wide package rename this staging vocabulary
+# already follows). The container_name here stays `maistro-server`, matching
+# the live stack ops flipped on 2026-12-04.
+name: maistro-staging
+
+services:
+  # Engine API under its ratified staging name. `build` context resolves
+  # relative to the extended definition's file — the pinned tree root — so
+  # what staging builds is exactly what the tree pins.
+  maistro-server:
+    extends:
+      service: maistro-engine
+      file: ../../docker-compose.yml
+    image: ${MAISTRO_SERVER_IMAGE:-maistro-server:local}
+    container_name: maistro-server
+
+  postgres-layout-check:
+    extends:
+      service: postgres-layout-check
+      file: ../../docker-compose.yml
+
+  conductor-layout-check:
+    extends:
+      service: conductor-layout-check
+      file: ../../docker-compose.yml
+
+  postgres:
+    extends:
+      service: postgres
+      file: ../../docker-compose.yml
+
+  litellm:
+    extends:
+      service: litellm
+      file: ../../docker-compose.yml
+
+  langfuse:
+    extends:
+      service: langfuse
+      file: ../../docker-compose.yml
+
+  hive-conductor:
+    extends:
+      service: hive-conductor
+      file: ../../docker-compose.yml
+    environment:
+      # The engine service was renamed above; the Workspace bridge must
+      # resolve the same API under its ratified staging name.
+      - MAISTRO_BASE_URL=http://maistro-server:8000
+    depends_on: !override
+      conductor-layout-check:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+      litellm:
+        condition: service_started
+      # The engine's entrypoint migrates under an advisory lock before it
+      # serves, so healthy means migrated — the same gate the trunk compose
+      # expresses toward `maistro-engine`.
+      maistro-server:
+        condition: service_healthy
+
+# Named volumes used by the extended services; `extends` pulls service
+# definitions only, so the top-level declarations must ride along. Names are
+# the trunk compose's own — the staging stack shares the volume vocabulary.
+volumes:
+  pgdata:
+  workspace-data:
+  conductor-data:

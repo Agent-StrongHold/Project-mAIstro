@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Annotated, Any, Literal
 
@@ -200,6 +201,35 @@ async def health_check() -> dict[str, str]:
 async def liveness() -> dict[str, str]:
     """Unconditional liveness — Kubernetes liveness probe."""
     return {"status": "ok"}
+
+
+class BuildProvenanceResponse(BaseModel):
+    """What this process was built and deployed from (#2673 AC-3)."""
+
+    service: str
+    version: str
+    build_sha: str
+
+
+@router.get("/health/version", response_model=BuildProvenanceResponse)
+async def build_provenance(request: Request) -> BuildProvenanceResponse:
+    """Report the build provenance a UAT session can cite (#2673).
+
+    The staging defect: UAT ran for days against a build context 110 commits
+    behind trunk because nothing could answer "which code am I testing?".
+    The deployer stamps ``MAISTRO_BUILD_SHA`` with the pinned build context's
+    HEAD at deploy time; a process started without that stamp reports
+    ``"unknown"`` — honest absence, not a fabricated identity. This is
+    provenance, not operational detail: no paths, no topology, no dependency
+    state, which is why it is public while the diagnostic payload above stays
+    admin-scoped.
+    """
+    build_sha = os.environ.get("MAISTRO_BUILD_SHA", "").strip()
+    return BuildProvenanceResponse(
+        service="maistro-server",
+        version=request.app.version,
+        build_sha=build_sha or "unknown",
+    )
 
 
 @router.get(
