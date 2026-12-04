@@ -12,8 +12,18 @@ from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
-from maistro.constants import PERMISSION_MAX_INPUT, PERMISSION_TTL
 from maistro.security.secure_random import secure_id
+
+# Grant defaults. These mirror maistro.constants.PERMISSION_TTL (3600) and
+# PERMISSION_MAX_INPUT (50_000) but are declared here rather than imported:
+# trust_boundary is wired onto the sandbox production path (#2315), and an
+# import of maistro.constants would put that module inside the promotion
+# closure where it is neither protected nor baselined —
+# scripts/check-promotion-surface.py fails the build for exactly that. The
+# sandbox servers mint with an explicit ``ttl_seconds``, so these defaults
+# only cover direct constructions of PermissionGrant / create_grant_for_task.
+DEFAULT_GRANT_TTL_SECONDS = 3600
+MAX_TASK_DESCRIPTION_CHARS = 50_000
 
 
 class Action(StrEnum):
@@ -31,7 +41,7 @@ class PermissionGrant(BaseModel):
     write_paths: list[str] = Field(default_factory=list)  # Glob patterns
     can_execute: bool = False
     allowed_commands: list[str] = Field(default_factory=list)  # Regex patterns
-    expires_at: float = Field(default_factory=lambda: time.time() + PERMISSION_TTL)
+    expires_at: float = Field(default_factory=lambda: time.time() + DEFAULT_GRANT_TTL_SECONDS)
 
 
 class TaskSpec(BaseModel):
@@ -49,7 +59,7 @@ class TaskSpec(BaseModel):
         if not self.task_id:
             violations.append("Task ID is required")
 
-        if len(self.description) > PERMISSION_MAX_INPUT:
+        if len(self.description) > MAX_TASK_DESCRIPTION_CHARS:
             violations.append("Description exceeds 50,000 char limit (prompt stuffing prevention)")
 
         # Check for path traversal in write scopes
@@ -112,7 +122,7 @@ _DEFAULT_COMMAND_ALLOWLIST: list[str] = [r"^(python|pytest|ruff|mypy|git|npm|pip
 def create_grant_for_task(
     grantee: str,
     workspace: str,
-    ttl_seconds: int = PERMISSION_TTL,
+    ttl_seconds: int = DEFAULT_GRANT_TTL_SECONDS,
     can_execute: bool = True,
     allowed_commands: list[str] | None = None,
 ) -> PermissionGrant:

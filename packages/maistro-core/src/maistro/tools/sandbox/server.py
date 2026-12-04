@@ -19,7 +19,6 @@ import structlog
 from fastmcp import FastMCP
 from pydantic import Field
 
-from maistro.constants import PERMISSION_TTL
 from maistro.observability.metrics import sandbox_containers_active
 from maistro.security.dangerous_tools import is_blocked_path, is_dangerous_command
 from maistro.security.trust_boundary import (
@@ -88,7 +87,13 @@ def _workspace_grant(workspace: str, container: CanonicalSandboxContainer) -> Pe
     if grant is not None:
         return grant
     remaining = int(container.ttl - (time.monotonic() - container.created_at))
-    grant = _mint_grant(workspace, remaining if remaining > 0 else PERMISSION_TTL)
+    # Fallback bounds the grant by the container's own TTL period, not a
+    # module default: the grant can never name a lifetime the container did
+    # not have. (Importing PERMISSION_TTL from maistro.constants here would
+    # drag that module onto the promotion surface — see
+    # scripts/check-promotion-surface.py — so the TTL is derived from the
+    # container itself.)
+    grant = _mint_grant(workspace, remaining if remaining > 0 else container.ttl)
     _grants[workspace] = grant
     return grant
 
