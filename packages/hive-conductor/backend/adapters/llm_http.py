@@ -78,7 +78,6 @@ class HttpOpenAIProtocolLLM:
         variant: Literal["auto", "responses", "chat_completions"],
         client: GovernedModelChatClient | None = None,
     ) -> None:
-        self._variant = variant
         self._client = client or self._compose_client(base_url, api_key, variant)
 
     @staticmethod
