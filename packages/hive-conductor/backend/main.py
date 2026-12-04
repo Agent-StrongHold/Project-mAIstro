@@ -29,6 +29,7 @@ from routes import (
     capabilities,
     chat,
     cli,
+    composition,
     containers,
     credentials,
     dag_runs,
@@ -424,7 +425,17 @@ def create_app() -> FastAPI:
     # route-permissions registry's existing entry covers it — no new prefix,
     # no new exemption.
     app.include_router(home.router, prefix="/v1/workspaces")
+    # Shared composition runtime (#2554): Home granular controls and Project
+    # host compositions. Same /v1/workspaces prefix and membership gates as
+    # the Home router — no new prefix, no new exemption. Both routers write
+    # through the ONE `services.home_layouts` authority: project_widgets
+    # (#2556) owns the Project composition GET/PUT/pin and the Agent's
+    # /adaptive + preferences doors, while this router adds the granular
+    # Project controls (add/configure/move/resize/remove/widget-data), the
+    # Home granular controls and the /adaptive/compose alias. Neither router
+    # registers a path the other does.
     app.include_router(project_widgets.router, prefix="/v1/workspaces")
+    app.include_router(composition.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
