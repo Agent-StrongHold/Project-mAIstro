@@ -275,6 +275,10 @@
         {
           "name": "convergence matrix (subsystem ownership stays current)",
           "sha256": "bf82daf817274140ca0da7d1467813210c95b9f7d9b8d61aa374514e97bbbcca"
+        },
+        {
+          "name": "M3-E conformance exit gate (#2557; closure claims verified against the tree)",
+          "sha256": "1792c597238b9cfc422f828b79d7e29032da13d413d47ace3783f1ff4db4b992"
         }
       ]
     },
