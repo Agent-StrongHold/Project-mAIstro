@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: +18
+  tests/: +23
   packages/maistro-server/tests: +5
 ---
 
@@ -43,6 +43,13 @@ committed fix plus the tests that hold it to its contract.
 - `docs/product/2549-evidence-inventory-3d5b2d5af1.md` (new) — #2549's
   evidence inventory re-verified and re-labelled with the tip commit
   (#2673 AC-5).
+- `packages/maistro-server/src/maistro_server/api/health.py` (repair,
+  salvage round) — `/health/version`'s decorator carries `# noqa: V103`:
+  FastAPI registers the handler for dispatch where import scanning cannot
+  see it, and the exact-debt-ledger gate reads authorizations from the
+  merge base, so a ledger floor-raise could not be authorized inside this
+  PR. Inline marker instead of ledger debt, the same disposition as this
+  package's backlog route handlers (api/backlog.py).
 
 ## Tests added (the deltas above)
 
@@ -60,6 +67,17 @@ deployer refuses dirty trees (exit 4, no auto-stash), foreign repositories
 a warning naming the stale head, refuses under `--require-current` (exit 5),
 pins under `--allow-drift`, stamps the BUILT head (not the tip) into the
 merged env, and no-ops when the state already matches.
+
+The salvage round adds five more (+18 → +23): the no-op decision moved
+after the AC-1 build-context guards, so the suite pins that a state file
+matching the tip never masks a stale context (the re-run converges the
+tree), never weakens `--require-current` (still refuses, never
+converges), and never skips a requested `--allow-drift` deploy of the
+older head the tree sits on; the running-stack env backfill inspects
+`maistro-langfuse` and maps its runtime names back to the compose inputs
+(`LANGFUSE_NEXTAUTH_SECRET`, `LANGFUSE_SALT`) without leaking the raw
+container names into the merged env, and still exits 3 loudly when no
+langfuse container is running to backfill from.
 
 `packages/maistro-server/tests/api/test_health.py` (+5): `/health/version`
 reports the deployer stamp, reports `"unknown"` when unstamped, treats blank

@@ -448,3 +448,133 @@ def test_deployer_is_a_noop_when_the_state_already_matches(scratch: dict[str, Pa
     again = _bash(DEPLOY, env=_deploy_env(scratch))
     assert again.returncode == 0
     assert "already deployed" in again.stdout
+
+
+def _write_state(scratch: dict[str, Path], sha: str) -> None:
+    (scratch["tmp"] / "state").write_text(sha, encoding="utf-8")
+
+
+def test_state_matching_tip_never_masks_a_stale_context(scratch: dict[str, Path]) -> None:
+    """The state file recording the tip is not proof the build context is at
+    the tip: the no-op short-circuit used to fire before the AC-1 guards, so
+    a stale tree stayed stale and the drift checker's "re-run
+    staging-deploy.sh" advice could not repair it. The re-run must converge."""
+    _commit(scratch["repo"], "tip-advances")
+    _write_state(scratch, _tip_of(scratch["repo"]))  # state == tip, tree stale
+    stale = _tip_of(scratch["tree"])
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _bash(DEPLOY, env=_deploy_env(scratch))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert _tip_of(scratch["tree"]) == _tip_of(scratch["repo"]), (
+        "the no-op path must still converge a stale context to the tip"
+    )
+    assert stale in proc.stdout, "the run must name the stale head it converged"
+
+
+def test_state_matching_tip_does_not_weaken_require_current(
+    scratch: dict[str, Path],
+) -> None:
+    """--require-current must refuse a non-tip context even when the state
+    file already records the tip — success on a drifted tree is the lie that
+    hid the 110-commit defect."""
+    _commit(scratch["repo"], "tip-advances")
+    _write_state(scratch, _tip_of(scratch["repo"]))
+    proc = _bash(DEPLOY, "--require-current", env=_deploy_env(scratch))
+    assert proc.returncode == 5, proc.stdout + proc.stderr
+    assert "--require-current" in proc.stderr
+    assert _tip_of(scratch["tree"]) != _tip_of(scratch["repo"]), (
+        "the refusal must not converge the tree"
+    )
+
+
+def test_state_matching_tip_does_not_skip_a_requested_allow_drift_deploy(
+    scratch: dict[str, Path],
+) -> None:
+    """--allow-drift explicitly requests the older build the tree sits on;
+    a state file holding the tip must not silently skip that deploy."""
+    _commit(scratch["repo"], "tip-advances")
+    _write_state(scratch, _tip_of(scratch["repo"]))
+    stale = _tip_of(scratch["tree"])
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    proc = _bash(DEPLOY, "--check", "--allow-drift", env=_deploy_env(scratch))
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "already deployed" not in proc.stdout, (
+        "the requested older-build deploy must not be skipped as a no-op"
+    )
+    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
+    assert f"MAISTRO_BUILD_SHA={stale}" in merged
+
+
+def _require_langfuse(scratch: dict[str, Path]) -> None:
+    """Commit a trunk compose that requires the Langfuse credentials with
+    `:?`, so the env merge must produce them or exit 3."""
+    (scratch["repo"] / "docker-compose.yml").write_text(
+        "services:\n"
+        "  langfuse:\n"
+        "    image: langfuse/langfuse:2\n"
+        "    environment:\n"
+        "      - NEXTAUTH_SECRET=${LANGFUSE_NEXTAUTH_SECRET:?Set LANGFUSE_NEXTAUTH_SECRET in .env}\n"
+        "      - SALT=${LANGFUSE_SALT:?Set LANGFUSE_SALT in .env}\n"
+        "  probe:\n"
+        "    image: alpine:3.20\n",
+        encoding="utf-8",
+    )
+    _commit(scratch["repo"], "langfuse-required")
+
+
+def _stub_docker(scratch: dict[str, Path], langfuse_env: str) -> dict[str, str]:
+    """A fake `docker` whose `inspect` reports only what the named running
+    container would carry; returns the PATH override that selects it."""
+    bin_dir = scratch["tmp"] / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    stub = bin_dir / "docker"
+    stub.write_text(
+        "#!/bin/bash\n"
+        "name=$4\n"
+        'if [ "$1" = inspect ] && [ "$name" = maistro-langfuse ]; then\n'
+        "  cat <<'STUB_EOF'\n"
+        f"{langfuse_env}\n"
+        "STUB_EOF\n"
+        "fi\n",
+        encoding="utf-8",
+    )
+    stub.chmod(0o755)
+    return {"PATH": f"{bin_dir}:{os.environ['PATH']}"}
+
+
+def test_backfill_maps_langfuse_runtime_names_to_compose_inputs(
+    scratch: dict[str, Path],
+) -> None:
+    """Langfuse receives two required compose inputs under different runtime
+    names (NEXTAUTH_SECRET, SALT), so the running-stack backfill must inspect
+    maistro-langfuse and map the names back — a live .env without them must
+    not exit 3 while the stack already runs those credentials."""
+    _require_langfuse(scratch)
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    path_env = _stub_docker(
+        scratch, "NEXTAUTH_SECRET=lf-nextauth\nSALT=lf-salt\nNEXTAUTH_URL=http://x\n"
+    )
+    proc = _bash(DEPLOY, "--check", env={**_deploy_env(scratch), **path_env})
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    merged = (scratch["tmp"] / "merged.env").read_text(encoding="utf-8")
+    assert "LANGFUSE_NEXTAUTH_SECRET=lf-nextauth" in merged
+    assert "LANGFUSE_SALT=lf-salt" in merged
+    assert not any(
+        line.startswith(("NEXTAUTH_SECRET=", "SALT=", "NEXTAUTH_URL="))
+        for line in merged.splitlines()
+    ), "raw container runtime names must not leak into the merged env"
+
+
+def test_backfill_still_exits_3_when_langfuse_is_not_running(
+    scratch: dict[str, Path],
+) -> None:
+    """The mapping is not a synonym for success: with no running langfuse
+    container there is nothing to backfill from, so the merge must fail
+    loudly naming the missing credentials."""
+    _require_langfuse(scratch)
+    (scratch["repo"] / ".env").write_text("DB_PASSWORD=x\n", encoding="utf-8")
+    path_env = _stub_docker(scratch, "")
+    proc = _bash(DEPLOY, "--check", env={**_deploy_env(scratch), **path_env})
+    assert proc.returncode == 3, proc.stdout + proc.stderr
+    assert "LANGFUSE_NEXTAUTH_SECRET" in proc.stderr
+    assert "LANGFUSE_SALT" in proc.stderr

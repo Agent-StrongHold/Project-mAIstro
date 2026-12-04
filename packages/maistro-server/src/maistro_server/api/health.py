@@ -211,7 +211,10 @@ class BuildProvenanceResponse(BaseModel):
     build_sha: str
 
 
-@router.get("/health/version", response_model=BuildProvenanceResponse)
+# V103, not ledger debt: FastAPI's decorator registers the handler for
+# dispatch, which import scanning cannot see — the same disposition as this
+# package's backlog route handlers (api/backlog.py, #2673 exact-debt-ledger).
+@router.get("/health/version", response_model=BuildProvenanceResponse)  # noqa: V103
 async def build_provenance(request: Request) -> BuildProvenanceResponse:
     """Report the build provenance a UAT session can cite (#2673).
 

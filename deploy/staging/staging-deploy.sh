@@ -77,11 +77,7 @@ if [ "${STAGING_FETCH:-1}" = "1" ]; then
 fi
 TIP=$(git -C "$REPO" rev-parse "$BASE_REF") || die "cannot resolve $BASE_REF in $REPO" 2
 OLD=$(cat "$STATE" 2>/dev/null || echo "")
-if [ "$TIP" = "$OLD" ] && [ "$MODE" != "force" ]; then
-  step "already deployed: $TIP"
-  exit 0
-fi
-step "staging target: $TIP (previous: ${OLD:-none})"
+step "trunk tip: $TIP (recorded deploy: ${OLD:-none})"
 
 # --- 2. build-context guards (AC-1) -------------------------------------------
 if [ ! -d "$TREE/.git" ] && ! git -C "$TREE" rev-parse --git-dir >/dev/null 2>&1; then
@@ -101,16 +97,40 @@ if ! git -C "$TREE" diff --quiet || ! git -C "$TREE" diff --cached --quiet || [ 
   die "build context $TREE is dirty — uncommitted edits in a UAT tree are the #2673 defect class. Land them on trunk or stash them deliberately; this script does not auto-stash." 4
 fi
 TREE_HEAD=$(git -C "$TREE" rev-parse HEAD)
-if [ "$TREE_HEAD" != "$TIP" ]; then
+# The requested build SHA is fixed here — after the context guards, before any
+# no-op decision: --allow-drift requests the tree's current head, every other
+# mode the tip. Deciding the no-op on the tip/state match alone (the shortcut
+# this replaced) could leave a stale tree unhealed, let --require-current
+# bless a non-tip context, or silently skip a requested --allow-drift older
+# build — and the drift checker's "re-run staging-deploy.sh" advice could
+# never repair any of those.
+if [ "$TREE_HEAD" = "$TIP" ]; then
+  REQUESTED=$TIP
+else
   BEHIND=$(git -C "$REPO" rev-list --count "$TREE_HEAD..$TIP" 2>/dev/null || echo "?")
-  if [ "$ALLOW_DRIFT" = "1" ]; then
-    step "WARNING: deploying from the tree's current head $TREE_HEAD ($BEHIND commits behind $BASE_REF) without converging. Every UAT finding must cite $TREE_HEAD, not the tip."
-  elif [ "$REQUIRE_CURRENT" = "1" ]; then
+  if [ "$REQUIRE_CURRENT" = "1" ]; then
     die "build context $TREE is at $TREE_HEAD, not the tip $TIP ($BEHIND commits behind) — --require-current forbids deploying a non-tip context; converge it first (run without flags)" 5
+  elif [ "$ALLOW_DRIFT" = "1" ]; then
+    step "WARNING: deploying from the tree's current head $TREE_HEAD ($BEHIND commits behind $BASE_REF) without converging. Every UAT finding must cite $TREE_HEAD, not the tip."
+    REQUESTED=$TREE_HEAD
   else
     step "WARNING: build context was $BEHIND commits behind $BASE_REF ($TREE_HEAD) — converging to $TIP. If this was unexpected, run staging-drift-check.sh and find out what moved the tip."
+    REQUESTED=$TIP
   fi
 fi
+# No-op only when the *requested* build SHA is already recorded as deployed.
+if [ "$REQUESTED" = "$OLD" ] && [ "$MODE" != "force" ]; then
+  if [ "$TREE_HEAD" != "$TIP" ]; then
+    # The stack already serves the requested tip but the context was stale:
+    # converge the tree so the next drift check is quiet, then stop.
+    git -C "$TREE" checkout --detach --quiet "$TIP"
+    step "already deployed: $TIP — converged stale context $TREE_HEAD; nothing to rebuild"
+  else
+    step "already deployed: $REQUESTED"
+  fi
+  exit 0
+fi
+step "staging target: $REQUESTED (previous: ${OLD:-none})"
 
 # --- 3. pin the tree to the target ---------------------------------------------
 if [ "$ALLOW_DRIFT" = "0" ]; then
@@ -121,6 +141,7 @@ fi
 # provenance that names a different commit than the one built is the defect
 # this tooling exists to kill.
 PIN=$(git -C "$TREE" rev-parse HEAD)
+[ "$PIN" = "$REQUESTED" ] || die "internal: pinned $PIN but requested build was $REQUESTED" 1
 
 # The staging composition ships with the tree; an old checkout without it is
 # exactly a dated side worktree (checked out before this script existed).
@@ -165,6 +186,21 @@ for c in ('maistro-server', 'maistro-hive-conductor', 'maistro-litellm', 'maistr
         if '=' in ln:
             k, v = ln.split('=', 1)
             running.setdefault(k, v)
+# Langfuse holds two required compose inputs under different runtime names
+# (NEXTAUTH_SECRET, SALT), so neither adding its container to the loop above
+# nor a same-name lookup recovers them; inspect it separately and map its
+# runtime names back to the compose input names. Mapping before insertion
+# keeps the generic SALT key out of the shared running-env namespace.
+langfuse_aliases = {'NEXTAUTH_SECRET': 'LANGFUSE_NEXTAUTH_SECRET',
+                    'SALT': 'LANGFUSE_SALT'}
+r = subprocess.run(['docker', 'inspect', '--format',
+                    '{{range .Config.Env}}{{println .}}{{end}}', 'maistro-langfuse'],
+                   capture_output=True, text=True)
+for ln in r.stdout.splitlines():
+    if '=' in ln:
+        k, v = ln.split('=', 1)
+        if k in langfuse_aliases:
+            running.setdefault(langfuse_aliases[k], v)
 merged = dict(live)
 missing = []
 for k in sorted(req):
@@ -196,8 +232,20 @@ rollback() {
   step "SMOKE FAILED — rolling back to ${OLD:-unknown}"
   if [ -n "$OLD" ] && [ "$OLD" != "$PIN" ]; then
     git -C "$TREE" checkout --detach --quiet "$OLD" || true
+    # Re-stamp provenance with the restored revision (same strip-and-append
+    # as the AC-3 stamp): $MERGED_ENV still carries MAISTRO_BUILD_SHA=$PIN,
+    # and a rollback that cites the failed revision is the wrong-tree defect
+    # this script exists to kill.
+    grep -v '^MAISTRO_BUILD_SHA=' "$MERGED_ENV" > "$MERGED_ENV.tmp" 2>/dev/null || true
+    mv "$MERGED_ENV.tmp" "$MERGED_ENV" 2>/dev/null || true
+    printf 'MAISTRO_BUILD_SHA=%s\n' "$OLD" >> "$MERGED_ENV" 2>/dev/null || true
     compose build maistro-server hive-conductor >/dev/null 2>&1 || true
     compose up -d --no-deps maistro-server hive-conductor >/dev/null 2>&1 || true
+    if docker exec maistro-server python -c "import json,urllib.request; assert json.load(urllib.request.urlopen('http://localhost:8000/health/version', timeout=5))['build_sha'] == '$OLD'" >/dev/null 2>&1; then
+      step "rollback verified: /health/version reports $OLD"
+    else
+      step "rollback WARNING: could not confirm /health/version reports $OLD — cite the running tree manually before any UAT finding"
+    fi
   fi
   exit 1
 }
