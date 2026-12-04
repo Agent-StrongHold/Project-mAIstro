@@ -266,6 +266,7 @@ export default function Home() {
                 style={{ fontFamily: "var(--mono)", fontSize: 12 }}
                 disabled={busyId !== null}
                 data-testid="home-add-widget"
+                aria-label="Add widget"
                 onClick={onAdd}
               >
                 Add
