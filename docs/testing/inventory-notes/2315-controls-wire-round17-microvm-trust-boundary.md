@@ -1,17 +1,14 @@
 ---
 inventory-delta:
-  suites:
-    - path: packages/maistro-core/tests
-      before: 19928
-      after: 19931
-      delta: +3
-      reason: >
-        Round 17 wires trust_boundary onto the MicroVM execution path,
-        adding 3 new tests to test_microvm_sandbox.py that verify the
-        grant check is enforced: expired grants refuse execution (fail-closed),
-        the default grant is minted via create_grant_for_task, and an explicit
-        grant with a command allowlist is enforced.
+  packages/maistro-core/tests: +3
 ---
+
+> Delta detail (round 17): `packages/maistro-core/tests` 19928 → 19931.
+> Round 17 wires trust_boundary onto the MicroVM execution path, adding 3
+> new tests to test_microvm_sandbox.py that verify the grant check is
+> enforced: expired grants refuse execution (fail-closed), the default
+> grant is minted via create_grant_for_task, and an explicit grant with a
+> command allowlist is enforced.
 
 # #2315 Round 17 — trust_boundary wired onto MicroVM production path
 
