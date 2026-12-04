@@ -5104,6 +5104,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/composition/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Composition Modules
+         * @description The hosted module catalog: identity, supported representations and
+         *     config schemas. Discovery for the renderer — never dispatch targets, and
+         *     never a second capability registry (#2552 owns governed actions).
+         */
+        get: operations["list_composition_modules_v1_workspaces__workspace_id__composition_modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/discovery/config": {
         parameters: {
             query?: never;
@@ -5359,6 +5381,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/home/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Home Region
+         * @description Add one widget instance to the Workspace Home composition.
+         */
+        post: operations["add_home_region_v1_workspaces__workspace_id__home_regions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Home Region
+         * @description Remove one Home instance. The bound canonical resource is untouched.
+         */
+        delete: operations["remove_home_region_v1_workspaces__workspace_id__home_regions__region_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/configure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Configure Home Region
+         * @description Replace one Home instance's configuration (validated by its module).
+         */
+        post: operations["configure_home_region_v1_workspaces__workspace_id__home_regions__region_id__configure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Home Region
+         * @description Move one Home instance to a new ordinal position (reorder).
+         */
+        post: operations["move_home_region_v1_workspaces__workspace_id__home_regions__region_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/home/regions/{region_id}/pin": {
         parameters: {
             query?: never;
@@ -5375,6 +5477,50 @@ export interface paths {
          *     serves the UI, the direct API and the Workspace Agent tool.
          */
         post: operations["pin_home_region_v1_workspaces__workspace_id__home_regions__region_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resize Home Region
+         * @description Resize one Home instance within the closed size set.
+         */
+        post: operations["resize_home_region_v1_workspaces__workspace_id__home_regions__region_id__resize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/widget-data/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Widget Data
+         * @description One Home instance's bound data, read through its canonical service.
+         *
+         *     The instance's binding comes from the stored composition — a client
+         *     cannot aim this route at an arbitrary `(type, id)` pair, because the pair
+         *     must already be a region of *its* Workspace's composition.
+         */
+        get: operations["home_widget_data_v1_workspaces__workspace_id__home_widget_data__instance_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5557,6 +5703,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/adaptive/compose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compose Project Adaptive
+         * @description The Agent's write path for a Project composition: fill the unpinned
+         *     space, leave pinned space alone. The same service function the Home
+         *     route serves — one authority split for both hosts.
+         */
+        post: operations["compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/context": {
         parameters: {
             query?: never;
@@ -5597,6 +5765,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Project Region
+         * @description Add one widget instance to the Project composition.
+         */
+        post: operations["add_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Project Region
+         * @description Remove one Project instance. The bound canonical resource is untouched.
+         */
+        delete: operations["remove_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/configure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Configure Project Region
+         * @description Replace one Project instance's configuration (validated by its module).
+         */
+        post: operations["configure_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__configure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Project Region
+         * @description Move one Project instance to a new ordinal position (reorder).
+         */
+        post: operations["move_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin": {
         parameters: {
             query?: never;
@@ -5611,6 +5859,50 @@ export interface paths {
          * @description Pin or unpin one region. Presentation only: no resource is copied.
          */
         post: operations["pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resize Project Region
+         * @description Resize one Project instance within the closed size set.
+         */
+        post: operations["resize_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__resize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/widget-data/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Widget Data
+         * @description One Project instance's bound data, read through its canonical service.
+         *
+         *     The instance must belong to *this Project's stored composition*, and the
+         *     read is the caller's own authorized Workspace view — stale client state
+         *     cannot aim the route at a resource the composition does not hold.
+         */
+        get: operations["project_widget_data_v1_workspaces__workspace_id__projects__project_id__composition_widget_data__instance_id__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5731,6 +6023,41 @@ export interface components {
              * @enum {string}
              */
             strategy: "react" | "plan_execute" | "direct" | "delegate";
+        };
+        /**
+         * AddRegionBody
+         * @description One new widget instance. The runtime mints the instance id unless the
+         *     caller names one; the module must be hosted by this build.
+         */
+        AddRegionBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Instanceid */
+            instanceId?: string | null;
+            /** Module */
+            module: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Position */
+            position?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Representation */
+            representation?: string | null;
+            /** Resourceid */
+            resourceId?: string | null;
+            /**
+             * Resourcetype
+             * @default none
+             */
+            resourceType: string;
         };
         /** Agent */
         Agent: {
@@ -6330,6 +6657,15 @@ export interface components {
             command: string;
             /** Session Id */
             session_id?: string | null;
+        };
+        /** ConfigureRegionBody */
+        ConfigureRegionBody: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Expectedrevision */
+            expectedRevision?: number | null;
         };
         /** Container */
         Container: {
@@ -7130,10 +7466,18 @@ export interface components {
          * @description One region on the wire. Mirrors `services.home_layouts.HomeRegion`.
          */
         HomeRegionBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Id */
             id: string;
             /** Kind */
             kind: string;
+            /** Module */
+            module?: string | null;
+            /** Module Version */
+            module_version?: string | null;
             /**
              * Pinned
              * @default false
@@ -7146,6 +7490,8 @@ export interface components {
             position: number;
             /** Reason */
             reason?: string | null;
+            /** Representation */
+            representation?: string | null;
             /** Resource Id */
             resource_id?: string | null;
             /**
@@ -7471,6 +7817,13 @@ export interface components {
              */
             user_id: string;
         };
+        /** MoveRegionBody */
+        MoveRegionBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Position */
+            position: number;
+        };
         /** PatchCapabilityBody */
         PatchCapabilityBody: {
             /** Active Provider */
@@ -7695,13 +8048,6 @@ export interface components {
             /** Workspace Id */
             workspace_id: string;
         };
-        /** ProjectAdaptiveComposeBody */
-        ProjectAdaptiveComposeBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Regions */
-            regions?: components["schemas"]["ProjectRegionBody"][];
-        };
         /** ProjectCreate */
         ProjectCreate: {
             /**
@@ -7719,13 +8065,6 @@ export interface components {
             /** Repo Url */
             repo_url: string;
         };
-        /** ProjectLayoutBody */
-        ProjectLayoutBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Regions */
-            regions?: components["schemas"]["ProjectRegionBody"][];
-        };
         /** ProjectModulePreferenceBody */
         ProjectModulePreferenceBody: {
             /** Module */
@@ -7734,49 +8073,6 @@ export interface components {
             preference: string;
             /** Reason */
             reason?: string | null;
-        };
-        /**
-         * ProjectRegionBody
-         * @description One Project widget instance on the wire. Mirrors `HomeRegion`.
-         */
-        ProjectRegionBody: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Module */
-            module?: string | null;
-            /**
-             * Pinned
-             * @default false
-             */
-            pinned: boolean;
-            /**
-             * Position
-             * @default 0
-             */
-            position: number;
-            /** Reason */
-            reason?: string | null;
-            /** Resource Id */
-            resource_id?: string | null;
-            /**
-             * Resource Type
-             * @default none
-             */
-            resource_type: string;
-            /**
-             * Size
-             * @default 1
-             */
-            size: string;
-        };
-        /** ProjectRegionPinBody */
-        ProjectRegionPinBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Pinned */
-            pinned: boolean;
         };
         /** PulseBody */
         PulseBody: {
@@ -7861,6 +8157,13 @@ export interface components {
              *     ]
              */
             required_in: string[];
+        };
+        /** ResizeRegionBody */
+        ResizeRegionBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Size */
+            size: string;
         };
         /** ResolveApprovalBody */
         ResolveApprovalBody: {
@@ -17966,6 +18269,39 @@ export interface operations {
             };
         };
     };
+    list_composition_modules_v1_workspaces__workspace_id__composition_modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_discovery_config_v1_workspaces__workspace_id__discovery_config_get: {
         parameters: {
             query?: never;
@@ -18487,6 +18823,153 @@ export interface operations {
             };
         };
     };
+    add_home_region_v1_workspaces__workspace_id__home_regions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_home_region_v1_workspaces__workspace_id__home_regions__region_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_home_region_v1_workspaces__workspace_id__home_regions__region_id__configure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigureRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_home_region_v1_workspaces__workspace_id__home_regions__region_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pin_home_region_v1_workspaces__workspace_id__home_regions__region_id__pin_post: {
         parameters: {
             query?: never;
@@ -18502,6 +18985,78 @@ export interface operations {
                 "application/json": components["schemas"]["RegionPinBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resize_home_region_v1_workspaces__workspace_id__home_regions__region_id__resize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizeRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_widget_data_v1_workspaces__workspace_id__home_widget_data__instance_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -18834,7 +19389,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectLayoutBody"];
+                "application/json": components["schemas"]["HomeLayoutBody"];
             };
         };
         responses: {
@@ -18872,7 +19427,45 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectAdaptiveComposeBody"];
+                "application/json": components["schemas"]["AdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdaptiveComposeBody"];
             };
         };
         responses: {
@@ -18970,6 +19563,157 @@ export interface operations {
             };
         };
     };
+    add_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__configure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigureRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post: {
         parameters: {
             query?: never;
@@ -18983,9 +19727,83 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectRegionPinBody"];
+                "application/json": components["schemas"]["RegionPinBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resize_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__resize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizeRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_widget_data_v1_workspaces__workspace_id__projects__project_id__composition_widget_data__instance_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

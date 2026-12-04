@@ -12,6 +12,10 @@ export type HomeRegion = {
   resource_type: string;
   resource_id: string | null;
   reason: string | null;
+  module: string | null;
+  module_version: string | null;
+  representation: string | null;
+  config: Record<string, unknown>;
 };
 
 export type HomeLayout = {

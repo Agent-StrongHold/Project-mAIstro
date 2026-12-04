@@ -78,7 +78,7 @@ def test_anonymous_callers_get_401(admin_client: TestClient, anon: TestClient) -
     assert anon.post(f"{url}/adaptive", json={"regions": []}).status_code == 401
     assert (
         anon.post(
-            f"{url}/preferences", json={"module": "goal-tracker", "preference": "less"}
+            f"{url}/preferences", json={"module": "goal-list", "preference": "less"}
         ).status_code
         == 401
     )
@@ -119,9 +119,7 @@ def test_a_viewer_member_reads_but_cannot_write(admin_client, authed_client) -> 
     assert r.status_code == 403
     r = authed_client.post(f"{url}/adaptive", json={"regions": []})
     assert r.status_code == 403
-    r = authed_client.post(
-        f"{url}/preferences", json={"module": "goal-tracker", "preference": "more"}
-    )
+    r = authed_client.post(f"{url}/preferences", json={"module": "goal-list", "preference": "more"})
     assert r.status_code == 403
     r = authed_client.post(f"{url}/regions/whatever/pin", json={"pinned": True})
     assert r.status_code == 403
@@ -159,8 +157,8 @@ def test_save_is_revision_checked_and_conflict_reports_the_stored_state(
     url = _composition_url(ws, project)
 
     regions = [
-        {"id": "goals-widget", "kind": "goals", "module": "goal-tracker", "position": 0},
-        {"id": "board-widget", "kind": "backlog", "module": "backlog-board", "position": 1},
+        {"id": "goals-widget", "kind": "goals", "module": "goal-list", "position": 0},
+        {"id": "board-widget", "kind": "backlog", "module": "backlog-list", "position": 1},
     ]
     r = authed_client.put(url, json={"regions": regions})
     assert r.status_code == 200, r.text
@@ -176,7 +174,7 @@ def test_save_is_revision_checked_and_conflict_reports_the_stored_state(
     retry = authed_client.put(
         url,
         json={
-            "regions": [{"id": "other", "kind": "runs", "module": "run-lens"}],
+            "regions": [{"id": "other", "kind": "runs", "module": "run-list"}],
             "expectedRevision": revision,
         },
     )
@@ -203,7 +201,7 @@ def test_pin_is_presentation_only_and_the_agent_sees_it(admin_client, authed_cli
 
     r = authed_client.put(
         url,
-        json={"regions": [{"id": "w1", "kind": "goals", "module": "goal-tracker"}]},
+        json={"regions": [{"id": "w1", "kind": "goals", "module": "goal-list"}]},
     )
     revision = r.json()["revision"]
     pinned = authed_client.post(
@@ -229,17 +227,17 @@ def test_preferences_route_records_and_validates(admin_client, authed_client) ->
 
     r = authed_client.post(
         f"{url}/preferences",
-        json={"module": "backlog-board", "preference": "less", "reason": "not this workflow"},
+        json={"module": "backlog-list", "preference": "less", "reason": "not this workflow"},
     )
     assert r.status_code == 200
     assert r.json()["count"] == 1
 
     stored = project_composition.module_preferences(ws, project)
-    assert stored["backlog-board"]["preference"] == "less"
-    assert stored["backlog-board"]["reason"] == "not this workflow"
+    assert stored["backlog-list"]["preference"] == "less"
+    assert stored["backlog-list"]["reason"] == "not this workflow"
 
     r = authed_client.post(
-        f"{url}/preferences", json={"module": "backlog-board", "preference": "ban"}
+        f"{url}/preferences", json={"module": "backlog-list", "preference": "ban"}
     )
     assert r.status_code == 422
     r = authed_client.post(f"{url}/preferences", json={"module": "ghost", "preference": "less"})
@@ -258,14 +256,14 @@ def test_context_endpoint_returns_this_project_only(admin_client, authed_client)
     ).project_id
 
     authed_client.put(
-        other_url, json={"regions": [{"id": "root-w", "kind": "goals", "module": "goal-tracker"}]}
+        other_url, json={"regions": [{"id": "root-w", "kind": "goals", "module": "goal-list"}]}
     )
     authed_client.put(
         _composition_url(ws, sibling),
-        json={"regions": [{"id": "sibling-w", "kind": "design", "module": "creative-studio"}]},
+        json={"regions": [{"id": "sibling-w", "kind": "design", "module": "design-surface"}]},
     )
     authed_client.post(
-        f"{other_url}/preferences", json={"module": "goal-tracker", "preference": "more"}
+        f"{other_url}/preferences", json={"module": "goal-list", "preference": "more"}
     )
 
     r = authed_client.get(f"{_composition_url(ws, project)}/context")
@@ -274,8 +272,8 @@ def test_context_endpoint_returns_this_project_only(admin_client, authed_client)
     assert context["project_id"] == project
     assert context["is_root"] is True
     assert {r_["id"] for r_ in context["regions"]} == {"root-w"}
-    assert "goal-tracker" in context["preferences"]
-    assert "creative-studio" not in context["preferences"]
+    assert "goal-list" in context["preferences"]
+    assert "design-surface" not in context["preferences"]
     assert context["can_write"] is True
 
 
@@ -301,14 +299,14 @@ def test_route_compose_and_tool_compose_are_one_authority(
                 {
                     "id": "approvals-widget",
                     "kind": "runs",
-                    "module": "approval-queue",
+                    "module": "run-card",
                     "position": 0,
                     "reason": "a Run is paused awaiting settlement",
                 },
                 {
                     "id": "runs-widget",
                     "kind": "runs",
-                    "module": "run-lens",
+                    "module": "run-list",
                     "position": 1,
                 },
             ]
@@ -335,7 +333,7 @@ def test_route_compose_and_tool_compose_are_one_authority(
                     {
                         "id": "creative-widget",
                         "kind": "design",
-                        "module": "creative-studio",
+                        "module": "design-surface",
                         "position": 1,
                         "reason": "creative work is active on this Project",
                     }
@@ -352,15 +350,15 @@ def test_route_compose_and_tool_compose_are_one_authority(
     by_id = {region.id: region for region in stored.layout.regions}
     # The user's pinned widget survived the Agent's compose untouched.
     assert by_id["approvals-widget"].pinned is True
-    assert by_id["approvals-widget"].module == "approval-queue"
+    assert by_id["approvals-widget"].module == "run-card"
     # And the Agent's widget landed in the unpinned space of the same row.
-    assert by_id["creative-widget"].module == "creative-studio"
+    assert by_id["creative-widget"].module == "design-surface"
 
 
 def test_malformed_region_is_a_422_not_a_500(admin_client, authed_client) -> None:
     """An impossible layout is the caller's error: Pydantic refuses are 422.
 
-    `ProjectRegionBody` carries the fields as plain strings, so `kind`,
+    `HomeRegionBody` carries the shape fields as plain strings, so `kind`,
     region id, module and resource_type shapes are enforced when the route
     converts to `HomeRegion`/`HomeLayout`. Every refusal below happens after
     authorization and must surface as client validation, never a 500.
