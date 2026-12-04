@@ -54,7 +54,9 @@ DEFAULT_SOURCE_INSTALL_DIR = DEFAULT_INSTALL_PARENT / "maistro-server"
 #: ``adopt_renamed_install`` deliberately does NOT move those checkouts (the
 #: compose project name — and with it the named volumes — derives from the
 #: directory name), so discovery must still recognize the legacy path.
-PREVIOUS_SOURCE_INSTALL_DIR = DEFAULT_INSTALL_PARENT / "maistro-engine"
+PREVIOUS_SOURCE_INSTALL_DIR = (
+    DEFAULT_INSTALL_PARENT / "maistro-engine"  # legacy-name: maistro-engine
+)
 
 #: Subdirectory (relative to the install root) holding the plan + manifest.
 PLAN_SUBDIR = ".maistro-install"
@@ -318,7 +320,7 @@ def locate_install_root(
 
     # 3) The default curl-install location — the new default
     #    (~/.maistro/maistro-server), then the pre-rename default
-    #    (~/.maistro/maistro-engine) where adopt_renamed_install keeps older
+    #    (~/.maistro/maistro-engine) where adopt_renamed_install keeps older  # legacy-name: maistro-engine
     #    installs updating in place.
     for default_dir in (DEFAULT_SOURCE_INSTALL_DIR, PREVIOUS_SOURCE_INSTALL_DIR):
         if default_dir.is_dir():

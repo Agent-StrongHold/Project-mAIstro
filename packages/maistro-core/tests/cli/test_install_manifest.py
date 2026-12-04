@@ -28,6 +28,12 @@ from maistro.cli._install_manifest import (
     write_manifest,
 )
 
+#: The pre-rename curl-install directory name — the value of
+#: `PREVIOUS_SOURCE_INSTALL_DIR` — kept verbatim so the legacy-discovery
+#: fallback is pinned to the real historical path (naming-gate marker on
+#: this line only).
+_LEGACY_DIR_NAME = "maistro-engine"  # legacy-name: maistro-engine
+
 
 def _git(args: list[str], root: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
@@ -311,12 +317,8 @@ class TestLocateInstallRoot:
         parent = tmp_path / ".maistro"
         parent.mkdir()
         monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
-        monkeypatch.setattr(
-            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
-        )
-        monkeypatch.setattr(
-            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
-        )
+        monkeypatch.setattr(manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server")
+        monkeypatch.setattr(manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / _LEGACY_DIR_NAME)
         source = parent / "maistro-server"
         source.mkdir()
         write_manifest(source, _git_manifest(source))
@@ -328,20 +330,16 @@ class TestLocateInstallRoot:
     def test_locates_previous_name_source_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Pre-rename installs stay at ~/.maistro/maistro-engine (get.sh's
+        """Pre-rename installs stay at PREVIOUS_SOURCE_INSTALL_DIR (get.sh's
         adopt_renamed_install updates them in place), so discovery must keep
         finding them there when upgrading from an unrelated directory."""
         monkeypatch.chdir(tmp_path)
         parent = tmp_path / ".maistro"
         parent.mkdir()
         monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
-        monkeypatch.setattr(
-            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
-        )
-        monkeypatch.setattr(
-            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
-        )
-        legacy = parent / "maistro-engine"
+        monkeypatch.setattr(manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server")
+        monkeypatch.setattr(manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / _LEGACY_DIR_NAME)
+        legacy = parent / _LEGACY_DIR_NAME
         legacy.mkdir()
         write_manifest(legacy, _git_manifest(legacy))
         root, manifest = locate_install_root()
@@ -356,12 +354,8 @@ class TestLocateInstallRoot:
         parent = tmp_path / ".maistro"
         parent.mkdir()
         monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
-        monkeypatch.setattr(
-            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
-        )
-        monkeypatch.setattr(
-            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
-        )
+        monkeypatch.setattr(manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server")
+        monkeypatch.setattr(manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / _LEGACY_DIR_NAME)
         packaged = InstallManifest(
             install_type="package",
             install_root="/opt/maistro",
@@ -395,12 +389,8 @@ class TestLocateInstallRoot:
         monkeypatch.chdir(tmp_path)
         parent = tmp_path / ".maistro"
         monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
-        monkeypatch.setattr(
-            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
-        )
-        monkeypatch.setattr(
-            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
-        )
+        monkeypatch.setattr(manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server")
+        monkeypatch.setattr(manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / _LEGACY_DIR_NAME)
         root, manifest = locate_install_root()
         assert root is None
         assert manifest is None

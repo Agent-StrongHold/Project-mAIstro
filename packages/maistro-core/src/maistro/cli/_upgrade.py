@@ -816,7 +816,7 @@ class _Upgrade:
             return [_Cmd(["uv", "tool", "upgrade", "maistro-core"])]
         # --remove-orphans: the compose file this release ships may no longer
         # define services a pre-upgrade stack is still running (e.g. the
-        # #2672 `maistro-engine` → `maistro-server` rename); without the flag
+        # #2672 `maistro-engine` → `maistro-server` rename); without the flag  # legacy-name: maistro-engine
         # the old container survives as an orphan holding the published port.
         return self._compose_cmds("up", "-d", "--remove-orphans")
 

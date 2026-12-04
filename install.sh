@@ -1632,7 +1632,7 @@ require_safe_override_file() {
 compose_files() {
     COMPOSE_FILES=(-f "$COMPOSE_FILE")
     # --remove-orphans: a pre-rename (#2672) stack still runs the old
-    # `maistro-engine` container, which the renamed compose file no longer
+    # `maistro-engine` container, which the renamed compose file no longer  # legacy-name: maistro-engine
     # defines; without the flag it survives `up` as an orphan holding the
     # published API port, and the new service cannot bind it.
     COMPOSE_UP_ARGS=(up -d --build --remove-orphans)
