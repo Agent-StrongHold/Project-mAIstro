@@ -167,6 +167,25 @@ async function mockShell(page: Page) {
   // Keep unrelated shell reads inert; every response relevant to the
   // composition runtime is registered more specifically below.
   await page.route("**/v1/**", (route) => route.fulfill({ json: [] }));
+  // The tab strip (#2553) reads the Project tree at shell level, with a
+  // shape guard: a malformed stub answer must not read as "no Projects
+  // yet", it renders the strip's error alert. The inert catch-all above
+  // answers every shape-violating `[]`, so the strip's two reads get real
+  // shapes here — registered after the catch-all, which Playwright lets
+  // them shadow.
+  const rootProject = {
+    project_id: "proj-root",
+    workspace_id: WS,
+    name: "Root",
+    parent_project_id: null,
+    is_root: true,
+  };
+  await page.route(`**/v1/workspaces/${WS}/projects/root`, (route) =>
+    route.fulfill({ json: rootProject }),
+  );
+  await page.route(`**/v1/workspaces/${WS}/projects/proj-root/children`, (route) =>
+    route.fulfill({ json: [] }),
+  );
   await page.route("**/health", (route) => route.fulfill({ json: { status: "ok" } }));
   await page.route("**/v1/setup/status", (route) =>
     route.fulfill({ json: { setup_complete: true } }),
