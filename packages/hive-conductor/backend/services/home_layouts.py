@@ -62,6 +62,7 @@ import re
 import threading
 import uuid
 from datetime import UTC, datetime
+from itertools import count
 from typing import Any, Literal
 
 import stores
@@ -803,7 +804,8 @@ def move_region(
     "reorder" is a sequence of moves — one operation, not two. Pinned and
     unpinned alike may be moved by the *user*; the Agent has no door here
     (its compose path cannot rewrite pinned instances, and its unpinned
-    payload lands after the pinned ones, never instead of them).
+    payload fills only the slots the pinned ones leave free, never instead
+    of them).
     """
     scope_key = scope.durable_key()
     with _save_lock:
@@ -932,7 +934,18 @@ def compose_adaptive_scope(
             raise PinnedRegionWriteError(
                 f"the compose payload rewrites pinned region(s) {sorted(overlap)}"
             )
-        layout = HomeLayout(regions=_normalize_positions([*pinned, *resolved]))
+        # Pinned positions survive byte-for-byte: re-ranking the combined list
+        # would let a compose move pinned space the payload never named (an
+        # empty compose over a pinned region at position 2 would drag it to 0).
+        # Only the adaptive regions are re-ranked, into the ascending slots the
+        # pinned positions leave free, in the payload's own visual order.
+        taken = {r.position for r in pinned}
+        free_slots = (slot for slot in count() if slot not in taken)
+        adaptive = [
+            region.model_copy(update={"position": next(free_slots)})
+            for region in sorted(resolved, key=lambda r: (r.position, r.id))
+        ]
+        layout = HomeLayout(regions=[*pinned, *adaptive])
         written = HomeLayoutRecord(
             schema_version=SCHEMA_VERSION,
             revision=stored.revision + 1,
