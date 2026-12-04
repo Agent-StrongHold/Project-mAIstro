@@ -236,6 +236,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-113026-c5ef | v1 | Implemented | 2026-11-30 | 2026-11-30 | — | maistro-server's OIDC session-cookie surface carries the header-based CSRF defense. |
 | ADR-113026-8c41 | v1 | Accepted | 2026-11-30 | 2026-12-01 | — | Evolution background actor chartered as the task-scoped service principal `svc-evolution-cadence` (Option B, capability-enumerated least privilege): one canonical membership grant carrying exactly `evolution.cycle.admit`, `evolution.domain.write`, `binding.invoke(model.chat)`; the cadence resolves the charter at startup and every tick, forwards the chartered actor — never `None` — through unchanged canonical admission, fails closed on absent/invalid/foreign/revoked/unresolvable authority with honest separated status fields, and manual human actors stay independent (#1867). |
 | ADR-120226-b0d9 | v1 | Proposed | 2026-12-02 | — | — | An execution record is refused by shape, not by name: closing SPEC R12's residue. |
+| ADR-120326-b51e | v1 | Accepted | 2026-12-03 | 2026-12-03 | — | Project-first Workspace composition — canonical Projects are the primary surface, modules are capabilities, and no second UI authority exists. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
