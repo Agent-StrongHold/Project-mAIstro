@@ -1,13 +1,13 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +59
+  packages/hive-conductor/backend/tests: +61
 ---
 
 # 2556 Project composition — the persistent Agent composes Project widgets
 
 Adds the Project-scoped composition authority (#2556) and its tests. The
-measured delta is **+59 node IDs** in `packages/hive-conductor/backend/tests`
-(4932 → 4991, collected with the suite's own CI recipe: bare
+measured delta is **+61 node IDs** in `packages/hive-conductor/backend/tests`
+(4932 → 4993, collected with the suite's own CI recipe: bare
 `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 python3 -m pytest
 packages/hive-conductor/backend/tests --collect-only -q`).
 
@@ -26,7 +26,27 @@ head, and after re-syncing, the identical full gate passes here. The
 not reproducible as a property of either commit; do not cite them as drift
 without re-checking venv state first.
 
-## What the 59 node IDs cover
+## What the 61 node IDs cover
+
+Two of them postdate the first draft of this note and bring it from +59 to
++61:
+
+- `tests/test_chat_voice_gates.py` (+1) — the chat dispatch gate regression
+  Codex's review demanded: `project_composition_context` was absent from
+  `chat_gate.TOOL_EFFECTS`, so it defaulted to the `destroy` effect and
+  `gate_tool_dispatch` answered `approval_required` — the Agent could never
+  read the composition context it is told to consult. The test pins the
+  read effect and the classification of the two mutation tools
+  (`compose_project_adaptive`, `record_project_module_preference`) at the
+  gate level, because the handler tests bypass dispatch entirely.
+- `tests/test_project_widget_routes.py` (10 → 11) — malformed composition
+  bodies (unknown region kind, bad region id, bad module id, bad resource
+  type, duplicate ids, over-bounded layout) are client errors: the route
+  converts the `HomeRegion`/`HomeLayout` conversion `ValidationError` into
+  HTTP 422 on both the PUT and the adaptive POST instead of leaking a 500.
+  Against the pre-fix routes the same payload escapes the handler as a raw
+  `pydantic_core.ValidationError` (reproduced in a scratch worktree at the
+  pre-fix head), so the test fails against exactly the regression it names.
 
 Four seams, one per acceptance surface of #2556:
 
@@ -42,7 +62,7 @@ Four seams, one per acceptance surface of #2556:
   composition context carrying this Project only; and the chat tools bound to
   the turn's Project context — never a model argument — with parity against
   the HTTP route.
-- `tests/test_project_widget_routes.py` (10) — the HTTP door: anonymous 401,
+- `tests/test_project_widget_routes.py` (11) — the HTTP door: anonymous 401,
   non-member/missing/foreign all 404 (no existence oracle), viewer 403 on
   every write, revision-checked saves whose 409 carries the stored revision to
   retry against, pin as a presentation-only operation the Agent then cannot

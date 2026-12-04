@@ -355,3 +355,29 @@ def test_route_compose_and_tool_compose_are_one_authority(
     assert by_id["approvals-widget"].module == "approval-queue"
     # And the Agent's widget landed in the unpinned space of the same row.
     assert by_id["creative-widget"].module == "creative-studio"
+
+
+def test_malformed_region_is_a_422_not_a_500(admin_client, authed_client) -> None:
+    """An impossible layout is the caller's error: Pydantic refuses are 422.
+
+    `ProjectRegionBody` carries the fields as plain strings, so `kind`,
+    region id, module and resource_type shapes are enforced when the route
+    converts to `HomeRegion`/`HomeLayout`. Every refusal below happens after
+    authorization and must surface as client validation, never a 500.
+    """
+    workspace_id = _create_workspace(admin_client)
+    _add_member(admin_client, workspace_id, "user", "editor")
+    project_id = _root_project(workspace_id)
+    url = _composition_url(workspace_id, project_id)
+    for regions in (
+        [{"id": "r1", "kind": "unknown"}],
+        [{"id": "bad id!", "kind": "note"}],
+        [{"id": "r1", "kind": "note", "module": "Bad_Module"}],
+        [{"id": "r1", "kind": "goals", "resource_type": "not-a-type"}],
+        [{"id": "dup", "kind": "note"}, {"id": "dup", "kind": "note"}],
+        [{"id": f"r{i}", "kind": "note"} for i in range(49)],
+    ):
+        r = authed_client.put(url, json={"regions": regions})
+        assert r.status_code == 422, (regions, r.status_code, r.text)
+    r = authed_client.post(f"{url}/adaptive", json={"regions": [{"id": "r1", "kind": "unknown"}]})
+    assert r.status_code == 422

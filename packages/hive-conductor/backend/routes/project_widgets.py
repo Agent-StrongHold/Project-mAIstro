@@ -21,7 +21,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from services import project_composition
 from services.home_layouts import (
     HomeRegion,
@@ -100,9 +100,13 @@ async def _authorize(
     if await visible_view(user_id, workspace_id) is None:
         # Not a member and not a Workspace look identical: no existence oracle.
         raise HTTPException(status_code=404, detail=_PROJECT_NOT_FOUND)
-    project, can_write = await project_composition.authorize_composition(
-        user_id, workspace_id, project_id
-    )
+    try:
+        project, can_write = await project_composition.authorize_composition(
+            user_id, workspace_id, project_id
+        )
+    except project_composition.ProjectCompositionDenied:
+        # Missing or cross-Workspace Project: same refusal for every member.
+        raise HTTPException(status_code=404, detail=_PROJECT_NOT_FOUND) from None
     if write and not can_write:
         raise HTTPException(
             status_code=403, detail="read-only Workspace members cannot change Project composition"
@@ -133,6 +137,22 @@ def _refuse(exc: Exception, what: str) -> HTTPException:
     if isinstance(exc, LayoutError):
         return HTTPException(status_code=422, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
+
+
+def _422(exc: ValidationError) -> HTTPException:
+    """The body described an impossible layout: the caller's error, honestly.
+
+    `ProjectRegionBody` mirrors `HomeRegion`'s fields as plain strings so the
+    wire model stays permissive; the shape constraints (region id, kind,
+    module id, resource type, duplicate ids, bounded layout) live only in
+    `HomeRegion`/`HomeLayout`. Conversion therefore raises Pydantic's
+    `ValidationError` here, inside the handler — translated to 422 so a
+    malformed composition is a client-validation response, never a 500.
+    """
+    return HTTPException(
+        status_code=422,
+        detail=exc.errors(include_url=False, include_context=False, include_input=False),
+    )
 
 
 def _layout_dict(record: Any) -> dict[str, Any]:
@@ -192,6 +212,8 @@ async def put_project_composition(
             _compose_layout(body.regions),
             expected_revision=body.expectedRevision,
         )
+    except ValidationError as exc:
+        raise _422(exc) from exc
     except (
         LayoutConflictError,
         PinnedRegionWriteError,
@@ -226,6 +248,8 @@ async def compose_project_adaptive(
             _regions(body.regions),
             expected_revision=body.expectedRevision,
         )
+    except ValidationError as exc:
+        raise _422(exc) from exc
     except (
         LayoutConflictError,
         PinnedRegionWriteError,
