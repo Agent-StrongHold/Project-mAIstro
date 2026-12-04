@@ -122,6 +122,12 @@ class MoveProjectBody(BaseModel):
     parent_project_id: str = Field(min_length=1, pattern=r"\S")
 
 
+class RenameProjectBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, pattern=r"\S")
+
+
 class UpdateProjectDefaultsBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -233,6 +239,38 @@ async def create_project(
             )
         )
     except ProjectIntegrityError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+
+@router.patch("/{project_id}", response_model=Project)
+async def rename_project(
+    workspace_id: str,
+    project_id: str,
+    body: RenameProjectBody,
+    auth: RequireAuth,
+    workspace_store: Annotated[WorkspaceStore, Depends(get_workspace_store)],
+    project_store: Annotated[ProjectScopeStore, Depends(get_project_scope_store)],
+) -> Project:
+    """Rename a Project in place (#2553 Project tabs).
+
+    Identity-preserving: the route's answer is the same Project id with a new
+    name, so a tab that was open across the rename keeps pointing at one
+    canonical resource. Structure-write authority, refusal shapes, and
+    cross-Workspace masking match `move_project` exactly.
+    """
+    requester = user_id(auth)
+    await require_workspace_owner(workspace_store, workspace_id, requester)
+    await _require_project(
+        project_store,
+        workspace_id=workspace_id,
+        project_id=project_id,
+        principal_id=requester,
+    )
+    try:
+        return await _authorized_write(
+            project_store.rename_project(project_id, name=body.name, principal_id=requester)
+        )
+    except (ProjectIntegrityError, ProjectNotFound) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
 
 

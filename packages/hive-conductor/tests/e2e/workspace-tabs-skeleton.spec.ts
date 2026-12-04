@@ -102,6 +102,7 @@ async function startHarness(browser: Browser): Promise<void> {
     entry,
     `import React from "react";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { WorkspaceProvider, useWorkspaces } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/context/WorkspaceContext.tsx`)};
 import { WorkspaceTabs } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/components/WorkspaceTabs.tsx`)};
 import { ElevationProvider } from ${JSON.stringify(`${SRC_ROOT}/frontend/src/components/Elevation.tsx`)};
@@ -121,12 +122,18 @@ function RefreshControls() {
 createRoot(document.getElementById("root")!).render(
   // ElevationProvider first, matching the shipped App composition: #336 made
   // WorkspaceTabs resolve protected writes through useAuthorizedAction, which
-  // throws outside the provider.
+  // throws outside the provider. MemoryRouter for the same reason: the
+  // shipped app mounts WorkspaceTabs under main.tsx's BrowserRouter, and
+  // WorkspaceTabs reads useNavigate/useLocation to leave a Project deep link
+  // on an explicit Workspace switch (#2553) — outside any Router it throws
+  // during render and blanks the strip under test.
   <ElevationProvider>
-    <WorkspaceProvider>
-      <WorkspaceTabs />
-      <RefreshControls />
-    </WorkspaceProvider>
+    <MemoryRouter>
+      <WorkspaceProvider>
+        <WorkspaceTabs />
+        <RefreshControls />
+      </WorkspaceProvider>
+    </MemoryRouter>
   </ElevationProvider>,
 );
 `,

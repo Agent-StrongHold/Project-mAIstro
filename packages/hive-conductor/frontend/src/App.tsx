@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
+import { ProjectProvider } from "./context/ProjectContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
@@ -45,6 +46,9 @@ const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
 const WorkItems = lazy(() => import("./pages/WorkItems"));
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
+// #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
+// resolve against the canonical Project store or refuse.
+const ProjectHost = lazy(() => import("./pages/ProjectHost"));
 
 type UserInfo = {
   id: string;
@@ -155,8 +159,13 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     <UserCtx.Provider value={user}>
       <AuthorizationProvider>
         <WorkspaceProvider>
-          <OnboardingGate />
-          {children}
+          {/* #2553: canonical Project tabs. The tree belongs to the active
+              Workspace, so it mounts inside the Workspace context and is
+              never a second Workspace selector. */}
+          <ProjectProvider>
+            <OnboardingGate />
+            {children}
+          </ProjectProvider>
         </WorkspaceProvider>
       </AuthorizationProvider>
     </UserCtx.Provider>
@@ -253,6 +262,11 @@ function AppRoutes() {
                   <Route path="settings" element={<Settings />} />
                   <Route path="profile" element={<Profile />} />
                   <Route path="credentials" element={<Credentials />} />
+                  {/* #2553: canonical Project deep link. The host resolves
+                      the (workspace, project) pair against the canonical
+                      store before rendering, and refuses honestly when the
+                      pair is unknown, foreign, or revoked. */}
+                  <Route path="w/:workspaceId/p/:projectId" element={<ProjectHost />} />
                 </Route>
               </Routes>
             </Suspense>
