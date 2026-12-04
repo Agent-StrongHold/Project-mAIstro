@@ -205,6 +205,86 @@ async def test_contributor_can_read_but_cannot_mutate_structure(api) -> None:
     assert forbidden.status_code == 403
 
 
+async def test_owner_renames_project_and_identity_survives(api) -> None:
+    """PATCH renames in place (#2553): same id, new name, tabs keep working."""
+    app, client, _workspaces, projects = api
+    _as_user(app, "alice")
+    workspace_id = client.post("/workspaces", json={"name": "Rename"}).json()["workspace_id"]
+    root = client.get(f"/workspaces/{workspace_id}/projects/root").json()
+    created = client.post(
+        f"/workspaces/{workspace_id}/projects",
+        json={"parent_project_id": root["project_id"], "name": "Before"},
+    ).json()
+
+    renamed = client.patch(
+        f"/workspaces/{workspace_id}/projects/{created['project_id']}",
+        json={"name": "After"},
+    )
+    assert renamed.status_code == 200
+    body = renamed.json()
+    assert body["project_id"] == created["project_id"]
+    assert body["name"] == "After"
+    assert body["parent_project_id"] == root["project_id"]
+
+    # The canonical store really holds the new name.
+    stored = await projects.get(created["project_id"])
+    assert stored is not None
+    assert stored.name == "After"
+
+    # Root cannot be renamed: its name is the Workspace's own scope label.
+    root_refused = client.patch(
+        f"/workspaces/{workspace_id}/projects/{root['project_id']}",
+        json={"name": "Not root"},
+    )
+    assert root_refused.status_code == 409
+    assert "Root Project cannot be renamed" in root_refused.json()["detail"]
+
+
+async def test_rename_refuses_non_owner_and_foreign_ids(api) -> None:
+    """Rename carries the exact refusal shapes of every structure write."""
+    app, client, workspaces, _projects = api
+    _as_user(app, "alice")
+    workspace_id = client.post("/workspaces", json={"name": "Shared"}).json()["workspace_id"]
+    root = client.get(f"/workspaces/{workspace_id}/projects/root").json()
+    created = client.post(
+        f"/workspaces/{workspace_id}/projects",
+        json={"parent_project_id": root["project_id"], "name": "Renamable"},
+    ).json()
+    assert (
+        client.put(
+            f"/workspaces/{workspace_id}/members/bob", json={"role": "contributor"}
+        ).status_code
+        == 200
+    )
+
+    # A contributor may read but not rename (#1150 shape: the route's 403).
+    _as_user(app, "bob")
+    forbidden = client.patch(
+        f"/workspaces/{workspace_id}/projects/{created['project_id']}",
+        json={"name": "Bob's"},
+    )
+    assert forbidden.status_code == 403
+
+    # A foreign Workspace's Project id and an unknown id are the same 404 --
+    # the rename door is no existence oracle.
+    _as_user(app, "alice")
+    other = await workspaces.create(creator_user_id="alice", name="Other")
+    assert (
+        client.patch(
+            f"/workspaces/{other.workspace_id}/projects/{created['project_id']}",
+            json={"name": "Crossed"},
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            f"/workspaces/{workspace_id}/projects/does-not-exist",
+            json={"name": "Ghost"},
+        ).status_code
+        == 404
+    )
+
+
 async def test_illegal_project_move_fails_closed_without_mutation(api) -> None:
     app, client, _workspaces, projects = api
     _as_user(app, "alice")

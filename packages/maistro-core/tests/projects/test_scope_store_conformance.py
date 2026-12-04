@@ -46,6 +46,7 @@ from maistro.projects.scope import (
     ProjectScopedResource,
 )
 from maistro.testing.postgres import postgres_dsn
+from maistro.workspaces import InMemoryWorkspaceStore
 
 
 class _MemoryBackend:
@@ -429,6 +430,147 @@ async def test_a_move_reparents_and_relineages(backend) -> None:
     assert [p.project_id for p in lineage] == [root.project_id, right.project_id, moved.project_id]
     assert [p.project_id for p in await store.list_children(left.project_id)] == []
     assert [p.project_id for p in await store.list_children(right.project_id)] == [moved.project_id]
+
+
+async def test_a_rename_changes_the_name_and_nothing_else(backend) -> None:
+    """`rename_project` is identity-preserving, and the rename is durable.
+
+    #2553's Project tabs rename a Project in place: a tab, a deep link, or a
+    restored path must keep resolving to the same scope row, so every other
+    field -- id, parent, workspace, defaults -- must survive byte-identical
+    through a fresh store on the same substrate, not just on the object that
+    wrote the rename.
+    """
+    store = await backend.store()
+    workspace_id = _workspace()
+    root = await store.create_root(workspace_id)
+    project = await store.create(
+        workspace_id=workspace_id,
+        parent_project_id=root.project_id,
+        name="Before",
+        defaults={"model": "fast"},
+    )
+
+    renamed = await store.rename_project(project.project_id, name="After")
+    assert renamed.project_id == project.project_id
+    assert renamed.name == "After"
+    assert renamed.parent_project_id == project.parent_project_id
+    assert renamed.workspace_id == workspace_id
+    assert renamed.defaults == {"model": "fast"}
+    assert renamed.updated_at >= project.updated_at
+
+    # The rename survives the object that wrote it: a fresh store on the
+    # same durable substrate reads "After", not the creation-time name.
+    fresh = await backend.store()
+    reread = await fresh.get(project.project_id)
+    assert reread is not None
+    assert reread.name == "After"
+    # Children of a renamed Project still resolve their lineage through it.
+    child = await store.create(
+        workspace_id=workspace_id, parent_project_id=project.project_id, name="Child"
+    )
+    lineage = await fresh.lineage(child.project_id)
+    assert [p.name for p in lineage] == ["Root", "After", "Child"]
+
+
+async def test_a_rename_refuses_root_and_enforces_authority(backend) -> None:
+    """Root immutability and the ADMINISTER boundary hold for renames.
+
+    The Root Project's name is the Workspace's own scope label, so renaming
+    it is refused the way moving and deleting it are. And because a rename
+    is a structure write, an acting principal without Workspace ADMINISTER
+    meets the same scoped denial every other write raises -- never a
+    disclosure that the Project exists.
+    """
+    store = await backend.store()
+    workspaces = InMemoryWorkspaceStore(project_store=store)
+    store.bind_workspace_store(workspaces)
+    workspace = await workspaces.create(creator_user_id="owner", name="Rename ws")
+    workspace_id = workspace.workspace_id
+    root = await store.root_for_workspace(workspace_id)
+    project = await store.create(
+        workspace_id=workspace_id, parent_project_id=root.project_id, name="Named"
+    )
+
+    with pytest.raises(ProjectIntegrityError):
+        await store.rename_project(root.project_id, name="Not root")
+
+    # Unknown Project with a principal: the scoped denial, not a KeyError.
+    with pytest.raises(ProjectScopeDenied):
+        await store.rename_project("no-such-project", name="X", principal_id="owner")
+
+    # A principal with no Workspace membership is denied the same way the
+    # other structure writes deny them.
+    with pytest.raises(ProjectScopeDenied):
+        await store.rename_project(project.project_id, name="X", principal_id="outsider")
+    # The owner succeeds; the name really changed.
+    renamed = await store.rename_project(
+        project.project_id, name="Named by owner", principal_id="owner"
+    )
+    assert renamed.name == "Named by owner"
+
+
+async def test_pg_rename_refuses_when_the_row_vanishes_before_the_lock() -> None:
+    """The committed-concurrent-delete race `rename_project`'s lock closes.
+
+    Authorization reads a snapshot; the locked re-read must trust the row,
+    not the snapshot. If a concurrent delete commits between the two reads,
+    the rename must refuse with `ProjectNotFound` instead of writing a
+    payload rebuilt from the stale snapshot — which would resurrect a
+    Project row the tree already removed (#2553).
+
+    PostgreSQL-only by construction: the durable backends that re-read under
+    a lock are the only ones with this second read, and the race is forced
+    deterministically (a wrapper that deletes the row after authorization
+    succeeds) rather than hoped for from real timing.
+    """
+    dsn = postgres_dsn()
+    if not dsn:
+        if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+            msg = (
+                "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: "
+                "the PostgreSQL scope-store leg cannot run and must not be silently skipped"
+            )
+            raise RuntimeError(msg)
+        pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+
+    asyncpg = pytest.importorskip("asyncpg")
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=2)
+    try:
+        store = await _PostgresBackend(pool).store()
+        workspace_id = _workspace()
+        root = await store.create_root(workspace_id)
+        project = await store.create(
+            workspace_id=workspace_id,
+            parent_project_id=root.project_id,
+            name="Doomed",
+        )
+
+        original = store._authorize_administer
+
+        async def authorize_then_concurrent_delete(
+            project_id: str, principal_id: str | None
+        ) -> Project:
+            # The state a committed concurrent `delete_project` leaves
+            # behind: authorization succeeded on the pre-transaction read,
+            # then the row was removed before the rename took its lock.
+            authorized = await original(project_id, principal_id)
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    "DELETE FROM canonical_projects WHERE project_id = $1", project_id
+                )
+            return authorized
+
+        store._authorize_administer = authorize_then_concurrent_delete  # type: ignore[method-assign]
+
+        with pytest.raises(ProjectNotFound):
+            await store.rename_project(project.project_id, name="Too late")
+
+        # And the refused rename left nothing behind: the deleted row stays
+        # deleted — no payload resurrected from the stale snapshot.
+        assert await store.get(project.project_id) is None
+    finally:
+        await pool.close()
 
 
 async def test_updated_defaults_reach_a_descendants_resolution(backend) -> None:

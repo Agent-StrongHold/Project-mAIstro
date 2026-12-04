@@ -63,6 +63,7 @@ from routes import (
     voice,
     widgets,
     work_items,
+    workspace_projects,
     workspaces,
     ws,
 )
@@ -414,6 +415,10 @@ def create_app() -> FastAPI:
     app.include_router(work_items.router, prefix="/v1/work-items")
     app.include_router(backlog.router)
     app.include_router(workspaces.router, prefix="/v1/workspaces")
+    # Canonical Project tabs (#2553): the same /v1/workspaces prefix keeps the
+    # route-permissions ledger row (workspaces.write mutations) authoritative;
+    # router declares the rest of the path itself.
+    app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
     app.include_router(discovery.router, prefix="/v1/workspaces")
     # Workspace Home (#1048): same /v1/workspaces prefix as Attention, so the

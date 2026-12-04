@@ -530,6 +530,38 @@ class SqliteProjectScopeStore:
             )
         return updated
 
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project, writing the renamed payload atomically.
+
+        Authorization is resolved before the write section, matching
+        `move_project`; the rename itself is a single-row payload update, so
+        the write-critical section keeps it serialized against the tree
+        mutations that share this connection's lock (#1147).
+        """
+
+        await self._authorize_administer(project_id, principal_id)
+        async with self._serialized_write():
+            project = await self._require(project_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be renamed")
+            updated = project.model_copy(
+                deep=True,
+                update={"name": name, "updated_at": datetime.now(UTC)},
+            )
+            await self._conn.execute(
+                """UPDATE canonical_projects
+                   SET payload = ?
+                   WHERE project_id = ?""",
+                (updated.model_dump_json(), updated.project_id),
+            )
+        return updated
+
     async def update_defaults(
         self,
         project_id: str,
