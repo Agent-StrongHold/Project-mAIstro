@@ -326,7 +326,10 @@ def create_app() -> FastAPI:
     # enforced CSP, leaving a blank page full of violations (#1425).
     # routes/api_docs serves the reference from vendored first-party assets
     # under the unchanged policy instead; `/redoc` keeps FastAPI's default.
-    app = FastAPI(title="Hive Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
+    # #2671: the OpenAPI title is the product's self-declared name (served at
+    # /openapi.json and baked into the frontend's generated client) — it ships
+    # the owner-ratified orchestra vocabulary, not the retired bee branding.
+    app = FastAPI(title="Maistro Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_settings().cors_origins,

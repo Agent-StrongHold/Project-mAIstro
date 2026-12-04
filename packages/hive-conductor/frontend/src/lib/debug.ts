@@ -12,7 +12,7 @@ export function debugApi(
 ): void {
   if (!ENABLED) return;
   const tag = status >= 400 ? "error" : "debug";
-  const msg = `[hive] ${method} ${path} → ${status} (${ms.toFixed(0)}ms)`;
+  const msg = `[maistro] ${method} ${path} → ${status} (${ms.toFixed(0)}ms)`;
   if (extra !== undefined) {
     console[tag](msg, extra);
   } else {
@@ -23,8 +23,8 @@ export function debugApi(
 export function debugLog(scope: string, message: string, detail?: unknown): void {
   if (!ENABLED) return;
   if (detail !== undefined) {
-    console.debug(`[hive:${scope}] ${message}`, detail);
+    console.debug(`[maistro:${scope}] ${message}`, detail);
   } else {
-    console.debug(`[hive:${scope}] ${message}`);
+    console.debug(`[maistro:${scope}] ${message}`);
   }
 }

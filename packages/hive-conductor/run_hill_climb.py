@@ -59,7 +59,7 @@ def screenshot_app():
         if len(inputs) >= 2:
             inputs[0].fill("test")
             inputs[1].fill("user1234")
-            btn = page.query_selector("text=enter the hive")
+            btn = page.query_selector("text=enter your workspace")
             if btn:
                 btn.click()
                 page.wait_for_timeout(2000)

@@ -191,6 +191,16 @@ jobs:
       # quality.yml beside the other Phase 0 debt gates.
       - name: Frontend typed-client debt (raw fetch + hand-typed — ratchet)
         run: uv run python scripts/check-frontend-typed-client.py
+      # AC-1 of the orchestra-theme cutover (#2671): the owner retired the bee
+      # theme — "we went full orchestra theme" — so no user-facing bee/hive
+      # copy ships in the frontend, in ANY textual form. The gate is
+      # escape-aware because most of the emoji sites it retired stored
+      # \uD83D\uDC1D, which a plain emoji grep cannot see; identifier forms
+      # recorded out of scope (storage keys, slugs, wire contracts) are
+      # allowlisted by shape, with the record in
+      # docs/specs/SPEC-287-orchestra-theming-cutover.md.
+      - name: Frontend ships no bee/hive branding (escape-aware)
+        run: python3 scripts/check-frontend-no-bee-theme.py
       # One lie further: a route that answers 200 without doing the operation
       # it names. `/v1/settings/reload` said "reloaded" for years without
       # reloading anything, and `fetch` never rejects on a canned payload

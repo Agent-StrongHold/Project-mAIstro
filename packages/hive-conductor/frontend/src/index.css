@@ -344,10 +344,8 @@ a { color: var(--accent); }
 .hex-badge-purple { background: rgba(122,90,245,0.15); color: #5a3ad5; }
 .hex-badge-muted { background: rgba(107,93,73,0.12); color: var(--pencil); }
 
-.bee-queen { color: var(--accent); filter: drop-shadow(0 0 4px rgba(212,160,23,0.5)); }
-.bee-worker { color: var(--ink); }
-.bee-drone { color: var(--pencil); }
-.bee-scout { color: var(--ok); }
+/* #2671: the per-role badge rules that stood here shipped only for a
+   removed, never-imported glyph component, so they went with it. */
 
 .card {
   background: var(--paper);

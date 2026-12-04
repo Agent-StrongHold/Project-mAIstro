@@ -76,7 +76,7 @@ export const DECK_TEMPLATES = [
 </div>` },
 
   { name: "🙏 Thank You", html: `<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;background:linear-gradient(135deg,#0f0c29,#1a1640);text-align:center;padding:4rem">
-<p style="font-size:4rem;margin-bottom:1rem">🐝</p>
+<p style="font-size:4rem;margin-bottom:1rem">🎼</p>
 <h1 style="font-size:2.5rem;font-family:Georgia,serif;color:#f3f0fb">Thank You</h1>
 <p style="font-size:1rem;color:#8b83a8;margin-top:1rem;max-width:35ch;line-height:1.6">Questions, feedback, or ideas — reach out anytime</p>
 <div style="margin-top:2.5rem;padding:12px 24px;border:1px solid rgba(167,139,250,0.3);border-radius:8px;font-size:0.8rem;color:#a78bfa">pm@example.com</div>

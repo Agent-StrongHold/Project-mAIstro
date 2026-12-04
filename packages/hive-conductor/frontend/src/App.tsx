@@ -70,7 +70,7 @@ export const useUser = () => useContext(UserCtx);
  * so it never claims to be data the fetch hasn't answered yet. */
 function AppShellSkeleton() {
   return (
-    <div className="app-shell" aria-busy="true" aria-label="Loading Hive Conductor">
+    <div className="app-shell" aria-busy="true" aria-label="Loading Maistro Conductor">
       <div className="icon-sidebar">
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} className="skeleton-nav-icon" />
