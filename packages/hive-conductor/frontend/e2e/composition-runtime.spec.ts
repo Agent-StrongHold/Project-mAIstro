@@ -410,6 +410,12 @@ test("drives the durable controls through the revision-checked wire contract", a
   await page.goto("/home");
   await assertHomeRendered(page);
 
+  // The saved note's text renders outside Configure: the projection list has
+  // no note section, so the stored config is the content.
+  await expect(
+    page.locator("[data-instance-id='wi-note-1']").getByTestId("widget-note-text")
+  ).toHaveText("first note");
+
   // Add.
   await page.getByLabel("Add widget module").selectOption("note");
   await page.getByTestId("home-add-widget").click();
@@ -421,6 +427,9 @@ test("drives the durable controls through the revision-checked wire contract", a
   await noteInstance.getByLabel("Note text").fill("composed by the browser");
   await noteInstance.getByRole("button", { name: "Save" }).click();
   await expect(noteInstance.getByLabel("Note text")).toHaveCount(0);
+  await expect(noteInstance.getByTestId("widget-note-text")).toHaveText(
+    "composed by the browser"
+  );
 
   // Move the second goal card ahead of the first.
   await page

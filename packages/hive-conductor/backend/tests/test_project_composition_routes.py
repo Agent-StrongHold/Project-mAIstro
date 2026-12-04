@@ -407,6 +407,37 @@ def test_widget_data_answers_from_canonical_reads_only(admin_client, authed_clie
     assert answer["instance_id"] == visible_id
 
 
+def test_widget_data_denies_backlog_items_outside_the_requested_workspace(
+    admin_client: TestClient, authed_client: TestClient
+) -> None:
+    """`backlog.get_detail` checks visibility in the item's own Workspace, so
+    a caller belonging to two Workspaces would otherwise read Workspace B's
+    item through a widget bound in Workspace A (and a personal item through
+    any widget). The reader constrains the answer to the requested Workspace,
+    like the run reader does."""
+    ws_a = _create_workspace(admin_client, "Widget scope A")
+    ws_b = _create_workspace(admin_client, "Widget scope B")
+    _add_member(admin_client, ws_a, "user", "editor")
+    _add_member(admin_client, ws_b, "user", "editor")
+    project_a = _create_project(ws_a, "Scope A project")
+
+    other_ws_item = _create_backlog_item(authed_client, ws_b, "Workspace B item")
+    r = authed_client.post("/v1/backlog", json={"title": "Personal item", "source": "user request"})
+    assert r.status_code == 201, r.text
+    personal_item = r.json()["id"]
+
+    foreign_card = _add_card(authed_client, ws_a, project_a, resource_id=other_ws_item)
+    personal_card = _add_card(authed_client, ws_a, project_a, resource_id=personal_item)
+    base = _composition_path(ws_a, project_a)
+
+    for instance_id in (foreign_card["regions"][-1]["id"], personal_card["regions"][-1]["id"]):
+        r = authed_client.get(f"{base}/widget-data/{instance_id}")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["status"] == "denied"
+        assert body["data"] is None
+
+
 def test_widget_data_drives_a_real_goal_and_run_through_the_canonical_seams(
     admin_client: TestClient,
     authed_client: TestClient,

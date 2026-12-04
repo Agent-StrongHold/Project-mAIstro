@@ -487,9 +487,17 @@ async def _backlog_item_widget(user_id: str, workspace_id: str, resource_id: str
     from services import backlog as backlog_service
 
     try:
-        return await backlog_service.get_detail(user_id, resource_id)
+        detail = await backlog_service.get_detail(user_id, resource_id)
     except backlog_service.BacklogNotFoundError:
         return None
+    if str(detail.get("item", {}).get("workspace_id") or "") != workspace_id:
+        # get_detail only checks visibility in the item's own Workspace, so an
+        # item from another Workspace (or a personal item, which has none) the
+        # caller happens to see would otherwise come back `ok`. The widget is
+        # bound to this Workspace, so the answer is the same refusal a foreign
+        # id gets, matching the run reader below.
+        return None
+    return detail
 
 
 async def _run_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:

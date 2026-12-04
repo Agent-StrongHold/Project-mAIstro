@@ -25,6 +25,7 @@ import type { CompositionScope, WidgetData } from "../lib/composition";
 import {
   configFieldsFor,
   HOSTED_MODULE_LABELS,
+  moduleForRegion,
   regionTitle,
   widgetDataPath,
 } from "../lib/composition";
@@ -390,6 +391,26 @@ export function CompositionRenderer({
 
               {known && !bound && configuringId !== region.id && (
                 <>
+                  {/* A note has no section projection — its content is the
+                      saved config text, so render that, not a list state. */}
+                  {moduleForRegion(region) === "note" &&
+                    (typeof region.config?.text === "string" && region.config.text.trim() ? (
+                      <p
+                        style={{ margin: 0, fontSize: 13, whiteSpace: "pre-wrap" }}
+                        data-testid="widget-note-text"
+                      >
+                        {region.config.text}
+                      </p>
+                    ) : (
+                      <p
+                        style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }}
+                        data-testid="widget-note-empty"
+                      >
+                        Empty note — add text through Configure.
+                      </p>
+                    ))}
+                  {moduleForRegion(region) !== "note" && (
+                    <>
                   {status === "unavailable" && (
                     <p
                       style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }}
@@ -429,6 +450,8 @@ export function CompositionRenderer({
                         </li>
                       ))}
                     </ul>
+                  )}
+                    </>
                   )}
                 </>
               )}
