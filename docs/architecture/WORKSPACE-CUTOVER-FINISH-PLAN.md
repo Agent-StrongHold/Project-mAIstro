@@ -1,5 +1,7 @@
 # Workspace cutover — finish plan (v2)
 
+> **Owner correction (2026-11-27, record accepted 2026-12-03):** [Project-first Workspace composition](PROJECT-FIRST-WORKSPACE-COMPOSITION.md) — [ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md), #2551–#2557, #2549 — supersedes page-per-capability navigation and closure assumptions in this plan. Primary tabs/pages are canonical Projects; Home is Workspace-wide. Existing subsystem pages become registered contextual modules/widgets/tools; the persistent Workspace Agent composes them through the same authorized service. This plan's seam and delete-ledger rules are unaffected; page-shape authority moves to the Project-first contract, and every delete still burns its retirement-ledger row. Treat historical shipped/closed rows as slice evidence only where the new contract requires additional integration. New shell/module work must consume #2551–#2554; #2274 retires proven equivalents, #2557 gates integrated release. Preserve canonical authority, staged security boundaries, and the shrink-only ledger. No independent subsystem page or Agent overlay on legacy navigation counts as completion.
+
 > **For agentic workers:** implement **one PR at a time** from the ordered task
 > lists below. Prefer `subagent-driven-development` / `executing-plans`. Do not
 > start a later track until its **Entry gate** is green. Close GitHub issues only
