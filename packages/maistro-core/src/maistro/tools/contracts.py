@@ -200,6 +200,7 @@ def validate_tool_arguments(schema: Mapping[str, Any], arguments: Any, *, path: 
 
     if not isinstance(arguments, dict):
         raise ToolArgumentError(f"{path} must be an object")
+    _reject_wrong_enum(schema, arguments, path)
     _reject_wrong_type(schema, arguments, path)
     properties = schema.get("properties", {})
     required = schema.get("required", [])
@@ -231,8 +232,13 @@ _SCHEMA_TYPE_CHECKS: dict[str, Callable[[Any], bool]] = {
 }
 
 
-def _reject_wrong_enum(schema: dict[str, Any], value: Any, path: str) -> None:
-    if "enum" in schema and value not in schema["enum"]:
+def _reject_wrong_enum(schema: Mapping[str, Any], value: Any, path: str) -> None:
+    if "enum" not in schema:
+        return
+    allowed = schema["enum"]
+    if not isinstance(allowed, (list, tuple)):
+        raise ToolArgumentError(f"{path} has an invalid enum declaration")
+    if value not in allowed:
         raise ToolArgumentError(f"{path} is not one of the permitted values")
 
 
