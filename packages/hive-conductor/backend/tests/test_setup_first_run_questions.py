@@ -90,6 +90,25 @@ def test_identical_answers_produce_identical_payloads_whichever_path_collected_t
     assert SetupCompleteBody.model_validate(terminal) == SetupCompleteBody.model_validate(spa)
 
 
+def test_the_served_conductor_name_default_is_the_orchestra_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#2671 AC-3: the BFF serves the new first-run copy, over the wire.
+
+    The SPA wizard's placeholder seeds its ``conductor_name`` field from this
+    exact served default, so the value crossing the HTTP boundary is the
+    user-facing branding. #2671 retired the bee theme, so the served default
+    must be the ratified orchestra vocabulary — pinned as a literal, not via
+    the constant, so a regression to the retired brand cannot re-serve itself
+    through a renamed constant.
+    """
+    questions = _served_questions(monkeypatch)
+    assert questions["conductor_name"]["default"] == "Maistro Conductor"
+    served = questions["conductor_name"]["default"].lower()
+    assert "hive" not in served
+    assert "bee" not in served
+
+
 def test_crypto_profile_mapping_keeps_both_paths_in_agreement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -1,0 +1,35 @@
+---
+inventory-delta:
+  tests/: 28
+  packages/maistro-core/tests: 1
+  packages/hive-conductor/backend/tests: 1
+---
+
+# #2671 — orchestra-theme cutover test additions
+
+## What moved
+
+- `tests/test_check_frontend_no_bee_theme.py` (new, **+28**): pins every
+  acceptance behavior of the escape-aware bee-theme gate
+  (`scripts/check-frontend-no-bee-theme.py`) — each emoji textual form
+  (literal, `\uD83D\uDC1D` surrogate pair in both orders, `\u{1F41D}`,
+  `\U0001F41D`, both HTML entities), the retired brand words, the
+  shape-allowlisted identifier forms recorded out of scope in SPEC-287, the
+  generated-artifact exclusions (`types.gen.ts`, `openapi.json`), and that
+  the committed frontend passes the gate.
+- `packages/maistro-core/tests/config/test_first_run.py` (**+1**):
+  `test_conductor_name_default_carries_the_orchestra_vocabulary` pins the
+  shared first-run default to `Maistro Conductor` and asserts it carries no
+  retired branding. Demonstrated to fail against the pre-cutover tree
+  (default `Hive Conductor`) by loading the old module from `git show HEAD`.
+- `packages/hive-conductor/backend/tests/test_setup_first_run_questions.py`
+  (**+1**): `test_the_served_conductor_name_default_is_the_orchestra_copy`
+  pins the served `GET /v1/setup/questions` default over the real HTTP
+  boundary — the AC-3 BFF half — as a literal, not via the constant.
+
+## Non-pytest surfaces (no suite-count effect)
+
+- The e2e Playwright specs under `packages/hive-conductor/frontend/e2e/` are
+  not part of any inventoried pytest suite; their copy assertions were cut
+  over in this change (setup.spec.ts, setup-model-discovery.spec.ts,
+  fixtures.ts, app.spec.ts).

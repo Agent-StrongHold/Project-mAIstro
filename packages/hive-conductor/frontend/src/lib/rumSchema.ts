@@ -223,7 +223,7 @@ export function normalizeApiPath(rawPath: string): string {
 /**
  * Collapse the SPA location to its page-route template.
  *
- * Every Hive route is a single segment under the router basename
+ * Every app route is a single segment under the router basename
  * (`/dashboard`, `/work-items`), so only the first segment survives; deeper
  * segments collapse to `*`. The basename (Vite `base`, e.g. `/pm`) is
  * removed first so a sub-path deployment reports the same template as a

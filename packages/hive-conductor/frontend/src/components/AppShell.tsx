@@ -112,7 +112,10 @@ async function logout() {
   }
   // Nothing of this account's stays behind for the next one (#1418).
   clearUiState();
-  // Stay inside the Hive app (which auto-shows Login when no session); going
+  // #2671: the shell title carries the owner-ratified product name — the
+  // Maistro family brand plus this app's Conductor identity — not the
+  // retired theme.
+  // Stay inside the app (which auto-shows Login when no session); going
   // to "/" dumps the user at the external catalog page with no obvious way back.
   window.location.href = import.meta.env.BASE_URL || "/";
 }
@@ -168,7 +171,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
     // see the explanation and elevate; hide surfaces they cannot ever use.
     return authorization.can(permission) || authorization.canElevate(permission);
   });
-  const shellTitle = "Hive Conductor";
+  const shellTitle = "Maistro Conductor";
 
   return (
     <div className="app-shell">

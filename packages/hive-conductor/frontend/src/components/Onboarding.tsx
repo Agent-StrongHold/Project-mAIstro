@@ -6,7 +6,10 @@ import { Modal } from "./shared";
 // leads with it — and carries no project-management demo heritage (no PM,
 // Jira, or Confluence anywhere in first-run copy).
 const STEPS = [
-  { title: "Welcome to Hive", body: "Your persistent Workspace Agent is ready. Setup takes under a minute — after that, most work starts with a conversation.", icon: "🐝" },
+  // #2671: the welcome step carries the owner-ratified orchestra vocabulary —
+  // the Maistro Conductor product name and the score glyph — not the retired
+  // theme.
+  { title: "Welcome to Maistro Conductor", body: "Your persistent Workspace Agent is ready. Setup takes under a minute — after that, most work starts with a conversation.", icon: "🎼" },
   { title: "Meet your Workspace Agent", body: "One agent, available on every page. Ask it anything about your Workspace — it can answer questions, run workflows, and act for you.", icon: "💬" },
   { title: "Run DAGs", body: "Automated workflows that research, write, and optimize — all scored by evals. Your Workspace Agent can build and run these for you.", icon: "🔄" },
   { title: "You're ready!", body: "The setup checklist on Home walks the rest: activate an LLM provider (admin), then switch to your daily-driver account for your first conversation.", icon: "🚀" },
