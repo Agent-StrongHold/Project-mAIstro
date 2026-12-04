@@ -11,7 +11,7 @@
 # compose stack and takes tens of minutes; it is not a per-PR gate.
 #
 # This workflow DOES NOT PUBLISH. It used to carry a `build-images` job that
-# pushed ghcr.io/.../maistro-engine and hive-conductor at `:latest` and
+# pushed ghcr.io/.../maistro-server and hive-conductor at `:latest` and
 # `:${{ github.ref_name }}` on every `v*` tag. That was a second publish path,
 # which ADR-073126-c4e1 §3 forbids ("Publishing — to PyPI or to the container
 # registry — happens only via the tag-triggered release.yml workflow"), and it

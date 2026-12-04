@@ -1,19 +1,19 @@
 ---
 id: SPEC-190
 title: "Pluggable sandbox substrate — SandboxProtocol with container and microVM (Kata/Firecracker) backends"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-05-31
 substrate:
-  - maistro-engine#ADR-093
+  - maistro-server#ADR-093
 implements:
-  - maistro-engine#ADR-093
+  - maistro-server#ADR-093
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-012
-  - maistro-engine#SPEC-011
-  - maistro-engine#SPEC-013
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-012
+  - maistro-server#SPEC-011
+  - maistro-server#SPEC-013
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,17 +1,17 @@
 ---
 id: ADR-092126-a28a
 title: Retire body status lines — front matter is the only status
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-21
 accepted: 2026-09-21
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-097
+  - maistro-server#ADR-031
+  - maistro-server#ADR-097
 supersedes: []
 blocks: []
 blocked-by: []

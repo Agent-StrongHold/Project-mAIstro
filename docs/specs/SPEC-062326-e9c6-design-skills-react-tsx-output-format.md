@@ -1,16 +1,16 @@
 ---
 id: SPEC-062326-e9c6
 title: "Design skills React/TSX output format — acceptance criteria"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-23
 substrate:
-  - maistro-engine#ADR-062326-616c
+  - maistro-server#ADR-062326-616c
 implements:
-  - maistro-engine#ADR-062326-616c
+  - maistro-server#ADR-062326-616c
 related:
-  - maistro-engine#SPEC-160
+  - maistro-server#SPEC-160
 supersedes: []
 blocks: []
 blocked-by: []

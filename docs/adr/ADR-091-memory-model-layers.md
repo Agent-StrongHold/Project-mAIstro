@@ -1,21 +1,21 @@
 ---
 id: ADR-091
 title: Memory model reconciliation — storage types vs context assembly layers
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-02
 accepted: null
 substrate:
-  - maistro-engine#ADR-034
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
+  - maistro-server#ADR-034
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
 implements: []
 related:
-  - maistro-engine#SPEC-177
-  - maistro-engine#SPEC-189
-  - maistro-engine#SPEC-193
-  - maistro-engine#ADR-071
+  - maistro-server#SPEC-177
+  - maistro-server#SPEC-189
+  - maistro-server#SPEC-193
+  - maistro-server#ADR-071
 supersedes: []
 blocks: []
 blocked-by: []

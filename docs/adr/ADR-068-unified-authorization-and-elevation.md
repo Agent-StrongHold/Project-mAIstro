@@ -1,21 +1,21 @@
 ---
 id: ADR-068
 title: "Unified Authorization & Elevation — tiers, an approver graph, sudo-style self-elevation, and RLPHD predictive approval"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-054
+  - maistro-server#ADR-028
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-054
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-019
+  - maistro-server#ADR-023
+  - maistro-server#ADR-024
+  - maistro-server#ADR-037
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []

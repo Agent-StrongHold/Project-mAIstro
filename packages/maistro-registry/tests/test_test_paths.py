@@ -19,7 +19,7 @@ def _fm(tests: list[str]) -> FrontMatter:
         {
             "id": "SPEC-001",
             "title": "A real record",
-            "repo": "maistro-engine",
+            "repo": "maistro-server",
             "kind": "spec",
             "status": "Proposed",
             "created": "2026-06-10",
@@ -61,11 +61,11 @@ def test_dead_file_path_is_a_problem(tmp_path: Path) -> None:
     problems = check_test_paths([_fm(["packages/x/tests/test_gone.py"])], root)
     assert len(problems) == 1
     (p,) = problems
-    assert p.source == "maistro-engine#SPEC-001"
+    assert p.source == "maistro-server#SPEC-001"
     assert p.entry == "packages/x/tests/test_gone.py"
     assert "does not exist" in p.reason
     assert p.render() == (
-        "maistro-engine#SPEC-001.tests -> packages/x/tests/test_gone.py: "
+        "maistro-server#SPEC-001.tests -> packages/x/tests/test_gone.py: "
         "does not exist under the repository root"
     )
 

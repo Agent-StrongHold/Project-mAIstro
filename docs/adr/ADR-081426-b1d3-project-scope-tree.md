@@ -1,7 +1,7 @@
 ---
 id: ADR-081426-b1d3
 title: Project Scope Tree
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-14
@@ -15,9 +15,9 @@ history:
   - status: Accepted
     date: 2026-08-14
 related:
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081226-6e34
-  - maistro-engine#ADR-081226-e626
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081226-6e34
+  - maistro-server#ADR-081226-e626
 ---
 
 # ADR-081426-b1d3: Project Scope Tree

@@ -1,22 +1,22 @@
 ---
 id: ADR-054
 title: Agent sandbox lifecycle and task budget enforcement
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-051
+  - maistro-server#ADR-018
+  - maistro-server#ADR-038
+  - maistro-server#ADR-051
 implements: []
 related:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-049
+  - maistro-server#ADR-028
+  - maistro-server#ADR-052
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
+  - maistro-server#ADR-049
 supersedes: []
 blocks: []
 blocked-by: []
@@ -140,8 +140,8 @@ class BudgetTracker(Protocol):
 
 ## Source references
 
-- `maistro-engine:src/maistro/tools/sandbox/` (existing module).
-- `maistro-engine:Dockerfile`, `docker-compose.yml` (current sandbox shape).
+- `maistro-server:src/maistro/tools/sandbox/` (existing module).
+- `maistro-server:Dockerfile`, `docker-compose.yml` (current sandbox shape).
 - ADR-018 (TaskRecord — gains `cumulative_spend` and `workspace_ref` fields).
 - ADR-038 reliability (circuit-breaker on provider overspend is orthogonal).
 - ADR-049 shadow git (FS mounted into sandbox).

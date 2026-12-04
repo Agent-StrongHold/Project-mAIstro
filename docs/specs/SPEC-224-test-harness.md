@@ -1,14 +1,14 @@
 ---
 id: SPEC-224
 title: "Test harness: create_test_environment factory and HarnessEnvironment"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-065
+  - maistro-server#ADR-065
 implements:
-  - maistro-engine#ADR-065
+  - maistro-server#ADR-065
 related: []
 supersedes: []
 blocks: []

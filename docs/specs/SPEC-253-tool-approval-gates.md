@@ -1,20 +1,20 @@
 ---
 id: SPEC-253
 title: "Tool approval gates — plan-level/escalation decision core (ADR-051)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#SPEC-252
-  - maistro-engine#ADR-037
+  - maistro-server#SPEC-252
+  - maistro-server#ADR-037
 related:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-028
+  - maistro-server#ADR-054
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
 implements:
-  - maistro-engine#ADR-051
+  - maistro-server#ADR-051
 supersedes: []
 blocks: []
 blocked-by: []
@@ -32,7 +32,7 @@ owners:
 
 > **Convergence note (2026-08-19).** This spec is marked `Implemented` over
 > code with no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). It
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). It
 > tracks ADR-051, whose status is knowingly held pending the
 > boundary-enforcement ADR.
 >

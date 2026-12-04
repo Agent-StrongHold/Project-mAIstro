@@ -1,18 +1,18 @@
 ---
 id: ADR-091726-7c2a
 title: "A conversation, not a form or a guess, precedes every Goal and CreativeBrief commit"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-17
 accepted: 2026-09-17
 substrate:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 implements: []
 related:
-  - maistro-engine#ADR-060
-  - maistro-engine#SPEC-192
-  - maistro-engine#ADR-091626-ba4f
+  - maistro-server#ADR-060
+  - maistro-server#SPEC-192
+  - maistro-server#ADR-091626-ba4f
 supersedes: []
 blocks: []
 blocked-by: []

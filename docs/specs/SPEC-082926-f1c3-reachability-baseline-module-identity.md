@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-f1c3
 title: The reachability baseline is written in module identities
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082526-aef8
+  - maistro-server#ADR-082526-aef8
 implements:
-  - maistro-engine#ADR-082526-aef8
+  - maistro-server#ADR-082526-aef8
 related:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 supersedes: []
 superseded-by: []
 blocks: []

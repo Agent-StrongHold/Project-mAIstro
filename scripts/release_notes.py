@@ -151,7 +151,7 @@ cosign verify \\
   --certificate-identity-regexp \\
     '^https://github.com/Agent-StrongHold/Project-mAIstro/\\.github/workflows/release\\.yml@refs/tags/{re.escape(tag)}$' \\
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \\
-  ghcr.io/agent-stronghold/maistro-engine:{tag}
+  ghcr.io/agent-stronghold/maistro-server:{tag}
 ```
 
 **Provenance.** The tag is annotated and, per

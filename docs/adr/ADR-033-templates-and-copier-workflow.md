@@ -1,15 +1,15 @@
 ---
 id: ADR-033
 title: Templates and Copier Workflow
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
-substrate: [maistro-engine#ADR-019]
+substrate: [maistro-server#ADR-019]
 implements: []
 related:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 supersedes: []
 blocks: []
 blocked-by: []
@@ -34,7 +34,7 @@ history:
 ## Context
 
 **Historical (written under ADR-030's four-repo model):** ADR-030 originally established
-that all three products were templated peers rebasing from `maistro-engine`. That model was
+that all three products were templated peers rebasing from `maistro-server`. That model was
 reversed by the monorepo consolidation (see [ADR-019](ADR-019-canonical-source-split.md)):
 `Project_mAIstro` and `AgentTuring` were absorbed into this repo, so the rebase workflow below
 is retained as the historical rationale for the tooling choice, not as the active integration
@@ -59,7 +59,7 @@ Use [Copier](https://copier.readthedocs.io/) over the alternatives. Reasons:
 
 ### 2. Templates
 
-`maistro-engine/templates/` contains three Copier templates:
+`maistro-server/templates/` contains three Copier templates:
 
 | Template path | Product | Defining knobs |
 |---|---|---|

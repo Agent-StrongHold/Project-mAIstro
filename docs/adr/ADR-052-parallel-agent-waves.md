@@ -1,18 +1,18 @@
 ---
 id: ADR-052
 title: Parallel agent waves — per-wave branch isolation and fan-in merge
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Deprecated
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-049
-  - maistro-engine#ADR-010
-  - maistro-engine#ADR-018
+  - maistro-server#ADR-049
+  - maistro-server#ADR-010
+  - maistro-server#ADR-018
 implements: []
 related:
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-056
+  - maistro-server#ADR-054
+  - maistro-server#ADR-056
 supersedes: []
 blocks: []
 blocked-by: []
@@ -35,9 +35,9 @@ history:
 > **Convergence note (2026-08-19).** This ADR was marked `Implemented` over
 > code that has no path from any process entry point, which the reachability
 > sweep in
-> [#360](https://github.com/Agent-StrongHold/maistro-engine/issues/360)
+> [#360](https://github.com/Agent-StrongHold/maistro-server/issues/360)
 > surfaced and
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363)
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363)
 > catalogued. It shipped and was never connected. It specifies per-wave git
 > branch isolation and fan-in merge for file-editing sub-agents, built on
 > ADR-049's shadow workspace. That is a filesystem-isolation concern, not the
@@ -133,8 +133,8 @@ wave:
 
 - ADR-010 lane scheduling (LIVE/BACKGROUND fairness; orthogonal to waves).
 - ADR-049 shadow git (the FS substrate that wave branches live in).
-- `maistro-engine:src/maistro/tasks/runner.py` (TaskRunner gains wave orchestration).
-- `maistro-engine:src/maistro/a2a/` (wave-to-wave is effectively a constrained A2A).
+- `maistro-server:src/maistro/tasks/runner.py` (TaskRunner gains wave orchestration).
+- `maistro-server:src/maistro/a2a/` (wave-to-wave is effectively a constrained A2A).
 
 ## Out of scope
 

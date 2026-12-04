@@ -1,18 +1,18 @@
 ---
 id: SPEC-070226-fbe3
 title: "Deployment topology, backup, and disaster recovery"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-087
+  - maistro-server#ADR-087
 implements:
-  - maistro-engine#ADR-081
+  - maistro-server#ADR-081
 related:
-  - maistro-engine#ADR-077
-  - maistro-engine#ADR-081
-  - maistro-engine#SPEC-230
+  - maistro-server#ADR-077
+  - maistro-server#ADR-081
+  - maistro-server#SPEC-230
 supersedes: []
 blocks: []
 blocked-by: []

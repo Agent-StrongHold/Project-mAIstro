@@ -47,7 +47,7 @@ All four re-proven green locally:
   `scripts/verify-wheel-imports.py --dist dist/ --python 3.12`: **rc 0**
   ("All wheels import from a clean venv").
 - **docker-build** — engine scope `buildx-build-retry.sh -f Dockerfile
-  -t maistro-engine:test --load` **rc 0** with the shipped image's own
+  -t maistro-server:test --load` **rc 0** with the shipped image's own
   #406 probe (`find_spec('examples') is None`) **PASS**; `Dockerfile.research`
   **rc 0**; `Dockerfile.rsi-runner` **rc 0** (only the known deliberate
   SecretsUsedInArgOrEnv canary warning, #308 design); hive scope proven by

@@ -1,6 +1,6 @@
 """Super Planner: decomposes a high-level goal into parallel-safe work waves.
 
-Takes a goal (e.g. "Port all Stronghold subsystems into maistro-engine"),
+Takes a goal (e.g. "Port all Stronghold subsystems into maistro-server"),
 a subsystem inventory, and dependency graph. Produces a list of waves
 where each wave contains work items that can run concurrently.
 """
@@ -65,7 +65,7 @@ class PlanTemplate:
 
 CONSOLIDATION_TEMPLATE = PlanTemplate(
     name="stronghold-consolidation",
-    description="Port Stronghold subsystems into maistro-engine",
+    description="Port Stronghold subsystems into maistro-server",
     subsystems=[
         # Wave 0: Foundation
         SubsystemDef("A1", "foundation", "Port protocols + types", "mason"),
@@ -218,7 +218,7 @@ CONSOLIDATION_TEMPLATE = PlanTemplate(
             ["B7", "C8", "D6", "E5", "F8", "G10", "H3", "I9", "K7"],
         ),
         SubsystemDef("L4", "integration", "Update ADRs for new layout", "frank", ["L3"]),
-        SubsystemDef("L5", "integration", "Write CLAUDE.md for maistro-engine", "frank", ["L4"]),
+        SubsystemDef("L5", "integration", "Write CLAUDE.md for maistro-server", "frank", ["L4"]),
     ],
 )
 

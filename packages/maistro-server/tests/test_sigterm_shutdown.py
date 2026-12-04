@@ -75,7 +75,7 @@ def _server_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """Env for a server subprocess: in-memory spine, auth off, info logs.
 
     DEBUG=true matters for the assertions: `configure_logging(debug=False)`
-    filters structlog at WARNING, which would hide the `maistro_engine_stopped`
+    filters structlog at WARNING, which would hide the `maistro_server_stopped`
     / `task_runner_draining` / `all_sandboxes_cleaned_up` info events these
     tests read as shutdown-callback evidence.
     """
@@ -284,7 +284,7 @@ class TestSigtermReachesLifespanShutdown:
         # ... and MAIstro's own shutdown block ran to its final callback —
         # sandbox cleanup then shared-client close then engine disposal, after
         # the runner drained.
-        assert "maistro_engine_stopped" in output, (
+        assert "maistro_server_stopped" in output, (
             f"lifespan shutdown did not reach its final callback:\n{output[-4000:]}"
         )
         assert "all_sandboxes_cleaned_up" in output
@@ -378,7 +378,7 @@ class TestSigtermDrainsInflightTask:
         assert "tasks_cancelled_on_shutdown" in output, (
             f"no failure state recorded for the cancelled task:\n{output[-4000:]}"
         )
-        assert "maistro_engine_stopped" in output
+        assert "maistro_server_stopped" in output
 
 
 def _canonical_sandbox_placeable() -> bool:

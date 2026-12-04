@@ -12,12 +12,12 @@ _VALID = dedent(
     ---
     id: ADR-030
     title: Four-Repo Governance
-    repo: maistro-engine
+    repo: maistro-server
     kind: adr
     status: Accepted
     created: 2026-05-07
     accepted: 2026-05-07
-    substrate: [maistro-engine#ADR-019]
+    substrate: [maistro-server#ADR-019]
     implements: []
     related: []
     supersedes: []

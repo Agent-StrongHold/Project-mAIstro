@@ -1,7 +1,7 @@
 ---
 id: ADR-081226-a66b
 title: Run, NodeRun and Attempt Lifecycle
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-12
@@ -15,9 +15,9 @@ history:
   - status: Accepted
     date: 2026-08-12
 related:
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-69ee
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-69ee
+  - maistro-server#ADR-081426-1f7c
 ---
 
 # ADR-081226-a66b: Run, NodeRun and Attempt Lifecycle

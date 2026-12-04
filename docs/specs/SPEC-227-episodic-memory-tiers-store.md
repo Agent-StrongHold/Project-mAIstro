@@ -1,13 +1,13 @@
 ---
 id: SPEC-227
 title: "EpisodicMemory: 7-tier weight clamping, reinforce/decay, and InMemoryEpisodicStore"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-016
+  - maistro-server#ADR-016
 related: []
 supersedes: []
 blocks: []
@@ -114,7 +114,7 @@ this and should be reconciled separately; it is not a defect in this implementat
 
 - Should `maistro-core/CLAUDE.md`'s "no org_id" language be updated to match ADR-068's
   soft-scope-axes clarification, given `EpisodicMemory` already carries `org_id`?
-- A duplicate test file exists at `/home/user/maistro-engine/tests/memory/episodic/test_episodic.py`
+- A duplicate test file exists at `/home/user/maistro-server/tests/memory/episodic/test_episodic.py`
   outside the package tree; worth deduplicating in a follow-up.
 
 ## References

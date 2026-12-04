@@ -2,7 +2,7 @@
 alwaysApply: true
 ---
 
-## maistro-engine — universal agent rules
+## maistro-server — universal agent rules
 
 - Prefer implementing and changing code under `packages/*/src/`, especially `packages/maistro-core/src/maistro/`. Do not add product code at repo root `src/` (see `AGENTS.md`).
 - Run `uv run pytest` after non-trivial Python changes; scope tests to affected packages when possible.

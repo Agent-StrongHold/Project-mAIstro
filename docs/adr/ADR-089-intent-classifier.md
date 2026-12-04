@@ -1,7 +1,7 @@
 ---
 id: ADR-089
 title: "Intent Classifier — thresholded escalation and multi-intent routing"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
@@ -9,10 +9,10 @@ created: 2026-05-30
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-010
-  - maistro-engine#ADR-071
-  - maistro-engine#ADR-078
+  - maistro-server#ADR-007
+  - maistro-server#ADR-010
+  - maistro-server#ADR-071
+  - maistro-server#ADR-078
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,18 +1,18 @@
 ---
 id: SPEC-177
 title: Hyperagent graph execution (legacy port)
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-05-13
 accepted: 2026-06-02
 implemented: 2026-06-02
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-004
+  - maistro-server#ADR-002
+  - maistro-server#ADR-004
 implements: []
 related:
-  - maistro-engine#SPEC-178
+  - maistro-server#SPEC-178
 contracts:
   - boundary
   - behavioral

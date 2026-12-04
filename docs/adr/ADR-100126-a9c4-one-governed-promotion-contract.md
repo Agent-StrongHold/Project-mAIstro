@@ -1,19 +1,19 @@
 ---
 id: ADR-100126-a9c4
 title: "One governed promotion contract for every reusable definition family"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-01
 accepted: 2026-10-01
 substrate:
-  - maistro-engine#ADR-083126-5e62
+  - maistro-server#ADR-083126-5e62
 implements: []
 related:
-  - maistro-engine#SPEC-081226-bb3a
-  - maistro-engine#ADR-082926-65bf
-  - maistro-engine#ADR-092526-4391
-  - maistro-engine#ADR-093
+  - maistro-server#SPEC-081226-bb3a
+  - maistro-server#ADR-082926-65bf
+  - maistro-server#ADR-092526-4391
+  - maistro-server#ADR-093
 supersedes: []
 blocks: []
 blocked-by: []

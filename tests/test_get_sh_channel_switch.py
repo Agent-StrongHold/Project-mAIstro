@@ -97,7 +97,7 @@ def _origin(tmp_path: Path) -> Path:
 
 def _install(origin: Path, tmp_path: Path, ref: str = "main") -> Path:
     """A checkout laid down the way get.sh does it: single-branch and shallow."""
-    install_dir = tmp_path / "maistro-engine"
+    install_dir = tmp_path / "maistro-server"
     update = (
         f'INSTALL_DIR="{install_dir}"; REPO_URL="file://{origin}"; '
         f'REF_KIND=branch; REF="{ref}"; download_with_git'
@@ -353,7 +353,7 @@ def test_an_archive_install_switches_channels_and_keeps_the_env(tmp_path: Path) 
         check=True,
         capture_output=True,
     )
-    install_dir = tmp_path / "maistro-engine"
+    install_dir = tmp_path / "maistro-server"
 
     first = _bash(
         f'INSTALL_DIR="{install_dir}"; ARCHIVE_URL="file://{main_tarball}"; '

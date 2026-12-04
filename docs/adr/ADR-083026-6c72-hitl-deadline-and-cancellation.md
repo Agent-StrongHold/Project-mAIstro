@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-6c72
 title: "A durable HITL deadline is an absolute boundary, and one canonical write settles it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,12 +12,12 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-082826-d9f5
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-082826-d9f5
 implements: []
 related:
-  - maistro-engine#ADR-082826-08f0
-  - maistro-engine#ADR-082826-b601
+  - maistro-server#ADR-082826-08f0
+  - maistro-server#ADR-082826-b601
 supersedes: []
 blocks: []
 blocked-by: []

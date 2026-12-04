@@ -6,7 +6,7 @@ They did not. `alembic/env.py` read `DB_HOST`/`DB_PORT`/`DB_NAME`/`DB_USER`/
 migrated one database and ran with in-memory stores. Both commands succeeded,
 the schema was correct, and the data was discarded on every restart.
 
-`docker-compose.yml` gives `maistro-engine` exactly those five `DB_*` variables
+`docker-compose.yml` gives `maistro-server` exactly those five `DB_*` variables
 and no `DATABASE_URL`, so that was the shipped default rather than a
 misconfiguration someone had to invent.
 

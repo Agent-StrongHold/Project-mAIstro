@@ -1,19 +1,19 @@
 ---
 id: SPEC-240
 title: "Memory decay + reinforcement dynamics (ADR-080 part A)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#SPEC-241
-  - maistro-engine#SPEC-242
-  - maistro-engine#SPEC-243
+  - maistro-server#SPEC-241
+  - maistro-server#SPEC-242
+  - maistro-server#SPEC-243
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,15 +1,15 @@
 ---
 id: SPEC-211
 title: "Lane-based task scheduling: LIVE fast-lane vs BACKGROUND pool"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-004
-  - maistro-engine#ADR-010
+  - maistro-server#ADR-004
+  - maistro-server#ADR-010
 implements:
-  - maistro-engine#ADR-010
+  - maistro-server#ADR-010
 related: []
 supersedes: []
 blocks: []

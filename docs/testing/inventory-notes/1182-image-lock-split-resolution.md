@@ -11,7 +11,7 @@ any scan: the round-4 `.trivyignore.yaml` entry worked, and the only
 `##[error]` in the job log is
 
 ```
-image maistro-engine:pr-2285 does NOT reconcile to the lock:
+image maistro-server:pr-2285 does NOT reconcile to the lock:
   version mismatch     : beartype==0.22.9 (image) != beartype==0.23.1
 ```
 

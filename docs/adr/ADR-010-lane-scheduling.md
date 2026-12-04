@@ -1,12 +1,12 @@
 ---
 id: ADR-010
 title: Lane-based scheduling (LIVE vs BACKGROUND)
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-004
+  - maistro-server#ADR-004
 implements: []
 related: []
 supersedes: []
@@ -35,7 +35,7 @@ history:
 
 ## Context
 
-maistro-engine runs all tasks with equal priority. Interactive (live-chat) requests and batch background jobs contend for the same worker pool, causing latency spikes for interactive users.
+maistro-server runs all tasks with equal priority. Interactive (live-chat) requests and batch background jobs contend for the same worker pool, causing latency spikes for interactive users.
 
 ## Decision
 

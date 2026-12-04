@@ -1,18 +1,18 @@
 ---
 id: ADR-045
 title: Canvas capability ↔ maistro-server /v2/canvas boundary
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-09
 substrate:
-  - maistro-engine#ADR-039
-  - maistro-engine#ADR-040
-  - maistro-engine#ADR-041
-  - maistro-engine#ADR-042
-  - maistro-engine#ADR-043
-  - maistro-engine#ADR-044
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-039
+  - maistro-server#ADR-040
+  - maistro-server#ADR-041
+  - maistro-server#ADR-042
+  - maistro-server#ADR-043
+  - maistro-server#ADR-044
+  - maistro-server#ADR-019
 implements: []
 related: []
 supersedes: []

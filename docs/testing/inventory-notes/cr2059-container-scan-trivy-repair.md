@@ -10,7 +10,7 @@ The recorded red job was "Container scan + SBOM + cosign" (run 43804955428,
 job 133093476827). Its log shows `npm audit fix` text, but that text is an
 informational notice from a successful `npm ci`; it is not the failing step.
 The failing step is the Trivy gate (`exit-code: 1`, HIGH/CRITICAL) on
-`maistro-engine:pr-2059`, which reported two HIGH findings in the
+`maistro-server:pr-2059`, which reported two HIGH findings in the
 source-built `usr/local/bin/docker` binary:
 
 - CVE-2026-116587 `github.com/go-jose/go-jose/v4` v4.1.5 -> fixed 4.1.6
@@ -34,8 +34,8 @@ the pre-fix `HEAD` Dockerfiles for the intended reason.
 
 Local proof (CI-equivalent Trivy args, `--ignore-unfixed --exit-code 1
 --severity HIGH,CRITICAL --ignorefile .trivyignore.yaml`):
-hive-conductor exit 0; maistro-engine exit 0 (0 findings);
-maistro-engine-research exit 0. Reconciliation gate
+hive-conductor exit 0; maistro-server exit 0 (0 findings);
+maistro-server-research exit 0. Reconciliation gate
 `check-image-lock-reconciliation.py` exit 0 for engine and research images.
 
 Not fixed here: `maistro-rsi-runner` still reports CVE-2026-115905 (CRITICAL)

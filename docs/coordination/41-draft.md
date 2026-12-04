@@ -1,7 +1,7 @@
 ---
 id: coordination-41
 title: M1-B1 task/chat Run admission closeout — coordination draft
-repo: maistro-engine
+repo: maistro-server
 kind: coordination-draft
 status: Draft
 created: 2026-11-29

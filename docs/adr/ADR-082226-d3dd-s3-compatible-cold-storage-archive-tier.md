@@ -1,17 +1,17 @@
 ---
 id: ADR-082226-d3dd
 title: "An Archive tier below durable memory, on any S3-compatible or local object store"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Superseded
 created: 2026-08-22
 substrate:
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-082226-5104
 implements: []
 related: []
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-082226-f436
+  - maistro-server#ADR-082226-f436
 blocks: []
 blocked-by: []
 contracts:

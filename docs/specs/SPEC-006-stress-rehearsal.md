@@ -1,7 +1,7 @@
 ---
 id: SPEC-006
 title: "Stress Rehearsal — controlled chaos testing"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23

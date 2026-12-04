@@ -504,7 +504,7 @@ jobs:
     timeout-minutes: 90
     environment:
       name: release
-      url: https://github.com/Agent-StrongHold/Project-mAIstro/pkgs/container/maistro-engine
+      url: https://github.com/Agent-StrongHold/Project-mAIstro/pkgs/container/maistro-server
     permissions:
       contents: read
       packages: write
@@ -543,7 +543,7 @@ jobs:
           MOVES_LATEST: ${{ needs.guard.outputs.moves_latest }}
         run: |
           set -euo pipefail
-          for image in maistro-engine hive-conductor; do
+          for image in maistro-server hive-conductor; do
             repo="${IMAGE_NAMESPACE}/${image}"
             tags="${repo}:${VERSION_TAG}"
             [ "${MOVES_MINOR}" = "true" ] && tags="${tags},${repo}:${MINOR}"
@@ -574,7 +574,7 @@ jobs:
       # Finals do NOT run this step: they adopt the soaked candidate's digests
       # from the evidence record instead (the rc_evidence step below) — a
       # final build would be a new, unsoaked artifact (ADR §6, #89).
-      - name: Build + push maistro-engine (release candidate)
+      - name: Build + push maistro-server (release candidate)
         id: engine
         if: needs.guard.outputs.prerelease == 'true'
         uses: docker/build-push-action@v7.4.0
@@ -582,7 +582,7 @@ jobs:
           context: .
           file: Dockerfile
           push: true
-          tags: ${{ env.IMAGE_NAMESPACE }}/maistro-engine-rc:rc-${{ github.run_id }}
+          tags: ${{ env.IMAGE_NAMESPACE }}/maistro-server-rc:rc-${{ github.run_id }}
           # mode=max, not the default min mode: the SLSA statement must name
           # every base image it resolved, because the attestation step below
           # fails the release if any base digest is missing from the
@@ -632,12 +632,12 @@ jobs:
       # spelled out in the step that performs it; naming the command here too
       # would make scripts/check-image-inventory.py read this proof step as
       # the promotion step and mis-order the job.)
-      - name: Prove the pushed maistro-engine digest ships its Canvas surface (#1825)
+      - name: Prove the pushed maistro-server digest ships its Canvas surface (#1825)
         env:
           ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
         run: |
-          docker pull "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
-          scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"
+          docker pull "${IMAGE_NAMESPACE}/maistro-server-rc@${ENGINE_DIGEST}"
+          scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-server-rc@${ENGINE_DIGEST}"
 
       - name: Build + push hive-conductor (release candidate)
         id: conductor
@@ -648,7 +648,7 @@ jobs:
           file: packages/hive-conductor/Dockerfile
           push: true
           tags: ${{ env.IMAGE_NAMESPACE }}/hive-conductor-rc:rc-${{ github.run_id }}
-          # Same as maistro-engine above: mode=max so base digests land in the
+          # Same as maistro-server above: mode=max so base digests land in the
           # SLSA statement the attestation check below demands (#349).
           provenance: mode=max
           sbom: true
@@ -658,11 +658,11 @@ jobs:
       # ignore-unfixed, the checked-in ignore list — pointed at the candidate
       # digest. A finding at the gating severity fails this job here, before
       # any release tag exists anywhere in the production repositories.
-      - name: Trivy scan maistro-engine (HIGH/CRITICAL, blocking)
+      - name: Trivy scan maistro-server (HIGH/CRITICAL, blocking)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
-          image-ref: ${{ env.IMAGE_NAMESPACE }}/maistro-engine-rc@${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
+          image-ref: ${{ env.IMAGE_NAMESPACE }}/maistro-server-rc@${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
@@ -691,7 +691,7 @@ jobs:
           echo "40aff724297312f91ea390d003bed8d8651c74cc7f5b26732db80b3a408d2fc5  grype.tgz" | sha256sum --check
           tar -xzf grype.tgz grype && sudo mv grype /usr/local/bin/
           for ref in \
-            "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}" \
+            "${IMAGE_NAMESPACE}/maistro-server-rc@${ENGINE_DIGEST}" \
             "${IMAGE_NAMESPACE}/hive-conductor-rc@${CONDUCTOR_DIGEST}"
           do
             echo "::group::grype ${ref}"
@@ -730,8 +730,8 @@ jobs:
             (cd "$frontend" && npm ci && npm run build)
           done
           mkdir -p license-sboms
-          syft "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}" \
-            -o cyclonedx-json > license-sboms/maistro-engine.json
+          syft "${IMAGE_NAMESPACE}/maistro-server-rc@${ENGINE_DIGEST}" \
+            -o cyclonedx-json > license-sboms/maistro-server.json
           syft "${IMAGE_NAMESPACE}/hive-conductor-rc@${CONDUCTOR_DIGEST}" \
             -o cyclonedx-json > license-sboms/hive-conductor.json
           container="license-release-${GITHUB_RUN_ID}"
@@ -750,19 +750,19 @@ jobs:
 
           python scripts/check-license-inventory.py \
             --policy quality/license-policy.json \
-            --sbom maistro-engine=license-sboms/maistro-engine.json \
+            --sbom maistro-server=license-sboms/maistro-server.json \
             --sbom hive-conductor=license-sboms/hive-conductor.json \
             --sbom hive-conductor-frontend-bundle=license-sboms/hive-conductor-frontend-bundle.json \
             --sbom canvas-frontend-bundle=license-sboms/canvas-frontend-bundle.json \
             --sbom hive-conductor-npm-tree=license-sboms/hive-conductor-npm-tree.json \
             --sbom canvas-npm-tree=license-sboms/canvas-npm-tree.json \
-            --only maistro-engine \
+            --only maistro-server \
             --only hive-conductor \
             --only hive-conductor-frontend-bundle \
             --only canvas-frontend-bundle \
             --only hive-conductor-npm-tree \
             --only canvas-npm-tree \
-            --artifact "maistro-engine=${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
+            --artifact "maistro-server=${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}" \
             --artifact "hive-conductor=${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" \
             --output license-inventory-release.json
 
@@ -793,7 +793,7 @@ jobs:
         env:
           ENGINE_DIGEST: ${{ steps.engine.outputs.digest || steps.rc_evidence.outputs.engine_digest }}
           CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
-          ENGINE_TAGS: ${{ steps.tags.outputs.maistro_engine }}
+          ENGINE_TAGS: ${{ steps.tags.outputs.maistro_server }}
           CONDUCTOR_TAGS: ${{ steps.tags.outputs.hive_conductor }}
         run: |
           set -euo pipefail
@@ -806,7 +806,7 @@ jobs:
               docker buildx imagetools create -t "${tag}" "${rc}"
             done
           }
-          promote maistro-engine "${ENGINE_DIGEST}" "${ENGINE_TAGS}"
+          promote maistro-server "${ENGINE_DIGEST}" "${ENGINE_TAGS}"
           promote hive-conductor "${CONDUCTOR_DIGEST}" "${CONDUCTOR_TAGS}"
 
       # Sign the DIGEST, not a tag. A tag is mutable — signing `:latest` binds
@@ -821,7 +821,7 @@ jobs:
           CONDUCTOR_DIGEST: ${{ steps.conductor.outputs.digest || steps.rc_evidence.outputs.conductor_digest }}
         run: |
           set -euo pipefail
-          cosign sign "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}"
+          cosign sign "${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}"
           cosign sign "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
 
       # Verifying in the same run is the difference between "we ran a signing
@@ -836,7 +836,7 @@ jobs:
         run: |
           set -euo pipefail
           for ref in \
-            "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
+            "${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}" \
             "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
           do
             echo "::group::verify ${ref}"
@@ -861,7 +861,7 @@ jobs:
         run: |
           set -euo pipefail
           cosign download attestation \
-            "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" > engine.attestations.json
+            "${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}" > engine.attestations.json
           cosign download attestation \
             "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" > conductor.attestations.json
           python3 scripts/check-image-pins.py \
@@ -876,8 +876,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p sboms
-          syft "${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}" \
-            -o cyclonedx-json > "sboms/sbom-maistro-engine-${GITHUB_REF_NAME}.cyclonedx.json"
+          syft "${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}" \
+            -o cyclonedx-json > "sboms/sbom-maistro-server-${GITHUB_REF_NAME}.cyclonedx.json"
           syft "${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}" \
             -o cyclonedx-json > "sboms/sbom-hive-conductor-${GITHUB_REF_NAME}.cyclonedx.json"
           syft dir:. \
@@ -925,7 +925,7 @@ jobs:
             echo "### Published images"
             echo
             echo '```'
-            echo "maistro-engine:  ${IMAGE_NAMESPACE}/maistro-engine@${ENGINE_DIGEST}"
+            echo "maistro-server:  ${IMAGE_NAMESPACE}/maistro-server@${ENGINE_DIGEST}"
             echo "hive-conductor:  ${IMAGE_NAMESPACE}/hive-conductor@${CONDUCTOR_DIGEST}"
             echo '```'
             echo
@@ -1069,7 +1069,7 @@ jobs:
 #  2. A GitHub environment named `release` with a required reviewer
 #     (ADR §4). Without it the `pypi` and `images` jobs run UNGATED — they
 #     still work, but the publish gate the ADR requires is absent.
-#  3. ghcr.io packages for `maistro-engine` and `hive-conductor` must accept
+#  3. ghcr.io packages for `maistro-server` and `hive-conductor` must accept
 #     writes from GITHUB_TOKEN (the default for packages created by this repo;
 #     pre-existing packages may need the repo added under Package settings).
 #  4. `develop` and `main` branch protection, which §2 turns into a

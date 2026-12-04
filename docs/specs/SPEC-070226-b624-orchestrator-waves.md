@@ -1,23 +1,23 @@
 ---
 id: SPEC-070226-b624
 title: "General task planner & orchestration: SuperPlanner waves as Repertoire ensemble"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-070
+  - maistro-server#ADR-038
+  - maistro-server#ADR-062
+  - maistro-server#ADR-070
 implements:
-  - maistro-engine#ADR-071
+  - maistro-server#ADR-071
 related:
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-066
-  - maistro-engine#SPEC-070226-b624
-  - maistro-engine#ADR-071
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-052
+  - maistro-server#ADR-056
+  - maistro-server#ADR-066
+  - maistro-server#SPEC-070226-b624
+  - maistro-server#ADR-071
+  - maistro-server#SPEC-184
 supersedes: []
 blocks: []
 blocked-by: []

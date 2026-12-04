@@ -1,15 +1,15 @@
 ---
 id: SPEC-230
 title: "Database schema evolution: Alembic migration infrastructure (expand/contract pattern not yet exercised)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-087
+  - maistro-server#ADR-087
 related:
-  - maistro-engine#ADR-012
+  - maistro-server#ADR-012
 tests: []
 contracts: []
 supersedes: []
@@ -58,7 +58,7 @@ upgrade runs the root `alembic upgrade head` and nothing else.
 
 The trees as they were:
 
-- Root: `/home/user/maistro-engine/alembic/`, versions
+- Root: `/home/user/maistro-server/alembic/`, versions
   `001_initial_memory_schema.py`, `002_canvas_asset_039.py`.
 - `packages/maistro-canvas/frontend/alembic/`, versions `001_initial_schema.py`,
   `003_canvas_job_lease_203.py`.
@@ -110,8 +110,8 @@ migrations apply without error, but does not test multi-phase evolution.
 
 ## References
 
-- `/home/user/maistro-engine/alembic/versions/001_initial_memory_schema.py`
-- `/home/user/maistro-engine/alembic/versions/002_canvas_asset_039.py`
+- `/home/user/maistro-server/alembic/versions/001_initial_memory_schema.py`
+- `/home/user/maistro-server/alembic/versions/002_canvas_asset_039.py`
 - `packages/maistro-canvas/frontend/alembic/versions/001_initial_schema.py`
 - `packages/maistro-canvas/frontend/alembic/versions/003_canvas_job_lease_203.py`
 - `docs/adr/ADR-012-alembic-migration.md`

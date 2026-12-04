@@ -1,4 +1,4 @@
-# Production reference topology for maistro-engine (SPEC-070226-fbe3 / ADR-081).
+# Production reference topology for maistro-server (SPEC-070226-fbe3 / ADR-081).
 #
 # Load balancer (nginx) -> 2x stateless maistro-server replicas
 # -> PostgreSQL primary + streaming replica, Redis, shared file store.
@@ -111,7 +111,7 @@ services:
       # The engine's database, not a second one: the embedded runtime's
       # canonical Workspace/Membership store is the same canonical_workspaces
       # table maistro-server serves (ADR-092326-97c4, #37). Hive never runs
-      # alembic; it starts only once maistro-engine has migrated and is healthy.
+      # alembic; it starts only once maistro-server has migrated and is healthy.
       - DB_HOST=postgres-primary
       - DB_PORT=5432
       - DB_NAME=${POSTGRES_DB:-maistro}

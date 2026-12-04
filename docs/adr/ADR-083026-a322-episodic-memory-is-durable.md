@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-a322
 title: "Episodic memory is durable, and the scope rule has one meaning in two languages"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,12 +12,12 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
+  - maistro-server#ADR-080
 implements: []
 related:
-  - maistro-engine#ADR-082926-0b72
+  - maistro-server#ADR-082926-0b72
 supersedes: []
 blocks: []
 blocked-by: []

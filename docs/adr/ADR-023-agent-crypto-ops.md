@@ -1,20 +1,20 @@
 ---
 id: ADR-023
 title: 'Agent Crypto Operations & Spending Policy'
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-022
+  - maistro-server#ADR-021
+  - maistro-server#ADR-022
 implements: []
 related:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-025
-  - maistro-engine#ADR-027
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-024
+  - maistro-server#ADR-025
+  - maistro-server#ADR-027
+  - maistro-server#ADR-028
 supersedes: []
 blocks: []
 blocked-by: []
@@ -154,7 +154,7 @@ class CryptoOps:
 
 ## Source references
 
-- `~/maistro-engine/specs/security/S-151-agent-crypto-ops.md` — full 216-line spec
+- `~/maistro-server/specs/security/S-151-agent-crypto-ops.md` — full 216-line spec
 
 ## Links
 

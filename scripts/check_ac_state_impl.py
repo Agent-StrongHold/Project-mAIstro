@@ -137,7 +137,7 @@ def declares_non_measurable(text: str) -> bool:
 #: An `implements:` entry that names an ADR.
 #:
 #: Two things the raw field is not. It may be an **inline** YAML list —
-#: `implements: [maistro-engine#ADR-073]` is valid and `_list_field` hands back
+#: `implements: [maistro-server#ADR-073]` is valid and `_list_field` hands back
 #: the whole bracketed string, so splitting on `#` yielded `ADR-073]`: the spec
 #: counted as mapped while its ADR still counted as uncovered, both wrong and in
 #: opposite directions. And the schema accepts `SPEC-*` references as well as
@@ -2962,7 +2962,7 @@ def _owned_touched_criteria(
     owning = {
         d["id"]
         # Raw `implements:` entries keep the qualified spellings the corpus
-        # uses (`maistro-engine#ADR-014` in SPEC-215), which never equal the
+        # uses (`maistro-server#ADR-014` in SPEC-215), which never equal the
         # bare decision id — normalise first, as `collect_adrs()` already does.
         for d in specs
         if doc_id in adr_refs(d.get("implements") or ())

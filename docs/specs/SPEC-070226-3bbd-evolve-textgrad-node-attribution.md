@@ -1,18 +1,18 @@
 ---
 id: SPEC-070226-3bbd
 title: "Evolve reflect — TextGrad-style node attribution for multi-node DAG pipelines"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-207
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-207
+  - maistro-server#ADR-062
 implements: []
 related:
-  - maistro-engine#SPEC-062926-8ec5
-  - maistro-engine#SPEC-070226-83bd
+  - maistro-server#SPEC-062926-8ec5
+  - maistro-server#SPEC-070226-83bd
 supersedes: []
 blocks: []
 blocked-by: []
@@ -125,11 +125,11 @@ Fake LLM callables are used (no network); unseeded-randomness rule applies.
 - Yuksekgonul et al., "TextGrad: Automatic Differentiation via Text" (2024) —
   textual gradient propagation through multi-step LLM pipelines; node-level
   attribution as the key mechanism.
-- maistro-engine#SPEC-207 — defines `extract_signal()`, `spawn_challenger()`,
+- maistro-server#SPEC-207 — defines `extract_signal()`, `spawn_challenger()`,
   and the failure-trace contract this spec extends.
-- maistro-engine#ADR-062 — DAG execution protocol; defines the node model
+- maistro-server#ADR-062 — DAG execution protocol; defines the node model
   (`PipelineNode`, entry node concept) this spec operates on.
-- maistro-engine#SPEC-062926-8ec5 — edit budget and margin floor; acceptance
+- maistro-server#SPEC-062926-8ec5 — edit budget and margin floor; acceptance
   invariants inherited unchanged.
 - Implementation surfaces: `packages/maistro-evolve/src/maistro_evolve/reflect.py`,
   `types.py` (`EvolutionConfig`, `PipelineGenome`).

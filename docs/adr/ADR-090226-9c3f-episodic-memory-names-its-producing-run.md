@@ -1,7 +1,7 @@
 ---
 id: ADR-090226-9c3f
 title: "An episodic memory names the execution that stored it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-02
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-09-02
 substrate:
-  - maistro-engine#ADR-083026-e602
-  - maistro-engine#ADR-083026-a322
+  - maistro-server#ADR-083026-e602
+  - maistro-server#ADR-083026-a322
 implements: []
 related:
-  - maistro-engine#SPEC-090226-e4a1
+  - maistro-server#SPEC-090226-e4a1
 supersedes: []
 blocks: []
 blocked-by: []

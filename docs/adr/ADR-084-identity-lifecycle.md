@@ -1,20 +1,20 @@
 ---
 id: ADR-084
 title: "Identity Lifecycle — DID method, agent-authority tokens, recovery, offboarding, peer trust"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-021
+  - maistro-server#ADR-024
+  - maistro-server#ADR-068
 implements: []
 related:
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-026
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-063
+  - maistro-server#ADR-022
+  - maistro-server#ADR-026
+  - maistro-server#ADR-058
+  - maistro-server#ADR-063
 supersedes: []
 blocks: []
 blocked-by: []

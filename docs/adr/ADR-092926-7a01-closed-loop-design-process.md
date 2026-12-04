@@ -1,27 +1,27 @@
 ---
 id: ADR-092926-7a01
 title: "Closed-loop design process — one Goal→Rubric→Explore→Execute→Evaluate→Refine loop on the canonical object graph"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-09-29
 substrate:
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-036
+  - maistro-server#ADR-062
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-060
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-041
-  - maistro-engine#ADR-090226-9c3f
-  - maistro-engine#ADR-091726-7c2a
-  - maistro-engine#ADR-095
-  - maistro-engine#SPEC-092926-7a01
-  - maistro-engine#SPEC-091726-7c2a
+  - maistro-server#ADR-060
+  - maistro-server#ADR-061
+  - maistro-server#ADR-041
+  - maistro-server#ADR-090226-9c3f
+  - maistro-server#ADR-091726-7c2a
+  - maistro-server#ADR-095
+  - maistro-server#SPEC-092926-7a01
+  - maistro-server#SPEC-091726-7c2a
 supersedes: []
 blocks:
-  - maistro-engine#SPEC-092926-7a01
+  - maistro-server#SPEC-092926-7a01
 blocked-by: []
 contracts:
   - boundary

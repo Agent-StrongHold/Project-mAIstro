@@ -1,12 +1,12 @@
 ---
 id: SPEC-275
 title: "Registry CLI shared command pipeline and golden outputs"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-28
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes: []

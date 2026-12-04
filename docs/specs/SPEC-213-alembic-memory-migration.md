@@ -1,17 +1,17 @@
 ---
 id: SPEC-213
 title: "First Alembic migration: memory tables + pgvector extension"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-012
+  - maistro-server#ADR-011
+  - maistro-server#ADR-012
 implements:
-  - maistro-engine#ADR-012
+  - maistro-server#ADR-012
 related:
-  - maistro-engine#SPEC-212
+  - maistro-server#SPEC-212
 supersedes: []
 blocks: []
 blocked-by: []

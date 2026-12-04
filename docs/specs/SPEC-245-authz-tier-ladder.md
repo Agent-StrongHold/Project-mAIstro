@@ -1,21 +1,21 @@
 ---
 id: SPEC-245
 title: "Authorization tier ladder + authorize() evaluation order (ADR-068 §B,F)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-054
+  - maistro-server#ADR-028
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-054
 implements:
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-068
 related:
-  - maistro-engine#SPEC-246
-  - maistro-engine#SPEC-247
-  - maistro-engine#SPEC-248
+  - maistro-server#SPEC-246
+  - maistro-server#SPEC-247
+  - maistro-server#SPEC-248
 supersedes: []
 blocks: []
 blocked-by: []

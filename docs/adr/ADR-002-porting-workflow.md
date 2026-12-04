@@ -1,12 +1,12 @@
 ---
 id: ADR-002
 title: Per-port spec-first workflow
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-095
 implements: []
 related: []
 supersedes: []
@@ -34,7 +34,7 @@ history:
 
 ## Context
 
-maistro-engine is receiving improvements ported from two adjacent repos: `stronghold` (production multi-agent platform) and `Project_mAIstro` (Python conductor + TypeScript app layer). Each port must be specced, tested, and implemented in a repeatable, auditable way per the `~/.claude/CLAUDE.md` 12-step engineering workflow.
+maistro-server is receiving improvements ported from two adjacent repos: `stronghold` (production multi-agent platform) and `Project_mAIstro` (Python conductor + TypeScript app layer). Each port must be specced, tested, and implemented in a repeatable, auditable way per the `~/.claude/CLAUDE.md` 12-step engineering workflow.
 
 ## Decision
 

@@ -1,16 +1,16 @@
 ---
 id: SPEC-062326-7dcb
 title: "ArtifactNode hierarchy and output-side Warden scanning for maistro-design"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-23
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
+  - maistro-server#ADR-062
 implements:
-  - maistro-engine#ADR-062326-702b
+  - maistro-server#ADR-062326-702b
 related: []
 supersedes: []
 blocks: []

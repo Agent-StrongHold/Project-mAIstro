@@ -76,7 +76,7 @@ With the pinned digest, on this branch, following gate-c.yml's exact steps:
 1. Clean starting state (rm .env, rm -rf .maistro-install, project down).
 2. `./install.sh --skip-wizard --no-cli --no-open` with gate-c.yml's exact
    env (plus isolated ports) → **exit 0**; compose pulled the digest-pinned
-   litellm (the exact operation CI failed on), built maistro-engine and
+   litellm (the exact operation CI failed on), built maistro-server and
    hive-conductor, started all five services.
 3. gate-c.yml readiness assertions, verbatim logic: `/health/live` and
    `/health/ready` on the engine → ok; `/health/ready` on the conductor →

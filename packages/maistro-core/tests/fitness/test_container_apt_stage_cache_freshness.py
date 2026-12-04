@@ -1,7 +1,7 @@
 """The container gate's apt security-patch stage must not be layer-cached.
 
 Issue #795 CI-repair round, 2026-10-22: the "Container scan + SBOM + cosign"
-job failed on maistro-engine carrying ``libexpat1 2.5.0-1+deb12u4`` —
+job failed on maistro-server carrying ``libexpat1 2.5.0-1+deb12u4`` —
 CVE-2025-59375 / CVE-2026-77214 are HIGH and fixed in ``deb12u5`` — in a
 build whose Dockerfile nobody had touched. The CI log shows why: the image's
 ``RUN apt-get update && ... && apt-get upgrade -y`` layer came back ``CACHED``
@@ -29,7 +29,7 @@ change to review, not one this fence needs to anticipate.
 
 Local proof the mechanism works (2026-10-22, docker buildx v0.37.2): a warm
 rebuild *without* the flag reports the apt stage ``CACHED``; with the flag
-the stage re-executes and the shipped ``maistro-engine`` carries
+the stage re-executes and the shipped ``maistro-server`` carries
 ``libexpat1 2.5.0-1+deb12u5`` and scans clean under trivy 0.73.0 with the
 gate's exact flags (all four scanned images do).
 """

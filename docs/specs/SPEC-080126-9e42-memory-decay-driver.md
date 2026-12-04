@@ -1,20 +1,20 @@
 ---
 id: SPEC-080126-9e42
 title: "Periodic memory-decay driver — making 'memory must forget' true at runtime"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-08-01
 substrate:
-  - maistro-engine#ADR-082126-f69c
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-082126-f69c
+  - maistro-server#ADR-080
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-046
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
+  - maistro-server#ADR-037
+  - maistro-server#ADR-046
 supersedes: []
 blocks: []
 blocked-by: []

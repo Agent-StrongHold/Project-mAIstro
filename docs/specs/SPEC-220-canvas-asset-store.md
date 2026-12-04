@@ -1,21 +1,21 @@
 ---
 id: SPEC-220
 title: "Canvas asset store: definitions, sheets, instances, profiles, books"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-040
-  - maistro-engine#ADR-041
+  - maistro-server#ADR-005
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-040
+  - maistro-server#ADR-041
 implements:
-  - maistro-engine#ADR-040
+  - maistro-server#ADR-040
 related:
-  - maistro-engine#SPEC-219
-  - maistro-engine#SPEC-221
+  - maistro-server#SPEC-219
+  - maistro-server#SPEC-221
 supersedes: []
 blocks: []
 blocked-by: []

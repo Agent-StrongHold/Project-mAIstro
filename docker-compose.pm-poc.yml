@@ -3,7 +3,7 @@
 version: "3.9"
 
 services:
-  maistro-engine:
+  maistro-server:
     # Keep the overlay's effective merged configuration bounded even when it
     # is reviewed or rendered separately from the root file.
     mem_limit: 2g
@@ -60,6 +60,6 @@ services:
       # table denies every node and no DAG can run (#60, #845).
       - 'MAISTRO_PERMISSIONS={"graph.node.execute": ["admin", "user"]}'
     depends_on:
-      - maistro-engine
+      - maistro-server
     profiles:
       - pm-poc

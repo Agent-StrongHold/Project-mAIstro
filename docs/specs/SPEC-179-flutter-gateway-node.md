@@ -1,17 +1,17 @@
 ---
 id: SPEC-179
 title: Flutter gateway node companion (iOS + Android) — monorepo app
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Deprecated
 created: 2026-05-13
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#SPEC-176
+  - maistro-server#SPEC-176
 contracts:
   - boundary
   - behavioral

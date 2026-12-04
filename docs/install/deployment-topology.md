@@ -1,6 +1,6 @@
 # Production deployment topology, backup, and disaster recovery
 
-Runbook for the production (multi-instance) profile of maistro-engine. Implements
+Runbook for the production (multi-instance) profile of maistro-server. Implements
 [SPEC-070226-fbe3](../specs/SPEC-070226-fbe3-deployment-topology.md) and
 [ADR-081](../adr/ADR-081-deployment-backup-dr.md). For single-host homelab sizing see
 [sizing.md](./sizing.md); for the installer path see [default-installer.md](./default-installer.md).

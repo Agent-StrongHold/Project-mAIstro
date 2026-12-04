@@ -1,7 +1,7 @@
 ---
 id: SPEC-092826-a774
 title: CreativeBrief is a versioned Design Studio projection of one canonical Goal revision
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-28
@@ -14,13 +14,13 @@ history:
   - status: AC Defined
     date: 2026-09-28
 substrate:
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-091726-7c2a
-  - maistro-engine#ADR-091626-ba4f
-  - maistro-engine#ADR-092326-7ed7
+  - maistro-server#ADR-032
+  - maistro-server#ADR-036
+  - maistro-server#ADR-091726-7c2a
+  - maistro-server#ADR-091626-ba4f
+  - maistro-server#ADR-092326-7ed7
 implements:
-  - maistro-engine#ADR-036
+  - maistro-server#ADR-036
 related: []
 supersedes: []
 superseded-by: []

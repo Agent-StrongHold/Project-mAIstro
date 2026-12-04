@@ -1,21 +1,21 @@
 ---
 id: ADR-046
 title: Scheduler — Recurring agent tasks
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Superseded
 accepted: 2026-06-10
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-018
+  - maistro-server#ADR-021
 implements: []
 related:
-  - maistro-engine#ADR-047
-  - maistro-engine#ADR-048
+  - maistro-server#ADR-047
+  - maistro-server#ADR-048
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-082126-f69c
+  - maistro-server#ADR-082126-f69c
 blocks: []
 blocked-by: []
 contracts:
@@ -140,8 +140,8 @@ class Schedule(Base):
 
 - `hermes-desktop:src/renderer/src/screens/Schedules/Schedules.tsx` — UX surface (frequency presets, pause/resume/trigger-now, repeat counter, last_error)
 - `hermes-desktop:src/main/cronjobs.ts` — in-process cron runner
-- `maistro-engine:packages/maistro-core/src/maistro/scheduler/` — target package (the empty placeholder was removed; recreate on implementation)
-- `maistro-engine:src/maistro/tasks/runner.py`, `tasks/queue.py` — reused submission path
+- `maistro-server:packages/maistro-core/src/maistro/scheduler/` — target package (the empty placeholder was removed; recreate on implementation)
+- `maistro-server:src/maistro/tasks/runner.py`, `tasks/queue.py` — reused submission path
 
 ## Out of scope
 

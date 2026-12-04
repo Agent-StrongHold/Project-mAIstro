@@ -39,7 +39,7 @@ def get_engine() -> AsyncEngine | None:
     `DATABASE_URL` directly (#187). This is the server's real startup path --
     `maistro_server.main` calls it -- and it was the last place the two
     configuration sources still disagreed: the shipped `docker-compose.yml`
-    gives `maistro-engine` five `DB_*` variables and no `DATABASE_URL`, so
+    gives `maistro-server` five `DB_*` variables and no `DATABASE_URL`, so
     alembic migrated the composed PostgreSQL URL while this returned `None` and
     the server ran with no engine at all.
 

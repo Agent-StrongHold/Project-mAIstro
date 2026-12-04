@@ -1,20 +1,20 @@
 ---
 id: SPEC-242
 title: "Memory cross-scope sharing under owner consent (ADR-080 part C)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-013
+  - maistro-server#ADR-068
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
-  - maistro-engine#SPEC-243
-  - maistro-engine#ADR-092526-4391
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
+  - maistro-server#SPEC-243
+  - maistro-server#ADR-092526-4391
 supersedes: []
 blocks: []
 blocked-by: []

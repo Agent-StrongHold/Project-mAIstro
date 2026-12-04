@@ -256,7 +256,7 @@ def _corpus(
     )
     (root / "docs" / "specs" / "SPEC-000000-0000-thing.md").write_text(
         f"---\nid: SPEC-000000-0000\nkind: spec\nstatus: {status}\nlayer: Governance\n"
-        "implements:\n  - maistro-engine#ADR-000000-0000\n"
+        "implements:\n  - maistro-server#ADR-000000-0000\n"
         f"ac-modules:\n  AC-1: '{anchor}'\n---\n\n"
         "# SPEC-000000-0000: Thing\n\n## Acceptance Criteria\n\n- **AC-1** It works.\n"
     )

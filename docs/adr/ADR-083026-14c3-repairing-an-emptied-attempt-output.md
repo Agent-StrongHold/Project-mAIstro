@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-14c3
 title: "An emptied Attempt output is repaired only where a second copy proves it was emptied"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#SPEC-082926-2844
+  - maistro-server#SPEC-082926-2844
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,21 +1,21 @@
 ---
 id: SPEC-247
 title: "Elevation flows — self-elevation re-auth and agent scoped-2FA (ADR-068 §D)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 implements:
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-068
 related:
-  - maistro-engine#SPEC-245
-  - maistro-engine#SPEC-246
+  - maistro-server#SPEC-245
+  - maistro-server#SPEC-246
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-245
+  - maistro-server#SPEC-245
 contracts:
   - behavioral
 tests:

@@ -1,19 +1,19 @@
 ---
 id: ADR-044
 title: LayerRecord → AssetInstance Migration Plan
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-09
 substrate:
-  - maistro-engine#ADR-039
-  - maistro-engine#ADR-040
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-039
+  - maistro-server#ADR-040
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 supersedes: []
 blocks: []
 blocked-by: []

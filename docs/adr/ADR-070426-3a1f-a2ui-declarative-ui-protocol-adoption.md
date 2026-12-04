@@ -1,18 +1,18 @@
 ---
 id: ADR-070426-3a1f
 title: A2UI declarative agent-driven UI protocol adoption
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-062
+  - maistro-server#ADR-058
 related:
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
-  - maistro-engine#ADR-062326-702b
+  - maistro-server#ADR-083
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
+  - maistro-server#ADR-062326-702b
 implements: []
 supersedes: []
 blocks: []

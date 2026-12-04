@@ -1,7 +1,7 @@
 ---
 id: ADR-073126-c4e1
 title: "Release and versioning process: lockstep tags, single publish path"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-07-31
@@ -9,8 +9,8 @@ created: 2026-07-31
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-095
-  - maistro-engine#ADR-076
+  - maistro-server#ADR-095
+  - maistro-server#ADR-076
 supersedes: []
 blocks: []
 blocked-by: []

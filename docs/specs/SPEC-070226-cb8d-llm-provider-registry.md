@@ -1,19 +1,19 @@
 ---
 id: SPEC-070226-cb8d
 title: "LLM provider / model registry, routing, and embeddings"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-085
+  - maistro-server#ADR-085
 implements:
-  - maistro-engine#ADR-079
+  - maistro-server#ADR-079
 related:
-  - maistro-engine#ADR-094
-  - maistro-engine#SPEC-270
-  - maistro-engine#ADR-079
-  - maistro-engine#SPEC-014
+  - maistro-server#ADR-094
+  - maistro-server#SPEC-270
+  - maistro-server#ADR-079
+  - maistro-server#SPEC-014
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: ADR-082326-5386
 title: "Outbound HTTP policy at the shared-client seam"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-23
@@ -9,7 +9,7 @@ accepted: 2026-08-25
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 supersedes: []
 blocks: []
 blocked-by: []

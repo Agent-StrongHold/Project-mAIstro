@@ -1,12 +1,12 @@
 ---
 id: SPEC-269
 title: "External payload normalization contracts for tolerant tool clients"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes: []

@@ -1,17 +1,17 @@
 ---
 id: ADR-085
 title: "Cost, Quota, and Rate Limiting"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-054
+  - maistro-server#ADR-068
 implements: []
 related:
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-051
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: ADR-100126-5445
 title: "A learning promotes on evidence, not on hits"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-01
@@ -12,14 +12,14 @@ history:
   - status: Accepted
     date: 2026-10-01
 substrate:
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-015
+  - maistro-server#ADR-013
+  - maistro-server#ADR-080
 implements: []
 related:
-  - maistro-engine#ADR-083026-a91e
-  - maistro-engine#ADR-081226-bb3a
-  - maistro-engine#SPEC-100126-5445
+  - maistro-server#ADR-083026-a91e
+  - maistro-server#ADR-081226-bb3a
+  - maistro-server#SPEC-100126-5445
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,16 +1,16 @@
 ---
 id: ADR-032
 title: Contracts as Acceptance Criteria
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
-substrate: [maistro-engine#ADR-031]
+substrate: [maistro-server#ADR-031]
 implements: []
 related:
-  - maistro-engine#ADR-008
-  - maistro-engine#ADR-030
+  - maistro-server#ADR-008
+  - maistro-server#ADR-030
 supersedes: []
 blocks: []
 blocked-by: []

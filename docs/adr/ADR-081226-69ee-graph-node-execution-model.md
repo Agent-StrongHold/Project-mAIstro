@@ -1,7 +1,7 @@
 ---
 id: ADR-081226-69ee
 title: Graph and Node Execution Model
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-12
@@ -15,9 +15,9 @@ history:
   - status: Accepted
     date: 2026-08-12
 related:
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081426-1f7c
 ---
 
 # ADR-081226-69ee: Graph and Node Execution Model

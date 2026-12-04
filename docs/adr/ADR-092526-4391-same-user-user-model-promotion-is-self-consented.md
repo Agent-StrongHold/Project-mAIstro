@@ -1,7 +1,7 @@
 ---
 id: ADR-092526-4391
 title: "The durable user model is a separate UserModelFact record; same-user promotion into it is audited self-consent (amends SPEC-242)"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-09-25
@@ -9,14 +9,14 @@ history:
   - status: Proposed
     date: 2026-09-25
 substrate:
-  - maistro-engine#ADR-080
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-080
+  - maistro-server#ADR-082226-5104
 implements: []
 related:
-  - maistro-engine#SPEC-242
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
-  - maistro-engine#ADR-083026-3d92
+  - maistro-server#SPEC-242
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
+  - maistro-server#ADR-083026-3d92
 supersedes: []
 blocks: []
 blocked-by: []

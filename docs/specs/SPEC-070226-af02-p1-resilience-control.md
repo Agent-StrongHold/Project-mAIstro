@@ -1,18 +1,18 @@
 ---
 id: SPEC-070226-af02
 title: "P1 Resilience: depth/compaction/retry enforcement with control-scope steering"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-038
+  - maistro-server#ADR-062
 implements:
-  - maistro-engine#ADR-066
+  - maistro-server#ADR-066
 related:
-  - maistro-engine#ADR-071
-  - maistro-engine#SPEC-248
+  - maistro-server#ADR-071
+  - maistro-server#SPEC-248
 supersedes: []
 blocks: []
 blocked-by: []

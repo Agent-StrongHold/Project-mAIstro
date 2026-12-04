@@ -1,15 +1,15 @@
 ---
 id: SPEC-017
 title: "Electrum server — Medley plugin for household-private Bitcoin backend"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-025
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-025
+  - maistro-server#ADR-028
 implements:
-  - maistro-engine#ADR-025
+  - maistro-server#ADR-025
 related: []
 supersedes: []
 blocks: []

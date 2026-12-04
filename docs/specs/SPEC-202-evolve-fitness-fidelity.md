@@ -1,12 +1,12 @@
 ---
 id: SPEC-202
 title: "Evolve fitness fidelity — proxy/real benchmark honesty, signal provenance, adapter contract"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-09
 substrate:
-  - maistro-engine#ADR-039
+  - maistro-server#ADR-039
 implements: []
 related: []
 supersedes: []

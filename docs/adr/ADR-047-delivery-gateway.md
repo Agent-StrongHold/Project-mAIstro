@@ -1,17 +1,17 @@
 ---
 id: ADR-047
 title: Outbound Delivery Gateway — Multi-channel notifier
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Deprecated
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-046
+  - maistro-server#ADR-014
+  - maistro-server#ADR-018
+  - maistro-server#ADR-046
 implements: []
 related:
-  - maistro-engine#ADR-046
+  - maistro-server#ADR-046
 supersedes: []
 blocks: []
 blocked-by: []
@@ -34,9 +34,9 @@ history:
 > **Convergence note (2026-08-19).** This ADR was marked `Implemented` over
 > code that has no path from any process entry point, which the reachability
 > sweep in
-> [#360](https://github.com/Agent-StrongHold/maistro-engine/issues/360)
+> [#360](https://github.com/Agent-StrongHold/maistro-server/issues/360)
 > surfaced and
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363)
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363)
 > catalogued. It shipped and was never connected. Nothing else in the tree
 > provides an outbound delivery gateway.
 >
@@ -116,8 +116,8 @@ class Channel(Protocol):
 
 - `hermes-desktop:src/renderer/src/screens/Gateway/Gateway.tsx` — channel matrix UX
 - `hermes-desktop:src/renderer/src/screens/Schedules/Schedules.tsx` (`DELIVER_TARGETS`) — schedule×delivery composition precedent
-- `maistro-engine:src/maistro/memory/protocol.py` — protocol-and-registry pattern to mirror
-- `maistro-engine:src/maistro/api/webhooks.py` — inbound counterpart
+- `maistro-server:src/maistro/memory/protocol.py` — protocol-and-registry pattern to mirror
+- `maistro-server:src/maistro/api/webhooks.py` — inbound counterpart
 
 ## Out of scope
 

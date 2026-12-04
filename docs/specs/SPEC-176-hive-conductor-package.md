@@ -1,18 +1,18 @@
 ---
 id: SPEC-176
 title: Hive Conductor monorepo package
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-05-13
 accepted: 2026-05-13
 implemented: 2026-05-13
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#SPEC-175
-  - maistro-engine#SPEC-177
+  - maistro-server#SPEC-175
+  - maistro-server#SPEC-177
 contracts:
   - boundary
 tests:
@@ -33,7 +33,7 @@ history:
 
 ## Context
 
-Hive Conductor is a **mission-control style UI** with a **FastAPI stub** for local demos and wiring tests. It lives under **`packages/hive-conductor/`** in `maistro-engine` (not as a separate product repo for v1).
+Hive Conductor is a **mission-control style UI** with a **FastAPI stub** for local demos and wiring tests. It lives under **`packages/hive-conductor/`** in `maistro-server` (not as a separate product repo for v1).
 
 ## Decision
 

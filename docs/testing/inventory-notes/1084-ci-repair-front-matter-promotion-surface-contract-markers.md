@@ -23,7 +23,7 @@ front-matter defects:
   442 files). Added `layer: Ability`, matching the document this spec
   `implements`-family anchors on (`SPEC-081226-6b46` and sibling `SPEC-284` /
   `ADR-105`, all `Ability`).
-- `implements: [maistro-engine#SPEC-081226-6b46]` cited an `AC Defined`
+- `implements: [maistro-server#SPEC-081226-6b46]` cited an `AC Defined`
   document as governing authority, which is a NEW citation exception the
   citation-status ratchet cannot authorize in-branch (grants are read from the
   merge base). Moved the SPEC twin to `related:` and emptied `implements: []`

@@ -1,19 +1,19 @@
 ---
 id: ADR-082
 title: "Alerting, SLO, and Trace Context Propagation"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-037
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-047
-  - maistro-engine#ADR-055
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-047
+  - maistro-server#ADR-055
+  - maistro-server#ADR-058
 supersedes: []
 blocks: []
 blocked-by: []

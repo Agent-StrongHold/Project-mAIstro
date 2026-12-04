@@ -13,7 +13,7 @@ the **`Trivy scan maistro-rsi-runner`** step: `maistro-rsi-runner:pr-2264
 (debian 13.7)` — `libbrotli1 CVE-2026-111497 HIGH, installed 1.1.0-2+b7,
 fixed 1.1.0-2+deb13u1`. The `npm audit fix` lines in the log digest are the
 hive frontend `npm ci` advisory footer inside a build step that exited 0;
-the hive-conductor, maistro-engine and maistro-engine-research trivy scans
+the hive-conductor, maistro-server and maistro-server-research trivy scans
 in the same job all reported clean.
 
 ## The scan contradicted its own build

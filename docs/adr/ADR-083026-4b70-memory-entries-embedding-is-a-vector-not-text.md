@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-4b70
 title: "memory_entries.embedding is repaired to vector(1536); a column's declared type is asserted, not assumed"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,8 +12,8 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082226-5104
-  - maistro-engine#ADR-082326-8194
+  - maistro-server#ADR-082226-5104
+  - maistro-server#ADR-082326-8194
 implements: []
 related: []
 supersedes: []

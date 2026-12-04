@@ -1,18 +1,18 @@
 ---
 id: SPEC-189
 title: "Lossless rolling context assembly — own-the-loop context engine for mAIstro"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#SPEC-186
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-034
-  - maistro-engine#ADR-048
+  - maistro-server#SPEC-186
+  - maistro-server#ADR-016
+  - maistro-server#ADR-034
+  - maistro-server#ADR-048
 supersedes: []
 blocks: []
 blocked-by: []

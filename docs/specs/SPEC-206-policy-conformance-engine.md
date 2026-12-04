@@ -1,22 +1,22 @@
 ---
 id: SPEC-206
 title: Policy-conformance comparison engine — ADRs → Specs → prior policy
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-05-30
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-074
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-074
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
 implements:
-  - maistro-engine#ADR-074
+  - maistro-server#ADR-074
 related:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-068
+  - maistro-server#ADR-070
+  - maistro-server#ADR-073
 contracts:
   - boundary
   - behavioral
@@ -82,7 +82,7 @@ class Authority(StrEnum):
 class ConformanceVerdict(BaseModel):
     ok: bool
     conflict_layer: Authority | None  # first layer that conflicted (None if ok)
-    conflict_ref: str | None  # e.g. "maistro-engine#ADR-068 / INV-068-budget-veto"
+    conflict_ref: str | None  # e.g. "maistro-server#ADR-068 / INV-068-budget-veto"
     safety_critical: bool = False
     artifacts: list[str] = []  # N deployed artifacts also in conflict
     evidence: dict  # the learning's rationale (for the impact analysis)

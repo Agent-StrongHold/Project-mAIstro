@@ -1,18 +1,18 @@
 ---
 id: ADR-050
 title: Tool reversibility taxonomy and compensator contract
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-055
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-051
+  - maistro-server#ADR-055
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []
@@ -37,7 +37,7 @@ history:
 
 > **Convergence note (2026-08-19).** This ADR is marked `Implemented` over
 > code with no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). The
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). The
 > status is knowingly left unchanged rather than corrected, because neither
 > available transition is right yet. Tool reversibility belongs on the Binding
 > → Invocation path.
@@ -49,9 +49,9 @@ history:
 > which puts policy narrowing on the Binding and records policy decisions on
 > the Invocation — but that ADR does not specify the durable approval
 > mechanism that actually shipped across
-> [#430](https://github.com/Agent-StrongHold/maistro-engine/pull/430) through
-> [#433](https://github.com/Agent-StrongHold/maistro-engine/pull/433) and
-> [#467](https://github.com/Agent-StrongHold/maistro-engine/pull/467), and
+> [#430](https://github.com/Agent-StrongHold/maistro-server/pull/430) through
+> [#433](https://github.com/Agent-StrongHold/maistro-server/pull/433) and
+> [#467](https://github.com/Agent-StrongHold/maistro-server/pull/467), and
 > [SPEC-081226-6e34](../specs/SPEC-081226-6e34-hierarchical-permissions.md)
 > explicitly puts approval out of scope. Pointing `superseded-by` at an ADR
 > that does not cover the replacing mechanism would repeat the fabrication
@@ -135,8 +135,8 @@ class SentinelPolicy(Protocol):
 
 ## Source references
 
-- `maistro-engine:src/maistro/security/sentinel/`
-- `maistro-engine:src/maistro/tools/` (in-process + MCP gateway)
+- `maistro-server:src/maistro/security/sentinel/`
+- `maistro-server:src/maistro/tools/` (in-process + MCP gateway)
 - ADR-038 idempotency-key requirement for non-idempotent ops.
 
 ## Out of scope

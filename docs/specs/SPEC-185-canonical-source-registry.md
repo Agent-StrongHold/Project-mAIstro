@@ -1,23 +1,23 @@
 ---
 id: SPEC-185
 title: "Canonical source registry — federated domain connectors for the web_search slot"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-014
-  - maistro-engine#SPEC-005
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-034
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-014
+  - maistro-server#SPEC-005
+  - maistro-server#ADR-016
+  - maistro-server#ADR-034
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-184
+  - maistro-server#SPEC-184
 contracts:
   - boundary
   - behavioral

@@ -1,19 +1,19 @@
 ---
 id: ADR-093
 title: Sandbox isolation model — hardware-VM isolation for untrusted agent code
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-31
 substrate:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-019
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-012
-  - maistro-engine#SPEC-190
-  - maistro-engine#SPEC-200
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-012
+  - maistro-server#SPEC-190
+  - maistro-server#SPEC-200
 supersedes: []
 blocks: []
 blocked-by: []

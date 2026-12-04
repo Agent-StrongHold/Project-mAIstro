@@ -1,16 +1,16 @@
 ---
 id: SPEC-062926-8ec5
 title: "Evolve mutation bounds — SkillOpt-inspired edit budget and strict validation gate"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-29
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-207
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-207
 implements: []
 related:
-  - maistro-engine#SPEC-202
+  - maistro-server#SPEC-202
 supersedes: []
 blocks: []
 blocked-by: []
@@ -30,7 +30,7 @@ A changelog/architecture review of Microsoft's SkillOpt (a text-space optimizer
 that refines a single `SKILL.md` document against a frozen target agent via a
 rollout → reflect → edit → gate → update loop) found that `maistro-evolve`
 already has a structurally similar mechanism — `reflect.py`'s propose-then-verify
-self-improve step (maistro-engine#SPEC-207) — but two disciplines SkillOpt
+self-improve step (maistro-server#SPEC-207) — but two disciplines SkillOpt
 enforces on every accepted edit are missing from evolve's prompt-mutation paths:
 
 1. **An edit budget.** SkillOpt bounds each accepted change with a "textual
@@ -149,11 +149,11 @@ budget invariants, not exact mutated text.
   optimizer (rollout → reflect → edit → gate → update; "textual learning
   rate" edit budget; strict held-out-validation gate; single frozen-target
   artifact, separate optimizer model).
-- maistro-engine#SPEC-207 — Evolve reflective prompt evolution (the
+- maistro-server#SPEC-207 — Evolve reflective prompt evolution (the
   propose-then-verify loop this spec hardens).
-- maistro-engine#SPEC-202 — Evolve fitness fidelity (the signal-honesty
+- maistro-server#SPEC-202 — Evolve fitness fidelity (the signal-honesty
   context the margin-floor open question depends on).
-- maistro-engine#ADR-088 — maistro-evolve experimental posture (no stability
+- maistro-server#ADR-088 — maistro-evolve experimental posture (no stability
   contract; basis for editing `reflect.py`/`mutate.py` behavior directly
   rather than through a deprecation cycle).
 - Implementation surfaces: `packages/maistro-evolve/src/maistro_evolve/mutate.py`,

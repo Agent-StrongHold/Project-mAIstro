@@ -1,15 +1,15 @@
 ---
 id: SPEC-262
 title: "Memory scope policy truth table and helper ownership"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-242
-  - maistro-engine#SPEC-249
+  - maistro-server#SPEC-242
+  - maistro-server#SPEC-249
 implements: []
 supersedes: []
 blocks: []

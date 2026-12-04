@@ -1,7 +1,7 @@
 ---
 id: SPEC-092926-7a02
 title: "Closed-loop design-process contract: Goal, Rubric, Pack, Fence, eval-on-Run"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-09-29
@@ -9,15 +9,15 @@ history:
   - status: Proposed
     date: 2026-09-29
 substrate:
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-097
+  - maistro-server#ADR-036
+  - maistro-server#ADR-097
 implements:
-  - maistro-engine#ADR-092926-7a01
+  - maistro-server#ADR-092926-7a01
 related:
-  - maistro-engine#ADR-060
-  - maistro-engine#ADR-061
-  - maistro-engine#SPEC-092926-7a01
-  - maistro-engine#SPEC-093026-7a90
+  - maistro-server#ADR-060
+  - maistro-server#ADR-061
+  - maistro-server#SPEC-092926-7a01
+  - maistro-server#SPEC-093026-7a90
 supersedes: []
 blocks: []
 blocked-by: []

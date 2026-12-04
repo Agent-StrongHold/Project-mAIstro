@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-5fab
 title: "A session turn carries an identity, and is appended at most once under it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-427c
+  - maistro-server#ADR-083026-427c
 implements: []
 related:
-  - maistro-engine#ADR-082326-c126
+  - maistro-server#ADR-082326-c126
 supersedes: []
 blocks: []
 blocked-by: []

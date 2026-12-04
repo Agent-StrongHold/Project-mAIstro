@@ -1,18 +1,18 @@
 ---
 id: SPEC-217
 title: "InMemoryOutcomeStore: outcome recording and task completion analytics"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-017
+  - maistro-server#ADR-013
+  - maistro-server#ADR-014
+  - maistro-server#ADR-017
 implements:
-  - maistro-engine#ADR-017
+  - maistro-server#ADR-017
 related:
-  - maistro-engine#SPEC-215
+  - maistro-server#SPEC-215
 supersedes: []
 blocks: []
 blocked-by: []

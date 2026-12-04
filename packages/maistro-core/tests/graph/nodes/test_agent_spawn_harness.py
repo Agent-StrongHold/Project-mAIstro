@@ -318,12 +318,12 @@ async def test_dispatch_passes_domain_context_to_provider_adapter() -> None:
         {
             "harness_type": "conductor",
             "task": "analyze repo",
-            "context": {"repo": "maistro-engine", "branch": "main"},
+            "context": {"repo": "maistro-server", "branch": "main"},
             "binding_id": "b1",
         },
         _ctx(),
     )
-    assert adapter.dispatched[0].context == {"repo": "maistro-engine", "branch": "main"}
+    assert adapter.dispatched[0].context == {"repo": "maistro-server", "branch": "main"}
 
 
 async def test_pinned_binding_cannot_select_another_provider() -> None:

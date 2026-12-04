@@ -1,13 +1,13 @@
 ---
 id: SPEC-228
 title: "Observability baseline: logging, metrics, tracing scaffolding (partial vs. ADR-037)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-037
 related: []
 supersedes: []
 blocks: []

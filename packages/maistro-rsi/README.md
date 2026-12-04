@@ -6,7 +6,7 @@ patch, and benchmark candidate changes inside isolated microVM sandboxes
 
 Wires together the monorepo's sandbox execution environment, the
 `maistro-evolve` fitness machinery, and `maistro-bootstrap` builders.
-Part of the maistro-engine monorepo and released in lockstep with the root
+Part of the maistro-server monorepo and released in lockstep with the root
 `VERSION` file (ADR-073126-c4e1).
 
 ## Development

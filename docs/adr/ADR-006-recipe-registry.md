@@ -1,13 +1,13 @@
 ---
 id: ADR-006
 title: AgentRecipe + RecipeRegistry
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-004
-  - maistro-engine#ADR-005
+  - maistro-server#ADR-004
+  - maistro-server#ADR-005
 implements: []
 related: []
 supersedes: []

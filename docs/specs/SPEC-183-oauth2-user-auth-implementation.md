@@ -1,7 +1,7 @@
 ---
 id: SPEC-183
 title: OAuth2 user authentication — implementation
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-29
@@ -9,12 +9,12 @@ accepted: null
 implemented: null
 substrate: []
 implements:
-  - maistro-engine#ADR-059
+  - maistro-server#ADR-059
 related:
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-024
-  - maistro-engine#SPEC-014
-  - maistro-engine#ADR-059
+  - maistro-server#ADR-020
+  - maistro-server#ADR-024
+  - maistro-server#SPEC-014
+  - maistro-server#ADR-059
 contracts:
   - boundary
   - behavioral

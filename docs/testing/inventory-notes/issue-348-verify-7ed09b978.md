@@ -21,13 +21,13 @@ this head.
 - `uv run pytest tests/test_image_lock_contract.py
   tests/test_distribution_contract.py tests/test_dependency_namespaces.py
   tests/test_engine_canvas_packaging.py` → 107 passed, 3 skipped (the skips
-  are the MAISTRO_ENGINE_IMAGE-gated artifact tests).
+  are the MAISTRO_SERVER_IMAGE-gated artifact tests).
 - Security.yml's exact four `uv export --locked` exports + reconciliation
-  gate re-run against the built images: `maistro-engine:verify-000f08f0e`
+  gate re-run against the built images: `maistro-server:verify-000f08f0e`
   ships exactly the locked set (128 dists), `hive-conductor:verify-000f08f0e`
   (72), `maistro-research:verify-000f08f0e` (148),
   `maistro-rsi-runner:verify-000f08f0e` (220) — all four OK at this head.
-- AC-5 re-executed: `maistro-engine:rebuild-a` vs `rebuild-b` (two
+- AC-5 re-executed: `maistro-server:rebuild-a` vs `rebuild-b` (two
   independent `--no-cache` builds) → byte-identical 128-distribution
   manifests (`diff -u` clean). Job `docker-rebuild-compare` at
   `.github/workflows/ci.yml:1295`; required check registered at

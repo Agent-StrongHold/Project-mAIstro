@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-0b72
 title: "Conductor settings are durable, or the write fails"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29
@@ -12,12 +12,12 @@ history:
   - status: Accepted
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-018
+  - maistro-server#ADR-082226-5104
 implements: []
 related:
-  - maistro-engine#SPEC-010
-  - maistro-engine#SPEC-011
+  - maistro-server#SPEC-010
+  - maistro-server#SPEC-011
 supersedes: []
 blocks: []
 blocked-by: []

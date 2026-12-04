@@ -1,16 +1,16 @@
 ---
 id: ADR-009
 title: Spawner pattern
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-004
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-008
+  - maistro-server#ADR-004
+  - maistro-server#ADR-005
+  - maistro-server#ADR-006
+  - maistro-server#ADR-007
+  - maistro-server#ADR-008
 implements: []
 related: []
 supersedes: []
@@ -43,7 +43,7 @@ The conductor currently calls `run_task()` directly with raw strings. There is n
 
 ## Decision
 
-Port `Spawner` into `src/maistro/agents/spawner/spawner.py`. Key adaptation: in maistro-engine there is no separate HTTP gateway process — LLM calls go through `LiteLLM` via the existing `config/model_resolver.py`. So `Spawner` accepts an injected `LLMCaller` protocol rather than a gateway URL.
+Port `Spawner` into `src/maistro/agents/spawner/spawner.py`. Key adaptation: in maistro-server there is no separate HTTP gateway process — LLM calls go through `LiteLLM` via the existing `config/model_resolver.py`. So `Spawner` accepts an injected `LLMCaller` protocol rather than a gateway URL.
 
 Inter-agent injection screening (`_upstream_output_is_suspicious`, `_sanitize_upstream`) is ported inline. These will be superseded by the Warden (T3) but protect upstream output integrity for T1.
 

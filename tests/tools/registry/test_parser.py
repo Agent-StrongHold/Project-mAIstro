@@ -58,7 +58,7 @@ def test_yaml_list_of_strings_in_value_works(tmp_path: Path) -> None:
     p = _write(
         tmp_path,
         "x.md",
-        "---\nrelated:\n  - maistro-engine#ADR-001\n  - maistro-engine#ADR-002\n---\nbody",
+        "---\nrelated:\n  - maistro-server#ADR-001\n  - maistro-server#ADR-002\n---\nbody",
     )
     result = parse_file(p)
-    assert result.front_matter == {"related": ["maistro-engine#ADR-001", "maistro-engine#ADR-002"]}
+    assert result.front_matter == {"related": ["maistro-server#ADR-001", "maistro-server#ADR-002"]}

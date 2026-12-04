@@ -236,7 +236,7 @@ Local proof at f8aa5ad4f9, CI's exact commands:
   probes confirm CPython 3.13.18 in engine and temporalio 1.36.1 in
   rsi-runner — exactly this branch's locked content) scanned clean with CI's
   trivy argv (v0.73.0, HIGH/CRITICAL, ignore-unfixed, .trivyignore.yaml):
-  maistro-engine exit 0, maistro-rsi-runner exit 0. Provenance caveat: pr-1640
+  maistro-server exit 0, maistro-rsi-runner exit 0. Provenance caveat: pr-1640
   images were not built from this worktree; docker CLI rebuild (29.9.3 +
   x/net 0.62.0 patch) and hive/research images rest on the byte-identity
   argument plus the a79a689ae3-round 4-image proof. Full local rebuild was

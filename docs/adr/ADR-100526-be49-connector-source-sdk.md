@@ -1,19 +1,19 @@
 ---
 id: ADR-100526-be49
 title: "Connector/source SDK — out-of-tree ingestion with canonical provenance and incremental sync"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-05
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-011
+  - maistro-server#ADR-013
+  - maistro-server#ADR-032
+  - maistro-server#ADR-034
 implements: []
 related:
-  - maistro-engine#SPEC-185
-  - maistro-engine#ADR-104
+  - maistro-server#SPEC-185
+  - maistro-server#ADR-104
 supersedes: []
 blocks: []
 blocked-by: []

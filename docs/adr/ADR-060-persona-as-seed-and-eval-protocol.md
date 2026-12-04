@@ -1,19 +1,19 @@
 ---
 id: ADR-060
 title: "Persona-as-seed: declarative domain templates, pluggable Scorer protocol, and two-tier eval statistics"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-06-01
 substrate:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-036
+  - maistro-server#ADR-006
+  - maistro-server#ADR-019
+  - maistro-server#ADR-036
 implements: []
 related:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-042
-  - maistro-engine#ADR-059
+  - maistro-server#ADR-038
+  - maistro-server#ADR-042
+  - maistro-server#ADR-059
 supersedes: []
 blocks: []
 blocked-by: []

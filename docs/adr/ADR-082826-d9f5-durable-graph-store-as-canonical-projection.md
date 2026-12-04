@@ -1,7 +1,7 @@
 ---
 id: ADR-082826-d9f5
 title: "The durable Graph store becomes a projection over the canonical Run store"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-28
@@ -14,10 +14,10 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-081226-69ee
-  - maistro-engine#ADR-082126-f69c
-  - maistro-engine#ADR-082826-b601
-  - maistro-engine#ADR-082526-237d
+  - maistro-server#ADR-081226-69ee
+  - maistro-server#ADR-082126-f69c
+  - maistro-server#ADR-082826-b601
+  - maistro-server#ADR-082526-237d
 supersedes: []
 blocks: []
 blocked-by: []

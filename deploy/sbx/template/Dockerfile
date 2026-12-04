@@ -1,4 +1,4 @@
-# maistro-engine Docker Sandboxes (sbx) template.
+# maistro-server Docker Sandboxes (sbx) template.
 #
 # Build from the monorepo root via deploy/sbx/build.sh (which also produces
 # the preseed tars this Dockerfile copies in):
@@ -55,16 +55,16 @@ ENV UV_LINK_MODE=copy \
 #                     for. The floor still binds where it belongs: `uv lock`
 #                     and `uv sync` read the manifest, and the lock is what
 #                     this image installs.
-COPY pyproject.toml uv.lock README.md /opt/maistro-engine/
-COPY packages/ /opt/maistro-engine/packages/
+COPY pyproject.toml uv.lock README.md /opt/maistro-server/
+COPY packages/ /opt/maistro-server/packages/
 # The workspace's extension members are not installed here, but their
 # pyproject.toml is what the export needs: `uv export --locked --package ...`
 # resolves the selection by building the workspace root, and that build
 # fails without the member's metadata in the context ("reference-greeter
 # references a workspace in tool.uv.sources ... but is not a workspace
 # member").
-COPY extensions/ /opt/maistro-engine/extensions/
-RUN cd /opt/maistro-engine \
+COPY extensions/ /opt/maistro-server/extensions/
+RUN cd /opt/maistro-server \
     && uv export --locked \
         --package maistro-workspace \
         --package maistro-rsi --package maistro-evolve --package maistro-bootstrap \
@@ -73,10 +73,10 @@ RUN cd /opt/maistro-engine \
     && uv pip install --system --break-system-packages \
         --no-config --require-hashes --no-cache -r /tmp/lock-requirements.txt \
     && uv pip install --system --break-system-packages --no-deps --no-cache \
-        /opt/maistro-engine/packages/maistro-core \
-        /opt/maistro-engine/packages/maistro-bootstrap \
-        /opt/maistro-engine/packages/maistro-evolve \
-        /opt/maistro-engine/packages/maistro-rsi \
+        /opt/maistro-server/packages/maistro-core \
+        /opt/maistro-server/packages/maistro-bootstrap \
+        /opt/maistro-server/packages/maistro-evolve \
+        /opt/maistro-server/packages/maistro-rsi \
     && uv pip check --system
 
 # Preseeded images for the PRIVATE docker daemon: loaded at first boot by the

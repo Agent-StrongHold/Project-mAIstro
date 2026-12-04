@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-7f02
 title: "Dispatch identity belongs to the Attempt, not to the Run's admission provenance"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-25
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-082326-c126
-  - maistro-engine#ADR-082426-6201
+  - maistro-server#ADR-082326-c126
+  - maistro-server#ADR-082426-6201
 supersedes: []
 blocks: []
 blocked-by: []

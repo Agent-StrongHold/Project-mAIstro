@@ -1,20 +1,20 @@
 ---
 id: ADR-075
 title: "Universal Artifact Versioning and Release Channels"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-053
-  - maistro-engine#ADR-069
+  - maistro-server#ADR-006
+  - maistro-server#ADR-053
+  - maistro-server#ADR-069
 implements: []
 related:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-007
+  - maistro-server#ADR-070
+  - maistro-server#ADR-031
 supersedes: []
 blocks: []
 blocked-by: []

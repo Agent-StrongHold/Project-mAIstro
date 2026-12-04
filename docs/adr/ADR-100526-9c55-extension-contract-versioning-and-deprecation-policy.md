@@ -1,7 +1,7 @@
 ---
 id: ADR-100526-9c55
 title: "Extension contract versioning, feature negotiation, and deprecation policy are host-enforced metadata contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Implemented
 created: 2026-10-05
@@ -15,12 +15,12 @@ history:
   - status: Implemented
     date: 2026-10-05
 substrate:
-  - maistro-engine#ADR-073126-c4e1
-  - maistro-engine#ADR-076
+  - maistro-server#ADR-073126-c4e1
+  - maistro-server#ADR-076
 implements: []
 related:
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-093
+  - maistro-server#ADR-032
+  - maistro-server#ADR-093
 supersedes: []
 blocks: []
 blocked-by: []

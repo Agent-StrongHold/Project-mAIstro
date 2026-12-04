@@ -1,7 +1,7 @@
 ---
 id: SPEC-093026-7a90
 title: "Closed-loop design process — Rubric on Goal, eval-on-Run, packs, and the HITL fence"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-09-30
@@ -9,14 +9,14 @@ history:
   - status: Proposed
     date: 2026-09-30
 substrate:
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-060
+  - maistro-server#ADR-036
+  - maistro-server#ADR-032
+  - maistro-server#ADR-060
 implements:
-  - maistro-engine#ADR-093026-7a90
+  - maistro-server#ADR-093026-7a90
 related:
-  - maistro-engine#ADR-092626-c1e7
-  - maistro-engine#SPEC-091726-7c2a
+  - maistro-server#ADR-092626-c1e7
+  - maistro-server#SPEC-091726-7c2a
 supersedes: []
 blocks: []
 blocked-by: []

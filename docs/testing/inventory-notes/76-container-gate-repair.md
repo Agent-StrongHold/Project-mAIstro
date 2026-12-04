@@ -8,7 +8,7 @@ refreshed base-image pin. This note records the CI-repair evidence for the
 ## Failing gate (GitHub run 43822789023, job 133149494061, head ca35d2d7)
 
 Step outline (fetched via `gh run view`): every "Build ..." step and the first
-Trivy scan (hive-conductor) passed; **"Trivy scan maistro-engine
+Trivy scan (hive-conductor) passed; **"Trivy scan maistro-server
 (HIGH/CRITICAL only)" failed** with exactly two findings in
 `usr/local/bin/docker` (gobinary):
 
@@ -41,22 +41,22 @@ hive-conductor frontend build, not the failure.)
 - `docker build --no-cache -f Dockerfile --target dockerclibuild` — exit 0:
   the patched vendored tree builds (`go get` + `go mod vendor` + `go build`),
   binary reports `Docker version v29.9.1, build dfc520d`.
-- `docker build -f Dockerfile -t maistro-engine:pr-2241` — exit 0; runtime
+- `docker build -f Dockerfile -t maistro-server:pr-2241` — exit 0; runtime
   python reports 3.13.18.
 - trivy v0.73.0, fresh DB (2026-11-16), CI flags `--severity HIGH,CRITICAL
   --ignore-unfixed --exit-code 1 --ignorefile .trivyignore.yaml` — all four
-  gate images, all exit 0: **maistro-engine** (`usr/local/bin/docker
+  gate images, all exit 0: **maistro-server** (`usr/local/bin/docker
   gobinary  0` findings), **hive-conductor**,
-  **maistro-engine-research**, **maistro-rsi-runner**.
+  **maistro-server-research**, **maistro-rsi-runner**.
 - grype v0.116.0 (checksum-verified), `--fail-on high --only-fixed` — all
-  four gate images, all exit 0: maistro-engine, hive-conductor (built exit 0
+  four gate images, all exit 0: maistro-server, hive-conductor (built exit 0
   with the in-image `(3, 13, 18)` identity assert; the workflow's
   identity-contract step was re-run verbatim and printed
-  `identity=operational python=3.13.18 ...`), maistro-engine-research,
+  `identity=operational python=3.13.18 ...`), maistro-server-research,
   maistro-rsi-runner.
 - `scripts/check-image-lock-reconciliation.py` re-run verbatim against the
-  locally built maistro-engine (new uv.lock export vs image contents):
-  `OK: maistro-engine:pr-2241 ships exactly the locked set (126
+  locally built maistro-server (new uv.lock export vs image contents):
+  `OK: maistro-server:pr-2241 ships exactly the locked set (126
   distributions, incl. 3 workspace member(s))`, exit 0.
 - Old python:3.12-slim digest vs new: grype flags CPython 3.12.15
   CVE-2026-115557 **Critical** (fixed *3.12.16); the new digest resolves
@@ -95,11 +95,11 @@ change that moved no count (see the directory README and the precedent in
 - pip-audit gate (`pip_audit_gate.py` over `pip-audit --strict`): exit 0
   (only the triaged `ecdsa==0.19.2 PYSEC-2026-1325`).
 - image-lock reconciliation (`check-image-lock-reconciliation.py` vs
-  `maistro-engine:pr-2241`, CI's exact export): exit 0 — ships exactly the
+  `maistro-server:pr-2241`, CI's exact export): exit 0 — ships exactly the
   locked set (126 distributions, 3 workspace members).
 - Trivy v0.73.0 with the gate's flags (`--severity HIGH,CRITICAL
   --ignore-unfixed --exit-code 1 --ignorefile .trivyignore.yaml`) on all four
-  gate images, all exit 0; maistro-engine's `usr/local/bin/docker` gobinary
+  gate images, all exit 0; maistro-server's `usr/local/bin/docker` gobinary
   reports 0 findings.
 
 ## Independent verification round (2026-11-16, head f27177c38e45b8be946f3d554a2b978f24dea1af)
@@ -115,14 +115,14 @@ CI's exact arguments unless noted. No test counts moved; still no inventory delt
   `(3, 13, 18)` interpreter assertion in `security.yml` (lines 325, 331).
 - Trivy v0.73.0, CI flags (`--severity HIGH,CRITICAL --exit-code 1
   --ignore-unfixed --ignorefile .trivyignore.yaml`): exit 0 on
-  `maistro-engine:pr-2241` (the CI-named artifact; `usr/local/bin/docker`
+  `maistro-server:pr-2241` (the CI-named artifact; `usr/local/bin/docker`
   gobinary: 0 findings — the CVE-2026-116587 go-jose / CVE-2026-78661 x/net
   findings that failed run 43822789023 are gone) and on
-  `maistro-engine:pr-localrepair`, `hive-conductor:pr-localrepair`,
-  `maistro-engine-research:pr-localrepair`, `maistro-rsi-runner:pr-localrepair`.
+  `maistro-server:pr-localrepair`, `hive-conductor:pr-localrepair`,
+  `maistro-server-research:pr-localrepair`, `maistro-rsi-runner:pr-localrepair`.
 - Image-lock reconciliation, CI's exact export (`uv export --locked --package
   maistro-server --extra image --no-dev --no-emit-workspace`): exit 0 —
-  `maistro-engine:pr-2241` ships exactly the locked set (126 distributions,
+  `maistro-server:pr-2241` ships exactly the locked set (126 distributions,
   3 workspace members).
 - `uv lock --check` consistent; `pip_audit_gate.py` over
   `pip-audit --strict` exit 0 (only triaged `ecdsa==0.19.2
@@ -138,7 +138,7 @@ CI's exact arguments unless noted. No test counts moved; still no inventory delt
 ### Attribution caveat — stale local `pr-localrepair` images
 
 The shared daemon's `hive-conductor:pr-localrepair`
-(`maistro-engine-research:pr-localrepair`,
+(`maistro-server-research:pr-localrepair`,
 `maistro-rsi-runner:pr-localrepair`) images created 2026-11-16 08:29–08:44
 local contain **CPython 3.13.16 / 3.12.15** (grype
 `--only-fixed --fail-on high` flags Critical CVE-2026-115557 in them; trivy
@@ -187,8 +187,8 @@ history rewrite; `d1ce53600c` remains an ancestor.
   `scripts/pip_audit_gate.py`): gate exit 0 (`ecdsa==0.19.2
   PYSEC-2026-1325` triaged).
 - `scripts/check-image-pins.py`: exit 0 (9 pins / 10 Dockerfiles registered).
-- **maistro-engine rebuilt locally from this tree** (`docker build -f
-  Dockerfile -t maistro-engine:pr-2241 .`, warm-cache 4.6 s — layer cache from
+- **maistro-server rebuilt locally from this tree** (`docker build -f
+  Dockerfile -t maistro-server:pr-2241 .`, warm-cache 4.6 s — layer cache from
   the prior round's build of the byte-identical tree):
   - Trivy 0.73.0, CI flags (`--severity HIGH,CRITICAL --exit-code 1
     --ignore-unfixed --ignorefile .trivyignore.yaml`): **exit 0**

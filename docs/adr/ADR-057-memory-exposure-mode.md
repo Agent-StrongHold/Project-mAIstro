@@ -1,19 +1,19 @@
 ---
 id: ADR-057
 title: Memory exposure mode — configurable system-managed vs agent-managed
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-011
+  - maistro-server#ADR-014
+  - maistro-server#ADR-034
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-053
-  - maistro-engine#SPEC-062126-6a31
+  - maistro-server#ADR-019
+  - maistro-server#ADR-053
+  - maistro-server#SPEC-062126-6a31
 supersedes: []
 blocks: []
 blocked-by: []
@@ -120,7 +120,7 @@ memory:
 
 ## Open questions
 
-Resolved by maistro-engine#SPEC-062126-6a31:
+Resolved by maistro-server#SPEC-062126-6a31:
 
 1. **Hybrid as a distinct enum value vs emergent from per-block tags.** Resolved: keep `HYBRID` explicit, as recommended.
 2. **Default mode for new agents.** Resolved: moot — there is no implicit default at all (see #3); every agent declares explicitly.
@@ -133,8 +133,8 @@ Resolved by maistro-engine#SPEC-062126-6a31:
 - ADR-011 memory engine.
 - ADR-014 memory protocols.
 - ADR-034 memory canonical ownership.
-- `maistro-engine:src/maistro/memory/`.
-- `maistro-engine:packages/maistro-turing/src/maistro_turing/` — agent-managed precedent.
+- `maistro-server:src/maistro/memory/`.
+- `maistro-server:packages/maistro-turing/src/maistro_turing/` — agent-managed precedent.
 - ADR-019 canonical source split (governance — engine cannot know product identity).
 
 ## Out of scope

@@ -1,18 +1,18 @@
 ---
 id: SPEC-178
 title: Legacy snapshot directories — retention and removal
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-05-13
 accepted: 2026-06-02
 implemented: 2026-06-02
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#SPEC-175
-  - maistro-engine#SPEC-177
+  - maistro-server#SPEC-175
+  - maistro-server#SPEC-177
 contracts: []
 tests: []
 layer: Foundation

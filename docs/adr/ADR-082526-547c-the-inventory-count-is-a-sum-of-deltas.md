@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-547c
 title: "The suite-inventory count is a sum of per-change deltas, not a shared row"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25

@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-061d
 title: "The convergence matrix states an unreachable share, not a transcribed count"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082526-aef8
+  - maistro-server#ADR-082526-aef8
 implements: []
 related:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 supersedes: []
 blocks: []
 blocked-by: []

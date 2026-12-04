@@ -48,10 +48,10 @@ inventory-delta:
 - **Container scan + SBOM + cosign**: all four trivy-scanned images rebuilt
   fresh from the merged Dockerfiles (no cache), scanned with trivy 0.73.0 at
   CI's exact gate (`--severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
-  --ignorefile .trivyignore.yaml`): hive-conductor, maistro-engine,
-  maistro-engine-research, maistro-rsi-runner → **0 findings, exit 0 each**.
+  --ignorefile .trivyignore.yaml`): hive-conductor, maistro-server,
+  maistro-server-research, maistro-rsi-runner → **0 findings, exit 0 each**.
   Grype 0.116.0 cross-check (`--fail-on high --only-fixed`) → exit 0 on all
-  four. In-image evidence: `libexpat1 2.5.0-1+deb12u5` in maistro-engine (the
+  four. In-image evidence: `libexpat1 2.5.0-1+deb12u5` in maistro-server (the
   #1152 buildx-cache diagnosis: the base-digest bump now merged invalidates
   the stale cached `apt-get upgrade` layer), `usr/bin/age`/`age-keygen` 0
   findings in the full hive-conductor image. CI's docker-run identity step

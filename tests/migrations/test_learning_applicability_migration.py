@@ -7,7 +7,7 @@ the change that introduced them (observed 2026-10-03):
   literal — ``DEFAULT '''[]''::jsonb'`` — which the server refuses as JSON, so
   the first ``alembic upgrade head`` of a clean install died inside
   ``ALTER TABLE`` (formal-conformance's ``invalid input syntax for type json``,
-  Gate C's ``maistro-engine is unhealthy``, docker-build's pg18 boot);
+  Gate C's ``maistro-server is unhealthy``, docker-build's pg18 boot);
 - a bare ``ADD COLUMN`` is not adoption-safe: the stamp-back + re-upgrade
   repair path (test_migration_chain's adoption contract, #1194's 045)
   re-walks 044..head over an existing schema, where ``DuplicateColumn`` is a

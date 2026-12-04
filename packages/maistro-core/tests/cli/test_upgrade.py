@@ -122,7 +122,7 @@ def _seed_compose_and_env(root: Path, kinds: str | tuple = ("git", "tag")) -> No
     if isinstance(kinds, str):
         kinds = (kinds,)
     (root / "docker-compose.yml").write_text(
-        "services:\n  maistro-engine:\n    image: maistro-engine\n", encoding="utf-8"
+        "services:\n  maistro-server:\n    image: maistro-server\n", encoding="utf-8"
     )
     (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
 
@@ -174,7 +174,7 @@ def test_unsupported_install_type_fails_with_actionable_instructions(
 def test_git_upgrade_uses_install_root_not_cwd(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="git"))
@@ -195,7 +195,7 @@ def test_git_upgrade_uses_install_root_not_cwd(
 def test_tag_upgrade_checks_out_latest_release_not_pull(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="tag", delivery_mode="source_build"))
@@ -219,7 +219,7 @@ def test_tag_upgrade_checks_out_latest_release_not_pull(
 def test_archive_upgrade_redownloads_and_preserves_env(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     (root / ".env").write_text("MAISTRO_PORT=8000\nTOKEN=secret\n", encoding="utf-8")
     _write_manifest(root, _manifest(root, install_type="archive", ref="v1.1.0", version="v1.1.0"))
@@ -249,7 +249,7 @@ def test_archive_swap_is_rename_based_and_retains_previous_tree(
     copy into extra arguments of the delete, and GNU rm refuses ``rm -rf
     dir/.`` outright. Either way the install was destroyed with no rollback.
     """
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
     _write_manifest(root, _manifest(root, install_type="archive", ref="v1.1.0", version="v1.1.0"))
@@ -278,7 +278,7 @@ def test_archive_swap_and_rollback_execute_for_real(tmp_path: Path) -> None:
     mp = pytest.MonkeyPatch()
     try:
         mp.setattr(upgrade_mod, "_RUN_SUBPROCESS", subprocess.run)
-        root = tmp_path / "maistro-engine"
+        root = tmp_path / "maistro-server"
         root.mkdir()
         (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
         (root / "old-release-marker").write_text("old", encoding="utf-8")
@@ -322,15 +322,15 @@ def test_upgrade_honors_custom_plan_dir_for_compose_artifacts(
     never found (git fell back to guessed defaults, archive was rejected) and
     its generated compose.override.yml was ignored in favor of regeneration.
     """
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     plan = root / "plans" / "prod"
     plan.mkdir(parents=True)
     (plan / "compose.override.yml").write_text(
-        'services:\n  maistro-engine:\n    ports: ["7000:8000"]\n', encoding="utf-8"
+        'services:\n  maistro-server:\n    ports: ["7000:8000"]\n', encoding="utf-8"
     )
     (root / "docker-compose.yml").write_text(
-        "services:\n  maistro-engine:\n    image: maistro-engine\n", encoding="utf-8"
+        "services:\n  maistro-server:\n    image: maistro-server\n", encoding="utf-8"
     )
     (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
     _write_manifest(root, _manifest(root, install_type="git", plan_dir="plans/prod"))
@@ -348,7 +348,7 @@ def test_archive_swap_carries_custom_plan_dir_and_manifest_round_trips(
     tmp_path: Path,
 ) -> None:
     """Archive upgrades of custom plan-dir installs survive the tree swap."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     plan = root / "plans" / "prod"
     plan.mkdir(parents=True)
@@ -379,7 +379,7 @@ def test_checkout_without_manifest_is_upgraded_from_detected_type(
     type from the tree itself (regression: `assert manifest is not None` turned
     the documented no-manifest fallback into an AssertionError traceback).
     """
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     subprocess.run(["git", "-C", str(root), "init", "-q"], check=True, capture_output=True)
@@ -401,7 +401,7 @@ def test_checkout_without_manifest_is_upgraded_from_detected_type(
 def test_image_pull_upgrade_pulls_and_verifies_before_cutover(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(
@@ -440,7 +440,7 @@ def test_package_upgrade_runs_uv_tool_upgrade(
 def test_container_upgrade_pulls_images_and_restarts(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _write_manifest(
         root,
@@ -459,7 +459,7 @@ def test_container_upgrade_pulls_images_and_restarts(
 def test_every_supported_type_completes_from_an_unrelated_dir(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder, kind: str
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     manifest = _manifest(root, install_type=kind)
     if kind in ("git", "tag"):
@@ -485,7 +485,7 @@ def test_failure_aborts_without_false_success(
     kind: str,
 ) -> None:
     """A failing step must NOT print success and must roll back."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     manifest = _manifest(root, install_type=kind)
     if kind in ("git", "tag"):
@@ -513,7 +513,7 @@ def test_preflight_failure_aborts_before_any_external_command(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An archive install with no source_url cannot be re-fetched; abort cleanly."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     bad = InstallManifest(
         install_type="archive",
@@ -537,7 +537,7 @@ def test_preflight_failure_aborts_before_any_external_command(
 def test_success_prints_version_and_revision(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="git"))
@@ -864,7 +864,7 @@ def test_preflight_refuses_a_below_floor_compose_before_any_phase(
 ) -> None:
     """The definition of done: an upgrade must abort before it moves the
     source tree when the compose engine cannot run the stack."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _write_manifest(root, _manifest(root, "git"))
     # Pin the front-end resolution so the probe argv is deterministic.
@@ -907,7 +907,7 @@ def test_preflight_archive_without_release_ref_aborts(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """An archive install must record the ref it targets, or upgrade cannot plan."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     bad = InstallManifest(
         install_type="archive",
@@ -935,7 +935,7 @@ def test_preflight_container_without_image_tag_aborts(
 ) -> None:
     """A container install without a pinned tag has nothing verifiable to pull."""
     monkeypatch.delenv("MAISTRO_IMAGE_TAG", raising=False)
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     bad = InstallManifest(
         install_type="container",
@@ -956,7 +956,7 @@ def test_preflight_container_without_image_tag_aborts(
 
 def test_backup_is_idempotent_per_run(tmp_path: Path) -> None:
     """A second backup call must not fork a second snapshot of operator config."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
     driver = upgrade_mod._Upgrade(root, _manifest(root, "git"), "git")
@@ -996,7 +996,7 @@ def test_readiness_failure_after_cutover_rolls_back_the_stack(
     back up from the rewound source. No success is ever printed.
     """
     monkeypatch.setattr(upgrade_mod.time, "sleep", lambda _s: None)
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="git"))
@@ -1031,7 +1031,7 @@ def test_source_build_rollback_restores_pre_upgrade_images(
     tags before the build and retagged back before the post-rollback ``up``.
     """
     monkeypatch.setattr(upgrade_mod.time, "sleep", lambda _s: None)
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="git"))
@@ -1054,7 +1054,7 @@ def test_committed_source_build_drops_image_snapshot_tags(
     tmp_path: Path, unrelated_cwd: Path, recorder: _Recorder
 ) -> None:
     """On success the rollback tags are cleaned up, not left to accumulate."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     _seed_compose_and_env(root)
     _write_manifest(root, _manifest(root, install_type="git"))
@@ -1069,7 +1069,7 @@ def test_committed_source_build_drops_image_snapshot_tags(
 
 def test_compose_args_prefer_install_compose_for_image_pull(tmp_path: Path) -> None:
     """image_pull replay uses the wizard's standalone file; source build layers the override."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     plan = root / PLAN_SUBDIR
     plan.mkdir(parents=True)
     install_compose = plan / "compose.install.yml"
@@ -1090,7 +1090,7 @@ def test_compose_args_prefer_install_compose_for_image_pull(tmp_path: Path) -> N
 @pytest.mark.parametrize("kind", ["weird", ""])
 def test_unknown_install_type_has_no_phases_or_readiness(kind: str) -> None:
     """An unclassifiable install plans nothing rather than improvising commands."""
-    root = Path("/tmp/maistro-engine-does-not-exist")
+    root = Path("/tmp/maistro-server-does-not-exist")
     driver = upgrade_mod._Upgrade(
         root,
         InstallManifest(install_type="git", install_root=str(root)),
@@ -1102,7 +1102,7 @@ def test_unknown_install_type_has_no_phases_or_readiness(kind: str) -> None:
 
 def test_archive_planner_refuses_to_fetch_without_a_target(tmp_path: Path) -> None:
     """Defense in depth: the archive planner itself refuses a targetless refetch."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     manifest = InstallManifest(
         install_type="archive",
@@ -1125,7 +1125,7 @@ def test_archive_success_without_git_metadata_skips_revision_line(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Archive trees have no HEAD; success reports no source revision."""
-    root = tmp_path / "maistro-engine"
+    root = tmp_path / "maistro-server"
     root.mkdir()
     (root / ".env").write_text("MAISTRO_PORT=8000\n", encoding="utf-8")
     _write_manifest(root, _manifest(root, install_type="archive", ref="v1.1.0", version="v1.1.0"))
@@ -1186,7 +1186,7 @@ def test_detect_booted_container_via_env(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setattr(upgrade_mod.Path, "exists", lambda self: False)
     kind, root, manifest = upgrade_mod._detect_packaged_or_container()
     assert kind == "container"
-    assert root == Path("/maistro-engine")
+    assert root == Path("/maistro-server")
     assert manifest is not None and manifest.install_surface == "container"
 
 

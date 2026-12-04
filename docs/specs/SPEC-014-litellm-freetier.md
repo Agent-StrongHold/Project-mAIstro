@@ -1,12 +1,12 @@
 ---
 id: SPEC-014
 title: "LiteLLM free-tier auto-configuration — OAuth-first onboarding for the LLM hook"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

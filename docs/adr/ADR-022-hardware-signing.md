@@ -1,18 +1,18 @@
 ---
 id: ADR-022
 title: 'Hardware Signing Devices — Ledger / Trezor / YubiKey / Mobile'
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-021
 implements: []
 related:
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-020
+  - maistro-server#ADR-023
+  - maistro-server#ADR-028
 supersedes: []
 blocks: []
 blocked-by: []
@@ -120,7 +120,7 @@ class SigningDevice(Protocol):
 
 ## Source references
 
-- `~/maistro-engine/specs/security/S-150-hardware-signing.md` — full spec
+- `~/maistro-server/specs/security/S-150-hardware-signing.md` — full spec
 
 ## Links
 

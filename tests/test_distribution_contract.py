@@ -92,11 +92,11 @@ def test_postgres_18_mount_and_pgdata_move_together() -> None:
 
 def test_engine_compose_passes_every_required_auth_value() -> None:
     compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
-    environment = compose["services"]["maistro-engine"]["environment"]
+    environment = compose["services"]["maistro-server"]["environment"]
     socket_override = yaml.safe_load(
         (ROOT / "docker-compose.docker-sock.override.example.yml").read_text(encoding="utf-8")
     )
-    override_environment = socket_override["services"]["maistro-engine"]["environment"]
+    override_environment = socket_override["services"]["maistro-server"]["environment"]
 
     assert any(item.startswith("API_KEYS=") for item in environment)
     assert any(item.startswith("ROUTER_API_KEY=") for item in environment)
@@ -208,7 +208,7 @@ def test_research_ships_the_locked_browser_stack_above_the_security_floors() -> 
 
 
 def test_docker_build_job_boots_the_image_it_built() -> None:
-    """The job that builds maistro-engine:test must boot that exact image.
+    """The job that builds maistro-server:test must boot that exact image.
 
     Since #1825 the boot itself lives in scripts/smoke-engine-canvas.sh —
     shared with release.yml, which runs the same proof against the pushed
@@ -217,8 +217,8 @@ def test_docker_build_job_boots_the_image_it_built() -> None:
     readiness) that used to be pinned inline here.
     """
     workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    build = workflow.index("-t maistro-engine:test")
-    boot = workflow.index("scripts/smoke-engine-canvas.sh maistro-engine:test", build + 1)
+    build = workflow.index("-t maistro-server:test")
+    boot = workflow.index("scripts/smoke-engine-canvas.sh maistro-server:test", build + 1)
     assert build < boot
 
     script = (ROOT / "scripts/smoke-engine-canvas.sh").read_text(encoding="utf-8")

@@ -1,7 +1,7 @@
 ---
 id: ADR-082426-6201
 title: "In-agent delegation is not a NodeRun, and the A2A local transport has no consumer"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-24
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-24
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-019
+  - maistro-server#ADR-081226-69ee
 supersedes: []
 blocks: []
 blocked-by: []

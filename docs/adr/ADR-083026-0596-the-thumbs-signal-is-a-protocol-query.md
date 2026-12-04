@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-0596
 title: "A store's private state is not an interface: signals cross the boundary as protocol queries"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,7 +12,7 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 implements: []
 related: []
 supersedes: []

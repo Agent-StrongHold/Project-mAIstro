@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-0b72
 title: Conductor Settings Durability
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,13 +14,13 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082926-0b72
+  - maistro-server#ADR-082926-0b72
 implements:
-  - maistro-engine#ADR-082926-0b72
+  - maistro-server#ADR-082926-0b72
 related:
-  - maistro-engine#SPEC-010
-  - maistro-engine#SPEC-011
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#SPEC-010
+  - maistro-server#SPEC-011
+  - maistro-server#ADR-082226-5104
 supersedes: []
 superseded-by: []
 blocks: []

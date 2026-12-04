@@ -1,22 +1,22 @@
 ---
 id: SPEC-283
 title: "Learning lifecycle — contradiction, reinforcement, decay, supersession, consolidation (issue #120 / M4-B4)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-10-01
 accepted: 2026-10-01
 substrate:
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-015
+  - maistro-server#ADR-080
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#ADR-016
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
-  - maistro-engine#SPEC-243
-  - maistro-engine#SPEC-090226-e4a1
+  - maistro-server#ADR-016
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
+  - maistro-server#SPEC-243
+  - maistro-server#SPEC-090226-e4a1
 supersedes: []
 blocks: []
 blocked-by: []

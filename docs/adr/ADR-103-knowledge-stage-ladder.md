@@ -1,19 +1,19 @@
 ---
 id: ADR-103
 title: "The knowledge-stage ladder: Memory -> Learning -> Validated -> Repertoire"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-01
 accepted: 2026-10-01
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-091
+  - maistro-server#ADR-013
+  - maistro-server#ADR-015
+  - maistro-server#ADR-070
+  - maistro-server#ADR-091
 implements: []
 related:
-  - maistro-engine#SPEC-258
+  - maistro-server#SPEC-258
 supersedes: []
 blocks: []
 blocked-by: []

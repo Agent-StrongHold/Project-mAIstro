@@ -1,7 +1,7 @@
 [project]
 name = "maistro-registry"
 version = "0.9.0"
-description = "ADR/spec registry CLI — walk, validate, lint, link-check for maistro-engine docs"
+description = "ADR/spec registry CLI — walk, validate, lint, link-check for maistro-server docs"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

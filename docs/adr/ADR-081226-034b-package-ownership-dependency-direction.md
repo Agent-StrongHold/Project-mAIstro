@@ -1,7 +1,7 @@
 ---
 id: ADR-081226-034b
 title: Package Ownership and Dependency Direction
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-12

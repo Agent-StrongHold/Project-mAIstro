@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-  maistro-engine Windows bootstrapper.
+  maistro-server Windows bootstrapper.
 
 .DESCRIPTION
   install.sh / get.sh need bash, which may be absent on Windows 10. This
@@ -27,7 +27,7 @@
   API; 'dev' installs the 'develop' branch, for contributors.
 
 .PARAMETER Branch
-  maistro-engine branch to install. Default: unset — an explicit branch is a
+  maistro-server branch to install. Default: unset — an explicit branch is a
   development override, not the normal path. Ignored when -Version is given.
 
 .PARAMETER RequireRelease
@@ -684,7 +684,7 @@ function Invoke-LinuxInstall {
 
 function Invoke-Main {
     Write-Host ""
-    Write-Host "maistro-engine Windows installer" -ForegroundColor Cyan
+    Write-Host "maistro-server Windows installer" -ForegroundColor Cyan
     Write-Host "bootstraps WSL2, then hands off to the Linux installer" -ForegroundColor Cyan
     Write-Host ""
 

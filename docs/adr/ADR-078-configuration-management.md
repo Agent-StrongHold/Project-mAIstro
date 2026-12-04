@@ -1,17 +1,17 @@
 ---
 id: ADR-078
 title: "Configuration Management — DB source of truth, RBAC online edit, file export"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-068
 implements: []
 related:
-  - maistro-engine#ADR-073
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-073
+  - maistro-server#ADR-031
 supersedes: []
 blocks: []
 blocked-by: []

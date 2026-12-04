@@ -28,7 +28,7 @@ def _doc(item_id: str, *, kind: str = "adr") -> str:
     return f"""---
 id: {item_id}
 title: "The {item_id} record"
-repo: maistro-engine
+repo: maistro-server
 kind: {kind}
 status: Proposed
 created: 2026-06-10
@@ -58,7 +58,7 @@ def test_declared_id_resolves(tmp_path: Path) -> None:
     adr.mkdir(parents=True)
     (adr / "ADR-030-example.md").write_text(_doc("ADR-030"))
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "ADR-030") is True
+    assert _resolver(tmp_path).resolve("maistro-server", "ADR-030") is True
 
 
 def test_filename_cannot_establish_an_undeclared_id(tmp_path: Path) -> None:
@@ -68,8 +68,8 @@ def test_filename_cannot_establish_an_undeclared_id(tmp_path: Path) -> None:
     (adr / "ADR-010-mislabeled.md").write_text(_doc("ADR-020"))
 
     resolver = _resolver(tmp_path)
-    assert resolver.resolve("maistro-engine", "ADR-010") is False
-    assert resolver.resolve("maistro-engine", "ADR-020") is True
+    assert resolver.resolve("maistro-server", "ADR-010") is False
+    assert resolver.resolve("maistro-server", "ADR-020") is True
 
 
 def test_duplicate_declared_id_still_resolves(tmp_path: Path) -> None:
@@ -82,7 +82,7 @@ def test_duplicate_declared_id_still_resolves(tmp_path: Path) -> None:
     (adr / "ADR-040-first.md").write_text(_doc("ADR-040"))
     (specs / "ADR-040-second.md").write_text(_doc("ADR-040", kind="spec"))
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "ADR-040") is True
+    assert _resolver(tmp_path).resolve("maistro-server", "ADR-040") is True
 
 
 def test_missing_front_matter_declares_nothing(tmp_path: Path) -> None:
@@ -92,7 +92,7 @@ def test_missing_front_matter_declares_nothing(tmp_path: Path) -> None:
     adr.mkdir(parents=True)
     (adr / "ADR-050-no-front-matter.md").write_text("# prose only, no front matter\n")
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "ADR-050") is False
+    assert _resolver(tmp_path).resolve("maistro-server", "ADR-050") is False
 
 
 def test_invalid_front_matter_declares_nothing(tmp_path: Path) -> None:
@@ -102,7 +102,7 @@ def test_invalid_front_matter_declares_nothing(tmp_path: Path) -> None:
     adr.mkdir(parents=True)
     (adr / "ADR-060-bad-id.md").write_text(_doc("ADR-60"))  # two digits: illegal
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "ADR-060") is False
+    assert _resolver(tmp_path).resolve("maistro-server", "ADR-060") is False
 
 
 def test_undeclared_id_does_not_resolve_even_when_records_exist(tmp_path: Path) -> None:
@@ -112,7 +112,7 @@ def test_undeclared_id_does_not_resolve_even_when_records_exist(tmp_path: Path) 
     adr.mkdir(parents=True)
     (adr / "ADR-030-real.md").write_text(_doc("ADR-030"))
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "SPEC-001") is False
+    assert _resolver(tmp_path).resolve("maistro-server", "SPEC-001") is False
 
 
 def test_nested_spec_paths_are_indexed(tmp_path: Path) -> None:
@@ -122,7 +122,7 @@ def test_nested_spec_paths_are_indexed(tmp_path: Path) -> None:
     nested.mkdir(parents=True)
     (nested / "SPEC-177-login.md").write_text(_doc("SPEC-177", kind="spec"))
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "SPEC-177") is True
+    assert _resolver(tmp_path).resolve("maistro-server", "SPEC-177") is True
 
 
 def test_template_files_are_not_records(tmp_path: Path) -> None:
@@ -132,7 +132,7 @@ def test_template_files_are_not_records(tmp_path: Path) -> None:
     adr.mkdir(parents=True)
     (adr / "ADR-000-template.md").write_text(_doc("ADR-000"))
 
-    assert _resolver(tmp_path).resolve("maistro-engine", "ADR-000") is False
+    assert _resolver(tmp_path).resolve("maistro-server", "ADR-000") is False
 
 
 def test_non_engine_repos_stay_optimistic(tmp_path: Path) -> None:
@@ -145,7 +145,7 @@ def test_missing_engine_root_resolves_nothing(tmp_path: Path) -> None:
     """A root with no walked files declares no ids; resolution fails closed."""
     resolver = _resolver(tmp_path / "does-not-exist")
 
-    assert resolver.resolve("maistro-engine", "ADR-030") is False
+    assert resolver.resolve("maistro-server", "ADR-030") is False
 
 
 def test_lint_flags_a_reference_only_the_filename_implies(tmp_path: Path, capsys) -> None:
@@ -159,12 +159,12 @@ def test_lint_flags_a_reference_only_the_filename_implies(tmp_path: Path, capsys
     adr.mkdir(parents=True)
     referencing = _doc("ADR-030").replace(
         "related: []",
-        "related: ['maistro-engine#ADR-010', 'maistro-engine#ADR-020']",
+        "related: ['maistro-server#ADR-010', 'maistro-server#ADR-020']",
     )
     (adr / "ADR-030-referencing.md").write_text(referencing)
     (adr / "ADR-010-mislabeled.md").write_text(_doc("ADR-020"))
 
     assert main(["lint", str(tmp_path)]) == 1
     out = capsys.readouterr().out
-    assert "-> maistro-engine#ADR-010 (DANGLING)" in out
-    assert "-> maistro-engine#ADR-020 (DANGLING)" not in out
+    assert "-> maistro-server#ADR-010 (DANGLING)" in out
+    assert "-> maistro-server#ADR-020 (DANGLING)" not in out

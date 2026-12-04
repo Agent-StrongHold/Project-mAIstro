@@ -1,13 +1,13 @@
 ---
 id: SPEC-229
 title: "Canvas asset compositor: scene graph, occlusion, prompt composition (pure logic)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-067
+  - maistro-server#ADR-067
 related: []
 supersedes: []
 blocks: []

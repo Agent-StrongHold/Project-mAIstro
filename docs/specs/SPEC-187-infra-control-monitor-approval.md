@@ -1,20 +1,20 @@
 ---
 id: SPEC-187
 title: "Infra control & monitoring — infra_monitor, infra_action, approval slots over the host-health API"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-011
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-011
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-184
+  - maistro-server#SPEC-184
 contracts:
   - boundary
   - behavioral

@@ -1,6 +1,6 @@
 """Canonical capability-slot bootstrap.
 
-Builds the `CapabilityRegistry` every mAIstro engine ships with: the canonical
+Builds the `CapabilityRegistry` every mAIstro server ships with: the canonical
 slot definitions (SPEC-184) plus the dependency-free baselines that can live in
 core. HTTP-backed providers (host-health monitor/action) are registered by the
 *app* once it has the config to construct them — core only declares their slots.

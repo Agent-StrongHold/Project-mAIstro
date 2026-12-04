@@ -1,16 +1,16 @@
 ---
 id: ADR-062226-674b
 title: "Constant tunability ladder — config-backed defaults that mature toward locked constants"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-22
 substrate:
-  - maistro-engine#ADR-078
+  - maistro-server#ADR-078
 related:
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-248
-  - maistro-engine#SPEC-062126-5d56
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-248
+  - maistro-server#SPEC-062126-5d56
 supersedes: []
 blocks: []
 blocked-by: []

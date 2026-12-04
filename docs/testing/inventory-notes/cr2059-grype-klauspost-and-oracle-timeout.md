@@ -12,7 +12,7 @@ Ratchet — passed on hosted CI.
 ## 1. "Container scan + SBOM + cosign" — Grype cross-check (deterministic)
 
 Job 133336745388 failed at step 16, "Grype scan (cross-check)" (`--fail-on
-high --only-fixed`), on `maistro-engine:pr-2059`:
+high --only-fixed`), on `maistro-server:pr-2059`:
 
 - GO-2026-6865 (High, fixed 1.20.2) in `github.com/klauspost/compress` v1.20.1,
   part of docker/cli's vendored module set inside the source-built

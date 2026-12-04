@@ -89,7 +89,7 @@ Infrastructure (not fixable in-tree; documented, not "repaired"):
   tests/test_bump_version.py tests/test_image_lock_contract.py
   tests/test_distribution_contract.py tests/test_dependency_namespaces.py
   tests/test_engine_canvas_packaging.py` → 159 passed, 3 skipped (the skips
-  are the MAISTRO_ENGINE_IMAGE-gated artifact tests).
+  are the MAISTRO_SERVER_IMAGE-gated artifact tests).
 - Red controls against the rewritten parity test (mirrored assertion logic
   on mutated copies; the tree itself was not dirtied): dropping
   `--extra rsi-fitness`, un-pinning the sync, adding `--no-dev`, and

@@ -1,21 +1,21 @@
 ---
 id: ADR-058
 title: Agent-to-agent (A2A) delegation protocol — in-process and federated
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-004
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-004
+  - maistro-server#ADR-024
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-052
-  - maistro-engine#SPEC-008
-  - maistro-engine#SPEC-019
+  - maistro-server#ADR-019
+  - maistro-server#ADR-037
+  - maistro-server#ADR-052
+  - maistro-server#SPEC-008
+  - maistro-server#SPEC-019
 supersedes: []
 blocks: []
 blocked-by: []
@@ -149,8 +149,8 @@ class Transport(Protocol):
 
 ## Source references
 
-- `maistro-engine:packages/maistro-core/src/maistro/a2a/{delegate,lifecycle,guest_peers}.py` — existing scaffold + defects.
-- `maistro-engine:packages/maistro-core/src/maistro/agents/strategies/delegate.py`, `agents/base.py`, `agents/catalog.py`, `agents/pm_fleet.py` — delegation intent + AgentCard fields.
+- `maistro-server:packages/maistro-core/src/maistro/a2a/{delegate,lifecycle,guest_peers}.py` — existing scaffold + defects.
+- `maistro-server:packages/maistro-core/src/maistro/agents/strategies/delegate.py`, `agents/base.py`, `agents/catalog.py`, `agents/pm_fleet.py` — delegation intent + AgentCard fields.
 - ADR-004 agent spec / execution envelope.
 - ADR-024 DID/VC (federation trust, audit VCs).
 - ADR-037 observability taxonomy (`agent.delegate`).

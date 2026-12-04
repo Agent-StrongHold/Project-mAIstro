@@ -1,20 +1,20 @@
 ---
 id: SPEC-062226-fb23
 title: "ConfigStore: DB table model, caching, CLI commands, and admin API endpoints (ADR-078)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-22
 substrate:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-078
-  - maistro-engine#ADR-062226-674b
+  - maistro-server#ADR-068
+  - maistro-server#ADR-078
+  - maistro-server#ADR-062226-674b
 implements:
-  - maistro-engine#ADR-078
-  - maistro-engine#ADR-062226-674b
+  - maistro-server#ADR-078
+  - maistro-server#ADR-062226-674b
 related:
-  - maistro-engine#ADR-073
-  - maistro-engine#SPEC-062126-5d56
+  - maistro-server#ADR-073
+  - maistro-server#SPEC-062126-5d56
 tests: []
 contracts: []
 layer: Foundation

@@ -1,19 +1,19 @@
 ---
 id: SPEC-216
 title: "InMemoryLearningStore: dedup, org-scope isolation, FIFO eviction, auto-promotion"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-015
+  - maistro-server#ADR-013
+  - maistro-server#ADR-014
+  - maistro-server#ADR-015
 implements:
-  - maistro-engine#ADR-015
+  - maistro-server#ADR-015
 related:
-  - maistro-engine#SPEC-215
-  - maistro-engine#SPEC-100126-5445
+  - maistro-server#SPEC-215
+  - maistro-server#SPEC-100126-5445
 supersedes: []
 blocks: []
 blocked-by: []

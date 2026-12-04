@@ -1,21 +1,21 @@
 ---
 id: SPEC-070226-82ea
 title: "Builders pipeline as DAG with gated verify-and-revise loops"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-062
-  - maistro-engine#SPEC-201
+  - maistro-server#ADR-062
+  - maistro-server#SPEC-201
 implements:
-  - maistro-engine#ADR-099
+  - maistro-server#ADR-099
 related:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-066
-  - maistro-engine#ADR-099
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-068
+  - maistro-server#ADR-070
+  - maistro-server#ADR-066
+  - maistro-server#ADR-099
+  - maistro-server#SPEC-184
 supersedes: []
 blocks: []
 blocked-by: []

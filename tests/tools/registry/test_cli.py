@@ -12,7 +12,7 @@ _VALID_SPEC = """\
 ---
 id: SPEC-001
 title: "A real record"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-10
@@ -260,7 +260,7 @@ class TestCitedTestPaths:
         root = self._with_dead_test_citation(repo_root)
         assert main(["lint", str(root), "--strict"]) == 1
         out = capsys.readouterr().out
-        assert "TEST-PATH: maistro-engine#SPEC-002.tests" in out
+        assert "TEST-PATH: maistro-server#SPEC-002.tests" in out
         assert "does not exist under the repository root" in out
 
     def test_dead_cited_path_fails_lint_even_without_strict(self, repo_root: Path) -> None:

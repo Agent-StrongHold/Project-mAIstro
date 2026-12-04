@@ -1,6 +1,6 @@
-# Maistro Engine — Security Model
+# Maistro Server — Security Model
 
-**Scope:** `maistro-engine` (the homelab-and-library monorepo: `maistro-core`, `maistro-canvas`,
+**Scope:** `maistro-server` (the homelab-and-library monorepo: `maistro-core`, `maistro-canvas`,
 `maistro-server`, `maistro-turing`, `maistro-evolve`, `hive-conductor`). Multi-tenancy, hard tenant
 isolation, and IdP integration are out of scope here — they are Stronghold's, the downstream
 product that imports this engine and adds them (ADR-019).
@@ -482,7 +482,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
 
 ## Reporting a vulnerability
 
-If you discover a security vulnerability in `maistro-engine`, please report it privately rather
+If you discover a security vulnerability in `maistro-server`, please report it privately rather
 than opening a public issue.
 
 - Use GitHub's private vulnerability reporting: open a draft security advisory under this

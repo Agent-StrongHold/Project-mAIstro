@@ -1,4 +1,4 @@
-"""Maistro Engine — FastAPI application entry point."""
+"""Maistro Server — FastAPI application entry point."""
 
 from __future__ import annotations
 
@@ -817,7 +817,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # an in-process spine cannot see admitted Runs, the same refusal the
     # maistro-canvas-worker service makes for the same reason.
     canvas_runner = await _start_canvas_job_runner(app, settings, container, spine_pool)
-    await logger.ainfo("maistro_engine_started", version=APP_VERSION)
+    await logger.ainfo("maistro_server_started", version=APP_VERSION)
 
     # No signal handler is installed here. Uvicorn owns SIGTERM/SIGINT for the
     # process: its `handle_exit` sets `should_exit`, the main loop returns, and
@@ -894,7 +894,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
             await _teardown_phase("engine_dispose", engine.dispose)
         memory_store.reset_engine_cache()
 
-        await logger.ainfo("maistro_engine_stopped")
+        await logger.ainfo("maistro_server_stopped")
 
 
 @asynccontextmanager
@@ -915,7 +915,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(
-    title="Maistro Engine",
+    title="Maistro Server",
     description="Software engineering department in a box",
     version=APP_VERSION,
     lifespan=lifespan,

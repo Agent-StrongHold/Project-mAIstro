@@ -1,20 +1,20 @@
 ---
 id: ADR-028
 title: "Admin / User Privilege Separation — Mandatory two-tier model"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-021
+  - maistro-server#ADR-024
 implements: []
 related:
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-029
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-020
+  - maistro-server#ADR-022
+  - maistro-server#ADR-023
+  - maistro-server#ADR-029
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []
@@ -160,7 +160,7 @@ class PrivilegeService:
 
 ## Source references
 
-- `~/maistro-engine/specs/security/S-142-privilege-separation.md` — full 155-line spec
+- `~/maistro-server/specs/security/S-142-privilege-separation.md` — full 155-line spec
 
 ## Links
 

@@ -1,23 +1,23 @@
 ---
 id: SPEC-062126-5d56
 title: "Memory dynamics follow-up: pluggable decay strategy and LLM-mediated contradiction resolution (ADR-080)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-21
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-080
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
+  - maistro-server#ADR-080
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#ADR-057
-  - maistro-engine#SPEC-242
-  - maistro-engine#SPEC-243
-  - maistro-engine#SPEC-248
+  - maistro-server#ADR-057
+  - maistro-server#SPEC-242
+  - maistro-server#SPEC-243
+  - maistro-server#SPEC-248
 supersedes: []
 blocks: []
 blocked-by: []

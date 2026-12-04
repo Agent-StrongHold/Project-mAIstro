@@ -18,7 +18,7 @@ sandboxes and pooled connections still live.
 Reproduced at signal level on `develop@55be1459` before the fix: a Uvicorn
 subprocess of `maistro_server.main:app` was **still alive 20s after SIGTERM**
 (probe in job dir `00525566ffe242c19b2a7cafdc609c7e/sigterm_probe.py`),
-with no `maistro_engine_stopped` and no "Application shutdown complete".
+with no `maistro_server_stopped` and no "Application shutdown complete".
 
 ## Fix
 
@@ -54,7 +54,7 @@ subprocesses of `maistro_server.main:app` (the shape `entrypoint.py` runs):
 - `TestSigtermReachesLifespanShutdown` (AC-2) — SIGTERM terminates the
   process promptly, and the output proves Uvicorn ran lifespan shutdown
   ("Application shutdown complete") *and* MAIstro's own callbacks completed
-  (`maistro_engine_stopped`, `all_sandboxes_cleaned_up`,
+  (`maistro_server_stopped`, `all_sandboxes_cleaned_up`,
   `task_runner_stopped`).
 - `TestSigtermDrainsInflightTask` (AC-4) — a task admitted through the real
   `POST /v1/tasks` door and held open by a substituted executor

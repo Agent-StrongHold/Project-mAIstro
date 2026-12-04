@@ -10,7 +10,7 @@ CI-repair round for issue #5 (M1 architecture convergence) in worktree
 job failed on its last step, **Reconcile installed packages to uv.lock**:
 
 ```
-image maistro-engine:pr-2262 does NOT reconcile to the lock:
+image maistro-server:pr-2262 does NOT reconcile to the lock:
   version mismatch     : beartype==0.22.9 (image) != beartype==0.23.1
 ```
 
@@ -50,9 +50,9 @@ contradicted it for multi-branch names.
   → **29 passed** (27 pre-existing + 2 new regressions).
 - Real gate, local Docker (images rebuilt at this head, tagged `pr-2262`):
   all four reconciliations in the workflow step exit 0:
-  - `maistro-engine` — 128 distributions, 14 conditional pins
+  - `maistro-server` — 128 distributions, 14 conditional pins
   - `hive-conductor` — 72 distributions, 3 conditional pins
-  - `maistro-engine-research` — 148 distributions, 178 conditional pins
+  - `maistro-server-research` — 148 distributions, 178 conditional pins
   - `maistro-rsi-runner` — 220 distributions, 14 conditional pins
 - Reproduced the original failure before the fix against the freshly built
   engine image (`beartype==0.22.9 (image) != beartype==0.23.1`, exit 1).

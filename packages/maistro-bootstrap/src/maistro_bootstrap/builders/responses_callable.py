@@ -100,11 +100,11 @@ def _ensure_env_loaded() -> None:
     # We still parse .env below and fill *only* the keys that aren't already set
     # (the `not os.environ.get(key)` guard), so an exported value is never
     # overridden — this just stops a lone URL from starving the key/model.
-    from maistro_bootstrap.repo_root import find_maistro_engine_root
+    from maistro_bootstrap.repo_root import find_maistro_server_root
 
-    # find_maistro_engine_root() already checks MAISTRO_REPO_ROOT first,
+    # find_maistro_server_root() already checks MAISTRO_REPO_ROOT first,
     # then walks upward from cwd.
-    root = find_maistro_engine_root()
+    root = find_maistro_server_root()
     if root is None:
         return
 

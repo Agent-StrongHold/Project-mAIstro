@@ -12,7 +12,7 @@ chain to the database they configured, and a container that saw an empty
 commands succeeded. The schema was correct. The data was discarded on every
 restart.
 
-That is not hypothetical: `docker-compose.yml` gives the `maistro-engine`
+That is not hypothetical: `docker-compose.yml` gives the `maistro-server`
 service exactly those five `DB_*` variables and no `DATABASE_URL`, so the
 shipped default starts a PostgreSQL container with a volume, waits on its health
 check, and then connects to none of it.

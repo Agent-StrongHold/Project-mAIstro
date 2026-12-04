@@ -1,17 +1,17 @@
 ---
 id: SPEC-062826-1924
 title: "Test hardening: adversarial probing, state/IO matrices, and exploratory testing — turning up coverage of trust boundaries and state machines"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-28
 substrate:
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#SPEC-205
-  - maistro-engine#SPEC-253
-  - maistro-engine#SPEC-062826-8982
+  - maistro-server#SPEC-205
+  - maistro-server#SPEC-253
+  - maistro-server#SPEC-062826-8982
 supersedes: []
 blocks: []
 blocked-by: []
@@ -57,7 +57,7 @@ gold-standard example, but no systematic coverage:
    credential storage, the B2B auth registry/provider, the auth middleware's path-matching, the
    sandbox path/env validators, capability discovery — had only example-based tests, or none.
 2. **State/IO matrix testing.** Only `packages/maistro-core/tests/tools/test_approval_gate.py`
-   (`maistro-engine#SPEC-253`) fully walked a (state × input) grid. Other explicit state
+   (`maistro-server#SPEC-253`) fully walked a (state × input) grid. Other explicit state
    machines — task status, A2A delegation status, the circuit breaker, the self-repair governor —
    had example-path tests covering the happy transitions, not the full transition table.
 3. **Exploratory testing.** Happened informally via ad-hoc debugging and the `run-formal`/
@@ -65,7 +65,7 @@ gold-standard example, but no systematic coverage:
    into a tracked backlog item or regression test.
 
 Two concrete bugs (`ServiceKeyRegistry` stale-key mapping, `AuthMiddleware` sibling-prefix
-confusion — both documented below and in `maistro-engine#SPEC-062826-8982`) were found through
+confusion — both documented below and in `maistro-server#SPEC-062826-8982`) were found through
 unscripted adversarial probing while building the *automated* suites described here, which is the
 clearest evidence that all three patterns were underused: the automated tests that exist today
 would not have caught either bug on their own.
@@ -130,7 +130,7 @@ Hypothesis convention:
 
 ### 3. Exploratory testing
 
-Specified and shipped separately as `maistro-engine#SPEC-062826-8982` — a session-log template
+Specified and shipped separately as `maistro-server#SPEC-062826-8982` — a session-log template
 under `docs/exploratory-sessions/`, a `BACKLOG.md` escalation path, and `run-formal`/
 `verify-evolve` skill-doc integration. Kept as its own spec because its acceptance criteria are
 doc/process checks rather than `path::func` test anchors; folding it in here would have muddied
@@ -164,4 +164,4 @@ closing (two historical backfills, one dogfooded session, both escalated/regress
 - [x] Two real bugs found via adversarial/exploratory probing while building this suite
       (`ServiceKeyRegistry` stale-key mapping, `AuthMiddleware` sibling-prefix bypass) are fixed
       in the same change and regression-locked
-- [x] Exploratory testing program shipped per `maistro-engine#SPEC-062826-8982`
+- [x] Exploratory testing program shipped per `maistro-server#SPEC-062826-8982`

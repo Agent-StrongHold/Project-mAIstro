@@ -1,15 +1,15 @@
 ---
 id: SPEC-209
 title: "Pydantic agent schemas and the SCHEMA_REGISTRY dotted-path resolver"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-004
-  - maistro-engine#ADR-005
+  - maistro-server#ADR-004
+  - maistro-server#ADR-005
 implements:
-  - maistro-engine#ADR-005
+  - maistro-server#ADR-005
 related: []
 supersedes: []
 blocks: []

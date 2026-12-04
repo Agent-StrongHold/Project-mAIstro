@@ -1,7 +1,7 @@
 ---
 id: ADR-083126-5e62
 title: "Generated quality evidence is not the judge after trusted-base migration"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-31
@@ -9,8 +9,8 @@ accepted: 2026-08-31
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-082526-1899
-  - maistro-engine#ADR-082926-25a2
+  - maistro-server#ADR-082526-1899
+  - maistro-server#ADR-082926-25a2
 supersedes: []
 blocks: []
 blocked-by: []

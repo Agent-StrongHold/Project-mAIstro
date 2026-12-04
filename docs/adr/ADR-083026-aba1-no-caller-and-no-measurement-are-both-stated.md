@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-aba1
 title: "A record with no caller says so, and a turn's token total says how many calls reported one"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,7 +12,7 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-a91e
+  - maistro-server#ADR-083026-a91e
 implements: []
 related: []
 supersedes: []

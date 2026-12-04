@@ -13,7 +13,7 @@ from rich.console import Console
 
 from maistro_bootstrap.materialize import materialize_install_artifacts
 from maistro_bootstrap.plan import build_install_plan, run_apply_spec
-from maistro_bootstrap.repo_root import find_maistro_engine_root
+from maistro_bootstrap.repo_root import find_maistro_server_root
 from maistro_bootstrap.schema import InstallAnswersV1, describe_validation_error, parse_answers_dict
 from maistro_bootstrap.wizard import collect_answers_interactive
 
@@ -171,7 +171,7 @@ def main(
         Path | None,
         typer.Option(
             "--maistro-root",
-            help="maistro-engine clone root (default: auto-detect or MAISTRO_REPO_ROOT).",
+            help="maistro-server clone root (default: auto-detect or MAISTRO_REPO_ROOT).",
             exists=True,
             file_okay=False,
             dir_okay=True,
@@ -196,7 +196,7 @@ def main(
 ) -> None:
     """Resolve install answers into a plan; optionally run compose build (apply)."""
     answers = _resolve_answers(answers_file)
-    rr = maistro_root if maistro_root is not None else find_maistro_engine_root()
+    rr = maistro_root if maistro_root is not None else find_maistro_server_root()
     plan = build_install_plan(answers, repo_root=rr, copier_dest=copier_dest)
 
     if materialize_dir is not None:

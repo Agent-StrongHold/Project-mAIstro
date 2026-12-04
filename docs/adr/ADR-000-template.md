@@ -1,13 +1,13 @@
 ---
 id: ADR-XXX
 title: <human-readable title>
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: YYYY-MM-DD
 # accepted: YYYY-MM-DD       # add when status >= Accepted
 # implemented: YYYY-MM-DD    # add when status == Implemented
-substrate: []     # engine ADRs/specs this rests on, e.g. maistro-engine#ADR-031
+substrate: []     # engine ADRs/specs this rests on, e.g. maistro-server#ADR-031
 implements: []    # product specs this implements, e.g. Project_mAIstro#SPEC-139
 related: []       # see-also
 supersedes: []    # ADRs/specs replaced by this one

@@ -298,7 +298,7 @@ or placeholder-only section.
 
 - **docker CLI vendored klauspost/compress raised to v1.20.2 for the Grype
   High (#2059).** The Grype cross-check (`--fail-on high --only-fixed`) in
-  "Container scan + SBOM + cosign" failed on `maistro-engine:pr-2059`
+  "Container scan + SBOM + cosign" failed on `maistro-engine:pr-2059` <!-- legacy-name: maistro-engine -->
   (security.yml run 43878205511, job 133336745388): GO-2026-6865 (High,
   fixed in 1.20.2) in the vendored module set of the source-built
   `/usr/local/bin/docker`. Both Dockerfiles that build that CLI add
@@ -326,7 +326,7 @@ or placeholder-only section.
 
 - **Overlay patchright driver Node 24.22.3 in the research image (#2356).**
   Grype `--only-fixed --fail-on high` failed Container scan on
-  `maistro-engine-research` for seven HIGHs in the wheel-bundled
+  `maistro-engine-research` for seven HIGHs in the wheel-bundled <!-- legacy-name: maistro-engine-research -->
   `patchright/driver/node` 24.22.1 (CVE-2026-126051/123865/123866/123874/
   123863/123872/123864; fixed in 24.22.3/26.13.1). No newer patchright
   wheel on PyPI; copy the digest-pinned `node:24.22.3-bookworm-slim` binary
@@ -1658,7 +1658,7 @@ or placeholder-only section.
 
 - **Hive and maistro-server now share one durable Workspace owner (#37,
   ADR-092326-97c4).** The shipped `docker-compose.yml` gives `hive-conductor`
-  the same `DATABASE_URL`/`DB_*` as `maistro-engine` and starts it only after
+  the same `DATABASE_URL`/`DB_*` as `maistro-engine` and starts it only after <!-- legacy-name: maistro-engine -->
   PostgreSQL and the (self-migrating) engine are healthy, so Hive's embedded
   Container uses the `canonical_workspaces` tables maistro-server serves. On
   that durable path Hive's `stores.workspaces` mirror is imported once
@@ -2877,7 +2877,7 @@ or placeholder-only section.
 ### Dependencies
 
 - **Trivy-advisory refresh in the research image venv (#2303 CI repair).**
-  The maistro-engine-research Trivy scan (merge-queue job 133112186114 at
+  The maistro-engine-research Trivy scan (merge-queue job 133112186114 at <!-- legacy-name: maistro-engine-research -->
   58cc1eb) flagged 13 HIGH advisories with fixed releases available that the
   trivy DB gained after develop's own 2026-11-08 run passed the same scan:
   `oauthlib` 4.0.0 → 4.0.1 (CVE-2026-49272), `pyasn1` 0.6.4 → 0.6.5
@@ -2893,7 +2893,7 @@ or placeholder-only section.
   still passes with only the triaged ecdsa advisory.
 
 - **Pip-audit-advisory refresh across the lock and the engine docker CLI
-  (#2303 CI repair).** The supply-chain gate and the maistro-engine Trivy scan
+  (#2303 CI repair).** The supply-chain gate and the maistro-engine Trivy scan <!-- legacy-name: maistro-engine -->
   both failed on advisories with fixed releases available. `uv.lock` moves
   `dnspython` 2.9.0 → 2.9.2 (CVE-2026-128089), `graphql-core` 3.3.0 → 3.3.2
   (CVE-2026-119286, fixed in 3.3.1), `joserfc` 1.7.5 → 1.8.0 (CVE-2026-119284,

@@ -32,7 +32,7 @@ Column dispositions follow the record's own semantics:
   025's idiom): a `server_default` string on `op.add_column` is rendered as a
   *quoted literal* (`DEFAULT '''[]''::jsonb'`, not valid JSON — first boot of
   a clean install died inside `ALTER TABLE`, observed as Gate C's
-  `maistro-engine is unhealthy` and formal-conformance's `invalid input
+  `maistro-server is unhealthy` and formal-conformance's `invalid input
   syntax for type json`), and a bare `ADD COLUMN` is not adoption-safe against
   the stamp-back + re-upgrade repair path the chain is re-applied with.
 - `evidence_run_ids` is a list alongside the scalar `run_id` from migration 026:

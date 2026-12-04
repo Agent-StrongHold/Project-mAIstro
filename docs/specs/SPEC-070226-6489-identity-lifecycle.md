@@ -1,20 +1,20 @@
 ---
 id: SPEC-070226-6489
 title: "Identity lifecycle: DID method, agent authority tokens, recovery, offboarding"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-021
+  - maistro-server#ADR-024
 implements:
-  - maistro-engine#ADR-084
+  - maistro-server#ADR-084
 related:
-  - maistro-engine#ADR-026
-  - maistro-engine#ADR-059
-  - maistro-engine#ADR-084
-  - maistro-engine#SPEC-003
+  - maistro-server#ADR-026
+  - maistro-server#ADR-059
+  - maistro-server#ADR-084
+  - maistro-server#SPEC-003
 supersedes: []
 blocks: []
 blocked-by: []

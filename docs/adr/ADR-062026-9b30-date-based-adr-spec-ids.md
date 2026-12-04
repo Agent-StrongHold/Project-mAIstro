@@ -1,14 +1,14 @@
 ---
 id: ADR-062026-9b30
 title: Date-based ADR/SPEC IDs for new records (sequential numbering frozen)
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-20
 accepted: 2026-06-20
 implemented: 2026-06-20
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 related: []
 supersedes: []
 blocks: []

@@ -1,14 +1,14 @@
 ---
 id: SPEC-268
 title: "Engine task submission contracts and capability-admission helpers"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-226
+  - maistro-server#SPEC-226
 implements: []
 supersedes: []
 blocks: []

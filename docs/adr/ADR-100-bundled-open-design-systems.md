@@ -1,14 +1,14 @@
 ---
 id: ADR-100
 title: "Bundled and cataloged Open Design design systems for maistro-design"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-14
 accepted: 2026-06-14
 implemented: 2026-06-14
 substrate:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 implements: []
 related: []
 supersedes: []

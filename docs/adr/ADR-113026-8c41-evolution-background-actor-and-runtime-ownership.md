@@ -1,19 +1,19 @@
 ---
 id: ADR-113026-8c41
 title: "Evolution background actor and runtime ownership"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-11-30
 accepted: 2026-12-01
 substrate:
-  - maistro-engine#ADR-093
-  - maistro-engine#ADR-088
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-093
+  - maistro-server#ADR-088
+  - maistro-server#ADR-068
 implements: []
 related:
-  - maistro-engine#SPEC-207
-  - maistro-engine#SPEC-208
+  - maistro-server#SPEC-207
+  - maistro-server#SPEC-208
 supersedes: []
 blocks: []
 blocked-by: []

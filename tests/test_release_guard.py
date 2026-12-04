@@ -393,7 +393,7 @@ def test_notes_verify_artifacts_against_the_canonical_repository(notes_mod, tmp_
     canonical = "https://github.com/Agent-StrongHold/Project-mAIstro"
     assert f"{canonical}/blob/v1.0.0/docs/adr/ADR-073126-c4e1" in body
     assert f"^{canonical}/\\.github/workflows/release\\.yml@refs/tags/v1\\.0\\.0$" in body
-    assert "https://github.com/Agent-StrongHold/maistro-engine" not in body
+    assert "https://github.com/Agent-StrongHold/maistro-server" not in body
 
 
 def test_the_shipped_changelog_renders_for_its_own_release(notes_mod):

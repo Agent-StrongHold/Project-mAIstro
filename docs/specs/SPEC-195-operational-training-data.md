@@ -1,19 +1,19 @@
 ---
 id: SPEC-195
 title: Operational training data collection
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-02
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-002
+  - maistro-server#ADR-088
 implements: []
 related:
-  - maistro-engine#SPEC-194
-  - maistro-engine#SPEC-175
+  - maistro-server#SPEC-194
+  - maistro-server#SPEC-175
 contracts: []
 tests: []
 layer: Memory

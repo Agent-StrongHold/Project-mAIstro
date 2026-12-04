@@ -1,18 +1,18 @@
 ---
 id: ADR-070126-6386
 title: "RSI code improvement as an evolve genome tournament"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-01
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-088
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-093
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-099
+  - maistro-server#ADR-088
+  - maistro-server#ADR-062
+  - maistro-server#ADR-093
+  - maistro-server#ADR-038
+  - maistro-server#ADR-099
 supersedes: []
 blocks: []
 blocked-by: []

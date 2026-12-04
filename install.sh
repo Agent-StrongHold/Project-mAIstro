@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# maistro-engine local installer.
+# maistro-server local installer.
 #
 # This script is intentionally conservative:
 #   - it asks feature/deployment questions through maistro-install when a TTY exists;
@@ -532,7 +532,7 @@ binding_host_for_urls() {
 read_back_effective_ports() {
     local published engine_read=false conductor_read=false
 
-    published="$(compose_published_port maistro-engine 8000 || true)"
+    published="$(compose_published_port maistro-server 8000 || true)"
     if [[ -n "$published" ]]; then
         ENGINE_BIND_HOST="$(binding_host_for_urls "${published%:*}")"
         ENGINE_PORT="${published##*:}"
@@ -1870,7 +1870,7 @@ start_engine() {
     # active profiles, merged render — before `up` runs (#405).
     show_compose_plan
     report_arch
-    info "Starting maistro-engine..."
+    info "Starting maistro-server..."
     "${COMPOSE_CMD[@]}" "${COMPOSE_FILES[@]}" "${COMPOSE_UP_ARGS[@]}"
 
     # Read the mapping compose actually bound back before polling (#361):
@@ -1890,7 +1890,7 @@ wait_for_engine_health() {
     until http_ok "${ENGINE_BASE_URL}/health/live" || http_ok "${ENGINE_BASE_URL}/health"; do
         attempts=$((attempts + 1))
         if [[ $attempts -gt 60 ]]; then
-            fail "Engine did not become healthy. Check: ${COMPOSE_CMD[*]} ${COMPOSE_FILES[*]} logs maistro-engine"
+            fail "Engine did not become healthy. Check: ${COMPOSE_CMD[*]} ${COMPOSE_FILES[*]} logs maistro-server"
         fi
         sleep 2
     done
@@ -2334,7 +2334,7 @@ persist_repo_root() {
         grep -q "MAISTRO_REPO_ROOT=" "$rc" 2>/dev/null && continue
         {
             echo ""
-            echo "# maistro-engine install.sh — lets 'maistro builders' find this checkout from any directory."
+            echo "# maistro-server install.sh — lets 'maistro builders' find this checkout from any directory."
             echo "$line"
         } >> "$rc"
     done
@@ -2343,7 +2343,7 @@ persist_repo_root() {
 
 print_success() {
     echo ""
-    echo "maistro-engine is ready"
+    echo "maistro-server is ready"
     echo "  Engine API:  ${ENGINE_BASE_URL}"
     echo "  Conductor:   ${CONDUCTOR_BASE_URL}  (chat, DAGs, deck builder)"
     echo "  Token:       stored in $ENV_FILE as MAISTRO_ROUTER_API_KEY (not printed)"
@@ -2351,7 +2351,7 @@ print_success() {
     echo "  Plan dir:    $PLAN_DIR"
     echo ""
     echo "Commands:"
-    echo "  Logs:  $(compose_line_cmd) ${COMPOSE_FILES[*]:--f $COMPOSE_FILE} logs -f maistro-engine"
+    echo "  Logs:  $(compose_line_cmd) ${COMPOSE_FILES[*]:--f $COMPOSE_FILE} logs -f maistro-server"
     echo "  Stop:  $(compose_line_cmd) ${COMPOSE_FILES[*]:--f $COMPOSE_FILE} down"
     echo ""
     if [[ "$INSTALL_CLI" != "0" && "$INSTALL_CLI" != "false" ]]; then
@@ -2393,11 +2393,11 @@ open_browser() {
 
 main() {
     echo ""
-    echo "maistro-engine installer"
+    echo "maistro-server installer"
     echo "security-first agent runtime"
     echo ""
 
-    [[ -f "$COMPOSE_FILE" ]] || fail "Missing $COMPOSE_FILE. Run this from the maistro-engine repo root."
+    [[ -f "$COMPOSE_FILE" ]] || fail "Missing $COMPOSE_FILE. Run this from the maistro-server repo root."
     run_feature_wizard
     write_install_manifest
     sync_env_file

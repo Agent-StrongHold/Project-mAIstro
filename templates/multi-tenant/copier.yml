@@ -12,5 +12,5 @@ project_slug:
 
 substrate_ref:
   type: str
-  default: "maistro-engine#ADR-030"
+  default: "maistro-server#ADR-030"
   help: ADR substrate cross-reference for generated docs

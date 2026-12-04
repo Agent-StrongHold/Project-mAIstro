@@ -9,7 +9,7 @@ pins the compose-side half of the #2311 acceptance criterion "`/v2/canvas`
 is operable on `docker compose up`". The canvas surface is fail-closed by
 design (June audit 3.2): with `CANVAS_API_TOKEN` unset every canvas route
 answers 503, so operability on the default stack requires the shipped
-compose file to hand `maistro-engine` a token knob an operator can set in
+compose file to hand `maistro-server` a token knob an operator can set in
 `.env`. Three structural tests guard exactly the ways that wiring silently
 breaks while the stack still boots: the engine environment carries a
 `CANVAS_API_TOKEN=` entry at all; the value is the optional-and-empty

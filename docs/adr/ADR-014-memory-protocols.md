@@ -1,12 +1,12 @@
 ---
 id: ADR-014
 title: Memory protocols
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-013
+  - maistro-server#ADR-013
 implements: []
 related: []
 supersedes: []

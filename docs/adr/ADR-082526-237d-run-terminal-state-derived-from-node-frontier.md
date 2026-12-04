@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-237d
 title: "Derive terminal Run state from a complete logical NodeRun frontier"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082426-19ed
+  - maistro-server#ADR-082426-19ed
 implements: []
 related:
-  - maistro-engine#ADR-082426-f170
-  - maistro-engine#ADR-082426-a47f
+  - maistro-server#ADR-082426-f170
+  - maistro-server#ADR-082426-a47f
 supersedes: []
 blocks: []
 blocked-by: []

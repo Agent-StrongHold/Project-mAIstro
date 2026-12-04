@@ -1,4 +1,4 @@
-# Contributing to maistro-engine
+# Contributing to maistro-server
 
 Author-facing summary of the conventions you need to know to land changes here. Each rule has an ADR or spec — this page links to the source of truth, doesn't duplicate it.
 
@@ -27,26 +27,26 @@ Detail: [`ADR-095`](docs/adr/ADR-095-four-tier-branch-model.md) (supersedes [`AD
 1. Copy [`docs/adr/ADR-000-template.md`](docs/adr/ADR-000-template.md) to `docs/adr/ADR-MMDDYY-xxxx-kebab-title.md`, where `MMDDYY` is today's date and `xxxx` is 4 lowercase hex chars (e.g. `sha1(<title-slug>)[:4]`, or any reproducible/random source) — see [`ADR-062026-9b30`](docs/adr/ADR-062026-9b30-date-based-adr-spec-ids.md). Sequential `ADR-NNN` IDs are frozen; don't mint new ones (existing ones are untouched).
 2. Fill in the YAML front-matter block. Schema and required fields are in [`ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md).
 3. Write the body. ADRs are short — context, decision, consequences, status. Keep it under one screen if you can.
-4. Reference related decisions with `maistro-engine#<id>` (e.g. `maistro-engine#ADR-031`). The registry resolves these.
+4. Reference related decisions with `maistro-server#<id>` (e.g. `maistro-server#ADR-031`). The registry resolves these.
 5. Add an entry to [`BACKLOG.md`](BACKLOG.md) under the right milestone if implementation work follows.
 
 Status lifecycle: `Proposed → Accepted → Implemented → Superseded`, plus `Blocked` and `Abandoned`. Per `ADR-031`.
 
 ## How to add a spec
 
-Specs are heavier than ADRs — they carry acceptance criteria. Same front-matter schema as ADRs but with `kind: spec`. Engine-level specs live here in `docs/specs/`. Specs for a downstream product that imports the engine (e.g. Stronghold, the canvas book-maker) belong with that product; pin them back to engine substrate with `substrate: [maistro-engine#ADR-NNN]`.
+Specs are heavier than ADRs — they carry acceptance criteria. Same front-matter schema as ADRs but with `kind: spec`. Engine-level specs live here in `docs/specs/`. Specs for a downstream product that imports the engine (e.g. Stronghold, the canvas book-maker) belong with that product; pin them back to engine substrate with `substrate: [maistro-server#ADR-NNN]`.
 
 Detail: [`ADR-031`](docs/adr/ADR-031-front-matter-and-registry.md) §front-matter, [`ADR-032`](docs/adr/ADR-032-contracts-as-acceptance-criteria.md) §contracts.
 
 ## How to cite substrate
 
-Use `<repo>#<ID>` in front-matter references, where `<ID>` is `ADR-NNN`/`SPEC-NNN` (legacy, frozen) or `ADR-MMDDYY-xxxx`/`SPEC-MMDDYY-xxxx` (current — see [`ADR-062026-9b30`](docs/adr/ADR-062026-9b30-date-based-adr-spec-ids.md)). The only valid repo is `maistro-engine`. Examples:
+Use `<repo>#<ID>` in front-matter references, where `<ID>` is `ADR-NNN`/`SPEC-NNN` (legacy, frozen) or `ADR-MMDDYY-xxxx`/`SPEC-MMDDYY-xxxx` (current — see [`ADR-062026-9b30`](docs/adr/ADR-062026-9b30-date-based-adr-spec-ids.md)). The only valid repo is `maistro-server`. Examples:
 
-- `maistro-engine#ADR-036` — engine architectural decision (legacy ID)
-- `maistro-engine#ADR-061526-f383` — engine architectural decision (current, date-based ID)
-- `maistro-engine#SPEC-178` — engine spec
+- `maistro-server#ADR-036` — engine architectural decision (legacy ID)
+- `maistro-server#ADR-061526-f383` — engine architectural decision (current, date-based ID)
+- `maistro-server#SPEC-178` — engine spec
 
-The registry validates these — every reference must match `maistro-engine#(ADR|SPEC)-(NNN|MMDDYY-xxxx)` and resolve to an existing record. (Backlog ids like `engine-001` are a separate concept — they live in [`BACKLOG.md`](BACKLOG.md), not in front-matter refs.)
+The registry validates these — every reference must match `maistro-server#(ADR|SPEC)-(NNN|MMDDYY-xxxx)` and resolve to an existing record. (Backlog ids like `engine-001` are a separate concept — they live in [`BACKLOG.md`](BACKLOG.md), not in front-matter refs.)
 
 ## Layered contracts (acceptance criteria)
 

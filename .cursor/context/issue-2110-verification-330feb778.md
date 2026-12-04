@@ -355,7 +355,7 @@ ruff check ., ruff format --check . — all exit 0 at the exact starting head.
 1. Actual CI evidence fetched (read-only) for the three red checks at 7de64446c
    (run 43806818617, jobs 133099383970 + 133099866372 + 133099386119):
    - Container scan + SBOM + cosign: the failing step was trivy-action_3 =
-     `maistro-engine-research:pr-2110` (HIGH/CRITICAL, exit-code 1, ignore-unfixed,
+     `maistro-server-research:pr-2110` (HIGH/CRITICAL, exit-code 1, ignore-unfixed,
      trivyignores .trivyignore.yaml). Findings: oauthlib 4.0.0 CVE-2026-49272
      (fix 4.0.1), pyasn1 0.6.4 CVE-2026-119194/195/196/197 (fix 0.6.5),
      pypdf 6.21.2 CVE-2026-119203/204/205/206/207/208/209 (fix 6.21.3/6.21.4),
@@ -485,9 +485,9 @@ Evidence, all local, CI-exact forms (this worktree):
    --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml`, trivy
    v0.73.0/DB 2026-11-16; `grype --fail-on high --only-fixed`, grype
    v0.116.0/DB same day as CI's green run):
-   hive-conductor trivy 0 grype 0; maistro-engine trivy 0 grype 0
+   hive-conductor trivy 0 grype 0; maistro-server trivy 0 grype 0
    (docker --version in-image = v29.9.3 build 5457199);
-   maistro-engine-research trivy 0 grype 0 (playwright 1.65.2, patchright
+   maistro-server-research trivy 0 grype 0 (playwright 1.65.2, patchright
    1.64.4 in-image; temporalio absent as expected);
    maistro-rsi-runner trivy 0 grype 0 (temporalio 1.36.1 + nexus-rpc 1.5.0
    in-image; vendored zip 9.5.1). Engine grype was exit 2 (GO-2026-6865)

@@ -101,7 +101,7 @@ rows below carry the final-head numbers.
 | hive backend | `pytest packages/hive-conductor/backend/tests` | 3846 passed, 24 skipped |
 | core changed areas | `pytest packages/maistro-core/tests/{extensions,runs,tools/sandbox,capabilities,fitness,sandbox}` | 3598 passed, 384 skipped |
 | new develop commits | `pytest packages/maistro-core/tests/{reactor,extensions/test_extension_scaffold.py} packages/hive-conductor/backend/tests/test_foundation_reactor_state.py tests/test_check_api_route_contracts.py` | 177 passed, 5 skipped |
-| docker-build (engine leg) | `docker build -f Dockerfile` + `scripts/smoke-engine-canvas.sh maistro-engine:repair448` | image built; import probe `maistro-canvas 0.9.0 PgCanvasStore`; control failed as expected; **canvas design created/read through `/v2/canvas` and verified in PostgreSQL — PASS** |
+| docker-build (engine leg) | `docker build -f Dockerfile` + `scripts/smoke-engine-canvas.sh maistro-server:repair448` | image built; import probe `maistro-canvas 0.9.0 PgCanvasStore`; control failed as expected; **canvas design created/read through `/v2/canvas` and verified in PostgreSQL — PASS** |
 | structural gates | `scripts/check-backlog-consistency.py`, `pytest tests/test_unit_suite_execution_partition.py` | 167 items OK; 6 passed |
 
 Not re-run locally (time-bound, and not among the failing gates):

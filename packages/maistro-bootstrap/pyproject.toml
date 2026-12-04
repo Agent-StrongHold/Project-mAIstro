@@ -1,7 +1,7 @@
 [project]
 name = "maistro-bootstrap"
 version = "0.9.0"
-description = "Interactive and headless installer helper for maistro-engine feature slices and Copier templates"
+description = "Interactive and headless installer helper for maistro-server feature slices and Copier templates"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

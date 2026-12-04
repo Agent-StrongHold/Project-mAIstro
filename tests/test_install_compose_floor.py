@@ -72,7 +72,7 @@ def _run(
 ) -> subprocess.CompletedProcess[str]:
     harness = _harness(shim_dir, prelude=prelude, base_path=base_path if base_path else "$PATH")
     (shim_dir / "docker-compose.yml").write_text(
-        "services:\n  maistro-engine:\n    image: nginx\n", encoding="utf-8"
+        "services:\n  maistro-server:\n    image: nginx\n", encoding="utf-8"
     )
     return subprocess.run(
         ["bash", "-c", harness + script],

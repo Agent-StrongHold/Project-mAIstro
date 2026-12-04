@@ -268,7 +268,7 @@ uses), plus a first local trivy pass over the branch-touched images:
   `hctl status` remain manual-only.
 - `docker-rebuild-compare`: two independent no-cache engine rebuilds
   via `scripts/buildx-build-retry.sh -- -f Dockerfile -t
-  maistro-engine:rebuild-{a,b} --no-cache --load .` → both exit 0, and
+  maistro-server:rebuild-{a,b} --no-cache --load .` → both exit 0, and
   the venv distribution manifests diff clean — "two independent
   rebuilds produced identical dependency manifests (126
   distributions)". The rebuilt image carries `opentelemetry-api
@@ -277,7 +277,7 @@ uses), plus a first local trivy pass over the branch-touched images:
   --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml`) over
   the two images the branch's Dockerfile changes actually feed:
   branch-built `hive-conductor` (frontend bundle from this tree) and
-  branch-built `maistro-engine` (docker-CLI 29.9.3 stage, in-image
+  branch-built `maistro-server` (docker-CLI 29.9.3 stage, in-image
   `docker --version` = `v29.9.3, build 5457199`) → both exit 0. The
   research/rsi-runner images differ from develop only through the
   6-package lock closure (their Dockerfiles and CLI pins are untouched);
@@ -303,7 +303,7 @@ uses), plus a first local trivy pass over the branch-touched images:
 The merge-queue evaluation of `18c9263438` had exactly one failing check:
 `Container scan + SBOM + cosign` (run 43892977838, job 133388832382).
 Reading the fetched job log pinpoints the failing step — **`Trivy scan
-maistro-engine-research (HIGH/CRITICAL only)`** — every build and the
+maistro-server-research (HIGH/CRITICAL only)`** — every build and the
 hive/engine Trivy scans passed; the rsi-runner scan, Grype, SBOM and
 reconciliation legs never ran (skipped after the failure). The findings:
 13 HIGH python-pkg advisories (oauthlib 4.0.0 CVE-2026-49272; pyasn1

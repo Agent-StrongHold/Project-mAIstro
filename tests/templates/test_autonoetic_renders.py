@@ -91,9 +91,9 @@ def test_defaults_render_a_runnable_scaffold(render_template, generated_tests) -
     assert "sk-" not in environment
     assert "dossier-data:/data/dossier:rw" in compose
     assert "OBSIDIAN_VAULT_PATH" not in compose
-    assert "maistro-engine#ADR-019" in adr
-    assert "maistro-engine#ADR-032" in adr
-    assert "maistro-engine#ADR-033" in adr
+    assert "maistro-server#ADR-019" in adr
+    assert "maistro-server#ADR-032" in adr
+    assert "maistro-server#ADR-033" in adr
     assert 'module-path = "src/continuity_agent/config.py"' in mutation
     assert "--timeout=20 -q -x" in mutation
     generated_tests(project)

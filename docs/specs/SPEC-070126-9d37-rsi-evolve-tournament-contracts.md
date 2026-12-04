@@ -1,15 +1,15 @@
 ---
 id: SPEC-070126-9d37
 title: "RSI code-improvement tournament contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-01
 substrate:
-  - maistro-engine#ADR-070126-6386
+  - maistro-server#ADR-070126-6386
 related:
-  - maistro-engine#ADR-088
-  - maistro-engine#ADR-093
+  - maistro-server#ADR-088
+  - maistro-server#ADR-093
 implements: []
 supersedes: []
 blocks: []

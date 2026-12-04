@@ -1,24 +1,24 @@
 ---
 id: ADR-071
 title: "General Task Planner & Orchestration — SuperPlanner waves as a Repertoire ensemble"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-070
+  - maistro-server#ADR-052
+  - maistro-server#ADR-062
 implements: []
 related:
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-069
+  - maistro-server#ADR-017
+  - maistro-server#ADR-038
+  - maistro-server#ADR-050
+  - maistro-server#ADR-054
+  - maistro-server#ADR-056
+  - maistro-server#ADR-058
+  - maistro-server#ADR-068
+  - maistro-server#ADR-069
 supersedes: []
 blocks: []
 blocked-by: []

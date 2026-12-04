@@ -1,4 +1,4 @@
-# Ways of Working — maistro-engine field guide
+# Ways of Working — maistro-server field guide
 
 A practical playbook for landing changes in this monorepo: **where things go, how to
 commit, and what *not* to do.** This is the operational companion to the rules reference.
@@ -16,7 +16,7 @@ alone. The [Anti-patterns](#anti-patterns--what-not-to-do) section is the part t
 
 ## 1. The mental model
 
-`maistro-engine` is a **consolidation monorepo** that is both a **library** (`maistro-core`,
+`maistro-server` is a **consolidation monorepo** that is both a **library** (`maistro-core`,
 imported by downstream products) and an **app host** (it ships the **Workspaces** product in
 `packages/hive-conductor` and the canvas ability). Downstream products — **Stronghold**
 (planned, engine v1.5) and **Fantasia** (enterprise distribution) — *import or track* the
@@ -65,7 +65,7 @@ Observability · Reliability · Governance · UserClient
 
 ### `repo:` — and cross-references `<repo>#<ID>`
 ```
-maistro-engine
+maistro-server
 ```
 References in `substrate:` / `related:` must match `<repo>#(ADR|SPEC)-NNN` **and resolve to a
 real record**, or the registry's link check fails. Downstream peers (e.g. `fantasia-engine`)

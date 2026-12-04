@@ -1,14 +1,14 @@
 ---
 id: SPEC-271
 title: "Dead-code scanner baseline and route/model surface classification"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-28
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-264
+  - maistro-server#SPEC-264
 implements: []
 supersedes: []
 blocks: []

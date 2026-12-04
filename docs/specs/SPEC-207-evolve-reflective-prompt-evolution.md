@@ -1,18 +1,18 @@
 ---
 id: SPEC-207
 title: "Evolve reflective prompt evolution — GEPA/MIPROv2-style propose-then-verify self-improve"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-10
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-202
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-202
 implements: []
 related:
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-007
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-070
+  - maistro-server#ADR-007
+  - maistro-server#SPEC-184
 supersedes: []
 blocks: []
 blocked-by: []
@@ -57,7 +57,7 @@ DSPy's programming model, and `PipelineGenome` is our representation.
   and **diversified** via randomized proposal tips (MIPROv2).
 - The champion is never mutated in place; accepted candidates join the pool as
   **child genomes** with lineage, and tournaments/culling decide their fate.
-- Signal honesty per maistro-engine#SPEC-202: never verify candidates against
+- Signal honesty per maistro-server#SPEC-202: never verify candidates against
   stub (random) scores.
 
 ## Non-goals
@@ -65,7 +65,7 @@ DSPy's programming model, and `PipelineGenome` is our representation.
 - Adopting DSPy (or any optimizer framework) as a dependency.
 - LLM-driven topology mutation (the existing `optimize_topology()` suggestion
   metadata is unchanged; structural search remains the GA's job).
-- Real-fidelity benchmark adapters — that is maistro-engine#SPEC-202's scope.
+- Real-fidelity benchmark adapters — that is maistro-server#SPEC-202's scope.
   This loop inherits whatever fidelity the harness provides.
 - Few-shot demo bootstrapping (MIPROv2 stage 1) — future work once per-example
   metrics are exposed by more benchmarks.
@@ -105,11 +105,11 @@ New module `maistro_evolve.reflect`, wired into `EvolutionCycle._self_improve_to
    `harness_params["last_optimization"].reflection`.
 
 The superseded one-shot `optimizer.optimize_prompt()` is removed
-(maistro-engine#ADR-088: evolve is experimental, no stability contract; no
+(maistro-server#ADR-088: evolve is experimental, no stability contract; no
 external consumers existed).
 
 Promotion of winners out of the population remains governed by the repertoire
-flow (maistro-engine#ADR-070) and canary promotion (maistro-engine#ADR-007);
+flow (maistro-server#ADR-070) and canary promotion (maistro-server#ADR-007);
 this spec only changes how candidates are generated and admitted *into* the
 population.
 

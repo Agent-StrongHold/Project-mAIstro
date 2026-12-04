@@ -5,7 +5,7 @@ Workspace identity, name, membership, and Root Project provisioning. Hive's
 historic ``stores.workspaces`` records are migration/recovery input only;
 routes and authorization never consult them as authority.
 
-In the shipped stack the canonical store is maistro-engine's PostgreSQL, shared
+In the shipped stack the canonical store is maistro-server's PostgreSQL, shared
 with maistro-server (ADR-092326-97c4). There the mirror is imported once and
 never written again. Only the no-database dev path, whose canonical store is
 in-process, still keeps it as restart recovery evidence.

@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-20b2
 title: "The canonical execution ids reach every log line, span and event"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,10 +14,10 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-081226-7248
+  - maistro-server#ADR-037
+  - maistro-server#ADR-081226-7248
 implements:
-  - maistro-engine#ADR-083026-1cb1
+  - maistro-server#ADR-083026-1cb1
 related: []
 supersedes: []
 blocks: []

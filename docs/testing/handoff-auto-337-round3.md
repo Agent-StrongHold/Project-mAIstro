@@ -22,7 +22,7 @@ logs, reproduced locally, fixed, and proven.
 
 2. **`Container scan + SBOM + cosign` job — trivy HIGH CVEs in pypdf
    6.21.1** (CVE-2026-115572 / 115580 / 115585, fixed in 6.21.2) on the
-   `maistro-engine-research` scan. Fix: `uv lock --upgrade-package
+   `maistro-server-research` scan. Fix: `uv lock --upgrade-package
    'pypdf>=6.21.2'`; the research image installs from this exact lock via
    `uv export --locked --require-hashes`.
 
@@ -39,8 +39,8 @@ logs, reproduced locally, fixed, and proven.
 ## Gates re-run green at final head aef3245a0
 
 - All four CI images rebuilt locally with the fixed lock:
-  `hive-conductor:pr-2287-fix`, `maistro-engine:pr-2287-fix`,
-  `maistro-engine-research:pr-2287-fix`, `maistro-rsi-runner:pr-2287-fix`.
+  `hive-conductor:pr-2287-fix`, `maistro-server:pr-2287-fix`,
+  `maistro-server-research:pr-2287-fix`, `maistro-rsi-runner:pr-2287-fix`.
 - `trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed
   --ignorefile .trivyignore.yaml --vuln-type os,library` → exit 0 on all four.
 - `check-image-lock-reconciliation.py` with security.yml's exact `--member`

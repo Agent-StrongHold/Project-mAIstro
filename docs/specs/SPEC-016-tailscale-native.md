@@ -1,13 +1,13 @@
 ---
 id: SPEC-016
 title: "Networking & identity substrate — Tailscale recommended, mesh substrates pluggable"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-029
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-029
+  - maistro-server#ADR-021
 implements: []
 related: []
 supersedes: []

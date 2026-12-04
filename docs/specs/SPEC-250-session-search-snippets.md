@@ -1,15 +1,15 @@
 ---
 id: SPEC-250
 title: "Session search — snippet highlighting + stable cursor pagination (ADR-048)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-016
+  - maistro-server#ADR-034
 implements:
-  - maistro-engine#ADR-048
+  - maistro-server#ADR-048
 related: []
 supersedes: []
 blocks: []

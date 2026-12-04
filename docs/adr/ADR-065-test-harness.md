@@ -1,7 +1,7 @@
 ---
 id: ADR-065
 title: Test harness with full wiring factory
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10

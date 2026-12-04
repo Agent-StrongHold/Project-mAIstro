@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-6cef
 title: A turn reports the usage it was given, and the unreached layer says it is unreached
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-aba1
+  - maistro-server#ADR-083026-aba1
 implements:
-  - maistro-engine#ADR-083026-aba1
+  - maistro-server#ADR-083026-aba1
 related: []
 supersedes: []
 superseded-by: []

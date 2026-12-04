@@ -1,18 +1,18 @@
 ---
 id: SPEC-070626-17d0
 title: "ConductorSeed gaps: SLIP-39 recovery sharding and pluggable encrypted-at-rest storage"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#SPEC-011
+  - maistro-server#ADR-021
+  - maistro-server#SPEC-011
 implements:
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-021
 related:
-  - maistro-engine#SPEC-070226-6489
-  - maistro-engine#ADR-026
+  - maistro-server#SPEC-070226-6489
+  - maistro-server#ADR-026
 supersedes: []
 blocks: []
 blocked-by: []

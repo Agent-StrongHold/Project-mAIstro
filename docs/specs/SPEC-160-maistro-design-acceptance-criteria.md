@@ -1,14 +1,14 @@
 ---
 id: SPEC-160
 title: "maistro-design acceptance criteria — skills, systems, trust, engine"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 implements:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 related: []
 supersedes: []
 blocks: []

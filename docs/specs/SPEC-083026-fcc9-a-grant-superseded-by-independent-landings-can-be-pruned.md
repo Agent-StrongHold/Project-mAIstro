@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-fcc9
 title: "A grant independent landings have durably superseded can be pruned"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -15,11 +15,11 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082926-25a2
+  - maistro-server#ADR-082926-25a2
 implements:
-  - maistro-engine#ADR-082926-25a2
+  - maistro-server#ADR-082926-25a2
 related:
-  - maistro-engine#SPEC-082926-6f49
+  - maistro-server#SPEC-082926-6f49
 supersedes: []
 superseded-by: []
 blocks: []
@@ -268,7 +268,7 @@ of never testing this mechanism against a stub.
 
 ## References
 
-- `maistro-engine#SPEC-082926-6f49` — the grant mechanism this extends.
+- `maistro-server#SPEC-082926-6f49` — the grant mechanism this extends.
 - `#631`, `#662` — the correction the grant `27.8791` records.
 - `#713`, `#715`, `#720` — three independent PRs the un-prunable grant blocked
   in one afternoon, none touching anything it corrects.

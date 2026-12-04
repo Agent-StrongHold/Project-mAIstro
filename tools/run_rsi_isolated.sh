@@ -99,7 +99,7 @@ IMAGE="${MAISTRO_RSI_IMAGE:-maistro-rsi-runner:latest}"
 # not match `://maistro-litellm:`.
 # Default to whatever network the gateway container is actually on. Compose names
 # the default network `<project>_default`, which varies by layout — `maistro_default`
-# for the C:\maistro install, `maistro-engine_default` for a repo-root `docker
+# for the C:\maistro install, `maistro-server_default` for a repo-root `docker
 # compose up` — so hardcoding one breaks the other. The `maistro-litellm`
 # container_name is fixed across layouts, so inspect it; fall back if it's not up.
 NETWORK="${MAISTRO_RSI_NETWORK:-}"
@@ -121,7 +121,8 @@ REPORT_DIR="$(cd "$REPORT_DIR" && pwd)"
 
 # Locate the .env holding the gateway key if not given.
 if [[ -z "$ENV_FILE" ]]; then
-    for c in "/c/maistro/.env" "$HOME/.maistro/maistro-engine/.env" "C:/maistro/.env"; do
+    _legacy_env="$HOME/.maistro/maistro-engine/.env"  # legacy-name: maistro-engine — pre-rename install path
+    for c in "/c/maistro/.env" "$HOME/.maistro/maistro-server/.env" "$_legacy_env" "C:/maistro/.env"; do
         [[ -f "$c" ]] && { ENV_FILE="$c"; break; }
     done
 fi

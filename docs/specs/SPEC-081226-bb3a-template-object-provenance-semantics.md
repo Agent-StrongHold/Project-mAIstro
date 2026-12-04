@@ -1,7 +1,7 @@
 ---
 id: SPEC-081226-bb3a
 title: Template, Object and Provenance Semantics
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-12
@@ -13,11 +13,11 @@ history:
   - status: AC Defined
     date: 2026-08-12
 substrate:
-  - maistro-engine#ADR-081226-bb3a
+  - maistro-server#ADR-081226-bb3a
 implements:
-  - maistro-engine#ADR-081226-bb3a
+  - maistro-server#ADR-081226-bb3a
 related:
-  - maistro-engine#ADR-081226-9944
+  - maistro-server#ADR-081226-9944
 supersedes: []
 superseded-by: []
 blocks: []

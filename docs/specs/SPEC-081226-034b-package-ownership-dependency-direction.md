@@ -1,7 +1,7 @@
 ---
 id: SPEC-081226-034b
 title: Package Ownership and Dependency Direction
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-12
@@ -13,9 +13,9 @@ history:
   - status: AC Defined
     date: 2026-08-12
 substrate:
-  - maistro-engine#ADR-081226-034b
+  - maistro-server#ADR-081226-034b
 implements:
-  - maistro-engine#ADR-081226-034b
+  - maistro-server#ADR-081226-034b
 related: []
 supersedes: []
 superseded-by: []

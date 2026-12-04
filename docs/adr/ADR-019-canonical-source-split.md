@@ -1,7 +1,7 @@
 ---
 id: ADR-019
-title: Canonical Source Split — maistro-engine vs Stronghold
-repo: maistro-engine
+title: Canonical Source Split — maistro-server vs Stronghold
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-06
@@ -9,7 +9,7 @@ accepted: 2026-05-06
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-030
+  - maistro-server#ADR-030
 supersedes: []
 blocks: []
 blocked-by: []
@@ -25,7 +25,7 @@ history:
     date: 2026-05-06
 ---
 
-# ADR-019: Canonical Source Split — maistro-engine vs Stronghold
+# ADR-019: Canonical Source Split — maistro-server vs Stronghold
 
 **Context:** Three codebases share one Python runtime architecture. Need a rule for where new code lands.
 
@@ -37,7 +37,7 @@ absorbed here, not kept as separate peers. See `docs/archive/CONSOLIDATION-PLAN.
 
 ## Decision
 
-`maistro-engine` is the canonical source for all shared Python subsystems. `Agent Stronghold` keeps only its multi-tenant layer.
+`maistro-server` is the canonical source for all shared Python subsystems. `Agent Stronghold` keeps only its multi-tenant layer.
 
 ### Split rule
 
@@ -65,7 +65,7 @@ absorbed here, not kept as separate peers. See `docs/archive/CONSOLIDATION-PLAN.
 
 ### Products
 
-| Product | What it is | Relationship to maistro-engine |
+| Product | What it is | Relationship to maistro-server |
 |---------|-----------|-------------------------------|
 | **Agent Conductor** | Household/personal product | Runs maistro-server + maistro-turing. SQLite + age-vault + Tailscale defaults. |
 | **Agent Stronghold** | Enterprise/multi-tenant product | `pip install maistro-core` + its own multi-tenant layer. Postgres + Keycloak + Vaultwarden + K8s. |
@@ -94,7 +94,7 @@ authorization model.
 
 ## Consequences
 
-- maistro-engine becomes the single source of truth for the Python runtime
+- maistro-server becomes the single source of truth for the Python runtime
 - Stronghold's dependency on maistro-core is explicit (`pip install maistro-core`)
 - Canvas Studio can ship independently without pulling in Conductor or Stronghold
 - Future products (mobile app, CLI tool, etc.) get the same shared runtime
@@ -103,7 +103,7 @@ authorization model.
 
 The "Products" framing in this ADR was briefly extended by `engine#ADR-030` to four templated
 peers (`Project_mAIstro`, `AgentTuring`, `stronghold`). **That model is Superseded:** the
-consolidation made `maistro-engine` a single monorepo that *contains* the Conductor + canvas and
+consolidation made `maistro-server` a single monorepo that *contains* the Conductor + canvas and
 is *imported* by downstream products (Stronghold, Canvas book-maker); `Project_mAIstro` and
 `AgentTuring` were absorbed into this repo's `packages/` and `docs/`. Current structure lives in
 `CLAUDE.md`, `README.md`, and `docs/archive/CONSOLIDATION-PLAN.md`.

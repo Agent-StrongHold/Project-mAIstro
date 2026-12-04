@@ -1,17 +1,17 @@
 ---
 id: ADR-098
 title: "Layer taxonomy extension — Evolve, Crypto, Connectivity, Ability, Identity"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-10
 accepted: 2026-06-10
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-030
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-030
+  - maistro-server#ADR-088
 supersedes: []
 blocks: []
 blocked-by: []

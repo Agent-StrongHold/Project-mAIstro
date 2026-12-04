@@ -1,16 +1,16 @@
 ---
 id: SPEC-062126-7853
 title: "Skill fixer rule pipeline and public API ownership"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes:
-  - maistro-engine#SPEC-070126-c5d7
+  - maistro-server#SPEC-070126-c5d7
 blocks: []
 blocked-by: []
 contracts:

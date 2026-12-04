@@ -1,7 +1,7 @@
 ---
 id: SPEC-082226-2a10
 title: Configurable Resource Security Floors
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Implemented
 created: 2026-08-22
@@ -11,12 +11,12 @@ history:
   - status: Implemented
     date: 2026-08-22
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-072
+  - maistro-server#ADR-038
+  - maistro-server#ADR-072
 implements:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 related:
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-073
 supersedes: []
 superseded-by: []
 blocks: []

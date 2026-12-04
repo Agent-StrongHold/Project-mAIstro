@@ -12,7 +12,7 @@ set -euo pipefail
 #   irm https://raw.githubusercontent.com/Agent-StrongHold/Project-mAIstro/main/get.ps1 | iex
 # get.ps1 sets up WSL2 + Ubuntu, then runs this same script inside it.
 #
-# This script installs/updates the maistro-engine source tree, then delegates to
+# This script installs/updates the maistro-server source tree, then delegates to
 # ./install.sh so the same interactive feature/deployment flow is used everywhere.
 #
 # Version selection (E5/#298, ADR-073126-c4e1):
@@ -53,7 +53,11 @@ REQUIRE_RELEASE="${MAISTRO_REQUIRE_RELEASE:-0}"
 # line" while no release exists.
 NO_RELEASE_FALLBACK_BRANCH="main"
 LEGACY_DIR="$HOME/.maistro"
-DEFAULT_INSTALL_DIR="$HOME/.maistro/maistro-engine"
+# The engine is maistro-server (#2672); the default install directory moved
+# with it. PREVIOUS_NAME_DIR is where every pre-rename install lives — it is
+# read (moved / its .env carried over), never written.
+PREVIOUS_NAME_DIR="$HOME/.maistro/maistro-engine"  # legacy-name: maistro-engine
+DEFAULT_INSTALL_DIR="$HOME/.maistro/maistro-server"
 INSTALL_DIR="${MAISTRO_DIR:-$DEFAULT_INSTALL_DIR}"
 REPO_URL="https://github.com/${REPO}.git"
 ARCHIVE_MARKER=".maistro-archive-install"
@@ -358,7 +362,7 @@ is_unfinished_install() {
 adopt_unfinished_install() {
     local staging="${INSTALL_DIR}.clone.$$"
     warn "Found an unfinished install at $INSTALL_DIR: only its .env is there, no checkout."
-    info "Cloning maistro-engine ${REF} fresh and keeping that .env..."
+    info "Cloning maistro-server ${REF} fresh and keeping that .env..."
     rm -rf "$staging"
     if ! git clone --depth 1 --branch "$REF" "$REPO_URL" "$staging"; then
         rm -rf "$staging"
@@ -373,7 +377,7 @@ adopt_unfinished_install() {
 
 download_with_git() {
     if [[ -d "$INSTALL_DIR/.git" ]]; then
-        info "Updating existing maistro-engine checkout at $INSTALL_DIR..."
+        info "Updating existing maistro-server checkout at $INSTALL_DIR..."
         ensure_git_origin
         # Refuse a channel change on a dirty tree: the user's uncommitted
         # source edits would otherwise be silently discarded (the tag path
@@ -396,7 +400,7 @@ download_with_git() {
         fail "$INSTALL_DIR exists but is not a git checkout. Move it aside or set MAISTRO_DIR."
     fi
 
-    info "Cloning maistro-engine ${REF} into $INSTALL_DIR..."
+    info "Cloning maistro-server ${REF} into $INSTALL_DIR..."
     # `--branch` takes a tag name too, and with --depth 1 leaves HEAD detached
     # at the tag — which is what a pinned install should look like.
     git clone --depth 1 --branch "$REF" "$REPO_URL" "$INSTALL_DIR"
@@ -418,9 +422,9 @@ download_with_archive() {
         if [[ -n "$previous_ref" && "$previous_ref" != "$REF" ]]; then
             info "Switching archive install from ${previous_ref} to ${REF} (only .env is preserved)."
         fi
-        info "Updating existing maistro-engine archive checkout at $INSTALL_DIR..."
+        info "Updating existing maistro-server archive checkout at $INSTALL_DIR..."
     else
-        info "Downloading maistro-engine ${REF} archive..."
+        info "Downloading maistro-server ${REF} archive..."
     fi
 
     local tmp
@@ -440,7 +444,7 @@ download_with_archive() {
 
 migrate_legacy_install() {
     # The previous public installer wrote .env directly into ~/.maistro.
-    # The new default is the nested ~/.maistro/maistro-engine checkout. If
+    # The new default is the nested ~/.maistro/maistro-server checkout. If
     # we're on the default path and the old .env exists without a new one,
     # copy it over so existing users keep their tokens and provider keys.
     [[ "$INSTALL_DIR" == "$DEFAULT_INSTALL_DIR" ]] || return 0
@@ -471,15 +475,38 @@ migrate_legacy_install() {
     ok "Migrated .env. Old copy left at $LEGACY_DIR/.env — remove it once verified."
 }
 
+adopt_renamed_install() {
+    # An install made before the engine rename (#2672) keeps updating in
+    # place at its existing path. The directory is NOT moved: the compose
+    # project name (and with it the pgdata/conductor/workspace named
+    # volumes) derives from the directory name, so silently relocating an
+    # install would strand its data behind a new project name. Existing
+    # installs resolve to the previous-named directory; fresh installs get
+    # the new default; an explicit MAISTRO_DIR is the operator's decision,
+    # not ours to second-guess. Moving an existing install is documented in
+    # MIGRATION.md as an operator-driven step.
+    [[ "$INSTALL_DIR" == "$DEFAULT_INSTALL_DIR" ]] || return 0
+    [[ -e "$PREVIOUS_NAME_DIR" ]] || return 0
+    if [[ ! -e "$INSTALL_DIR" ]]; then
+        info "Found previous install at $PREVIOUS_NAME_DIR — updating it in place (the engine is now maistro-server; see MIGRATION.md)."
+        INSTALL_DIR="$PREVIOUS_NAME_DIR"
+    fi
+}
+
+# A fresh install at the new default path starts empty; a pre-rename
+# install always resolves to its existing directory in adopt_renamed_install
+# above, where its .env already lives, so no credential carry-over is needed.
+
 bootstrap_source() {
-    # Download FIRST — migrate_legacy_install would otherwise create $INSTALL_DIR
-    # (with a copied .env), which trips the "exists but not a checkout" guard in
-    # download_with_git and the missing-marker guard in download_with_archive,
-    # blocking legacy users from installing/updating. Copy the .env afterward,
-    # once the checkout exists.
+    # Resolve a previous-named install BEFORE downloading, so an old
+    # checkout updates in place at its existing path. adopt_renamed_install
+    # never creates $INSTALL_DIR — doing so would trip the "exists but not a
+    # checkout" guard in download_with_git and the missing-marker guard in
+    # download_with_archive, blocking legacy users from installing/updating.
     # Tag the install as the curl bootstrapper's responsibility so install.sh
     # records install_surface=curl in the upgrade manifest (#353).
     export MAISTRO_INSTALL_SURFACE=curl
+    adopt_renamed_install
     if command -v git >/dev/null 2>&1; then
         download_with_git
     else
@@ -640,7 +667,7 @@ main() {
     resolve_ref
 
     echo ""
-    echo "maistro-engine public installer"
+    echo "maistro-server public installer"
     printf 'repo:   %s\n' "${REPO}"
     printf '%-8s%s\n' "${REF_KIND}:" "${REF}"
     printf 'images: %s\n' "${IMAGE_TAG}"

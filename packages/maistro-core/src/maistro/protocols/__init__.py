@@ -1,4 +1,4 @@
-"""Protocol contracts for maistro-engine dependency injection."""
+"""Protocol contracts for maistro-server dependency injection."""
 
 from __future__ import annotations
 

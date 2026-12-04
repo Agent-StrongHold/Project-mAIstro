@@ -89,7 +89,7 @@ describing the violation.
     `_job_bounds` ended the block only at column 0. Now ends at any
     two-space sibling key; reproduced failure shows all three missing-wiring
     errors.
-  - build-tag confinement: `tags: ghcr.io/example/maistro-engine:${{
+  - build-tag confinement: `tags: ghcr.io/example/maistro-server:${{
     github.ref_name }}` passed — only `:latest` and `steps.*` tags were
     rejected. Now every build destination (inline or block-scalar) must name
     a `-rc` repository.

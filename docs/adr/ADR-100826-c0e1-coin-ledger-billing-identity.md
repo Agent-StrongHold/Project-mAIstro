@@ -1,7 +1,7 @@
 ---
 id: ADR-100826-c0e1
 title: "A coin charge names its Run, and a client request id never suppresses one"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-08
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-10-08
 substrate:
-  - maistro-engine#ADR-083026-56ee
+  - maistro-server#ADR-083026-56ee
 implements: []
 related:
-  - maistro-engine#SPEC-081226-a66b
-  - maistro-engine#ADR-083026-1cb1
+  - maistro-server#SPEC-081226-a66b
+  - maistro-server#ADR-083026-1cb1
 supersedes: []
 blocks: []
 blocked-by: []

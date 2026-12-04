@@ -1,22 +1,22 @@
 ---
 id: SPEC-221
 title: "Canvas asset executor and agent tool surface"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-039
-  - maistro-engine#ADR-040
-  - maistro-engine#ADR-041
-  - maistro-engine#ADR-043
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-039
+  - maistro-server#ADR-040
+  - maistro-server#ADR-041
+  - maistro-server#ADR-043
 implements:
-  - maistro-engine#ADR-043
+  - maistro-server#ADR-043
 related:
-  - maistro-engine#SPEC-219
-  - maistro-engine#SPEC-220
+  - maistro-server#SPEC-219
+  - maistro-server#SPEC-220
 supersedes: []
 blocks: []
 blocked-by: []

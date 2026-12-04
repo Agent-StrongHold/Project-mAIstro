@@ -20,10 +20,10 @@ legs and the new (#348) four-way lock reconciliation; a cold-cache runner can ov
 Executed on the merged tree (`275e01735`), trivy 0.73.0 (the action's pinned version),
 fresh DB 2026-10-23 (the CI run's day), `DOCKER_HOST` mirrored-socket Docker:
 
-- Builds (CI's exact flags): `maistro-engine:pr-2209`, `hive-conductor:pr-2209`
+- Builds (CI's exact flags): `maistro-server:pr-2209`, `hive-conductor:pr-2209`
   (`VITE_POC_MODE=pm --build-arg VITE_BASE_PATH=/pm/`),
   `hive-conductor-observability:pr-2209` (`INSTALL_OBSERVABILITY=1`),
-  `maistro-engine-research:pr-2209` (`--no-cache-filter production-apt`),
+  `maistro-server-research:pr-2209` (`--no-cache-filter production-apt`),
   `maistro-rsi-runner:pr-2209` — all exit 0, apt stage re-ran.
 - Trivy `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile
   .trivyignore.yaml` on all four scanned images: rc=0, zero HIGH/CRITICAL. The earlier

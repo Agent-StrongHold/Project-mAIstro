@@ -1,22 +1,22 @@
 ---
 id: SPEC-208
 title: Foreign harness adapter — HarnessRunner slot and agent/skill format adapters
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-15
 accepted: 2026-06-16
 implemented: 2026-07-04
 substrate:
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-062
 implements:
-  - maistro-engine#ADR-061526-f383
+  - maistro-server#ADR-061526-f383
 related:
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-061526-f383
-  - maistro-engine#SPEC-184
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-083
+  - maistro-server#ADR-019
+  - maistro-server#ADR-061526-f383
+  - maistro-server#SPEC-184
+  - maistro-server#ADR-058
 supersedes: []
 blocks: []
 blocked-by: []

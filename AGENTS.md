@@ -1,4 +1,4 @@
-# maistro-engine
+# maistro-server
 
 ## Purpose
 

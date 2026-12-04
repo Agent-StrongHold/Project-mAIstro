@@ -1,18 +1,18 @@
 ---
 id: SPEC-180
 title: maistro-install bootstrap contract
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-05-13
 accepted: 2026-05-13
 implemented: 2026-05-13
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#ADR-033
-  - maistro-engine#SPEC-176
+  - maistro-server#ADR-033
+  - maistro-server#SPEC-176
 contracts:
   - boundary
 tests:

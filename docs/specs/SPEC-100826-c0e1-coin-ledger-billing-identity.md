@@ -1,7 +1,7 @@
 ---
 id: SPEC-100826-c0e1
 title: "Coin-ledger billing and idempotency identity contract"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-10-08
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-10-08
 substrate:
-  - maistro-engine#ADR-100826-c0e1
-  - maistro-engine#ADR-083026-56ee
+  - maistro-server#ADR-100826-c0e1
+  - maistro-server#ADR-083026-56ee
 implements:
-  - maistro-engine#ADR-100826-c0e1
+  - maistro-server#ADR-100826-c0e1
 related:
-  - maistro-engine#SPEC-081226-a66b
+  - maistro-server#SPEC-081226-a66b
 supersedes: []
 blocks: []
 blocked-by: []

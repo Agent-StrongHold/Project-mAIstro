@@ -1,25 +1,25 @@
 ---
 id: SPEC-192
 title: "Persona authoring pipeline — interview, research, two-tier refinement, and agent-roster expansion"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-01
 substrate:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-006
+  - maistro-server#ADR-019
 implements:
-  - maistro-engine#ADR-060
+  - maistro-server#ADR-060
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-188
-  - maistro-engine#SPEC-190
-  - maistro-engine#SPEC-191
-  - maistro-engine#ADR-060
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-188
+  - maistro-server#SPEC-190
+  - maistro-server#SPEC-191
+  - maistro-server#ADR-060
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#ADR-060
+  - maistro-server#ADR-060
 contracts:
   - behavioral
   - boundary

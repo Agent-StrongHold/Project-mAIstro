@@ -1,13 +1,13 @@
 ---
 id: SPEC-013
 title: "1kHz reactor loop — event-driven runtime, replaces 30-min heartbeat"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-018
+  - maistro-server#ADR-038
 implements: []
 related: []
 supersedes: []

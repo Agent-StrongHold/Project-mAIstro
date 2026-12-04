@@ -1,21 +1,21 @@
 ---
 id: SPEC-257
 title: "Code registry — signed entry resolution, semver compatibility, fail-closed refs (ADR-069)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 related:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-053
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-053
+  - maistro-server#ADR-054
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
 implements:
-  - maistro-engine#ADR-069
+  - maistro-server#ADR-069
 supersedes: []
 blocks: []
 blocked-by: []

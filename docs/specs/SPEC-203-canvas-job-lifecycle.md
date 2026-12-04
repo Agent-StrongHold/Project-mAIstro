@@ -1,12 +1,12 @@
 ---
 id: SPEC-203
 title: "Canvas job lifecycle — background runner, queue states, model-listing honesty"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-09
 substrate:
-  - maistro-engine#ADR-042
+  - maistro-server#ADR-042
 implements: []
 related: []
 supersedes: []

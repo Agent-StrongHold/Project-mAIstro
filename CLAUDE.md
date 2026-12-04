@@ -1,6 +1,6 @@
-# CLAUDE.md — Maistro Engine
+# CLAUDE.md — Maistro Server
 
-**Project:** Maistro Engine — Shared Python runtime for AI agent platforms
+**Project:** Maistro Server — Shared Python runtime for AI agent platforms
 **License:** Apache 2.0
 **Python:** 3.12+ (the version CI actually tests; 3.11 was claimed but never tested)
 **PostgreSQL:** 17-19, 18 recommended. CI matrixes 17 and 18 against `pgvector/pgvector`;
@@ -30,7 +30,7 @@ packages/
 ### Product relationship — contains vs. imports
 
 ```
-maistro-engine (this monorepo)
+maistro-server (this monorepo)
   │  contains
   ├── Workspaces product (v1.0)             — packages/hive-conductor (consumes maistro-core)
   │     replaces legacy Conductor UI; cutover: docs/architecture/WORKSPACE-CUTOVER-PLAN.md
@@ -38,7 +38,7 @@ maistro-engine (this monorepo)
   │
   │  imported by downstream products
   ├─→ Canvas book-maker POC (persona template skin, v1.1) — imports maistro-canvas
-  └─→ Stronghold (PLANNED, engine v1.5)     — will import maistro-engine, add hard multi-tenancy +
+  └─→ Stronghold (PLANNED, engine v1.5)     — will import maistro-server, add hard multi-tenancy +
                                               stricter security, and disable homelab/personal features
 ```
 
@@ -199,7 +199,7 @@ print('OK')
 ## File Layout
 
 ```
-maistro-engine/
+maistro-server/
 ├── packages/
 │   ├── maistro-core/
 │   │   ├── pyproject.toml

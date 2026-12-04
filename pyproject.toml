@@ -304,7 +304,7 @@ constraint-dependencies = [
     # Same shape again (Container scan + SBOM + cosign gate, PR #2389
     # CI-repair round, run 41768658312 job 126372930414, 2026-11-04, plus
     # develop's CR1373 round run 43821935433 against identical image
-    # contents): the maistro-engine / maistro-engine-research images carry
+    # contents): the maistro-server / maistro-server-research images carry
     # these in the browser-use stack of the research venv (each a single
     # consumer, none a direct production pin):
     #
@@ -524,7 +524,7 @@ module = ["bip_utils"]
 ignore_missing_imports = true
 
 # playwright is the browser extra (#855/#996): installed by `uv sync --all-extras`
-# (the CI type-check env) and baked into the maistro-engine image, absent in
+# (the CI type-check env) and baked into the maistro-server image, absent in
 # minimal installs. The runtime import is already guarded by try/except; this
 # override describes that optionality to mypy so the import needs no per-line
 # ignore — which flags as *unused* precisely in the envs that install the extra

@@ -1,4 +1,4 @@
-"""maistro-bootstrap: install planning CLI for maistro-engine."""
+"""maistro-bootstrap: install planning CLI for maistro-server."""
 
 from __future__ import annotations
 

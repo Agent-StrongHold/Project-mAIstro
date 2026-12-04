@@ -1,18 +1,18 @@
 ---
 id: SPEC-251
 title: "Outbound delivery gateway — Channel protocol, registry, idempotent dispatch (ADR-047)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-018
+  - maistro-server#ADR-014
+  - maistro-server#ADR-018
 implements:
-  - maistro-engine#ADR-047
+  - maistro-server#ADR-047
 related:
-  - maistro-engine#ADR-046
-  - maistro-engine#ADR-047
+  - maistro-server#ADR-046
+  - maistro-server#ADR-047
 supersedes: []
 blocks: []
 blocked-by: []
@@ -35,7 +35,7 @@ history:
 
 > **Convergence note (2026-08-19).** The code behind this spec has no path
 > from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). It
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). It
 > tracks ADR-047, now `Deprecated`.
 >
 > The spec returned to `Proposed` on 2026-09-26 (#374): an accepted plan

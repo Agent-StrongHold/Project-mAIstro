@@ -1,7 +1,7 @@
 ---
 id: ADR-082226-4cd4
 title: "StrikeTracker is a protocol, and the protocol is only what Gate calls"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-08-22

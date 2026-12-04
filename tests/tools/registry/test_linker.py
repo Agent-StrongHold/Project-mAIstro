@@ -21,7 +21,7 @@ from maistro_registry.schema import FrontMatter
 def _make_fm(
     item_id: str,
     *,
-    repo: str = "maistro-engine",
+    repo: str = "maistro-server",
     substrate: list[str] | None = None,
     related: list[str] | None = None,
     supersedes: list[str] | None = None,
@@ -53,19 +53,19 @@ def test_empty_input_returns_empty_results() -> None:
 
 
 def test_single_resolved_ref() -> None:
-    fm = _make_fm("ADR-030", substrate=["maistro-engine#ADR-019"])
-    resolver = FakeResolver(known={"maistro-engine": {"ADR-019"}})
+    fm = _make_fm("ADR-030", substrate=["maistro-server#ADR-019"])
+    resolver = FakeResolver(known={"maistro-server": {"ADR-019"}})
     results = check_links([fm], resolver)
     assert len(results) == 1
     assert results[0].resolved is True
-    assert results[0].source == "maistro-engine#ADR-030"
+    assert results[0].source == "maistro-server#ADR-030"
     assert results[0].field_name == "substrate"
-    assert results[0].target == "maistro-engine#ADR-019"
+    assert results[0].target == "maistro-server#ADR-019"
 
 
 def test_dangling_ref_flagged() -> None:
-    fm = _make_fm("ADR-030", substrate=["maistro-engine#ADR-999"])
-    resolver = FakeResolver(known={"maistro-engine": {"ADR-019"}})
+    fm = _make_fm("ADR-030", substrate=["maistro-server#ADR-999"])
+    resolver = FakeResolver(known={"maistro-server": {"ADR-019"}})
     results = check_links([fm], resolver)
     assert len(results) == 1
     assert results[0].resolved is False
@@ -74,18 +74,18 @@ def test_dangling_ref_flagged() -> None:
 def test_multiple_fields_each_checked() -> None:
     fm = _make_fm(
         "ADR-030",
-        substrate=["maistro-engine#ADR-019"],
-        related=["maistro-engine#ADR-020", "maistro-engine#ADR-021"],
-        supersedes=["maistro-engine#ADR-022"],
+        substrate=["maistro-server#ADR-019"],
+        related=["maistro-server#ADR-020", "maistro-server#ADR-021"],
+        supersedes=["maistro-server#ADR-022"],
     )
-    resolver = FakeResolver(known={"maistro-engine": {"ADR-019", "ADR-020", "ADR-021", "ADR-022"}})
+    resolver = FakeResolver(known={"maistro-server": {"ADR-019", "ADR-020", "ADR-021", "ADR-022"}})
     results = check_links([fm], resolver)
     assert len(results) == 4
     assert all(r.resolved for r in results)
 
 
 def test_unknown_repo_not_resolved() -> None:
-    fm = _make_fm("ADR-030", substrate=["maistro-engine#ADR-019"])
+    fm = _make_fm("ADR-030", substrate=["maistro-server#ADR-019"])
     resolver = FakeResolver(known={})
     results = check_links([fm], resolver)
     assert len(results) == 1
@@ -94,9 +94,9 @@ def test_unknown_repo_not_resolved() -> None:
 
 def test_link_result_render_resolved() -> None:
     lr = LinkResult(
-        source="maistro-engine#ADR-030",
+        source="maistro-server#ADR-030",
         field_name="substrate",
-        target="maistro-engine#ADR-019",
+        target="maistro-server#ADR-019",
         resolved=True,
     )
     rendered = lr.render()
@@ -105,9 +105,9 @@ def test_link_result_render_resolved() -> None:
 
 def test_link_result_render_dangling() -> None:
     lr = LinkResult(
-        source="maistro-engine#ADR-030",
+        source="maistro-server#ADR-030",
         field_name="substrate",
-        target="maistro-engine#ADR-999",
+        target="maistro-server#ADR-999",
         resolved=False,
     )
     rendered = lr.render()
@@ -115,7 +115,7 @@ def test_link_result_render_dangling() -> None:
 
 
 def test_fake_resolver_is_isolated_per_repo() -> None:
-    # ADR-001 exists in maistro-engine but not under some other repo key
-    resolver = FakeResolver(known={"maistro-engine": {"ADR-001"}})
-    assert resolver.resolve("maistro-engine", "ADR-001") is True
+    # ADR-001 exists in maistro-server but not under some other repo key
+    resolver = FakeResolver(known={"maistro-server": {"ADR-001"}})
+    assert resolver.resolve("maistro-server", "ADR-001") is True
     assert resolver.resolve("other-repo", "ADR-001") is False

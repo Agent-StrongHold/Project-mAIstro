@@ -43,7 +43,7 @@ _RELATIONSHIP_FIELDS: tuple[str, ...] = (
 
 # Repo → GitHub owner mapping used to build links.
 _DEFAULT_REPO_OWNERS: dict[str, str] = {
-    "maistro-engine": "BlakeMatthews-dev",
+    "maistro-server": "BlakeMatthews-dev",
 }
 
 # Link checking is restricted to GitHub's HTTPS Contents API. Repository and
@@ -71,9 +71,9 @@ class Resolver(Protocol):
 
 @dataclass(frozen=True)
 class LinkResult:
-    source: str  # e.g. "maistro-engine#ADR-030"
+    source: str  # e.g. "maistro-server#ADR-030"
     field_name: str  # e.g. "substrate"
-    target: str  # e.g. "maistro-engine#ADR-019"
+    target: str  # e.g. "maistro-server#ADR-019"
     resolved: bool
 
     def render(self) -> str:
@@ -130,7 +130,7 @@ class FilesystemResolver:
     filename is storage metadata; it cannot establish an identity the
     front matter withholds (#814).
 
-    Only authoritative for `maistro-engine`; for any other repo, returns
+    Only authoritative for `maistro-server`; for any other repo, returns
     ``True`` (optimistic) so a single-repo run doesn't false-flag valid
     cross-repo references. Use `GitHubResolver` for cross-repo accuracy.
     """
@@ -142,7 +142,7 @@ class FilesystemResolver:
     declared_id_index: frozenset[str] | None = None
 
     def resolve(self, repo: str, item_id: str) -> bool:
-        if repo != "maistro-engine":
+        if repo != "maistro-server":
             return True  # optimistic; cross-repo check needs GitHubResolver
         if self.declared_id_index is None:
             self.declared_id_index = declared_ids(validate_walk(self.engine_root))

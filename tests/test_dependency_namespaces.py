@@ -844,7 +844,7 @@ class TestWiring:
 
     @pytest.mark.parametrize(
         ("tag", "label"),
-        [("maistro-engine:test", "engine"), ("hive-conductor:ci", "hive-conductor")],
+        [("maistro-server:test", "engine"), ("hive-conductor:ci", "hive-conductor")],
     )
     def test_ci_asserts_the_built_images(self, tag, label):
         ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")

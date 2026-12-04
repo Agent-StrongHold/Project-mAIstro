@@ -1,6 +1,6 @@
 # maistro-bootstrap
 
-Small CLI used from the **maistro-engine** repo root to:
+Small CLI used from the **maistro-server** repo root to:
 
 - Run a **multi-step install wizard** (Questionary) or pass a **YAML answers file** (`InstallAnswersV1` per [SPEC-180](../../docs/specs/SPEC-180-maistro-install-bootstrap.md))
 - Pick **feature slices** and optional **compose add-ons** (merged compose plans, e.g. Hive + Phoenix)

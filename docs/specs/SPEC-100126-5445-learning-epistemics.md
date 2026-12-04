@@ -1,7 +1,7 @@
 ---
 id: SPEC-100126-5445
 title: "Learning epistemics — applicability, evidence-gated promotion, durable provenance (M4-B3)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Tests Passing
 created: 2026-10-01
@@ -14,16 +14,16 @@ history:
   - status: Tests Passing
     date: 2026-10-01
 substrate:
-  - maistro-engine#ADR-100126-5445
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-080
-  - maistro-engine#ADR-083026-a91e
+  - maistro-server#ADR-100126-5445
+  - maistro-server#ADR-015
+  - maistro-server#ADR-013
+  - maistro-server#ADR-080
+  - maistro-server#ADR-083026-a91e
 implements:
-  - maistro-engine#ADR-100126-5445
+  - maistro-server#ADR-100126-5445
 related:
-  - maistro-engine#SPEC-216
-  - maistro-engine#SPEC-243
+  - maistro-server#SPEC-216
+  - maistro-server#SPEC-243
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: ADR-101726-e4bb
 title: "Verification-aware execution and adaptive routing contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-17
@@ -9,10 +9,10 @@ history:
   - status: Proposed
     date: 2026-10-17
 substrate:
-  - maistro-engine#ADR-097
+  - maistro-server#ADR-097
 implements: []
 related:
-  - maistro-engine#SPEC-177
+  - maistro-server#SPEC-177
 supersedes: []
 blocks: []
 blocked-by: []

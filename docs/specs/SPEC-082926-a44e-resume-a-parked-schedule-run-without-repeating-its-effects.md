@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-a44e
 title: A parked schedule Run resumes where it stopped, or stays parked
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082826-b601
+  - maistro-server#ADR-082826-b601
 implements:
-  - maistro-engine#ADR-082826-b601
+  - maistro-server#ADR-082826-b601
 related:
-  - maistro-engine#SPEC-082926-d90e
-  - maistro-engine#ADR-082426-6201
+  - maistro-server#SPEC-082926-d90e
+  - maistro-server#ADR-082426-6201
 supersedes: []
 superseded-by: []
 blocks: []

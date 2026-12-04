@@ -30,6 +30,7 @@ A **floor** is a fixed minimum/maximum threshold. A **ratchet** records reviewed
 | enumeration coverage | identity ratchet | `scripts/check_enumerations.py` | a derived control list drifting from its source enum |
 | doc links | floor | zero broken | a relative markdown link whose target does not exist |
 | version consistency | floor | exact match | any version site disagreeing with `VERSION` |
+| naming (maistro-server) | floor | zero unmarked `maistro-engine` occurrences (`scripts/check-naming-server.py`) | the pre-#2672 engine name returning without a `legacy-name:` marker on the same line — a marked line may name history (migration notes, compat paths), anything else is reintroduction |
 | benchmark provenance | floor | pinned digests | a vendored IFEval/BFCL grader or corpus changing unnoticed |
 | architecture fitness | floor | zero violations | a forbidden cross-layer dependency |
 | execution lifecycles | identity ratchet | `quality/execution-lifecycles.json` | a new work-state Enum or status-shaped Literal alias/field vocabulary nobody classified, or an entry left behind after its identity was deleted |

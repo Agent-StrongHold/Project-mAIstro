@@ -1,7 +1,7 @@
 # OPT-IN OVERRIDE — host Docker socket for the builder sandbox.
 #
 # ⚠️  SECURITY WARNING ⚠️
-# Mounting the host Docker socket grants the maistro-engine container full
+# Mounting the host Docker socket grants the maistro-server container full
 # control of the host Docker daemon. A compromise of the container is then a
 # compromise of the HOST (root-equivalent). This mount was removed from the
 # default stack (June audit 3.1); only use this override on a machine you
@@ -23,7 +23,7 @@
 # /var/run/docker.sock, but Colima exposes it under ~/.colima/.../docker.sock.
 
 services:
-  maistro-engine:
+  maistro-server:
     # This is an unsafe development override for the Docker socket, not an
     # exemption from the resource containment ceiling.
     mem_limit: 2g

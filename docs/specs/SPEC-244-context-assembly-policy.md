@@ -1,7 +1,7 @@
 ---
 id: SPEC-244
 title: "ContextAssemblyPolicy — Layer 0-4 memory assembly (ADR-091)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-06-20
@@ -11,15 +11,15 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
+  - maistro-server#ADR-034
 implements:
-  - maistro-engine#ADR-091
+  - maistro-server#ADR-091
 related:
-  - maistro-engine#SPEC-177
-  - maistro-engine#SPEC-189
-  - maistro-engine#SPEC-193
+  - maistro-server#SPEC-177
+  - maistro-server#SPEC-189
+  - maistro-server#SPEC-193
 supersedes: []
 blocks: []
 blocked-by: []

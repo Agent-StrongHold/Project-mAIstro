@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-ba26
 title: Episodic memory survives a restart, and its scope rule is written once
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-a322
+  - maistro-server#ADR-083026-a322
 implements:
-  - maistro-engine#ADR-083026-a322
+  - maistro-server#ADR-083026-a322
 related: []
 supersedes: []
 superseded-by: []

@@ -40,7 +40,7 @@ def _git(args: list[str], root: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture
 def engine_checkout(tmp_path: Path) -> Path:
-    """A real maistro-engine checkout (git + matching compose + pyproject)."""
+    """A real maistro-server checkout (git + matching compose + pyproject)."""
     _git(["init", "-q"], tmp_path)
     _git(["config", "user.email", "t@t.t"], tmp_path)
     _git(["config", "user.name", "t"], tmp_path)
@@ -49,7 +49,7 @@ def engine_checkout(tmp_path: Path) -> Path:
         tmp_path,
     )
     (tmp_path / "docker-compose.yml").write_text(
-        "services:\n  maistro-engine:\n    image: maistro-engine\n",
+        "services:\n  maistro-server:\n    image: maistro-server\n",
         encoding="utf-8",
     )
     (tmp_path / "pyproject.toml").write_text(
@@ -66,7 +66,7 @@ def _isolate_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Point the default install parent at a temp dir so tests never touch ~."""
     monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", tmp_path / "maistro")
     monkeypatch.setattr(
-        manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", tmp_path / "maistro" / "maistro-engine"
+        manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", tmp_path / "maistro" / "maistro-server"
     )
     monkeypatch.setenv("MAISTRO_REPO_ROOT", "")
 
@@ -103,7 +103,7 @@ class TestEngineCheckout:
     def test_marker_without_pyproject_is_still_a_checkout(self, tmp_path: Path) -> None:
         """compose with the marker and no pyproject: checkout shape, engine assumed."""
         (tmp_path / "docker-compose.yml").write_text(
-            "services:\n  maistro-engine:\n    image: x\n", encoding="utf-8"
+            "services:\n  maistro-server:\n    image: x\n", encoding="utf-8"
         )
         assert is_engine_checkout(tmp_path) is True
 
@@ -113,7 +113,7 @@ class TestEngineCheckout:
         """A compose that names the engine is enough when pyproject can't be read."""
         compose = tmp_path / "docker-compose.yml"
         pyproject = tmp_path / "pyproject.toml"
-        compose.write_text("services:\n  maistro-engine:\n    image: x\n", encoding="utf-8")
+        compose.write_text("services:\n  maistro-server:\n    image: x\n", encoding="utf-8")
         pyproject.write_text("[project]\n", encoding="utf-8")
         real_read = Path.read_text
 
@@ -130,7 +130,7 @@ class TestEngineCheckout:
     ) -> None:
         """When the compose itself can't be read, no engine shape can be proven."""
         compose = tmp_path / "docker-compose.yml"
-        compose.write_text("services:\n  maistro-engine:\n", encoding="utf-8")
+        compose.write_text("services:\n  maistro-server:\n", encoding="utf-8")
         real_read = Path.read_text
 
         def raising_for_compose(self: Path, *a: object, **k: object) -> str:
@@ -308,7 +308,7 @@ class TestLocateInstallRoot:
         # Run from a neutral dir so the parent walk cannot find the maistro repo.
         monkeypatch.chdir(tmp_path)
         parent = manifest_mod.DEFAULT_INSTALL_PARENT
-        source = parent / "maistro-engine"
+        source = parent / "maistro-server"
         source.mkdir(parents=True)
         write_manifest(source, _git_manifest(source))
         root, manifest = locate_install_root()
@@ -340,7 +340,7 @@ class TestLocateInstallRoot:
     ) -> None:
         """A stale MAISTRO_REPO_ROOT must not win; the parent walk still resolves."""
         monkeypatch.setenv("MAISTRO_REPO_ROOT", str(tmp_path / "vanished"))
-        checkout = tmp_path / "maistro-engine"
+        checkout = tmp_path / "maistro-server"
         inner = checkout / "docs" / "notes"
         inner.mkdir(parents=True)
         write_manifest(checkout, _git_manifest(checkout))
@@ -364,12 +364,12 @@ class TestVersionAndImages:
 
     def test_image_references_pin_tag(self) -> None:
         refs = manifest_mod.image_references("v1.2.3")
-        assert refs["maistro-engine"] == "ghcr.io/agent-stronghold/maistro-engine:v1.2.3"
+        assert refs["maistro-server"] == "ghcr.io/agent-stronghold/maistro-server:v1.2.3"
         assert refs["hive-conductor"] == "ghcr.io/agent-stronghold/hive-conductor:v1.2.3"
 
     def test_image_references_default_to_latest(self) -> None:
         refs = manifest_mod.image_references(None)
-        assert refs["maistro-engine"] == "ghcr.io/agent-stronghold/maistro-engine:latest"
+        assert refs["maistro-server"] == "ghcr.io/agent-stronghold/maistro-server:latest"
 
 
 # -- helpers ------------------------------------------------------------------
@@ -385,13 +385,13 @@ class TestPlanDirResolution:
     """
 
     def test_defaults_to_canonical_subdir(self, tmp_path: Path) -> None:
-        root = tmp_path / "maistro-engine"
+        root = tmp_path / "maistro-server"
         root.mkdir()
         assert plan_dir_for_root(root) == root / PLAN_SUBDIR
         assert plan_dir_for_root(root, None) == root / PLAN_SUBDIR
 
     def test_custom_relative_dir_from_manifest(self, tmp_path: Path) -> None:
-        root = tmp_path / "maistro-engine"
+        root = tmp_path / "maistro-server"
         root.mkdir()
         manifest = InstallManifest(
             install_type="git", install_root=str(root), plan_dir="plans/prod"
@@ -399,7 +399,7 @@ class TestPlanDirResolution:
         assert plan_dir_for_root(root, manifest) == (root / "plans" / "prod").resolve()
 
     def test_custom_absolute_dir_from_manifest(self, tmp_path: Path) -> None:
-        root = tmp_path / "maistro-engine"
+        root = tmp_path / "maistro-server"
         root.mkdir()
         external = tmp_path / "elsewhere" / "plan"
         manifest = InstallManifest(
@@ -409,7 +409,7 @@ class TestPlanDirResolution:
 
     def test_pointer_manifest_discovery_and_round_trip(self, tmp_path: Path) -> None:
         """The canonical pointer records the custom plan dir for upgrade."""
-        root = tmp_path / "maistro-engine"
+        root = tmp_path / "maistro-server"
         plan = root / "plans" / "prod"
         plan.mkdir(parents=True)
         write_manifest(

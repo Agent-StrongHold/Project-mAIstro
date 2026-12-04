@@ -1,15 +1,15 @@
 ---
 id: SPEC-272
 title: "NodeRun retry, timeout, parse, and beam execution contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-28
 substrate:
-  - maistro-engine#SPEC-177
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-177
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-265
+  - maistro-server#SPEC-265
 implements: []
 supersedes: []
 blocks: []

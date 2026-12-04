@@ -91,7 +91,7 @@ ARM64_INDEX = (
     '{"manifests":[{"platform":{"architecture":"arm64"}},{"platform":{"architecture":"amd64"}}]}'
 )
 AMD64_ONLY = '{"manifests":[{"platform":{"architecture":"amd64"}}]}'
-STACK_IMAGES = "pgvector/pgvector:pg18\nlangfuse/langfuse:2\nmaistro-engine:local"
+STACK_IMAGES = "pgvector/pgvector:pg18\nlangfuse/langfuse:2\nmaistro-server:local"
 
 
 def test_the_images_checked_are_the_ones_the_stack_runs(tmp_path: Path) -> None:
@@ -107,13 +107,13 @@ def test_the_images_checked_are_the_ones_the_stack_runs(tmp_path: Path) -> None:
 
 
 def test_locally_built_images_are_not_looked_up(tmp_path: Path) -> None:
-    """`maistro-engine:local` is built on this machine, natively; there is no
+    """`maistro-server:local` is built on this machine, natively; there is no
     registry manifest to inspect, and asking would only waste a timeout."""
     log = _stub_docker(tmp_path, images=STACK_IMAGES, manifest=ARM64_INDEX)
 
     _report_arch(tmp_path)
 
-    assert "maistro-engine:local" not in log.read_text()
+    assert "maistro-server:local" not in log.read_text()
 
 
 def test_the_lookup_never_runs_under_the_users_credential_helper(tmp_path: Path) -> None:

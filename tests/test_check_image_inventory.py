@@ -254,16 +254,16 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}
+          tags: ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}
       - name: Scan candidate
         uses: aquasecurity/trivy-action@ed142fd
         with:
-          image-ref: ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}
+          image-ref: ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}
           exit-code: "1"
       - name: Promote the scanned digest
-        run: docker buildx imagetools create -t ghcr.io/example/maistro-engine:v1 ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}
+        run: docker buildx imagetools create -t ghcr.io/example/maistro-server:v1 ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}
       - name: Sign the pushed digest
-        run: cosign sign ghcr.io/example/maistro-engine@${{ steps.engine.outputs.digest }}
+        run: cosign sign ghcr.io/example/maistro-server@${{ steps.engine.outputs.digest }}
 """
 
 
@@ -310,7 +310,7 @@ def test_true_with_a_reporting_step_that_merely_names_the_scanner_fails(
         "      - name: Scan candidate\n"
         "        uses: aquasecurity/trivy-action@ed142fd\n"
         "        with:\n"
-        "          image-ref: ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}\n"
+        "          image-ref: ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}\n"
         '          exit-code: "1"\n'
     )
     report_block = (
@@ -349,12 +349,12 @@ def test_true_with_a_cli_scan_without_the_failing_flag_fails(gate, tmp_path, mon
         "      - name: Scan candidate\n"
         "        uses: aquasecurity/trivy-action@ed142fd\n"
         "        with:\n"
-        "          image-ref: ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}\n"
+        "          image-ref: ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}\n"
         '          exit-code: "1"\n'
     )
     grype_block = (
         "      - name: Grype scan (report only)\n"
-        "        run: grype ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}"
+        "        run: grype ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}"
         " --output table\n"
     )
     tree = _release_tree(tmp_path, RELEASE_WIRING.replace(scan_block, grype_block), True)
@@ -385,14 +385,14 @@ def test_true_with_tags_applied_before_the_scan_fails(gate, tmp_path, monkeypatc
     the publish, not arrive after the tags already moved."""
     promote_block = (
         "      - name: Promote the scanned digest\n"
-        "        run: docker buildx imagetools create -t ghcr.io/example/maistro-engine:v1 "
-        "ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}\n"
+        "        run: docker buildx imagetools create -t ghcr.io/example/maistro-server:v1 "
+        "ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}\n"
     )
     scan_block = (
         "      - name: Scan candidate\n"
         "        uses: aquasecurity/trivy-action@ed142fd\n"
         "        with:\n"
-        "          image-ref: ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}\n"
+        "          image-ref: ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}\n"
         '          exit-code: "1"\n'
     )
     workflow = RELEASE_WIRING.replace(promote_block, "").replace(
@@ -409,7 +409,7 @@ def test_true_with_the_build_pushing_latest_at_build_time_fails(
     tree = _release_tree(
         tmp_path,
         RELEASE_WIRING.replace(
-            "maistro-engine-rc:rc-${{ github.run_id }}", "maistro-engine:latest"
+            "maistro-server-rc:rc-${{ github.run_id }}", "maistro-server:latest"
         ),
         True,
     )
@@ -425,7 +425,7 @@ def test_true_with_the_build_consuming_computed_release_tags_fails(
     tree = _release_tree(
         tmp_path,
         RELEASE_WIRING.replace(
-            "tags: ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}",
+            "tags: ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}",
             "tags: ${{ steps.tags.outputs.engine }}",
         ),
         True,
@@ -440,7 +440,7 @@ def test_true_with_the_build_pushing_a_release_tag_directly_fails(
     """Any non-quarantine build destination publishes before the scan.
 
     `:latest` is only one shape. A build that pushes the immutable version tag
-    itself — `tags: ghcr.io/example/maistro-engine:${{ github.ref_name }}` —
+    itself — `tags: ghcr.io/example/maistro-server:${{ github.ref_name }}` —
     makes the release public before any scan could reject it, and a later
     `imagetools create` cannot un-publish it. The check confines every build
     destination to a `-rc` quarantine repository instead of enumerating the
@@ -449,14 +449,14 @@ def test_true_with_the_build_pushing_a_release_tag_directly_fails(
     tree = _release_tree(
         tmp_path,
         RELEASE_WIRING.replace(
-            "ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}",
-            "ghcr.io/example/maistro-engine:${{ github.ref_name }}",
+            "ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}",
+            "ghcr.io/example/maistro-server:${{ github.ref_name }}",
         ),
         True,
     )
     assert _run(gate, tree, monkeypatch) == 1
     assert (
-        "pushes 'ghcr.io/example/maistro-engine:${{ github.ref_name }}' outside a "
+        "pushes 'ghcr.io/example/maistro-server:${{ github.ref_name }}' outside a "
         "`-rc` quarantine repository" in capsys.readouterr().out
     )
 
@@ -468,10 +468,10 @@ def test_true_with_a_mixed_block_scalar_tags_fails(gate, tmp_path, monkeypatch, 
     tree = _release_tree(
         tmp_path,
         RELEASE_WIRING.replace(
-            "tags: ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}",
+            "tags: ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}",
             "tags: |\n"
-            "            ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}\n"
-            "            ghcr.io/example/maistro-engine:v1\n",
+            "            ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}\n"
+            "            ghcr.io/example/maistro-server:v1\n",
         ),
         True,
     )
@@ -486,10 +486,10 @@ def test_true_with_an_all_quarantine_block_scalar_tags_passes(gate, tmp_path, mo
     tree = _release_tree(
         tmp_path,
         RELEASE_WIRING.replace(
-            "tags: ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}",
+            "tags: ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}",
             "tags: |\n"
-            "            ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}\n"
-            "            ghcr.io/example/maistro-engine-rc:candidate\n",
+            "            ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}\n"
+            "            ghcr.io/example/maistro-server-rc:candidate\n",
         ),
         True,
     )
@@ -511,19 +511,19 @@ jobs:
         with:
           context: .
           push: true
-          tags: ghcr.io/example/maistro-engine-rc:rc-${{ github.run_id }}
+          tags: ghcr.io/example/maistro-server-rc:rc-${{ github.run_id }}
   after:
     runs-on: ubuntu-latest
     steps:
       - name: Scan candidate
         uses: aquasecurity/trivy-action@ed142fd
         with:
-          image-ref: ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}
+          image-ref: ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}
           exit-code: "1"
       - name: Promote the scanned digest
-        run: docker buildx imagetools create -t ghcr.io/example/maistro-engine:v1 ghcr.io/example/maistro-engine-rc@${{ steps.engine.outputs.digest }}
+        run: docker buildx imagetools create -t ghcr.io/example/maistro-server:v1 ghcr.io/example/maistro-server-rc@${{ steps.engine.outputs.digest }}
       - name: Sign the pushed digest
-        run: cosign sign ghcr.io/example/maistro-engine@${{ steps.engine.outputs.digest }}
+        run: cosign sign ghcr.io/example/maistro-server@${{ steps.engine.outputs.digest }}
 """
 
 

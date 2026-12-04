@@ -1,21 +1,21 @@
 ---
 id: SPEC-070426-6ea8
 title: "Open Design renderer provider — discovery, render, artifact ingest, trust tiering"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-100
+  - maistro-server#ADR-100
 implements:
-  - maistro-engine#ADR-070426-f2a0
+  - maistro-server#ADR-070426-f2a0
 related:
-  - maistro-engine#SPEC-070426-a22b
-  - maistro-engine#SPEC-234
+  - maistro-server#SPEC-070426-a22b
+  - maistro-server#SPEC-234
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-070426-a22b
+  - maistro-server#SPEC-070426-a22b
 contracts:
   - boundary
   - cross-service

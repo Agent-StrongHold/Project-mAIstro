@@ -1,18 +1,18 @@
 ---
 id: ADR-035
 title: Catalog Ownership Split — Engine Simple, Stronghold Multi-Tenant
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
 substrate:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-009
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-006
+  - maistro-server#ADR-009
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-030
+  - maistro-server#ADR-030
 supersedes: []
 blocks: []
 blocked-by: []
@@ -35,7 +35,7 @@ history:
 
 Catalogs (agents, skills, tools, recipes, MCP servers) are currently described in three places:
 
-- `maistro-engine` ADR-006 (recipe-registry), ADR-009 (spawner)
+- `maistro-server` ADR-006 (recipe-registry), ADR-009 (spawner)
 - `AgentTuring` (mirrored in `stronghold`) `ADR-K8S-021` (tool-catalog), `ADR-K8S-022` (skill-catalog), `ADR-K8S-023` (resource-catalog), `ADR-K8S-027` (agent-catalog)
 - `Project_mAIstro` `S-005` (agent-factory), `S-138` (agent-conductor)
 
@@ -65,12 +65,12 @@ The multi-tenant catalog is implemented as a wrapper that holds one engine simpl
 
 | Source artifact | Disposition |
 |---|---|
-| `AgentTuring/ADR-K8S-021 tool-catalog` | Move to `stronghold/docs/adr/`, renumber, set `substrate: [maistro-engine#ADR-006]`, scope reduced to multi-tenant additions only |
+| `AgentTuring/ADR-K8S-021 tool-catalog` | Move to `stronghold/docs/adr/`, renumber, set `substrate: [maistro-server#ADR-006]`, scope reduced to multi-tenant additions only |
 | `AgentTuring/ADR-K8S-022 skill-catalog` | Same |
 | `AgentTuring/ADR-K8S-023 resource-catalog` | Same |
 | `AgentTuring/ADR-K8S-027 agent-catalog` | Same; explicitly defines tenant-scoped agent visibility |
-| `Project_mAIstro/S-005 agent-factory` | Recast as `substrate: [maistro-engine#ADR-009]` — factory is the user-facing wrapper over engine spawner |
-| `Project_mAIstro/S-138 agent-conductor` | Recast as `substrate: [maistro-engine#ADR-005, maistro-engine#ADR-006, maistro-engine#ADR-009]` — conductor wires existing engine pieces |
+| `Project_mAIstro/S-005 agent-factory` | Recast as `substrate: [maistro-server#ADR-009]` — factory is the user-facing wrapper over engine spawner |
+| `Project_mAIstro/S-138 agent-conductor` | Recast as `substrate: [maistro-server#ADR-005, maistro-server#ADR-006, maistro-server#ADR-009]` — conductor wires existing engine pieces |
 
 ### 3. Implication for AgentTuring
 

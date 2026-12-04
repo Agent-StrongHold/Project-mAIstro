@@ -1,21 +1,21 @@
 ---
 id: ADR-082226-4478
 title: "Retire single-purpose demo endpoints in favour of one governed tool surface"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-08-22
 substrate:
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-096
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-083
+  - maistro-server#ADR-096
 implements: []
 related:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-073
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-062
+  - maistro-server#ADR-073
+  - maistro-server#ADR-082226-5104
 supersedes: []
 blocks: []
 blocked-by: []

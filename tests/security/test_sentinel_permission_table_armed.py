@@ -145,9 +145,9 @@ _TableBuilder = Callable[[dict[str, str], pytest.MonkeyPatch], PermissionTable]
 
 #: profile id -> (compose files, host env, service, composition root).
 PROFILES: dict[str, tuple[tuple[Path, ...], Callable[[], dict[str, str]], str, _TableBuilder]] = {
-    "dev:maistro-engine": ((DEV,), dict, "maistro-engine", _server_table),
+    "dev:maistro-server": ((DEV,), dict, "maistro-server", _server_table),
     "dev:hive-conductor": ((DEV,), dict, "hive-conductor", _hive_table),
-    "pm-poc:maistro-engine": ((DEV, PM_POC), dict, "maistro-engine", _server_table),
+    "pm-poc:maistro-server": ((DEV, PM_POC), dict, "maistro-server", _server_table),
     "pm-poc:hive-conductor": ((DEV, PM_POC), dict, "hive-conductor", _hive_table),
     "cloud-prod:maistro-server-1": (
         (PROD,),

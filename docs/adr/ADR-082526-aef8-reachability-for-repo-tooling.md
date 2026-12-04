@@ -1,16 +1,16 @@
 ---
 id: ADR-082526-aef8
 title: "Repo tooling gets a reachability graph, so a gate's evidence can reach the top rung"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082526-1899
+  - maistro-server#ADR-082526-1899
 implements: []
 related:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 supersedes: []
 blocks: []
 blocked-by: []

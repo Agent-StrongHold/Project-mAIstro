@@ -18,7 +18,7 @@ PYTHONPATH="packages/maistro-core/src:packages/maistro-server/src:packages/maist
 **Observed output (2026-05-13):**
 
 ```text
-.../maistro-engine/packages/maistro-core/src/maistro/__init__.py
+.../maistro-server/packages/maistro-core/src/maistro/__init__.py
 ```
 
 The **first** path entry wins for the top-level `maistro` package. Agent spec, recipes, and spawner live under `packages/maistro-core/src/maistro/agents/`. Root `tests/` should import the FastAPI app from `maistro_server.main`, not a duplicate `maistro.main`.
@@ -31,7 +31,7 @@ The **first** path entry wins for the top-level `maistro` package. Agent spec, r
 |-------------|-------------------|------------------|------------------------------|-------------------|
 | `core_lib` | Core library (agents, memory, classifier, …) | Default dev: `uv sync` then work in `packages/maistro-core`. Optional: `uv sync --package maistro-core --extra llm --extra sandbox --extra observability` when developing features that need LLM/sandbox/observability. | None (library-only). | N/A |
 | `tui` | TUI / CLI helpers (Typer + Rich) | `uv sync --package maistro-core --extra tui` (see [maistro-core pyproject](../../packages/maistro-core/pyproject.toml)). | None. | N/A |
-| `server` | HTTP API (FastAPI) | Use `packages/maistro-server`: `uv pip install -e ./packages/maistro-server` or run tests from repo with full `uv sync`. | Default stack includes `maistro-engine` service in [docker-compose.yml](../../docker-compose.yml). For slice examples see [compose-slices.example.yml](./compose-slices.example.yml). | N/A |
+| `server` | HTTP API (FastAPI) | Use `packages/maistro-server`: `uv pip install -e ./packages/maistro-server` or run tests from repo with full `uv sync`. | Default stack includes `maistro-server` service in [docker-compose.yml](../../docker-compose.yml). For slice examples see [compose-slices.example.yml](./compose-slices.example.yml). | N/A |
 | `canvas` | Canvas Studio package | `uv pip install -e ./packages/maistro-canvas` plus root optional `uv sync --extra browser` for Playwright when needed. | None in default compose; add your own profile if you containerize canvas. | N/A |
 | `turing` | Autonoetic extensions | `uv pip install -e ./packages/maistro-turing`. | None in default compose. | Scaffold an autonoetic product via `templates/autonoetic/` (Copier). |
 | `webui` | Open WebUI chat shell | Not a Python extra; use Compose. | See [compose-slices.example.yml](./compose-slices.example.yml) for **naming patterns** (default [docker-compose.yml](../../docker-compose.yml) keeps WebUI always-on). | N/A |
@@ -112,13 +112,13 @@ Comparison prose: [comparisons/llm-gateway.md](./comparisons/llm-gateway.md), [c
 
 ## Stronghold / external products
 
-Do **not** add Stronghold code to `maistro-engine`. The installer should **print** clone/template instructions or run Copier against `templates/multi-tenant/` into a **target directory** chosen by the user.
+Do **not** add Stronghold code to `maistro-server`. The installer should **print** clone/template instructions or run Copier against `templates/multi-tenant/` into a **target directory** chosen by the user.
 
 ---
 
 ## External prototypes (out of tree)
 
-Installer and resolver docs intentionally **do not** embed frozen copies of sibling product or platform repos. If you need a convergence algorithm, gateway flow, or stack-specific compose: clone the relevant repository beside `maistro-engine`, document the path in a PR to this file or in [.cursor/context/README.md](../../.cursor/context/README.md), and keep **secrets and internal hostnames** out of committed YAML.
+Installer and resolver docs intentionally **do not** embed frozen copies of sibling product or platform repos. If you need a convergence algorithm, gateway flow, or stack-specific compose: clone the relevant repository beside `maistro-server`, document the path in a PR to this file or in [.cursor/context/README.md](../../.cursor/context/README.md), and keep **secrets and internal hostnames** out of committed YAML.
 
 ---
 

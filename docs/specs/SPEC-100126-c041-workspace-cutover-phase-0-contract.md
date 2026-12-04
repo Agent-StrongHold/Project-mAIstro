@@ -1,7 +1,7 @@
 ---
 id: SPEC-100126-c041
 title: "Workspace cutover Phase 0 contract — one principal, default-deny routes, typed client, durable audit, durable effects, packaged app, crash windows, store scope, aggregated scan"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-10-01
@@ -9,15 +9,15 @@ history:
   - status: Proposed
     date: 2026-10-01
 substrate:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 implements:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-081226-6e34
+  - maistro-server#ADR-068
+  - maistro-server#ADR-081226-6e34
 related:
-  - maistro-engine#ADR-072726-0d6b
-  - maistro-engine#ADR-092326-7ed7
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-072726-0d6b
+  - maistro-server#ADR-092326-7ed7
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-081226-a66b
 supersedes: []
 blocks: []
 blocked-by: []

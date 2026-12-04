@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-d90e
 title: Schedule consumer node invocation fidelity
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082826-b601
+  - maistro-server#ADR-082826-b601
 implements:
-  - maistro-engine#ADR-082826-b601
+  - maistro-server#ADR-082826-b601
 related:
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-69ee
 supersedes: []
 superseded-by: []
 blocks: []

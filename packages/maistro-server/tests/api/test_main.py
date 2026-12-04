@@ -278,7 +278,7 @@ class TestLifespan:
         stopped = [
             call
             for call in server_logger.ainfo.await_args_list
-            if call.args and call.args[0] == "maistro_engine_stopped"
+            if call.args and call.args[0] == "maistro_server_stopped"
         ]
         assert stopped, "shutdown must complete despite the missing extra"
 

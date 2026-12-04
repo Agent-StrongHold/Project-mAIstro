@@ -1,7 +1,7 @@
 ---
 id: ADR-082826-08f0
 title: "Interrupted-Run recovery has one disposition table, keyed on proven liveness"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-28
@@ -14,11 +14,11 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-082526-b36a
-  - maistro-engine#ADR-082426-f170
-  - maistro-engine#ADR-082426-a47f
-  - maistro-engine#ADR-081626-f383
-  - maistro-engine#ADR-082326-c126
+  - maistro-server#ADR-082526-b36a
+  - maistro-server#ADR-082426-f170
+  - maistro-server#ADR-082426-a47f
+  - maistro-server#ADR-081626-f383
+  - maistro-server#ADR-082326-c126
 supersedes: []
 blocks: []
 blocked-by: []

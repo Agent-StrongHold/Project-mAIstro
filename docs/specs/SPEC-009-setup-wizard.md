@@ -1,15 +1,15 @@
 ---
 id: SPEC-009
 title: "Setup wizard — browser-first install ceremony, CLI fallback, shares Console codebase"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-028
+  - maistro-server#ADR-021
 implements:
-  - maistro-engine#ADR-020
+  - maistro-server#ADR-020
 related: []
 supersedes: []
 blocks: []

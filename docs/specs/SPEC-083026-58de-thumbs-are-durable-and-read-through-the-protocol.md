@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-58de
 title: The thumbs signal is durable, and is read through the store protocol
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-0596
+  - maistro-server#ADR-083026-0596
 implements:
-  - maistro-engine#ADR-083026-0596
+  - maistro-server#ADR-083026-0596
 related: []
 supersedes: []
 superseded-by: []

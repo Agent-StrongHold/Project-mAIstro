@@ -1,19 +1,19 @@
 ---
 id: ADR-101826-2a63
 title: "Biscuit verification adapter — biscuit-python on the Ed25519 identity substrate"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-18
 substrate:
-  - maistro-engine#ADR-090726-9a4e
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-039
+  - maistro-server#ADR-090726-9a4e
+  - maistro-server#ADR-024
+  - maistro-server#ADR-039
 implements: []
 related:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-077
-  - maistro-engine#ADR-083026-6c72
+  - maistro-server#ADR-068
+  - maistro-server#ADR-077
+  - maistro-server#ADR-083026-6c72
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: SPEC-091226-1341
 title: "Gates Ran path-scoped execution evidence"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-12
@@ -17,11 +17,11 @@ history:
     date: 2026-09-12
     reason: "Three acceptance scenarios mirror the existing path-scope regression tests."
 substrate:
-  - maistro-engine#ADR-091226-1341
+  - maistro-server#ADR-091226-1341
 implements:
-  - maistro-engine#ADR-091226-1341
+  - maistro-server#ADR-091226-1341
 related:
-  - maistro-engine#ADR-082526-9fa2
+  - maistro-server#ADR-082526-9fa2
 supersedes: []
 superseded-by: []
 blocks: []

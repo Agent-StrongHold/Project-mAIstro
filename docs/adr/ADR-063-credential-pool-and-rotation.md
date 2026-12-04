@@ -1,7 +1,7 @@
 ---
 id: ADR-063
 title: Credential Pool and Automatic Key Rotation
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-20

@@ -1,7 +1,7 @@
 ---
 id: SPEC-090326-b7e2
 title: Browser navigation governed by the canonical outbound policy
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-03
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-09-03
 substrate:
-  - maistro-engine#ADR-082326-5386
+  - maistro-server#ADR-082326-5386
 implements:
-  - maistro-engine#ADR-082326-5386
+  - maistro-server#ADR-082326-5386
 related:
-  - maistro-engine#SPEC-070626-a675
+  - maistro-server#SPEC-070626-a675
 supersedes: []
 superseded-by: []
 blocks: []

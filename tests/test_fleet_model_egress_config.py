@@ -153,14 +153,14 @@ def test_litellm_service_is_db_less_and_config_driven() -> None:
     assert rendered["hive-conductor"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
     # The engine loads config/maistro.yaml and registers per-pool credentials
     # from the same variable through its config loader.
-    assert rendered["maistro-engine"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
+    assert rendered["maistro-server"].get("MAISTRO_PROVIDER_GATEWAY_KEYS") == ""
     # An operator-set value passes through to both consumers verbatim.
     operator_env = {
         **_dev_required(),
         "MAISTRO_PROVIDER_GATEWAY_KEYS": '{"litellm-gateway:zai": "sk-zai-pool"}',
     }
     armed = _render(DEV_COMPOSE, operator_env)
-    for service in ("maistro-engine", "hive-conductor"):
+    for service in ("maistro-server", "hive-conductor"):
         assert (
             armed[service]["MAISTRO_PROVIDER_GATEWAY_KEYS"]
             == '{"litellm-gateway:zai": "sk-zai-pool"}'

@@ -31,16 +31,16 @@ Steps:
 ---
 id: SPEC-MMDDYY-XXXX
 title: "<one-line title>"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: <YYYY-MM-DD>
 history:
   - status: Proposed
     date: <YYYY-MM-DD>
-substrate: []        # ADRs/SPECs this builds on, e.g. maistro-engine#ADR-031
+substrate: []        # ADRs/SPECs this builds on, e.g. maistro-server#ADR-031
 implements: []       # ADRs this realizes
-related: []          # loosely related, e.g. maistro-engine#SPEC-184
+related: []          # loosely related, e.g. maistro-server#SPEC-184
 supersedes: []
 blocks: []
 blocked-by: []       # note: hyphen in YAML key
@@ -92,7 +92,7 @@ Field rules (enforced by the schema and ADR-097 lifecycle linter):
 - Taken states require `accepted` plus at least one owner. `Implemented` additionally requires `implemented`. When an `Accepted` or `Implemented` transition is present, its history date must match the corresponding metadata date.
 - `layer` ∈ {Foundation, Orchestration, Agents, Tools, Memory, Observability, Reliability, Governance, UserClient, Evolve, Crypto, Connectivity, Ability, Identity}. Scope definitions for the last five are in ADR-098. Pick the best fit; ask the user if unclear.
 - `contracts` entries ∈ {boundary, behavioral, cross-service}.
-- Cross-references use the form `maistro-engine#<ID>`, where `<ID>` is either a legacy
+- Cross-references use the form `maistro-server#<ID>`, where `<ID>` is either a legacy
   `ADR-NNN`/`SPEC-NNN` (for the ~150 records that predate the freeze) or a date-based
   `ADR-MMDDYY-XXXX`/`SPEC-MMDDYY-XXXX`. Both are accepted by the schema; reference targets by
   whatever ID they actually carry.

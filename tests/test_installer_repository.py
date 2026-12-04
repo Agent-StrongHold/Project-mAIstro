@@ -17,8 +17,8 @@ GET_PS1 = ROOT / "get.ps1"
 RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 
 CANONICAL_REPOSITORY = "Agent-StrongHold/Project-mAIstro"
-OBSOLETE_REPOSITORY = "BlakeMatthews-dev/maistro-engine"
-STALE_REPOSITORY = "Agent-StrongHold/maistro-engine"
+OBSOLETE_REPOSITORY = "BlakeMatthews-dev/maistro-server"
+STALE_REPOSITORY = "Agent-StrongHold/maistro-server"
 OVERRIDE_REPOSITORY = "example/maistro-fork"
 RELEASE_TAG = "v9.8.7"
 
@@ -305,14 +305,14 @@ def test_live_installer_text_does_not_advertise_the_obsolete_repository() -> Non
 def test_release_workflow_uses_only_the_canonical_repository_identity() -> None:
     source = RELEASE_WORKFLOW.read_text(encoding="utf-8")
 
-    assert f"https://github.com/{CANONICAL_REPOSITORY}/pkgs/container/maistro-engine" in source
+    assert f"https://github.com/{CANONICAL_REPOSITORY}/pkgs/container/maistro-server" in source
     assert "owner: Agent-StrongHold   repository: Project-mAIstro" in source
     assert "owner Agent-StrongHold / repo Project-mAIstro / workflow release.yml" in source
     assert OBSOLETE_REPOSITORY not in source
     assert STALE_REPOSITORY not in source
     assert "BlakeMatthews-dev" not in source
     assert not re.search(
-        r"\b(?:repository|repo)\s*:?\s*`?maistro-engine`?\b",
+        r"\b(?:repository|repo)\s*:?\s*`?maistro-server`?\b",
         source,
         flags=re.IGNORECASE,
     )

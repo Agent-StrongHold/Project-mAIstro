@@ -1,18 +1,18 @@
 ---
 id: ADR-091626-ba4f
 title: "The Workspace design system is a first-party bundled Open Design system"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-16
 accepted: 2026-09-16
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
-  - maistro-engine#ADR-081226-e626
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
+  - maistro-server#ADR-081226-e626
 implements: []
 related:
-  - maistro-engine#ADR-062326-616c
+  - maistro-server#ADR-062326-616c
 supersedes: []
 blocks: []
 blocked-by: []

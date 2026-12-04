@@ -1,14 +1,14 @@
 ---
 id: ADR-062326-616c
 title: "Design skills code export capability — React/TSX output format"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-23
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-061
+  - maistro-server#ADR-019
+  - maistro-server#ADR-031
 implements: []
 related: []
 supersedes: []

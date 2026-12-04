@@ -1,15 +1,15 @@
 ---
 id: SPEC-267
 title: "HTTP middleware auth, elevation, and request logging policy contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-245
-  - maistro-engine#SPEC-247
+  - maistro-server#SPEC-245
+  - maistro-server#SPEC-247
 implements: []
 supersedes: []
 blocks: []

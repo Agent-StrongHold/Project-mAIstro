@@ -113,10 +113,10 @@ def test_missing_separator_is_a_usage_error(tmp_path: Path) -> None:
 
 def test_a_clean_build_succeeds_on_the_first_attempt(tmp_path: Path) -> None:
     bin_dir, log, count = _stub_docker(tmp_path, fail_count=0)
-    result = _run(bin_dir, ["--", "-f", "Dockerfile", "-t", "maistro-engine:test", "."])
+    result = _run(bin_dir, ["--", "-f", "Dockerfile", "-t", "maistro-server:test", "."])
     assert result.returncode == 0
     assert count.read_text().strip() == "1"
-    assert "-f Dockerfile -t maistro-engine:test ." in log.read_text()
+    assert "-f Dockerfile -t maistro-server:test ." in log.read_text()
 
 
 def test_a_transient_failure_is_retried_and_then_succeeds(tmp_path: Path) -> None:

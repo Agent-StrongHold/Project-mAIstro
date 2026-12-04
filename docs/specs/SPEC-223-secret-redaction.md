@@ -1,16 +1,16 @@
 ---
 id: SPEC-223
 title: "Secret redaction: pattern catalogue and entropy fallback"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-064
+  - maistro-server#ADR-064
 implements:
-  - maistro-engine#ADR-064
+  - maistro-server#ADR-064
 related:
-  - maistro-engine#SPEC-080226-4c1f
+  - maistro-server#SPEC-080226-4c1f
 supersedes: []
 blocks: []
 blocked-by: []

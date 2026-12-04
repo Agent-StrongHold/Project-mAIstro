@@ -18,8 +18,8 @@ policy the age stage in the Conductor Dockerfile already applies.
 
 These tests hold that repair closed structurally:
 
-- BOTH stages that copy `/usr/local/bin/docker` (maistro-engine and
-  maistro-engine-research) must pin the same CLI release whose vendor tree
+- BOTH stages that copy `/usr/local/bin/docker` (maistro-server and
+  maistro-server-research) must pin the same CLI release whose vendor tree
   carries the fixed go-jose/klauspost versions; a tag moved to a release
   that reverts either module would silently re-expose the CVEs in both
   images;

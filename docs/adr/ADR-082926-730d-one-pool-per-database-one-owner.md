@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-730d
 title: "One asyncpg pool per database, owned by the registry"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-082226-5104
 implements: []
 related:
-  - maistro-engine#ADR-087
+  - maistro-server#ADR-087
 supersedes: []
 blocks: []
 blocked-by: []

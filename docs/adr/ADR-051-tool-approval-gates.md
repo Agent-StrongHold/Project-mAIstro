@@ -1,19 +1,19 @@
 ---
 id: ADR-051
 title: Tool approval gates — plan preview, impact-weighted escalation, learned trust
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-050
+  - maistro-server#ADR-037
 implements: []
 related:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-028
+  - maistro-server#ADR-054
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []
@@ -38,7 +38,7 @@ history:
 
 > **Convergence note (2026-08-19).** This ADR is marked `Implemented` over
 > code with no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). The
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). The
 > status is knowingly left unchanged rather than corrected, because neither
 > available transition is right yet. Tool approval is now enforced at the
 > Invocation boundary by a durable approval store.
@@ -50,9 +50,9 @@ history:
 > which puts policy narrowing on the Binding and records policy decisions on
 > the Invocation — but that ADR does not specify the durable approval
 > mechanism that actually shipped across
-> [#430](https://github.com/Agent-StrongHold/maistro-engine/pull/430) through
-> [#433](https://github.com/Agent-StrongHold/maistro-engine/pull/433) and
-> [#467](https://github.com/Agent-StrongHold/maistro-engine/pull/467), and
+> [#430](https://github.com/Agent-StrongHold/maistro-server/pull/430) through
+> [#433](https://github.com/Agent-StrongHold/maistro-server/pull/433) and
+> [#467](https://github.com/Agent-StrongHold/maistro-server/pull/467), and
 > [SPEC-081226-6e34](../specs/SPEC-081226-6e34-hierarchical-permissions.md)
 > explicitly puts approval out of scope. Pointing `superseded-by` at an ADR
 > that does not cover the replacing mechanism would repeat the fabrication
@@ -159,7 +159,7 @@ approval:
 
 ## Source references
 
-- `maistro-engine:src/maistro/security/sentinel/`
+- `maistro-server:src/maistro/security/sentinel/`
 - ADR-050 reversibility taxonomy (provides `impact_estimator`).
 - ADR-028 privilege separation — **unified by ADR-068**: it is the *authorize* step that
   precedes this *approve* step in one ordered evaluation (not orthogonal, as originally framed).

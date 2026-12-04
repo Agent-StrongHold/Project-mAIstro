@@ -37,7 +37,7 @@
   },
   "surfaces": [
     {
-      "id": "maistro-engine",
+      "id": "maistro-server",
       "kind": "final-image",
       "classification": "runtime-distribution",
       "source": "Dockerfile",
@@ -51,7 +51,7 @@
       "required": true
     },
     {
-      "id": "maistro-engine-research",
+      "id": "maistro-server-research",
       "kind": "final-image",
       "classification": "runtime-distribution",
       "source": "Dockerfile.research",
@@ -295,7 +295,7 @@
     {
       "identity": "pkg:pypi/wcwidth@0.9.3",
       "license": "MIT",
-      "reason": "Reviewed for the 0.9.3 wheel that the maistro-engine-research and hive-conductor images ship: METADATA carries the classifier OSI Approved :: MIT License and the wheel's licenses/LICENSE file is the MIT text. Bound to this version so a later, unreviewed release of wcwidth needs its own review instead of inheriting this one.",
+      "reason": "Reviewed for the 0.9.3 wheel that the maistro-server-research and hive-conductor images ship: METADATA carries the classifier OSI Approved :: MIT License and the wheel's licenses/LICENSE file is the MIT text. Bound to this version so a later, unreviewed release of wcwidth needs its own review instead of inheriting this one.",
       "owner": "Engineering and Legal",
       "reviewed_on": "2026-10-20"
     },

@@ -1,7 +1,7 @@
 ---
 id: ADR-081626-f383
 title: Canonical Attempt Execution Lease and Fencing Contract
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-16

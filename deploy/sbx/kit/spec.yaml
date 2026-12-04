@@ -1,4 +1,4 @@
-# maistro-engine sbx kit — creates a sandbox wired for builders/evolve/RSI.
+# maistro-server sbx kit — creates a sandbox wired for builders/evolve/RSI.
 #
 # Usage (after ./deploy/sbx/build.sh):
 #   1. Replace LITELLM_HOST_PLACEHOLDER below with your gateway host:port
@@ -11,7 +11,7 @@
 # a key name here, check `sbx kit --help` for the current schema — this file
 # is deliberately kept minimal to limit exposure to schema drift.
 
-name: maistro-engine
+name: maistro-server
 description: >
   maistro builders/evolve/RSI toolchain in a microVM: private docker daemon
   for nested test containers, egress limited to GitHub + the external LiteLLM

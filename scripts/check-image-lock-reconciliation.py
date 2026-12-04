@@ -58,7 +58,7 @@ Usage:
       --extra image --no-dev --no-emit-workspace \
       --format requirements-txt --output-file /tmp/expected.txt
     python scripts/check-image-lock-reconciliation.py \
-      --image maistro-engine:pr-123 \
+      --image maistro-server:pr-123 \
       --python /app/venv/bin/python \
       --expected-file /tmp/expected.txt \
       --member maistro-core==0.9.0 --member maistro-server==0.9.0 \
@@ -670,7 +670,7 @@ def image_python_version(dump_text: str) -> str | None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--image", required=True, help="image tag, e.g. maistro-engine:pr-123")
+    ap.add_argument("--image", required=True, help="image tag, e.g. maistro-server:pr-123")
     ap.add_argument(
         "--python",
         default="/app/venv/bin/python",

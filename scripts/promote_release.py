@@ -70,7 +70,7 @@ release-evidence.json (schema 1)::
       "run_id": 123,
       "run_url": "https://github.com/.../actions/runs/123",
       "wheels": {"maistro_core-1.0.0-py3-none-any.whl": "<64 hex>", ...},
-      "images": {"maistro-engine": "sha256:<64 hex>",      # added by finalize
+      "images": {"maistro-server": "sha256:<64 hex>",      # added by finalize
                  "hive-conductor": "sha256:<64 hex>"}
     }
 
@@ -136,7 +136,7 @@ SOAK_SCHEMA = 1
 SHA40 = re.compile(r"^[0-9a-f]{40}$")
 SHA64 = re.compile(r"^[0-9a-f]{64}$")
 IMAGE_DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
-IMAGE_NAMES = ("maistro-engine", "hive-conductor")
+IMAGE_NAMES = ("maistro-server", "hive-conductor")
 ARTIFACT_SUFFIXES = (".whl", ".tar.gz")
 ISSUE_REF = re.compile(r"^#\d+$")
 
@@ -585,12 +585,12 @@ def cmd_adopt_digests(args: argparse.Namespace) -> int:
     images: dict[str, str] = evidence["images"]
     if args.github_output:
         with Path(args.github_output).open("a", encoding="utf-8") as handle:
-            handle.write(f"engine_digest={images['maistro-engine']}\n")
+            handle.write(f"engine_digest={images['maistro-server']}\n")
             handle.write(f"conductor_digest={images['hive-conductor']}\n")
             handle.write(f"rc_run_id={run_id}\n")
     print(
         f"soak evidence for {args.rc_tag} binds these exact artifacts and configuration; "
-        f"promoting digests {images['maistro-engine']}, {images['hive-conductor']}"
+        f"promoting digests {images['maistro-server']}, {images['hive-conductor']}"
     )
     return 0
 
@@ -601,7 +601,7 @@ def cmd_finalize_evidence(args: argparse.Namespace) -> int:
     assert isinstance(evidence, dict), "finalize reads a record written by this script"
     errors: list[str] = []
     _check_image_map(
-        {"maistro-engine": args.engine_digest, "hive-conductor": args.conductor_digest},
+        {"maistro-server": args.engine_digest, "hive-conductor": args.conductor_digest},
         errors,
     )
     if errors:
@@ -609,7 +609,7 @@ def cmd_finalize_evidence(args: argparse.Namespace) -> int:
             print(f"::error::{message}", file=sys.stderr)
         return 1
     evidence["images"] = {
-        "maistro-engine": args.engine_digest,
+        "maistro-server": args.engine_digest,
         "hive-conductor": args.conductor_digest,
     }
     if args.adopted_from_rc_tag or args.adopted_from_run_id:

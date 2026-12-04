@@ -1,12 +1,12 @@
 ---
 id: SPEC-005
 title: "Medley full — publish, versions, signed VC trust chain, dependency resolution"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23
 substrate:
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-024
 implements: []
 related: []
 supersedes: []

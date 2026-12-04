@@ -1,13 +1,13 @@
 ---
 id: ADR-082526-9fa2
 title: "The gates are gated too: scripts/ enters the diff gate, with the boundary drawn at repo-truth tooling"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082526-cb51
+  - maistro-server#ADR-082526-cb51
 implements: []
 related: []
 supersedes: []

@@ -1,4 +1,4 @@
-# maistro-engine API image — Debian slim runtime (glibc, nonroot uid 65532).
+# maistro-server API image — Debian slim runtime (glibc, nonroot uid 65532).
 # The runtime keeps `git` apt-installed for the git tools. The image is
 # vuln-gated like the rest (#346): security.yml scans PR/merge-queue/nightly
 # candidates and release.yml re-scans every pushed release digest, so its apt

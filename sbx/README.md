@@ -19,7 +19,7 @@ its **`LocalSandbox`** backend (runs directly on the mounted FS) instead of a
 nested `DockerMicroVmSandbox` — no Docker-in-Docker.
 
 ```bash
-# from a maistro-engine checkout (the codebase RSI improves)
+# from a maistro-server checkout (the codebase RSI improves)
 sbx run opencode --kit ./sbx/maistro-rsi     # opencode + maistro RSI toolchain
 sbx run claude   --kit ./sbx/maistro-rsi     # or any other agent
 ```

@@ -1,21 +1,21 @@
 ---
 id: ADR-041
 title: Canvas Layer Taxonomy, Scene Graph, and World Style
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-08
 substrate:
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-036
+  - maistro-server#ADR-005
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-036
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-030
-  - maistro-engine#ADR-040
+  - maistro-server#ADR-019
+  - maistro-server#ADR-030
+  - maistro-server#ADR-040
 supersedes: []
 blocks: []
 blocked-by: []

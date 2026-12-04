@@ -1,12 +1,12 @@
 ---
 id: SPEC-281
 title: "Harness lift measurement — model×harness matrix, gap closure, transfer testing, and post-cutoff task generation"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-30
 substrate:
-  - maistro-engine#SPEC-202
+  - maistro-server#SPEC-202
 implements: []
 related: []
 supersedes: []

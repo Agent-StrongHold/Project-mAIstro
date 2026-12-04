@@ -1,13 +1,13 @@
 ---
 id: SPEC-231
 title: "Four-tier branch model: develop / integration / main with CI wiring"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-095
 related: []
 supersedes: []
 blocks: []

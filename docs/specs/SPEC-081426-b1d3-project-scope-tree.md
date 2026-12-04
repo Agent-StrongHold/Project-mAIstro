@@ -1,7 +1,7 @@
 ---
 id: SPEC-081426-b1d3
 title: Project Scope Tree
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-14
@@ -13,12 +13,12 @@ history:
   - status: AC Defined
     date: 2026-08-14
 substrate:
-  - maistro-engine#ADR-081426-b1d3
+  - maistro-server#ADR-081426-b1d3
 implements:
-  - maistro-engine#ADR-081426-b1d3
+  - maistro-server#ADR-081426-b1d3
 related:
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081226-6e34
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081226-6e34
 supersedes: []
 superseded-by: []
 blocks: []

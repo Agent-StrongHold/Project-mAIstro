@@ -1,17 +1,17 @@
 ---
 id: ADR-049
 title: Agent file-edit rollback via shadow git
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Deprecated
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-018
+  - maistro-server#ADR-037
 implements: []
 related:
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-056
+  - maistro-server#ADR-052
+  - maistro-server#ADR-056
 supersedes: []
 blocks: []
 blocked-by: []
@@ -33,9 +33,9 @@ history:
 > **Convergence note (2026-08-19).** This ADR was marked `Implemented` over
 > code that has no path from any process entry point, which the reachability
 > sweep in
-> [#360](https://github.com/Agent-StrongHold/maistro-engine/issues/360)
+> [#360](https://github.com/Agent-StrongHold/maistro-server/issues/360)
 > surfaced and
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363)
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363)
 > catalogued. It shipped and was never connected. Its only importer is
 > ADR-052's `fan_in.py`, which is itself unreachable — a closed island of two
 > dead subsystems importing each other.
@@ -106,9 +106,9 @@ class PrCandidate(BaseModel):
 
 ## Source references
 
-- `maistro-engine:src/maistro/tools/git/` — existing substrate module (currently scaffolding only).
-- `maistro-engine:src/maistro/tasks/runner.py` — TaskRunner integration point.
-- `maistro-engine:src/maistro/tasks/queue.py` — `TaskRecord` (ADR-018) gains `workspace_ref` field.
+- `maistro-server:src/maistro/tools/git/` — existing substrate module (currently scaffolding only).
+- `maistro-server:src/maistro/tasks/runner.py` — TaskRunner integration point.
+- `maistro-server:src/maistro/tasks/queue.py` — `TaskRecord` (ADR-018) gains `workspace_ref` field.
 - hermes-desktop Edit flow — shadow-workspace pattern (exact path tbd; link in PR).
 
 ## Out of scope

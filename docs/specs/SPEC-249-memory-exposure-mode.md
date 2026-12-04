@@ -1,19 +1,19 @@
 ---
 id: SPEC-249
 title: "Memory exposure mode — write-authority gating primitive (ADR-057)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-011
+  - maistro-server#ADR-014
+  - maistro-server#ADR-034
 implements:
-  - maistro-engine#ADR-057
+  - maistro-server#ADR-057
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-053
+  - maistro-server#ADR-019
+  - maistro-server#ADR-053
 supersedes: []
 blocks: []
 blocked-by: []

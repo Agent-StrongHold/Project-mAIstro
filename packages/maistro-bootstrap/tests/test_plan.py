@@ -119,7 +119,7 @@ def test_stub_manifest_preview_for_llm_proxy() -> None:
 def test_golden_plan_root_full_without_repo_root_has_no_apply_spec(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("maistro_bootstrap.plan.find_maistro_engine_root", lambda: None)
+    monkeypatch.setattr("maistro_bootstrap.plan.find_maistro_server_root", lambda: None)
     plan = build_install_plan(
         parse_answers_dict({"schema_version": "1", "stack_bringup": "root_full"})
     )
@@ -128,7 +128,7 @@ def test_golden_plan_root_full_without_repo_root_has_no_apply_spec(
     assert plan["apply_spec"] is None
     missing_root_note = (
         "stack_bringup=root_full: [preview] Repo root not found — set MAISTRO_REPO_ROOT "
-        "or run from inside maistro-engine; apply will not run."
+        "or run from inside maistro-server; apply will not run."
     )
     assert plan["shell_commands"][0] == "# === maistro-install plan (default: print only) ==="
     assert f"# {missing_root_note}" in plan["shell_commands"]

@@ -206,7 +206,7 @@ implementation, and both are repaired without touching Python source (so the
 `inventory-delta` above is unchanged):
 
 1. **Container scan + SBOM + cosign** — the Trivy step over
-   `maistro-engine-research:pr-2266` exited 1 on pypdf 6.21.1
+   `maistro-server-research:pr-2266` exited 1 on pypdf 6.21.1
    (CVE-2026-115572/115580/115585, HIGH, all fixed in 6.21.2). pypdf reaches
    only the research image (maistro-server `--extra browser` → browser_use);
    the hive-conductor and `--extra image` exports do not carry it. Repair:

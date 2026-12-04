@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Build the maistro-engine sbx template + its preseed images.
+# Build the maistro-server sbx template + its preseed images.
 #
 # Run from anywhere; operates on the repo root. Requires a Docker daemon on
 # the BUILD host (this is the one step with registry egress — the sandboxes
@@ -14,7 +14,7 @@ set -euo pipefail
 REPO_ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 PRESEED_DIR="$REPO_ROOT/deploy/sbx/template/preseed"
 TEMPLATE_TAG="${TEMPLATE_TAG:-maistro-sbx-template:latest}"
-TESTS_TAG="maistro-engine-tests:latest"
+TESTS_TAG="maistro-server-tests:latest"
 
 info() { echo "[sbx-build] $*"; }
 
@@ -31,7 +31,7 @@ docker pull python:3.12-slim
 
 info "Saving preseed tars (loaded into the sandbox's private daemon at first boot)..."
 docker image save python:3.12-slim -o "$PRESEED_DIR/python-3.12-slim.tar"
-docker image save "$TESTS_TAG" -o "$PRESEED_DIR/maistro-engine-tests.tar"
+docker image save "$TESTS_TAG" -o "$PRESEED_DIR/maistro-server-tests.tar"
 
 info "Building the sbx template ($TEMPLATE_TAG)..."
 docker build -f "$REPO_ROOT/deploy/sbx/template/Dockerfile" -t "$TEMPLATE_TAG" "$REPO_ROOT"

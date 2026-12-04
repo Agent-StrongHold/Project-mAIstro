@@ -1,17 +1,17 @@
 ---
 id: SPEC-080226-4c1f
 title: "Installing secret redaction on the log pipelines — closing ADR-064's integration half"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-08-02
 substrate:
-  - maistro-engine#ADR-064
+  - maistro-server#ADR-064
 implements:
-  - maistro-engine#ADR-064
+  - maistro-server#ADR-064
 related:
-  - maistro-engine#SPEC-223
-  - maistro-engine#SPEC-080126-9e42
+  - maistro-server#SPEC-223
+  - maistro-server#SPEC-080126-9e42
 supersedes: []
 blocks: []
 blocked-by: []

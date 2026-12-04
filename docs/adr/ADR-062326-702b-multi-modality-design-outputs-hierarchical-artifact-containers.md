@@ -1,16 +1,16 @@
 ---
 id: ADR-062326-702b
 title: Multi-modality design outputs and hierarchical artifact containers
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-23
 accepted: 2026-06-23
 implemented: 2026-06-23
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
+  - maistro-server#ADR-062
 implements: []
 related: []
 supersedes: []

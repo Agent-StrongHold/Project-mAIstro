@@ -30,8 +30,8 @@ Two new tests for resolution specificity:
 
 Evidence added this round (not tests, but the reason the semantics exist):
 
-- All four final images (`maistro-engine`, `hive-conductor`,
-  `maistro-engine-research`, `maistro-rsi-runner`) were built from this tree
+- All four final images (`maistro-server`, `hive-conductor`,
+  `maistro-server-research`, `maistro-rsi-runner`) were built from this tree
   with Docker, scanned with the pinned syft 1.49.0 (sha256 verified), and the
   gate reconciled 26,706 components with 433 copyleft findings surfaced for
   legal review (including pylint's `astroid` LGPL-2.1 in `maistro-rsi-runner`
@@ -194,7 +194,7 @@ evidence stay as written.
 ## Delta 5 (CI-repair round: the aiohttp vector Delta 4 missed + develop sync)
 
 CI run 39400043294 still failed "Container scan + SBOM + cosign" at
-ed15588a84f5 — in the "Trivy scan maistro-engine-research" step, on
+ed15588a84f5 — in the "Trivy scan maistro-server-research" step, on
 **aiohttp 3.14.3** (CVE-2026-111064 missing-initial-request-timeout DoS HIGH
 + GHSA-2g87-pp6c-29x5 unbounded memory/CPU HIGH, both fixed in 3.14.4). Delta
 4's browser-use countermeasure re-asserted `anyio`/`pypdf` floors but missed

@@ -135,7 +135,7 @@ def _matrix_references(text: str) -> list[tuple[str, str, str]]:
             continue
         source = f"matrix#{row[subsystem_column]}"
         references.extend(
-            (source, "governing", f"maistro-engine#{identifier}")
+            (source, "governing", f"maistro-server#{identifier}")
             for identifier in _governing_ids(row[governing_column])
         )
     return references

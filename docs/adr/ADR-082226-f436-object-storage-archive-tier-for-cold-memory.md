@@ -1,18 +1,18 @@
 ---
 id: ADR-082226-f436
 title: "Object storage is an archive tier below durable memory, not a backup"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-08-22
 substrate:
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-082226-5104
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-087
+  - maistro-server#ADR-019
+  - maistro-server#ADR-087
 supersedes:
-  - maistro-engine#ADR-082226-d3dd
+  - maistro-server#ADR-082226-d3dd
 blocks: []
 blocked-by: []
 contracts:

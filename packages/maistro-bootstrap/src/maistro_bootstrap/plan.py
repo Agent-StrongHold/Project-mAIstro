@@ -9,7 +9,7 @@ from typing import Any
 import yaml
 
 from maistro_bootstrap.platform_detect import deployment_tier_gate_message, environment_report
-from maistro_bootstrap.repo_root import find_maistro_engine_root
+from maistro_bootstrap.repo_root import find_maistro_server_root
 from maistro_bootstrap.resolver import (
     commands_for,
     commands_for_compose_addons_run_podman,
@@ -158,7 +158,7 @@ def _generated_artifacts(answers: InstallAnswersV1) -> dict[str, Any]:
                 # `docker compose config` when merged with the root compose file;
                 # the real reactor image is published by the release workflow
                 # (SPEC-072726-3439 Phase 5).
-                "image": "ghcr.io/agent-stronghold/maistro-engine:reactor-preview",
+                "image": "ghcr.io/agent-stronghold/maistro-server:reactor-preview",
                 "profiles": ["reactor"],
                 "environment": {
                     "MAISTRO_DELIVERY_MODE": answers.delivery_mode,
@@ -241,7 +241,7 @@ def build_install_plan(
     copier_dest: str = "../my-product",
 ) -> dict[str, Any]:
     """Single JSON shape for CLI `--json` and Hive `POST /v1/install/plan`."""
-    rr = repo_root if repo_root is not None else find_maistro_engine_root()
+    rr = repo_root if repo_root is not None else find_maistro_server_root()
     features = set(answers.features)
     compose_addons = set(answers.compose_addons)
 
@@ -261,7 +261,7 @@ def build_install_plan(
     if answers.stack_bringup == "root_full" and rr is None:
         preview_notes.append(
             "stack_bringup=root_full: [preview] Repo root not found — set MAISTRO_REPO_ROOT "
-            "or run from inside maistro-engine; apply will not run."
+            "or run from inside maistro-server; apply will not run."
         )
     elif answers.stack_bringup == "root_full" and rr is not None:
         preview_notes.append(

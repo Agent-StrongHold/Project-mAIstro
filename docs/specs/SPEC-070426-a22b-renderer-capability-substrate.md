@@ -1,18 +1,18 @@
 ---
 id: SPEC-070426-a22b
 title: "Renderer capability substrate — slots, providers, discovery, graceful absence"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 implements:
-  - maistro-engine#ADR-070426-f2a0
+  - maistro-server#ADR-070426-f2a0
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-188
-  - maistro-engine#ADR-038
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-188
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []

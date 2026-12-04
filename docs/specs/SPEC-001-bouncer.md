@@ -1,14 +1,14 @@
 ---
 id: SPEC-001
 title: "Bouncer — security screening (20+ regex + LLM)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-02-25
 accepted: 2026-02-25
 implemented: 2026-03-23
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

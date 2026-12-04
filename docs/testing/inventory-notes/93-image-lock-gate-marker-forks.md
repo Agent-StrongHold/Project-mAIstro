@@ -11,7 +11,7 @@ Repairs the last red hosted check on the #93 lane at `2adcb56cd`:
 "Reconcile installed packages to uv.lock" with
 
 ```
-image maistro-engine:pr-2266 does NOT reconcile to the lock:
+image maistro-server:pr-2266 does NOT reconcile to the lock:
   version mismatch     : beartype==0.22.9 (image) != beartype==0.23.1
 ```
 

@@ -1,12 +1,12 @@
 ---
 id: SPEC-002
 title: "Email channel — conductor@example.com"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

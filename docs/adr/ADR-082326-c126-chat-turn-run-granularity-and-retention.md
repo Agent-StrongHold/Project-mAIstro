@@ -1,16 +1,16 @@
 ---
 id: ADR-082326-c126
 title: "Chat turn Run granularity and retention"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-23
 accepted: 2026-09-27
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 supersedes: []
 blocks: []
 blocked-by: []

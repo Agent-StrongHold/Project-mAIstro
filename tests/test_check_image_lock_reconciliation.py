@@ -48,7 +48,7 @@ SCRIPT = ROOT / "scripts" / "check-image-lock-reconciliation.py"
 
 # The exact shape uv export writes for a lock forked across interpreter
 # ranges: one line per fork, hash continuations on their own lines (#93).
-# The develop line's lock carries this beartype fork, and the maistro-engine
+# The develop line's lock carries this beartype fork, and the maistro-server
 # image (Python 3.13.16) correctly installs the < '3.15' fork.
 BEARTYPE_FORK = "\n".join(
     [
@@ -464,7 +464,7 @@ def test_exact_match_reconciles(gate, tmp_path, monkeypatch, capsys):
 def test_docker_invocation_targets_the_image_interpreter(gate, tmp_path, monkeypatch):
     expected = _write_expected(tmp_path, "fastapi==0.142.2\n")
     docker = _install_docker(monkeypatch, gate, _Docker(_dump("fastapi==0.142.2")))
-    monkeypatch.setattr(sys, "argv", _argv(expected, image="maistro-engine:pr-7"))
+    monkeypatch.setattr(sys, "argv", _argv(expected, image="maistro-server:pr-7"))
     assert gate.main() == 0
     assert docker.calls == [
         [
@@ -473,7 +473,7 @@ def test_docker_invocation_targets_the_image_interpreter(gate, tmp_path, monkeyp
             "--rm",
             "--entrypoint",
             "/app/venv/bin/python",
-            "maistro-engine:pr-7",
+            "maistro-server:pr-7",
             "-c",
             gate._DUMP,
         ]

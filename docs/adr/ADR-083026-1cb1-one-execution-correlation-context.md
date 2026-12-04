@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-1cb1
 title: "Correlation is ambient: one execution context, bound at the seams that hold the ids"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-081226-7248
+  - maistro-server#ADR-037
+  - maistro-server#ADR-081226-7248
 implements: []
 related:
-  - maistro-engine#SPEC-083026-20b2
+  - maistro-server#SPEC-083026-20b2
 supersedes: []
 blocks: []
 blocked-by: []

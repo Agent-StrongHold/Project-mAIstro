@@ -1,13 +1,13 @@
 ---
 id: SPEC-232
 title: "Lifecycle status linter: tools/lint_lifecycle.py"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-097
+  - maistro-server#ADR-097
 related: []
 supersedes: []
 blocks: []
@@ -44,7 +44,7 @@ including the parts of the ADR's enforcement list it does not yet cover.
 
 ## Decision
 
-`/home/user/maistro-engine/tools/lint_lifecycle.py` (315 lines) implements:
+`/home/user/maistro-server/tools/lint_lifecycle.py` (315 lines) implements:
 
 - **Status validity per kind** — separate `ADR_STATUSES` (8 values) and
   `SPEC_STATUSES` (9 values) lists, checked against each document's `kind`.

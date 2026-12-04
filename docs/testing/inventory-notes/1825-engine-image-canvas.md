@@ -35,12 +35,12 @@ repair ships the package in the supported image and proves the artifact.
   replaced by the script (its restart-durability logic moved verbatim), so
   CI proves the built candidate.
 - `.github/workflows/release.yml` — the images job runs the same script
-  against the exact pushed candidate digest (its `maistro-engine-rc@<digest>`
+  against the exact pushed candidate digest (its `maistro-server-rc@<digest>`
   quarantine reference — the release build is push-only into `-rc`, and
   promotion re-tags that same digest, so this is still the digest the
   release tags resolve to) before signing it, so publication consumes the
   digest the Canvas proof tested.
-- `quality/image-inventory.json` — the maistro-engine rationale names the
+- `quality/image-inventory.json` — the maistro-server rationale names the
   Canvas-enabled supported profile and its proof; Dockerfile.research is
   identified as a deliberately Canvas-lean profile whose `/v2/canvas`
   reports 503 truthfully.
@@ -56,9 +56,9 @@ repair ships the package in the supported image and proves the artifact.
   and behavioral (PostgreSQL row check, auth refusal) markers — including a
   guard that it never gates on the `canvas_store_wired` log line, which the
   production structlog level filters out.
-- 3 Docker-gated cases (skip without `MAISTRO_ENGINE_IMAGE`, the same
+- 3 Docker-gated cases (skip without `MAISTRO_SERVER_IMAGE`, the same
   opt-in contract as `MAISTRO_TEST_PG_DSN`; the full boot smoke additionally
-  wants `MAISTRO_ENGINE_IMAGE_SMOKE=1`): the built image must pass the exact
+  wants `MAISTRO_SERVER_IMAGE_SMOKE=1`): the built image must pass the exact
   probe the script runs, the Canvas-less control must fail it with
   `ModuleNotFoundError`, and the full smoke must end in PASS.
 
@@ -73,7 +73,7 @@ Re-validated on the develop-synced head (merge of origin/develop
 `9a4b0c5cc` resolved cleanly, commit `47a63e397`) by rebuilding the artifact
 and re-running every layer:
 
-- Built `maistro-engine:test` from this tree (image id
+- Built `maistro-server:test` from this tree (image id
   `sha256:ee98c889803fc31521e9a72f858d1e0d23b3d5271f3f8d535d69726fce20a817`)
   and ran `scripts/smoke-engine-canvas.sh` against it: PASS — import probe on
   image contents only (`--network=none`, no mounts; printed
@@ -84,13 +84,13 @@ and re-running every layer:
   `canvas_store_unavailable` in the logs, authenticated create/read through
   `/v2/canvas` with the row verified in PostgreSQL, unauthenticated create
   refused; smoke printed the tested image id and repo digests.
-- `MAISTRO_ENGINE_IMAGE=maistro-engine:test uv run pytest
+- `MAISTRO_SERVER_IMAGE=maistro-server:test uv run pytest
   tests/test_engine_canvas_packaging.py` → 6 passed, 1 skipped (the skipped
   case is the full smoke, executed directly above).
 - Regression direction proven on a Canvas-less artifact
-  (`maistro-engine:nocanvas`, verified to fail the probe with
+  (`maistro-server:nocanvas`, verified to fail the probe with
   `ModuleNotFoundError: No module named 'maistro_canvas'`):
-  `MAISTRO_ENGINE_IMAGE=maistro-engine:nocanvas ...` →
+  `MAISTRO_SERVER_IMAGE=maistro-server:nocanvas ...` →
   `test_built_engine_image_imports_the_canvas_store` FAILED with "the built
   engine image cannot import the Canvas store on its own contents — the
   #1825 omission is back" while the control-detection test still passed and
@@ -153,13 +153,13 @@ re-proven:
   bootstrap 233), and the same CI step fails on the lockfile-only boto3
   dependabot PR — an environmental failure elsewhere, not a regression here.
 
-Re-validation on the repaired head: rebuilt `maistro-engine:test` from this
+Re-validation on the repaired head: rebuilt `maistro-server:test` from this
 exact tree (image id `sha256:e908b5ef2fe029ecf1d76ac85b09a09c3146a63e8ff0eb
 a282208dbc6a32dffd`) and re-ran the full smoke → PASS (import probe printed
 `maistro-canvas 0.9.0 PgCanvasStore` on image contents only, control failed
 as expected, design `0bd3fff5-df01-402a-9670-239541d2451c` created, read
 back through `/v2/canvas`, verified in PostgreSQL); with
-`MAISTRO_ENGINE_IMAGE=maistro-engine:test MAISTRO_ENGINE_IMAGE_SMOKE=1`,
+`MAISTRO_SERVER_IMAGE=maistro-server:test MAISTRO_SERVER_IMAGE_SMOKE=1`,
 `pytest tests/test_engine_canvas_packaging.py` → 7 passed (all three Docker
 gated layers included, no skips); `ruff check`/`ruff format --check` clean;
 `check-image-inventory.py`, `check-workflow-inventory.py`,

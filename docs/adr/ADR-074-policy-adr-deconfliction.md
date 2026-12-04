@@ -1,20 +1,20 @@
 ---
 id: ADR-074
 title: "Policy ⇄ ADR Deconfliction — the governance dialectic (declared intent vs revealed preference)"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-070
+  - maistro-server#ADR-073
 implements: []
 related:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-072
+  - maistro-server#ADR-024
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-068
+  - maistro-server#ADR-072
 supersedes: []
 blocks: []
 blocked-by: []

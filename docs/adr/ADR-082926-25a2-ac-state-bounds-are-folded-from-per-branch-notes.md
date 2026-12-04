@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-25a2
 title: "AC-state bounds are folded from per-branch notes, not held on one shared line"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29
@@ -12,8 +12,8 @@ history:
   - status: Accepted
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082226-ff3c
-  - maistro-engine#ADR-082526-ef55
+  - maistro-server#ADR-082226-ff3c
+  - maistro-server#ADR-082526-ef55
 implements: []
 related: []
 supersedes: []

@@ -1,7 +1,7 @@
 ---
 id: SPEC-285
 title: "Incremental streaming through the governed model Invocation (narrow observer seam)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Implemented
 created: 2026-10-24
@@ -13,14 +13,14 @@ history:
   - status: Implemented
     date: 2026-10-24
 substrate:
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-082326-5386
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-082326-5386
 implements:
-  - maistro-engine#ADR-081226-6b46
+  - maistro-server#ADR-081226-6b46
 related:
-  - maistro-engine#SPEC-081226-6b46
-  - maistro-engine#ADR-079
-  - maistro-engine#SPEC-284
+  - maistro-server#SPEC-081226-6b46
+  - maistro-server#ADR-079
+  - maistro-server#SPEC-284
 supersedes: []
 superseded-by: []
 blocks: []

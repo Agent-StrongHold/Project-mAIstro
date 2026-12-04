@@ -342,7 +342,7 @@ are unchanged; this note documents validation only.
 The remaining failing leg at head `b868e47f9` was the merge-queue
 `Container scan + SBOM + cosign` job (run 43804171165, job 133090992402).
 The failing step, read from the authenticated job log, is **Trivy scan
-maistro-engine (HIGH/CRITICAL only)** — the npm-audit lines in the excerpt
+maistro-server (HIGH/CRITICAL only)** — the npm-audit lines in the excerpt
 previously quoted from the log tail are the tail of an earlier `npm ci`
 build step, and `npm ci` does not fail on audit findings (reproduced
 locally with npm 9.2.0/node 22: a critical-vulnerability tree installs
@@ -380,7 +380,7 @@ mirror.gcr.io/aquasec/trivy-db:2, image-mode scan like CI):
   **0 HIGH/CRITICAL** for `out/docker` (and the go toolchain binaries
   in that build-only stage).
 - The research image's CLI stage is byte-identical (diffed), so the
-  same proof transfers to the maistro-engine-research scan that CI
+  same proof transfers to the maistro-server-research scan that CI
   never reached.
 
 Driver battery re-run at `b868e47f9` (the prior job's own logs
@@ -412,7 +412,7 @@ are unchanged; this note documents the container-gate repair and validation.
 ## 2026-11-16 round 3 — research-image python advisories + the skipped scanner legs
 
 CI (run 43821935433, job 133146766062) got past the docker CLI repair and
-failed one step later: "Trivy scan maistro-engine-research" reported 13 HIGH
+failed one step later: "Trivy scan maistro-server-research" reported 13 HIGH
 python-pkg advisories (oauthlib 4.0.0, pyasn1 0.6.4, pypdf 6.21.2,
 soupsieve 3.0.3 — every one with a published fix). Steps 15-22
 (rsi-runner scan, grype, npm license surfaces, SBOMs, lock
@@ -441,7 +441,7 @@ locally too and repaired what they would have flagged:
 - All four gated images rebuilt and scanned locally with CI-exact
   arguments: trivy 0.73.0 (HIGH,CRITICAL, ignore-unfixed,
   .trivyignore.yaml) and grype 0.116.0 (--only-fixed, fail-on high) —
-  both exit 0 on hive-conductor, maistro-engine, maistro-engine-research
+  both exit 0 on hive-conductor, maistro-server, maistro-server-research
   and maistro-rsi-runner; the observability variant builds and its
   import/identity smoke passes (3.13.18).
 - Engine/rsi/hive exports carry none of the seven moved packages

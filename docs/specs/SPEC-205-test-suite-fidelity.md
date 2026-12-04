@@ -1,17 +1,17 @@
 ---
 id: SPEC-205
 title: "Test-suite fidelity — failure-mode coverage, deterministic time, multi-process invariants, project-wide gate"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-09
 substrate:
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#SPEC-202
-  - maistro-engine#SPEC-203
-  - maistro-engine#SPEC-204
+  - maistro-server#SPEC-202
+  - maistro-server#SPEC-203
+  - maistro-server#SPEC-204
 supersedes: []
 blocks: []
 blocked-by: []

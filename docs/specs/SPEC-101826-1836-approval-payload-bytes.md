@@ -1,19 +1,19 @@
 ---
 id: SPEC-101826-1836
 title: "Exact-effect approval payload bytes — versioned canonical serialization contract"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-10-18
 substrate:
-  - maistro-engine#ADR-090726-9a4e
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-090726-9a4e
+  - maistro-server#ADR-032
 implements:
-  - maistro-engine#ADR-090726-9a4e
+  - maistro-server#ADR-090726-9a4e
 related:
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-083026-6c72
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-083026-6c72
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []

@@ -75,8 +75,8 @@ per image Dockerfile.
 - `uv export --locked` for all four image contracts, each with hashes.
 - All four production images build from the merged tree and reconcile to the
   lock (`scripts/check-image-lock-reconciliation.py`):
-  - `maistro-engine:verify-348` → 128 distributions, 3 members;
-  - `maistro-engine-research:verify-348` → 148 distributions, 2 members;
+  - `maistro-server:verify-348` → 128 distributions, 3 members;
+  - `maistro-server-research:verify-348` → 148 distributions, 2 members;
   - `maistro-rsi-runner:verify-348` → 220 distributions, 4 members;
   - `hive-conductor:verify-348` → 72 distributions, 6 members.
   The engine image runs Python 3.13.16, carries `aiosqlite 0.22.1`, and
@@ -118,7 +118,7 @@ database adds a finding the develop run's database did not have. Running
 the CI's exact flags against the image this merge builds:
 
     trivy image --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
-      --ignore-unfixed --ignorefile .trivyignore.yaml maistro-engine:verify-348
+      --ignore-unfixed --ignorefile .trivyignore.yaml maistro-server:verify-348
     → /usr/local/bin/docker (gobinary): stdlib CVE-2026-111943 (HIGH,
       fixed in 1.27.3), installed v1.27.2        exit 1
 

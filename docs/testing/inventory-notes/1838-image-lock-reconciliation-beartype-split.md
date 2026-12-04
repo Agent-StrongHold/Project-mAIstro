@@ -12,7 +12,7 @@ head `08dfd6f25b0fec7e50f40e1176c1cd96ece61a11` in its "Reconcile installed
 packages to uv.lock" step (CI run `40097563262`, job `120882902208`):
 
 ```
-image maistro-engine:pr-2269 does NOT reconcile to the lock:
+image maistro-server:pr-2269 does NOT reconcile to the lock:
   version mismatch     : beartype==0.22.9 (image) != beartype==0.23.1
 ```
 

@@ -1,17 +1,17 @@
 ---
 id: ADR-079
 title: "LLM Provider / Model Registry, Routing, and Embeddings"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-007
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-012
-  - maistro-engine#ADR-078
+  - maistro-server#ADR-012
+  - maistro-server#ADR-078
 supersedes: []
 blocks: []
 blocked-by: []

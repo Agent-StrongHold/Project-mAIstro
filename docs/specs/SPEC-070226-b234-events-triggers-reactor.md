@@ -1,18 +1,18 @@
 ---
 id: SPEC-070226-b234
 title: "Events, triggers, and the reactor: durable at-least-once replay"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-037
 implements:
-  - maistro-engine#ADR-086
+  - maistro-server#ADR-086
 related:
-  - maistro-engine#ADR-082
-  - maistro-engine#ADR-086
-  - maistro-engine#SPEC-013
+  - maistro-server#ADR-082
+  - maistro-server#ADR-086
+  - maistro-server#SPEC-013
 supersedes: []
 blocks: []
 blocked-by: []

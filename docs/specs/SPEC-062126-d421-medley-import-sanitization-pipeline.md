@@ -1,23 +1,23 @@
 ---
 id: SPEC-062126-d421
 title: "Medley import sanitization pipeline — scan, salvage-or-block, register, re-scan-on-use"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#ADR-072
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-072
+  - maistro-server#ADR-073
 implements:
-  - maistro-engine#ADR-083
+  - maistro-server#ADR-083
 related:
-  - maistro-engine#SPEC-005
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-069
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-074
-  - maistro-engine#ADR-093
-  - maistro-engine#ADR-083
+  - maistro-server#SPEC-005
+  - maistro-server#ADR-050
+  - maistro-server#ADR-069
+  - maistro-server#ADR-070
+  - maistro-server#ADR-074
+  - maistro-server#ADR-093
+  - maistro-server#ADR-083
 supersedes: []
 blocks: []
 blocked-by: []

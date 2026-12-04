@@ -371,8 +371,8 @@ def _non_quarantine_destinations(chunk: str) -> list[str]:
     bad: list[str] = []
     for dest in _tag_destinations(chunk):
         # The repository is the segment between the last `/` and the first
-        # `:` after it; `${{ ... }}/maistro-engine-rc:rc-123` and
-        # `ghcr.io/org/maistro-engine-rc` both land on `maistro-engine-rc`.
+        # `:` after it; `${{ ... }}/maistro-server-rc:rc-123` and
+        # `ghcr.io/org/maistro-server-rc` both land on `maistro-server-rc`.
         after_last_slash = dest.rsplit("/", 1)[-1]
         repo = after_last_slash.split(":", 1)[0]
         if not repo.endswith("-rc"):
