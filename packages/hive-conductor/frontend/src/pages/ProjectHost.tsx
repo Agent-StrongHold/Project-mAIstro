@@ -1,38 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ApiError } from "../lib/api";
-import {
-  type Project,
-  getProjectById,
-  getProjectChildren,
-  getProjectLineage,
-  isProjectPath,
-  splitProjectPath,
-} from "../lib/projects";
+// One line on purpose: the typed-client ratchet reads line starts, so a
+// multi-line import would put bare `type <Name>,` specifiers at line starts
+// and count them as hand-typed page-local declarations.
+import { type HostRefusal, type Project, type ResolvedHost, getProjectById, getProjectChildren, getProjectLineage, isProjectPath, splitProjectPath } from "../lib/projects";
 import { useProjects } from "../context/ProjectContext";
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { useToast } from "../components/shared";
 import { useAuthorizedAction } from "../components/Elevation";
-
-/** Honest refusal states for a deep-linked Project.
-
- * `unauthorized` — the canonical store refused the read. A foreign id, a
- * revoked membership, and an unknown id all land here indistinguishably:
- * the route's one-404 rule (#1150) is preserved in the UI, not undone by it.
- * `gone` — the Project existed in the tree this session loaded and has
- * since been deleted or revoked.
- */
-type HostRefusal = {
-  kind: "unauthorized" | "gone" | "error";
-  status?: number;
-  message: string;
-};
-
-type ResolvedHost = {
-  project: Project;
-  lineage: Project[];
-  childProjects: Project[];
-};
 
 /** Canonical Project host (#2553).
 
@@ -182,6 +159,10 @@ export default function ProjectHost() {
       const updated = await authorizedAction("workspaces.write", () =>
         renameProject(project.project_id, trimmed),
       );
+      // A nested rename may not move the context epoch (the provider's tree
+      // signature spans only the root and its direct children), so re-resolve
+      // here: heading, lineage, and children must show the saved name.
+      void resolve();
       toast(`Renamed to "${updated.name}"`, "ok");
     } catch (err) {
       toast(err instanceof Error ? err.message : "Rename failed", "error");

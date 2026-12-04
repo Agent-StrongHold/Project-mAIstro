@@ -22,6 +22,29 @@ export type Project = {
   updated_at: string;
 };
 
+/** Honest refusal states for a deep-linked Project host page.
+ *
+ * `unauthorized` — the canonical store refused the read. A foreign id, a
+ * revoked membership, and an unknown id all land here indistinguishably:
+ * the route's one-404 rule (#1150) is preserved in the UI, not undone by it.
+ * `gone` — the Project existed in the tree this session loaded and has
+ * since been deleted or revoked.
+ */
+export type HostRefusal = {
+  kind: "unauthorized" | "gone" | "error";
+  status?: number;
+  message: string;
+};
+
+/** A fully resolved Project host context: the canonical Project, its
+ * Root-first lineage, and its direct children — every member a shape the
+ * canonical store disclosed, never a client-invented id. */
+export type ResolvedHost = {
+  project: Project;
+  lineage: Project[];
+  childProjects: Project[];
+};
+
 /** Resolve the deep-link route shape once. Keeps ids URL-safe (letters,
  * digits, dash, underscore) and bounded, so a crafted path cannot smuggle
  * a traversal or an empty segment into a restore or a tab key. */

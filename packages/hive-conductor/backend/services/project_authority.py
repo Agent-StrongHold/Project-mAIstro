@@ -51,7 +51,10 @@ __all__ = [
 
 
 class ProjectAuthorityUnavailable(RuntimeError):
-    """The canonical runtime owning the Project store cannot serve a request."""
+    """The canonical runtime owning the Project store cannot serve a request.
+
+    M1 product-local projection: Project
+    """
 
 
 @dataclass(frozen=True)

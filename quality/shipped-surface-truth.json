@@ -1654,6 +1654,36 @@
       "effect_owner": "engine.submit_task canonical Run + confirm_post_stub"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
+      "method": "DELETE",
+      "route": "/{project_id}",
+      "handler": "delete_project",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "deletes an empty non-root Project through the canonical scope store; the tree rules refuse everything else (#2553)",
+      "effect_owner": "project scope store"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
+      "method": "PATCH",
+      "route": "/{project_id}",
+      "handler": "rename_project",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames the Project in place through the canonical scope store; identity-preserving (#2553)",
+      "effect_owner": "project scope store"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workspace_projects.py",
+      "method": "POST",
+      "route": "",
+      "handler": "create_project",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "creates a generic nested Project (no mandatory type) under an existing parent through the canonical scope store (#2553)",
+      "effect_owner": "project scope store"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/workspaces.py",
       "method": "DELETE",
       "route": "/{workspace_id}",
@@ -2261,6 +2291,16 @@
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "deletes the project (owner-only)",
+      "effect_owner": "project scope store"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/projects.py",
+      "method": "PATCH",
+      "route": "/{project_id}",
+      "handler": "rename_project",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "renames the project in place (owner-only); identity-preserving (#2553 Project tabs)",
       "effect_owner": "project scope store"
     },
     {
