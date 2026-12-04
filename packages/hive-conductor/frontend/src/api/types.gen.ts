@@ -5415,6 +5415,100 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Project
+         * @description Create a generic nested Project under an existing parent (#2553).
+         *
+         *     The parent must live in this Workspace; the canonical tree rules decide
+         *     everything else. No type field exists to get wrong.
+         */
+        post: operations["create_project_v1_workspaces__workspace_id__projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Root Project
+         * @description The Workspace's canonical Root Project — the tab strip's anchor.
+         */
+        get: operations["get_root_project_v1_workspaces__workspace_id__projects_root_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project
+         * @description Resolve one deep-linked Project id against canonical identity.
+         *
+         *     A foreign Workspace's id answers the same 404 as an unknown one: tabs
+         *     reflect canonical identity, never whatever a URL carries (#2553).
+         */
+        get: operations["get_project_v1_workspaces__workspace_id__projects__project_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Project
+         * @description Delete an empty non-root Project; the tree rules refuse everything else.
+         */
+        delete: operations["delete_project_v1_workspaces__workspace_id__projects__project_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Project
+         * @description Rename a Project in place. Tabs re-read the canonical name; links keep working.
+         */
+        patch: operations["rename_project_v1_workspaces__workspace_id__projects__project_id__patch"];
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Children
+         * @description The direct children of one Project — the next level of the tab tree.
+         */
+        get: operations["list_project_children_v1_workspaces__workspace_id__projects__project_id__children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition": {
         parameters: {
             query?: never;
@@ -5517,6 +5611,26 @@ export interface paths {
          * @description Pin or unpin one region. Presentation only: no resource is copied.
          */
         post: operations["pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Lineage
+         * @description Root-first ancestry for the Project host's context breadcrumb.
+         */
+        get: operations["get_project_lineage_v1_workspaces__workspace_id__projects__project_id__lineage_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -6430,6 +6544,16 @@ export interface components {
             tone: string;
             /** Ui Scope */
             ui_scope?: string[];
+        };
+        /**
+         * CreateProjectBody
+         * @description A generic named Project. No type, template, or persona is required.
+         */
+        CreateProjectBody: {
+            /** Name */
+            name: string;
+            /** Parent Project Id */
+            parent_project_id: string;
         };
         /** CreateScheduleBody */
         CreateScheduleBody: {
@@ -7534,6 +7658,43 @@ export interface components {
             /** Value */
             value?: unknown;
         };
+        /**
+         * Project
+         * @description One durable scope in a Workspace Project tree.
+         */
+        Project: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at?: string;
+            /** Defaults */
+            defaults?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Is Root
+             * @default false
+             */
+            is_root: boolean;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Parent Project Id */
+            parent_project_id: string | null;
+            /** Project Id */
+            project_id?: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at?: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
         /** ProjectAdaptiveComposeBody */
         ProjectAdaptiveComposeBody: {
             /** Expectedrevision */
@@ -7678,6 +7839,11 @@ export interface components {
         RegistrationPolicyBody: {
             /** Mode */
             mode: string;
+        };
+        /** RenameProjectBody */
+        RenameProjectBody: {
+            /** Name */
+            name: string;
         };
         /**
          * RequiredMessage
@@ -18426,6 +18592,202 @@ export interface operations {
             };
         };
     };
+    create_project_v1_workspaces__workspace_id__projects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_root_project_v1_workspaces__workspace_id__projects_root_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_v1_workspaces__workspace_id__projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_v1_workspaces__workspace_id__projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_project_v1_workspaces__workspace_id__projects__project_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_children_v1_workspaces__workspace_id__projects__project_id__children_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_get: {
         parameters: {
             query?: never;
@@ -18634,6 +18996,38 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_lineage_v1_workspaces__workspace_id__projects__project_id__lineage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"][];
                 };
             };
             /** @description Validation Error */

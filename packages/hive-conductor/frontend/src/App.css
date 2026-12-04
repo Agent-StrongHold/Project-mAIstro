@@ -174,3 +174,133 @@
   white-space: pre-wrap;
   margin: 0;
 }
+
+/* ── Canonical Project tabs & host (#2553) ───────────────────────────
+   Reuses the workspace-tab tokens for the strip; the host adds only
+   layout classes so a Project page reads as the same product. */
+
+.project-lineage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--pencil);
+  margin-bottom: 8px;
+}
+
+.project-lineage a {
+  color: var(--pencil);
+  text-decoration: none;
+}
+
+.project-lineage a:hover {
+  text-decoration: underline;
+}
+
+.project-lineage-sep {
+  margin: 0 4px;
+  opacity: 0.6;
+}
+
+.project-lineage-current {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.project-host-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.project-host-title {
+  margin: 0;
+}
+
+.project-host-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.project-host-actions button,
+.project-host-confirm button {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.project-host-rename-form {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.project-host-rename-form input {
+  font: inherit;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.project-host-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.project-host-body {
+  display: grid;
+  gap: 20px;
+}
+
+.project-host-details dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 4px 16px;
+  font-size: 13px;
+  margin: 0;
+}
+
+.project-host-details dt {
+  color: var(--pencil);
+  font-family: var(--mono);
+}
+
+.project-host-details dd {
+  margin: 0;
+  font-family: var(--mono);
+  word-break: break-all;
+}
+
+.project-host-child-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.project-host-child-list button {
+  font: inherit;
+  padding: 6px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--paper);
+  color: var(--ink);
+  cursor: pointer;
+  text-align: left;
+}
