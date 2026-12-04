@@ -133,7 +133,16 @@ _NAV_DESTINATION = re.compile(r"""\{\s*to:\s*(["'`])([^"'`]+)\1""")
 #: reported, not silently skipped).
 _TS_LINE_COMMENT = re.compile(r"//[^\n]*")
 _TS_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
-_TS_STRING = re.compile(r"""(["'`])(?:\\.|(?!\1).)*\1""", re.S)
+# Unambiguous per-quote-type branches: `\\[\s\S]` pairs a backslash with
+# the following char and the negated classes exclude backslash, so the
+# alternatives are disjoint and matching is linear (no exponential
+# backtracking on unterminated literals). Quote chars are not captured:
+# the only consumer is .sub('""', ...), which needs no group.
+_TS_STRING = re.compile(
+    r'"(?:\\[\s\S]|[^"\\])*"'
+    r"|'(?:\\[\s\S]|[^'\\])*'"
+    r"|`(?:\\[\s\S]|[^`\\])*`"
+)
 _NAV_OBJECT = re.compile(r"\{[^{}]*\}")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
