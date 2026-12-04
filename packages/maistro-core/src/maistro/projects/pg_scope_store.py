@@ -397,16 +397,32 @@ class PgProjectScopeStore:
         name: str,
         principal_id: str | None = None,
     ) -> Project:
-        """Rename a non-root Project and persist the renamed payload."""
+        """Rename a non-root Project and persist the renamed payload.
+
+        Authorization is checked on the pre-transaction read (a rename cannot
+        change what ADMINISTER keys on), but the row is then locked and
+        re-read so the payload written is the one that committed last: a
+        concurrent move or defaults update can commit between authorization
+        and the write, and persisting a payload built from the earlier
+        snapshot would silently revert it (#2553).
+        """
 
         project = await self._authorize_administer(project_id, principal_id)
         if project.is_root:
             raise ProjectIntegrityError("Root Project cannot be renamed")
-        updated = project.model_copy(
-            deep=True,
-            update={"name": name, "updated_at": datetime.now(UTC)},
-        )
-        await self._update_project(updated)
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            updated = model_of(Project, current).model_copy(
+                deep=True,
+                update={"name": name, "updated_at": datetime.now(UTC)},
+            )
+            await self._update_project(updated, conn=conn)
         return updated
 
     async def update_defaults(
