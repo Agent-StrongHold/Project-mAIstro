@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  tests/: 29
+  tests/: 31
   packages/maistro-core/tests: 1
   packages/hive-conductor/backend/tests: 1
 ---
@@ -23,6 +23,13 @@ inventory-delta:
   same wrong digits, so the suite passed while the real bee entity
   `&#128029;` escaped. Demonstrated against the committed script: it reports
   nothing for `&#128029;` and flags `&#128137;`.
+  Two more cover the gate's own CI contract, which the diff-coverage gate
+  measures per file (`scripts/` is a measured root, floor 90% lines / 80%
+  branches): `test_main_fails_loudly_and_points_at_the_spec` pins exit 1, the
+  per-site listing and the pointer to SPEC-287, and
+  `test_a_non_utf8_file_is_reported_rather_than_crashing_the_gate` pins that a
+  scanned file in another encoding is reported instead of raising. Together
+  they take `scripts/check-frontend-no-bee-theme.py` from 86% to 98% lines.
 - `packages/maistro-core/tests/config/test_first_run.py` (**+1**):
   `test_conductor_name_default_carries_the_orchestra_vocabulary` pins the
   shared first-run default to `Maistro Conductor` and asserts it carries no

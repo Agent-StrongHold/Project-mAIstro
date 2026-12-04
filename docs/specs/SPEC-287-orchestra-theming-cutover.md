@@ -125,12 +125,22 @@ is invented. Where the owner must still ratify a detail, it is marked
 `scripts/check-frontend-no-bee-theme.py` (wired into `ci.yml`) fails the
 frontend tree on the bee emoji in **any** textual form — literal U+1F41D, the
 JS surrogate pair `\uD83D\uDC1D` (both orders), `\u{1F41D}`,
-`\U0001F41D`, HTML entities — and on the retired vocabulary words
+`\U0001F41D`, HTML entities — the decimal one derived in test from `0x1F41D`,
+because the pattern was first committed as `&#128137;`, which is U+1F489 — and
+on the retired vocabulary words
 (hive, bee, swarm, honeycomb, "Hive Conductor", "Welcome to Hive"). The
 escape-awareness is the point: of the 8 source lines carrying the emoji at
 cutover time, 6 stored it as the surrogate escape, which a plain emoji grep
 cannot see. `tests/test_check_frontend_no_bee_theme.py` pins each form,
 the allowlist shapes, and that the committed tree passes.
+
+The gate's scope is the shipped UI tree, `packages/hive-conductor/frontend`.
+The live-stack suite under `packages/hive-conductor/tests/e2e/` sits outside it
+deliberately: three of its specs assert the *absence* of retired copy
+(`getByRole("heading", { name: "The Hive" })` … `toHaveCount(0)`,
+`not.toContain("loading hive...")`), so a word-matching gate would flag the
+very assertions that hold the retirement in place. That suite's positive
+assertions were cut over by hand in this change and are named under AC-3.
 
 ## Out of scope (AC-4): non-UI identifiers, recorded not renamed
 

@@ -48,6 +48,44 @@ def test_the_committed_frontend_passes(gate) -> None:
     assert gate.main([]) == 0
 
 
+@pytest.mark.ac("SPEC-287/AC-1")
+def test_main_fails_loudly_and_points_at_the_spec(
+    gate, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """CI's contract with the operator: exit 1, name every site, say where the
+    ratified vocabulary is written down.
+
+    A gate that only returned a non-zero exit would block a PR without telling
+    anyone what to replace the copy with, which is how the bee theme survived
+    unratified for as long as it did.
+    """
+    _tree(tmp_path, "src/pages/Setup.tsx", 'const cta = "launch the hive \\uD83D\\uDC1D";\n')
+    _tree(tmp_path, "index.html", "<title>Hive Conductor</title>\n")
+
+    assert gate.main(["--root", str(tmp_path)]) == 1
+
+    out = capsys.readouterr().out
+    assert "FAIL: 2 bee/hive branding site(s)" in out
+    assert "src/pages/Setup.tsx:1" in out
+    assert "index.html:1" in out
+    assert "SPEC-287-orchestra-theming-cutover.md" in out
+
+
+def test_a_non_utf8_file_is_reported_rather_than_crashing_the_gate(gate, tmp_path: Path) -> None:
+    """A binary or latin-1 asset carrying a scanned suffix must not take the run down.
+
+    `find_violations` walks everything with a scanned suffix, and the frontend
+    tree holds SVGs and JSON that a tool may write in another encoding. An
+    uncaught `UnicodeDecodeError` would fail the gate on a tree with no
+    branding in it at all, which trains people to ignore it.
+    """
+    path = tmp_path / "src" / "assets" / "copy.ts"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"const copy = 'hive';\n\xff\xfe not utf-8\n")
+
+    assert gate.find_violations(tmp_path) == ["src/assets/copy.ts: not decodable as UTF-8"]
+
+
 # --- the defect this gate was written for -------------------------------------
 
 
