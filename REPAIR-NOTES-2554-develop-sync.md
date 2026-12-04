@@ -168,3 +168,109 @@ validator leak; and `checkHostedInstance` refuses unrecognized
 module@version/representation before rendering. The hosted `exact-debt-ledger`
 and all Quality checks were green at `85ec3e2d`; no ledger amendment was
 needed (no production code changed).
+
+## Round 5 (this round, job b5931fa72fc040e9afbc03a73d879f70): the preserved develop sync resolved
+
+Starting head `38950297b`; develop base for this evaluation `501a428e3`
+(#2669's merge, carrying the #2553 Project-tabs lane). The worktree held the
+in-progress merge of `origin/develop` with exactly one conflicted file:
+`packages/hive-conductor/frontend/src/api/types.gen.ts` — the branch's
+granular composition routes (resize / widget-data) meeting develop's
+workspace-Project routes (list/get/create/rename/children/lineage/root).
+All backend and frontend source files auto-merged cleanly; `git status`
+confirmed every other path staged.
+
+1. **Conflict resolved by regeneration, not hand-merge.** Exported the
+   MERGED backend's OpenAPI document (`create_app().openapi()`; 282 paths,
+   164 schemas) and regenerated the file with the pinned generator
+   (openapi-typescript 7.13.0). Set-compared against HEAD before committing:
+   **0 paths, 0 operations, 0 schemas lost; additions are exactly develop's
+   workspace-projects surface** (5 paths, 7 operations,
+   `CreateProjectBody`/`Project`/`RenameProjectBody`). The retired
+   `ProjectAdaptiveComposeBody` stays retired — nothing in the merged tree
+   references it (no surviving operation, no frontend import).
+2. **Generator-fidelity correction (912b23e0).** The first regeneration used
+   a hand-rolled export whose key order follows route registration; CI's
+   gen-diff regenerates from `scripts/dump-hive-openapi.py`, which sorts keys
+   for byte-for-byte reproducibility (#1048). Re-generated from the canonical
+   dump — content identical, ordering canonical — and proved CI's exact
+   check: `dump-hive-openapi.py` + `npm run gen:api` + `git diff --exit-code`
+   → clean. Lesson recorded: the dump script is the only legitimate source
+   for this file; hand exports drift the moment key order matters.
+3. **One e2e repair the sync exposed (f075dfda).** The merged #2553 tab strip
+   reads `/projects/root` + `/children` at shell level under a shape guard;
+   this branch's `composition-runtime.spec.ts` predates it and its inert
+   catch-all stub answered `[]`, which `lib/projects` correctly refuses as a
+   malformed read — the strip's honest error alert then collided with Home's
+   Retry in the offline-layout test's page-level locator (strict-mode
+   violation; the only e2e failure of the merged suite, 265 passed / 1
+   failed). Fix is in the stub, not the product: register both reads with
+   canonical shapes after the catch-all, restoring the spec's header
+   contract ("every response is registered below, no backend or real
+   credentials are used"). Both Retry surfaces are honest states doing their
+   job; neither was touched.
+
+### Round-5 gate evidence (all executed locally at f075dfda)
+
+- Backend suite (the `coverage-hive` producer command verbatim):
+  `coverage run --branch --source=packages/hive-conductor/backend -m pytest
+  packages/hive-conductor/backend/tests --timeout=30 -q` → **5018 passed,
+  120 skipped** (Round 4's 5007 + develop's 11 `test_workspace_project_routes`
+  tests arriving with the sync);
+- Diff-coverage gate, CI's invocation shape:
+  `check-diff-coverage.py coverage.xml --base origin/develop` → **ok: every
+  measured file this change touches ≥ 90% lines / ≥ 80% branch arcs** (10
+  changed files measured, 7 test files exempt);
+- exact-debt-ledger: `check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'` → **1208 reviewed → 1208
+  findings, exact match** vs base `501a428e`; exit 0. No ledger amendment
+  needed — the merge changed no banked identity.
+- `check-shipped-surface-truth.py` → matrix complete; `check-suite-inventory.py
+  --suite packages/hive-conductor/backend/tests` → ok (5138 unique identities);
+  `check-frontend-api-routes.py` → 203 call sites resolve to 289 routes;
+  `check-api-route-contracts.py` → OK (342 handlers, 0 canned);
+- ruff check → clean; ruff format --check → clean (7711 files);
+- Frontend: `tsc -p tsconfig.json --noEmit` → exit 0; types.gen.ts gen-diff
+  → clean (CI-exact, see above);
+- **hive-conductor-e2e-ui: `docker compose -f docker-compose.test.yml --profile
+  test up --build --abort-on-container-exit --exit-code-from e2e-tests` →
+  266 passed, 1 flaky (dag-builder unmount cleanup, passed on retry), exit 0**
+  after the f075dfda stub fix; stack torn down afterwards.
+
+### Acceptance status at f075dfda (all five criteria)
+
+- **Reuse/generalize, no parallel authoritative store** → `services/project_composition.py`
+  delegates every layout op to `services.home_layouts` via
+  `CompositionScope(host="project", ...)` (no `project_layouts` store remains);
+  `test_the_project_layout_lives_in_the_one_home_layouts_store` proves a
+  Project write lands in the one store; `test_add_mints_a_typed_instance_id_and_persists_module_identity`
+  pins typed ids + module/version; `test_every_control_is_revision_checked`
+  pins the revision contract.
+- **Shared renderer + granular controls + durable conflicts/restart** →
+  `CompositionRenderer` is scope-parameterized (`scope.host`/`workspaceId`/
+  `projectId`), mounted by Home and ready for Project hosts (#1048 owns
+  consumption, per the issue DoD); add/configure/move/resize/remove/pin +
+  widget-data routes exist for both hosts (`routes/composition.py`);
+  `test_two_projects_hold_independent_compositions_in_the_same_store`,
+  `test_a_stale_revision_is_refused_with_the_stored_state_and_is_recoverable`,
+  `test_a_project_composition_survives_a_real_sqlite_restart` (real SQLite
+  close/reopen) and the e2e durable-controls spec pin the rest.
+- **Pinned-widget authority** → `compose_adaptive_scope` refuses pinned
+  payloads, rewrites and 100%-pinned hosts, preserves pinned positions
+  byte-for-byte; pinned by `test_the_agent_cannot_move_resize_configure_remove_or_replace_a_pinned_instance`,
+  `test_pin_100_percent_refuses_and_pin_none_invites_compose_on_projects`
+  and three more compose-refusal tests.
+- **Honest states** → renderer ships loading/ok/denied/unavailable/empty/
+  offline (`data-testid` per state); the e2e suite pins ok/denied/
+  unknown-module/offline-read/retry, and backend widget-data tests pin
+  authorization refusals.
+- **Real widgets, two Projects, duplicates over one resource** → service
+  level: `test_two_projects_hold_independent_compositions_in_the_same_store`
+  (goal-card + backlog-card, two Projects, one store); browser level: the
+  e2e spec's stored composition hosts two goal-card instances over two
+  resources and two backlog-card duplicates over ONE canonical resource.
+- "Shared vs personal layout follows contract #2551" → host-shared by
+  documented decision (`home_layouts.py` module docstring): personal-vs-shared
+  is #2551's undecided call and the runtime refuses to invent a
+  principal-keyed authority until it lands. Recorded as the reconciliation
+  the scope rules require; nothing on the branch preempts #2551.
