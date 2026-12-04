@@ -124,3 +124,47 @@ again:
 
 The Round-2 residual bullets below are historical; the dual store and the
 disjoint vocabularies they describe no longer exist in the tree.
+
+## Round 4 (this round, job 65058e7553b347d38d01f03cadc7b58b): hosted coverage gate repaired
+
+Starting head `85ec3e2d` (the develop `6d23cdcf` merge already landed on the
+branch; PR #2665 base now `6d23cdcf`). The named failing gate from the last
+merge-queue evaluation — `Coverage gate (publish-set floor + diff coverage)`
+at head `64345416b`, job 144854047165 — failed in its LAST step
+(`check-diff-coverage.py`), not the floor: the fetched log names four
+composition-runtime files below the per-file floors against the then-base
+`41a75f853`. All four are new files or wholly-new blocks, so the same line
+sets are in scope against the new base. Every uncovered line is an
+honest-failure contract point #2554 demands, so the repair is tests, not
+exemptions: 12 new tests (`1129ee627`; inventory delta in
+`docs/testing/inventory-notes/auto-2554-diff-coverage-repair.md`).
+
+Proof at this head, CI-exact commands:
+
+- `coverage run --branch --source=packages/hive-conductor/backend -m pytest
+  packages/hive-conductor/backend/tests --timeout=30 -q` → **5007 passed,
+  120 skipped** (the `coverage-hive` producer command verbatim);
+- `coverage xml` + `scripts/check-diff-coverage.py coverage.xml --base
+  6d23cdcf` → **ok: every measured file ≥ 90% lines / ≥ 80% branch arcs**
+  (previously: FAIL with the four files named above);
+- driver battery: ruff check clean, ruff format clean, targeted composition
+  suites **178 passed**, `check-suite-inventory.py --suite
+  packages/hive-conductor/backend/tests` → **ok (5127 = 5115 + 12)**.
+
+The publish-set floor is not perturbed: the phase-1 producers measure only
+the maistro publish trees (core/canvas/evolve/rsi/bootstrap), and this round
+adds test files under `packages/hive-conductor/backend/tests`, outside every
+measured tree — no production line changed (`git diff --stat` against
+`85ec3e2d`: two test files + one inventory note).
+
+Acceptance spot-checks re-verified at this head (deep-review residuals from
+the Codex review at `41b0a41aa` — all six already resolved in the tree):
+pinned positions survive a compose byte-for-byte
+(`compose_adaptive_scope` free-slot assignment); `HomeRegionBody` accepts
+module/module_version/representation/config; the renderer renders saved note
+text; the backlog reader confines answers to the requested Workspace;
+`add_region` answers a full composition with `LayoutError` (422), not a
+validator leak; and `checkHostedInstance` refuses unrecognized
+module@version/representation before rendering. The hosted `exact-debt-ledger`
+and all Quality checks were green at `85ec3e2d`; no ledger amendment was
+needed (no production code changed).
