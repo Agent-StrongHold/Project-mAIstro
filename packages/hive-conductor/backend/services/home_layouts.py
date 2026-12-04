@@ -721,6 +721,14 @@ def add_region(
         stored = _visible_for_write(scope_key)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
+        # Capacity is an ordinary refusal, not a crash: check here, before the
+        # one added instance would push the layout past `MAX_REGIONS`, so the
+        # add routes answer the existing 422 contract (`LayoutError`) instead
+        # of leaking the model validator's ValidationError as a 500.
+        if len(regions) >= MAX_REGIONS:
+            raise LayoutError(
+                f"the composition holds at most {MAX_REGIONS} regions; remove one first"
+            )
         if region.id in {r.id for r in regions}:
             raise LayoutError(f"duplicate region id {region.id!r}")
         if position is None:

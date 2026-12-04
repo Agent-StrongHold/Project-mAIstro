@@ -61,6 +61,42 @@ export const HOSTED_MODULE_LABELS: Record<string, string> = {
   note: "Note",
 };
 
+/** This build's module generation and the representations the renderer
+ * hosts, mirroring `composition_modules.VERSION` / `REPRESENTATIONS`. Kept
+ * alongside the labels mirror so rendering fails closed on the full stored
+ * identity (module, version, representation), not the id alone. */
+export const HOSTED_MODULE_VERSION = "1.0.0";
+export const HOSTED_MODULE_REPRESENTATIONS: readonly string[] = ["compact"];
+export const DEFAULT_REPRESENTATION = "compact";
+
+export type HostedInstance = { hosted: true } | { hosted: false; reason: string };
+
+/** The renderer's fail-closed identity check. A stored row without module
+ * identity keeps the explicit legacy fallback (its kind's default module);
+ * any row naming a module must match this build's hosted module id, version,
+ * and representation — a row from another build renders the unavailable
+ * state instead of silently rendering with the current implementation. */
+export function checkHostedInstance(region: HomeRegion): HostedInstance {
+  if (region.module == null) return { hosted: true };
+  if (HOSTED_MODULE_LABELS[region.module] == null) {
+    return { hosted: false, reason: `module ${region.module} is not available in this build` };
+  }
+  if (region.module_version !== HOSTED_MODULE_VERSION) {
+    return {
+      hosted: false,
+      reason: `module ${region.module} was saved for version ${region.module_version ?? "none"}, not this build's ${HOSTED_MODULE_VERSION}`,
+    };
+  }
+  const representation = region.representation ?? DEFAULT_REPRESENTATION;
+  if (!HOSTED_MODULE_REPRESENTATIONS.includes(representation)) {
+    return {
+      hosted: false,
+      reason: `module ${region.module} does not support representation ${representation} in this build`,
+    };
+  }
+  return { hosted: true };
+}
+
 /** Modules the Add control offers, in the order a user meets them. */
 export const ADDABLE_MODULES: { module_id: string; label: string }[] = [
   { module_id: "goal-list", label: "Goals" },

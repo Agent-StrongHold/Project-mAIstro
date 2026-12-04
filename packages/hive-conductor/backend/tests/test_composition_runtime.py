@@ -244,6 +244,19 @@ def test_add_refuses_out_of_contract_bindings_and_positions() -> None:
     assert [r.position for r in record.layout.regions] == [0, 1, 2]
 
 
+def test_add_into_a_full_composition_is_a_layout_refusal_not_a_validator_leak() -> None:
+    """`MAX_REGIONS` is an ordinary capacity refusal: `add_region` checks the
+    stored count before it constructs the layout, so the add routes' existing
+    `LayoutError` handling answers the 422 contract instead of the model
+    validator's `ValidationError` surfacing as a 500."""
+    full = HomeLayout(regions=[_region(f"r{i}") for i in range(home_layouts.MAX_REGIONS)])
+    home_layouts.save_composition(_home("ws-full"), full)
+    stored = home_layouts.load_scope(_home("ws-full"))
+    with pytest.raises(LayoutError, match="at most"):
+        home_layouts.add_region(_home("ws-full"), module="note")
+    assert home_layouts.load_scope(_home("ws-full")).revision == stored.revision
+
+
 # --- The granular controls ----------------------------------------------------
 
 

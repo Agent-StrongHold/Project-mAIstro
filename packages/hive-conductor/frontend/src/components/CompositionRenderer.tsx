@@ -23,8 +23,8 @@ import { ApiError, apiGet } from "../lib/api";
 import type { HomeProjectionSection, HomeRegion } from "../lib/home";
 import type { CompositionScope, WidgetData } from "../lib/composition";
 import {
+  checkHostedInstance,
   configFieldsFor,
-  HOSTED_MODULE_LABELS,
   moduleForRegion,
   regionTitle,
   widgetDataPath,
@@ -266,7 +266,12 @@ export function CompositionRenderer({
       {regions.map((region, index) => {
         // A module this build does not host renders an honest unavailable
         // state below; the title falls back to the raw module id.
-        const known = region.module == null || HOSTED_MODULE_LABELS[region.module] != null;
+        // The full stored identity (module, version, representation) must
+        // resolve against this build's hosted table before the normal
+        // rendering branch; a mismatch renders the honest unavailable state
+        // below. Legacy rows without module identity keep the fallback.
+        const hosted = checkHostedInstance(region);
+        const known = hosted.hosted;
         const title = regionTitle(region);
         const section = sectionFor(sections, region.kind);
         const status = section?.status ?? "empty";
@@ -368,11 +373,11 @@ export function CompositionRenderer({
                 </p>
               )}
 
-              {/* An instance naming a module this build does not host says so
-                  instead of rendering a guess. */}
+              {/* An instance whose stored identity this build does not host
+                  says so instead of rendering a guess. */}
               {!known && (
                 <p style={{ margin: 0, color: "var(--pencil)", fontSize: 13 }} data-testid="widget-unknown-module">
-                  This widget's module ({region.module}) is not available in this build.
+                  This widget is not available in this build: {hosted.reason}.
                 </p>
               )}
 

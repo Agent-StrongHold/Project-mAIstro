@@ -894,6 +894,136 @@
       "effect_owner": "stores.home_layouts"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/regions",
+      "handler": "add_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one widget instance to the Workspace Home composition under the shared composition runtime (#2554); writer members only, revision-checked",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/regions/{region_id}/configure",
+      "handler": "configure_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one Home instance's module-validated configuration; pinned instances are refused for API and Agent alike (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/regions/{region_id}/move",
+      "handler": "move_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders one Home instance to a new ordinal position; pinned positions cannot be moved (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/home/regions/{region_id}/resize",
+      "handler": "resize_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resizes one Home instance within the closed size set; pinned instances are refused (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/home/regions/{region_id}",
+      "handler": "remove_home_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one Home widget instance; the bound canonical resource is untouched and pinned instances are refused (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition",
+      "handler": "save_project_composition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists one Project's durable composition under the same runtime and store as Home, with optimistic-concurrency revision; project-host authorization applies (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions",
+      "handler": "add_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "adds one widget instance to a Project's composition; writer members with project-host authorization only, revision-checked (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/configure",
+      "handler": "configure_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "replaces one Project instance's module-validated configuration; pinned instances are refused (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/move",
+      "handler": "move_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "reorders one Project instance; pinned positions cannot be moved (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin",
+      "handler": "pin_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists one Project instance's pinned flag; presentation only, the referenced resource is neither copied nor forked (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/resize",
+      "handler": "resize_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "resizes one Project instance within the closed size set; pinned instances are refused (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "DELETE",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}",
+      "handler": "remove_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "removes one Project widget instance; the bound canonical resource is untouched and pinned instances are refused (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/composition.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/adaptive/compose",
+      "handler": "compose_project_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "the Agent's write path for a Project composition: fills the unpinned space through the same service function as Home; pinned writes refused to Agent and API alike (#2554)",
+      "effect_owner": "stores.home_layouts"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/discovery.py",
       "method": "PUT",
       "route": "/{workspace_id}/discovery/config",
