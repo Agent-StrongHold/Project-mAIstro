@@ -82,6 +82,11 @@ services:
       # ever read it (#402): auth is API_KEYS + REQUIRE_AUTH. A credential-
       # looking variable with no reader only creates false confidence.
       - REQUIRE_AUTH=${REQUIRE_AUTH:-true}
+      # Build provenance for GET /health/version (#2673 AC-3): the deployer
+      # stamps the pinned build context's HEAD here, so a UAT session can cite
+      # what it tested. Unset stays honest ("unknown") — an optional var never
+      # fabricates an identity (#367).
+      - MAISTRO_BUILD_SHA=${MAISTRO_BUILD_SHA:-}
       - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
       - CI_WEBHOOK_SECRET=${CI_WEBHOOK_SECRET:-}
       - SANDBOX_NETWORK_DISABLED=true
