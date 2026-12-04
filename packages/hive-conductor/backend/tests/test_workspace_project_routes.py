@@ -17,7 +17,9 @@ rules; here we prove the door renders the canonical refusals correctly.
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
+from services import project_authority
 
 
 def _create_workspace(admin_client: TestClient, name: str = "Project tabs WS") -> str:
@@ -247,3 +249,26 @@ def test_root_rename_via_workspace_stays_one_identity(admin_client: TestClient) 
     assert renamed.status_code == 200
     root_after = _root(admin_client, ws)
     assert root_after["project_id"] == root_before["project_id"]
+
+
+def test_an_unexpected_store_failure_is_a_controlled_500(
+    admin_client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A store failure outside the refusal vocabulary renders as the generic 500.
+
+    `_serve` maps canonical refusals (404/409) to their own statuses; an
+    exception from outside that vocabulary must still be an answer the tab
+    surface can show — `project_refusal`'s generic detail — and must not
+    leak the underlying error's internals in the response body. The route
+    handler attaches the original exception server-side via the `from`
+    chain, so the traceback reaches the logs, not the client.
+    """
+
+    async def explode(workspace_id: str, principal_id: str) -> object:
+        raise RuntimeError("boom: internal store detail")
+
+    monkeypatch.setattr(project_authority, "root_project", explode)
+    refused = admin_client.get("/v1/workspaces/whatever/projects/root")
+    assert refused.status_code == 500
+    assert refused.json()["detail"] == "Project store request failed"
+    assert "boom" not in refused.text

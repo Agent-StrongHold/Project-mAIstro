@@ -50,9 +50,12 @@ async def _serve(op: Callable[[], Awaitable[_T]]) -> _T:
             detail="the canonical Project store is not reachable; try again shortly",
         ) from None
     except Exception as exc:
+        # One controlled answer for every refusal and failure: canonical
+        # denials carry their own status (404/409), and anything outside that
+        # vocabulary renders as `project_refusal`'s generic 500 — the detail
+        # never carries the underlying exception's internals, which stay in
+        # the server log via the `from` chain.
         refusal = project_authority.project_refusal(exc)
-        if refusal.status >= 500:
-            raise HTTPException(status_code=refusal.status, detail=refusal.detail) from exc
         raise HTTPException(status_code=refusal.status, detail=refusal.detail) from exc
 
 
