@@ -502,6 +502,14 @@ async def test_tools_refuse_without_a_turn_binding(
         None,
     )
     assert aimed["composed"] is False
+    # The preference tool has the same door: no admitted Project turn, no
+    # preference recording — the refusal names the missing context, not the
+    # module the model asked about.
+    preference = await chat_completion._tool_record_project_module_preference(
+        {"module": "goal-tracker", "preference": "more"}, "owner-1", None
+    )
+    assert preference["recorded"] is False
+    assert "no authorized Project context" in preference["error"]
 
 
 async def test_compose_tool_and_route_land_in_the_same_durable_row(
@@ -633,3 +641,304 @@ async def test_a_viewer_turn_cannot_compose(
         {"regions": [{"id": "x", "kind": "goals"}]}, "viewer-2", None
     )
     assert result["composed"] is False
+
+
+# ---------------------------------------------------------------------------
+# Refusal and degradation doors the diff gate measured
+# ---------------------------------------------------------------------------
+
+
+def test_the_canonical_key_refuses_malformed_ids() -> None:
+    """`:` is the namespace separator of the durable key: an id carrying one
+    (or an empty one) must be refused at the door, never mangled into a key
+    that collides with another Project's row."""
+    assert project_composition._key("ws-9", "proj-9") == "ws-9:proj-9"
+    for workspace_id, project_id in (
+        ("ws-9", "evil:proj"),
+        ("ws:evil", "proj-9"),
+        ("", "proj-9"),
+        ("ws-9", ""),
+        ("ws-9", "   "),
+    ):
+        with pytest.raises(ValueError):
+            project_composition._key(workspace_id, project_id)
+
+
+def test_project_store_prefers_the_container_then_the_canonical_fallback(
+    monkeypatch: pytest.MonkeyPatch, scoped_projects: tuple[Any, Any]
+) -> None:
+    """The store paired with the Workspace authority: the embedded engine's
+    Container store when one is published, the canonical fallback otherwise —
+    and a not-started engine degrades to the fallback instead of raising."""
+    from types import SimpleNamespace
+
+    import services.engine as engine_module
+
+    _workspaces, projects = scoped_projects
+    fake_engine = SimpleNamespace(
+        _agent_port=SimpleNamespace(container=SimpleNamespace(project_scope_store=projects))
+    )
+    monkeypatch.setattr(engine_module, "get_engine", lambda: fake_engine)
+    assert project_composition._project_store() is projects
+
+    def _not_started() -> Any:
+        raise RuntimeError("EngineService not started — call start_engine() at app lifespan")
+
+    monkeypatch.setattr(engine_module, "get_engine", _not_started)
+    assert project_composition._project_store() is projects
+
+
+async def test_authorize_denies_when_no_project_store_is_wired(
+    monkeypatch: pytest.MonkeyPatch, scoped_projects: tuple[Any, Any]
+) -> None:
+    """A deployment with no Project scope at all denies every composition —
+    even for a member of a real Workspace: no store, no answers."""
+    _workspaces, projects = scoped_projects
+    ws = await _workspace("owner-1", "no-store")
+    _root(projects, ws)
+    monkeypatch.setattr(project_composition, "_project_store", lambda: None)
+    with pytest.raises(project_composition.ProjectCompositionDenied):
+        await project_composition.authorize_composition("owner-1", ws, "proj-x")
+
+
+async def test_authorize_denies_when_the_store_rejects_the_lookup(
+    monkeypatch: pytest.MonkeyPatch, scoped_projects: tuple[Any, Any]
+) -> None:
+    """A store that answers a lookup with an error is the same "not found"
+    as an absent row: the denial is raised from it, never leaked."""
+    _workspaces, projects = scoped_projects
+    ws = await _workspace("owner-1", "rejecting-store")
+    root = _root(projects, ws)
+
+    class _RejectingStore:
+        def __init__(self, exc: type[Exception]) -> None:
+            self._exc = exc
+
+        async def get(self, project_id: str) -> Any:
+            raise self._exc(project_id)
+
+    for exc in (KeyError, ValueError):
+        monkeypatch.setattr(project_composition, "_project_store", lambda e=exc: _RejectingStore(e))
+        with pytest.raises(project_composition.ProjectCompositionDenied):
+            await project_composition.authorize_composition("owner-1", ws, root)
+
+
+def test_an_unreadable_saved_layout_degrades_to_empty() -> None:
+    """A corrupted durable row is a preference loss, not a broken Project tab:
+    the read serves empty and says so, instead of raising out of the read."""
+    project_composition.layout_store["ws-corrupt:proj-corrupt"] = {"revision": "not-an-int"}
+    record = project_composition.load("ws-corrupt", "proj-corrupt")
+    assert record.revision == 0
+    assert record.layout.regions == []
+
+
+def test_a_refused_write_is_a_persistence_failure_not_a_silent_ok(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When the durable store refuses the write, the caller learns the save
+    failed — a 200-with-nothing-stored is the one unacceptable answer."""
+
+    class _RefusingStore(dict):
+        def __setitem__(self, key: str, value: Any) -> None:
+            raise OSError("simulated store refusal")
+
+    monkeypatch.setattr(project_composition, "_store", lambda: _RefusingStore())
+    with pytest.raises(project_composition.LayoutPersistenceError, match="refused the write"):
+        project_composition.save_layout("ws-ref", "proj-ref", HomeLayout(regions=[_region("r1")]))
+
+
+def test_read_back_refuses_a_durable_row_that_diverged(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The write is confirmed against the durable layer, not the cache dict:
+    a row that settles at a different revision fails the save instead of
+    reporting success for a state nobody stored."""
+    import json
+    from datetime import UTC, datetime
+
+    class _DivergentBackend:
+        _state = None
+
+        def get_raw(self, store_name: str, key: str) -> str:
+            return json.dumps(
+                {
+                    "schema_version": project_composition.SCHEMA_VERSION,
+                    "revision": 99,
+                    "updated_at": datetime.now(UTC).isoformat(),
+                    "layout": {"regions": []},
+                }
+            )
+
+    monkeypatch.setattr(project_composition, "_backend", lambda store: _DivergentBackend())
+    with pytest.raises(project_composition.LayoutPersistenceError, match="read back at revision"):
+        project_composition.save_layout("ws-rb", "proj-rb", HomeLayout())
+
+
+def test_the_durable_document_decoder_degrades_to_empty() -> None:
+    """Backend documents are decoded defensively: absent, empty, malformed
+    JSON, and a well-formed document for another schema all serve empty."""
+    for document in (None, "", "{not json", '{"revision": "not-an-int"}'):
+        record = project_composition._from_document(document, "ws-d:proj-d")
+        assert record.revision == 0
+        assert record.layout.regions == []
+
+
+def test_pin_honors_the_revision_and_refuses_an_unknown_region() -> None:
+    """The smallest user operation carries the same concurrency discipline as
+    a full save: a stale `expected_revision` conflicts, and pinning a region
+    the composition does not hold is an error, not a silent no-op."""
+    ws, project = "ws-pin4", "proj-pin4"
+    first = project_composition.save_layout(ws, project, HomeLayout(regions=[_region("r1")]))
+    with pytest.raises(LayoutConflictError):
+        project_composition.set_region_pinned(ws, project, "r1", pinned=True, expected_revision=0)
+    with pytest.raises(LayoutError, match="no region"):
+        project_composition.set_region_pinned(ws, project, "ghost", pinned=True)
+    pinned = project_composition.set_region_pinned(
+        ws, project, "r1", pinned=True, expected_revision=first.revision
+    )
+    assert next(r for r in pinned.layout.regions if r.id == "r1").pinned is True
+
+
+async def test_context_reports_canonical_resources_and_survives_a_refusing_store(
+    monkeypatch: pytest.MonkeyPatch, scoped_projects: tuple[Any, Any]
+) -> None:
+    """The context carries canonical resource *references* from this Project's
+    scope; a store that refuses the visibility read contributes nothing —
+    the context still builds, empty of resources, never half-built."""
+    from maistro.projects.scope import ProjectScopedResource
+
+    _workspaces, projects = scoped_projects
+    ws = await _workspace("owner-1", "ctx-res")
+    root = _root(projects, ws)
+    resource = ProjectScopedResource(
+        resource_id="goal-7", workspace_id=ws, project_id=root, resource_type="goal"
+    )
+
+    class _StoreShim:
+        def __init__(self, rows: list[Any], refuse: bool) -> None:
+            self._rows = rows
+            self._refuse = refuse
+
+        async def get(self, project_id: str) -> Any:
+            return await projects.get(project_id)
+
+        async def visible_resources(self, project_id: str) -> list[Any]:
+            if self._refuse:
+                raise KeyError(project_id)
+            return self._rows
+
+    monkeypatch.setattr(
+        project_composition, "_project_store", lambda: _StoreShim([resource], refuse=False)
+    )
+    context = await project_composition.composition_context("owner-1", ws, root)
+    assert context.resources == [
+        {"resource_id": "goal-7", "resource_type": "goal", "project_id": root}
+    ]
+
+    monkeypatch.setattr(project_composition, "_project_store", lambda: _StoreShim([], refuse=True))
+    refused = await project_composition.composition_context("owner-1", ws, root)
+    assert refused.resources == []
+    assert refused.revision == context.revision
+
+
+def test_the_request_project_id_binding_reads_only_a_clean_id() -> None:
+    """The Project a turn is about comes off the request when the caller names
+    a clean one (stripped); absent, whitespace, wrong type, or a
+    namespace-carrying id binds nothing — None, never something surprising.
+    This is the admission-side twin of `_turn_project_id`, and like its
+    Workspace twin it exercises the real `extra="allow"` schema."""
+    from models.schemas import ChatCompletionRequest
+    from services.chat_completion import _request_project_id
+
+    def _request(**extra: Any) -> ChatCompletionRequest:
+        return ChatCompletionRequest(messages=[{"role": "user", "content": "hi"}], **extra)
+
+    assert _request_project_id(_request(project_id="  proj-7 ")) == "proj-7"
+    assert _request_project_id(_request()) is None
+    assert _request_project_id(_request(project_id="   ")) is None
+    assert _request_project_id(_request(project_id=42)) is None
+    assert _request_project_id(_request(project_id="ws:proj")) is None
+
+
+async def test_compose_tool_refuses_malformed_payloads_before_any_write(
+    bound_turn: tuple[str, str],
+) -> None:
+    """Payload validation happens in the tool, before the service is asked to
+    save anything: a non-list `regions`, a non-object entry, a region that
+    fails the schema, and a hallucinated module each get a named refusal —
+    and the Project's stored composition is untouched by all of them."""
+    from services import chat_completion
+
+    ws, root = bound_turn
+    not_a_list = await chat_completion._tool_compose_project_adaptive(
+        {"regions": "give me the goals widget"}, "owner-1", None
+    )
+    assert not_a_list == {"composed": False, "error": "regions must be a list"}
+
+    non_object = await chat_completion._tool_compose_project_adaptive(
+        {"regions": [42]}, "owner-1", None
+    )
+    assert non_object["composed"] is False
+    assert "region payload rejected" in non_object["error"]
+    assert "each region must be an object" in non_object["error"]
+
+    bad_schema = await chat_completion._tool_compose_project_adaptive(
+        {"regions": [{"id": "x", "kind": "not-a-region-kind"}]}, "owner-1", None
+    )
+    assert bad_schema["composed"] is False
+    assert "region payload rejected" in bad_schema["error"]
+
+    hallucinated = await chat_completion._tool_compose_project_adaptive(
+        {"regions": [{"id": "x", "kind": "goals", "module": "hallucinated-module"}]},
+        "owner-1",
+        None,
+    )
+    assert hallucinated["composed"] is False
+    assert hallucinated["error"].startswith("the composition was not saved")
+
+    assert project_composition.load(ws, root).revision == 0
+
+
+async def test_a_turn_outside_the_callers_membership_is_not_found(
+    bound_turn: tuple[str, str],
+) -> None:
+    """The turn's binding is a claim about scope, not proof of access: a
+    caller the bound Workspace does not know gets the same "project not
+    found" a missing Project gets — no existence oracle through the tools —
+    and so does a binding whose id carries the namespace separator."""
+    from services import chat_completion
+
+    for caller in ("stranger-9", "owner-2"):
+        context = await chat_completion._tool_project_composition_context({}, caller, None)
+        assert context == {"ok": False, "error": "project not found"}
+        compose = await chat_completion._tool_compose_project_adaptive(
+            {"regions": []}, caller, None
+        )
+        assert compose == {"composed": False, "error": "project not found"}
+
+    chat_completion._chat_project_id.set("ws:proj")
+    mangled = await chat_completion._tool_project_composition_context({}, "owner-1", None)
+    assert mangled == {"ok": False, "error": "project not found"}
+
+
+async def test_a_viewer_turn_cannot_record_preferences(
+    monkeypatch: pytest.MonkeyPatch, scoped_projects: tuple[Any, Any]
+) -> None:
+    """Preferences shape what the Agent composes next: a read-only member's
+    preference tool is refused exactly like their compose — same door, same
+    answer, nothing recorded."""
+    from services import chat_completion
+
+    _workspaces, projects = scoped_projects
+    ws = await _workspace("owner-1", "viewer-ws-pref", extra_members={"viewer-3": "viewer"})
+    root = _root(projects, ws)
+    chat_completion._chat_workspace_id.set(ws)
+    chat_completion._chat_project_id.set(root)
+    result = await chat_completion._tool_record_project_module_preference(
+        {"module": "goal-tracker", "preference": "more"}, "viewer-3", None
+    )
+    assert result == {
+        "recorded": False,
+        "error": "read-only Workspace members cannot change Project composition",
+    }
+    assert project_composition.module_preferences(ws, root) == {}

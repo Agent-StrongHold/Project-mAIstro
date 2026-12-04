@@ -228,3 +228,15 @@ def test_a_turn_bound_to_project_a_never_touches_project_b(
         "answer", "run-1", _turn_project_id(_request({"project_id": project_a}))
     )
     assert frame["project_id"] == project_a
+
+
+def test_get_session_workspace_answers_the_row_and_none_for_a_missing_id(
+    scoped_canonical: None,
+) -> None:
+    """The read-only seam `routes.chat` consults before recording Project
+    scope: the Workspace of the session's own durable row, or None when the
+    id names no row — never a guess from another session."""
+    ws = _workspace("gw-ws")
+    session = _session("owner-1", ws)
+    assert conversation_sessions.get_session_workspace(session) == ws
+    assert conversation_sessions.get_session_workspace("no-such-session") is None

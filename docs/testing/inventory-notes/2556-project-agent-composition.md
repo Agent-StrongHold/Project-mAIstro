@@ -1,13 +1,13 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +61
+  packages/hive-conductor/backend/tests: +76
 ---
 
 # 2556 Project composition — the persistent Agent composes Project widgets
 
 Adds the Project-scoped composition authority (#2556) and its tests. The
-measured delta is **+61 node IDs** in `packages/hive-conductor/backend/tests`
-(4932 → 4993, collected with the suite's own CI recipe: bare
+measured delta is **+76 node IDs** in `packages/hive-conductor/backend/tests`
+(4932 → 5008, collected with the suite's own CI recipe: bare
 `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 python3 -m pytest
 packages/hive-conductor/backend/tests --collect-only -q`).
 
@@ -26,7 +26,7 @@ head, and after re-syncing, the identical full gate passes here. The
 not reproducible as a property of either commit; do not cite them as drift
 without re-checking venv state first.
 
-## What the 61 node IDs cover
+## What the 76 node IDs cover
 
 Two of them postdate the first draft of this note and bring it from +59 to
 +61:
@@ -50,7 +50,7 @@ Two of them postdate the first draft of this note and bring it from +59 to
 
 Four seams, one per acceptance surface of #2556:
 
-- `tests/test_project_composition.py` (24) — the Project-scoped composition
+- `tests/test_project_composition.py` (38) — the Project-scoped composition
   service: (Workspace, Project) keying with no cross-Project leakage;
   empty-when-untouched Projects; revision conflicts explicit and recoverable;
   the Agent composing only unpinned space (pinned payload, pinned overlap,
@@ -61,20 +61,32 @@ Four seams, one per acceptance surface of #2556:
   foreign-Workspace Project are one denial; viewer reads, cannot write); the
   composition context carrying this Project only; and the chat tools bound to
   the turn's Project context — never a model argument — with parity against
-  the HTTP route.
+  the HTTP route. The CI-repair round adds the refusal/degradation doors the
+  diff gate measured: the canonical-key id door, the store resolution order
+  (Container store first, canonical fallback, not-started engine degrades),
+  authorization denial when no store is wired or the store rejects the
+  lookup, unreadable layout rows and backend documents degrading to empty
+  instead of raising, a refused write and a diverged read-back failing the
+  save, the pin door's revision and unknown-region refusals, the context's
+  canonical resource references (and a refusing store contributing none),
+  the admission-side `_request_project_id` clean-id contract, and the
+  tool-level malformed-payload / non-member / viewer refusals with nothing
+  written.
 - `tests/test_project_widget_routes.py` (11) — the HTTP door: anonymous 401,
   non-member/missing/foreign all 404 (no existence oracle), viewer 403 on
   every write, revision-checked saves whose 409 carries the stored revision to
   retry against, pin as a presentation-only operation the Agent then cannot
   rewrite, preferences recorded and validated through the same service, and
   route+tool parity in one durable row.
-- `tests/test_chat_session_project_scope.py` (7) — the durable session's
+- `tests/test_chat_session_project_scope.py` (8) — the durable session's
   Project scope: quick chat and full conversation share one row; scope is set
   only for Projects the owner can compose; a switch updates the scope; rows
   from before the field existed keep loading; the turn's binding parses only
   clean ids; stream done-frames carry the binding; and a turn bound to
   Project A composes A only, even after the session switched to B — the
-  late-frame isolation the issue names.
+  late-frame isolation the issue names. The repair round adds the
+  `get_session_workspace` seam contract: the row's own Workspace, or None
+  for an id that names no session.
 - `tests/test_auth_middleware.py` (+18) — the review round's regression lock
   for the app-gate carve-out (`services/authorization.py`):
   `TestPerMemberPresentationCarveout` pins that exactly the PUT/POST shapes of
