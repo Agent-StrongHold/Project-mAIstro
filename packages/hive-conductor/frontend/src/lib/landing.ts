@@ -4,7 +4,14 @@
  * Stored under `preferences.*` so UI, PATCH /v1/profile, and chat
  * `profile_set` share one durable owner. Fresh accounts with no preference
  * land on Workspace Home with balanced restore aggressiveness.
+ *
+ * Project deep links (#2553) are restore-eligible surfaces but never a
+ * pinnable default landing: Home is Workspace-level, and a Project is not
+ * a subsystem destination. Recency carries the last Project in the same
+ * `hive_last_surface` blob — there is no second preference store.
  */
+
+import { isProjectPath } from "./projects";
 
 export const LANDING_PREF_KEY = "workspace_default_landing";
 export const RESTORE_PREF_KEY = "workspace_restore_aggressiveness";
@@ -107,13 +114,24 @@ export type RestoreDecision = {
   reason: "restore" | "default" | "off" | "stale" | "invalid";
 };
 
-/** Normalize a recorded path into a restore-eligible surface, or null. */
+/** Normalize a recorded path into a restore-eligible surface, or null.
+ *
+ * Two shapes restore: the fixed flat surfaces, and a canonical Project
+ * deep link `/w/{workspaceId}/p/{projectId}` (#2553) matched by strict id
+ * shape — a stale or hand-edited blob can never smuggle in a traversal or
+ * an invented id, and a path saved in an old format (flat surfaces) keeps
+ * working unchanged. Project authorization is re-checked on arrival by the
+ * Project host: restore opens the link; the canonical store decides whether
+ * it resolves.
+ */
 export function normalizeRestorePath(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const bare = raw.trim().split(/[?#]/, 1)[0] ?? "";
   if (!bare.startsWith("/") || bare.includes("//") || bare.includes("..")) return null;
-  if (!RESTORE_SURFACES.has(bare)) return null;
-  return bare;
+  if (RESTORE_SURFACES.has(bare)) return bare;
+  // Project deep links: shape-checked here, authorization-checked on arrival.
+  if (isProjectPath(bare)) return bare;
+  return null;
 }
 
 /**

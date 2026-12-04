@@ -8,6 +8,7 @@ import { useAuthorization } from "../context/AuthorizationContext";
 import { AppearanceToggle } from "./AppearanceToggle";
 import { DegradedBanner } from "./DegradedBanner";
 import { WorkspaceTabs } from "./WorkspaceTabs";
+import { ProjectTabs } from "./ProjectTabs";
 import { WorkspaceShare } from "./WorkspaceShare";
 import { WorkspaceAgentPersonaControl } from "./WorkspaceAgentPersona";
 import { WorkspaceToolBindings } from "./WorkspaceToolBindings";
@@ -313,6 +314,9 @@ export function AppShell({ children }: { children?: ReactNode }) {
         <LandingSuggestionBanner />
         <div className="workspace-toolbar">
           <WorkspaceTabs />
+          {/* #2553: canonical Project tabs — the primary Project navigation,
+              distinct from the Workspace selector above it. */}
+          <ProjectTabs />
           <WorkspaceShare />
           <WorkspaceAgentPersonaControl />
           <WorkspaceToolBindings />

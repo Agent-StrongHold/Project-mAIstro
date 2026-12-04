@@ -73,7 +73,12 @@ def test_airtable_records_reuse_cached_response_until_refresh() -> None:
 
     from maistro.http import override_transport
 
-    airtable_cache.clear_airtable_cache()
+    # The module-global cache is shared across the whole test process; another
+    # test may have seeded an entry for this base/table key. Clear it directly
+    # (the public `clear_airtable_cache` helper was removed as vulture-flagged
+    # dead src code) so the call-count assertions below observe exactly this
+    # test's own miss, reuse, and forced refresh.
+    airtable_cache._AIRTABLE_CACHE.clear()
 
     async def run() -> None:
         first = await airtable_cache.get_airtable_records_json(

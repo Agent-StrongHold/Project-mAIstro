@@ -69,6 +69,7 @@ to `/capabilities`.
 | `/profile` | Profile | Drawer user chip (`NavLink` on the signed-in username) | PROJECT → settings service | #1050 |
 | `/docs` | Documentation | `helpHref="/docs#…"` contextual link rendered by `PageHeader` on most pages (Schedules, Attention, Quotas, Audit, Containers, Missions, Settings, CLI) | RETIRE (M3) | cutover plan §5 |
 | `/decks` | Deck Builder | Embedded editor inside Design Studio (deck mode → "Open Deck editor"); the standalone route is the deep link to the same editor | KEEP (own lane) | #286, #773, #95 |
+| `/w/:workspaceId/p/:projectId` | Project host (canonical Project tabs) | The Workspace toolbar's Project tab strip, shared deep links, and #1050 recent-return restore — deliberately no global capability rail; the host resolves the pair against the canonical Project store or refuses | KEEP | #2553 (M3-E) |
 
 ## Intentionally URL-only surfaces (documented exception)
 
