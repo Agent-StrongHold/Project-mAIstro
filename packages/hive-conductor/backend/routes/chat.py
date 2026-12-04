@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -294,13 +294,64 @@ def _conversation_messages(req: ChatCompletionRequest) -> list[dict]:
 
 async def _admit(req: ChatCompletionRequest, request: Request, messages: list[dict]):
     extra = req.model_extra or {}
-    return await admit_turn(
+    turn = await admit_turn(
         request,
         messages,
         workspace_id=extra.get("workspace_id"),
         session_id=extra.get("session_id"),
         turn_id=extra.get("turn_id"),
     )
+    # Record the session's current Project scope (#2556) once the turn is
+    # admitted. Fail closed: a Project the caller cannot compose leaves the
+    # prior scope untouched (`set_project_scope` returns False) — the same
+    # refusal the composition routes give, so a session can never end up
+    # attached to a Project its owner cannot see. Quick chat and full
+    # conversation both pass through here, so both surfaces record scope in
+    # the same durable session row. The scope set runs only when the caller
+    # named a Workspace the session actually lives in: admission may have
+    # resolved the named Workspace to the caller's default, and scope-setting
+    # must not turn an admitted turn into a 404.
+    raw_project = extra.get("project_id")
+    raw_workspace = extra.get("workspace_id")
+    if (
+        turn.session_id
+        and isinstance(raw_project, str)
+        and raw_project.strip()
+        and isinstance(raw_workspace, str)
+        and raw_workspace.strip()
+        and (await conversation_sessions.get_session_workspace(turn.session_id))
+        == raw_workspace.strip()
+    ):
+        await conversation_sessions.set_project_scope(
+            user_id_from_request(request),
+            turn.session_id,
+            raw_workspace.strip(),
+            raw_project.strip(),
+        )
+    return turn
+
+
+def _turn_project_id(req: ChatCompletionRequest) -> str | None:
+    """The Project this streaming turn was admitted under (#2556).
+
+    Stamped into every frame of the stream, so a client that switches Projects
+    mid-stream can identify — and drop — late frames that belong to the
+    Project just left. The binding is fixed before the stream starts: a
+    switch cannot reattribute the in-flight turn.
+    """
+    extra = req.model_extra or {}
+    raw = extra.get("project_id")
+    if isinstance(raw, str) and raw.strip() and ":" not in raw:
+        return raw.strip()
+    return None
+
+
+def _done_event_data(content: str, run_id: str, project_id: str | None) -> dict[str, Any]:
+    """One final frame's payload, carrying the turn's Project binding."""
+    data: dict[str, Any] = {"type": "done", "content": content, "run_id": run_id}
+    if project_id:
+        data["project_id"] = project_id
+    return data
 
 
 def _model_call(turn: AdmittedTurn, req: ChatCompletionRequest, messages: list[dict]):
@@ -389,6 +440,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
     messages = _conversation_messages(req)
     turn = await _admit(req, request, messages)
     run_id = turn.run.run_id
+    project_binding = _turn_project_id(req)
 
     started = False
 
@@ -399,10 +451,10 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             result = await execute_turn(turn, messages, _model_call(turn, req, messages))
             choice = (result.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content") or ""
-            yield f"data: {json.dumps({'type': 'done', 'content': content, 'run_id': run_id})}\n\n"
+            yield f"data: {json.dumps(_done_event_data(content, run_id, project_binding))}\n\n"
         except Exception as exc:
             content = f"Error: {type(exc).__name__}"
-            yield f"data: {json.dumps({'type': 'done', 'content': content, 'run_id': run_id})}\n\n"
+            yield f"data: {json.dumps(_done_event_data(content, run_id, project_binding))}\n\n"
 
     async def on_finished() -> None:
         if not started:

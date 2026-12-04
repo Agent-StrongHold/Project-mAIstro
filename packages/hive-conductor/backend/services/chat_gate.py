@@ -276,6 +276,14 @@ TOOL_EFFECTS: dict[str, str] = {
     # other preference writes.
     "compose_home_adaptive": TOOL_EFFECT_MUTATE,
     "dismiss_home_adaptive": TOOL_EFFECT_MUTATE,
+    # Project composition (#2556): the context tool only reads the Project's
+    # manifest, layout, and recorded preferences; composing and recording a
+    # module preference both write durable Project state through the canonical
+    # services, so they are mutations with the same authorization bar as the
+    # Home tools above.
+    "project_composition_context": TOOL_EFFECT_READ,
+    "compose_project_adaptive": TOOL_EFFECT_MUTATE,
+    "record_project_module_preference": TOOL_EFFECT_MUTATE,
     # destroy — privileged effect, approval independent of the model required
     "remove_agent_button": TOOL_EFFECT_DESTROY,
     "memory_delete": TOOL_EFFECT_DESTROY,

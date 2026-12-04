@@ -37,6 +37,10 @@ EOF
 | **missing** | No counterpart on that surface at the evidence commit. |
 | **unknown** | Source cannot settle availability; an unresolved disposition or unverified owner is recorded. |
 
+## Reading the UI column under Project-first composition (ADR-120326-b51e, #2551)
+
+The owner's Project-first decision ([ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md)) makes canonical Projects the primary tabs/pages: no permanent subsystem destinations remain, and each row's Workspace-UI entry point becomes a contextual module/widget/tool entry inside a Project composition (per [SPEC-120326-b51f](../specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md) and the [module migration inventory](PROJECT-FIRST-MODULE-MIGRATION-INVENTORY.md)). The matrix below remains the traceability record of where each capability's entry point lives today and through which canonical authority it executes; its UI cells are re-pointed as the migration inventory lands, and retirement rows burn only under [WORKSPACE-RETIREMENT-DELETE-MAP.md](WORKSPACE-RETIREMENT-DELETE-MAP.md).
+
 ## The matrix
 
 Cell marker is the surface's state from the vocabulary above. "—" means the surface has no meaningful entry point for the row and none is claimed.
