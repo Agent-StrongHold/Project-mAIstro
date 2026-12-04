@@ -710,7 +710,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "cross-artifact consistency inspection (#779): runs the deterministic evaluator over the submitted frozen snapshot and returns the result contract; it proposes refinement, it never rewrites project state",
-      "truth_contract": "pure evaluation of the request body — no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
+      "truth_contract": "pure evaluation of the request body \u2014 no store access, no durable effect, no model call; the same evaluator the design.consistency_eval graph node runs inside a Run"
     },
     {
       "source": "packages/hive-conductor/backend/routes/design.py",
@@ -945,16 +945,6 @@
     },
     {
       "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "PUT",
-      "route": "/{workspace_id}/projects/{project_id}/composition",
-      "handler": "save_project_composition",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists one Project's durable composition under the same runtime and store as Home, with optimistic-concurrency revision; project-host authorization applies (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
       "method": "POST",
       "route": "/{workspace_id}/projects/{project_id}/composition/regions",
       "handler": "add_project_region",
@@ -981,16 +971,6 @@
       "disposition": "domain-state",
       "production_enabled": true,
       "reason": "reorders one Project instance; pinned positions cannot be moved (#2554)",
-      "effect_owner": "stores.home_layouts"
-    },
-    {
-      "source": "packages/hive-conductor/backend/routes/composition.py",
-      "method": "POST",
-      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin",
-      "handler": "pin_project_region",
-      "disposition": "domain-state",
-      "production_enabled": true,
-      "reason": "persists one Project instance's pinned flag; presentation only, the referenced resource is neither copied nor forked (#2554)",
       "effect_owner": "stores.home_layouts"
     },
     {
@@ -1410,8 +1390,8 @@
       "handler": "put_project_composition",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused",
-      "effect_owner": "stores.project_layouts"
+      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "effect_owner": "stores.home_layouts"
     },
     {
       "source": "packages/hive-conductor/backend/routes/project_widgets.py",
@@ -1420,8 +1400,8 @@
       "handler": "compose_project_adaptive",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike",
-      "effect_owner": "stores.project_layouts"
+      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "effect_owner": "stores.home_layouts"
     },
     {
       "source": "packages/hive-conductor/backend/routes/project_widgets.py",
@@ -1430,8 +1410,8 @@
       "handler": "pin_project_region",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked",
-      "effect_owner": "stores.project_layouts"
+      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked \u2014 one durable row shared with Home and the #2554 granular controls (no project_layouts store)",
+      "effect_owner": "stores.home_layouts"
     },
     {
       "source": "packages/hive-conductor/backend/routes/project_widgets.py",
@@ -2351,7 +2331,7 @@
       "disposition": "local-only",
       "production_enabled": true,
       "reason": "deterministic policy dry run for admin inspection (#971): same fixed rule order as enforcement, no record, no audit row",
-      "truth_contract": "stateless policy evaluation; persists nothing — the side-effect-free twin of the enforcement decision"
+      "truth_contract": "stateless policy evaluation; persists nothing \u2014 the side-effect-free twin of the enforcement decision"
     },
     {
       "source": "packages/maistro-server/src/maistro_server/api/extensions.py",

@@ -15,6 +15,12 @@ Hosts and paths:
   did not need yet (add/configure/move/resize/remove).
 - `/{workspace_id}/projects/{project_id}/composition...` — one canonical
   Project's composition, keyed to the Project tree, not to a URL or persona.
+  The Project GET / full-save PUT / pin paths are `routes/project_widgets.py`
+  (#2556, the surface the Agent's chat tool writes through); this router owns
+  the granular add/configure/move/resize/remove/widget-data paths and the
+  `/adaptive/compose` alias. Both routers resolve to the same
+  `project_composition` → `home_layouts` project scope, so the split is
+  surface ownership, not a second authority.
 
 Authorization, fail closed like every Workspace surface: anonymous 401,
 non-member 404 (no existence oracle), viewer member 403 on writes, and a
@@ -32,7 +38,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from services import composition_modules, home_layouts, home_projections
 from services.home_layouts import (
     CompositionScope,
-    HomeLayout,
     LayoutConflictError,
     LayoutError,
     LayoutPersistenceError,
@@ -44,8 +49,6 @@ from services.workspace_authority import member_role, visible_view
 
 from routes.home import (
     AdaptiveComposeBody,
-    HomeLayoutBody,
-    RegionPinBody,
     _layout_dict,
     _refuse,
     _regions_from,
@@ -318,44 +321,6 @@ async def home_widget_data(workspace_id: str, instance_id: str, request: Request
 # ---------------------------------------------------------------------------
 
 
-@router.get("/{workspace_id}/projects/{project_id}/composition")
-async def get_project_composition(
-    workspace_id: str, project_id: str, request: Request
-) -> dict[str, Any]:
-    """One Project's composition: the stored record, else the default."""
-    user_id = await _require_member(request, workspace_id)
-    await _authorize_project_host(user_id, workspace_id, project_id)
-    return _layout_dict(home_layouts.effective_scope(_project_scope(workspace_id, project_id)))
-
-
-@router.put("/{workspace_id}/projects/{project_id}/composition")
-async def save_project_composition(
-    workspace_id: str, project_id: str, body: HomeLayoutBody, request: Request
-) -> dict[str, Any]:
-    """Store the user's full Project composition, or say it was not stored."""
-    user_id = await _require_writer(request, workspace_id)
-    await _authorize_project_host(user_id, workspace_id, project_id)
-    layout = HomeLayout(regions=_regions_from(body.regions))
-    try:
-        record = home_layouts.save_composition(
-            _project_scope(workspace_id, project_id),
-            layout,
-            expected_revision=body.expectedRevision,
-        )
-    except (
-        LayoutConflictError,
-        PinnedRegionWriteError,
-        LayoutPersistenceError,
-        LayoutError,
-    ) as exc:
-        raise _refuse(exc, "composition") from exc
-    return {
-        "ok": True,
-        "revision": record.revision,
-        "updatedAt": record.updated_at.isoformat(),
-    }
-
-
 @router.post("/{workspace_id}/projects/{project_id}/composition/regions")
 async def add_project_region(
     workspace_id: str, project_id: str, body: AddRegionBody, request: Request
@@ -457,38 +422,6 @@ async def resize_project_region(
     ) as exc:
         raise _write_refuse(exc, "resize") from exc
     return {"ok": True, **_layout_dict(record)}
-
-
-@router.post("/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin")
-async def pin_project_region(
-    workspace_id: str, project_id: str, region_id: str, body: RegionPinBody, request: Request
-) -> dict[str, Any]:
-    """Pin or unpin one Project instance. Presentation only: the referenced
-    resource is neither copied nor forked."""
-    user_id = await _require_writer(request, workspace_id)
-    await _authorize_project_host(user_id, workspace_id, project_id)
-    try:
-        record = home_layouts.set_region_pinned_scope(
-            _project_scope(workspace_id, project_id),
-            region_id,
-            pinned=body.pinned,
-            expected_revision=body.expectedRevision,
-        )
-    except (
-        LayoutConflictError,
-        PinnedRegionWriteError,
-        LayoutPersistenceError,
-        LayoutError,
-    ) as exc:
-        raise _write_refuse(exc, "layout") from exc
-    return {
-        "ok": True,
-        "revision": record.revision,
-        "region": next(
-            (r.model_dump(mode="json") for r in record.layout.regions if r.id == region_id),
-            None,
-        ),
-    }
 
 
 @router.delete("/{workspace_id}/projects/{project_id}/composition/regions/{region_id}")

@@ -21,7 +21,7 @@ at this head against develop base `d1364b9b3`); develop moved to `41a75f853` (#2
    regenerated from the merged backend via `scripts/dump-hive-openapi.py` + `npm run gen:api`,
    which is how CI consumes it.
 
-## Central finding (escalated, not silently resolved): two Project-composition authorities
+## Central finding at head 67f8562e9 (RESOLVED in Round 3 — see the last section): two Project-composition authorities
 
 The develop tip carries the #2556 lane (`routes/project_widgets.py` +
 `services/project_composition.py`), which overlaps our #2554 `routes/composition.py` on three
@@ -79,3 +79,48 @@ round's headline residual.
 - **Project composition dual authority (headline, needs a product decision):** see the finding table above. Issue #2554's "No parallel authoritative store" criterion is not provable in the merged tree: `home_layouts` project-scope rows (granular routes) and `project_composition` `project_layouts` rows (GET/PUT/pin/adaptive + chat tool) coexist, with disjoint module vocabularies (#2552 registry ids vs #2556 manifest ids; only `note` is common). Unifying rewrites one lane's pinned contract.
 - `POST .../adaptive/compose` (ours) and `POST .../composition/adaptive` (develop's) are two doors to the same operation backed by different stores; the chat tool uses develop's.
 - OpenAPI generation logs duplicate-operation-id warnings for the shadowed composition.py Project routes (harmless: doc + types are deterministic and committed); removing the shadowed handlers is a follow-up cleanup once the authority question is decided.
+
+
+## Round 3 — dual authority resolved (job fee4cc3a44fb4ec6a0b4964444439a6c)
+
+The Round-2 block (NEEDS-DEEP-REVIEW) was the two live Project-layout
+authorities. This round removes the second one rather than escalating it
+again:
+
+1. **One durable store.** `services/project_composition` no longer registers
+   a `project_layouts` JsonStore. Its `load` / `effective` / `save_layout` /
+   `set_region_pinned` / `compose_adaptive` are now scope-keyed delegations to
+   `services.home_layouts` (`CompositionScope(host="project", …)` →
+   `project:{ws}:{pid}` rows in the one `home_layouts` store). One lock, one
+   revision counter, one writer-settle read-back. Module preferences keep
+   their own store (`project_module_preferences`), which is a distinct
+   concern, not a layout authority.
+2. **One module vocabulary.** `PROJECT_MODULES` is now a filtered view of
+   `services.composition_modules` (#2552): `goal-list`, `backlog-list`,
+   `run-list`, `run-card`, `design-surface`, `chat-sessions`,
+   `attention-inbox`, `note`. The #2556 aliases (`goal-tracker`,
+   `backlog-board`, `approval-queue`, `creative-studio`, `run-lens`,
+   `conversation`, `attention`) are gone from code, tests and the chat tool
+   descriptions; a row composed by Home, the #2554 granular controls or the
+   Agent now names the same identity with no translation layer.
+3. **One HTTP path per operation.** The shadowed Project `GET`/`PUT`/`pin`
+   handlers in `routes/composition.py` are deleted; `routes/project_widgets.py`
+   owns them. Both routers now register disjoint paths, and both write through
+   `project_composition` → `home_layouts`. `project_widgets` reuses Home's wire
+   bodies (`HomeLayoutBody` / `AdaptiveComposeBody` / `RegionPinBody`) so a
+   composition round-trips without schema loss; OpenAPI now documents the
+   handlers that actually serve the request (the shadowed `PUT` used to emit
+   `HomeLayoutBody` while `project_widgets` answered with its narrower body).
+4. **Project default is still empty.** `home_layouts.default_layout_for(scope)`
+   makes an untouched Project empty (not Home's six default regions) for
+   `effective_scope`, `_visible_for_write` and `compose_adaptive_scope`; Home's
+   default is unchanged. The compose refusal now keys off `stored.revision`, so
+   an untouched Project remains composable while an explicitly emptied or
+   fully pinned Project is not.
+5. **Matrix/types.** The two stale composition.py entries are removed from
+   `quality/shipped-surface-truth.json`; the surviving Project writes name
+   `stores.home_layouts`. `types.gen.ts` is regenerated from the merged
+   backend (277 paths, 161 schemas).
+
+The Round-2 residual bullets below are historical; the dual store and the
+disjoint vocabularies they describe no longer exist in the tree.

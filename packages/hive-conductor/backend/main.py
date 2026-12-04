@@ -422,13 +422,13 @@ def create_app() -> FastAPI:
     app.include_router(home.router, prefix="/v1/workspaces")
     # Shared composition runtime (#2554): Home granular controls and Project
     # host compositions. Same /v1/workspaces prefix and membership gates as
-    # the Home router — no new prefix, no new exemption. Mounted AFTER
-    # project_widgets (#2556) so that router's Project composition
-    # GET/PUT/pin — the surface the Workspace Agent's chat tool writes
-    # through and SPEC-120326-b51f describes — answers those three shared
-    # paths; this router keeps the granular surface (#2554): Home granular
-    # controls, Project add/configure/move/resize/remove/widget-data and the
-    # Agent's /adaptive/compose door.
+    # the Home router — no new prefix, no new exemption. Both routers write
+    # through the ONE `services.home_layouts` authority: project_widgets
+    # (#2556) owns the Project composition GET/PUT/pin and the Agent's
+    # /adaptive + preferences doors, while this router adds the granular
+    # Project controls (add/configure/move/resize/remove/widget-data), the
+    # Home granular controls and the /adaptive/compose alias. Neither router
+    # registers a path the other does.
     app.include_router(project_widgets.router, prefix="/v1/workspaces")
     app.include_router(composition.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")

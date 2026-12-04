@@ -8,6 +8,12 @@ path: `POST …/adaptive` and the chat tool land on the same
 `services.project_composition.compose_adaptive`, which refuses pinned space to
 both.
 
+The layout writes delegate to `services.home_layouts`' project scope, so a
+Project composition is one durable row shared with the #2554 granular
+controls — not a second store. The wire bodies are Home's own
+(`HomeLayoutBody`, `AdaptiveComposeBody`, `RegionPinBody`), so a composition
+read from one host round-trips through the other without a translation layer.
+
 Authorization is fail closed and re-resolved from canonical persistence on
 every request: a non-member, a missing Project, and a Project belonging to a
 different Workspace are the same 404 (no existence oracle), and a viewer
@@ -21,7 +27,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from services import project_composition
 from services.home_layouts import (
     HomeRegion,
@@ -33,47 +39,12 @@ from services.home_layouts import (
 from services.request_principal import require_actor_id
 from services.workspace_authority import visible_view
 
+from routes.home import AdaptiveComposeBody, HomeLayoutBody, HomeRegionBody, RegionPinBody
+
 router = APIRouter(tags=["project-composition"])
 logger = logging.getLogger("hive.project_composition")
 
 _PROJECT_NOT_FOUND = "project not found"
-
-
-class ProjectRegionBody(BaseModel):
-    """One Project widget instance on the wire. Mirrors `HomeRegion`."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    id: str
-    kind: str
-    module: str | None = None
-    pinned: bool = False
-    resource_type: str = "none"
-    resource_id: str | None = None
-    position: int = 0
-    size: str = "1"
-    reason: str | None = None
-
-
-class ProjectLayoutBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    regions: list[ProjectRegionBody] = Field(default_factory=list)
-    expectedRevision: int | None = None
-
-
-class ProjectAdaptiveComposeBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    regions: list[ProjectRegionBody] = Field(default_factory=list)
-    expectedRevision: int | None = None
-
-
-class ProjectRegionPinBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    pinned: bool
-    expectedRevision: int | None = None
 
 
 class ProjectModulePreferenceBody(BaseModel):
@@ -114,7 +85,7 @@ async def _authorize(
     return user_id, project
 
 
-def _regions(regions: list[ProjectRegionBody]) -> list[HomeRegion]:
+def _regions(regions: list[HomeRegionBody]) -> list[HomeRegion]:
     return [HomeRegion.model_validate(r.model_dump()) for r in regions]
 
 
@@ -142,7 +113,7 @@ def _refuse(exc: Exception, what: str) -> HTTPException:
 def _422(exc: ValidationError) -> HTTPException:
     """The body described an impossible layout: the caller's error, honestly.
 
-    `ProjectRegionBody` mirrors `HomeRegion`'s fields as plain strings so the
+    `HomeRegionBody` carries the shape fields as plain strings so the
     wire model stays permissive; the shape constraints (region id, kind,
     module id, resource type, duplicate ids, bounded layout) live only in
     `HomeRegion`/`HomeLayout`. Conversion therefore raises Pydantic's
@@ -201,7 +172,7 @@ async def _can_write(user_id: str, workspace_id: str) -> bool:
 
 @router.put("/{workspace_id}/projects/{project_id}/composition")
 async def put_project_composition(
-    workspace_id: str, project_id: str, body: ProjectLayoutBody, request: Request
+    workspace_id: str, project_id: str, body: HomeLayoutBody, request: Request
 ) -> dict:
     """The user's write: pin anything, move anything, replace the composition."""
     await _authorize(request, workspace_id, project_id, write=True)
@@ -224,7 +195,7 @@ async def put_project_composition(
     return _layout_dict(record)
 
 
-def _compose_layout(regions: list[ProjectRegionBody]):
+def _compose_layout(regions: list[HomeRegionBody]):
     from services.home_layouts import HomeLayout
 
     return HomeLayout(regions=_regions(regions))
@@ -232,7 +203,7 @@ def _compose_layout(regions: list[ProjectRegionBody]):
 
 @router.post("/{workspace_id}/projects/{project_id}/composition/adaptive")
 async def compose_project_adaptive(
-    workspace_id: str, project_id: str, body: ProjectAdaptiveComposeBody, request: Request
+    workspace_id: str, project_id: str, body: AdaptiveComposeBody, request: Request
 ) -> dict:
     """The Agent's write path for this Project — unpinned space only.
 
@@ -265,7 +236,7 @@ async def pin_project_region(
     workspace_id: str,
     project_id: str,
     region_id: str,
-    body: ProjectRegionPinBody,
+    body: RegionPinBody,
     request: Request,
 ) -> dict:
     """Pin or unpin one region. Presentation only: no resource is copied."""

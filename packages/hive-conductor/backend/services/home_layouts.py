@@ -170,13 +170,6 @@ class HomeRegion(BaseModel):
     resource_id: str | None = None
     position: int = 0
     size: str = "1"
-    #: Which first-party module this region instantiates, when the host
-    #: tracks module identity on the instance (#2556). `None` on every Home
-    #: region and on regions composed before the field existed. The shape is
-    #: validated here; whether the named module exists is the Project
-    #: composition service's check, because that is the layer that owns the
-    #: module manifest — Home, which has no manifest, does not resolve it.
-    module: str | None = None
     #: Why this region is here. The Agent fills it when it composes adaptive
     #: space ("this lens fills the focal-range gap you planned"); a pinned
     #: region's reason is the user's, and is never rewritten by a compose.
@@ -185,6 +178,8 @@ class HomeRegion(BaseModel):
     #: `services.composition_modules`. `None` on a stored row means the row
     #: was written before modules existed (#1048 shape): it still loads and
     #: renders by kind, and the next write resolves and persists the identity.
+    #: Both hosts (#1048 Home, #2554/#2556 Project) store this one vocabulary:
+    #: the module registry is the authority, not a per-host manifest.
     module: str | None = None
     module_version: str | None = None
     #: Which of the module's hosted representations to render. `None` on a
@@ -462,6 +457,20 @@ def default_layout() -> HomeLayout:
     )
 
 
+def default_layout_for(scope: CompositionScope) -> HomeLayout:
+    """The composition a host that never saved starts from.
+
+    Home is the Workspace-wide surface, so its default is product-defined.
+    A Project tab is composed for it — by the user or by the Agent — from the
+    one module registry, so an untouched Project starts empty rather than
+    inheriting Home's default regions. Both hosts read the same durable rows
+    and the same default rule; only the host's empty state differs.
+    """
+    if scope.host == "project":
+        return HomeLayout(regions=[])
+    return default_layout()
+
+
 def load(workspace_id: str) -> HomeLayoutRecord:
     """This Workspace's stored record, or an empty one if it never saved."""
     raw = _store().get(workspace_id)
@@ -628,17 +637,18 @@ def compose_adaptive(
     )
 
 
-def _visible_for_write(scope_key: str) -> HomeLayoutRecord:
+def _visible_for_write(scope: CompositionScope) -> HomeLayoutRecord:
     """What the caller is looking at, as the base a write applies to.
 
-    A host that never saved shows the default composition, so a first pin or
+    A host that never saved shows its default composition, so a first pin or
     a first add persists the layout the user can see — not an empty one that
-    would silently drop the rest.
+    would silently drop the rest. Home starts from its product default;
+    a Project starts empty.
     """
-    stored = load(scope_key)
+    stored = load(scope.durable_key())
     if stored.revision:
         return stored
-    return stored.model_copy(update={"layout": default_layout()})
+    return stored.model_copy(update={"layout": default_layout_for(scope)})
 
 
 def _conflict_check(stored: HomeLayoutRecord, expected_revision: int | None) -> None:
@@ -657,8 +667,11 @@ def load_scope(scope: CompositionScope) -> HomeLayoutRecord:
 
 
 def effective_scope(scope: CompositionScope) -> HomeLayoutRecord:
-    """What the host renders: the stored record, else the default."""
-    return effective(scope.durable_key())
+    """What the host renders: the stored record, else its host default."""
+    record = load(scope.durable_key())
+    if record.revision:
+        return record
+    return record.model_copy(update={"layout": default_layout_for(scope)})
 
 
 def save_composition(
@@ -688,7 +701,7 @@ def set_region_pinned_scope(
     """
     scope_key = scope.durable_key()
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
@@ -755,7 +768,7 @@ def add_region(
         config=normalized_config,
     )
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         # Capacity is an ordinary refusal, not a crash: check here, before the
@@ -806,7 +819,7 @@ def configure_region(
     """
     scope_key = scope.durable_key()
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
@@ -854,7 +867,7 @@ def move_region(
     """
     scope_key = scope.durable_key()
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         index = next((i for i, r in enumerate(regions) if r.id == region_id), None)
@@ -884,7 +897,7 @@ def resize_region(
     """Resize one instance within the responsive grid's closed size set."""
     scope_key = scope.durable_key()
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
@@ -912,7 +925,7 @@ def remove_region(
     is untouched: removal drops a presentation instance, never a domain row."""
     scope_key = scope.durable_key()
     with _save_lock:
-        stored = _visible_for_write(scope_key)
+        stored = _visible_for_write(scope)
         _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         remaining = [r for r in regions if r.id != region_id]
@@ -967,8 +980,8 @@ def compose_adaptive_scope(
             raise LayoutConflictError(expected_revision, stored)
         # What the user is actually looking at: a never-saved host shows
         # the default composition, so that is the space being composed.
-        visible = stored.layout if stored.revision else default_layout()
-        if not any(not r.pinned for r in visible.regions) and adaptive_regions:
+        visible = stored.layout if stored.revision else default_layout_for(scope)
+        if stored.revision and not any(not r.pinned for r in visible.regions) and adaptive_regions:
             raise PinnedRegionWriteError(
                 "the user left no unpinned space: every region of the composition is "
                 "pinned or explicitly empty, so there is nothing for the Agent to compose"

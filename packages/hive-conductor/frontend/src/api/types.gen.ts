@@ -5570,14 +5570,14 @@ export interface paths {
         };
         /**
          * Get Project Composition
-         * @description One Project's composition: the stored record, else the default.
+         * @description This Project's durable composition plus the module manifest.
          */
         get: operations["get_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_get"];
         /**
-         * Save Project Composition
-         * @description Store the user's full Project composition, or say it was not stored.
+         * Put Project Composition
+         * @description The user's write: pin anything, move anything, replace the composition.
          */
-        put: operations["save_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put"];
+        put: operations["put_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5762,8 +5762,7 @@ export interface paths {
         put?: never;
         /**
          * Pin Project Region
-         * @description Pin or unpin one Project instance. Presentation only: the referenced
-         *     resource is neither copied nor forked.
+         * @description Pin or unpin one region. Presentation only: no resource is copied.
          */
         post: operations["pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post"];
         delete?: never;
@@ -7888,13 +7887,6 @@ export interface components {
             /** Value */
             value?: unknown;
         };
-        /** ProjectAdaptiveComposeBody */
-        ProjectAdaptiveComposeBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Regions */
-            regions?: components["schemas"]["ProjectRegionBody"][];
-        };
         /** ProjectCreate */
         ProjectCreate: {
             /**
@@ -7912,13 +7904,6 @@ export interface components {
             /** Repo Url */
             repo_url: string;
         };
-        /** ProjectLayoutBody */
-        ProjectLayoutBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Regions */
-            regions?: components["schemas"]["ProjectRegionBody"][];
-        };
         /** ProjectModulePreferenceBody */
         ProjectModulePreferenceBody: {
             /** Module */
@@ -7927,49 +7912,6 @@ export interface components {
             preference: string;
             /** Reason */
             reason?: string | null;
-        };
-        /**
-         * ProjectRegionBody
-         * @description One Project widget instance on the wire. Mirrors `HomeRegion`.
-         */
-        ProjectRegionBody: {
-            /** Id */
-            id: string;
-            /** Kind */
-            kind: string;
-            /** Module */
-            module?: string | null;
-            /**
-             * Pinned
-             * @default false
-             */
-            pinned: boolean;
-            /**
-             * Position
-             * @default 0
-             */
-            position: number;
-            /** Reason */
-            reason?: string | null;
-            /** Resource Id */
-            resource_id?: string | null;
-            /**
-             * Resource Type
-             * @default none
-             */
-            resource_type: string;
-            /**
-             * Size
-             * @default 1
-             */
-            size: string;
-        };
-        /** ProjectRegionPinBody */
-        ProjectRegionPinBody: {
-            /** Expectedrevision */
-            expectedRevision?: number | null;
-            /** Pinned */
-            pinned: boolean;
         };
         /** PulseBody */
         PulseBody: {
@@ -19073,7 +19015,7 @@ export interface operations {
             };
         };
     };
-    save_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put: {
+    put_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put: {
         parameters: {
             query?: never;
             header?: never;
@@ -19123,7 +19065,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProjectAdaptiveComposeBody"];
+                "application/json": components["schemas"]["AdaptiveComposeBody"];
             };
         };
         responses: {
