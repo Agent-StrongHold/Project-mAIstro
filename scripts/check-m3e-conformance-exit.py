@@ -169,8 +169,15 @@ def load_ledger(path: Path) -> dict[str, Any]:
     return ledger
 
 
-def _record_findings(where: str, record: Any, root: Path) -> list[str]:
-    """Validate one evidence record: class admissible, artifacts real."""
+def _record_findings(where: str, record: Any, root: Path, *, browser_journey: bool = False) -> list[str]:
+    """Validate one evidence record: class admissible, artifacts real.
+
+    Browser journeys must cite a ``production-browser-run`` whose CI check
+    succeeded: weaker admissible classes (gate-log, api-conformance-test,
+    ...) cannot substitute for a real production run. The CI requirement is
+    enforced for every journey record regardless of the class it declares,
+    so a mislabelled record still cannot dodge the CI check.
+    """
     if not isinstance(record, dict):
         return [f"{where}: evidence record must be an object"]
     findings: list[str] = []
@@ -182,7 +189,12 @@ def _record_findings(where: str, record: Any, root: Path) -> list[str]:
     for rel in record.get("paths", []):
         if not isinstance(rel, str) or not (root / rel).exists():
             findings.append(f"{where}: evidence path does not exist: {rel!r}")
-    if evidence_class == "production-browser-run":
+    if browser_journey and evidence_class != "production-browser-run":
+        findings.append(
+            f"{where}: browser journey evidence must be 'production-browser-run', "
+            f"got {evidence_class!r}"
+        )
+    if evidence_class == "production-browser-run" or browser_journey:
         findings.extend(_ci_findings(where, record.get("ci")))
     return findings
 
@@ -316,7 +328,11 @@ def _journeys_findings(claim: dict[str, Any], root: Path) -> list[str]:
             findings.append(f"browser-journeys[{name}]: spec must be a .spec.ts path")
         elif not spec.startswith(E2E_DIR) or not (root / spec).exists():
             findings.append(f"browser-journeys[{name}]: spec not found under {E2E_DIR}: {spec!r}")
-        findings.extend(_record_findings(f"browser-journeys[{name}]", entry.get("evidence"), root))
+        findings.extend(
+            _record_findings(
+                f"browser-journeys[{name}]", entry.get("evidence"), root, browser_journey=True
+            )
+        )
     return findings
 
 

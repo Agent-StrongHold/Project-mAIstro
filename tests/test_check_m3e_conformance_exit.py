@@ -250,6 +250,28 @@ def test_missing_ci_conclusion_rejects_journey(gate, exit_ready_tree):
     assert any("first-run" in finding and "conclusion" in finding for finding in findings)
 
 
+def test_journey_gate_log_without_production_run_rejected(gate, exit_ready_tree):
+    # A weaker admissible class must not substitute for a production browser
+    # run: relabelling every journey gate-log (with or without CI metadata)
+    # cannot substantiate closure.
+    claims = _full_claims(exit_ready_tree)
+    for journey in claims["browser-journeys"]["journeys"].values():
+        journey["evidence"] = {"evidence_class": "gate-log"}
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("must be 'production-browser-run'" in finding for finding in findings)
+    assert any("production-browser-run requires a ci record" in finding for finding in findings)
+
+    # Even with a valid CI record attached, the weaker class is rejected.
+    for journey in claims["browser-journeys"]["journeys"].values():
+        journey["evidence"]["ci"] = {
+            "check_run": "hive-conductor-e2e",
+            "url": "https://ci.example/run/1",
+            "conclusion": "success",
+        }
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("must be 'production-browser-run'" in finding for finding in findings)
+
+
 def test_journey_spec_absent_from_tree_rejected(gate, exit_ready_tree):
     claims = _full_claims(exit_ready_tree)
     (exit_ready_tree / E2E / "first-run.spec.ts").unlink()
