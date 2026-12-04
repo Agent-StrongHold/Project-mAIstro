@@ -38,6 +38,10 @@ from middleware.auth import (
     _PUBLIC_PREFIXES_LOOSE,
     _matches_public_prefix,
 )
+from services.authorization import (
+    _per_member_presentation_carveout,
+    required_permission,
+)
 
 
 def _login(username: str = "testuser", password: str = "testpass") -> TestClient:
@@ -328,6 +332,74 @@ class TestProtectedOpsPermissionMatrix:
         c = self._writer("cap-patch-1", perms=[])
         r = c.patch("/v1/capabilities/foo", json={})
         assert r.status_code == 403
+
+
+class TestPerMemberPresentationCarveout:
+    """Regression lock for the per-member presentation surfaces' app-gate
+    carve-out (#1048 Home, #1049 Attention dismiss, #2556 Project
+    composition).
+
+    The carve-out defers only the app-level ``workspaces.write`` gate for
+    PUT/POST on the exact presentation-surface path shapes; enforcement is
+    the routes' own re-resolved membership + viewer-write + canonical scope
+    (proven in test_project_widget_routes.py). What this lock pins is the
+    boundary itself: every real composition write shape is deferred, and
+    every path shape that is NOT one of those writes still hits the app
+    gate, so the carve-out cannot widen into a general Project-write
+    bypass.
+    """
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # Home (#1048): the pre-existing posture, now via the helper.
+            ("PUT", "/v1/workspaces/ws-1/home"),
+            ("POST", "/v1/workspaces/ws-1/home/adaptive"),
+            # Project composition (#2556): every write route the router has.
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/adaptive"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/regions/r-1/pin"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/preferences"),
+        ],
+    )
+    def test_presentation_writes_are_carved_out(self, method: str, path: str) -> None:
+        assert _per_member_presentation_carveout(method, path.split("/")) is True
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # Reads and deletes are never carved: the helper is PUT/POST only.
+            ("GET", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("GET", "/v1/workspaces/ws-1/home"),
+            ("DELETE", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            # A sibling Project write must keep the app gate.
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/backlog"),
+            # A sibling directory of the composition surface must keep it.
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/compositionX"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/compositionary"),
+            # Too short to name a presentation surface.
+            ("PUT", "/v1/workspaces/ws-1"),
+            ("POST", "/v1/agents/agent-1/invoke"),
+        ],
+    )
+    def test_everything_else_keeps_the_app_gate(self, method: str, path: str) -> None:
+        assert _per_member_presentation_carveout(method, path.split("/")) is False
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("DELETE", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/backlog"),
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/compositionX"),
+            ("PUT", "/v1/workspaces/ws-1/agent"),
+        ],
+    )
+    def test_non_carved_writes_still_require_workspaces_write(self, method: str, path: str) -> None:
+        """End-to-end through ``required_permission``: the paths the helper
+        refuses fall through to the ``/v1/workspaces`` prefix gate, so the
+        carve-out defer is the *only* thing that removed the gate for the
+        presentation writes above."""
+        assert required_permission(method, path) == "workspaces.write"
 
 
 class TestRumReadBackScope:

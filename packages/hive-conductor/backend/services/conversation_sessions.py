@@ -47,6 +47,14 @@ class ConversationSessionRecord(BaseModel):
     session_id: str
     user_id: str
     workspace_id: str
+    # The Project scope the session's latest turns ran in (#2556), when the
+    # client named one. Optional with a None default so rows written before
+    # the field keep loading. Quick chat and full conversation share this row;
+    # a Project switch rewrites it, while each turn's own binding — the one
+    # late streaming frames and tool calls are judged against — is fixed at
+    # admission, so a switch mid-stream cannot retroactively reattribute the
+    # in-flight turn to the Project just left.
+    project_id: str | None = None
     title: str
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
@@ -217,6 +225,42 @@ async def append_turn(
     if record is None:
         return
     _write(record.model_copy(update={"updated_at": _now()}))
+
+
+async def set_project_scope(
+    user_id: str,
+    session_id: str,
+    workspace_id: str,
+    project_id: str,
+) -> bool:
+    """Record the session's current Project scope (#2556), authorized, or False.
+
+    Fail closed: a Project the caller cannot see — unknown, foreign, or in
+    another Workspace — leaves the prior scope untouched and returns False,
+    exactly the refusal the composition routes give, so chat can never attach
+    a session to a Project the session's owner cannot compose.
+    """
+    from services import project_composition
+
+    record = require_owned(user_id, session_id, workspace_id=workspace_id)
+    try:
+        await project_composition.authorize_composition(user_id, workspace_id, project_id)
+    except project_composition.ProjectCompositionDenied:
+        return False
+    record = record.model_copy(update={"project_id": project_id, "updated_at": _now()})
+    _write(record)
+    return True
+
+
+def get_session_workspace(session_id: str) -> str | None:
+    """The Workspace a session row belongs to, or None when it does not exist.
+
+    Read-only seam for callers that already hold an admitted turn and only
+    need to confirm the session's Workspace before recording Project scope
+    (#2556); never an authorization answer by itself.
+    """
+    record = _load(session_id)
+    return record.workspace_id if record is not None else None
 
 
 def reset_for_tests() -> None:

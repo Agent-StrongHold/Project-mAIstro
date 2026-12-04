@@ -126,6 +126,10 @@ minor-version extension, never as a parallel registry:
 | Pack | pack facet of `maistro.goals` | `pack_id` + `pack_version` | reserved — not yet registered |
 | FenceDecision | HITL record on a waiting NodeRun (`maistro.runs`, #48) | `fence_decision_id` | reserved — not yet registered |
 
+## Presentation projections — Project-first composition (ADR-120326-b51e, #2551)
+
+Project-first composition ([ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md), [SPEC-120326-b51f](../specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md)) renders canonical concepts on the primary surface. Its presentation objects — module, representation, widget instance, composition revision — are **projections**, not shared identities: they mint no canonical identity, own no lifecycle of a canonical concept, and enter no universal owner or side runtime (#460). A widget instance references exactly one existing canonical object through its resource reference; the canonical authorities (`Workspace → Project → Goal`, `Graph → Run → NodeRun → Attempt`, `Capability → Provider → Binding → Invocation`) are unchanged, and the machine-readable contract (`quality/shared-interop-ontology-v1.json`) is unaffected by this note.
+
 Two fencing rules already hold and are contract-tested
 (`packages/maistro-core/tests/ontology/test_design_loop_kind_fencing.py`): the kind names
 `Goal`, `Rubric`, and `EvalRun` are fenced against competing registration outside this

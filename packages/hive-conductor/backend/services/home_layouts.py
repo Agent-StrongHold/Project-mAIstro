@@ -97,6 +97,7 @@ RESOURCE_TYPES: frozenset[str] = frozenset(
 MAX_REGIONS = 48
 
 _REGION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_MODULE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^.{1,256}$", re.DOTALL)
 
 
@@ -134,6 +135,13 @@ class HomeRegion(BaseModel):
     resource_id: str | None = None
     position: int = 0
     size: str = "1"
+    #: Which first-party module this region instantiates, when the host
+    #: tracks module identity on the instance (#2556). `None` on every Home
+    #: region and on regions composed before the field existed. The shape is
+    #: validated here; whether the named module exists is the Project
+    #: composition service's check, because that is the layer that owns the
+    #: module manifest — Home, which has no manifest, does not resolve it.
+    module: str | None = None
     #: Why this region is here. The Agent fills it when it composes adaptive
     #: space ("this lens fills the focal-range gap you planned"); a pinned
     #: region's reason is the user's, and is never rewritten by a compose.
@@ -160,6 +168,15 @@ class HomeRegion(BaseModel):
             return None
         if not _RESOURCE_ID.fullmatch(value):
             raise ValueError("resource_id must be 1-256 characters")
+        return value
+
+    @field_validator("module")
+    @classmethod
+    def _shape_module(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _MODULE_ID.fullmatch(value):
+            raise ValueError(f"module {value!r} is not a module id")
         return value
 
     @field_validator("reason")
@@ -282,6 +299,25 @@ def effective(workspace_id: str) -> HomeLayoutRecord:
     return record.model_copy(update={"layout": default_layout()})
 
 
+def _validate_module_kinds(regions: list[HomeRegion]) -> None:
+    """The module registry (#2552) governs which compositions may be stored.
+
+    A region kind must map to a registered first-party module representation,
+    that module must be currently available (release/optional-module gate and
+    dependencies), and the region's resource reference must be of a type that
+    representation binds. The catalog refuses ungoverned kinds and
+    unavailable modules for the user route and the Agent tool alike — this
+    function is the one seam both doors share. Refusals surface as
+    `LayoutError` (the route's 422), never as a bare registry exception.
+    """
+    from services import module_registry
+
+    try:
+        module_registry.default_registry().validate_regions(regions)
+    except module_registry.ModuleRegistryError as exc:
+        raise LayoutError(f"the module registry refused this composition: {exc}") from exc
+
+
 def _validate_resource_pairs(regions: list[HomeRegion]) -> None:
     for region in regions:
         if region.kind == "note":
@@ -361,6 +397,7 @@ def save_layout(
     contract, so both surfaces behave the same way under two editors.
     """
     _validate_resource_pairs(layout.regions)
+    _validate_module_kinds(layout.regions)
     with _save_lock:
         stored = load(workspace_id)
         if expected_revision is not None and expected_revision != stored.revision:
@@ -440,6 +477,7 @@ def compose_adaptive(
                 f"region {region.id!r} is pinned: the Agent composes only unpinned space"
             )
     _validate_resource_pairs(adaptive_regions)
+    _validate_module_kinds(adaptive_regions)
     with _save_lock:
         stored = load(workspace_id)
         if expected_revision is not None and expected_revision != stored.revision:
