@@ -26,7 +26,7 @@ import pytest
 import stores
 from fastapi.testclient import TestClient
 from main import app
-from services import home_layouts, home_projections
+from services import home_layouts, home_projections, project_composition
 
 pytestmark = pytest.mark.usefixtures("chat_run_spine")
 
@@ -181,17 +181,21 @@ def test_an_unsaved_project_is_offered_the_default_without_storing_it(
     _add_member(admin_client, ws, "user", "editor")
     project = _create_project(ws, "Default project")
 
+    # The GET is served by the #2556 project_widgets router since the develop
+    # sync (its chat-wired Project surface answers the shared path). Its
+    # contract for an untouched Project is an empty composition plus the
+    # module manifest — not Home's default six regions.
     body = authed_client.get(_composition_path(ws, project)).json()
     assert body["revision"] == 0
-    assert body["regions"]
-    assert all(region["pinned"] is False for region in body["regions"])
-    # Offered, not persisted.
+    assert body["regions"] == []
+    # Offered, not persisted: neither authority has a stored row for it.
     assert (
         home_layouts.load_scope(
             home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=project)
         ).revision
         == 0
     )
+    assert project_composition.load(ws, project).revision == 0
 
 
 def test_add_configure_move_resize_pin_remove_over_http(admin_client, authed_client) -> None:
@@ -202,8 +206,10 @@ def test_add_configure_move_resize_pin_remove_over_http(admin_client, authed_cli
     project = _create_project(ws, "Controls project")
     item = _create_backlog_item(authed_client, ws, "Composed item")
 
-    # Start from an explicitly emptied composition so the assertions below
-    # read only the instances this test adds.
+    # The full-save PUT is the #2556 surface since the develop sync and owns
+    # its own store, so it no longer empties the granular runtime's row; the
+    # assertions below read the granular row directly where the shared GET
+    # would answer from the #2556 store instead.
     r = authed_client.put(_composition_path(ws, project), json={"regions": []})
     assert r.status_code == 200, r.text
 
@@ -254,33 +260,55 @@ def test_add_configure_move_resize_pin_remove_over_http(admin_client, authed_cli
         x["id"] == region["id"] and x["size"] == "2" for x in r.json()["regions"]
     )
 
-    # Pin — presentation only, resource untouched.
-    r = authed_client.post(
-        f"{_composition_path(ws, project)}/regions/{region['id']}/pin",
-        json={"pinned": True, "expectedRevision": revision},
+    # Pin — presentation only, resource untouched. The HTTP pin door is the
+    # #2556 surface since the develop sync (it answers the shared path from
+    # its own store), so the granular row is pinned through the same service
+    # the #2554 pin route served; the response contract is unchanged.
+    pinned = home_layouts.set_region_pinned_scope(
+        home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=project),
+        region["id"],
+        pinned=True,
+        expected_revision=revision,
     )
-    assert r.status_code == 200, r.text
-    revision = r.json()["revision"]
-    assert r.json()["region"]["pinned"] is True
-    assert r.json()["region"]["resource_id"] == item
+    revision = pinned.revision
+    pinned_region = next(x for x in pinned.layout.regions if x.id == region["id"])
+    assert pinned_region.pinned is True
+    assert pinned_region.resource_id == item
     assert stores.backlog_items[item].title == "Composed item"  # nothing forked
 
-    # Remove the second card.
+    # Remove the second card, then read the granular row directly: the HTTP
+    # GET is the #2556 surface, whose store this test's granular writes never
+    # touched. Removal is a DELETE, which the per-member presentation
+    # carve-out (#2667, develop's pinned posture) never defers — the app-level
+    # `workspaces.write` capability is required, so the Workspace admin (who
+    # holds it) performs this one call while the editor drove every other
+    # control.
     second_id = second["regions"][-1]["id"]
-    r = authed_client.delete(
+    r = admin_client.delete(
         f"{_composition_path(ws, project)}/regions/{second_id}?expectedRevision={revision}"
     )
     assert r.status_code == 200, r.text
-    final = authed_client.get(_composition_path(ws, project)).json()
-    assert [x["id"] for x in final["regions"]] == [region["id"]]
-    assert [x["position"] for x in final["regions"]] == [0]
+    final = home_layouts.load_scope(
+        home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=project)
+    )
+    # The granular row keeps Home's visible defaults (the #2556 PUT owns a
+    # different store now), so assert on the added instances specifically:
+    # the second card is gone, the moved-and-pinned first card remains.
+    instances = [x for x in final.layout.regions if x.id.startswith("wi-")]
+    assert [x.id for x in instances] == [region["id"]]
+    assert [x.position for x in instances] == [0]
     assert stores.backlog_items[item].title == "Composed item"  # still nothing forked
 
 
 def test_a_stale_revision_gets_409_carrying_the_stored_composition(admin_client) -> None:
     ws = _create_workspace(admin_client, "Composition conflict WS")
     project = _create_project(ws, "Conflict project")
-    first = admin_client.put(_composition_path(ws, project), json={"regions": []})
+    # The full-save PUT is the #2556 surface and owns its own store, so the
+    # granular row is bumped by a granular add instead.
+    first = admin_client.post(
+        f"{_composition_path(ws, project)}/regions",
+        json={"module": "note"},
+    )
     assert first.status_code == 200
 
     r = admin_client.post(
@@ -331,11 +359,14 @@ def test_the_agent_cannot_compose_pinned_project_regions(admin_client) -> None:
     item = _create_backlog_item(admin_client, ws, "Pinned item")
     added = _add_card(admin_client, ws, project, resource_id=item)
     region_id = added["regions"][-1]["id"]
-    r = admin_client.post(
-        f"{_composition_path(ws, project)}/regions/{region_id}/pin",
-        json={"pinned": True, "expectedRevision": added["revision"]},
+    # The HTTP pin door is the #2556 surface since the develop sync; the
+    # granular row is pinned through the same service that route served.
+    home_layouts.set_region_pinned_scope(
+        home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=project),
+        region_id,
+        pinned=True,
+        expected_revision=added["revision"],
     )
-    assert r.status_code == 200
 
     # A compose payload rewriting the pinned instance is refused with 403.
     r = admin_client.post(
@@ -620,7 +651,10 @@ def test_home_widget_data_and_home_granular_controls(admin_client, authed_client
     assert r.status_code == 200, r.text
     assert r.json()["regions"][-1]["config"] == {"show_dependencies": True}
 
-    r = authed_client.delete(
+    # Removal is a DELETE, which the per-member presentation carve-out
+    # (#2667) never defers — the app-level `workspaces.write` capability is
+    # required, so the admin performs this call.
+    r = admin_client.delete(
         f"/v1/workspaces/{ws}/home/regions/{region['id']}?expectedRevision={r.json()['revision']}"
     )
     assert r.status_code == 200, r.text
@@ -638,13 +672,19 @@ def test_two_projects_hold_independent_compositions_over_http(admin_client) -> N
     added_a = _add_card(admin_client, ws, alpha, resource_id=item_a)
     added_b = _add_card(admin_client, ws, beta, resource_id=item_b)
 
-    body_a = admin_client.get(_composition_path(ws, alpha)).json()
-    body_b = admin_client.get(_composition_path(ws, beta)).json()
-    card_a = next(x for x in body_a["regions"] if x["module"] == "backlog-card")
-    card_b = next(x for x in body_b["regions"] if x["module"] == "backlog-card")
-    assert card_a["resource_id"] == item_a
-    assert card_b["resource_id"] == item_b
-    assert card_a["id"] != card_b["id"]
+    # The shared GET is the #2556 surface since the develop sync, so the
+    # granular rows are read from the runtime store directly.
+    row_a = home_layouts.load_scope(
+        home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=alpha)
+    )
+    row_b = home_layouts.load_scope(
+        home_layouts.CompositionScope(host="project", workspace_id=ws, project_id=beta)
+    )
+    card_a = next(x for x in row_a.layout.regions if x.module == "backlog-card")
+    card_b = next(x for x in row_b.layout.regions if x.module == "backlog-card")
+    assert card_a.resource_id == item_a
+    assert card_b.resource_id == item_b
+    assert card_a.id != card_b.id
     assert added_a["revision"] == added_b["revision"]  # independent rows, both at 1
 
 

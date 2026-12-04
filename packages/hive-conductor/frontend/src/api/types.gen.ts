@@ -5585,6 +5585,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/adaptive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compose Project Adaptive
+         * @description The Agent's write path for this Project — unpinned space only.
+         *
+         *     The same service function the Workspace Agent's chat tool calls, so a
+         *     composition made in chat and one made over the API land in the same
+         *     durable row under the same authority rule.
+         */
+        post: operations["compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/adaptive/compose": {
         parameters: {
             query?: never;
@@ -5601,6 +5625,46 @@ export interface paths {
          *     route serves — one authority split for both hosts.
          */
         post: operations["compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Composition Context
+         * @description The Agent's composition context: authorized Project state and nothing else.
+         */
+        get: operations["get_project_composition_context_v1_workspaces__workspace_id__projects__project_id__composition_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Project Module Preference
+         * @description Record a module preference — the shared door for UI and Agent.
+         */
+        post: operations["record_project_module_preference_v1_workspaces__workspace_id__projects__project_id__composition_preferences_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7824,6 +7888,13 @@ export interface components {
             /** Value */
             value?: unknown;
         };
+        /** ProjectAdaptiveComposeBody */
+        ProjectAdaptiveComposeBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Regions */
+            regions?: components["schemas"]["ProjectRegionBody"][];
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /**
@@ -7840,6 +7911,65 @@ export interface components {
             name?: string | null;
             /** Repo Url */
             repo_url: string;
+        };
+        /** ProjectLayoutBody */
+        ProjectLayoutBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Regions */
+            regions?: components["schemas"]["ProjectRegionBody"][];
+        };
+        /** ProjectModulePreferenceBody */
+        ProjectModulePreferenceBody: {
+            /** Module */
+            module: string;
+            /** Preference */
+            preference: string;
+            /** Reason */
+            reason?: string | null;
+        };
+        /**
+         * ProjectRegionBody
+         * @description One Project widget instance on the wire. Mirrors `HomeRegion`.
+         */
+        ProjectRegionBody: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Module */
+            module?: string | null;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /**
+             * Position
+             * @default 0
+             */
+            position: number;
+            /** Reason */
+            reason?: string | null;
+            /** Resource Id */
+            resource_id?: string | null;
+            /**
+             * Resource Type
+             * @default none
+             */
+            resource_type: string;
+            /**
+             * Size
+             * @default 1
+             */
+            size: string;
+        };
+        /** ProjectRegionPinBody */
+        ProjectRegionPinBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Pinned */
+            pinned: boolean;
         };
         /** PulseBody */
         PulseBody: {
@@ -18981,6 +19111,44 @@ export interface operations {
             };
         };
     };
+    compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectAdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post: {
         parameters: {
             query?: never;
@@ -18994,6 +19162,78 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["AdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_composition_context_v1_workspaces__workspace_id__projects__project_id__composition_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_project_module_preference_v1_workspaces__workspace_id__projects__project_id__composition_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectModulePreferenceBody"];
             };
         };
         responses: {

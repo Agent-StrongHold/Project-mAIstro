@@ -1404,6 +1404,46 @@
       "effect_owner": "services program run_program_pulse"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/projects/{project_id}/composition",
+      "handler": "put_project_composition",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists the user's durable Project layout with optimistic-concurrency revision; viewer members are refused",
+      "effect_owner": "stores.project_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/adaptive",
+      "handler": "compose_project_adaptive",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists the Agent's composition of the Project's unpinned space through the same service the chat tool calls; the service refuses pinned writes to Agent and API alike",
+      "effect_owner": "stores.project_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin",
+      "handler": "pin_project_region",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "persists one region's pinned flag; presentation only, the referenced resource is neither copied nor forked",
+      "effect_owner": "stores.project_layouts"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/project_widgets.py",
+      "method": "POST",
+      "route": "/{workspace_id}/projects/{project_id}/composition/preferences",
+      "handler": "record_project_module_preference",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records a counted module preference (dismiss/more/less) as reinforcement signal through the canonical service; viewer members are refused",
+      "effect_owner": "stores.project_module_preferences"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/projects.py",
       "method": "DELETE",
       "route": "/{project_id}",

@@ -112,6 +112,26 @@ SURFACE_POLICY: dict[str, dict[str, str | None]] = {
 }
 
 
+def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this PUT/POST targets a per-member presentation surface.
+
+    Home (#1048) and Project composition (#2556) are presentation surfaces
+    whose routes re-resolve membership, the viewer write line and (for
+    Projects) the canonical scope themselves. The app-level workspaces.write
+    gate would refuse sessions that can already compose these surfaces and
+    would let an app-level permission override the member boundary the
+    services enforce, so both are carved out here — Attention dismiss (#1049)
+    for the same posture.
+    """
+    if method not in {"PUT", "POST"} or len(parts) < 5 or parts[1] != "v1":
+        return False
+    if parts[2] != "workspaces":
+        return False
+    return parts[4] == "home" or (
+        len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"
+    )
+
+
 def required_permission(method: str, path: str) -> str | None:
     """Return the permission enforced for an HTTP method/path pair."""
     method = method.upper()
@@ -124,34 +144,12 @@ def required_permission(method: str, path: str) -> str | None:
     # exceptions below; a path's spelling grants no authority.
     if path.endswith("/feedback"):
         return None
-    # Workspace Home (#1048) and the shared composition runtime (#2554):
-    # per-member presentation surface carve-out. Home writes and the
-    # composition controls (Home granular regions, Project host
-    # compositions) are preference state gated in-route by workspace
-    # membership, the canonical Project tree (#38) and the viewer refusal —
-    # the same posture, so a member who can already compose Home is not
-    # asked for a global capability the route never needed. The shape
-    # constraints keep this on composition paths only:
-    #   /v1/workspaces/{id}/home/...                     (writes)
-    #   /v1/workspaces/{id}/projects/{pid}/composition... (writes)
+    # Per-member presentation surfaces: Home (#1048), Project composition
+    # (#2556), and Attention dismiss (#1049) — see the helper. Attention
+    # dismiss additionally covers POST/DELETE on its dismiss suffix.
     _parts = path.split("/")
-    if (
-        method in {"PUT", "POST", "DELETE"}
-        and len(_parts) >= 5
-        and _parts[1] == "v1"
-        and _parts[2] == "workspaces"
-        and (
-            _parts[4] == "home"
-            or (_parts[4] == "projects" and len(_parts) >= 7 and _parts[6] == "composition")
-        )
-    ):
+    if _per_member_presentation_carveout(method, _parts):
         return None
-    # Workspace Attention (#1049): defer/dismiss is preference evidence on
-    # the read projection — same posture as Home adaptive dismiss. Routes
-    # require dags.write (matching GET /attention and /v1/hitl) and
-    # membership themselves; a workspaces.write gate here would refuse
-    # sessions that can already read Attention and answer HITL, and would
-    # leave the route-level scope check unreachable.
     if (
         method in {"POST", "DELETE"}
         and len(_parts) >= 6
