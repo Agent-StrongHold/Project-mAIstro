@@ -694,3 +694,290 @@ def test_the_module_catalog_lists_identity_not_dispatch(admin_client, authed_cli
     # No catalog entry offers anything a client could dispatch to.
     for entry in modules.values():
         assert "url" not in entry and "endpoint" not in entry and "actions" not in entry
+
+
+# ---------------------------------------------------------------------------
+# Granular-control refusals: every door maps the service's refusals, none 500s
+# ---------------------------------------------------------------------------
+
+
+def _add_home_note(client: TestClient, workspace_id: str, text: str) -> dict[str, Any]:
+    """A note instance binds no canonical resource, so it isolates the
+    control under test from the canonical reads."""
+    r = client.post(
+        f"/v1/workspaces/{workspace_id}/home/regions",
+        json={"module": "note", "config": {"text": text}},
+    )
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_home_move_and_resize_round_trip_over_http(admin_client, authed_client) -> None:
+    """The Home host's move and resize controls are the same revision-checked
+    writes the Project host serves: reordering is dense, sizes stay in the
+    closed set, and every read-back is the durable row."""
+    ws = _create_workspace(admin_client, "Composition home move WS")
+    _add_member(admin_client, ws, "user", "editor")
+    first = _add_home_note(authed_client, ws, "first")
+    second = _add_home_note(authed_client, ws, "second")
+    first_id = first["regions"][-1]["id"]
+    second_id = second["regions"][-1]["id"]
+
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/{first_id}/move",
+        # The expected revision is the one the SECOND add returned: both
+        # doors write the one row, so the row has moved since the first add.
+        json={"position": 1, "expectedRevision": second["revision"]},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    notes = [x for x in body["regions"] if x["module"] == "note"]
+    # Move is insert-at-index: the first note lands at ordinal 1 (ahead of
+    # every default but the first), the second keeps the tail.
+    assert [x["id"] for x in notes] == [first_id, second_id]
+    assert [x["position"] for x in notes] == [1, 7]
+    assert [x["position"] for x in body["regions"]] == list(range(len(body["regions"])))
+
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/{first_id}/resize",
+        json={"size": "2", "expectedRevision": body["revision"]},
+    )
+    assert r.status_code == 200, r.text
+    moved = next(x for x in r.json()["regions"] if x["id"] == first_id)
+    assert moved["size"] == "2"
+
+
+def test_home_granular_controls_refuse_out_of_contract_writes(admin_client, authed_client) -> None:
+    """Every Home control refuses through the same mapping the routes declare:
+    a stale revision is 409 carrying the stored state, anything the layout
+    contract forbids is 422 — never a 500, and nothing is half-applied."""
+    ws = _create_workspace(admin_client, "Composition home refusals WS")
+    _add_member(admin_client, ws, "user", "editor")
+
+    # Add: a stale revision is a conflict carrying the stored composition.
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions",
+        json={"module": "note", "expectedRevision": 99},
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["revision"] == 0  # the never-saved default
+    assert "regions" in r.json()["detail"]
+
+    # Configure: an instance the composition does not hold is a 422 refusal.
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/wi-nope/configure",
+        json={"config": {"text": "x"}},
+    )
+    assert r.status_code == 422, r.text
+
+    # Move: same refusal shape.
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/wi-nope/move",
+        json={"position": 0},
+    )
+    assert r.status_code == 422, r.text
+
+    # Resize: an unknown size is refused inside the closed set.
+    added = _add_home_note(authed_client, ws, "resize me")
+    region_id = added["regions"][-1]["id"]
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/regions/{region_id}/resize",
+        json={"size": "9", "expectedRevision": added["revision"]},
+    )
+    assert r.status_code == 422, r.text
+
+    # Remove: a stale revision still refuses before anything is dropped.
+    # Removal is a DELETE, which the per-member presentation carve-out
+    # (#2667) never defers — the app-level `workspaces.write` capability is
+    # required, so the admin performs this call.
+    r = admin_client.delete(f"/v1/workspaces/{ws}/home/regions/{region_id}?expectedRevision=99")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["revision"] == added["revision"]
+    # Nothing was half-applied by any of the refused writes.
+    final = authed_client.get(f"/v1/workspaces/{ws}/home/layout").json()
+    assert [x["id"] for x in final["regions"] if x["module"] == "note"] == [region_id]
+
+
+def test_project_granular_controls_refuse_out_of_contract_writes(
+    admin_client, authed_client
+) -> None:
+    """The Project host's granular doors map the same refusals: unknown
+    instances and out-of-contract payloads are 422, stale revisions 409."""
+    ws = _create_workspace(admin_client, "Composition project refusals WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project = _create_project(ws, "Refusals project")
+    path = _composition_path(ws, project)
+
+    r = authed_client.post(f"{path}/regions/wi-nope/configure", json={"config": {}})
+    assert r.status_code == 422, r.text
+
+    r = authed_client.post(f"{path}/regions/wi-nope/move", json={"position": 0})
+    assert r.status_code == 422, r.text
+
+    r = authed_client.post(f"{path}/regions/wi-nope/resize", json={"size": "9"})
+    assert r.status_code == 422, r.text
+
+    # An untouched Project sits at revision 0, so a stale remove is a 409
+    # carrying that revision — and still stores nothing. DELETE is never
+    # carved out (#2667): the admin holds the app-level capability.
+    r = admin_client.delete(f"{path}/regions/wi-nope?expectedRevision=5")
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["revision"] == 0
+    assert authed_client.get(path).json()["revision"] == 0  # nothing stored
+
+
+def test_home_widget_data_404s_unknown_instances_and_reports_unbound_ones(
+    admin_client, authed_client
+) -> None:
+    """The widget-data read is aimed only by stored instances: an unknown one
+    is 404, and an instance that binds no canonical resource says so honestly
+    instead of dispatching anywhere."""
+    ws = _create_workspace(admin_client, "Composition widget data 404 WS")
+    _add_member(admin_client, ws, "user", "editor")
+
+    r = authed_client.get(f"/v1/workspaces/{ws}/home/widget-data/wi-nope")
+    assert r.status_code == 404, r.text
+
+    added = _add_home_note(authed_client, ws, "read me")
+    note_id = added["regions"][-1]["id"]
+    r = authed_client.get(f"/v1/workspaces/{ws}/home/widget-data/{note_id}")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["status"] == "unsupported"
+    assert body["data"] is None
+    assert "does not bind" in body["reason"]
+
+
+def test_an_unavailable_project_scope_store_answers_503_and_a_denied_project_404(
+    admin_client, authed_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Project-host authorization fails closed at both of its boundaries: an
+    engine that has not finished booting answers 503 (honestly unavailable,
+    never "projects are absent"), and a Project the canonical tree denies
+    this caller is the same 404 a missing one is — no existence oracle."""
+    import routes.composition as composition_routes
+
+    from maistro.projects.scope import ProjectScopeDenied
+
+    ws = _create_workspace(admin_client, "Composition unavailable store WS")
+    _add_member(admin_client, ws, "user", "editor")
+    project = _create_project(ws, "Unavailable store project")
+    add_path = f"{_composition_path(ws, project)}/regions"
+
+    monkeypatch.setattr(composition_routes, "project_scope_store_or_unavailable", lambda: None)
+    r = authed_client.post(add_path, json={"module": "note"})
+    assert r.status_code == 503, r.text
+    assert "unavailable" in r.json()["detail"]
+
+    class _DenyingStore:
+        async def get(self, project_id: str, principal_id: str | None = None):
+            raise ProjectScopeDenied("not visible to this principal")
+
+    monkeypatch.setattr(
+        composition_routes, "project_scope_store_or_unavailable", lambda: _DenyingStore()
+    )
+    r = authed_client.post(add_path, json={"module": "note"})
+    assert r.status_code == 404, r.text
+    assert r.json()["detail"] == "project not found"
+
+
+def test_module_table_refusals_on_the_write_doors_map_to_422() -> None:
+    """The write doors' shared refusal helper maps a module-table refusal
+    (unknown module/config, raised directly by a granular control) to the
+    same 422 contract the layout refusals get — the mapping is pinned apart
+    from HTTP because the service currently wraps these into `LayoutError`
+    itself; the helper is the door that keeps that true if a control ever
+    raises one directly."""
+    from routes.composition import _write_refuse
+    from services.composition_modules import ConfigInvalid, ModuleUnavailable
+
+    assert _write_refuse(ConfigInvalid("bad config"), "configuration").status_code == 422
+    assert _write_refuse(ModuleUnavailable("not hosted"), "region").status_code == 422
+    # Anything else falls through to the shared mapping, still 422-shaped.
+    assert _write_refuse(home_layouts.LayoutError("no such region"), "move").status_code == 422
+
+
+def test_widget_data_answers_honestly_when_the_canonical_read_refuses_or_fails(
+    admin_client, authed_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bound-widget dispatch never fabricates: a missing or foreign run
+    is `denied` (the no-oracle shape, like a missing backlog item), a reader
+    refusing or raising maps to denied/unavailable, and membership is checked
+    before any read."""
+
+    async def _scenario() -> None:
+        from services import dag_run_inspection
+
+        ws = _create_workspace(admin_client, "Composition widget refusals WS")
+        _add_member(admin_client, ws, "user", "editor")
+
+        # Membership first: a non-member gets the same denied answer a missing
+        # resource gets, and no reader is ever called.
+        def _never_called(*a: Any, **k: Any) -> None:
+            raise AssertionError("no canonical read may run for a non-member")
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _never_called)
+        denied = await home_projections.widget_data(
+            "stranger", ws, resource_type="run", resource_id="run-1"
+        )
+        assert denied["status"] == "denied"
+
+        # An unknown resource type names no reader and dispatches nowhere.
+        unsupported = await home_projections.widget_data(
+            "user", ws, resource_type="mood-ring", resource_id="x"
+        )
+        assert unsupported["status"] == "unsupported"
+        assert "mood-ring" in unsupported["reason"]
+
+        # A run the reader cannot see is denied — not an empty ok.
+        async def _invisible(user_id: str, resource_id: str) -> None:
+            return None
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _invisible)
+        missing = await home_projections.widget_data(
+            "user", ws, resource_type="run", resource_id="run-gone"
+        )
+        assert missing["status"] == "denied"
+
+        # A run visible in another Workspace is not this Workspace's widget data.
+        async def _foreign(user_id: str, resource_id: str) -> dict[str, Any]:
+            return {"run_id": resource_id, "workspace_id": "ws-other"}
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _foreign)
+        foreign = await home_projections.widget_data(
+            "user", ws, resource_type="run", resource_id="run-foreign"
+        )
+        assert foreign["status"] == "denied"
+
+        # A refusing reader answers denied without naming internals.
+        async def _forbidden(user_id: str, resource_id: str) -> dict[str, Any]:
+            raise PermissionError("beyond the caller's boundary")
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _forbidden)
+        refused = await home_projections.widget_data(
+            "user", ws, resource_type="run", resource_id="run-x"
+        )
+        assert refused["status"] == "denied"
+
+        async def _absent(user_id: str, resource_id: str) -> dict[str, Any]:
+            raise LookupError("no such run")
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _absent)
+        lookup_gone = await home_projections.widget_data(
+            "user", ws, resource_type="run", resource_id="run-y"
+        )
+        assert lookup_gone["status"] == "denied"
+
+        # Any other failure is honestly unavailable, naming the exception kind.
+        async def _broken(user_id: str, resource_id: str) -> dict[str, Any]:
+            raise RuntimeError("the run store is down")
+
+        monkeypatch.setattr(dag_run_inspection, "visible_run_detail", _broken)
+        unavailable = await home_projections.widget_data(
+            "user", ws, resource_type="run", resource_id="run-z"
+        )
+        assert unavailable["status"] == "unavailable"
+        assert unavailable["reason"] == "RuntimeError while reading run"
+        assert unavailable["data"] is None
+
+    asyncio.run(_scenario())

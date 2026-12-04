@@ -143,6 +143,80 @@ def test_a_module_cannot_masquerade_in_another_section_or_bind_foreign_resources
         )
 
 
+def test_a_non_object_config_payload_is_refused_not_coerced() -> None:
+    """A config that is not an object is a refusal, never truthiness: a list
+    or a string reaching the validator (a direct service caller; the HTTP
+    bodies type the field already) must fail closed rather than iterate."""
+    spec = composition_modules.resolve("goal-card")
+    for payload in (["limit", 6], "limit=6", 6, None):
+        if payload is None:
+            # `None` means "defaults" and normalizes, by contract.
+            assert composition_modules.validate_config(spec, payload) == {"show_runs": True}
+            continue
+        with pytest.raises(composition_modules.ConfigInvalid, match="must be an object"):
+            composition_modules.validate_config(spec, payload)
+
+
+def test_a_module_without_a_config_model_takes_no_configuration() -> None:
+    """A spec that declares no config model refuses any payload and accepts
+    an empty one — the closed schema shape `list_modules` advertises for it
+    (`additionalProperties: false`, no properties)."""
+    bare = composition_modules.ModuleSpec(
+        module_id="bare-card",
+        version="1.0.0",
+        title="Bare",
+        kind="goals",
+        resource_types=frozenset({"goal"}),
+        config_model=None,
+    )
+    assert composition_modules.validate_config(bare, {}) == {}
+    assert composition_modules.validate_config(bare, None) == {}
+    with pytest.raises(composition_modules.ConfigInvalid, match="takes no configuration"):
+        composition_modules.validate_config(bare, {"limit": 3})
+
+
+def test_a_half_bound_instance_is_refused() -> None:
+    """`resource_type` and `resource_id` bind together: either alone is a
+    refusal, not an unbound instance with a stray field."""
+    spec = composition_modules.resolve("goal-card")
+    with pytest.raises(composition_modules.ConfigInvalid, match="binds resource_type and"):
+        composition_modules.validate_binding(spec, "goal", None)
+    with pytest.raises(composition_modules.ConfigInvalid, match="binds resource_type and"):
+        composition_modules.validate_binding(spec, None, "goal-1")
+    # And a note — a module that binds nothing — carries neither.
+    note = composition_modules.resolve("note")
+    composition_modules.validate_binding(note, None, None)
+    composition_modules.validate_binding(note, "none", None)
+
+
+def test_an_unknown_kind_has_no_default_module() -> None:
+    """The legacy kind-only shape resolves only for kinds a first-party
+    module projects; anything else fails closed instead of guessing."""
+    with pytest.raises(composition_modules.ModuleUnavailable, match="projects kind"):
+        composition_modules.default_module_for_kind("mood-ring")
+
+
+def test_the_project_scope_seam_fails_closed_without_an_engine(monkeypatch) -> None:
+    """`project_scope_store_or_unavailable` answers None — not "projects are
+    absent" — when the engine is still booting or its container has no scope
+    store wired, so every composition route answers honestly unavailable
+    (503) instead of 404ing real Projects during startup."""
+    import services.engine as engine_module
+    from services.maistro_projects_scope import project_scope_store_or_unavailable
+
+    def _not_up() -> None:
+        raise RuntimeError("the engine is not up (yet)")
+
+    monkeypatch.setattr(engine_module, "get_engine", _not_up)
+    assert project_scope_store_or_unavailable() is None
+
+    class _EngineWithoutScopeStore:
+        project_scope_store = None
+
+    monkeypatch.setattr(engine_module, "get_engine", lambda: _EngineWithoutScopeStore())
+    assert project_scope_store_or_unavailable() is None
+
+
 # --- Typed widget instances ---------------------------------------------------
 
 
