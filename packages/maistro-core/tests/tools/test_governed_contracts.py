@@ -653,6 +653,16 @@ class TestContractGuardBranches:
             validate_tool_arguments(schema, {"mode": "c"})
         validate_tool_arguments(schema, {"mode": "a"})
 
+    def test_root_enum_violation_refuses_and_the_permitted_value_stays_open(self) -> None:
+        schema = {"type": "object", "enum": [{"mode": "safe"}]}
+        with pytest.raises(ToolArgumentError, match="not one of the permitted values"):
+            validate_tool_arguments(schema, {"mode": "unsafe"})
+        validate_tool_arguments(schema, {"mode": "safe"})
+
+    def test_malformed_enum_declaration_refuses_rather_than_admits(self) -> None:
+        with pytest.raises(ToolArgumentError, match="invalid enum declaration"):
+            validate_tool_arguments({"type": "object", "enum": "safe"}, {"mode": "x"})
+
     def test_typeless_schema_is_accepted_without_a_type_check(self) -> None:
         validate_tool_arguments({"properties": {}}, {"any": "shape"})
 
