@@ -305,14 +305,47 @@ class TestLocateInstallRoot:
     def test_locates_default_source_dir(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Run from a neutral dir so the parent walk cannot find the maistro repo.
+        # Run from a neutral dir so the parent walk cannot find the maistro repo,
+        # and isolate the default-install constants from the real $HOME.
         monkeypatch.chdir(tmp_path)
-        parent = manifest_mod.DEFAULT_INSTALL_PARENT
+        parent = tmp_path / ".maistro"
+        parent.mkdir()
+        monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
+        monkeypatch.setattr(
+            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
+        )
+        monkeypatch.setattr(
+            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
+        )
         source = parent / "maistro-server"
-        source.mkdir(parents=True)
+        source.mkdir()
         write_manifest(source, _git_manifest(source))
         root, manifest = locate_install_root()
         assert root == source.resolve()
+        assert manifest is not None
+        assert manifest.install_type == "git"
+
+    def test_locates_previous_name_source_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Pre-rename installs stay at ~/.maistro/maistro-engine (get.sh's
+        adopt_renamed_install updates them in place), so discovery must keep
+        finding them there when upgrading from an unrelated directory."""
+        monkeypatch.chdir(tmp_path)
+        parent = tmp_path / ".maistro"
+        parent.mkdir()
+        monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
+        monkeypatch.setattr(
+            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
+        )
+        monkeypatch.setattr(
+            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
+        )
+        legacy = parent / "maistro-engine"
+        legacy.mkdir()
+        write_manifest(legacy, _git_manifest(legacy))
+        root, manifest = locate_install_root()
+        assert root == legacy.resolve()
         assert manifest is not None
         assert manifest.install_type == "git"
 
@@ -320,8 +353,15 @@ class TestLocateInstallRoot:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
-        parent = manifest_mod.DEFAULT_INSTALL_PARENT
-        parent.mkdir(parents=True, exist_ok=True)
+        parent = tmp_path / ".maistro"
+        parent.mkdir()
+        monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
+        monkeypatch.setattr(
+            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
+        )
+        monkeypatch.setattr(
+            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
+        )
         packaged = InstallManifest(
             install_type="package",
             install_root="/opt/maistro",
@@ -353,6 +393,14 @@ class TestLocateInstallRoot:
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.chdir(tmp_path)
+        parent = tmp_path / ".maistro"
+        monkeypatch.setattr(manifest_mod, "DEFAULT_INSTALL_PARENT", parent)
+        monkeypatch.setattr(
+            manifest_mod, "DEFAULT_SOURCE_INSTALL_DIR", parent / "maistro-server"
+        )
+        monkeypatch.setattr(
+            manifest_mod, "PREVIOUS_SOURCE_INSTALL_DIR", parent / "maistro-engine"
+        )
         root, manifest = locate_install_root()
         assert root is None
         assert manifest is None
