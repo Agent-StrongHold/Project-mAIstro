@@ -66,16 +66,37 @@ Repo-level gates re-run at the tip:
 - `uv run ruff check .` and `uv run ruff format --check .` — clean (driver
   checks `check-1.log`/`check-2.log` at this exact head).
 
+## Quality / Acceptance state — measured locally; floor miss not attributable
+
+Executed in the gate's real mode against a dedicated lane Postgres
+(pgvector/pgvector:pg18 on :18457, same image and DSN shape as the CI job):
+
+- `check-ac-state.py --run-tests --ratchet --mandate 13dd8e66` — exit 1 with
+  exactly one ratchet finding: `design_coverage: 40.9414 falls below the
+  floor of 45.122` (folded from the 56 banked notes at 2f462f5ce; max-fold,
+  `auto-1867.json`). Every per-change mandate passes: acceptance mandate 0
+  criteria touched, chain mandate 0, decision mandate 0 materially touched
+  decisions.
+- Control measurement of the develop base itself (`13dd8e66`, measured in a
+  detached worktree with its own deps, `_measure_base` argv): identical
+  totals — design_coverage 40.9414, markers_found 751, criteria_annotated
+  553, specs 231. The candidate and the base are byte-equivalent on every
+  AC-state input: this branch adds no ADR, spec or annotated test (verified
+  via `git diff --stat origin/develop...HEAD`), so the aggregate-floor
+  shortfall exists on develop and predates the branch.
+- Reconciliation: banking a justified fall in `quality/ac-state-notes/` is
+  ledger-edit territory outside this round's explicit permission (the brief
+  permits only the vulture per-identity ledger in an exact-debt-ledger CI
+  repair round), so the shortfall is recorded here rather than banked.
+  The gate's own guidance applies: restore the evidence upstream or bank it
+  with justification in a round that owns that ledger.
+
 ## Not locally reproduced this round
 
 - `Coverage gate (publish-set floor + diff coverage)` — a 7-producer CI
   artifact pipeline (coverage-unit/archive/postgres/services/registry-ext/
   hive/scripts); this round's commit touches `docs/` only, so no coverage
   input moves.
-- `Quality / Acceptance state` — requires the DB-backed
-  `check-ac-state.py --run-tests --ratchet --mandate <base>` mode (CI job
-  with a Postgres service, 20-minute ceiling); recorded UNVERIFIED locally
-  rather than claimed.
 
 Issue-wide acceptance (production browser journeys, owner-HTML fixture
 matrix, composition conformance, integrated UAT) remains honestly
