@@ -205,7 +205,7 @@ def test_a_turn_bound_to_project_a_never_touches_project_b(
         chat_completion._tool_compose_project_adaptive(
             {
                 "regions": [
-                    {"id": "a-widget", "kind": "goals", "module": "goal-tracker", "position": 0}
+                    {"id": "a-widget", "kind": "goals", "module": "goal-list", "position": 0}
                 ]
             },
             "owner-1",

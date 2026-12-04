@@ -69,8 +69,6 @@
     "src/pages/FixedPageEditor.tsx:jsx-a11y/control-has-associated-label": 7,
     "src/pages/FixedPageEditor.tsx:jsx-a11y/label-has-for": 7,
     "src/pages/Goals.tsx:jsx-a11y/anchor-is-valid": 2,
-    "src/pages/Goals.tsx:jsx-a11y/click-events-have-key-events": 1,
-    "src/pages/Goals.tsx:jsx-a11y/no-noninteractive-element-interactions": 1,
     "src/pages/KnowledgeBase.tsx:jsx-a11y/control-has-associated-label": 4,
     "src/pages/KnowledgeBase.tsx:jsx-a11y/no-autofocus": 1,
     "src/pages/KnowledgeBase.tsx:react-hooks/set-state-in-effect": 1,

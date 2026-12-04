@@ -155,6 +155,48 @@ def test_save_then_get_round_trips_with_a_revision(admin_client, authed_client) 
     assert {region["id"] for region in body["regions"]} == {"r-goals", "r-item"}
 
 
+def test_module_fields_round_trip_through_a_full_save(admin_client, authed_client) -> None:
+    """A GET's regions — module identity and per-instance config included —
+    must be submittable back to the full-composition PUT, and adaptive
+    compose may set them; the wire schema accepts what the service persists."""
+    ws = _create_workspace(admin_client)
+    _add_member(admin_client, ws, "user", "editor")
+
+    regions = [
+        {
+            "id": "r-goals",
+            "kind": "goals",
+            "module": "goal-card",
+            "module_version": "1.0.0",
+            "representation": "compact",
+            "config": {"show_runs": False},
+            "position": 0,
+        }
+    ]
+    r = authed_client.put(
+        f"/v1/workspaces/{ws}/home/layout", json={"regions": regions, "expectedRevision": 0}
+    )
+    assert r.status_code == 200, r.text
+
+    stored = authed_client.get(f"/v1/workspaces/{ws}/home/layout").json()["regions"][0]
+    assert stored["module"] == "goal-card"
+    assert stored["module_version"] == "1.0.0"
+    assert stored["representation"] == "compact"
+    assert stored["config"] == {"show_runs": False}
+
+    # The very regions GET returned must pass the PUT schema unchanged.
+    r = authed_client.put(
+        f"/v1/workspaces/{ws}/home/layout", json={"regions": [stored], "expectedRevision": 1}
+    )
+    assert r.status_code == 200, r.text
+
+    r = authed_client.post(
+        f"/v1/workspaces/{ws}/home/adaptive/compose",
+        json={"regions": [{"id": "r-note", "kind": "note", "module": "note"}]},
+    )
+    assert r.status_code == 200, r.text
+
+
 def test_a_stale_revision_gets_409_carrying_the_stored_layout(admin_client, authed_client) -> None:
     ws = _create_workspace(admin_client)
     _add_member(admin_client, ws, "user", "editor")
