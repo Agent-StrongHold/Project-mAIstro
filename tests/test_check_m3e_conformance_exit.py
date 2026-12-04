@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -65,6 +66,15 @@ def _appshell(*destinations: str) -> str:
     return f"const fullNav = [\n{entries}];\n"
 
 
+def _head_sha(root: Path) -> str:
+    return subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+
 def _full_claims(root: Path) -> dict[str, Any]:
     """A complete, admissible claim set over a tree the test builds."""
     journeys = {
@@ -104,7 +114,7 @@ def _full_claims(root: Path) -> dict[str, Any]:
         },
         "migration-inventory": {
             "inventory": "docs/migration/inventory.md",
-            "linked_commits": ["a" * 40],
+            "linked_commits": [_head_sha(root)],
             "ac_links": ["https://example/ac"],
             "preserved_gates": ["scripts/check-workspace-retirement.py"],
         },
@@ -130,6 +140,29 @@ def _populate_tree(root: Path) -> None:
     _write(root, "docs/migration/inventory.md", "# inventory")
     _write(root, "scripts/check-workspace-retirement.py", "")
     _write(root, "docs/uat/report.md", "# UAT")
+    # The gate resolves linked commits against this tree's real history, so
+    # the fixture needs one: an actual commit whose HEAD SHA is the only
+    # linked commit a happy-path claim may cite.
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True, capture_output=True)
+    subprocess.run(["git", "-C", str(root), "add", "-A"], check=True, capture_output=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=gate-test",
+            "-c",
+            "user.email=gate-test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture tree",
+        ],
+        check=True,
+        capture_output=True,
+    )
 
 
 @pytest.fixture
@@ -336,6 +369,38 @@ def test_migration_inventory_gates_must_exist(gate, exit_ready_tree):
     claims["migration-inventory"]["preserved_gates"] = ["scripts/gate-that-never-existed.py"]
     findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
     assert any("preserved gate missing" in finding for finding in findings)
+
+
+def test_linked_commit_forty_zeroes_rejected(gate, exit_ready_tree):
+    # A nonexistent but well-formed SHA (the reviewer's probe: the fixture's
+    # linked commit replaced with forty zeroes) must not substantiate the
+    # migration evidence — the gate has to resolve every linked commit.
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["linked_commits"] = ["0" * 40]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("does not resolve to a commit" in finding for finding in findings)
+
+
+def test_linked_commit_not_in_tree_history_rejected(gate, exit_ready_tree):
+    # Resolvability alone is not enough: a real commit object with no parent
+    # and no ref (an orphan, merged nowhere, absent from the reviewed tree's
+    # history) must also be rejected, so only commits reachable from HEAD
+    # count as evidence.
+    orphan_sha = subprocess.run(
+        ["git", "hash-object", "-t", "commit", "-w", "--stdin"],
+        input="tree 4b825dc642cb6eb9a060e54bf8d69288fbee4904\n"
+        "author t <t@example.invalid> 0 +0000\n"
+        "committer t <t@example.invalid> 0 +0000\n\n"
+        "orphan\n",
+        cwd=exit_ready_tree,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    claims = _full_claims(exit_ready_tree)
+    claims["migration-inventory"]["linked_commits"] = [orphan_sha]
+    findings = gate.validate(_ledger(claims=claims), exit_ready_tree)
+    assert any("not reachable from this tree's history" in finding for finding in findings)
 
 
 # --- the nav claim is re-derived from the tree, not taken on faith -----------

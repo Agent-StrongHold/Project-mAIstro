@@ -56,6 +56,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -418,6 +419,34 @@ def _conformance_findings(claim: dict[str, Any], root: Path) -> list[str]:
     return findings
 
 
+def _git_ok(root: Path, *args: str) -> bool:
+    return subprocess.run(["git", "-C", str(root), *args], capture_output=True).returncode == 0
+
+
+def _linked_commit_findings(commits: list[Any], root: Path) -> list[str]:
+    """Each linked commit must resolve to a real commit in this tree's history.
+
+    A well-formed 40-hex string proves nothing: a typo'd, deleted or never
+    created SHA (forty zeroes included) must fail the closure claim, not
+    silently substantiate the migration evidence.
+    """
+
+    findings: list[str] = []
+    for sha in commits:
+        if not isinstance(sha, str) or not _SHA.match(sha):
+            findings.append(f"migration-inventory: linked commit is not a full sha: {sha!r}")
+        elif not _git_ok(root, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}"):
+            findings.append(
+                f"migration-inventory: linked commit does not resolve to a commit: {sha!r}"
+            )
+        elif not _git_ok(root, "merge-base", "--is-ancestor", sha, "HEAD"):
+            findings.append(
+                f"migration-inventory: linked commit is not reachable from this tree's history:"
+                f" {sha!r}"
+            )
+    return findings
+
+
 def _migration_findings(claim: dict[str, Any], root: Path) -> list[str]:
     findings: list[str] = []
     inventory = claim.get("inventory")
@@ -427,9 +456,7 @@ def _migration_findings(claim: dict[str, Any], root: Path) -> list[str]:
     if not isinstance(commits, list) or not commits:
         findings.append("migration-inventory: linked_commits missing")
     else:
-        for sha in commits:
-            if not isinstance(sha, str) or not _SHA.match(sha):
-                findings.append(f"migration-inventory: linked commit is not a full sha: {sha!r}")
+        findings.extend(_linked_commit_findings(commits, root))
     if not claim.get("ac_links"):
         findings.append("migration-inventory: ac_links (merged commit/AC/test paths) missing")
     gates = claim.get("preserved_gates")
