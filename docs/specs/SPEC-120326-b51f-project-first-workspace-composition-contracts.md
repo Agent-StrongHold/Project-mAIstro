@@ -16,7 +16,8 @@ substrate:
   - maistro-engine#ADR-081226-a66b
   - maistro-engine#ADR-081226-6b46
   - maistro-engine#ADR-081226-6e34
-implements: []
+implements:
+  - maistro-engine#ADR-120326-b51e
 related:
   - maistro-engine#ADR-091626-ba4f
   - maistro-engine#ADR-070426-3a1f
@@ -30,6 +31,9 @@ contracts:
   - behavioral
 tests:
   - tests/test_project_first_workspace_contracts.py
+ac-modules:
+  AC-1: maistro_registry.validator
+  AC-2: '@tool/check-contract-markers'
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -159,29 +163,40 @@ implementation_children: [2552, 2553, 2554, 2555, 2556, 2557]
 
 ## Acceptance criteria
 
-- AC-1: identity model is defined for module/representation/instance/configuration/
-  resource reference/context/action with versioning and fail-closed compatibility — this
-  document, Identity model table; enforced by conformance tests.
-- AC-2: host lifecycle, contextual expansion, restoration, and direct-link resolution are
-  specified and preserve resource identity and authorization — this document, Host
-  lifecycle.
-- AC-3: ownership scope, revision conflicts, pins, offline/denied/foreign behavior are
-  specified with no silent overwrite and no permission widening — this document,
-  Composition ownership.
-- AC-4: the conformance pin block resolves and matches the ADR decision and the canonical
-  authority list — `tests/test_project_first_workspace_contracts.py`.
-- AC-5: the implementation children and the governing contracts are cross-referenced with
-  no duplicate store/execution/authorization authority — contract document dependency
-  table; asserted by conformance tests.
+System-level criteria, checked by `scripts/check-ac-state.py`. The
+document-contract coverage above (identity model, host lifecycle, ownership,
+protocols, utilities, extension boundary) is carried on the ADR-032 axis: the
+records declare `contracts:` kinds and the suite carries the marked evidence
+for exactly those kinds (AC-2).
+
+- [x] **AC-1** The composition contract set is valid, active-authority
+  governance: both records validate under the registry schema, every governing
+  citation of the accepted decision (`substrate`/`implements`) resolves to
+  active authority, and no Proposed record is relied on as decision
+  authority.
+- [x] **AC-2** Every contract kind the records declare is evidenced: each
+  `contracts:` entry has at least one runnable test carrying that kind's
+  marker, per the ADR-032 cross-check.
+- [ ] **AC-3** Modules, widgets and tools composed on production surfaces carry
+  the identity model (module/representation/instance/configuration/resource
+  reference/context/action), the host lifecycle with contextual expansion and
+  restoration, ownership scope with revision-conflict and offline/denied
+  behavior, and fail-closed version compatibility — enforced by the
+  conformance suite against the pin block above.
+  <!-- ac-state: unproven AC-3 - proven by the delivery children #2552-#2557 (the conformance suite is #2557); this issue owns the contract, not the implementation -->
 
 ## Test plan
 
 | Test | Type | Covers |
 |---|---|---|
-| `tests/test_project_first_workspace_contracts.py::test_conformance_pins_match_canonical_authorities` | unit | AC-4, AC-5 |
-| `tests/test_project_first_workspace_contracts.py::test_owner_html_is_byte_identical_reference` | unit | decision 6 of the ADR |
+| `tests/test_project_first_workspace_contracts.py::test_registry_records_validate_and_cite_active_authority` | unit | AC-1 (`@pytest.mark.ac`) |
+| `tests/test_project_first_workspace_contracts.py::test_declared_contract_kinds_are_evidenced` | unit | AC-2 (`@pytest.mark.ac`) |
+| `tests/test_project_first_workspace_contracts.py::test_conformance_pins_match_canonical_authorities` | unit | conformance pins vs canonical authorities (boundary evidence) |
+| `tests/test_project_first_workspace_contracts.py::test_owner_html_is_byte_identical_reference` | unit | decision 6 of the ADR — versioned acceptance reference |
+| `tests/test_project_first_workspace_contracts.py::test_acceptance_reference_identifies_fixture_only_content` | unit | fixture-only content of the acceptance reference |
 | `tests/test_project_first_workspace_contracts.py::test_migration_inventory_rows_carry_required_dispositions` | unit | #2555 migration contract |
-| `tests/test_project_first_workspace_contracts.py::test_cutover_plans_carry_project_first_amendment` | unit | reconciliation |
+| `tests/test_project_first_workspace_contracts.py::test_cutover_plans_carry_project_first_amendment` | unit | reconciliation notices |
+| `tests/test_project_first_workspace_contracts.py::test_contract_cross_references_children_and_governing_records` | unit | cross-references and no-second-authority statements |
 
 ## Dependencies
 

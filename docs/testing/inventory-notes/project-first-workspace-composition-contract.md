@@ -1,13 +1,14 @@
 ---
 inventory-delta:
-  tests/: +7
+  tests/: +8
 ---
 
 # Project-first Workspace composition contract tests (#2551, ADR-120326-b51e)
 
-Seven new collected cases in `tests/test_project_first_workspace_contracts.py`,
-one per binding claim the new contract records make. No existing test is
-removed or weakened; no production code changes.
+Eight new collected cases in `tests/test_project_first_workspace_contracts.py`:
+seven binding claims of the new contract records, plus one criterion-evidence
+test added in the CI-repair round. No existing test is removed or weakened; no
+production code changes.
 
 - `test_owner_html_is_byte_identical_reference` (+1): the owner design
   (`docs/product/reference/rooted-craft-co.html`) stays byte-for-byte the
@@ -29,6 +30,13 @@ removed or weakened; no production code changes.
   the accepted decision's governing fields (`substrate`/`implements`) resolve
   only to active authority — the citation-gate rule (#374) applied to the
   records this change introduces; the Proposed A2UI pair stays navigational.
+  Carries `@pytest.mark.ac("SPEC-120326-b51f/AC-1")`.
+- `test_declared_contract_kinds_are_evidenced` (+1, repair round): the
+  ADR-032 cross-check holds for the two new records — every `contracts:` kind
+  either record declares has at least one runnable test carrying that kind's
+  `pytest.mark.contract` marker, asserted through
+  `check_contract_markers_impl.collect`. Pins the records' marker evidence at
+  test level; carries `@pytest.mark.ac("SPEC-120326-b51f/AC-2")`.
 - `test_migration_inventory_rows_carry_required_dispositions` (+1): every row
   of `PROJECT-FIRST-MODULE-MIGRATION-INVENTORY.md` carries owner issue,
   existing functionality, release/security disposition, contextual entry and

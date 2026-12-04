@@ -18,9 +18,12 @@ contract cannot drift silently while children #2552-#2557 implement against it:
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import re
+import sys
 from pathlib import Path
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +62,15 @@ def _pins() -> dict[str, object]:
     return pins
 
 
+# ADR-120326-b51e declares ``contracts: [boundary]`` and SPEC-120326-b51f
+# declares ``contracts: [boundary, behavioral]``; ADR-032 makes the marker the
+# evidence for that claim, so each test names the kind it actually proves.
+# These tests read repository records and assert on their content -- no
+# service, no network -- so the scope axis is ``unit`` throughout.
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_owner_html_is_byte_identical_reference() -> None:
     data = OWNER_HTML.read_bytes()
     assert hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest() == OWNER_HTML_GIT_BLOB_SHA1, (
@@ -72,6 +84,8 @@ def test_owner_html_is_byte_identical_reference() -> None:
     assert not re.search(rb"<script[^>]*\ssrc=", data)
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("unit")
 def test_acceptance_reference_identifies_fixture_only_content() -> None:
     text = ACCEPTANCE_REF.read_text()
     for claim in (
@@ -86,6 +100,8 @@ def test_acceptance_reference_identifies_fixture_only_content() -> None:
         assert claim in text, f"acceptance reference must state: {claim}"
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_conformance_pins_match_canonical_authorities() -> None:
     pins = _pins()
     declared = pins["canonical_authorities_unchanged"]
@@ -104,6 +120,9 @@ def test_conformance_pins_match_canonical_authorities() -> None:
     assert list(pins["implementation_children"]) == IMPLEMENTATION_CHILDREN
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+@pytest.mark.ac("SPEC-120326-b51f/AC-1")
 def test_registry_records_validate_and_cite_active_authority() -> None:
     """ADR/SPEC front matter validates and the accepted ADR rests on live authority."""
     import sys
@@ -136,6 +155,8 @@ def test_registry_records_validate_and_cite_active_authority() -> None:
     assert "maistro-engine#SPEC-277" not in adr_fm.substrate
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("unit")
 def test_migration_inventory_rows_carry_required_dispositions() -> None:
     text = INVENTORY.read_text()
     lines = text.splitlines()
@@ -163,6 +184,8 @@ def test_migration_inventory_rows_carry_required_dispositions() -> None:
     assert rows >= 12, f"inventory shrank unexpectedly: {rows} rows"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("unit")
 def test_cutover_plans_carry_project_first_amendment() -> None:
     for path in (CUTOVER_PLAN, FINISH_PLAN):
         text = path.read_text()
@@ -172,6 +195,34 @@ def test_cutover_plans_carry_project_first_amendment() -> None:
         assert "shrink-only ledger" in text
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("unit")
+@pytest.mark.ac("SPEC-120326-b51f/AC-2")
+def test_declared_contract_kinds_are_evidenced() -> None:
+    """ADR-032's cross-check holds for the records this change introduces.
+
+    The CI gate (``scripts/check-contract-markers.py``) enforces the rule
+    repo-wide against its ledger; this test pins the same rule for
+    ADR-120326-b51e and SPEC-120326-b51f directly, so neither record's
+    ``contracts:`` claim can outlive the marked evidence that proves it.
+    """
+    impl_path = ROOT / "scripts" / "check_contract_markers_impl.py"
+    spec = importlib.util.spec_from_file_location("contract_markers_for_2551", impl_path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    unproven = [
+        finding.as_line()
+        for finding in module.collect(ROOT)
+        if finding.category == "declared-kind-unproven"
+        and ("ADR-120326-b51e" in finding.identity or "SPEC-120326-b51f" in finding.identity)
+    ]
+    assert unproven == [], f"contract-kind claims without marked evidence: {unproven}"
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("unit")
 def test_contract_cross_references_children_and_governing_records() -> None:
     contract = CONTRACT.read_text()
     for child in IMPLEMENTATION_CHILDREN:
