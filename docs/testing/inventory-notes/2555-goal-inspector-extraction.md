@@ -57,21 +57,52 @@ boundaries are untouched.
 - No driver `check-*.log` files were supplied in this job directory; validations
   above were run locally rather than inferred from previous notes.
 
+## CI-repair round (job 360e8177, head 9cc79c837a76)
+
+The merge-queue evaluation at this head failed `test` and
+`hive-conductor-e2e-ui` (`integration-scope` only red through the latter).
+Both failures traced to this extraction, and both were repaired and re-proven
+against the CI job's exact steps:
+
+- `test` red step: `npm run lint` exited 1 on **stale baseline** entries —
+  `accessibility-baseline.json` still allowed one each of
+  `src/pages/Goals.tsx:jsx-a11y/click-events-have-key-events` and
+  `src/pages/Goals.tsx:jsx-a11y/no-noninteractive-element-interactions`,
+  findings the extraction itself removed. Per the lint ratchet's own contract
+  ("a decrease must be recorded in the same PR"), the two cleared allowances
+  were deleted; no entry was added, raised, suppressed or renewed, and
+  `expires`/`owner` are untouched. `npm run lint` now exits 0.
+- `hive-conductor-e2e-ui` red step: the shipped docker Playwright spec
+  `tests/e2e/goal-run-roundtrip.spec.ts` (Goal → Run → Goal round trip)
+  clicked the whole run row; the extracted `GoalRunInspector` activates the
+  semantic Run button instead, so the click opened nothing. The spec now
+  clicks the Run button inside the row.
+- Executed evidence, CI-shaped:
+  - `npm run lint` (hive frontend): exit 0; keyboard control check passed.
+  - `npm run build`: exit 0; `check-frontend-accessibility.py`: exit 0;
+    OpenAPI `types.gen.ts` regenerated and `git diff --exit-code`: clean.
+  - `RATCHET_BASE_REV=origin/develop REQUIRE_AUTH=false MAISTRO_DRY_RUN=1
+    uv run pytest tests/ --ignore=tests/tools/registry -q`: **6893 passed**,
+    141 skipped, exit 0 (root suite, the step the CI log excerpt showed).
+  - `uv run pytest packages/hive-conductor/backend/tests -q`: **4812 passed**,
+    exit 0; cross-suite leakage step `uv run pytest tests/
+    packages/hive-conductor/backend/tests packages/maistro-design/tests -q
+    --timeout=60`: **12570 passed**, exit 0.
+  - `check-suite-inventory.py`: 21 suites match (no count moved);
+    `check-test-duplicates.py`: clean; `check-vulture-baseline.py
+    packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+    1208/1208 banked; `ruff check .` and `ruff format --check .`: clean.
+  - `docker compose -f docker-compose.test.yml --profile test up --build
+    --abort-on-container-exit --exit-code-from e2e-tests e2e-tests` against a
+    live hive: **258 passed** (3.9m), exit 0, including the repaired
+    `goal-run-roundtrip` Goal → Run → Goal round trip; both the hive and
+    playwright images build from this tree.
+- Suite inventory: no pytest identity was added or removed by this round (the
+  spec edit changes a selector inside an existing test), so the zero delta in
+  the front matter still holds.
+
 ## Handoff / unresolved
 
-- `npm --prefix packages/hive-conductor/frontend run lint` **fails** because
-  `accessibility-baseline.json` still allows one each of
-  `src/pages/Goals.tsx:jsx-a11y/click-events-have-key-events` and
-  `src/pages/Goals.tsx:jsx-a11y/no-noninteractive-element-interactions`.
-  The extracted rows now use a semantic Run button, removing both findings.
-  Reducing those stale allowances requires a permitted baseline-edit lane;
-  this worker's no-ledger-edit rule forbids changing them. No warnings were
-  suppressed, moved into a new baseline, or reintroduced to satisfy the gate.
-- That intentional keyboard repair changes whole-row mouse activation to an
-  explicit Run button. The adjacent existing
-  `tests/e2e/goal-run-roundtrip.spec.ts:281` still clicks the row itself; its
-  selector needs updating to the Run button (or row activation must be retained
-  accessibly). That spec was inspected but **not executed** against a live app.
 - Full extraction of the remaining subsystem functions, registered actions,
   contextual persistent hosts, Agent/library discovery, authorized Project
   links and per-module retirement/browser security evidence remain unverified.
