@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import contextlib
 from typing import Any
 
 import aiosqlite
@@ -180,24 +179,41 @@ async def _running_node_run(store: Any, graph: Any) -> Any:
 
 @pytest.mark.asyncio
 @pytest.mark.ac("ADR-082526-b36a/AC-7")
-async def test_a_worker_that_dies_mid_attempt_is_reclaimed() -> None:
-    """#232's headline acceptance, driven through `AttemptExecutionService`.
+async def test_a_worker_whose_renewals_stay_dead_past_the_ttl_stops_and_is_reclaimed() -> None:
+    """AC-7 through the service, updated by #2678's bound on the tolerance.
 
-    Death is simulated as *the worker stops being able to renew* while its
-    Attempt stays durably RUNNING. That is the real shape: a process that is
-    SIGKILLed, partitioned from the database, or wedged runs no cleanup — its
-    renewals simply stop.
+    A worker that stops being able to renew used to keep running past its own
+    TTL: the lease lapsed in the store while the executor stayed alive in this
+    process, so a reclaim sweep would settle live work — recovery redispatching
+    a physical try that never stopped, the double-execution window. The
+    heartbeat now counts consecutive transient failures and stops the runtime
+    task once renewals have failed for a full TTL — `ceil(TTL / interval)` = 3
+    ticks at this cadence, the moment the lapse is provable.
 
-    Cancelling the executor task would NOT be this test. `execute` catches
-    `CancelledError` and terminalizes the Attempt as CANCELLED (#230), which is
-    an orderly in-process stop and leaves nothing to reclaim. The failure mode
-    #232 is about is precisely the one where no handler runs at all.
+    The executor deliberately does NOT terminalize the Attempt: the RECOVERED
+    leaf is recovery's (#232 P3c), so the record is left RUNNING on its lapsed
+    lease for the reclaimer — exactly the state #2678's acceptance names — and
+    the sweep settles it as CANCELLED + RECOVERED, naming the holder that went
+    quiet. The bound is asserted structurally: exactly three renewals were
+    attempted, no more, so the stop fired at the bound and not before it.
     """
     import asyncio
-    from datetime import timedelta
+    import time
+    from datetime import UTC, datetime, timedelta
 
-    from maistro.runs.execution import AttemptExecutionService
-    from maistro.runs.model import AttemptStatus
+    from maistro.observability.metrics import heartbeat_lease_lapses_total
+    from maistro.runs.execution import AttemptExecutionService, ExecutionLeaseLapsed
+    from maistro.runs.model import AttemptStatus, CancellationCause
+
+    def _lapse_total() -> float:
+        return sum(
+            (
+                sample["value"]
+                for sample in heartbeat_lease_lapses_total.collect()
+                if not sample["labels"]
+            ),
+            0.0,
+        )
 
     projects, graph = await _scope()
     store = InMemoryRunStore(project_store=projects)
@@ -205,7 +221,7 @@ async def test_a_worker_that_dies_mid_attempt_is_reclaimed() -> None:
     service = AttemptExecutionService(
         store=store,
         runtime=PythonExecutionRuntime(),
-        lease_ttl=timedelta(seconds=0.06),
+        lease_ttl=timedelta(seconds=0.12),
     )
 
     started = asyncio.Event()
@@ -213,6 +229,15 @@ async def test_a_worker_that_dies_mid_attempt_is_reclaimed() -> None:
     async def _never_finishes(*_args: Any, **_kwargs: Any) -> Any:
         started.set()
         await asyncio.sleep(3600)
+
+    renewal_attempts = 0
+
+    async def _dead_renew(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal renewal_attempts
+        renewal_attempts += 1
+        raise ConnectionError("store unreachable for renewals")
+
+    lapses_before = _lapse_total()
 
     worker = asyncio.create_task(
         service.execute(
@@ -225,6 +250,8 @@ async def test_a_worker_that_dies_mid_attempt_is_reclaimed() -> None:
     )
     await started.wait()
 
+    store.renew_lease = _dead_renew  # type: ignore[method-assign]
+
     attempts = await store.list_attempts(node_run.node_run_id)
     assert len(attempts) == 1
     attempt = attempts[0]
@@ -234,34 +261,115 @@ async def test_a_worker_that_dies_mid_attempt_is_reclaimed() -> None:
         "the executor must opt its Attempt into a TTL, or nothing is reclaimable"
     )
 
-    # The worker loses the ability to renew. Its Attempt stays RUNNING on disk.
-    async def _dead(*_args: Any, **_kwargs: Any) -> Any:
-        raise ConnectionError("worker is gone")
-
-    store.renew_lease = _dead  # type: ignore[method-assign]
-    await asyncio.sleep(0.15)  # past the TTL, with no successful renewal
+    deadline = time.monotonic() + 5.0
+    while not worker.done() and time.monotonic() < deadline:
+        await asyncio.sleep(0.01)
+    assert worker.done(), "the executor must be stopped at the lapse bound, not run forever"
+    assert renewal_attempts == 3, (
+        "ceil(TTL/interval) = 3 consecutive failures is the bound: fewer means the "
+        "executor was stopped while the lease may still have been live, more means "
+        "it kept running unleased past its lapse"
+    )
 
     still = await store.get_attempt(attempt.attempt_id)
     assert still is not None and still.status is AttemptStatus.RUNNING, (
-        "the durable record must still claim the work is executing — that is the bug"
+        "the executor must not have terminalized the Attempt: the RECOVERED leaf is "
+        "recovery's (#232 P3c), and the record stays for the reclaimer"
     )
+    assert still.cancellation_cause is None
+    assert still.execution_lease is not None and still.execution_lease.expires_at is not None
+    assert still.execution_lease.expires_at <= datetime.now(UTC), "the lease must have lapsed"
+    assert _lapse_total() == lapses_before + 1, "the fallback must be visible as a metric"
 
     reclaimed = await store.reclaim_expired_attempts()
 
     assert [item.attempt_id for item in reclaimed] == [attempt.attempt_id]
     settled = await store.get_attempt(attempt.attempt_id)
     assert settled is not None
-    assert settled.status is not AttemptStatus.RUNNING, (
-        "no persisted Attempt may incorrectly remain RUNNING after recovery"
+    assert settled.status is AttemptStatus.CANCELLED
+    assert settled.cancellation_cause is CancellationCause.RECOVERED, (
+        "the reclaimer — not the executor — settles the lapsed Attempt as RECOVERED"
     )
     assert "task-worker-1" in (settled.error or ""), (
         "the record must name the holder that went quiet, so a reclaimed Attempt is "
         "distinguishable from one a user cancelled (ADR-082426-f170)"
     )
 
-    worker.cancel()
-    with contextlib.suppress(BaseException):
-        await worker  # the abandoned worker's unwinding is not under test
+    with pytest.raises(ExecutionLeaseLapsed):
+        await worker  # the stop surfaces as a typed failure, not a cancellation
+
+
+@pytest.mark.asyncio
+async def test_renewals_failing_below_the_bound_then_recovering_keep_the_executor_running() -> None:
+    """#2678's other acceptance: unreachable for < TTL, then recovering, is
+    still transient.
+
+    Two consecutive renewal failures sit below the bound (`ceil(TTL/interval)`
+    = 3 at the TTL/3 cadence), so the executor must keep running, resume
+    renewing when the store returns, complete normally, leave nothing
+    reclaimable, and never fire the lapse fallback.
+    """
+    import asyncio
+    from datetime import timedelta
+
+    from maistro.observability.metrics import heartbeat_lease_lapses_total
+    from maistro.runs.execution import AttemptExecutionService
+    from maistro.runs.model import AttemptStatus
+
+    def _lapse_total() -> float:
+        return sum(
+            (
+                sample["value"]
+                for sample in heartbeat_lease_lapses_total.collect()
+                if not sample["labels"]
+            ),
+            0.0,
+        )
+
+    projects, graph = await _scope()
+    store = InMemoryRunStore(project_store=projects)
+    node_run = await _running_node_run(store, graph)
+    ttl = timedelta(seconds=0.12)
+    service = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl)
+
+    real_renew = store.renew_lease
+    failures_left = 2
+
+    async def _blips_twice(attempt_id: str, **kwargs: Any) -> Any:
+        nonlocal failures_left
+        if failures_left > 0:
+            failures_left -= 1
+            raise ConnectionError("store partitioned, not gone")
+        return await real_renew(attempt_id, **kwargs)
+
+    store.renew_lease = _blips_twice  # type: ignore[method-assign]
+    lapses_before = _lapse_total()
+
+    async def _outlives_the_partition(*_args: Any, **_kwargs: Any) -> str:
+        await asyncio.sleep(0.3)  # several ticks: two failures, then recovery
+        return "done"
+
+    terminal = await service.execute(
+        node_run.node_run_id,
+        {},
+        {},
+        executor=_outlives_the_partition,
+    )
+
+    assert terminal.status is AttemptStatus.COMPLETED, (
+        "two consecutive failures are below the bound; the executor must not be stopped"
+    )
+    assert failures_left == 0, "the heartbeat must have kept ticking through the partition"
+    assert await store.reclaim_expired_attempts() == [], (
+        "a completed Attempt is terminal; nothing may be reclaimable after recovery"
+    )
+    assert _lapse_total() == lapses_before, "the fallback must not fire below the bound"
+    assert terminal.execution_lease is not None
+    assert terminal.execution_lease.expires_at is not None
+    assert terminal.execution_lease.expires_at > terminal.created_at + ttl, (
+        "a successful renewal after recovery must have pushed the expiry past "
+        "where the initial TTL put it"
+    )
 
 
 @pytest.mark.ac("ADR-082526-b36a/AC-8")

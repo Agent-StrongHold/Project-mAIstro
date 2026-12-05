@@ -134,6 +134,27 @@ is the same as death, which is safe.
 > the next tick renews in time and liveness keeps being proven. Renewals failing for a
 > full TTL still lapse the lease, and that remains the genuine-death outcome reclamation
 > exists for.
+>
+> **Amended 2026-12-05 (#2678): the transient tolerance is bounded, and the bound stops the work.**
+> #1244 left the other half of that window open: renewals failing for a full TTL lapsed the
+> lease while the executor kept running *in this process*, so the genuine-death outcome
+> reclamation exists for still had a live worker to collide with — recovery could
+> redispatch the Attempt to a second executor while the first still drove its work, and
+> side effects are not fenced. The heartbeat therefore counts consecutive transient
+> failures and, at `ceil(TTL / interval)` — three ticks at the TTL/3 cadence, the moment
+> the lapse is provable — cancels the runtime task (the same cancel a requested stop
+> delivers) and emits `maistro_heartbeat_lease_lapses_total`, so a store outage that
+> outlives a lease is visible when it happens. The executor deliberately does not
+> terminalize the Attempt: the RECOVERED leaf is recovery's (#232 P3c), so the record is
+> left active on its lapsed lease for the reclaimer, which settles it as CANCELLED +
+> RECOVERED and parks the NodeRun for the retry policy. The double-execution window is
+> thus bounded by the TTL, not unbounded: no executor runs unleased for more than one
+> renewal interval past its lapse. The stop surfaces as `ExecutionLeaseLapsed`, not
+> `CancelledError` — callers read the latter as a requested cancellation, and the durable
+> Graph walk would persist a cancelled Run that recovery, not the request, must own.
+> A permanent refusal still ends the heartbeat alone (#1244), because there the Attempt's
+> record is already answered and the executor's own terminalization meets the same
+> refusal through its fencing token.
 
 ### No TTL means no reclamation, ever
 
