@@ -67,6 +67,7 @@ from datetime import timedelta
 from typing import Any, NoReturn
 
 from maistro.runs.chat_admission import chat_turn_outcome
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.runs.model import NodeRun, RunStatus
 from maistro.runs.service import RunExecutionService
 from maistro.runs.store import RunIntegrityError, RunStore
@@ -256,6 +257,10 @@ class ChatAttemptExecutor:
         own exception when the spine recorded it: it is already the failure
         the caller maps. `CancelledError` is a `BaseException` and passes
         through untouched — cancellation is the Run fence's to reconcile.
+        An `ExecutionLeaseLapsed` stop re-raises typed as well (#2678): the
+        Attempt is deliberately left active on its lapsed lease for the
+        reclaimer, and no product boundary may read the stop as an outcome
+        to record.
         """
         node_id = await self._node_id(run_id)
         existing = await self._node_run_for(run_id, node_id)
@@ -291,6 +296,15 @@ class ChatAttemptExecutor:
                     executor_id=CHAT_EXECUTOR_ID,
                     timeout_s=self._timeout_s,
                 )
+        except ExecutionLeaseLapsed:
+            # The heartbeat stopped the turn at the lapse bound (#2678): the
+            # Attempt stays active on its lapsed lease for the reclaimer.
+            # Routing this through `_raise_spine_failure` would surface the
+            # dispatch's cancellation -- which product doors close as a
+            # CANCELLED Run -- terminalizing work recovery must own. Re-raise
+            # the typed failure so each boundary applies its own lease-lapse
+            # rule: leave the Run open.
+            raise
         except Exception as exc:
             await self._raise_spine_failure(run_id, turn, exc)
         if turn.response is None:  # pragma: no cover - unreachable: run always fills it

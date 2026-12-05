@@ -248,6 +248,89 @@ class TestChatAttemptsAreLeased:
             "the heartbeat must have pushed the expiry past where it started"
         )
 
+    async def test_a_lease_lapse_stop_travels_typed_and_leaves_the_run_open(self) -> None:
+        """#2678 at the chat executor. The heartbeat stops the turn at the lapse
+        bound and the Attempt stays active on its lapsed lease; routing the stop
+        through `_raise_spine_failure` would surface the dispatch's cancellation
+        -- which the product doors close as a CANCELLED Run -- so the typed
+        failure must travel instead, and the Run stays open for the reclaimer."""
+        from maistro.runs.execution import ExecutionLeaseLapsed
+
+        container = await _container()
+        run = await _open_run(container)
+        arrived = asyncio.Event()
+
+        async def _never_answers() -> dict[str, Any]:
+            arrived.set()
+            await asyncio.sleep(3600)
+            raise AssertionError("the lapsed dispatch never returns")  # pragma: no cover
+
+        chat_executor = ChatAttemptExecutor(container.run_store, lease_ttl=timedelta(seconds=0.06))
+        worker = asyncio.create_task(
+            chat_executor.execute(
+                run_id=run.run_id,
+                messages=MESSAGES,
+                dispatch=_never_answers,
+            )
+        )
+        await arrived.wait()
+
+        async def _dead(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionError("renewals unreachable")
+
+        container.run_store.renew_lease = _dead  # type: ignore[method-assign]
+
+        with pytest.raises(ExecutionLeaseLapsed):
+            await asyncio.wait_for(worker, timeout=10.0)
+
+        current = await container.run_store.get_run(run.run_id)
+        assert current is not None and current.status is RunStatus.RUNNING, (
+            "the lapse stop must not terminalize the Run: recovery owns the outcome"
+        )
+        _, attempts = await _spine(container, run.run_id)
+        assert attempts[0].status is AttemptStatus.RUNNING, (
+            "the Attempt stays active on its lapsed lease for the reclaimer"
+        )
+
+    async def test_a_lease_lapse_stop_leaves_the_routes_run_open(self, monkeypatch) -> None:
+        """The maistro-server door. route_request's generic net closes the Run on
+        every failure it sees -- FAILED for an exception, CANCELLED for a
+        cancellation -- so the lapse stop must be named ahead of it: the typed
+        failure reaches the caller and the Run stays open for recovery."""
+        from maistro.runs.execution import ExecutionLeaseLapsed
+
+        container = await _container()
+        monkeypatch.setattr(
+            "maistro.container.ChatAttemptExecutor",
+            lambda store: ChatAttemptExecutor(store, lease_ttl=timedelta(seconds=0.06)),
+        )
+        arrived = asyncio.Event()
+
+        class _Blocked:
+            async def route_request(self, _messages: Any, **_kw: Any) -> dict[str, Any]:
+                arrived.set()
+                await asyncio.sleep(3600)
+                raise AssertionError("the lapsed conduit never answers")  # pragma: no cover
+
+        container.conduit = _Blocked()
+        worker = asyncio.create_task(_route_request(container, MESSAGES))
+        await arrived.wait()
+
+        async def _dead(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionError("renewals unreachable")
+
+        container.run_store.renew_lease = _dead  # type: ignore[method-assign]
+
+        with pytest.raises(ExecutionLeaseLapsed):
+            await asyncio.wait_for(worker, timeout=10.0)
+
+        admitted = list(container.run_store._runs.values())  # type: ignore[attr-defined]
+        assert len(admitted) == 1
+        assert admitted[0].status is RunStatus.RUNNING, (
+            "the route's generic net must not close a Run whose lease the "
+            "heartbeat proved lapsed: recovery owns the outcome"
+        )
+
 
 # --- worker death, reclaim, and the fence -----------------------------------
 
