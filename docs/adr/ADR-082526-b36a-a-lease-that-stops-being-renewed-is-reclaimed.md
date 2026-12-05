@@ -29,6 +29,8 @@ ac-modules:
   AC-6: maistro.runs.lifecycle
   AC-7: maistro.runs.execution
   AC-8: maistro.runs.execution
+  AC-9: maistro.runs.execution
+  AC-10: maistro.runs.execution
 history:
   - status: Proposed
     date: 2026-08-25
@@ -134,6 +136,27 @@ is the same as death, which is safe.
 > the next tick renews in time and liveness keeps being proven. Renewals failing for a
 > full TTL still lapse the lease, and that remains the genuine-death outcome reclamation
 > exists for.
+>
+> **Amended 2026-12-05 (#2678): the transient tolerance is bounded, and the bound stops the work** — proven by AC-9 and AC-10 below.
+> #1244 left the other half of that window open: renewals failing for a full TTL lapsed the
+> lease while the executor kept running *in this process*, so the genuine-death outcome
+> reclamation exists for still had a live worker to collide with — recovery could
+> redispatch the Attempt to a second executor while the first still drove its work, and
+> side effects are not fenced. The heartbeat therefore counts consecutive transient
+> failures and, at `ceil(TTL / interval)` — three ticks at the TTL/3 cadence, the moment
+> the lapse is provable — cancels the runtime task (the same cancel a requested stop
+> delivers) and emits `maistro_heartbeat_lease_lapses_total`, so a store outage that
+> outlives a lease is visible when it happens. The executor deliberately does not
+> terminalize the Attempt: the RECOVERED leaf is recovery's (#232 P3c), so the record is
+> left active on its lapsed lease for the reclaimer, which settles it as CANCELLED +
+> RECOVERED and parks the NodeRun for the retry policy. The double-execution window is
+> thus bounded by the TTL, not unbounded: no executor runs unleased for more than one
+> renewal interval past its lapse. The stop surfaces as `ExecutionLeaseLapsed`, not
+> `CancelledError` — callers read the latter as a requested cancellation, and the durable
+> Graph walk would persist a cancelled Run that recovery, not the request, must own.
+> A permanent refusal still ends the heartbeat alone (#1244), because there the Attempt's
+> record is already answered and the executor's own terminalization meets the same
+> refusal through its fencing token.
 
 ### No TTL means no reclamation, ever
 
@@ -173,6 +196,17 @@ configured), for the reason recorded in `conftest.py`.
 - [x] **AC-8**: A worker slower than its own TTL survives, because the heartbeat is renewing.
   The half a naive TTL fails, and failing it would trade a stuck Attempt for a reaped healthy
   one.
+- [x] **AC-9**: The transient tolerance is bounded (#2678): after `ceil(TTL / interval)`
+  consecutive failed renewals — the moment the lease is provably lapsed — the heartbeat
+  cancels the runtime task, counts the lapse in `maistro_heartbeat_lease_lapses_total`, and
+  deliberately leaves the Attempt `RUNNING` on its lapsed lease for the reclaimer, which
+  settles it `CANCELLED` + `RECOVERED`. No executor keeps driving work unleased past its
+  own lapse: an outage longer than the TTL cannot leave a live worker for a second executor
+  to collide with. Driven through `AttemptExecutionService`, like AC-7.
+- [x] **AC-10**: An outage shorter than the TTL is still transient (#2678): renewals failing
+  below the bound that then recover keep the executor running, a renewal after recovery
+  pushes the expiry past where the initial TTL put it, and nothing is reclaimable. The
+  bound may never fire on a partition the lease survives.
 
 ## Consequences
 

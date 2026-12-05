@@ -129,6 +129,32 @@ def _open_wedged_request(port: int) -> socket.socket:
     return conn
 
 
+def _wait_in_flight(marker: Path, proc: subprocess.Popen[str], timeout_s: float = 15.0) -> None:
+    """Block until the server proves the wedged request reached its handler.
+
+    `_port_open` can succeed while a connection is still only in the listen
+    backlog — uvicorn accepts and dispatches it on its own schedule, and on a
+    loaded runner that schedule once lost the race to a SIGTERM sent ~immediately
+    after the probe. The handler's stamp is the only deterministic proof the
+    request is registered in flight, which is the state the drain actually
+    bounds; everything before it tests nothing.
+    """
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        if marker.exists():
+            return
+        if proc.poll() is not None:
+            output = proc.stdout.read() if proc.stdout else ""  # type: ignore[union-attr]
+            raise AssertionError(
+                f"server died before the request went in flight:\n{output[-4000:]}"
+            )
+        time.sleep(0.02)
+    raise AssertionError(
+        f"the wedged request never reached its handler within {timeout_s:g}s — "
+        "the marker the handler stamps did not appear"
+    )
+
+
 def _sigterm_and_wait(
     proc: subprocess.Popen[str], deadline_s: float = _EXIT_DEADLINE_S
 ) -> tuple[int | None, float, str]:
@@ -289,10 +315,22 @@ class TestSigtermConvergesWithWedgedInflightRequest:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("integration")
     async def test_sigterm_exits_bounded_and_runs_the_lifespan_teardown(
-        self, wedge_env: dict[str, str]
+        self, wedge_env: dict[str, str], tmp_path: Path
     ) -> None:
         grace_s = float(wedge_env["MAISTRO_SHUTDOWN_CONNECTION_GRACE"])
         port = _free_port()
+        # The handler stamps this file the moment uvicorn has dispatched the
+        # request to it. A connection can sit in the listen backlog past
+        # `_wait_ready`'s first successful probe — on a loaded runner, SIGTERM
+        # used to land while the wedged request was still only *queued*, so
+        # shutdown drained zero connections and exited inside 0.8s (CI run
+        # 47474523751): the grace "never applied" because there was nothing
+        # in flight yet. Waiting for the stamp is what makes the request
+        # provably in-flight before the signal, so the grace is exercised
+        # every run and the assertion below holds for a structural reason.
+        in_flight = tmp_path / "wedged-request-in-flight"
+        env = dict(wedge_env)
+        env["MAISTRO_TEST_WEDGED_MARKER"] = str(in_flight)
 
         # The exact launch shape the entrypoint execs, with the bound the
         # argv carries: uvicorn parses `--timeout-graceful-shutdown <n>` into
@@ -305,12 +343,16 @@ class TestSigtermConvergesWithWedgedInflightRequest:
                 "-c",
                 textwrap.dedent(
                     f"""
-                    import asyncio, uvicorn
+                    import asyncio, os, uvicorn
                     from maistro_server.main import app
                     from maistro_server.entrypoint import _connection_grace_s
 
+                    marker = os.environ["MAISTRO_TEST_WEDGED_MARKER"]
+
                     @app.get("/drain-2249-wedged")
                     async def wedged():
+                        with open(marker, "w") as stamp:  # the request is now in flight
+                            stamp.write("1")
                         await asyncio.Event().wait()  # upstream wedged mid-drain
 
                     config = uvicorn.Config(
@@ -326,13 +368,14 @@ class TestSigtermConvergesWithWedgedInflightRequest:
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            env=wedge_env,
+            env=env,
             text=True,
         )
         wedged: socket.socket | None = None
         try:
             _wait_ready(proc, port)
             wedged = _open_wedged_request(port)
+            _wait_in_flight(in_flight, proc)
 
             rc, elapsed, output = _sigterm_and_wait(proc)
         finally:
