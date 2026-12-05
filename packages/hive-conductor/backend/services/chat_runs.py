@@ -34,6 +34,7 @@ from maistro.runs.chat_execution import (
     ChatDispatchUnrecorded,
 )
 from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.runs.model import Run, RunStatus
 from maistro.runs.wiring import wire_chat_admission
 from services import conversation_sessions, workspace_authority
@@ -326,6 +327,19 @@ async def execute_turn(
                 exc_info=True,
             )
             result = exc.response
+        except ExecutionLeaseLapsed:
+            # The heartbeat stopped the turn at the lapse bound (#2678): the
+            # Attempt stays active on its lapsed lease for the reclaimer.
+            # The cancellation and generic nets below would close the Run --
+            # CANCELLED via the dispatch's cancellation, FAILED otherwise --
+            # terminalizing work recovery must own. Leave the Run open and
+            # let the typed failure travel; `_settle_window` still runs in
+            # the finally, releasing the dispatch shield.
+            logger.warning(
+                "chat turn %s stopped at the lease lapse bound; its Run is left open for recovery",
+                run.run_id,
+            )
+            raise
         except asyncio.CancelledError:
             await container._close_chat_run(run, cancelled=True)
             raise
