@@ -1,7 +1,3 @@
----
-inventory-delta:
----
-
 # 1064-recert-verification
 
 Recertification (Wave 1 RECERT, per the 2026-11-30 issue #1064 certification
