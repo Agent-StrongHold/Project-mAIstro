@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-server/tests: +7
+  packages/maistro-server/tests: +8
 ---
 # auto-2677-2677-reconciliation-reclaim-tick-is-never-f62e
 
@@ -11,10 +11,13 @@ inventory-delta:
   (two intervals must fit inside one TTL), and the tick is pinned to resolve
   `Container.recover_abandoned_attempts` — the canonical sweep — so a rename
   cannot silently leave the loop ticking a lookalike.
-- **Registration is observable (+2).** `start` now returns whether the cadence
+- **Registration is observable (+3).** `start` now returns whether the cadence
   task is live; the composition root asserts on it (`main.py` raises at startup
   if the sweep could not start), and the boolean's live/stop/restart behavior
-  is pinned.
+  is pinned. The assertion itself is pinned in `api/test_main.py`: the lifespan
+  driven with `start_abandoned_attempt_recovery` returning False raises the
+  #2677 RuntimeError and the outer wrapper publishes StartupPhase.FAILED —
+  the fail-fast path the coverage gate caught uncovered (main.py:817).
 - **Crashed engine converges within two intervals (+1).** Three real chat
   workers die mid-turn against a real `InMemoryRunStore`, leases lapse, and
   the unmodified loop must leave zero Attempts RUNNING — each reclaimed
