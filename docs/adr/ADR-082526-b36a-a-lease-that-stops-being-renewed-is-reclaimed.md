@@ -29,6 +29,8 @@ ac-modules:
   AC-6: maistro.runs.lifecycle
   AC-7: maistro.runs.execution
   AC-8: maistro.runs.execution
+  AC-9: maistro.runs.execution
+  AC-10: maistro.runs.execution
 history:
   - status: Proposed
     date: 2026-08-25
@@ -135,7 +137,7 @@ is the same as death, which is safe.
 > full TTL still lapse the lease, and that remains the genuine-death outcome reclamation
 > exists for.
 >
-> **Amended 2026-12-05 (#2678): the transient tolerance is bounded, and the bound stops the work.**
+> **Amended 2026-12-05 (#2678): the transient tolerance is bounded, and the bound stops the work** — proven by AC-9 and AC-10 below.
 > #1244 left the other half of that window open: renewals failing for a full TTL lapsed the
 > lease while the executor kept running *in this process*, so the genuine-death outcome
 > reclamation exists for still had a live worker to collide with — recovery could
@@ -194,6 +196,17 @@ configured), for the reason recorded in `conftest.py`.
 - [x] **AC-8**: A worker slower than its own TTL survives, because the heartbeat is renewing.
   The half a naive TTL fails, and failing it would trade a stuck Attempt for a reaped healthy
   one.
+- [x] **AC-9**: The transient tolerance is bounded (#2678): after `ceil(TTL / interval)`
+  consecutive failed renewals — the moment the lease is provably lapsed — the heartbeat
+  cancels the runtime task, counts the lapse in `maistro_heartbeat_lease_lapses_total`, and
+  deliberately leaves the Attempt `RUNNING` on its lapsed lease for the reclaimer, which
+  settles it `CANCELLED` + `RECOVERED`. No executor keeps driving work unleased past its
+  own lapse: an outage longer than the TTL cannot leave a live worker for a second executor
+  to collide with. Driven through `AttemptExecutionService`, like AC-7.
+- [x] **AC-10**: An outage shorter than the TTL is still transient (#2678): renewals failing
+  below the bound that then recover keep the executor running, a renewal after recovery
+  pushes the expiry past where the initial TTL put it, and nothing is reclaimable. The
+  bound may never fire on a partition the lease survives.
 
 ## Consequences
 

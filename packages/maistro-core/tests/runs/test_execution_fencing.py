@@ -179,6 +179,7 @@ async def _running_node_run(store: Any, graph: Any) -> Any:
 
 @pytest.mark.asyncio
 @pytest.mark.ac("ADR-082526-b36a/AC-7")
+@pytest.mark.ac("ADR-082526-b36a/AC-9")
 async def test_a_worker_whose_renewals_stay_dead_past_the_ttl_stops_and_is_reclaimed() -> None:
     """AC-7 through the service, updated by #2678's bound on the tolerance.
 
@@ -300,6 +301,7 @@ async def test_a_worker_whose_renewals_stay_dead_past_the_ttl_stops_and_is_recla
 
 
 @pytest.mark.asyncio
+@pytest.mark.ac("ADR-082526-b36a/AC-10")
 async def test_renewals_failing_below_the_bound_then_recovering_keep_the_executor_running() -> None:
     """#2678's other acceptance: unreachable for < TTL, then recovering, is
     still transient.
