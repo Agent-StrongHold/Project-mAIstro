@@ -808,7 +808,16 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         attempts=TaskAttemptExecutor(run_store, lease_ttl=DEFAULT_TASK_LEASE_TTL),
     )
     await _runner.start()
-    start_abandoned_attempt_recovery(container)
+    # Fail fast when the sweep cannot start (#2677): this process writes
+    # leased Attempts, and a cadence that silently failed to register would
+    # leave every lapsed lease orphaned in RUNNING forever — the exact
+    # 2026-12-04 outage. ADR-019 keeps maistro-core from asserting about its
+    # own scheduling, so the deployment asserts here instead.
+    if not start_abandoned_attempt_recovery(container):
+        raise RuntimeError(
+            "abandoned-Attempt recovery cadence failed to start; lapsed "
+            "leases would orphan RUNNING Attempts forever (#2677)"
+        )
     # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
     # shipped server process owns a live claim/lease/reap loop over the same
     # durable generation_jobs queue the Canvas surfaces write to, so admitted
