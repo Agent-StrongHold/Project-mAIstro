@@ -12,6 +12,7 @@ import structlog
 from maistro.agents.types import ConductorOutput
 from maistro.constants import WORKER_POLL_TIMEOUT
 from maistro.runs.consumer_claim import ConsumerClaimLost
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.tasks.execution import TaskAttemptExecutor, TaskExecutionFailed
 from maistro.tasks.lanes import Lane, LaneGate
 from maistro.tasks.models import TaskCreate, TaskProgress, TaskResult, TaskStatus
@@ -254,6 +255,24 @@ class TaskRunner:
             if accepted:
                 self._queue.set_result(task_id, TaskResult(error="Task cancelled during shutdown"))
             await self._emit_progress_webhook(task_id)
+        except ExecutionLeaseLapsed as exc:
+            # The heartbeat stopped this task at the lapse bound: renewals
+            # failed for a full TTL, so the lease is provably lapsed and this
+            # process no longer holds the authority an orderly terminalization
+            # would exercise (#2678). The generic handler's
+            # `update_status(FAILED)` would terminalize the Run through the
+            # admitter and cascade its NodeRun -- an outcome recovery must
+            # own -- so neither the receipt nor the Run moves: the reclaimer
+            # settles the Attempt CANCELLED + RECOVERED and parks the NodeRun
+            # for the retry policy, and the Run's truth reaches this
+            # projection through the ordinary reconciliation (#849). The
+            # lane permit releases in `finally`.
+            await logger.awarning(
+                "task_execution_lease_lapsed",
+                task_id=task_id,
+                attempt_id=exc.attempt_id,
+                consecutive_failures=exc.consecutive_failures,
+            )
         except Exception as exc:
             await logger.aexception("task_execution_failed", task_id=task_id)
             await self._queue.update_status(task_id, TaskStatus.FAILED, error=str(exc))
@@ -368,6 +387,26 @@ class TaskRunner:
             result: ConductorOutput | None = None
             try:
                 result = await self._execute_work(task.run_id, request)
+            except ExecutionLeaseLapsed as exc:
+                # The heartbeat stopped this task at the lapse bound (#2678):
+                # renewals failed for a full TTL, so the lease is provably
+                # lapsed and this process no longer holds the authority an
+                # orderly terminalization would exercise. The claim context's
+                # fail-fast disposition and the generic handler's
+                # `update_status(FAILED)` would both terminalize the Run
+                # through the admitter and cascade its NodeRun -- an outcome
+                # recovery must own -- so neither the receipt nor the Run
+                # moves: the reclaimer settles the Attempt CANCELLED +
+                # RECOVERED and parks the NodeRun for the retry policy, and
+                # the Run's truth reaches the projection by reconciliation
+                # (#849).
+                await logger.awarning(
+                    "task_execution_lease_lapsed",
+                    task_id=task_id,
+                    attempt_id=exc.attempt_id,
+                    consecutive_failures=exc.consecutive_failures,
+                )
+                return
             except ConsumerClaimLost:
                 # Another dispatcher won the atomic claim (#1114). No work ran
                 # here, so there is nothing to fail: recording a failure would

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +1
+  packages/maistro-core/tests: +4
 ---
 # 2678-heartbeat-lease-lapse-bound
 
@@ -43,3 +43,28 @@ bound are recorded as a dated amendment to ADR-082526-b36a.
   — two consecutive failures (< the bound) then recovery: executor keeps
   running, resumes renewing, completes, nothing reclaimable, fallback metric
   unfired. The existing single-blip test (#1244) still passes unchanged.
+
+## Product boundaries (review follow-up)
+
+The typed stop only preserves recovery's handoff if the product boundaries it
+reaches do not terminalize the Run out from under the reclaimer. Three were
+audited and named:
+
+- `TaskRunner` (`_execute_task` / `_run_with_permit`): the claim context's
+  fail-fast disposition and the generic handler's `update_status(FAILED)`
+  would both terminalize the Run through the admitter and cascade its NodeRun.
+  The lapse is now caught ahead of both; neither the receipt nor the Run
+  moves.
+- `ChatAttemptExecutor.execute`: the lapse used to be routed through
+  `_raise_spine_failure`, which surfaces the dispatch's cancellation — which
+  doors close as a CANCELLED Run. It now re-raises typed.
+- `Container.route_request` and Hive's `chat_runs.execute_turn`: each generic
+  net (`except BaseException` / `except Exception`·`CancelledError`) now has
+  an `ExecutionLeaseLapsed` handler ahead of it that leaves the Run open and
+  re-raises.
+
+Covered by `test_a_lease_lapse_stop_does_not_terminalize_the_receipt_or_run`
+(tasks), `test_a_lease_lapse_stop_travels_typed_and_leaves_the_run_open`
+(chat executor), and `test_a_lease_lapse_stop_leaves_the_routes_run_open`
+(route door) — each drives the real lapse (renewals dead for a full TTL at
+the 0.06–0.12s TTLs) and asserts the Run and Attempt stay RUNNING.
