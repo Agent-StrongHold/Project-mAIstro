@@ -1,13 +1,13 @@
 ---
 id: ADR-082526-3ca6
 title: "The Container owns the delegation dependencies, and Hive resolves them at call time"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082426-6201
+  - maistro-server#ADR-082426-6201
 implements: []
 related: []
 supersedes: []

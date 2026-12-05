@@ -1,6 +1,6 @@
 # VPS / host sizing
 
-**What's the weakest box that can run maistro-engine?** There is no official
+**What's the weakest box that can run maistro-server?** There is no official
 minimum. [ADR-081](../adr/ADR-081-deployment-backup-dr.md) is deliberately
 **measure-first** — it sets *no hard numeric throughput targets*, and concurrency
 caps are established empirically per deployment with backpressure via the
@@ -17,7 +17,7 @@ long-running services on one host:
 
 | Service | Image | Rough idle RAM |
 |---|---|---|
-| `maistro-engine` | FastAPI / Python app | ~300–500 MB |
+| `maistro-server` | FastAPI / Python app | ~300–500 MB |
 | `postgres` | `pgvector/pgvector:pg17` (hosts the `maistro`, `litellm`, and `langfuse` DBs) | ~400–700 MB |
 | `litellm` | `ghcr.io/berriai/litellm` proxy | ~300–500 MB |
 | `langfuse` | `langfuse/langfuse:2` (Next.js) | ~700 MB–1 GB ← heaviest |

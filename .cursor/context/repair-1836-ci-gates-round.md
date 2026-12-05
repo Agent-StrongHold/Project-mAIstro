@@ -19,8 +19,8 @@ jobs 120750758457 `test`, 120750758565 `Container scan + SBOM + cosign`).
   (tests/api/test_user_model_api.py) — the same non-fatal annotation shape the
   #859 round documented; the step containing them exited 0.
 - `Container scan + SBOM + cosign` job: builds and the hive-conductor +
-  maistro-engine trivy scans PASSED. The failing step is the **trivy scan of
-  maistro-engine-research**: OS `libbrotli1 1.1.0-2+b7` CVE-2026-111497 (fixed
+  maistro-server trivy scans PASSED. The failing step is the **trivy scan of
+  maistro-server-research**: OS `libbrotli1 1.1.0-2+b7` CVE-2026-111497 (fixed
   1.1.0-2+deb13u1) + python-pkg `pypdf 6.21.1` CVE-2026-115572/115580/115585
   (fixed 6.21.2). The `npm audit fix` lines in the log digest are `npm ci`
   output from the hive frontend build stage (advisory summary only; that step
@@ -56,7 +56,7 @@ jobs 120750758457 `test`, 120750758565 `Container scan + SBOM + cosign`).
   `libbrotli1 1.1.0-2+deb13u1` (dpkg-query) and `pypdf 6.21.2`
   (importlib.metadata); `import maistro_server.main` ok.
 - `trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed
-  --ignorefile .trivyignore.yaml maistro-engine-research:local-repair` (trivy
+  --ignorefile .trivyignore.yaml maistro-server-research:local-repair` (trivy
   0.73.0 — CI's pinned version, fresh DB) → **rc 0, zero HIGH/CRITICAL**.
 - `uv sync --locked --all-extras`; `uv pip freeze` → `pip-audit --strict` →
   `scripts/pip_audit_gate.py` → `pip-audit OK` (only triaged ecdsa
@@ -93,7 +93,7 @@ inventory gate re-run green above).
 ## 6. Round 2026-10-24T05:00Z (head d71dc03) — `Container scan + SBOM + cosign`
 
 What failed at d71dc03 (job 120767046648, fetched read-only): step 14, trivy
-scan of maistro-engine-research — **only** OS `libbrotli1 1.1.0-2+b7`
+scan of maistro-server-research — **only** OS `libbrotli1 1.1.0-2+b7`
 CVE-2026-111497 (fixed 1.1.0-2+deb13u1); all four builds, the other three
 scans, and the earlier `npm audit` digest text were not the failure.
 
@@ -118,7 +118,7 @@ Fresh proof, CI-exact commands (trivy 0.73.0, DB 2026-10-24, ignorefile
 - `docker buildx build --no-cache-filter production-apt -f Dockerfile.research
   --load .` → image carries `libbrotli1 1.1.0-2+deb13u1` (dpkg-query) and
   `pypdf 6.21.2` (importlib.metadata); trivy → **rc 0, zero HIGH/CRITICAL**.
-- Same fresh-stage rebuild + scan for the other three gated images: maistro-engine,
+- Same fresh-stage rebuild + scan for the other three gated images: maistro-server,
   maistro-rsi-runner, hive-conductor (with VITE build args per security.yml) →
   all **rc 0**, all layers "0: Clean".
 - Canvas `npm audit --audit-level=high` (ci.yml:698) → rc 0, 0 vulnerabilities.

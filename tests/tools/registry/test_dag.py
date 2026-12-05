@@ -26,7 +26,7 @@ def _make_result(item_id: str, path: str) -> ValidationResult:
 def _make_fm(
     item_id: str,
     *,
-    repo: str = "maistro-engine",
+    repo: str = "maistro-server",
     supersedes: list[str] | None = None,
     blocks: list[str] | None = None,
 ) -> FrontMatter:
@@ -61,40 +61,40 @@ def test_single_node_no_edges_returns_no_cycles() -> None:
 
 
 def test_acyclic_chain_returns_no_cycles() -> None:
-    a = _make_fm("ADR-001", supersedes=["maistro-engine#ADR-002"])
-    b = _make_fm("ADR-002", supersedes=["maistro-engine#ADR-003"])
+    a = _make_fm("ADR-001", supersedes=["maistro-server#ADR-002"])
+    b = _make_fm("ADR-002", supersedes=["maistro-server#ADR-003"])
     c = _make_fm("ADR-003")
     assert find_cycles([a, b, c], "supersedes") == []
 
 
 def test_self_loop_detected() -> None:
-    a = _make_fm("ADR-001", supersedes=["maistro-engine#ADR-001"])
+    a = _make_fm("ADR-001", supersedes=["maistro-server#ADR-001"])
     cycles = find_cycles([a], "supersedes")
     assert len(cycles) == 1
-    assert cycles[0].nodes == ("maistro-engine#ADR-001",)
+    assert cycles[0].nodes == ("maistro-server#ADR-001",)
 
 
 def test_two_node_cycle_detected() -> None:
-    a = _make_fm("ADR-001", supersedes=["maistro-engine#ADR-002"])
-    b = _make_fm("ADR-002", supersedes=["maistro-engine#ADR-001"])
+    a = _make_fm("ADR-001", supersedes=["maistro-server#ADR-002"])
+    b = _make_fm("ADR-002", supersedes=["maistro-server#ADR-001"])
     cycles = find_cycles([a, b], "supersedes")
     assert len(cycles) == 1
     assert set(cycles[0].nodes) == {
-        "maistro-engine#ADR-001",
-        "maistro-engine#ADR-002",
+        "maistro-server#ADR-001",
+        "maistro-server#ADR-002",
     }
 
 
 def test_three_node_cycle_detected() -> None:
-    a = _make_fm("ADR-001", supersedes=["maistro-engine#ADR-002"])
-    b = _make_fm("ADR-002", supersedes=["maistro-engine#ADR-003"])
-    c = _make_fm("ADR-003", supersedes=["maistro-engine#ADR-001"])
+    a = _make_fm("ADR-001", supersedes=["maistro-server#ADR-002"])
+    b = _make_fm("ADR-002", supersedes=["maistro-server#ADR-003"])
+    c = _make_fm("ADR-003", supersedes=["maistro-server#ADR-001"])
     cycles = find_cycles([a, b, c], "supersedes")
     assert len(cycles) == 1
     assert set(cycles[0].nodes) == {
-        "maistro-engine#ADR-001",
-        "maistro-engine#ADR-002",
-        "maistro-engine#ADR-003",
+        "maistro-server#ADR-001",
+        "maistro-server#ADR-002",
+        "maistro-server#ADR-003",
     }
 
 
@@ -103,36 +103,36 @@ def test_diamond_no_false_cycle() -> None:
     a = _make_fm(
         "ADR-001",
         supersedes=[
-            "maistro-engine#ADR-002",
-            "maistro-engine#ADR-003",
+            "maistro-server#ADR-002",
+            "maistro-server#ADR-003",
         ],
     )
-    b = _make_fm("ADR-002", supersedes=["maistro-engine#ADR-004"])
-    c = _make_fm("ADR-003", supersedes=["maistro-engine#ADR-004"])
+    b = _make_fm("ADR-002", supersedes=["maistro-server#ADR-004"])
+    c = _make_fm("ADR-003", supersedes=["maistro-server#ADR-004"])
     d = _make_fm("ADR-004")
     assert find_cycles([a, b, c, d], "supersedes") == []
 
 
 def test_disconnected_components_with_cycle_in_one() -> None:
     # Component 1: A -> B (acyclic)
-    a = _make_fm("ADR-001", supersedes=["maistro-engine#ADR-002"])
+    a = _make_fm("ADR-001", supersedes=["maistro-server#ADR-002"])
     b = _make_fm("ADR-002")
     # Component 2: C <-> D (cycle)
-    c = _make_fm("ADR-003", supersedes=["maistro-engine#ADR-004"])
-    d = _make_fm("ADR-004", supersedes=["maistro-engine#ADR-003"])
+    c = _make_fm("ADR-003", supersedes=["maistro-server#ADR-004"])
+    d = _make_fm("ADR-004", supersedes=["maistro-server#ADR-003"])
 
     cycles = find_cycles([a, b, c, d], "supersedes")
     assert len(cycles) == 1
     assert set(cycles[0].nodes) == {
-        "maistro-engine#ADR-003",
-        "maistro-engine#ADR-004",
+        "maistro-server#ADR-003",
+        "maistro-server#ADR-004",
     }
 
 
 def test_supersedes_and_blocks_independent() -> None:
     # blocks cycle exists; supersedes graph is clean
-    a = _make_fm("ADR-001", blocks=["maistro-engine#ADR-002"])
-    b = _make_fm("ADR-002", blocks=["maistro-engine#ADR-001"])
+    a = _make_fm("ADR-001", blocks=["maistro-server#ADR-002"])
+    b = _make_fm("ADR-002", blocks=["maistro-server#ADR-001"])
     assert find_cycles([a, b], "supersedes") == []
     assert len(find_cycles([a, b], "blocks")) == 1
 
@@ -143,14 +143,14 @@ def test_unknown_relationship_rejected() -> None:
 
 
 def test_cycle_render_self_loop() -> None:
-    cycle = Cycle(relationship="supersedes", nodes=("maistro-engine#ADR-001",))
+    cycle = Cycle(relationship="supersedes", nodes=("maistro-server#ADR-001",))
     assert "self-loop" in cycle.render()
 
 
 def test_cycle_render_multi_node() -> None:
     cycle = Cycle(
         relationship="blocks",
-        nodes=("maistro-engine#ADR-001", "maistro-engine#ADR-002"),
+        nodes=("maistro-server#ADR-001", "maistro-server#ADR-002"),
     )
     rendered = cycle.render()
     assert "blocks cycle" in rendered

@@ -51,7 +51,7 @@ Four required checks failed at the synced head with one root cause: this
 branch's matrix edit cited `ADR-099` in the Builders pipeline row's
 *Governing ADR/spec* cell, but ADR-099 is `Proposed`, and a Proposed decision
 cannot govern an active document (`scripts/check-citation-status.py`:
-`matrix#Builders pipeline.governing -> maistro-engine#ADR-099`). The same
+`matrix#Builders pipeline.governing -> maistro-server#ADR-099`). The same
 unauthorized exception red `test` (3 failures in
 `tests/test_check_citation_status.py`, 5371 passed), `Coverage gate` (3
 failures, 363 passed), `exact-debt-ledger`

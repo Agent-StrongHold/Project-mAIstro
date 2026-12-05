@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-e602
 title: "A record names the execution that produced it, filled from the ambient context"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-1cb1
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-083026-1cb1
+  - maistro-server#ADR-019
 implements: []
 related:
-  - maistro-engine#SPEC-083026-b2b5
+  - maistro-server#SPEC-083026-b2b5
 supersedes: []
 blocks: []
 blocked-by: []

@@ -26,7 +26,7 @@ Security posture, by construction:
 
 ## 1. Issue a virtual key on your LiteLLM gateway
 
-On the machine running LiteLLM (e.g. the maistro-engine compose stack):
+On the machine running LiteLLM (e.g. the maistro-server compose stack):
 
 ```bash
 curl -s http://<litellm-host>:4000/key/generate \
@@ -51,9 +51,9 @@ This produces:
 - `maistro-sbx-template:latest` — the sandbox template
   (`docker/sandbox-templates:shell-docker` + git/gh/python + the maistro
   packages + preseed tars),
-- `preseed/python-3.12-slim.tar` and `preseed/maistro-engine-tests.tar` —
+- `preseed/python-3.12-slim.tar` and `preseed/maistro-server-tests.tar` —
   loaded into each sandbox's private daemon at first boot.
-  `maistro-engine-tests` carries a uv cache warmed from this repo's `uv.lock`
+  `maistro-server-tests` carries a uv cache warmed from this repo's `uv.lock`
   so `uv sync --frozen --offline` works inside the offline test containers.
 
 ## 3. Configure and create the sandbox
@@ -76,7 +76,7 @@ loads the preseed tars, writes the LITELLM_*/SANDBOX_* env to
 `/etc/sandbox-persistent.sh`, configures gh's git credential helper, and
 creates `/tmp/maistro-workspace`.
 
-## 4. Run an RSI cycle against maistro-engine
+## 4. Run an RSI cycle against maistro-server
 
 ```bash
 sbx exec -it maistro-rsi -- bash -lc '
@@ -90,7 +90,7 @@ sbx exec -it maistro-rsi -- bash -lc '
 
 What happens, all inside the microVM: shallow clone → builders agent patches
 the clone (via your gateway, using the virtual key) → diff staged + captured →
-tests run in a nested `maistro-engine-tests` container on the private daemon
+tests run in a nested `maistro-server-tests` container on the private daemon
 (offline, sanitized env) → evolve benchmarks score baseline vs. candidate with
 real model calls → Elo battle → JSON summary. Add `--open-prs` to push and
 open a PR when tests pass **and** quarantine clears. Exit code 0 = tests
@@ -103,7 +103,7 @@ for debugging), `--max-turns N`.
 ## 5. Arbitrary codebases
 
 **RSI:** point it at any https repo; supply that repo's own test image if its
-test suite needs more than `maistro-engine-tests` carries:
+test suite needs more than `maistro-server-tests` carries:
 
 ```bash
 sbx exec -it maistro-rsi -- bash -lc '
@@ -143,7 +143,7 @@ Every alias is set to the same value by `sbx-setup.sh` (and re-normalized by
 |---|---|---|
 | `LITELLM_BASE_URL` / `LITELLM_URL` / `LITELLM_PROXY_URL` | evolve / builders / builders | gateway base, **no `/v1`** |
 | `LITELLM_MASTER_KEY` / `LITELLM_PROXY_KEY` / `LITELLM_API_KEY` / `LITELLM_VIRTUAL_KEY` | builders / builders / evolve / evolve | the virtual key |
-| `SANDBOX_IMAGE` | nested test containers | `maistro-engine-tests:latest` |
+| `SANDBOX_IMAGE` | nested test containers | `maistro-server-tests:latest` |
 | `SANDBOX_TIMEOUT` | nested container TTL (`sleep N`) | `3600` |
 | `GITHUB_TOKEN` | `gh` (only `--open-prs`) | via `sbx secret` |
 
@@ -163,8 +163,8 @@ CI/containers):
 - [ ] First boot: preseed `docker load` completes before the first
       `maistro-rsi run` (watch `sbx exec ... docker images`).
 - [ ] Offline `uv sync --frozen --offline` succeeds inside the nested test
-      container against a fresh maistro-engine clone.
+      container against a fresh maistro-server clone.
 - [ ] `--open-prs`: https push + `gh pr create` succeed through the
       github.com/api.github.com allowlist entries.
-- [ ] One full `maistro-rsi run` against maistro-engine ends with a JSON
+- [ ] One full `maistro-rsi run` against maistro-server ends with a JSON
       summary and (on a clean pass) a quarantine-cleared PR.

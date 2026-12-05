@@ -1,21 +1,21 @@
 ---
 id: ADR-100126-8c2d
 title: Validated collective learning — Memory → Learning → Validated Learning → Repertoire
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-01
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-034
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-080
-  - maistro-engine#ADR-091
+  - maistro-server#ADR-013
+  - maistro-server#ADR-015
+  - maistro-server#ADR-034
+  - maistro-server#ADR-070
+  - maistro-server#ADR-080
+  - maistro-server#ADR-091
 implements: []
 related:
-  - maistro-engine#ADR-083026-e602
-  - maistro-engine#SPEC-062126-5d56
+  - maistro-server#ADR-083026-e602
+  - maistro-server#SPEC-062126-5d56
 supersedes: []
 blocks: []
 blocked-by: []

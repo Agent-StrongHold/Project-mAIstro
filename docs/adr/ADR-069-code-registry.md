@@ -1,20 +1,20 @@
 ---
 id: ADR-069
 title: "Code Registry — versioned, signed, microVM-isolated execution of substrate code refs"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-053
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-053
+  - maistro-server#ADR-054
+  - maistro-server#ADR-068
 implements: []
 related:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-056
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []
@@ -38,7 +38,7 @@ history:
 
 > **Convergence note (2026-08-19).** This ADR is marked `Implemented`, but the
 > code implementing it has no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). That
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). That
 > is not an oversight:
 > [SPEC-257](../specs/SPEC-257-code-registry-resolve-core.md) scoped only the
 > pure, testable core — the entry model, signature verification and

@@ -1,18 +1,18 @@
 ---
 id: ADR-039
 title: External Library Adoption Policy
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-030
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-019
+  - maistro-server#ADR-030
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []
@@ -55,7 +55,7 @@ It also establishes `INSPIRATIONS.md` as the append-only ledger for pattern refe
 | `agent-stronghold/stronghold` | **Anti-imports.** New external imports require ADR-level justification ("can't do it better, cheaper, faster, or more securely than building"). Service-boundary integrations (MCP, HTTP, queue) are explicitly OK and preferred. Existing deps grandfathered. |
 | `BlakeMatthews-dev/Project_mAIstro` | **Pragmatic.** Import when it's better/cheaper/faster/more-secure than building. Maintainer-signal gate (§3) applies. |
 | `BlakeMatthews-dev/AgentTuring` | **Pragmatic.** Same as `Project_mAIstro`. |
-| `BlakeMatthews-dev/maistro-engine` | **Substrate constraint.** New imports must satisfy stronghold's bar (because engine deps cascade into stronghold). Existing deps grandfathered. |
+| `BlakeMatthews-dev/maistro-server` | **Substrate constraint.** New imports must satisfy stronghold's bar (because engine deps cascade into stronghold). Existing deps grandfathered. |
 
 ### 2. The import / service-boundary distinction
 

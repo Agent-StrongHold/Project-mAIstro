@@ -1,17 +1,17 @@
 ---
 id: ADR-001
 title: Branching strategy — integration as default PR base
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Superseded
 created: 2026-04-26
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-095
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-095
 blocks: []
 blocked-by: []
 contracts: []
@@ -38,7 +38,7 @@ history:
 
 ## Context
 
-`maistro-engine` previously had only a `main` branch. The CLAUDE.md engineering rule for this workspace states: never target `main` with PRs without explicit current-turn permission from the user. As porting work begins (Tranches 0–14, 99 ADRs), a stable staging line is needed so that incremental ports can be reviewed and integrated before being promoted to `main`.
+`maistro-server` previously had only a `main` branch. The CLAUDE.md engineering rule for this workspace states: never target `main` with PRs without explicit current-turn permission from the user. As porting work begins (Tranches 0–14, 99 ADRs), a stable staging line is needed so that incremental ports can be reviewed and integrated before being promoted to `main`.
 
 ## Decision
 

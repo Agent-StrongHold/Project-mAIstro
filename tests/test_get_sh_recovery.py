@@ -85,7 +85,7 @@ def _origin(tmp_path: Path) -> Path:
 
 
 def _unfinished(tmp_path: Path, *extra: str) -> Path:
-    install_dir = tmp_path / "maistro-engine"
+    install_dir = tmp_path / "maistro-server"
     install_dir.mkdir()
     env_file = install_dir / ".env"
     env_file.write_text("LITELLM_MASTER_KEY=keep-me\nLITELLM_URL=https://gw.example\n")
@@ -149,7 +149,7 @@ def test_an_unfinished_install_is_recovered_with_its_env_intact(tmp_path: Path) 
     assert "LITELLM_MASTER_KEY=keep-me" in env_file.read_text()
     assert stat.S_IMODE(env_file.stat().st_mode) == 0o600, "the .env lost its 0600 mode"
     assert not (install_dir / ".DS_Store").exists()
-    assert not list(tmp_path.glob("maistro-engine.clone.*")), "staging directory left behind"
+    assert not list(tmp_path.glob("maistro-server.clone.*")), "staging directory left behind"
 
 
 def test_a_failed_clone_leaves_the_unfinished_install_untouched(tmp_path: Path) -> None:
@@ -164,7 +164,7 @@ def test_a_failed_clone_leaves_the_unfinished_install_untouched(tmp_path: Path) 
     assert "untouched" in result.stderr
     assert sorted(p.name for p in install_dir.iterdir()) == [".env"]
     assert "keep-me" in (install_dir / ".env").read_text()
-    assert not list(tmp_path.glob("maistro-engine.clone.*"))
+    assert not list(tmp_path.glob("maistro-server.clone.*"))
 
 
 def test_a_directory_with_user_content_is_still_refused(tmp_path: Path) -> None:

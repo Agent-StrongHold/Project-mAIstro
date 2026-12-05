@@ -1,22 +1,22 @@
 ---
 id: SPEC-248
 title: "RLPHD — glass-box predictive approval, confidence threshold (ADR-068 §E)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-051
+  - maistro-server#ADR-051
 implements:
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-068
 related:
-  - maistro-engine#SPEC-245
-  - maistro-engine#SPEC-247
+  - maistro-server#SPEC-245
+  - maistro-server#SPEC-247
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-245
-  - maistro-engine#SPEC-247
+  - maistro-server#SPEC-245
+  - maistro-server#SPEC-247
 contracts:
   - behavioral
 tests:

@@ -1,10 +1,10 @@
 version: "3.9"
 
 services:
-  maistro-engine:
+  maistro-server:
     build: .
-    image: ${MAISTRO_ENGINE_IMAGE:-maistro-engine:local}
-    container_name: maistro-engine
+    image: ${MAISTRO_SERVER_IMAGE:-maistro-server:local}
+    container_name: maistro-server
     ports:
       - "${MAISTRO_BIND_HOST:-127.0.0.1}:${MAISTRO_PORT:-8000}:8000"  # DevSkim: ignore DS162092 until 2027-12-31
     environment:
@@ -27,7 +27,7 @@ services:
       # The http:// defaults are the bundled proxy's service name on this  # DevSkim: ignore DS137138 until 2027-12-31
       # stack's private bridge network -- container to container, never off
       # the host, with no CA that could sign `litellm` -- the same footing as
-      # the langfuse and maistro-engine URLs below. A hosted gateway set in
+      # the langfuse and maistro-server URLs below. A hosted gateway set in
       # .env is whatever scheme its operator gives it, https included.
       - LITELLM_BASE_URL=${LITELLM_BASE_URL:-${LITELLM_URL:-http://litellm:4000}}  # DevSkim: ignore DS137138 until 2027-12-31
       - LITELLM_URL=${LITELLM_BASE_URL:-${LITELLM_URL:-http://litellm:4000}}  # DevSkim: ignore DS137138 until 2027-12-31
@@ -322,7 +322,7 @@ services:
       # The engine's database, not a second one: the embedded runtime's
       # canonical Workspace/Membership store is the same canonical_workspaces
       # table maistro-server serves (ADR-092326-97c4, #37). Hive never runs
-      # alembic; it starts only once maistro-engine has migrated and is healthy.
+      # alembic; it starts only once maistro-server has migrated and is healthy.
       - DB_HOST=postgres
       - DB_PORT=5432
       - DB_NAME=maistro
@@ -370,7 +370,7 @@ services:
       # never starts (ADR-092326-97c4). MAISTRO_ACCESS_TOKEN, the name this
       # used to be interpolated from, is gone: it was a second spelling of the
       # same credential that nothing read.
-      - MAISTRO_BASE_URL=http://maistro-engine:8000  # DevSkim: ignore DS137138 until 2027-12-31
+      - MAISTRO_BASE_URL=http://maistro-server:8000  # DevSkim: ignore DS137138 until 2027-12-31
       - MAISTRO_ROUTER_API_KEY=${MAISTRO_ROUTER_API_KEY:?Run ./install.sh to generate MAISTRO_ROUTER_API_KEY}
       - WORKSPACE_SCOPE_KEY=${WORKSPACE_SCOPE_KEY:-}
       # Must match the task server's TASK_DELEGATION_KEY; never reuse the API key.
@@ -423,7 +423,7 @@ services:
         condition: service_started
       # The engine's entrypoint migrates under an advisory lock before it
       # serves, so healthy means migrated.
-      maistro-engine:
+      maistro-server:
         condition: service_healthy
     # Chromium/worker subprocesses need headroom, but the whole Conductor tree
     # remains bounded by this container ceiling.

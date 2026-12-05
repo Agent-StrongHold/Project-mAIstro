@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-d0dc
 title: "Save-as-template records the object it was saved from, outside the content hash"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-08-29
@@ -9,10 +9,10 @@ history:
   - status: Proposed
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-081226-bb3a
+  - maistro-server#ADR-081226-bb3a
 implements: []
 related:
-  - maistro-engine#SPEC-081226-bb3a
+  - maistro-server#SPEC-081226-bb3a
 supersedes: []
 blocks: []
 blocked-by: []

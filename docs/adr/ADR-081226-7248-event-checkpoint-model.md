@@ -1,7 +1,7 @@
 ---
 id: ADR-081226-7248
 title: Event and Checkpoint Model
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-12
@@ -14,8 +14,8 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-69ee
 supersedes: []
 superseded-by: []
 blocks: []

@@ -44,7 +44,8 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 # `docker compose up -d` setup keeps the credentials there).
 ENV_FILE="${MAISTRO_RSI_ENV_FILE:-}"
 if [[ -z "$ENV_FILE" ]]; then
-    for c in "/c/maistro/.env" "$HOME/.maistro/maistro-engine/.env" "C:/maistro/.env" "./.env"; do
+    _legacy_env="$HOME/.maistro/maistro-engine/.env"  # legacy-name: maistro-engine — pre-rename install path
+    for c in "/c/maistro/.env" "$HOME/.maistro/maistro-server/.env" "$_legacy_env" "C:/maistro/.env" "./.env"; do
         [[ -f "$c" ]] && { ENV_FILE="$c"; break; }
     done
 fi

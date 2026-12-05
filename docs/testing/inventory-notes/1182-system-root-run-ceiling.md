@@ -118,7 +118,7 @@ Evidence from this round (all exit 0 unless stated):
   lint exit 0. (The `test` job's npm-audit step and the container job's
   frontend license surfaces both consume these locks.)
 - Container-scan failure re-read from the actual job log: Trivy fails on
-  `maistro-engine-research` — pypdf 6.21.1 CVE-2026-115572 (HIGH, fixed in
+  `maistro-server-research` — pypdf 6.21.1 CVE-2026-115572 (HIGH, fixed in
   6.21.2; the two sibling CVEs are unfixed and `ignore-unfixed: true`). Lock
   bumped to pypdf 6.21.2 (`uv lock --upgrade-package pypdf`); pypdf is a
   browser-use transitive that ships only in that image, so no local suite

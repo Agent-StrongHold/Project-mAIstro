@@ -1,7 +1,7 @@
 ---
 id: ADR-082426-19ed
 title: "A Run cannot claim success over a node that failed"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-24
@@ -12,12 +12,12 @@ history:
   - status: Accepted
     date: 2026-08-24
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-082426-a47f
-  - maistro-engine#ADR-082426-f170
-  - maistro-engine#ADR-082426-e3ff
+  - maistro-server#ADR-082426-a47f
+  - maistro-server#ADR-082426-f170
+  - maistro-server#ADR-082426-e3ff
 supersedes: []
 blocks: []
 blocked-by: []

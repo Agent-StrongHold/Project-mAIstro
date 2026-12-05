@@ -1,15 +1,15 @@
 ---
 id: SPEC-222
 title: "Credential pool: selection strategies, cooldown tracking, and rotation"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-063
+  - maistro-server#ADR-038
+  - maistro-server#ADR-063
 implements:
-  - maistro-engine#ADR-063
+  - maistro-server#ADR-063
 related: []
 supersedes: []
 blocks: []

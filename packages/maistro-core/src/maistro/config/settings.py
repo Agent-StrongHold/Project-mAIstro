@@ -268,7 +268,7 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    app_name: str = "maistro-engine"
+    app_name: str = "maistro-server"
     debug: bool = False
     # The Workspace this instance admits work into (#41), mirroring
     # AgentConfig.workspace_id. One instance is one Workspace; hard tenancy is

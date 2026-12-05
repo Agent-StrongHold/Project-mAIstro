@@ -1,4 +1,4 @@
-# maistro-engine-tests — the image RSI's NESTED test containers run
+# maistro-server-tests — the image RSI's NESTED test containers run
 # (SANDBOX_IMAGE). These containers run with --network=none and a sanitized
 # environment, so every dependency needed to execute the target repo's test
 # suite must already be in the image: uv with a cache warmed from this repo's

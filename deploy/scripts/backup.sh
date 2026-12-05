@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Daily backup for the maistro-engine production topology (SPEC-070226-fbe3 / ADR-081).
+# Daily backup for the maistro-server production topology (SPEC-070226-fbe3 / ADR-081).
 #
 # Produces a self-contained local backup (the ADR-081 required baseline):
 #   1. PostgreSQL daily full dump (pg_dump, custom format) — plus WAL archival

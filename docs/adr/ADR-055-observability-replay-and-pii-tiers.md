@@ -1,19 +1,19 @@
 ---
 id: ADR-055
 title: Observability extensions — recorded-response replay and PII sensitivity tiers
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-037
+  - maistro-server#ADR-050
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-049
-  - maistro-engine#ADR-053
-  - maistro-engine#ADR-056
+  - maistro-server#ADR-049
+  - maistro-server#ADR-053
+  - maistro-server#ADR-056
 supersedes: []
 blocks: []
 blocked-by: []
@@ -123,7 +123,7 @@ class ToolRegistration(BaseModel):  # extends ADR-050
 
 - ADR-037 observability taxonomy.
 - ADR-050 reversibility taxonomy (sensitivity field lives alongside reversibility).
-- `maistro-engine:src/maistro/observability/`.
+- `maistro-server:src/maistro/observability/`.
 - LiteLLM and fastmcp — wrapped by the substrate proxy; not bypassed.
 
 ## Out of scope

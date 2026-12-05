@@ -1,24 +1,24 @@
 ---
 id: SPEC-080126-3a7c
 title: "Durable recurring-task scheduler — reconciling the shipped runner with ADR-046"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Superseded
 created: 2026-08-01
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-046
+  - maistro-server#ADR-018
+  - maistro-server#ADR-021
+  - maistro-server#ADR-046
 implements:
-  - maistro-engine#ADR-046
+  - maistro-server#ADR-046
 related:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-086
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
+  - maistro-server#ADR-037
+  - maistro-server#ADR-086
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-082126-f69c
+  - maistro-server#ADR-082126-f69c
 blocks: []
 blocked-by: []
 contracts:

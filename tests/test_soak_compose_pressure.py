@@ -77,7 +77,7 @@ def driver() -> Any:
 
 
 def test_load_ceiling_reads_the_shipped_engine_profile(driver: Any) -> None:
-    ceiling = driver.load_ceiling(ROOT / "docker-compose.yml", "maistro-engine")
+    ceiling = driver.load_ceiling(ROOT / "docker-compose.yml", "maistro-server")
 
     assert ceiling == driver.Ceiling(2 * GiB, 2 * GiB, 512, 2.0)
 
@@ -214,7 +214,7 @@ def test_evaluate_requires_a_spawn_count(driver: Any) -> None:
 
 def test_load_ceiling_fails_closed_when_profile_is_missing(driver: Any, tmp_path: Path) -> None:
     with pytest.raises(driver.PolicyError, match="does not exist"):
-        driver.load_ceiling(tmp_path / "absent-compose.yml", "maistro-engine")
+        driver.load_ceiling(tmp_path / "absent-compose.yml", "maistro-server")
 
     # A profile whose top level is not a mapping has no services to find.
     scalar = tmp_path / "scalar.yml"
@@ -758,7 +758,7 @@ def test_resolve_profile_floors_reports_the_declared_floors_the_shipped_stack_ru
 ) -> None:
     """The shipped engine profile sets no policy knob, so it runs the governed defaults."""
     floors = driver.resolve_profile_floors(
-        driver._load_service(ROOT / "docker-compose.yml", "maistro-engine"), "docker-compose.yml"
+        driver._load_service(ROOT / "docker-compose.yml", "maistro-server"), "docker-compose.yml"
     )
 
     admission = floors["admission"]

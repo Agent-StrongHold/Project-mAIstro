@@ -79,7 +79,7 @@ def _gateway_consumers(rendered: dict[str, dict[str, str]]) -> dict[str, dict[st
 def test_every_gateway_consumer_follows_the_bundled_proxy_by_default() -> None:
     consumers = _gateway_consumers(_render(DEV, DEV_REQUIRED))
 
-    assert {"maistro-engine", "hive-conductor"} <= consumers.keys()
+    assert {"maistro-server", "hive-conductor"} <= consumers.keys()
     for name, env in consumers.items():
         for alias in URL_ALIASES:
             if alias in env:
@@ -120,7 +120,7 @@ def test_no_two_services_can_disagree_about_the_gateway() -> None:
 
 def test_the_legacy_litellm_url_name_is_still_honoured() -> None:
     """The engine's own error message told people to set LITELLM_URL."""
-    env = _render(DEV, {**DEV_REQUIRED, "LITELLM_URL": "https://legacy.example"})["maistro-engine"]
+    env = _render(DEV, {**DEV_REQUIRED, "LITELLM_URL": "https://legacy.example"})["maistro-server"]
 
     assert env["LITELLM_BASE_URL"] == "https://legacy.example"
     assert env["LITELLM_API_BASE"] == "https://legacy.example/v1"
@@ -134,7 +134,7 @@ def test_a_non_standard_openai_path_can_be_given_explicitly() -> None:
             **EXTERNAL,
             "LITELLM_API_BASE": "https://gw.corp.example/openai/v1",
         },
-    )["maistro-engine"]
+    )["maistro-server"]
 
     assert env["LITELLM_API_BASE"] == "https://gw.corp.example/openai/v1"
     assert env["LITELLM_BASE_URL"] == "https://gw.corp.example"

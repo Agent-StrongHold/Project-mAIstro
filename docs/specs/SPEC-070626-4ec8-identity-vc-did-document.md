@@ -1,21 +1,21 @@
 ---
 id: SPEC-070626-4ec8
 title: "W3C-shaped VerifiableCredential and DIDDocument types over the existing did:key identity"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-024
-  - maistro-engine#SPEC-070226-6489
+  - maistro-server#ADR-021
+  - maistro-server#ADR-024
+  - maistro-server#SPEC-070226-6489
 implements:
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-024
 related:
-  - maistro-engine#ADR-026
-  - maistro-engine#ADR-029
-  - maistro-engine#SPEC-005
-  - maistro-engine#SPEC-018
+  - maistro-server#ADR-026
+  - maistro-server#ADR-029
+  - maistro-server#SPEC-005
+  - maistro-server#SPEC-018
 supersedes: []
 blocks: []
 blocked-by: []

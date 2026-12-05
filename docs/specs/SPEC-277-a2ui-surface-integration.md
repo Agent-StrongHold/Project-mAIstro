@@ -1,17 +1,17 @@
 ---
 id: SPEC-277
 title: "A2UI surface integration"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-070426-3a1f
+  - maistro-server#ADR-070426-3a1f
 related:
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
+  - maistro-server#ADR-058
+  - maistro-server#ADR-083
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
 implements: []
 supersedes: []
 blocks: []

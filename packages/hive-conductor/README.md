@@ -1,6 +1,6 @@
 # Hive Conductor
 
-React + Vite UI and FastAPI stub API for mission control, agents, MCP, and related surfaces. Lives under `packages/hive-conductor/` in the maistro-engine monorepo.
+React + Vite UI and FastAPI stub API for mission control, agents, MCP, and related surfaces. Lives under `packages/hive-conductor/` in the maistro-server monorepo.
 
 ## Ports
 
@@ -27,7 +27,7 @@ Open the URL Vite prints (default `http://localhost:5173`). The UI uses relative
 
 ## Production (local Docker)
 
-From the **monorepo root** (`maistro-engine/`):
+From the **monorepo root** (`maistro-server/`):
 
 ```bash
 docker build -f packages/hive-conductor/Dockerfile packages/hive-conductor -t hive-conductor:local

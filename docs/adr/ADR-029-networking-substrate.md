@@ -1,19 +1,19 @@
 ---
 id: ADR-029
 title: "Networking & Identity Substrate — Pluggable transport layer"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-024
+  - maistro-server#ADR-028
 implements: []
 related:
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-026
-  - maistro-engine#ADR-027
+  - maistro-server#ADR-020
+  - maistro-server#ADR-026
+  - maistro-server#ADR-027
 supersedes: []
 blocks: []
 blocked-by: []
@@ -153,7 +153,7 @@ class Substrate(Protocol):
 
 ## Source references
 
-- `~/maistro-engine/specs/infra/S-153-tailscale-native.md` — full 259-line spec
+- `~/maistro-server/specs/infra/S-153-tailscale-native.md` — full 259-line spec
 - References: LE DNS-PERSIST-01 announcement (2026-02-18), cert-manager#8373, netbirdio/netbird#2375, netbirdio/netbird#5479
 
 ## Links

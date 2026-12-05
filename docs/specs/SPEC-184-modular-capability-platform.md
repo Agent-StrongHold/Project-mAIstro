@@ -1,20 +1,20 @@
 ---
 id: SPEC-184
 title: "Modular capability platform — slots, providers, runtime toggles, and the conductor capability port"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#SPEC-014
-  - maistro-engine#SPEC-009
-  - maistro-engine#SPEC-011
-  - maistro-engine#SPEC-176
-  - maistro-engine#SPEC-180
-  - maistro-engine#SPEC-015
+  - maistro-server#SPEC-014
+  - maistro-server#SPEC-009
+  - maistro-server#SPEC-011
+  - maistro-server#SPEC-176
+  - maistro-server#SPEC-180
+  - maistro-server#SPEC-015
 supersedes: []
 blocks: []
 blocked-by: []
@@ -37,7 +37,7 @@ history:
 A production "Conductor" AI stack (`/root/docker/conductor-router` + the `conductor-host-health`
 systemd service + `browser-agent` + LiteLLM) currently drives the operator's dev server: LLM
 routing, smart-home control, infrastructure monitoring, family chores, learning, and more.
-maistro-engine is the intended replacement, but its capabilities are wired ad-hoc:
+maistro-server is the intended replacement, but its capabilities are wired ad-hoc:
 
 - Tools use a `ToolRegistry` protocol (`packages/maistro-core/src/maistro/protocols/tools.py:26-44`)
   but are registered statically; the conductor agent does not inject them dynamically.
@@ -56,7 +56,7 @@ capability is absent. Install-time selection is a *starting snapshot*, not a cag
 
 This spec defines the unifying abstraction — **capability slots filled by swappable providers** —
 that all conductor capabilities port onto. It deliberately reuses the registry, trust-tier, and
-settings patterns maistro-engine already has rather than inventing parallel machinery.
+settings patterns maistro-server already has rather than inventing parallel machinery.
 
 ## Goals
 

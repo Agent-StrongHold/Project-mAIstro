@@ -1,22 +1,22 @@
 ---
 id: ADR-081426-fb9f
 title: Turing future cognitive runtime capability and activation gate
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-08-14
 substrate:
-  - maistro-engine#ADR-092
-  - maistro-engine#ADR-081226-6e34
-  - maistro-engine#ADR-081226-7248
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-092
+  - maistro-server#ADR-081226-6e34
+  - maistro-server#ADR-081226-7248
+  - maistro-server#ADR-081426-1f7c
 related:
-  - maistro-engine#ADR-070426-9f47
-  - maistro-engine#ADR-070126-6386
-  - maistro-engine#ADR-088
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-9944
+  - maistro-server#ADR-070426-9f47
+  - maistro-server#ADR-070126-6386
+  - maistro-server#ADR-088
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-9944
 supersedes: []
 blocks: []
 blocked-by: []

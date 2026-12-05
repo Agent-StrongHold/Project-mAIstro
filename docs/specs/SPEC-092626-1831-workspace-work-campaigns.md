@@ -1,7 +1,7 @@
 ---
 id: SPEC-092626-1831
 title: "Workspace work campaigns narrow eligible work without owning it"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-09-26
@@ -9,12 +9,12 @@ history:
   - status: Proposed
     date: 2026-09-26
 substrate:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 implements:
-  - maistro-engine#ADR-092626-c1e7
+  - maistro-server#ADR-092626-c1e7
 related:
-  - maistro-engine#SPEC-091726-7c2a
-  - maistro-engine#ADR-092326-7ed7
+  - maistro-server#SPEC-091726-7c2a
+  - maistro-server#ADR-092326-7ed7
 supersedes: []
 blocks: []
 blocked-by: []

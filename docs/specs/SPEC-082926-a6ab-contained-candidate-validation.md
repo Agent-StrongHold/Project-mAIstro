@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-a6ab
 title: "Contained candidate validation"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-08-29
@@ -13,7 +13,7 @@ history:
     date: 2026-08-29
 substrate: []
 implements:
-  - maistro-engine#ADR-082926-a6ab
+  - maistro-server#ADR-082926-a6ab
 related: []
 supersedes: []
 blocks: []

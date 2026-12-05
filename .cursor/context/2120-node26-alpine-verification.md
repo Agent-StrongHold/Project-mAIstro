@@ -165,10 +165,10 @@ image-pins.json. Full-image build skipped deliberately: shared daemon at 18G fre
 
 The 6a5a57079 fix for the research trivy scan was committed but never validated by CI (the following job died on a
 provider 404 before running). This round re-validated it independently and, doing so, surfaced two scan surfaces
-CI's job had never reached (both steps sit AFTER `Trivy scan maistro-engine-research`, which failed first at
+CI's job had never reached (both steps sit AFTER `Trivy scan maistro-server-research`, which failed first at
 262edeceb, so grype and the rsi trivy scan never executed on this branch):
 
-- **grype 0.116.0 `--fail-on high --only-fixed` on maistro-engine-research** (rc=2): 5 findings, all node
+- **grype 0.116.0 `--fail-on high --only-fixed` on maistro-server-research** (rc=2): 5 findings, all node
   24.21.0 binaries — CVE-2026-111497 (Critical, kev), CVE-2026-105482/105483/106069 (High), fixed in
   24.22.1/26.12.1. Source: the driver `node` executables bundled inside the playwright and patchright wheels
   (`/app/venv/lib/python3.12/site-packages/{playwright,patchright}/driver/node`); trivy's node-pkg scan only reads
@@ -188,11 +188,11 @@ carries no call-site risk.
 
 Local proof at the new head (docker 29.1.3, trivy 0.73.0 = CI's version, grype 0.116.0 = CI's version,
 sha-verified): research image rebuilt via `scripts/buildx-build-retry.sh -- -f Dockerfile.research -t
-maistro-engine-research:pr-2120 --no-cache-filter production-apt --load .` → rc=0; rsi image rebuilt with the
+maistro-server-research:pr-2120 --no-cache-filter production-apt --load .` → rc=0; rsi image rebuilt with the
 CI-exact `--no-cache-filter runtime-apt` → rc=0. Then, CI-exact arguments:
 
 - `trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml` → rc=0 on
-  BOTH maistro-engine-research:pr-2120 (was 15 HIGH) and maistro-rsi-runner:pr-2120 (was 4 HIGH/CRITICAL); 0
+  BOTH maistro-server-research:pr-2120 (was 15 HIGH) and maistro-rsi-runner:pr-2120 (was 4 HIGH/CRITICAL); 0
   findings on every scanned target.
 - `grype <image> --fail-on high --only-fixed` → rc=0 on BOTH images (research was rc=2; only Unknown/Negligible
   rows remain, below the threshold).
@@ -223,11 +223,11 @@ tmpfs (32G, shared, near-full) while unpacking the chrome-headless-shell layer �
 `TMPDIR` on a large disk. Grype CLI installed to ~/.local/bin from the CI-pinned v0.116.0 tarball (sha256
 40aff724… checked).
 
-## Repair round 2026-11-16 (head 262edeceb; base f8a2df966): Trivy scan of maistro-engine-research
+## Repair round 2026-11-16 (head 262edeceb; base f8a2df966): Trivy scan of maistro-server-research
 
 At head 262edeceb the only RED check is "Container scan + SBOM + cosign" (run 43843632088, job 133218221240;
 all other 77 checks green, including the previously-RED Coverage, Quality and test contexts). The failing step
-is `Trivy scan maistro-engine-research (HIGH/CRITICAL only)` — 15 HIGH findings, two surfaces:
+is `Trivy scan maistro-server-research (HIGH/CRITICAL only)` — 15 HIGH findings, two surfaces:
 
 - `usr/local/bin/docker` (gobinary): CVE-2026-116587 (go-jose/v4 4.1.5, fixed 4.1.6) and CVE-2026-78661
   (golang.org/x/net 0.60.0, fixed 0.62.0). Root cause: commit 8b5884567 added the `go get` module upgrades to
@@ -245,11 +245,11 @@ Fixes: Dockerfile.research dockerclibuild mirrors the root Dockerfile's `go get 
 klauspost@v1.20.2 x/net@v0.62.0` + `-mod=mod` build (tag/commit assertion unchanged); uv.lock carries the four
 version bumps. Local proof at the new head:
 
-- `scripts/buildx-build-retry.sh -- -f Dockerfile.research -t maistro-engine-research:pr-2120
+- `scripts/buildx-build-retry.sh -- -f Dockerfile.research -t maistro-server-research:pr-2120
   --no-cache-filter production-apt --load .` → rc=0; in-image: oauthlib 4.0.1, pyasn1 0.6.5, pypdf 6.21.4,
   soupsieve 4.0, `docker --version` = v29.9.1, build dfc520d.
 - `trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml
-  maistro-engine-research:pr-2120` (trivy v0.73.0, DB 2026-11-16) → **rc=0, 0 findings on every target**
+  maistro-server-research:pr-2120` (trivy v0.73.0, DB 2026-11-16) → **rc=0, 0 findings on every target**
   (debian 13.7: 0; usr/local/bin/docker gobinary: 0; all python-pkg: 0).
 - `uv run python scripts/check-image-pins.py` / `check-image-inventory.py` / `--base-digests Dockerfile
   packages/hive-conductor/Dockerfile` → all rc=0; `check-suite-inventory.py` → 21 suites match; ruff

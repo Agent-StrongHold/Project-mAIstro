@@ -1,17 +1,17 @@
 ---
 id: SPEC-070126-c5d7
 title: "Skill fixer rule pipeline and public API ownership"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Superseded
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes: []
 superseded-by:
-  - maistro-engine#SPEC-062126-7853
+  - maistro-server#SPEC-062126-7853
 blocks: []
 blocked-by: []
 contracts:

@@ -1,21 +1,21 @@
 ---
 id: ADR-056
 title: Task crash recovery — durable resume with wave verification
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-038
+  - maistro-server#ADR-018
+  - maistro-server#ADR-037
 implements: []
 related:
-  - maistro-engine#ADR-049
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-054
-  - maistro-engine#ADR-055
+  - maistro-server#ADR-049
+  - maistro-server#ADR-051
+  - maistro-server#ADR-052
+  - maistro-server#ADR-054
+  - maistro-server#ADR-055
 supersedes: []
 blocks: []
 blocked-by: []
@@ -152,7 +152,7 @@ class TaskRecovery(Protocol):
 - ADR-052 parallel waves (the per-wave branches resume targets).
 - ADR-054 cumulative-spend persistence.
 - ADR-055 narrow event log (the source of the checkpoint stream).
-- `maistro-engine:src/maistro/tasks/runner.py`.
+- `maistro-server:src/maistro/tasks/runner.py`.
 
 ## Out of scope
 

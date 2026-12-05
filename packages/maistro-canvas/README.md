@@ -5,10 +5,10 @@ illustration service (brief → explore → render → assemble) that runs on mo
 hardware alongside a local image-generation server.
 
 Built on the canvas protocols from `maistro-core`; ships a FastAPI service,
-the Davinci agent, and a frontend under `frontend/`. Part of the maistro-engine
+the Davinci agent, and a frontend under `frontend/`. Part of the maistro-server
 monorepo and released in lockstep with the root `VERSION` file
 (ADR-073126-c4e1); it builds in CI but is not published to PyPI — the shipped
-form is the `maistro-engine` container image and this source package.
+form is the `maistro-server` container image and this source package.
 
 ## Development
 

@@ -108,9 +108,9 @@ _STAYS_RE = re.compile(
     re.I | re.M,
 )
 
-#: The `maistro-engine#` prefix the registry adds to cross-references; body
+#: The `maistro-server#` prefix the registry adds to cross-references; body
 #: banners use the bare id.
-_REF_PREFIX = "maistro-engine#"
+_REF_PREFIX = "maistro-server#"
 
 
 @dataclass(frozen=True)

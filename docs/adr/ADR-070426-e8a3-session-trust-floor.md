@@ -1,17 +1,17 @@
 ---
 id: ADR-070426-e8a3
 title: Session Trust Floor — monotonically descending runtime trust primitive
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-068
+  - maistro-server#ADR-073
 related:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-058
 supersedes: []
 blocks: []
 blocked-by: []
@@ -31,7 +31,7 @@ history:
 
 ## Context
 
-`ADR-068` gives maistro-engine a rigorous **upward** elevation ladder: a principal's authority can
+`ADR-068` gives maistro-server a rigorous **upward** elevation ladder: a principal's authority can
 be raised for a specific action — `self-elevation`, `delegated-approval`, `admin-elevation` — and
 the `Tier` gating enum (`packages/maistro-core/src/maistro/security/sentinel/authz_types.py:10-16`)
 resolves exactly which of those gates an action needs. What the engine has **no** primitive for is

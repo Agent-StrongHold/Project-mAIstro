@@ -1,13 +1,13 @@
 ---
 id: SPEC-234
 title: "Bundled and cataloged Open Design systems for maistro-design"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-100
+  - maistro-server#ADR-100
 related: []
 supersedes: []
 blocks: []

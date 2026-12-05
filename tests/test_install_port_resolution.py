@@ -92,7 +92,7 @@ if [[ "${{1:-}}" == "compose" ]]; then
     while [[ $# -gt 0 ]]; do
         if [[ "${{1:-}}" == "port" ]]; then
             case "${{2:-}}" in
-                maistro-engine) {engine_line}exit {engine} ;;
+                maistro-server) {engine_line}exit {engine} ;;
                 hive-conductor) {conductor_line}exit {conductor} ;;
             esac
             exit 1
@@ -488,7 +488,7 @@ def test_an_unreachable_engine_fails_with_the_compose_log_pointer(
     )
     assert result.returncode != 0, result.stdout
     assert "Engine did not become healthy" in result.stderr
-    assert "logs maistro-engine" in result.stderr
+    assert "logs maistro-server" in result.stderr
 
 
 def test_each_install_dir_resolves_its_own_configuration(tmp_path: Path) -> None:

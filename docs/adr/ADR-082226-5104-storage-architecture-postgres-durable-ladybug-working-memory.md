@@ -1,25 +1,25 @@
 ---
 id: ADR-082226-5104
 title: "Storage architecture: PostgreSQL as durable system of record, LadybugDB as per-Workspace working memory"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-08-22
 created: 2026-08-22
 substrate:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-087
-  - maistro-engine#ADR-091
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-019
+  - maistro-server#ADR-087
+  - maistro-server#ADR-091
+  - maistro-server#ADR-034
 implements: []
 related:
-  - maistro-engine#ADR-012
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-082126-f69c
-  - maistro-engine#SPEC-186
-  - maistro-engine#SPEC-244
+  - maistro-server#ADR-012
+  - maistro-server#ADR-011
+  - maistro-server#ADR-036
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-082126-f69c
+  - maistro-server#SPEC-186
+  - maistro-server#SPEC-244
 supersedes: []
 blocks: []
 blocked-by: []
@@ -44,7 +44,7 @@ settled in conversation. The result is a repository that contradicts itself:
 - No production module imports `persistence.pg_learnings`, `pg_outcomes`, `pg_sessions`,
   `pg_prompts`, `pg_audit`, or `security.pg_strikes`. Only `pg_agents` has a caller.
 - `maistro.container` wires the `sqlite_*` stores when `database_url` starts with `sqlite:` and
-  otherwise falls through to in-memory. `docker-compose.yml` gives `maistro-engine` five `DB_*`
+  otherwise falls through to in-memory. `docker-compose.yml` gives `maistro-server` five `DB_*`
   variables but no `DATABASE_URL`, and `settings.database_url` defaults to `""` — so the shipped
   stack runs a `pgvector/pgvector:pg17` container, waits on its health check, and connects to
   none of it (#122).

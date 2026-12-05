@@ -346,7 +346,7 @@ resolved into two concrete facts:
    `Container scan + SBOM + cosign` fails at this head (grype "discovered
    vulnerabilities at or above the severity threshold", exit 2: fresh
    node 24.22.1 / python 3.12.16 / 3.13.18 binary CVEs in the
-   `maistro-engine-research` base image). It is not a content regression:
+   `maistro-server-research` base image). It is not a content regression:
    - the same job **fails on `develop` itself** at the merge base
      `d521240c6b` (push run 2026-11-19T07:26:38Z, job conclusion `failure`),
      i.e. the failure predates and is independent of this branch;

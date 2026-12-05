@@ -1,15 +1,15 @@
 ---
 id: SPEC-012
 title: "Admin / user1 privilege separation — mandatory two-tier model"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-021
+  - maistro-server#ADR-028
+  - maistro-server#ADR-021
 implements:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 related: []
 supersedes: []
 blocks: []

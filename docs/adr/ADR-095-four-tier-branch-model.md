@@ -1,17 +1,17 @@
 ---
 id: ADR-095
 title: Protected develop-to-main promotion model
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-29
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
 supersedes:
-  - maistro-engine#ADR-001
+  - maistro-server#ADR-001
 blocks: []
 blocked-by: []
 contracts: []

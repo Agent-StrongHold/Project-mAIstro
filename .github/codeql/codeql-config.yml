@@ -13,7 +13,7 @@
 # against candidate repositories, so it is exactly what the Python analysis
 # must keep looking at). `**/tests/**` and `formal/**` are whole trees that
 # contain no shipped code, which is the property that makes an exclusion safe.
-name: "maistro-engine"
+name: "maistro-server"
 paths-ignore:
   - "**/tests/**"
   - "formal/**"

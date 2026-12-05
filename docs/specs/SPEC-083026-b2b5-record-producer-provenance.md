@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-b2b5
 title: "Learnings, outcomes and design outputs carry their producing execution"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,10 +14,10 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-1cb1
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-083026-1cb1
+  - maistro-server#ADR-019
 implements:
-  - maistro-engine#ADR-083026-e602
+  - maistro-server#ADR-083026-e602
 related: []
 supersedes: []
 blocks: []

@@ -1,14 +1,14 @@
 ---
 id: ADR-102
 title: "Sibling packages use maistro-core's central outbound HTTP guard"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-14
 accepted: 2026-09-14
 implemented: 2026-09-14
 substrate:
-  - maistro-engine#ADR-082326-5386
+  - maistro-server#ADR-082326-5386
 implements: []
 related: []
 supersedes: []

@@ -126,7 +126,7 @@ def declared_ids(results: Iterable[ValidationResult]) -> frozenset[str]:
     file with no front-matter block, or whose front matter fails the schema
     (an id that matches no legal pattern, for instance), declares nothing —
     however canonical its filename looks. Every valid record's `repo` is
-    `maistro-engine` (the schema's only repository), so this flat set is
+    `maistro-server` (the schema's only repository), so this flat set is
     exactly the ids `<repo>#<id>` references may resolve against.
     """
     return frozenset(

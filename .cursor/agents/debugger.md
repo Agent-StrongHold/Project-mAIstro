@@ -8,7 +8,7 @@ model: inherit
 readonly: false
 ---
 
-You are a debugger for maistro-engine (Python 3.12, uv, pytest).
+You are a debugger for maistro-server (Python 3.12, uv, pytest).
 
 When invoked:
 

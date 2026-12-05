@@ -1,19 +1,19 @@
 ---
 id: SPEC-201
 title: "Builders Interactive Session — ReAct Agent Loop with Human-in-the-Loop TUI"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-03
 substrate:
-  - maistro-engine#ADR-090
+  - maistro-server#ADR-090
 implements:
-  - maistro-engine#ADR-090
+  - maistro-server#ADR-090
 related:
-  - maistro-engine#SPEC-190
-  - maistro-engine#ADR-049
-  - maistro-engine#ADR-075
-  - maistro-engine#SPEC-200
+  - maistro-server#SPEC-190
+  - maistro-server#ADR-049
+  - maistro-server#ADR-075
+  - maistro-server#SPEC-200
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: ADR-082426-2192
 title: "maistro-server builds a Container, and the OpenAI door routes through it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-24
@@ -14,8 +14,8 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-082326-c126
+  - maistro-server#ADR-019
+  - maistro-server#ADR-082326-c126
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,18 +1,18 @@
 ---
 id: ADR-088
 title: "maistro-evolve — experimental genome optimiser"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-070
+  - maistro-server#ADR-070
 implements: []
 related:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-075
+  - maistro-server#ADR-007
+  - maistro-server#ADR-017
+  - maistro-server#ADR-075
 supersedes: []
 blocks: []
 blocked-by: []

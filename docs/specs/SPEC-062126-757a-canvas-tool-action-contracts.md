@@ -1,17 +1,17 @@
 ---
 id: SPEC-062126-757a
 title: "Canvas tool action contracts, upload correctness, and reference persistence ownership"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-229
+  - maistro-server#SPEC-229
 implements: []
 supersedes:
-  - maistro-engine#SPEC-070126-a3f1
+  - maistro-server#SPEC-070126-a3f1
 blocks: []
 blocked-by: []
 contracts:

@@ -1,17 +1,17 @@
 ---
 id: ADR-082526-b36a
 title: "A lease that stops being renewed is reclaimed; liveness is proven, not assumed"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-081626-f383
+  - maistro-server#ADR-081626-f383
 implements: []
 related:
-  - maistro-engine#ADR-082426-f170
-  - maistro-engine#ADR-082426-e3ff
+  - maistro-server#ADR-082426-f170
+  - maistro-server#ADR-082426-e3ff
 supersedes: []
 blocks: []
 blocked-by: []

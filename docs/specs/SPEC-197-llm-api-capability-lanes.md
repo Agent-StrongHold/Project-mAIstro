@@ -1,17 +1,17 @@
 ---
 id: SPEC-197
 title: LLM API capability lanes
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-08
 accepted: 2026-06-08
 substrate:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#SPEC-176
-  - maistro-engine#ADR-079
+  - maistro-server#SPEC-176
+  - maistro-server#ADR-079
 contracts:
   - boundary
 tests:
@@ -93,4 +93,4 @@ Generalize the existing `llm_http_variant` setting into a **per-model capability
 - `packages/hive-conductor/backend/services/chat_completion.py` — `run_chat_completion_streaming`, `_ToolCallAccumulator`
 - `packages/hive-conductor/backend/adapters/llm_http.py` — `HttpOpenAIProtocolLLM.stream`, `_responses_event_to_chunk`
 - `packages/hive-conductor/backend/protocols/llm.py` — `LLMPort`
-- maistro-engine#ADR-079 (model registry / routing; Proposed — design context, not policy), maistro-engine#ADR-038 (reliability / fallback), maistro-engine#SPEC-176 (Hive Conductor package)
+- maistro-server#ADR-079 (model registry / routing; Proposed — design context, not policy), maistro-server#ADR-038 (reliability / fallback), maistro-server#SPEC-176 (Hive Conductor package)

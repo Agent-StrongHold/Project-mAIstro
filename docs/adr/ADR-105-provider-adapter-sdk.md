@@ -1,19 +1,19 @@
 ---
 id: ADR-105
 title: "Third-party provider adapter SDK: registration seams, canonical-only egress, shared conformance"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-05
 accepted: 2026-10-05
 substrate:
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-082326-5386
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-082326-5386
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-101
-  - maistro-engine#ADR-079
+  - maistro-server#ADR-101
+  - maistro-server#ADR-079
 supersedes: []
 superseded-by: []
 blocks: []

@@ -31,7 +31,7 @@ Executed evidence: `uv run pytest tests/test_installer_entrypoints.py -q` →
 The original token list (`<YOUR`, `<org>`, …) only caught the removed file's
 exact spellings. The committed tree still carried the same defect class under
 a renamed placeholder: `maistro_bootstrap/plan.py` generated the paste-verbatim
-guidance `git clone <maistro-engine-url>`. Three changes, all proven before/after:
+guidance `git clone <maistro-server-url>`. Three changes, all proven before/after:
 
 1. A generic `GENERIC_SLOT` detector (lowercase `<slot>` argument tokens,
    comment lines skipped, three notation slots allowlisted) joined the surface
@@ -49,7 +49,7 @@ guidance `git clone <maistro-engine-url>`. Three changes, all proven before/afte
 
 Executed evidence: `uv run pytest tests/test_installer_entrypoints.py -q` →
 5 passed; the detector run against `git show HEAD:…/plan.py` flags line 183
-`<maistro-engine-url>` while the fixed tree is clean under the same scan;
+`<maistro-server-url>` while the fixed tree is clean under the same scan;
 `uv run pytest packages/maistro-bootstrap/tests -x -q` → 237 passed,
 1 skipped; `uv run ruff check .` / `ruff format --check .` clean;
 `scripts/check-install-functions.py` exit 0; `shellcheck --severity=warning

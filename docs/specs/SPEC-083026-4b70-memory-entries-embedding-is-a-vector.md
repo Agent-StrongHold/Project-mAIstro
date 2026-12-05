@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-4b70
 title: "memory_entries.embedding holds vectors, and its type is asserted rather than assumed"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,10 +14,10 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082226-5104
-  - maistro-engine#ADR-082326-8194
+  - maistro-server#ADR-082226-5104
+  - maistro-server#ADR-082326-8194
 implements:
-  - maistro-engine#ADR-083026-4b70
+  - maistro-server#ADR-083026-4b70
 related: []
 supersedes: []
 blocks: []

@@ -1,17 +1,17 @@
 ---
 id: SPEC-070626-9460
 title: "Hardware signing device protocol and simulated device (no physical transport)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-022
+  - maistro-server#ADR-021
+  - maistro-server#ADR-022
 implements:
-  - maistro-engine#ADR-022
+  - maistro-server#ADR-022
 related:
-  - maistro-engine#ADR-023
+  - maistro-server#ADR-023
 supersedes: []
 blocks: []
 blocked-by: []

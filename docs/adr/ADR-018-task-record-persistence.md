@@ -1,13 +1,13 @@
 ---
 id: ADR-018
 title: Persist TaskRecord at queue/runner boundaries
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-012
+  - maistro-server#ADR-011
+  - maistro-server#ADR-012
 implements: []
 related: []
 supersedes: []

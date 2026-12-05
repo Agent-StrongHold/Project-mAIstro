@@ -35,7 +35,7 @@ CI-only poll of the required specialized legs.
 | hive-conductor-e2e | `docker compose ... up --build --exit-code-from api-tests api-tests` (host port overridden 8101→18101; 8101 held by another lane's live container) | **exit 0** (10 passed / 13 skipped) |
 | hive-conductor-e2e-ui | same with `--exit-code-from e2e-tests e2e-tests` | **exit 0, 161 passed** |
 | object storage (MinIO) | pinned-release MinIO (`go install github.com/minio/minio@v0.0.0-20250422221226-0d7408fc9969`, EXIT 0) on 127.0.0.1:9000; `packages/maistro-core/tests/archive` | **128 passed** |
-| docker-build | `docker build -f Dockerfile -t maistro-engine:test .` EXIT 0; examples-namespace assertion passes; engine booted on empty PG18 volume: `/health/live` and `/health/ready` OK, **`alembic_version` = `062`** | **green** |
+| docker-build | `docker build -f Dockerfile -t maistro-server:test .` EXIT 0; examples-namespace assertion passes; engine booted on empty PG18 volume: `/health/live` and `/health/ready` OK, **`alembic_version` = `062`** | **green** |
 
 The boot smoke doubles as production-composition evidence: the shipped engine
 image, on a bare PostgreSQL 18 volume, migrates to `062_canonical_goals` and

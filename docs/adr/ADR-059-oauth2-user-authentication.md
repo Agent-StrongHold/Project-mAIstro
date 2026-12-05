@@ -1,18 +1,18 @@
 ---
 id: ADR-059
 title: OAuth2 user authentication — real provider flow, layered over service-key authz
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-024
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-064
-  - maistro-engine#SPEC-014
+  - maistro-server#ADR-019
+  - maistro-server#ADR-020
+  - maistro-server#ADR-064
+  - maistro-server#SPEC-014
 supersedes: []
 blocks: []
 blocked-by: []
@@ -138,11 +138,11 @@ class IdentityLinkStore(Protocol):
 
 ## Source references
 
-- `maistro-engine:packages/maistro-core/src/maistro/security/oauth.py` — the stub being replaced.
-- `maistro-engine:packages/maistro-core/src/maistro/auth/{registry,provider,_types,middleware}.py` — service-key authZ + `Scope` model (untouched).
-- `maistro-engine:packages/hive-conductor/backend/routes/auth.py`, `middleware/auth.py`, `models/schemas.py` — live user/session model OAuth must produce a session for.
-- `maistro-engine:packages/maistro-core/src/maistro/security/passwords.py` — Argon2id (password path stays).
-- `maistro-engine:packages/maistro-core/src/maistro/vault.py` — age-encrypted token storage.
+- `maistro-server:packages/maistro-core/src/maistro/security/oauth.py` — the stub being replaced.
+- `maistro-server:packages/maistro-core/src/maistro/auth/{registry,provider,_types,middleware}.py` — service-key authZ + `Scope` model (untouched).
+- `maistro-server:packages/hive-conductor/backend/routes/auth.py`, `middleware/auth.py`, `models/schemas.py` — live user/session model OAuth must produce a session for.
+- `maistro-server:packages/maistro-core/src/maistro/security/passwords.py` — Argon2id (password path stays).
+- `maistro-server:packages/maistro-core/src/maistro/vault.py` — age-encrypted token storage.
 - ADR-020 setup wizard ("OAuth-first where possible").
 - ADR-024 DID/VC (`HiveUser.did`; future session VCs).
 - ADR-064 secret redaction (`gho_*`, JWT, OAuth callback).

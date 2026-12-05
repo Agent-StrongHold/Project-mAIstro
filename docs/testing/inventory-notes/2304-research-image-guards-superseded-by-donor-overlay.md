@@ -73,7 +73,7 @@ No test added or removed: both files keep their recorded counts, hence the
   tests/test_hive_conductor_image_split.py
   tests/test_root_image_interpreter_lines.py -q` → 16 passed.
 - `uv run pytest tests/ -q` → 6073 passed, 140 skipped, 0 failed.
-- In-image probe on `maistro-engine-research:ci` (built locally from HEAD
+- In-image probe on `maistro-server-research:ci` (built locally from HEAD
   bytes): `patchright driver node: v26.13.1`, `playwright driver node:
   v26.13.1`, npm absent — the overlay produces the scanner-clean surface
   the guards assert.

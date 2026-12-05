@@ -1,15 +1,15 @@
 ---
 id: SPEC-062826-8982
 title: "Exploratory testing program: session-log template and BACKLOG escalation path"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-28
 substrate:
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-031
 related:
-  - maistro-engine#SPEC-062826-1924
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-062826-1924
+  - maistro-server#SPEC-205
 contracts: []
 tests: []
 layer: Governance
@@ -21,7 +21,7 @@ owners:
 
 ## Problem
 
-Adversarial and state/IO-matrix testing (`maistro-engine#SPEC-062826-1924`) close gaps in
+Adversarial and state/IO-matrix testing (`maistro-server#SPEC-062826-1924`) close gaps in
 *automated, repeatable* coverage — fixed adversarial probe sets, full state×input grids,
 Hypothesis property fuzzing. None of that replaces unscripted, charter-driven exploration: a
 human or agent actually poking at a deliverable with no fixed input set, looking for the
@@ -88,7 +88,7 @@ This SPEC ships with the loop already exercised, not just specified:
 - [x] `docs/EXPLORATORY-TESTING.md` exists and defines the session-log template, finding kinds,
       and the BACKLOG escalation path
 - [x] `docs/exploratory-sessions/` exists with at least one dogfooded session log against a
-      Phase 0/1 deliverable of `maistro-engine#SPEC-062826-1924`, with a real follow-up test
+      Phase 0/1 deliverable of `maistro-server#SPEC-062826-1924`, with a real follow-up test
       landed
 - [x] At least two historical findings are backfilled as session logs, each escalated to a new
       `BACKLOG.md` entry

@@ -1,17 +1,17 @@
 ---
 id: ADR-104
 title: "Canonical extension context and lifecycle: least-authority seams over the governed effect plane"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-05
 accepted: 2026-10-05
 substrate:
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#ADR-031
-  - maistro-engine#SPEC-177
+  - maistro-server#ADR-031
+  - maistro-server#SPEC-177
 supersedes: []
 blocks: []
 blocked-by: []

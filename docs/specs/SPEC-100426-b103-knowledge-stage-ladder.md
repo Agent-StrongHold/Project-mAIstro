@@ -1,21 +1,21 @@
 ---
 id: SPEC-100426-b103
 title: "Knowledge-stage ladder — Memory -> Learning -> Validated -> Repertoire semantics (issue #117 / M4-B1)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-10-04
 accepted: 2026-10-04
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-091
+  - maistro-server#ADR-013
+  - maistro-server#ADR-015
+  - maistro-server#ADR-070
+  - maistro-server#ADR-091
 implements:
-  - maistro-engine#ADR-103
+  - maistro-server#ADR-103
 related:
-  - maistro-engine#SPEC-258
-  - maistro-engine#SPEC-283
+  - maistro-server#SPEC-258
+  - maistro-server#SPEC-283
 supersedes: []
 blocks: []
 blocked-by: []

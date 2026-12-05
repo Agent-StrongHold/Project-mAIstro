@@ -361,6 +361,6 @@ class TestSigtermConvergesWithWedgedInflightRequest:
         # ... and what follows it — the lifespan teardown MAIstro owns — ran
         # to its final callback, which is what never happened before the fix.
         assert "Application shutdown complete" in output
-        assert "maistro_engine_stopped" in output, (
+        assert "maistro_server_stopped" in output, (
             f"lifespan teardown did not reach its final callback:\n{output[-4000:]}"
         )

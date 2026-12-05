@@ -233,7 +233,7 @@ RUN mkdir -p /app/state_seed
 # The security-patch layer lives in its own stage so CI can name it in
 # `--no-cache-filter` (#795): a plain `RUN apt-get upgrade` has a cache key
 # that never changes, so the GHA cache can replay a pre-advisory mirror state
-# forever — the same mechanism that shipped maistro-engine with libexpat1
+# forever — the same mechanism that shipped maistro-server with libexpat1
 # 2.5.0-1+deb12u4 after deb12u5 (CVE-2025-59375/CVE-2026-77214) had published.
 # security.yml builds this stage with `--no-cache-filter runtime-apt`. The
 # 2026-10-22 base-digest bump (#1152) additionally invalidates the previously

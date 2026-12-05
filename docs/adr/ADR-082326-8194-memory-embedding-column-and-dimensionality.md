@@ -1,7 +1,7 @@
 ---
 id: ADR-082326-8194
 title: "Embedding vectors live on the memory rows, at one declared dimension"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-23
@@ -12,7 +12,7 @@ history:
   - status: Accepted
     date: 2026-08-23
 substrate:
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-082226-5104
 implements: []
 related: []
 supersedes: []

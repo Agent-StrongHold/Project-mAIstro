@@ -1,17 +1,17 @@
 ---
 id: SPEC-062126-a05f
 title: "SuperPlanner + MasterOrchestrator pre-execution validation gate (ADR-071)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-21
 substrate:
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-070
+  - maistro-server#ADR-062
+  - maistro-server#ADR-068
+  - maistro-server#ADR-070
 related:
-  - maistro-engine#SPEC-258
-  - maistro-engine#ADR-054
+  - maistro-server#SPEC-258
+  - maistro-server#ADR-054
 supersedes: []
 blocks: []
 blocked-by: []

@@ -45,7 +45,7 @@ PLACEHOLDER_TOKENS = ("<YOUR", "YOUR_REPO", "<org>", "<ORG>")
 
 #: Generic unfilled ``<slot>`` argument: any lowercase slot token standing
 #: alone between angle brackets. This is the shape of the defect class above
-#: under any spelling (e.g. ``git clone <maistro-engine-url>``), so the
+#: under any spelling (e.g. ``git clone <maistro-server-url>``), so the
 #: detector cannot be evaded by renaming the placeholder. Shell redirection
 #: (``< file``, ``<<EOF``) never matches: a slot opens with a letter.
 GENERIC_SLOT = re.compile(r"(?<![\w<])<[a-z][a-z0-9._-]*>")
@@ -111,7 +111,7 @@ def test_placeholder_detector_catches_the_removed_shape() -> None:
     deleted ``scripts/install-maestro.sh``.
     """
     historical = (
-        "#   curl -fsSL https://raw.githubusercontent.com/<org>/maistro-engine"
+        "#   curl -fsSL https://raw.githubusercontent.com/<org>/maistro-server"
         "/main/scripts/install-maestro.sh | bash\n"
         '  info "Example: git clone --branch \\"$BRANCH\\" <YOUR_REPO_URL>'
         ' \\"$TARGET\\""\n'
@@ -123,11 +123,11 @@ def test_placeholder_detector_catches_the_removed_shape() -> None:
 def test_slot_detector_catches_renamed_placeholders() -> None:
     """The generic detector must flag slots the historical tokens would miss.
 
-    ``git clone <maistro-engine-url>`` is the #401 shape under a renamed
+    ``git clone <maistro-server-url>`` is the #401 shape under a renamed
     placeholder: a paste-verbatim command whose argument is an unfilled
     slot. The token list alone reports the surface as placeholder-free
     here; only the generic detector enforces the invariant.
     """
-    renamed = '  info "Example: git clone <maistro-engine-url> "$TARGET""'
+    renamed = '  info "Example: git clone <maistro-server-url> "$TARGET""'
     assert not any(token in renamed for token in PLACEHOLDER_TOKENS)
     assert GENERIC_SLOT.search(renamed)

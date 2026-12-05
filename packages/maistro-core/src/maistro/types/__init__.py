@@ -1,4 +1,4 @@
-"""Type definitions for maistro-engine."""
+"""Type definitions for maistro-server."""
 
 from __future__ import annotations
 

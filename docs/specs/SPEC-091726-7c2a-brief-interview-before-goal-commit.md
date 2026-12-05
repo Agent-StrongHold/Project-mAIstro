@@ -1,7 +1,7 @@
 ---
 id: SPEC-091726-7c2a
 title: "A requirements interview precedes every Goal and CreativeBrief commit"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-17
@@ -14,14 +14,14 @@ history:
   - status: AC Defined
     date: 2026-09-17
 substrate:
-  - maistro-engine#ADR-091726-7c2a
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-091726-7c2a
+  - maistro-server#ADR-061
 implements:
-  - maistro-engine#ADR-091726-7c2a
+  - maistro-server#ADR-091726-7c2a
 related:
-  - maistro-engine#SPEC-192
-  - maistro-engine#SPEC-160
-  - maistro-engine#ADR-091626-ba4f
+  - maistro-server#SPEC-192
+  - maistro-server#SPEC-160
+  - maistro-server#ADR-091626-ba4f
 supersedes: []
 superseded-by: []
 blocks: []

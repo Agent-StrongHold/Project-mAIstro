@@ -1,22 +1,22 @@
 ---
 id: SPEC-062126-6a31
 title: "Memory exposure mode: mandatory declaration, write/promote enforcement (ADR-057)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-21
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-057
-  - maistro-engine#SPEC-249
+  - maistro-server#ADR-011
+  - maistro-server#ADR-014
+  - maistro-server#ADR-057
+  - maistro-server#SPEC-249
 implements:
-  - maistro-engine#ADR-057
+  - maistro-server#ADR-057
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-053
-  - maistro-engine#SPEC-227
-  - maistro-engine#SPEC-062126-5d56
+  - maistro-server#ADR-019
+  - maistro-server#ADR-053
+  - maistro-server#SPEC-227
+  - maistro-server#SPEC-062126-5d56
 supersedes: []
 blocks: []
 blocked-by: []

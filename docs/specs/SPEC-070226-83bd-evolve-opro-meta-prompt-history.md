@@ -1,16 +1,16 @@
 ---
 id: SPEC-070226-83bd
 title: "Evolve reflect — OPRO-style meta-prompt history for the reflection loop"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-207
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-207
 implements: []
 related:
-  - maistro-engine#SPEC-062926-8ec5
+  - maistro-server#SPEC-062926-8ec5
 supersedes: []
 blocks: []
 blocked-by: []
@@ -112,10 +112,10 @@ New unit tests in `packages/maistro-evolve/tests/test_reflect.py`:
 
 - Yang et al., "Large Language Models as Optimizers" (OPRO, DeepMind 2023) —
   meta-prompt history as the key driver of LLM optimizer quality.
-- maistro-engine#SPEC-207 — reflective prompt evolution; defines
+- maistro-server#SPEC-207 — reflective prompt evolution; defines
   `ReflectionOutcome`, `_build_reflection_prompt`, and the persistence contract
   this spec extends.
-- maistro-engine#SPEC-062926-8ec5 — edit budget and margin floor; acceptance
+- maistro-server#SPEC-062926-8ec5 — edit budget and margin floor; acceptance
   invariants this spec inherits unchanged.
 - Implementation surfaces: `packages/maistro-evolve/src/maistro_evolve/reflect.py`,
   `types.py` (`EvolutionConfig`).

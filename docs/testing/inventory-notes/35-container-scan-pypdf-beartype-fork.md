@@ -7,7 +7,7 @@ inventory-delta:
 Two changes, one test-adding:
 
 1. **`uv.lock`: pypdf 6.21.1 → 6.21.2** (transitive via browser-use in the
-   `maistro-engine-research` image). The trivy step of the
+   `maistro-server-research` image). The trivy step of the
    "Container scan + SBOM + cosign" job failed on pypdf 6.21.1 HIGH CVEs
    (fixed in 6.21.2) even after the previous repair round; the lock bump
    removes the findings at the root. No test change; the rebuilt image scans

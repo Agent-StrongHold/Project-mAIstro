@@ -1,19 +1,19 @@
 ---
 id: SPEC-175
 title: Task progress webhook (conductor-router compatibility)
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-05-13
 accepted: 2026-05-13
 implemented: 2026-05-13
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-002
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#ADR-018
-  - maistro-engine#SPEC-178
+  - maistro-server#ADR-018
+  - maistro-server#SPEC-178
 contracts:
   - boundary
   - behavioral
@@ -39,7 +39,7 @@ history:
 
 ## Context
 
-`Project_mAIstro` shipped a `ProgressReporter` that POSTed JSON task snapshots to a **conductor-router** dashboard (`/v1/conductor/progress`). `maistro-engine` already exposes task state via the in-process queue and HTTP `GET /tasks`, but operators who still run a separate router UI need the same outbound signal without blocking task execution.
+`Project_mAIstro` shipped a `ProgressReporter` that POSTed JSON task snapshots to a **conductor-router** dashboard (`/v1/conductor/progress`). `maistro-server` already exposes task state via the in-process queue and HTTP `GET /tasks`, but operators who still run a separate router UI need the same outbound signal without blocking task execution.
 
 ## Decision
 

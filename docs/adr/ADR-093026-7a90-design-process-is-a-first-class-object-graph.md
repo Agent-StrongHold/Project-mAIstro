@@ -1,7 +1,7 @@
 ---
 id: ADR-093026-7a90
 title: "The design process is a first-class object graph — Rubric, eval-on-Run, packs, and the HITL fence live on the canonical pipeline"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-09-30
@@ -9,15 +9,15 @@ history:
   - status: Proposed
     date: 2026-09-30
 substrate:
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-060
+  - maistro-server#ADR-036
+  - maistro-server#ADR-032
+  - maistro-server#ADR-060
 implements: []
 related:
-  - maistro-engine#SPEC-093026-7a90
-  - maistro-engine#ADR-092626-c1e7
-  - maistro-engine#ADR-091726-7c2a
-  - maistro-engine#ADR-088
+  - maistro-server#SPEC-093026-7a90
+  - maistro-server#ADR-092626-c1e7
+  - maistro-server#ADR-091726-7c2a
+  - maistro-server#ADR-088
 supersedes: []
 blocks: []
 blocked-by: []

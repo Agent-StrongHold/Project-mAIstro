@@ -1,4 +1,4 @@
-# Project-specific Semgrep rules for maistro-engine.
+# Project-specific Semgrep rules for maistro-server.
 # Referenced by .github/workflows/security.yml alongside the public registries
 # (p/security-audit, p/owasp-top-ten, p/secrets). Add domain rules here.
 rules:

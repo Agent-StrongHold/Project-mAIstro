@@ -1,12 +1,12 @@
 ---
 id: SPEC-264
 title: "Quality scanner baselines, vulture ownership, and radon ratchets"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes: []

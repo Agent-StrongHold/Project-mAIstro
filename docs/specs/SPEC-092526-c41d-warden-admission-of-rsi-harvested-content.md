@@ -1,7 +1,7 @@
 ---
 id: SPEC-092526-c41d
 title: Warden Admission of RSI-Harvested Content
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Implemented
 created: 2026-09-25
@@ -15,12 +15,12 @@ history:
   - status: Implemented
     date: 2026-09-25
 substrate:
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-073
 implements:
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-073
 related:
-  - maistro-engine#ADR-072
-  - maistro-engine#ADR-081226-034b
+  - maistro-server#ADR-072
+  - maistro-server#ADR-081226-034b
 supersedes: []
 superseded-by: []
 blocks: []

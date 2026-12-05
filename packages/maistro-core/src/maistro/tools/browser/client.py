@@ -225,7 +225,7 @@ class BrowserClient:
         except ImportError as exc:
             raise BrowserToolError(
                 "browser-use not installed in this environment. "
-                "maistro-engine image bakes it in via Dockerfile; "
+                "maistro-server image bakes it in via Dockerfile; "
                 "local dev can `pip install browser-use playwright && "
                 "playwright install chromium`."
             ) from exc
@@ -298,7 +298,7 @@ class BrowserClient:
         except ImportError as exc:
             raise BrowserToolError(
                 "playwright not installed in this environment. The "
-                "maistro-engine image bakes it in via Dockerfile; local "
+                "maistro-server image bakes it in via Dockerfile; local "
                 "dev can `pip install playwright && playwright install "
                 "chromium`. A browser session cannot run without the "
                 "network guard, so there is no fallback."

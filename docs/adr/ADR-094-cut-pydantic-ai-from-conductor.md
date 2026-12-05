@@ -1,15 +1,15 @@
 ---
 id: ADR-094
 title: Cut pydantic-ai from the conductor — call the OpenAI-compatible gateway directly
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-01
 substrate:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 implements: []
 related:
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-058
 supersedes: []
 blocks: []
 blocked-by: []

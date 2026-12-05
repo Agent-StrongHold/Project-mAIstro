@@ -500,7 +500,7 @@ every container:
   through the Go module proxy exactly as the workflow does
   (`v0.0.0-20250422221226-0d7408fc9969`), health-checked on 127.0.0.1:9000;
   archive conformance **128 passed** with the workflow's S3 env.
-- **docker-build** — `maistro-engine:test` built from this tree; the #406
+- **docker-build** — `maistro-server:test` built from this tree; the #406
   shipped-image examples-namespace check passed; the empty-PostgreSQL-18
   volume boot smoke passed end to end: engine boots, applies the chain —
   **stamped revision `059`** — `/health/live` and `/health/ready` answer ok,

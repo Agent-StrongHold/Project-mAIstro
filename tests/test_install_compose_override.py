@@ -173,14 +173,14 @@ def test_a_root_override_is_included_explicitly(tmp_path: Path) -> None:
 
 def test_a_root_override_does_not_disturb_the_up_args(tmp_path: Path) -> None:
     """Adding the override must not silently flip the delivery mode: the
-    source build still comes with `up -d --build`."""
+    source build still comes with `up -d --build --remove-orphans`."""
     _write_override(tmp_path)
     result = _run(
         tmp_path,
         "compose_files\nprintf '%s\\n' \"${COMPOSE_UP_ARGS[@]}\"\n",
     )
     assert result.returncode == 0, result.stderr
-    assert _printed_lines(result) == ["up", "-d", "--build"]
+    assert _printed_lines(result) == ["up", "-d", "--build", "--remove-orphans"]
 
 
 def test_an_absent_override_leaves_the_invocation_unchanged(tmp_path: Path) -> None:
@@ -216,7 +216,7 @@ def test_the_root_override_reaches_image_pull_delivery_too(tmp_path: Path) -> No
     """The divergence was worst in image_pull mode: the invocation is
     `--project-directory … -f <plan>/compose.install.yml`, which auto-loads
     nothing at all. The override must land there too, after the base file,
-    with the mode's own `up -d` args intact."""
+    with the mode's own `up -d --remove-orphans` args intact."""
     plan = tmp_path / ".maistro-install"
     plan.mkdir()
     (plan / "delivery.json").write_text('{"mode": "image_pull"}\n', encoding="utf-8")
@@ -237,6 +237,7 @@ def test_the_root_override_reaches_image_pull_delivery_too(tmp_path: Path) -> No
         "docker-compose.override.yml",
         "up",
         "-d",
+        "--remove-orphans",
     ]
 
 

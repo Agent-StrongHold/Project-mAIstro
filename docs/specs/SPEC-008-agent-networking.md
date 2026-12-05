@@ -1,7 +1,7 @@
 ---
 id: SPEC-008
 title: "Agent-to-agent networking"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23

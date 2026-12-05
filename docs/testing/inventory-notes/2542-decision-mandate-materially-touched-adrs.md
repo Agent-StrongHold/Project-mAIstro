@@ -89,7 +89,7 @@ The review round (PR #2570 Codex findings) was repaired and re-proven:
   `test_an_operator_flip_inside_a_fenced_block_is_material`,
   `test_code_reflow_and_backtick_styling_stay_editorial`). Nested normative
   subsections (ADR-038's `### 1. Retries`) and qualified `implements:`
-  references (`maistro-engine#ADR-002`) were the first two review findings;
+  references (`maistro-server#ADR-002`) were the first two review findings;
   their fixes and tests were already on the branch and re-verified here.
 
 The coverage gate that failed on the review round was reproduced locally with

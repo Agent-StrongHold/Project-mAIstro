@@ -1,13 +1,13 @@
 ---
 id: ADR-082226-ff3c
 title: "Design coverage: one monotone number for how much of the decided design is proven"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-22
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-062026-9b30
+  - maistro-server#ADR-062026-9b30
 implements: []
 related: []
 supersedes: []

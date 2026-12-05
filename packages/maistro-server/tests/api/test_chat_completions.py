@@ -1,6 +1,6 @@
 """Tests for the OpenAI-compatible /v1/chat/completions endpoint.
 
-Evidence: Open WebUI talks to maistro-engine via the OpenAI chat-completions
+Evidence: Open WebUI talks to maistro-server via the OpenAI chat-completions
 contract. Both streaming (SSE) and non-streaming modes must translate
 conductor errors (timeout, LLM provider error, generic exception) into the
 correct HTTP status / SSE error event.

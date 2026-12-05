@@ -1,7 +1,7 @@
 ---
 id: ADR-092626-c1e7
 title: "Workspace work campaigns are narrowing policy, not an owner of work"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-09-26
@@ -9,10 +9,10 @@ history:
   - status: Proposed
     date: 2026-09-26
 substrate:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 implements: []
 related:
-  - maistro-engine#ADR-092326-7ed7
+  - maistro-server#ADR-092326-7ed7
 supersedes: []
 blocks: []
 blocked-by: []

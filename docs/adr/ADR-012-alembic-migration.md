@@ -1,12 +1,12 @@
 ---
 id: ADR-012
 title: First Alembic migration (memory tables + pgvector)
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-011
+  - maistro-server#ADR-011
 implements: []
 related: []
 supersedes: []

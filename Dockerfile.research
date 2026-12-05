@@ -1,4 +1,4 @@
-# maistro-engine RESEARCH worker image.
+# maistro-server RESEARCH worker image.
 #
 # The browser surface (browser-use + Playwright + Chromium) that used to live in
 # the main API image (Dockerfile) was split out here — it is "the single largest
@@ -6,7 +6,7 @@
 # on the Wolfi/distroless API image. This is its deliberately-isolated home.
 #
 # Build it only where the RESEARCH web tool is actually run:
-#   docker build -f Dockerfile.research -t maistro-engine-research .
+#   docker build -f Dockerfile.research -t maistro-server-research .
 # maistro's browser client lazy-imports browser_use, so the main API image boots
 # fine without it and raises a clear error if the tool is invoked there.
 #
@@ -184,7 +184,7 @@ RUN apk add --no-cache git && \
 # The security-patch layer lives in its own stage so CI can name it in
 # `--no-cache-filter` (#795): a plain `RUN apt-get upgrade` has a cache key
 # that never changes, so the GHA cache can replay a pre-advisory mirror state
-# forever — exactly how the 2026-10-22 gate run shipped maistro-engine with
+# forever — exactly how the 2026-10-22 gate run shipped maistro-server with
 # libexpat1 2.5.0-1+deb12u4 after deb12u5 (CVE-2025-59375/CVE-2026-77214)
 # had published. security.yml builds this stage with
 # `--no-cache-filter production-apt`; release.yml builds cold and needs no

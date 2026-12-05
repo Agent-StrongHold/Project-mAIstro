@@ -54,7 +54,7 @@ ownership preserved:
    `MAISTRO_PORT`/`HIVE_PORT` in `.env` — the supported #405 operator
    mechanisms.
 3. Same shape on `127.0.0.1:3100` (langfuse) — override extended.
-4. All containers started; `maistro-engine` stuck **unhealthy**:
+4. All containers started; `maistro-server` stuck **unhealthy**:
    `SyntaxError: Expected one or more names after 'import'` on every probe.
    Root cause: podman's compose provider word-splits exec-form healthcheck
    args, so `["CMD", "python", "-c", "import urllib…"]` reached the engine
@@ -75,8 +75,8 @@ $ ./install.sh            # MAISTRO_SKIP_WIZARD=1 MAISTRO_CONTAINER_RUNTIME=podm
 [ok] Rendered Compose config validated before startup.
 [ok] Engine healthy.
 [ok] Conductor healthy.
-maistro-engine is ready
-  Logs:  podman compose -f docker-compose.yml -f docker-compose.override.yml logs -f maistro-engine
+maistro-server is ready
+  Logs:  podman compose -f docker-compose.yml -f docker-compose.override.yml logs -f maistro-server
   Stop:  podman compose -f docker-compose.yml -f docker-compose.override.yml down
 ```
 
@@ -94,10 +94,10 @@ maistro-clean
 maistro-clean
 $ podman compose -f docker-compose.yml -f docker-compose.override.yml ps
 maistro-postgres        Up 10 minutes (healthy)
-maistro-engine          Up 51 seconds
+maistro-server          Up 51 seconds
 maistro-hive-conductor  Up 39 seconds
 …                       # langfuse, litellm
-$ … restart maistro-engine hive-conductor   # service restart from the new login
+$ … restart maistro-server hive-conductor   # service restart from the new login
 $ curl -sf http://127.0.0.1:18000/health/live
 {"status":"ok"}
 $ stat -c "%U:%G %a %n" .maistro-install .env docker-compose.override.yml
@@ -128,7 +128,7 @@ $ ./install.sh
 [ok] Rendered Compose config validated before startup.
 [ok] Engine healthy.
 [ok] Conductor healthy.
-maistro-engine is ready
+maistro-server is ready
 ```
 
 Notable transcript moments, all before mutation or exactly at the gate that

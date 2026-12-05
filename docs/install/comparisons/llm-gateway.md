@@ -10,7 +10,7 @@ Official signup / console links (no endorsement implied):
 
 - **Multiple providers** behind one OpenAI-compatible surface.
 - **Central key rotation**, budgets, and basic routing in one sidecar.
-- Fits the default **maistro-engine** compose layout (`litellm` service on `127.0.0.1:4000`).
+- Fits the default **maistro-server** compose layout (`litellm` service on `127.0.0.1:4000`).
 
 ## When “direct” fits
 

@@ -1,17 +1,17 @@
 ---
 id: ADR-087
 title: "Database Schema Evolution — expand/contract, zero-downtime"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-012
+  - maistro-server#ADR-012
 implements: []
 related:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-081
+  - maistro-server#ADR-018
+  - maistro-server#ADR-081
 supersedes: []
 blocks: []
 blocked-by: []

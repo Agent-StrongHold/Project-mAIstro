@@ -1,7 +1,7 @@
 ---
 id: SPEC-100126-a9c4
 title: Canonical promotion contract (M4-A9)
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-10-01
@@ -17,15 +17,15 @@ history:
     date: 2026-10-01
     reason: "Seven acceptance scenarios mirror the contract's test classes one-to-one."
 substrate:
-  - maistro-engine#ADR-100126-a9c4
+  - maistro-server#ADR-100126-a9c4
 implements:
-  - maistro-engine#ADR-100126-a9c4
+  - maistro-server#ADR-100126-a9c4
 related:
-  - maistro-engine#SPEC-081226-bb3a
-  - maistro-engine#SPEC-082926-a6ab
-  - maistro-engine#SPEC-083026-427c
-  - maistro-engine#ADR-082926-65bf
-  - maistro-engine#ADR-083126-5e62
+  - maistro-server#SPEC-081226-bb3a
+  - maistro-server#SPEC-082926-a6ab
+  - maistro-server#SPEC-083026-427c
+  - maistro-server#ADR-082926-65bf
+  - maistro-server#ADR-083126-5e62
 supersedes: []
 superseded-by: []
 blocks: []

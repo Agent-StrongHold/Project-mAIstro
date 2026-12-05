@@ -1,16 +1,16 @@
 ---
 id: ADR-031
 title: Front-Matter and Registry Conventions
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
-substrate: [maistro-engine#ADR-019]
+substrate: [maistro-server#ADR-019]
 implements: []
 related:
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-033
+  - maistro-server#ADR-032
+  - maistro-server#ADR-033
 supersedes: []
 blocks: []
 blocked-by: []
@@ -31,7 +31,7 @@ history:
 
 ## Context
 
-Across the four repos, ~270 ADR/spec artifacts (~160 unique after de-duplicating the `AgentTuring` ↔ `stronghold` mirror) need machine-checkable cross-references. Today there are no required fields, no link validator, and the canonical inventory (`maistro-engine/docs/INVENTORY-ADRS-SPECS.md`) is hand-maintained. The existing ADR-000 template is unstructured and has no front-matter.
+Across the four repos, ~270 ADR/spec artifacts (~160 unique after de-duplicating the `AgentTuring` ↔ `stronghold` mirror) need machine-checkable cross-references. Today there are no required fields, no link validator, and the canonical inventory (`maistro-server/docs/INVENTORY-ADRS-SPECS.md`) is hand-maintained. The existing ADR-000 template is unstructured and has no front-matter.
 
 ## Decision
 
@@ -42,7 +42,7 @@ Across the four repos, ~270 ADR/spec artifacts (~160 unique after de-duplicating
 # Identity
 id: ADR-NNN | SPEC-NNN
 title: <human-readable title>
-repo: maistro-engine | Project_mAIstro | AgentTuring | stronghold
+repo: maistro-server | Project_mAIstro | AgentTuring | stronghold
 kind: adr | spec
 
 # Lifecycle — status vocabulary and transitions are governed by ADR-097
@@ -100,16 +100,16 @@ A deliberately-not-taken decision is `Denied` (pre-acceptance) or
 
 ### 4. Cross-references
 
-Front-matter relationship fields are the **source of truth**. A CI job in `maistro-engine` (the registry generator) reads front-matter across all four repos via the GitHub API and:
+Front-matter relationship fields are the **source of truth**. A CI job in `maistro-server` (the registry generator) reads front-matter across all four repos via the GitHub API and:
 
 1. Validates that every `<repo>#<id>` resolves to an existing artifact
 2. Validates DAG-ness on `supersedes:` and `blocks:` (no cycles)
-3. Generates `maistro-engine/registry/registry.json` (canonical) and `registry.md` (human-readable)
+3. Generates `maistro-server/registry/registry.json` (canonical) and `registry.md` (human-readable)
 4. Fails CI if dangling refs exist (after the rollout window — see §6)
 
 ### 5. Inventory becomes derived
 
-`maistro-engine/docs/INVENTORY-ADRS-SPECS.md` is regenerated from the registry. Hand-edits to that file fail CI. The inventory format may evolve; the front-matter does not.
+`maistro-server/docs/INVENTORY-ADRS-SPECS.md` is regenerated from the registry. Hand-edits to that file fail CI. The inventory format may evolve; the front-matter does not.
 
 ### 6. Rollout
 
@@ -126,7 +126,7 @@ The ADR-000 template is regenerated to match this schema. The regeneration is a 
 - The inventory becomes derived, not hand-maintained. Drift between front-matter and inventory is a CI failure.
 - `substrate:` and `implements:` fields make the four-repo dependency graph visible. Memory/catalog drift becomes detectable as multiple ADRs claiming the same `layer:` without `substrate:` linkage (see ADR-034, ADR-035).
 - The 30-day window is tight but bounded. The cost of a longer window is sustained drift and confusion about which scheme is canonical.
-- Tooling becomes an engine concern: the validator, link-checker, and registry generator live in `maistro-engine` and run from there against all four repos.
+- Tooling becomes an engine concern: the validator, link-checker, and registry generator live in `maistro-server` and run from there against all four repos.
 
 ## Out of scope
 

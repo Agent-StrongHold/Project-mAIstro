@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-0d30
 title: "CI runner cost is measured per PR head, in job-minutes, not estimated over a time window"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25

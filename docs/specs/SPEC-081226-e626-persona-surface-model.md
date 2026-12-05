@@ -1,7 +1,7 @@
 ---
 id: SPEC-081226-e626
 title: Persona and Product Surface Model
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-12
@@ -13,13 +13,13 @@ history:
   - status: AC Defined
     date: 2026-08-12
 substrate:
-  - maistro-engine#ADR-081226-e626
+  - maistro-server#ADR-081226-e626
 implements:
-  - maistro-engine#ADR-081226-e626
+  - maistro-server#ADR-081226-e626
 related:
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-6e34
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-6e34
 supersedes: []
 superseded-by: []
 blocks: []

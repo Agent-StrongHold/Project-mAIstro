@@ -1,21 +1,21 @@
 ---
 id: SPEC-258
 title: "The Repertoire Pattern — reuse-first cascade protocol and orchestration core (ADR-070)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#SPEC-257
+  - maistro-server#SPEC-257
 related:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-069
+  - maistro-server#ADR-007
+  - maistro-server#ADR-017
+  - maistro-server#ADR-032
+  - maistro-server#ADR-051
+  - maistro-server#ADR-068
+  - maistro-server#ADR-069
 implements:
-  - maistro-engine#ADR-070
+  - maistro-server#ADR-070
 supersedes: []
 blocks: []
 blocked-by: []

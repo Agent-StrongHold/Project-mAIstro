@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-56ee
 title: "A session turn names its producing Run, and a correlation id keeps its own name"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-e602
-  - maistro-engine#ADR-083026-1cb1
-  - maistro-engine#ADR-083026-5fab
-  - maistro-engine#ADR-083026-aba1
+  - maistro-server#ADR-083026-e602
+  - maistro-server#ADR-083026-1cb1
+  - maistro-server#ADR-083026-5fab
+  - maistro-server#ADR-083026-aba1
 implements: []
 related: []
 supersedes: []

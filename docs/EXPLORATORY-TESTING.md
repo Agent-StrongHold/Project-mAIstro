@@ -12,7 +12,7 @@ practice a session-log format and an explicit escalation path into
 [`BACKLOG.md`](../BACKLOG.md), so a finding doesn't evaporate once the
 terminal scrolls past it.
 
-See `maistro-engine#SPEC-062826-8982` for the design rationale and acceptance
+See `maistro-server#SPEC-062826-8982` for the design rationale and acceptance
 criteria.
 
 ## When to run an exploratory session

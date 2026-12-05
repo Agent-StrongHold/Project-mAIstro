@@ -1,12 +1,12 @@
 ---
 id: SPEC-191
 title: "Code-health remediation backlog — cyclomatic complexity, god objects, dead code, security, and duplication debt across the monorepo"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-31
 substrate:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 implements: []
 related: []
 supersedes: []

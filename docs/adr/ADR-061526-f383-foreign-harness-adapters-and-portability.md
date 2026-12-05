@@ -1,26 +1,26 @@
 ---
 id: ADR-061526-f383
 title: Foreign harness adapters, hierarchical orchestration, and agent/skill portability
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Superseded
 created: 2026-06-15
 accepted: 2026-10-01
 substrate:
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-062
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-058
+  - maistro-server#ADR-062
+  - maistro-server#SPEC-184
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-085
-  - maistro-engine#ADR-086
-  - maistro-engine#ADR-101
+  - maistro-server#ADR-019
+  - maistro-server#ADR-068
+  - maistro-server#ADR-083
+  - maistro-server#ADR-085
+  - maistro-server#ADR-086
+  - maistro-server#ADR-101
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-101
+  - maistro-server#ADR-101
 blocks: []
 blocked-by: []
 contracts:

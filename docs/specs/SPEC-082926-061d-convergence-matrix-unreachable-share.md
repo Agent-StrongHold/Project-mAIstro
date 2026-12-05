@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-061d
 title: Convergence Matrix Unreachable Share
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082926-061d
+  - maistro-server#ADR-082926-061d
 implements:
-  - maistro-engine#ADR-082926-061d
+  - maistro-server#ADR-082926-061d
 related:
-  - maistro-engine#ADR-082526-aef8
+  - maistro-server#ADR-082526-aef8
 supersedes: []
 superseded-by: []
 blocks: []

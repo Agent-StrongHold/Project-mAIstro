@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-a6ab
 title: "Candidate validation runs where the edits do, or it does not run"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29

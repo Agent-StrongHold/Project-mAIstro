@@ -1,13 +1,13 @@
 ---
 id: ADR-091226-1341
 title: "Gates Ran evaluates path-scoped evidence from measured changed files"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-12
 accepted: 2026-09-12
 substrate:
-  - maistro-engine#ADR-082526-9fa2
+  - maistro-server#ADR-082526-9fa2
 implements: []
 related: []
 supersedes: []

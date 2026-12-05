@@ -1,16 +1,16 @@
 ---
 id: ADR-070426-b5e9
 title: Six-tier priority system (P0-P5) — cross-cutting priority_tier label
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-010
+  - maistro-server#ADR-010
 related:
-  - maistro-engine#ADR-046
-  - maistro-engine#ADR-079
-  - maistro-engine#ADR-085
+  - maistro-server#ADR-046
+  - maistro-server#ADR-079
+  - maistro-server#ADR-085
 supersedes: []
 blocks: []
 blocked-by: []
@@ -30,7 +30,7 @@ history:
 
 ## Context
 
-Five maistro-engine subsystems each need an answer to "how important is this request, and how
+Five maistro-server subsystems each need an answer to "how important is this request, and how
 much should the platform spend on it": routing (`maistro.router.scorer.score_candidate`, which
 already reads `routing_cfg.priority_multipliers.get(intent.tier, 1.0)` at
 `packages/maistro-core/src/maistro/router/scorer.py:79`), token budgeting, quota accounting
@@ -48,7 +48,7 @@ already ships P0=1.5x down to P5=0.7x defaults, and `AgentConfig.priority_tier`
 What is missing is the ADR that ratifies `priority_tier` as the one cross-cutting label every
 subsystem reads, states what each tier means outside routing, and — critically — removes the
 Kubernetes-specific machinery (`PriorityClass`, `minReplicas`, pod eviction) that ADR-K8S-014/015
-bundled in, because maistro-engine has no Kubernetes layer and is not the place that owns one.
+bundled in, because maistro-server has no Kubernetes layer and is not the place that owns one.
 
 ADR-010 already introduced a coarser scheduling axis, `Lane` (`LIVE` vs `BACKGROUND`), splitting
 `TaskRunner` worker slots. Lanes and tiers are not the same axis and this ADR does not replace
@@ -59,7 +59,7 @@ they still deserve different routing weight and token budget.
 ## Decision
 
 **`priority_tier` (`Literal["P0", "P1", "P2", "P3", "P4", "P5"]`) is the cross-cutting label every
-priority-aware subsystem in maistro-engine reads.** The pre-existing four-value `intent.priority`
+priority-aware subsystem in maistro-server reads.** The pre-existing four-value `intent.priority`
 enum (`low`/`normal`/`high`/`critical`, used by `maistro.classifier`) is repurposed as a
 routing-only signal that feeds `infer_priority`/`coerce_priority`; `priority_tier` is what flows
 through token budgets, quota, observability, and task-queue retention.
@@ -99,7 +99,7 @@ wired into the context builder; tracked as a SPEC follow-up, not decided here.
 
 ### Cold-start policy
 
-"Cold-start" in maistro-engine terms is agent/session warm-up latency, not pod scheduling: P0/P1
+"Cold-start" in maistro-server terms is agent/session warm-up latency, not pod scheduling: P0/P1
 sessions should avoid cold classifier/router paths (a following SPEC may pre-warm session state);
 P2 and below tolerate the full classify → route → dispatch path cold. No code changes decided
 here beyond naming the policy axis.
@@ -128,7 +128,7 @@ states the label that alerting rules will key off once written.
 This ADR explicitly does **not** decide, and strips out of the six-tier table relative to
 `ADR-K8S-014`/`ADR-K8S-015`:
 
-- `PriorityClass` numeric values, `minReplicas`, `PodDisruptionBudget` — maistro-engine has no
+- `PriorityClass` numeric values, `minReplicas`, `PodDisruptionBudget` — maistro-server has no
   Kubernetes deployment surface to attach these to.
 - Pod-eviction order under node-memory pressure — replaced above by in-process task-queue
   retention, a materially different mechanism operating on a materially different resource

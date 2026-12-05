@@ -1,7 +1,7 @@
 ---
 id: ADR-092326-97c4
 title: "Shared PostgreSQL is the single owner of canonical Workspace identity"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-23
@@ -61,12 +61,12 @@ durable store and maistro-server becomes secondary. The owner chose the third on
 ## Decision
 
 1. **One table, one owner.** In the shipped stack, Hive's embedded runtime uses
-   maistro-engine's PostgreSQL. Its Container's `workspace_store` is the same
+   maistro-server's PostgreSQL. Its Container's `workspace_store` is the same
    `canonical_workspaces` / `canonical_workspace_memberships` pair that
    maistro-server serves. The `hive-conductor` compose service gets the same
-   `DATABASE_URL` and `DB_*` as `maistro-engine`.
+   `DATABASE_URL` and `DB_*` as `maistro-server`.
 2. **Hive never migrates.** Hive depends on `postgres` being healthy and on
-   `maistro-engine` being healthy. The engine's entrypoint runs
+   `maistro-server` being healthy. The engine's entrypoint runs
    `alembic upgrade head` under an advisory lock before it serves, so a healthy
    engine means a migrated schema. Container construction already refuses an
    unmigrated database.
@@ -102,7 +102,7 @@ run everywhere.
   reads, and the shipped compose file gives `hive-conductor` the engine's own
   `DATABASE_URL`/`DB_*`.
 - [x] **AC-2** Hive never migrates: it starts only after `postgres` and
-  `maistro-engine` are healthy, and its compose service runs no `alembic`.
+  `maistro-server` are healthy, and its compose service runs no `alembic`.
 - [x] **AC-3** On the durable path the mirror is imported once and never
   written or replayed; revocations and deletions survive a restart, and a
   failed create rolls back without touching the mirror.

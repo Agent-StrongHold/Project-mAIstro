@@ -8,7 +8,7 @@ When `product` is set in answers, the CLI prints a `copier copy …` line per [A
 
 ## maistro-server auth
 
-The default `docker-compose.yml` stack sets `REQUIRE_AUTH=true` for `maistro-engine`. Create users and API keys through the product’s documented admin path after compose is healthy — **not** via committed YAML secrets.
+The default `docker-compose.yml` stack sets `REQUIRE_AUTH=true` for `maistro-server`. Create users and API keys through the product’s documented admin path after compose is healthy — **not** via committed YAML secrets.
 
 ## Next steps
 

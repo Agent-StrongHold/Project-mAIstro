@@ -120,7 +120,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p gate-c-artifacts
-          engine_id="$(docker compose images -q maistro-engine | head -1)"
+          engine_id="$(docker compose images -q maistro-server | head -1)"
           test -n "$engine_id"
           engine_digest="$(docker image inspect --format '{{.Id}}' "$engine_id")"
           {
@@ -140,7 +140,7 @@ jobs:
             echo "--- compose ps ---"
             docker compose ps -a
             echo "--- service image/state/health ---"
-            for service in postgres litellm maistro-engine hive-conductor; do
+            for service in postgres litellm maistro-server hive-conductor; do
               cid="$(docker compose ps -q "$service" 2>/dev/null | head -1)"
               if [[ -n "$cid" ]]; then
                 docker inspect --format \

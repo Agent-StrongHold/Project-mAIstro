@@ -1,12 +1,12 @@
 ---
 id: SPEC-010
 title: "SQLite singleton writer — the invariant that protects state under the reactor"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-018
+  - maistro-server#ADR-018
 implements: []
 related: []
 supersedes: []

@@ -1,21 +1,21 @@
 ---
 id: SPEC-194
 title: Ultra Think — tiered parallel diverse generation
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-02
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-094
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-094
+  - maistro-server#ADR-038
+  - maistro-server#ADR-088
 implements: []
 related:
-  - maistro-engine#SPEC-193
-  - maistro-engine#SPEC-195
-  - maistro-engine#ADR-091
+  - maistro-server#SPEC-193
+  - maistro-server#SPEC-195
+  - maistro-server#ADR-091
 contracts: []
 tests: []
 layer: Agents

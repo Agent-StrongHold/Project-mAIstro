@@ -1,21 +1,21 @@
 ---
 id: ADR-070426-f2a0
 title: "Optional external renderers as discoverable capability providers behind maistro-design"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-07-04
 accepted: 2026-07-06
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-100
+  - maistro-server#ADR-061
+  - maistro-server#ADR-100
 implements: []
 related:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-062326-702b
-  - maistro-engine#ADR-062326-616c
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-188
+  - maistro-server#ADR-038
+  - maistro-server#ADR-062326-702b
+  - maistro-server#ADR-062326-616c
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-188
 supersedes: []
 blocks: []
 blocked-by: []
@@ -112,6 +112,6 @@ the vendored corpus is tiered (ADR-100).
 
 ## Implementing SPECs
 
-- `maistro-engine#SPEC-070426-a22b` — renderer capability substrate + graceful absence.
-- `maistro-engine#SPEC-070426-6ea8` — Open Design renderer provider.
-- `maistro-engine#SPEC-070426-457b` — canvas structured exporters (PPTX/HTML).
+- `maistro-server#SPEC-070426-a22b` — renderer capability substrate + graceful absence.
+- `maistro-server#SPEC-070426-6ea8` — Open Design renderer provider.
+- `maistro-server#SPEC-070426-457b` — canvas structured exporters (PPTX/HTML).

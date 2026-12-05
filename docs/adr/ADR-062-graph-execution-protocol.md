@@ -1,7 +1,7 @@
 ---
 id: ADR-062
 title: Graph Execution Protocol
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-19

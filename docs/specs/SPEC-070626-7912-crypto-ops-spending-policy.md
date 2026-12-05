@@ -1,19 +1,19 @@
 ---
 id: SPEC-070626-7912
 title: "Agent crypto operations: SpendingPolicy and TransactionIntent gating (testnet-only, no execution backend)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-023
+  - maistro-server#ADR-021
+  - maistro-server#ADR-022
+  - maistro-server#ADR-023
 implements:
-  - maistro-engine#ADR-023
+  - maistro-server#ADR-023
 related:
-  - maistro-engine#ADR-068
-  - maistro-engine#SPEC-070626-9460
+  - maistro-server#ADR-068
+  - maistro-server#SPEC-070626-9460
 supersedes: []
 blocks: []
 blocked-by: []

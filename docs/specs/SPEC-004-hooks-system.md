@@ -1,7 +1,7 @@
 ---
 id: SPEC-004
 title: "General hooks system — event-driven shell commands"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23

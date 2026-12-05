@@ -1,19 +1,19 @@
 ---
 id: ADR-040
 title: Canvas Asset Store — Persistence for ADR-041 Layer Model
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-09
 substrate:
-  - maistro-engine#ADR-041
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-041
+  - maistro-server#ADR-005
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
 implements: []
 related:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 supersedes: []
 blocks: []
 blocked-by: []

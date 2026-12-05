@@ -1,4 +1,4 @@
-"""`maistro upgrade` subcommand — move an installed maistro-engine to a later release.
+"""`maistro upgrade` subcommand — move an installed maistro-server to a later release.
 
 Upgrade resolves the authoritative install root and install type from the
 durable install manifest (written by ``get.sh`` / ``maistro-install``) and never
@@ -375,7 +375,7 @@ class _Upgrade:
         if self.install_type == "container" and not self._image_tag():
             raise _UpgradeError(
                 "Container installs must record an image_tag to pull. Re-install "
-                "so the install manifest pins ghcr.io/.../maistro-engine:<tag>, "
+                "so the install manifest pins ghcr.io/.../maistro-server:<tag>, "
                 "then re-run `maistro upgrade`."
             )
         # Package upgrades never drive compose (their cutover is `uv tool
@@ -482,7 +482,7 @@ class _Upgrade:
             # artifacts; restore the pre-upgrade snapshot so `up -d`
             # restarts the previous release, not the failed new one.
             _run(self._image_restore_cmd())
-        _run_sequence(self._compose_cmds("up", "-d"))
+        _run_sequence(self._compose_cmds("up", "-d", "--remove-orphans"))
 
     def _source_rewind_candidate(self) -> bool:
         return self.install_type in ("git", "tag", "archive")
@@ -550,7 +550,7 @@ class _Upgrade:
                 *self._compose_args(),
                 "exec",
                 "-T",
-                "maistro-engine",
+                "maistro-server",
                 "python",
                 "-c",
                 "import maistro; print(maistro.__version__)",
@@ -814,7 +814,11 @@ class _Upgrade:
     def cutover_cmds(self) -> list[_Cmd]:
         if self.install_type == "package":
             return [_Cmd(["uv", "tool", "upgrade", "maistro-core"])]
-        return self._compose_cmds("up", "-d")
+        # --remove-orphans: the compose file this release ships may no longer
+        # define services a pre-upgrade stack is still running (e.g. the
+        # #2672 `maistro-engine` → `maistro-server` rename); without the flag  # legacy-name: maistro-engine
+        # the old container survives as an orphan holding the published port.
+        return self._compose_cmds("up", "-d", "--remove-orphans")
 
     def readiness_cmds(self) -> list[_Cmd]:
         """Post-cutover proof that the running artifacts match the target release."""
@@ -939,7 +943,7 @@ def _detect_packaged_or_container() -> tuple[str | None, Path | None, InstallMan
         root = Path(manifest.install_root).expanduser().resolve() if manifest.install_root else None
         return manifest.install_type, root, manifest
     if Path("/.dockerenv").exists() or os.environ.get("MAISTRO_CONTAINER") == "1":
-        root = Path("/maistro-engine")
+        root = Path("/maistro-server")
         manifest = InstallManifest(
             install_type="container", install_root=str(root), install_surface="container"
         )
@@ -966,7 +970,7 @@ def _unsupported_instructions(kind: str | None) -> str:
         return (
             "maistro could not find an install: no source checkout, packaged "
             "CLI, or container was detected, and there is no install manifest.\n"
-            "Set MAISTRO_REPO_ROOT to a maistro-engine checkout, or re-run the "
+            "Set MAISTRO_REPO_ROOT to a maistro-server checkout, or re-run the "
             "installer (get.sh) so an install manifest is recorded."
         )
     return (

@@ -1,19 +1,19 @@
 ---
 id: ADR-027
 title: "Lightning-Native Federation — Payment-graph reputation and spam resistance"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Deferred
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-029
+  - maistro-server#ADR-021
+  - maistro-server#ADR-023
+  - maistro-server#ADR-024
+  - maistro-server#ADR-029
 implements: []
 related:
-  - maistro-engine#ADR-025
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-025
+  - maistro-server#ADR-028
 supersedes: []
 blocks: []
 blocked-by: []
@@ -130,7 +130,7 @@ class FederationTransport:
 
 ## Source references
 
-- `~/maistro-engine/specs/security/S-156-lightning-federation.md` — full 189-line spec
+- `~/maistro-server/specs/security/S-156-lightning-federation.md` — full 189-line spec
 
 ## Links
 

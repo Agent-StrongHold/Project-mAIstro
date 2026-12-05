@@ -1,7 +1,7 @@
 ---
 id: ADR-097
 title: "Lifecycle Status State Machine for ADRs and Specs"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
@@ -9,7 +9,7 @@ created: 2026-06-10
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-032
 supersedes: []
 blocks: []
 blocked-by: []

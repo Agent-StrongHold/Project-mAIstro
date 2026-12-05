@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-73c1
 title: Durable HITL timeout and cancellation
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-6c72
+  - maistro-server#ADR-083026-6c72
 implements:
-  - maistro-engine#ADR-083026-6c72
+  - maistro-server#ADR-083026-6c72
 related:
-  - maistro-engine#SPEC-082926-a44e
-  - maistro-engine#SPEC-081226-a66b
+  - maistro-server#SPEC-082926-a44e
+  - maistro-server#SPEC-081226-a66b
 supersedes: []
 superseded-by: []
 blocks: []

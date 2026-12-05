@@ -1,7 +1,7 @@
 ---
 id: ADR-072
 title: "Threat Model — assets, adversaries, trust boundaries (anchor: malicious third-party code)"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
@@ -9,12 +9,12 @@ created: 2026-05-30
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-063
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-069
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-028
+  - maistro-server#ADR-050
+  - maistro-server#ADR-063
+  - maistro-server#ADR-068
+  - maistro-server#ADR-069
+  - maistro-server#ADR-073
 supersedes: []
 blocks: []
 blocked-by: []

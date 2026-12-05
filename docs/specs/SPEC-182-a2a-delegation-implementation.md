@@ -1,7 +1,7 @@
 ---
 id: SPEC-182
 title: A2A delegation broker — implementation
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-29
@@ -9,11 +9,11 @@ accepted: null
 implemented: null
 substrate: []
 implements:
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-058
 related:
-  - maistro-engine#SPEC-008
-  - maistro-engine#SPEC-181
-  - maistro-engine#ADR-058
+  - maistro-server#SPEC-008
+  - maistro-server#SPEC-181
+  - maistro-server#ADR-058
 contracts:
   - boundary
   - behavioral

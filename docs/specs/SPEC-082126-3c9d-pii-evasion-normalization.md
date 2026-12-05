@@ -1,7 +1,7 @@
 ---
 id: SPEC-082126-3c9d
 title: PII Evasion Normalization
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Implemented
 created: 2026-08-21
@@ -11,11 +11,11 @@ history:
   - status: Implemented
     date: 2026-08-21
 substrate:
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-073
 implements:
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-073
 related:
-  - maistro-engine#ADR-072
+  - maistro-server#ADR-072
 supersedes: []
 superseded-by: []
 blocks: []

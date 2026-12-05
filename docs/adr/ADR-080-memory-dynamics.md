@@ -1,19 +1,19 @@
 ---
 id: ADR-080
 title: "Memory Dynamics — decay, reinforcement, tiers, consolidation, and cross-scope sharing"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-016
+  - maistro-server#ADR-013
+  - maistro-server#ADR-016
 implements: []
 related:
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-057
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-015
+  - maistro-server#ADR-017
+  - maistro-server#ADR-057
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []
@@ -185,10 +185,10 @@ under-specified "weight x word-overlap" retrieval.
 
 ## Follow-up
 
-maistro-engine#SPEC-062126-5d56 resolves the decay curve as a pluggable `DecayStrategy` protocol
+maistro-server#SPEC-062126-5d56 resolves the decay curve as a pluggable `DecayStrategy` protocol
 (default: exponential half-life), and resolves contradiction review as LLM-mediated
 auto-resolution gated by a confidence threshold that starts unreachable and decays toward
 a tunable `median(resolution_confidence) + admin_offset` asymptote — the same cold-start
-shape already used by RLPHD's theta schedule (maistro-engine#SPEC-248).
+shape already used by RLPHD's theta schedule (maistro-server#SPEC-248).
 
 <!-- ac-state: decision-unproven ADR-080 - the ruff 0.15.12 to 0.17.2 formatter bump (PR #2347) mechanically reflowed the fenced python contract examples in this document (comment realignment, semicolon statement splitting, wrapped call arguments); the reflow is formatting-only with no intended semantic amendment, and this disposition stands until a proof respin re-proves the decision as written -->

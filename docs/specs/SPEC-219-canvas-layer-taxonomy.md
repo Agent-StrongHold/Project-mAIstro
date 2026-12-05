@@ -1,21 +1,21 @@
 ---
 id: SPEC-219
 title: "Canvas layer taxonomy, scene graph, asset model, and world style (types)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-041
+  - maistro-server#ADR-005
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-036
+  - maistro-server#ADR-041
 implements:
-  - maistro-engine#ADR-041
+  - maistro-server#ADR-041
 related:
-  - maistro-engine#SPEC-220
-  - maistro-engine#SPEC-221
+  - maistro-server#SPEC-220
+  - maistro-server#SPEC-221
 supersedes: []
 blocks: []
 blocked-by: []

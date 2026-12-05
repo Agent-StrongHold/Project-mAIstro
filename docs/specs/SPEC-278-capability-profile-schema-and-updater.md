@@ -1,21 +1,21 @@
 ---
 id: SPEC-278
 title: "CapabilityProfile schema, EMA skill-score updater, and surfacing rules"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-070426-c4b2
+  - maistro-server#ADR-070426-c4b2
 related:
-  - maistro-engine#ADR-062226-674b
-  - maistro-engine#SPEC-184
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-062226-674b
+  - maistro-server#SPEC-184
+  - maistro-server#ADR-058
 implements: []
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#ADR-070426-c4b2
+  - maistro-server#ADR-070426-c4b2
 contracts:
   - boundary
   - behavioral

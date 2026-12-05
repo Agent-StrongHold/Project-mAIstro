@@ -1,23 +1,23 @@
 ---
 id: SPEC-188
 title: "Self-repair — autonomous detect→diagnose→propose→act remediation loop over infra_monitor/infra_action/approval"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-031
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-187
-  - maistro-engine#SPEC-011
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-187
+  - maistro-server#SPEC-011
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-184
-  - maistro-engine#SPEC-187
+  - maistro-server#SPEC-184
+  - maistro-server#SPEC-187
 contracts:
   - boundary
   - behavioral

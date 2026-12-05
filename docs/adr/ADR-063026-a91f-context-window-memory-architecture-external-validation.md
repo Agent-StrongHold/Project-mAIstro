@@ -1,19 +1,19 @@
 ---
 id: ADR-063026-a91f
 title: "Context windows are not memory — external validation of the Layer 0-4 / SessionStore architecture"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-06-30
 substrate:
-  - maistro-engine#ADR-080
-  - maistro-engine#ADR-091
+  - maistro-server#ADR-080
+  - maistro-server#ADR-091
 implements: []
 related:
-  - maistro-engine#SPEC-189
-  - maistro-engine#SPEC-193
-  - maistro-engine#SPEC-244
-  - maistro-engine#SPEC-186
+  - maistro-server#SPEC-189
+  - maistro-server#SPEC-193
+  - maistro-server#SPEC-244
+  - maistro-server#SPEC-186
 supersedes: []
 blocks: []
 blocked-by: []

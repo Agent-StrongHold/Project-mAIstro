@@ -9,8 +9,8 @@ The "Container scan + SBOM + cosign" leg failed at this branch's head
 4295a40c1 (security.yml run 43821935433, job 133146766062), one step later
 than the b868e47f9 failure the previous repair commit (4295a40c1, docker
 CLI rebuild) had cleared: all five image builds and the first two trivy
-scans (hive-conductor, maistro-engine) passed, and the newly reached
-"Trivy scan maistro-engine-research" step failed with 13 HIGH python-pkg
+scans (hive-conductor, maistro-server) passed, and the newly reached
+"Trivy scan maistro-server-research" step failed with 13 HIGH python-pkg
 advisories in the research image's venv — oauthlib 4.0.0
 (CVE-2026-49272), pyasn1 0.6.4 (CVE-2026-119194/195/196/197), pypdf
 6.21.2 (CVE-2026-119203..119209), soupsieve 3.0.3 (CVE-2026-126190).
@@ -43,7 +43,7 @@ merge-queue round:
   9.0.5) + CVE-2026-115907/115908/115909 (HIGH). temporalio 1.36.1
   bundles zip 9.5.1 (verified by unpacking the wheel), so the direct
   root dependency floor moves to temporalio>=1.36.1.
-- **hive-conductor/maistro-engine grype**: with the same fresh DB the
+- **hive-conductor/maistro-server grype**: with the same fresh DB the
   identical CPython advisory CVE-2026-115557 fires on the
   `python:3.13.16-slim-bookworm` base (fixed in 3.13.18) — the exact
   class the #363 and #1152 refreshes document. The pin moves
@@ -73,8 +73,8 @@ Local proof, all on this tree with the scanners pinned to CI's versions
 |---|---|---|---|
 | hive-conductor:pr-cr1373 | 3.13.18 | exit 0 | exit 0 |
 | hive-conductor-observability:pr-cr1373 | 3.13.18 | (not scanned by CI) | — |
-| maistro-engine:pr-cr1373 | 3.13.18 | exit 0 | exit 0 |
-| maistro-engine-research:pr-cr1373 | 3.12.16 | exit 0 | exit 0 |
+| maistro-server:pr-cr1373 | 3.13.18 | exit 0 | exit 0 |
+| maistro-server-research:pr-cr1373 | 3.12.16 | exit 0 | exit 0 |
 | maistro-rsi-runner:pr-cr1373 | 3.12.16 | exit 0 | exit 0 |
 
 security.yml's live verification commands pass against the rebuilt

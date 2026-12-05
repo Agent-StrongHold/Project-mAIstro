@@ -1,18 +1,18 @@
 ---
 id: SPEC-252
 title: "Tool reversibility taxonomy — registration validation and compensator contract (ADR-050)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 implements:
-  - maistro-engine#ADR-050
+  - maistro-server#ADR-050
 related:
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-051
+  - maistro-server#ADR-056
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []
@@ -30,7 +30,7 @@ owners:
 
 > **Convergence note (2026-08-19).** This spec is marked `Implemented` over
 > code with no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). It
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). It
 > tracks ADR-050, whose status is knowingly held pending the
 > boundary-enforcement ADR.
 >

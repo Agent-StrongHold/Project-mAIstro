@@ -306,7 +306,7 @@ no on-disk frontend), so this lockfile cannot move the `Container scan` job.
 Correction to the residual list above: the `Container scan + SBOM + cosign`
 job does **not** fail on npm audit (its `npm audit fix` log lines are npm's
 informational report from `npm ci`); the failing step is `Trivy scan
-maistro-engine-research (HIGH/CRITICAL only)` — re-pinned first-hand via the
+maistro-server-research (HIGH/CRITICAL only)` — re-pinned first-hand via the
 job's step list at both this branch's head and develop's `4de7e906d9`
 (security.yml run 40092758331, the latest at repair time — still failing
 identically on the base head, as are `Supply chain (pip-audit)` at the
@@ -353,7 +353,7 @@ from the two jobs rather than inferred:
   **zero failures**.
 
 Correcting the paragraph above it: the earlier attribution of this job's
-failure to `Trivy scan maistro-engine-research` was wrong — all four Trivy
+failure to `Trivy scan maistro-server-research` was wrong — all four Trivy
 steps passed at `55f506401948` (step list of job `120902903427`). The
 failing step was the `uv.lock` reconciliation, and the develop sync above is
 what closes it. Nothing in this branch's own diff (`git diff

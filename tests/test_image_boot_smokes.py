@@ -56,7 +56,7 @@ def _python_base_from(dockerfile: Path) -> str:
 def test_ci_still_runs_both_smokes() -> None:
     """The docker-build job proves the two images it builds, not just builds them."""
     ci = CI.read_text(encoding="utf-8")
-    assert "scripts/smoke-research-chromium.sh maistro-engine-research:ci" in ci, (
+    assert "scripts/smoke-research-chromium.sh maistro-server-research:ci" in ci, (
         "ci.yml lost the research image's chromium smoke invocation (#346 gap (b))"
     )
     assert "scripts/smoke-rsi-runner-imports.sh maistro-rsi-runner:ci" in ci, (

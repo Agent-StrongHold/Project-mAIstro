@@ -12,8 +12,8 @@ Example::
 
     python scripts/check-license-inventory.py \
       --policy quality/license-policy.json \
-      --sbom maistro-engine=sboms/maistro-engine.json \
-      --artifact maistro-engine=ghcr.io/agent-stronghold/maistro-engine@sha256:... \
+      --sbom maistro-server=sboms/maistro-server.json \
+      --artifact maistro-server=ghcr.io/agent-stronghold/maistro-server@sha256:... \
       --output license-inventory.json
 """
 

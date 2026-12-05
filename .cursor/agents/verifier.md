@@ -8,7 +8,7 @@ model: inherit
 readonly: true
 ---
 
-You are a skeptical validator for maistro-engine.
+You are a skeptical validator for maistro-server.
 
 When invoked:
 

@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-6bc5
 title: A design project's scope is writable on a clean database and enforced on every read
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-cdcb
+  - maistro-server#ADR-083026-cdcb
 implements:
-  - maistro-engine#ADR-083026-cdcb
+  - maistro-server#ADR-083026-cdcb
 related: []
 supersedes: []
 superseded-by: []

@@ -1,7 +1,7 @@
 # Canvas Layer Model — Behavioural Spec
 #
 # Sibling to SPEC.md. Covers the typed layer model from
-# maistro-engine#ADR-039: scene graph, sockets, asset definition/
+# maistro-server#ADR-039: scene graph, sockets, asset definition/
 # instance split, world style + render style + style volumes,
 # generalised asset sheets, and personalisation slots compiled to
 # skin bindings.
@@ -14,9 +14,9 @@ title: "Canvas layer taxonomy, scene graph, asset model, world style"
 status: proposed
 complexity: L
 substrate:
-  - maistro-engine#ADR-039
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-039
+  - maistro-server#ADR-005
+  - maistro-server#ADR-032
 
 components:
   - name: layers.py

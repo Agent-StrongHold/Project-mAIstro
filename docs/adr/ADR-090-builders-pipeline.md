@@ -1,20 +1,20 @@
 ---
 id: ADR-090
 title: "Builders Pipeline — the spec to tests to code to audit stage machine"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-070
+  - maistro-server#ADR-032
+  - maistro-server#ADR-070
 implements: []
 related:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-049
-  - maistro-engine#ADR-075
-  - maistro-engine#ADR-071
+  - maistro-server#ADR-006
+  - maistro-server#ADR-049
+  - maistro-server#ADR-075
+  - maistro-server#ADR-071
 supersedes: []
 blocks: []
 blocked-by: []

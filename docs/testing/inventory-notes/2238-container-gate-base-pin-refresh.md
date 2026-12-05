@@ -7,9 +7,9 @@ inventory-delta:
 
 The "Container scan + SBOM + cosign" leg failed at this branch's head
 fd3a7ef18 (security.yml run, job 119987367064) at the step "Trivy scan
-maistro-engine (HIGH/CRITICAL only)": trivy 0.73.0 flagged libexpat1
+maistro-server (HIGH/CRITICAL only)": trivy 0.73.0 flagged libexpat1
 2.5.0-1+deb12u4 (CVE-2025-59375, CVE-2026-77214, HIGH, fixed
-2.5.0-1+deb12u5) in the maistro-engine image. A rebuild of the same
+2.5.0-1+deb12u5) in the maistro-server image. A rebuild of the same
 Dockerfile outside CI installs deb12u5 and scans clean. The difference is
 the buildx gha cache: the engine image's `apt-get upgrade` layer is keyed on
 the pinned base digest, so once cached it never re-runs, and a Debian

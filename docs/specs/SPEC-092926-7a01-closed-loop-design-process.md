@@ -1,26 +1,26 @@
 ---
 id: SPEC-092926-7a01
 title: "Closed-loop design process — M7 kind-fencing contract"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-09-29
 substrate:
-  - maistro-engine#ADR-092926-7a01
-  - maistro-engine#ADR-036
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-092926-7a01
+  - maistro-server#ADR-036
+  - maistro-server#ADR-081226-a66b
 implements:
-  - maistro-engine#ADR-092926-7a01
+  - maistro-server#ADR-092926-7a01
 related:
-  - maistro-engine#ADR-060
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-091726-7c2a
-  - maistro-engine#SPEC-091726-7c2a
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-060
+  - maistro-server#ADR-061
+  - maistro-server#ADR-091726-7c2a
+  - maistro-server#SPEC-091726-7c2a
+  - maistro-server#ADR-095
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#ADR-092926-7a01
+  - maistro-server#ADR-092926-7a01
 contracts:
   - boundary
   - behavioral

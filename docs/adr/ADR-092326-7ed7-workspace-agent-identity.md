@@ -1,7 +1,7 @@
 ---
 id: ADR-092326-7ed7
 title: "One stable Workspace Agent per Workspace; Workspace-less turns run in a per-user default Workspace"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-23
@@ -14,7 +14,7 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-091726-7c2a
+  - maistro-server#ADR-091726-7c2a
 supersedes: []
 blocks: []
 blocked-by: []

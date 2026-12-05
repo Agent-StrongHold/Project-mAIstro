@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-cdcb
 title: "A design project's org and team are soft scope axes, enforced at the store"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,8 +12,8 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-068
+  - maistro-server#ADR-019
 implements: []
 related: []
 supersedes: []

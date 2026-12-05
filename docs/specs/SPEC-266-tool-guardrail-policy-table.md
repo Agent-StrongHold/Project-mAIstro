@@ -1,15 +1,15 @@
 ---
 id: SPEC-266
 title: "Tool guardrail loop-policy table and threshold tests"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-252
-  - maistro-engine#SPEC-253
+  - maistro-server#SPEC-252
+  - maistro-server#SPEC-253
 implements: []
 supersedes: []
 blocks: []

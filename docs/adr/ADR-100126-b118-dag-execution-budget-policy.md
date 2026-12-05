@@ -1,7 +1,7 @@
 ---
 id: ADR-100126-b118
 title: "Declared DAG execution budgets are canonical policy: max_cycles is a wave budget, node timeout_s is the Attempt deadline"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-01
@@ -9,11 +9,11 @@ history:
   - status: Proposed
     date: 2026-10-01
 substrate:
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-081226-69ee
 implements: []
 related:
-  - maistro-engine#SPEC-177
-  - maistro-engine#ADR-082526-237d
+  - maistro-server#SPEC-177
+  - maistro-server#ADR-082526-237d
 supersedes: []
 blocks: []
 blocked-by: []

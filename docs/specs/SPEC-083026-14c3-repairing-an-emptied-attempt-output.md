@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-14c3
 title: Repairing an emptied Attempt output carries its accepted outcome, or reports why it cannot
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-14c3
+  - maistro-server#ADR-083026-14c3
 implements:
-  - maistro-engine#ADR-083026-14c3
+  - maistro-server#ADR-083026-14c3
 related:
-  - maistro-engine#SPEC-082926-2844
+  - maistro-server#SPEC-082926-2844
 supersedes: []
 superseded-by: []
 blocks: []

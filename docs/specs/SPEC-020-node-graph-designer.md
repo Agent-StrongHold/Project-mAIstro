@@ -1,13 +1,13 @@
 ---
 id: SPEC-020
 title: "Node Designer + Graph Designer UI — visual composition of the hyperagent graph"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-009
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-009
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

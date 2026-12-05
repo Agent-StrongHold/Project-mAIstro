@@ -1,7 +1,7 @@
 ---
 id: ADR-082426-f170
 title: "A requested cancellation is not a parked failure, and the Attempt cannot say which it is"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-24
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-24
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements: []
 related:
-  - maistro-engine#ADR-082426-a47f
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-082426-a47f
+  - maistro-server#ADR-081426-1f7c
 supersedes: []
 blocks: []
 blocked-by: []

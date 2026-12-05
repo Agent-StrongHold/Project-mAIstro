@@ -1,16 +1,16 @@
 ---
 id: SPEC-072726-3439
 title: "End-to-end installer: curl/iex link to first model call and tutorial"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-27
 substrate:
-  - maistro-engine#SPEC-180
+  - maistro-server#SPEC-180
 implements: []
 related:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-033
+  - maistro-server#ADR-021
+  - maistro-server#ADR-033
 supersedes: []
 blocks: []
 blocked-by: []

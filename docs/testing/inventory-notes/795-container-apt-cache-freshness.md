@@ -6,7 +6,7 @@ inventory-delta:
 # 795-container-apt-cache-freshness
 
 Issue #795 CI-repair round: the "Container scan + SBOM + cosign" gate failed
-at 0bb7551c563b on maistro-engine carrying `libexpat1 2.5.0-1+deb12u4`
+at 0bb7551c563b on maistro-server carrying `libexpat1 2.5.0-1+deb12u4`
 (CVE-2025-59375 / CVE-2026-77214, both HIGH, both fixed in `2.5.0-1+deb12u5`)
 in a build whose Dockerfile nobody had touched.
 
@@ -53,10 +53,10 @@ venv/Go/npm layers stay cached. `release.yml` builds cold (no
 - Warm rebuild **without** the flag: `[runtime-apt 2/2] RUN apt-get …` →
   `CACHED` (the defect, reproduced).
 - Warm rebuild **with** `--no-cache-filter runtime-apt`: the stage
-  re-executes; shipped `maistro-engine` carries
+  re-executes; shipped `maistro-server` carries
   `libexpat1 2.5.0-1+deb12u5`.
 - Trivy with the gate's exact flags (`--severity HIGH,CRITICAL --exit-code 1
   --ignore-unfixed`, checked-in ignore list) on all four rebuilt images:
-  `maistro-engine`, `maistro-rsi-runner`, `maistro-engine-research`,
+  `maistro-server`, `maistro-rsi-runner`, `maistro-server-research`,
   `hive-conductor` — all exit 0. Grype v0.116.0 `--only-fixed --fail-on
-  high` on `maistro-engine`: exit 0 (two Medium findings only).
+  high` on `maistro-server`: exit 0 (two Medium findings only).

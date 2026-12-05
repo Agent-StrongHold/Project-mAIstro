@@ -1,16 +1,16 @@
 ---
 id: ADR-070426-ac56
 title: Wire CostAwareRouter.fallback_chain() into the conductor's retry loop
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#ADR-079
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-079
+  - maistro-server#ADR-038
 supersedes: []
 blocks: []
 blocked-by: []

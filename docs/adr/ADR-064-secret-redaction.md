@@ -1,7 +1,7 @@
 ---
 id: ADR-064
 title: Comprehensive Secret Redaction
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-20

@@ -1,7 +1,7 @@
 ---
 id: ADR-092
 title: Capability-vs-control posture
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-02
@@ -10,8 +10,8 @@ implemented: null
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-091   # durable execution (a control-reinforcing exception)
-  - maistro-engine#ADR-039   # external-adoption policy / INSPIRATIONS
+  - maistro-server#ADR-091   # durable execution (a control-reinforcing exception)
+  - maistro-server#ADR-039   # external-adoption policy / INSPIRATIONS
 contracts: []
 tests: []
 layer: Foundation

@@ -1,13 +1,13 @@
 ---
 id: ADR-082526-1899
 title: "Gate the wired-but-never-read DI attribute; transitive deadness does not find it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082426-6201
+  - maistro-server#ADR-082426-6201
 implements: []
 related: []
 supersedes: []

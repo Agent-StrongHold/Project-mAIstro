@@ -1,6 +1,6 @@
 """Shared PostgreSQL owns canonical Workspace identity in the shipped stack (#37).
 
-Owner decision (2026-09-23): Hive's embedded runtime points at maistro-engine's
+Owner decision (2026-09-23): Hive's embedded runtime points at maistro-server's
 database, so its Container's ``workspace_store`` is the one durable Workspace/
 Membership authority. On that path Hive's ``stores.workspaces`` recovery mirror
 is legacy import input only: imported once, never written, never replayed.
@@ -502,7 +502,7 @@ async def test_without_a_database_the_ephemeral_fallback_still_serves(
 def test_compose_hive_shares_the_engine_database_and_waits_for_its_migration() -> None:
     compose = yaml.safe_load((REPO_ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
     services = compose["services"]
-    engine_env = set(services["maistro-engine"]["environment"])
+    engine_env = set(services["maistro-server"]["environment"])
     hive = services["hive-conductor"]
     hive_env = set(hive["environment"])
 
@@ -515,12 +515,12 @@ def test_compose_hive_shares_the_engine_database_and_waits_for_its_migration() -
     assert len(shared) == 6
     assert shared <= hive_env
 
-    # maistro-engine's entrypoint migrates before it serves, so "healthy" is
+    # maistro-server's entrypoint migrates before it serves, so "healthy" is
     # "migrated". Hive never runs alembic itself.
     depends = hive["depends_on"]
-    assert depends["maistro-engine"]["condition"] == "service_healthy"
+    assert depends["maistro-server"]["condition"] == "service_healthy"
     assert depends["postgres"]["condition"] == "service_healthy"
-    assert services["maistro-engine"]["healthcheck"]["start_period"]
+    assert services["maistro-server"]["healthcheck"]["start_period"]
     assert "alembic" not in yaml.safe_dump(hive)
 
 

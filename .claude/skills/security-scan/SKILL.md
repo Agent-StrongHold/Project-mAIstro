@@ -98,7 +98,7 @@ done
 Google Artifact Registry (Container Analysis) and Wiz scan the **built image**, including OS packages
 baked into the base layer — which source/lockfile scans CANNOT see. You will NOT match their findings
 without this. CI already builds and scans four images in the containers job (`hive-conductor`,
-`maistro-engine`, `maistro-engine-research`, `maistro-rsi-runner` — see `.github/workflows/security.yml`).
+`maistro-server`, `maistro-server-research`, `maistro-rsi-runner` — see `.github/workflows/security.yml`).
 Locally, scan the **actual built tags** when possible; otherwise scan the real base images as a proxy:
 
 ```bash
@@ -208,8 +208,8 @@ the remaining image to a Chainguard base to drive that N to zero. Do not silentl
   gitleaks (pinned, sha256-verified) over the PR/merge-group range or full history.
 - **Supply-chain job**: `uv pip freeze --exclude-editable | pip-audit --strict`, gated by
   `scripts/pip_audit_gate.py` — the single source of truth for reviewed-CVE and unused-dependency state.
-- **Containers job** (PR-to-main + nightly schedule): builds `hive-conductor`, `maistro-engine`,
-  `maistro-engine-research`, `maistro-rsi-runner`; Trivy HIGH/CRITICAL `exit-code: 1` with
+- **Containers job** (PR-to-main + nightly schedule): builds `hive-conductor`, `maistro-server`,
+  `maistro-server-research`, `maistro-rsi-runner`; Trivy HIGH/CRITICAL `exit-code: 1` with
   `trivyignores: .trivyignore.yaml`; Grype `--fail-on high --only-fixed`; syft CycloneDX SBOMs;
   `pip-licenses --fail-on='GPL;LGPL;AGPL'`.
 

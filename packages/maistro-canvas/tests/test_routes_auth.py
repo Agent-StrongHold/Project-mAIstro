@@ -209,10 +209,10 @@ class TestDefaultComposeCanSupplyTheToken:
         compose = Path(__file__).resolve().parents[3] / "docker-compose.yml"
         assert compose.is_file(), f"shipped compose file missing: {compose}"
         doc = yaml.safe_load(compose.read_text(encoding="utf-8"))
-        env = doc["services"]["maistro-engine"]["environment"]
+        env = doc["services"]["maistro-server"]["environment"]
         entries = [e for e in env if isinstance(e, str) and e.startswith("CANVAS_API_TOKEN=")]
         assert entries, (
-            "maistro-engine must receive CANVAS_API_TOKEN; without the knob "
+            "maistro-server must receive CANVAS_API_TOKEN; without the knob "
             "no default-compose deployment can ever authenticate to /v2/canvas"
         )
 
@@ -228,7 +228,7 @@ class TestDefaultComposeCanSupplyTheToken:
 
         compose = Path(__file__).resolve().parents[3] / "docker-compose.yml"
         doc = yaml.safe_load(compose.read_text(encoding="utf-8"))
-        env = doc["services"]["maistro-engine"]["environment"]
+        env = doc["services"]["maistro-server"]["environment"]
         value = next(
             e.split("=", 1)[1]
             for e in env
@@ -248,7 +248,7 @@ class TestDefaultComposeCanSupplyTheToken:
 
         compose = Path(__file__).resolve().parents[3] / "docker-compose.yml"
         doc = yaml.safe_load(compose.read_text(encoding="utf-8"))
-        env = doc["services"]["maistro-engine"]["environment"]
+        env = doc["services"]["maistro-server"]["environment"]
         assert any(isinstance(e, str) and e.startswith(f"{TOKEN_ENV_VAR}=") for e in env), (
-            f"compose no longer passes {TOKEN_ENV_VAR} to maistro-engine"
+            f"compose no longer passes {TOKEN_ENV_VAR} to maistro-server"
         )

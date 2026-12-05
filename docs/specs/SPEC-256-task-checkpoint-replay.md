@@ -1,7 +1,7 @@
 ---
 id: SPEC-256
 title: "Task crash recovery — checkpoint replay and crash-loop quarantine core (ADR-056)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-06-20
@@ -11,15 +11,15 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-018
+  - maistro-server#ADR-038
+  - maistro-server#ADR-018
 related:
-  - maistro-engine#SPEC-254
-  - maistro-engine#SPEC-255
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-054
+  - maistro-server#SPEC-254
+  - maistro-server#SPEC-255
+  - maistro-server#ADR-051
+  - maistro-server#ADR-054
 implements:
-  - maistro-engine#ADR-056
+  - maistro-server#ADR-056
 supersedes: []
 blocks: []
 blocked-by: []

@@ -27,7 +27,7 @@ the *point* of the change was never executed by any suite.
   shutdown-time `from ... import cleanup_all_containers` raise ImportError
   deterministically even in the full-extras CI interpreter, then asserts the
   lifespan still stops the runner and reaches the final
-  `maistro_engine_stopped` log. This exercises main.py:396-397 (the branch)
+  `maistro_server_stopped` log. This exercises main.py:396-397 (the branch)
   and its arcs; nothing else in the app graph imports that module, verified
   by grep over `maistro-core`/`maistro-server` sources, so the block cannot
   disturb startup.

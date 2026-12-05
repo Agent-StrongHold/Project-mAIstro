@@ -1,14 +1,14 @@
 ---
 id: SPEC-270
 title: "Credential pool selection and exhaustion diagnostics contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-222
+  - maistro-server#SPEC-222
 implements: []
 supersedes: []
 blocks: []

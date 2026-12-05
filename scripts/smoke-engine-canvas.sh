@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Artifact-level Canvas proof for the shipped maistro-engine image (#1825).
+# Artifact-level Canvas proof for the shipped maistro-server image (#1825).
 #
 # The engine advertises /v2/canvas, but until #1825 its dependency install
 # omitted maistro-canvas: `_wire_canvas_ability()` hit ImportError at startup,
@@ -40,8 +40,8 @@
 #   scripts/smoke-engine-canvas.sh <image-ref> [canvas-less-control-image]
 #
 # Arguments:
-#   <image-ref>                  image to prove (required). `maistro-engine:test`
-#                                in CI; `${IMAGE_NAMESPACE}/maistro-engine-rc@${DIGEST}`
+#   <image-ref>                  image to prove (required). `maistro-server:test`
+#                                in CI; `${IMAGE_NAMESPACE}/maistro-server-rc@${DIGEST}`
 #                                in release (pulled by the workflow first — the
 #                                candidate exists only in the `-rc` repo until
 #                                promotion, and the build loads nothing locally).
@@ -99,7 +99,7 @@ docker image inspect "$IMAGE" --format 'image-id: {{.Id}}'
 docker image inspect "$IMAGE" --format 'repo-digests: {{json .RepoDigests}}'
 if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
-        echo "### maistro-engine Canvas smoke (#1825)"
+        echo "### maistro-server Canvas smoke (#1825)"
         echo ""
         echo "- tested image: \`$IMAGE\`"
         echo "- image id: \`$(docker image inspect "$IMAGE" --format '{{.Id}}')\`"
@@ -117,10 +117,10 @@ if docker run --rm --network=none --entrypoint python "$CONTROL_IMAGE" -c "$CANV
 fi
 echo "control failed as expected — the probe still detects a Canvas-less image"
 
-network=maistro-engine-smoke
-volume=maistro-engine-smoke-pgdata
-postgres=maistro-engine-smoke-postgres
-engine=maistro-engine-smoke-api
+network=maistro-server-smoke
+volume=maistro-server-smoke-pgdata
+postgres=maistro-server-smoke-postgres
+engine=maistro-server-smoke-api
 
 cleanup() {
     status=$?

@@ -1,16 +1,16 @@
 ---
 id: ADR-025
 title: "Electrum Server — Medley plugin for household-private Bitcoin backend"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Deferred
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-029
+  - maistro-server#ADR-023
+  - maistro-server#ADR-029
 implements: []
 related:
-  - maistro-engine#ADR-026
+  - maistro-server#ADR-026
 supersedes: []
 blocks: []
 blocked-by: []
@@ -124,7 +124,7 @@ class ElectrumServerPlugin:
 
 ## Source references
 
-- `~/maistro-engine/specs/tools/S-154-electrum-server.md` — full 166-line spec
+- `~/maistro-server/specs/tools/S-154-electrum-server.md` — full 166-line spec
 
 ## Links
 

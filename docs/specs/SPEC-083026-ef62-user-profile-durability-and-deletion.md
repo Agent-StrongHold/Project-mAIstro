@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-ef62
 title: A user profile is durable, deletable, and has exactly one owner
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-3d92
+  - maistro-server#ADR-083026-3d92
 implements:
-  - maistro-engine#ADR-083026-3d92
+  - maistro-server#ADR-083026-3d92
 related: []
 supersedes: []
 superseded-by: []

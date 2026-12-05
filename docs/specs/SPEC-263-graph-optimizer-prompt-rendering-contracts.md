@@ -1,14 +1,14 @@
 ---
 id: SPEC-263
 title: "Graph optimizer prompt rendering contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-21
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-177
+  - maistro-server#SPEC-177
 implements: []
 supersedes: []
 blocks: []

@@ -1,17 +1,17 @@
 ---
 id: SPEC-212
 title: "Memory engine + async session factory wiring (lazy, cached, DB-optional)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-011
+  - maistro-server#ADR-002
+  - maistro-server#ADR-011
 implements:
-  - maistro-engine#ADR-011
+  - maistro-server#ADR-011
 related:
-  - maistro-engine#SPEC-213
+  - maistro-server#SPEC-213
 supersedes: []
 blocks: []
 blocked-by: []

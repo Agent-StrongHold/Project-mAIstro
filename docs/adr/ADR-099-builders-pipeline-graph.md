@@ -1,15 +1,15 @@
 ---
 id: ADR-099
 title: Builders pipeline as a DAG with gated verify-and-revise loops
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-06-12
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-062
+  - maistro-server#ADR-032
 supersedes: []
 blocks: []
 blocked-by: []

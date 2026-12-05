@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-730d
 title: Container Pool Ownership
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082926-730d
+  - maistro-server#ADR-082926-730d
 implements:
-  - maistro-engine#ADR-082926-730d
+  - maistro-server#ADR-082926-730d
 related:
-  - maistro-engine#ADR-082226-5104
+  - maistro-server#ADR-082226-5104
 supersedes: []
 superseded-by: []
 blocks: []

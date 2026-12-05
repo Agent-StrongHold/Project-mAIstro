@@ -100,5 +100,5 @@ the suite inventory is unchanged.
   `uv.lock`, `quality/image-pins.json`) are byte-identical to the state the
   prior round re-proved green (trivy/grype rc 0 on engine & hive-conductor,
   lock reconciliation rc 0) at 67833896ec4a, and unchanged since.
-- maistro-engine-research / maistro-rsi-runner images were not rebuilt
+- maistro-server-research / maistro-rsi-runner images were not rebuilt
   locally in any round of this lane; their pins verify upstream.

@@ -32,12 +32,12 @@ added no code and no tests; it rebuilt and reconciled the real engine image.
   tests/test_engine_canvas_packaging.py` → 77 passed, 3 skipped (the three
   built-image cases; covered below by a real build).
 - **AC-1/AC-3 end-to-end**: `docker build -f Dockerfile -t
-  maistro-engine:l348-verify .` → exit 0 (builder ran `uv export --locked
+  maistro-server:l348-verify .` → exit 0 (builder ran `uv export --locked
   --package maistro-server --extra image --no-dev --no-emit-workspace` +
   `uv pip install --no-config --require-hashes --no-cache` + members
   `--no-deps`, `uv pip check`, builder smoke OK). Then
   `python scripts/check-image-lock-reconciliation.py --image
-  maistro-engine:l348-verify --expected-file <engine export> --member
+  maistro-server:l348-verify --expected-file <engine export> --member
   maistro-core==0.9.0 --member maistro-server==0.9.0 --member
   maistro-canvas==0.9.0` → `OK: ships exactly the locked set (128
   distributions)`, exit 0. Negative controls against the same image: version

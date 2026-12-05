@@ -1,13 +1,13 @@
 ---
 id: ADR-082526-ef55
 title: "An absent link in the ADR → spec → AC chain is a per-change mandate, not only a ratchet"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25
 accepted: 2026-08-25
 substrate:
-  - maistro-engine#ADR-082526-aef8
+  - maistro-server#ADR-082526-aef8
 implements: []
 related: []
 supersedes: []

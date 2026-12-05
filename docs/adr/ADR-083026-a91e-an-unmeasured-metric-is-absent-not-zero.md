@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-a91e
 title: "An unmeasured metric is absent, not zero"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,7 +12,7 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082926-3b80
+  - maistro-server#ADR-082926-3b80
 implements: []
 related: []
 supersedes: []

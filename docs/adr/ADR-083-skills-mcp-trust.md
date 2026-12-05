@@ -1,19 +1,19 @@
 ---
 id: ADR-083
 title: "Skills and MCP Gateway Trust"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-069
-  - maistro-engine#ADR-072
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-069
+  - maistro-server#ADR-072
+  - maistro-server#ADR-073
 implements: []
 related:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-024
+  - maistro-server#ADR-050
+  - maistro-server#ADR-058
 supersedes: []
 blocks: []
 blocked-by: []

@@ -26,7 +26,7 @@ on:
       service:
         description: "Service whose ceiling the soak replays"
         required: false
-        default: "maistro-engine"
+        default: "maistro-server"
         type: string
 
 permissions:
@@ -50,7 +50,7 @@ jobs:
         run: >-
           uv run python scripts/soak-compose-pressure.py
           --profile "${{ inputs.profile || 'docker-compose.yml' }}"
-          --service "${{ inputs.service || 'maistro-engine' }}"
+          --service "${{ inputs.service || 'maistro-server' }}"
           --output soak-evidence.json
       - name: Upload soak evidence
         if: always()

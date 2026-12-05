@@ -50,7 +50,7 @@ degraded, or empty graph), never a fabrication.
 
 ## Dependency and licensing review (ADR-039)
 
-ADR-039 assigns maistro-engine the **substrate constraint**: new imports must
+ADR-039 assigns maistro-server the **substrate constraint**: new imports must
 satisfy the anti-import bar, because engine dependencies cascade into
 Stronghold. Before adding any dependency the review below was performed.
 

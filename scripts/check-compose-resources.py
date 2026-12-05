@@ -55,7 +55,7 @@ MiB = 1024 * 1024
 GiB = 1024 * MiB
 DEFAULT_POLICY = ResourcePolicy(128 * MiB, 8 * GiB, 32, 2048, 0.1, 8.0)
 SERVICE_POLICIES: dict[str, ResourcePolicy] = {
-    "maistro-engine": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
+    "maistro-server": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "maistro-server-1": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "maistro-server-2": ResourcePolicy(512 * MiB, 4 * GiB, 128, 1024, 0.25, 4.0),
     "hive-conductor": ResourcePolicy(256 * MiB, 2 * GiB, 64, 512, 0.1, 2.0),

@@ -95,7 +95,7 @@ def make_soak(evidence: dict, *, config_digest: str = "e" * 64) -> dict:
         "artifact_binding": {
             "wheels_sha256": evidence["wheels"],
             "image_digests": evidence.get(
-                "images", {"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+                "images", {"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
             ),
             "config_digest": config_digest,
             "config": "deploy/soak/compose.yaml@" + config_digest[:12],
@@ -164,11 +164,11 @@ def test_wheel_map_must_be_nonempty_with_real_digests(promote_mod):
 
 
 def test_partial_images_must_name_both_published_images(promote_mod):
-    record = make_evidence(images={"maistro-engine": ENGINE_DIGEST})
+    record = make_evidence(images={"maistro-server": ENGINE_DIGEST})
     errors = promote_mod.validate_evidence(record, version="1.0.0", rc_tag="v1.0.0-rc1")
     assert any("hive-conductor" in message for message in errors)
     complete = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     assert promote_mod.validate_evidence(complete, version="1.0.0", rc_tag="v1.0.0-rc1") == []
 
@@ -178,14 +178,14 @@ def test_partial_images_must_name_both_published_images(promote_mod):
 
 def test_complete_soak_passes(promote_mod):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     assert promote_mod.validate_soak(make_soak(evidence), evidence=evidence) == []
 
 
 def test_soak_bound_to_different_bytes_is_rejected(promote_mod):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     soak = make_soak(evidence)
     soak["artifact_binding"]["wheels_sha256"] = {WHEEL_NAME: "0" * 64}
@@ -195,11 +195,11 @@ def test_soak_bound_to_different_bytes_is_rejected(promote_mod):
 
 def test_soak_bound_to_a_stale_digest_is_rejected(promote_mod):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     soak = make_soak(evidence)
     soak["artifact_binding"]["image_digests"] = {
-        "maistro-engine": "sha256:" + "0" * 64,
+        "maistro-server": "sha256:" + "0" * 64,
         "hive-conductor": CONDUCTOR_DIGEST,
     }
     errors = promote_mod.validate_soak(soak, evidence=evidence)
@@ -208,7 +208,7 @@ def test_soak_bound_to_a_stale_digest_is_rejected(promote_mod):
 
 def test_soak_without_configuration_binding_is_rejected(promote_mod):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     soak = make_soak(evidence)
     soak["artifact_binding"]["config_digest"] = "short"
@@ -234,7 +234,7 @@ def test_soak_without_configuration_binding_is_rejected(promote_mod):
 )
 def test_every_required_soak_check_gates_promotion(promote_mod, mutation, fragment):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     for name in promote.REQUIRED_SOAK_CHECKS:
         soak = make_soak(evidence)
@@ -273,7 +273,7 @@ def test_required_soak_checks_are_pinned_not_adaptive(promote_mod):
 
 def test_invalidated_invariant_must_be_routed_before_promotion(promote_mod):
     evidence = make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
     soak = make_soak(evidence)
     soak["findings"].append({"id": "F-9", "severity": "high", "invalidates_invariant": True})
@@ -568,7 +568,7 @@ def test_adopt_wheels_fails_closed_when_the_record_describes_another_tree(
 
 def complete_evidence() -> dict:
     return make_evidence(
-        images={"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+        images={"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     )
 
 
@@ -768,7 +768,7 @@ def test_finalize_evidence_binds_digests_and_promotion_linkage(promote_mod, tmp_
         == 0
     )
     record = json.loads(out.read_text())
-    assert record["images"] == {"maistro-engine": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
+    assert record["images"] == {"maistro-server": ENGINE_DIGEST, "hive-conductor": CONDUCTOR_DIGEST}
     assert record["promotion"] == {
         "adopted_from_rc_tag": "v1.0.0-rc1",
         "adopted_from_run_id": 4242,
@@ -931,7 +931,7 @@ def test_evidence_that_is_not_an_object_is_rejected(promote_mod):
 
 def test_images_that_are_not_a_digest_map_are_rejected(promote_mod):
     errors = promote_mod.validate_evidence(
-        make_evidence(images="registry.example/maistro-engine:1.0.0"),
+        make_evidence(images="registry.example/maistro-server:1.0.0"),
         version="1.0.0",
         rc_tag="v1.0.0-rc1",
     )

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Artifact-level Chromium proof for the maistro-engine-research image (#346).
+# Artifact-level Chromium proof for the maistro-server-research image (#346).
 #
 # The research image's whole reason to exist is the browser surface
 # (browser-use + Playwright + Chromium) split out of the API image — its own
@@ -29,7 +29,7 @@
 #   scripts/smoke-research-chromium.sh <image-ref> [control-image]
 #
 # Arguments:
-#   <image-ref>       image to prove (required). `maistro-engine-research:ci`
+#   <image-ref>       image to prove (required). `maistro-server-research:ci`
 #                     in CI.
 #   [control-image]   must FAIL the probe; defaults to the digest-pinned
 #                     python:3.12-slim base Dockerfile.research builds from

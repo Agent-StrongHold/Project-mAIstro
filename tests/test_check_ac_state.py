@@ -284,17 +284,17 @@ class TestAdrRefs:
     counters in opposite directions (found in review)."""
 
     def test_a_block_list_entry_yields_its_adr(self, check):
-        assert check.adr_refs(["- maistro-engine#ADR-073"]) == ["ADR-073"]
+        assert check.adr_refs(["- maistro-server#ADR-073"]) == ["ADR-073"]
 
     def test_an_inline_yaml_list_is_parsed(self, check):
-        """`implements: [maistro-engine#ADR-073]` is valid YAML, and
+        """`implements: [maistro-server#ADR-073]` is valid YAML, and
         `_list_field` hands back the whole bracketed string. Splitting on `#`
         gave `ADR-073]`, so the spec counted as mapped while its ADR still
         counted as uncovered — both wrong, and in opposite directions."""
-        assert check.adr_refs(["[maistro-engine#ADR-073]"]) == ["ADR-073"]
+        assert check.adr_refs(["[maistro-server#ADR-073]"]) == ["ADR-073"]
 
     def test_an_inline_list_of_several_keeps_every_mapping(self, check):
-        assert check.adr_refs(["[maistro-engine#ADR-073, maistro-engine#ADR-072]"]) == [
+        assert check.adr_refs(["[maistro-server#ADR-073, maistro-server#ADR-072]"]) == [
             "ADR-073",
             "ADR-072",
         ]
@@ -304,17 +304,17 @@ class TestAdrRefs:
         only another spec maps to no *decision*, so it must stay counted — the
         alternative is the check going green for precisely the missing chain it
         reports."""
-        assert check.adr_refs(["maistro-engine#SPEC-160"]) == []
+        assert check.adr_refs(["maistro-server#SPEC-160"]) == []
 
     def test_a_mixed_list_keeps_only_the_decisions(self, check):
-        assert check.adr_refs(["maistro-engine#SPEC-160", "- maistro-engine#ADR-073"]) == [
+        assert check.adr_refs(["maistro-server#SPEC-160", "- maistro-server#ADR-073"]) == [
             "ADR-073"
         ]
 
     def test_a_date_based_id_survives_intact(self, check):
         """ADR-062026-9b30's scheme has two hyphenated groups; a lazier pattern
         would truncate it and silently orphan every spec implementing it."""
-        assert check.adr_refs(["maistro-engine#ADR-062026-9b30"]) == ["ADR-062026-9b30"]
+        assert check.adr_refs(["maistro-server#ADR-062026-9b30"]) == ["ADR-062026-9b30"]
 
 
 class TestAdrOwnCriteria:
@@ -822,7 +822,7 @@ class TestChainFacts:
 
     SPEC = (
         "---\nid: SPEC-900\nkind: spec\nstatus: Draft\n"
-        "implements:\n  - maistro-engine#ADR-070\n---\n\n"
+        "implements:\n  - maistro-server#ADR-070\n---\n\n"
         "## Acceptance criteria\n\n- [ ] **AC-1** it holds\n"
     )
 
@@ -834,19 +834,19 @@ class TestChainFacts:
         assert facts.has_criteria and facts.has_ac_heading
 
     def test_an_inline_implements_list_still_names_its_adr(self, check):
-        """`implements: [maistro-engine#ADR-073]` is valid front matter, and
+        """`implements: [maistro-server#ADR-073]` is valid front matter, and
         splitting the raw field on `#` yielded `ADR-073]` — the spec counted as
         mapped while its ADR still counted as uncovered, wrong in both
         directions at once."""
         text = self.SPEC.replace(
-            "implements:\n  - maistro-engine#ADR-070", "implements: [maistro-engine#ADR-073]"
+            "implements:\n  - maistro-server#ADR-070", "implements: [maistro-server#ADR-073]"
         )
         assert check.chain_facts("docs/specs/SPEC-900.md", text).implements == ("ADR-073",)
 
     def test_a_spec_implementing_only_another_spec_names_no_decision(self, check):
         """The schema accepts `SPEC-*` references too, and one of those maps to
         no decision at all — exactly the missing chain the counter reports."""
-        text = self.SPEC.replace("maistro-engine#ADR-070", "maistro-engine#SPEC-101")
+        text = self.SPEC.replace("maistro-server#ADR-070", "maistro-server#SPEC-101")
         assert check.chain_facts("docs/specs/SPEC-900.md", text).implements == ()
 
     def test_a_document_under_specs_without_kind_spec_is_not_in_the_corpus(self, check):
@@ -1448,12 +1448,12 @@ class TestDecisionMandate:
 
     def test_qualified_implements_references_still_count_as_owned(self, check):
         """`collect_specs()` keeps raw `implements:` entries, and the corpus
-        qualifies them (`maistro-engine#ADR-014` in SPEC-215). Ownership must
+        qualifies them (`maistro-server#ADR-014` in SPEC-215). Ownership must
         normalise via `adr_refs()` — as `collect_adrs()` already does — or a
         rewritten ADR can never close with evidence from its real implementer."""
         base = {"ADR-002": self._facts(check, "ADR-002", self.BASE, "docs/adr/ADR-002.md")}
         head = {"ADR-002": self._facts(check, "ADR-002", self.MATERIAL, "docs/adr/ADR-002.md")}
-        spec = self._spec("SPEC-500", "maistro-engine#ADR-002")
+        spec = self._spec("SPEC-500", "maistro-server#ADR-002")
         code, rows = self._run(
             check,
             base,

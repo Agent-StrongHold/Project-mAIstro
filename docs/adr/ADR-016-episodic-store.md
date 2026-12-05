@@ -1,13 +1,13 @@
 ---
 id: ADR-016
 title: EpisodicMemory + 7-tier weights + InMemoryEpisodicStore
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-014
+  - maistro-server#ADR-013
+  - maistro-server#ADR-014
 implements: []
 related: []
 supersedes: []

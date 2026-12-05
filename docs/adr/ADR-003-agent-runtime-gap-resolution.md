@@ -1,12 +1,12 @@
 ---
 id: ADR-003
 title: Agent runtime gap analysis (archived branch resolution)
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-095
+  - maistro-server#ADR-095
 implements: []
 related: []  # roadmap doc: the gap→tranche ADR ranges in the body are planning
              # numbers, not semantic edges. The original numbering predates the
@@ -37,9 +37,9 @@ history:
 
 ## Context
 
-An orphaned branch `origin/claude/compare-bot-frameworks-tFPdY` contained a single commit (`76954c1`, 2026-03-17) adding a gap analysis document comparing maistro-engine against a **full personal-agent runtime** (five primitives: identity, memory, workspace context, scheduled autonomy, skill composability). It was never merged and had no PR open.
+An orphaned branch `origin/claude/compare-bot-frameworks-tFPdY` contained a single commit (`76954c1`, 2026-03-17) adding a gap analysis document comparing maistro-server against a **full personal-agent runtime** (five primitives: identity, memory, workspace context, scheduled autonomy, skill composability). It was never merged and had no PR open.
 
-The analysis identified five gaps in maistro-engine relative to that reference runtime:
+The analysis identified five gaps in maistro-server relative to that reference runtime:
 
 | # | Primitive | Status at time of analysis |
 |---|---|---|

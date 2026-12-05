@@ -1,13 +1,13 @@
 ---
 id: ADR-004
 title: AgentSpec + AgentOutput envelopes
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-005
+  - maistro-server#ADR-002
+  - maistro-server#ADR-005
 implements: []
 related: []
 supersedes: []
@@ -44,7 +44,7 @@ history:
 
 ## Context
 
-maistro-engine's conductor currently exchanges raw strings with agents and has no uniform result envelope. Error handling is ad-hoc and there is no structured way to propagate trace IDs, timing, or error categorization across agent calls.
+maistro-server's conductor currently exchanges raw strings with agents and has no uniform result envelope. Error handling is ad-hoc and there is no structured way to propagate trace IDs, timing, or error categorization across agent calls.
 
 `Project_mAIstro/conductor/orchestrator/agents/agent_spec.py` defines `AgentSpec` (what to send) and `AgentOutput` (what comes back) — a typed, observable, retry-safe contract.
 

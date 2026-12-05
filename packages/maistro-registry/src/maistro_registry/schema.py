@@ -8,7 +8,7 @@ Required fields:
 - Contracts and tests: contracts, tests
 - Classification: layer, owners
 
-Cross-references use the form `<repo>#<id>` where `<repo>` is `maistro-engine`
+Cross-references use the form `<repo>#<id>` where `<repo>` is `maistro-server`
 and `<id>` matches `(ADR|SPEC)-NNN` or the date-based `(ADR|SPEC)-MMDDYY-xxxx`.
 
 Design notes:
@@ -79,7 +79,7 @@ class Layer(StrEnum):
 
 
 class Repo(StrEnum):
-    ENGINE = "maistro-engine"
+    ENGINE = "maistro-server"
 
 
 class Contract(StrEnum):
@@ -94,9 +94,9 @@ class Contract(StrEnum):
 # concurrent PRs, unlike sequential numbering — see ADR-062026-9b30).
 _ID_PATTERN = re.compile(r"^(ADR|SPEC)-(\d{3}|\d{6}-[0-9a-f]{4})$")
 
-# Reference pattern: e.g. maistro-engine#ADR-024, maistro-engine#ADR-061526-f383.
+# Reference pattern: e.g. maistro-server#ADR-024, maistro-server#ADR-061526-f383.
 # This repo is self-contained; references resolve within it.
-_REF_PATTERN = re.compile(r"^maistro-engine#((ADR|SPEC)-(\d{3}|\d{6}-[0-9a-f]{4}))$")
+_REF_PATTERN = re.compile(r"^maistro-server#((ADR|SPEC)-(\d{3}|\d{6}-[0-9a-f]{4}))$")
 
 # ADR-097 has required lifecycle evidence that the original schema never
 # enforced. Applying it retroactively would turn a validator improvement into a
@@ -210,7 +210,7 @@ class FrontMatter(BaseModel):
         for ref in v:
             if not _is_valid_ref(ref):
                 raise ValueError(
-                    f"reference must match `<repo>#<ID>`, got {ref!r}. Repo: maistro-engine."
+                    f"reference must match `<repo>#<ID>`, got {ref!r}. Repo: maistro-server."
                 )
         return v
 

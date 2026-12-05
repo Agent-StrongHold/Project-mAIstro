@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-12f7
 title: "A run record declares every field it reports, and states the bound it keeps"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082926-3b80
+  - maistro-server#ADR-082926-3b80
 implements: []
 related:
-  - maistro-engine#ADR-082926-0b72
+  - maistro-server#ADR-082926-0b72
 supersedes: []
 blocks: []
 blocked-by: []

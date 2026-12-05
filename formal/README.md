@@ -1,6 +1,6 @@
-# Maistro Engine Formal Models
+# Maistro Server Formal Models
 
-Machine-checkable security models for Maistro Engine, using **Hypothesis** stateful property-based tests against the real `maistro-core` source.
+Machine-checkable security models for Maistro Server, using **Hypothesis** stateful property-based tests against the real `maistro-core` source.
 
 ## What this is
 

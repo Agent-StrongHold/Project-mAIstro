@@ -1,17 +1,17 @@
 ---
 id: SPEC-018
 title: "Lightning-native federation — conductor friends, paid messaging, payment-graph reputation"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-027
-  - maistro-engine#ADR-029
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-024
+  - maistro-server#ADR-027
+  - maistro-server#ADR-029
+  - maistro-server#ADR-028
 implements:
-  - maistro-engine#ADR-027
+  - maistro-server#ADR-027
 related: []
 supersedes: []
 blocks: []

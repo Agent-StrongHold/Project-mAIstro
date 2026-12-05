@@ -1,18 +1,18 @@
 ---
 id: SPEC-070226-bfa3
 title: "Evolve reflect — Reflexion-style verbal episodic memory via maistro.memory"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-207
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-207
 implements: []
 related:
-  - maistro-engine#SPEC-062926-8ec5
-  - maistro-engine#SPEC-070226-83bd
-  - maistro-engine#ADR-057
+  - maistro-server#SPEC-062926-8ec5
+  - maistro-server#SPEC-070226-83bd
+  - maistro-server#ADR-057
 supersedes: []
 blocks: []
 blocked-by: []
@@ -144,12 +144,12 @@ environment. Full-suite regression via `/verify-evolve`.
 - Shinn et al., "Reflexion: Language Agents with Verbal Reinforcement Learning"
   (2023) — verbal episodic memory as a complement to weight/prompt updates;
   key insight that reflection can take effect without re-evaluation.
-- maistro-engine#SPEC-207 — reflective prompt evolution; defines
+- maistro-server#SPEC-207 — reflective prompt evolution; defines
   `reflect_on_genome()`, `ReflectionOutcome`, and the failure-trace contract
   this spec extends.
-- maistro-engine#ADR-057 — memory exposure mode; the episodic store access
+- maistro-server#ADR-057 — memory exposure mode; the episodic store access
   pattern this spec follows.
-- maistro-engine#SPEC-062926-8ec5 — edit budget and margin floor; the write path
+- maistro-server#SPEC-062926-8ec5 — edit budget and margin floor; the write path
   is explicitly outside the edit-budget scope (episodic writes don't touch the
   system prompt).
 - Implementation surfaces: `packages/maistro-evolve/src/maistro_evolve/reflect.py`,

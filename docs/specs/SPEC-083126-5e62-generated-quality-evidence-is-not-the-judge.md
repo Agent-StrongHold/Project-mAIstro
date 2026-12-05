@@ -1,7 +1,7 @@
 ---
 id: SPEC-083126-5e62
 title: "Generated quality evidence is not the judge after trusted-base migration"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-02
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-09-02
 substrate:
-  - maistro-engine#ADR-083126-5e62
+  - maistro-server#ADR-083126-5e62
 implements:
-  - maistro-engine#ADR-083126-5e62
+  - maistro-server#ADR-083126-5e62
 related:
-  - maistro-engine#ADR-082526-1899
-  - maistro-engine#ADR-082926-25a2
+  - maistro-server#ADR-082526-1899
+  - maistro-server#ADR-082926-25a2
 supersedes: []
 superseded-by: []
 blocks: []

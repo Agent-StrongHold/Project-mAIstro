@@ -1,25 +1,25 @@
 ---
 id: ADR-120326-b51e
 title: "Project-first Workspace composition — canonical Projects are the primary surface, modules are capabilities, and no second UI authority exists"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-12-03
 accepted: 2026-12-03
 substrate:
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-081226-6e34
-  - maistro-engine#ADR-091626-ba4f
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-081226-6e34
+  - maistro-server#ADR-091626-ba4f
 implements: []
 related:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-062
-  - maistro-engine#ADR-070426-3a1f
-  - maistro-engine#SPEC-277
-  - maistro-engine#SPEC-100126-c041
+  - maistro-server#ADR-061
+  - maistro-server#ADR-062
+  - maistro-server#ADR-070426-3a1f
+  - maistro-server#SPEC-277
+  - maistro-server#SPEC-100126-c041
 supersedes: []
 blocks: []
 blocked-by: []

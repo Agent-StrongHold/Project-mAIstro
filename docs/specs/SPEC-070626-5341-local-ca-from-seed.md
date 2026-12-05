@@ -1,18 +1,18 @@
 ---
 id: SPEC-070626-5341
 title: "Internal trust root: CA derivation from ConductorSeed, X.509 leaf minting, and 90-day rotation"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-026
+  - maistro-server#ADR-021
+  - maistro-server#ADR-026
 implements:
-  - maistro-engine#ADR-026
+  - maistro-server#ADR-026
 related:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-077
+  - maistro-server#ADR-024
+  - maistro-server#ADR-077
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,21 +1,21 @@
 ---
 id: SPEC-070226-2b70
 title: "Observability extensions: replayable LLM/tool proxies and PII sensitivity-tier routing"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-050
-  - maistro-engine#SPEC-228
+  - maistro-server#ADR-037
+  - maistro-server#ADR-050
+  - maistro-server#SPEC-228
 implements:
-  - maistro-engine#ADR-055
+  - maistro-server#ADR-055
 related:
-  - maistro-engine#ADR-053
-  - maistro-engine#ADR-056
-  - maistro-engine#SPEC-223
-  - maistro-engine#ADR-055
+  - maistro-server#ADR-053
+  - maistro-server#ADR-056
+  - maistro-server#SPEC-223
+  - maistro-server#ADR-055
 supersedes: []
 blocks: []
 blocked-by: []

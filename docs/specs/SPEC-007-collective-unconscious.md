@@ -1,7 +1,7 @@
 ---
 id: SPEC-007
 title: "Collective Unconscious — federated wisdom sharing"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23

@@ -2,7 +2,7 @@
 
 The issue's runner obligation is that ``CanvasJobRunner`` is *started in the
 default composition*, not only constructible: the shipped maistro-server
-process (the ``maistro-engine`` container of the default compose stack) must
+process (the ``maistro-server`` container of the default compose stack) must
 own a live claim/lease/reap loop over the same durable ``generation_jobs``
 queue the HTTP boundary writes to, so admitted jobs have a reachable consumer
 with no external runner and no browser open (#93's product contract, now

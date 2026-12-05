@@ -31,7 +31,7 @@ def test_extract_json_variants() -> None:
 
 
 def test_select_relevant_pulls_in_related() -> None:
-    corpus = [_doc("ADR-1", related=["maistro-engine#ADR-2"]), _doc("ADR-2"), _doc("ADR-3")]
+    corpus = [_doc("ADR-1", related=["maistro-server#ADR-2"]), _doc("ADR-2"), _doc("ADR-3")]
 
     async def stub(messages, **kw):
         return '["ADR-1"]'

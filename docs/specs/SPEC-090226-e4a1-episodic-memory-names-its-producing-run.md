@@ -1,7 +1,7 @@
 ---
 id: SPEC-090226-e4a1
 title: "An episodic memory names the execution that stored it"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-09-02
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-09-02
 substrate:
-  - maistro-engine#ADR-083026-1cb1
-  - maistro-engine#ADR-083026-a322
+  - maistro-server#ADR-083026-1cb1
+  - maistro-server#ADR-083026-a322
 implements:
-  - maistro-engine#ADR-090226-9c3f
+  - maistro-server#ADR-090226-9c3f
 related:
-  - maistro-engine#SPEC-083026-b2b5
+  - maistro-server#SPEC-083026-b2b5
 supersedes: []
 superseded-by: []
 blocks: []

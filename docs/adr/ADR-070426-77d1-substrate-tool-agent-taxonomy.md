@@ -1,19 +1,19 @@
 ---
 id: ADR-070426-77d1
 title: Substrate/tool/agent taxonomy — light and heavy agent kinds
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-092
-  - maistro-engine#ADR-070426-c4b2
-  - maistro-engine#ADR-093
+  - maistro-server#ADR-092
+  - maistro-server#ADR-070426-c4b2
+  - maistro-server#ADR-093
 related:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-058
-  - maistro-engine#SPEC-184
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-068
+  - maistro-server#ADR-058
+  - maistro-server#SPEC-184
+  - maistro-server#ADR-088
 implements: []
 supersedes: []
 blocks: []

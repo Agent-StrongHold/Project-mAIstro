@@ -1,7 +1,7 @@
 ---
 id: SPEC-081226-7248
 title: Event and Checkpoint Model
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-12
@@ -13,11 +13,11 @@ history:
   - status: AC Defined
     date: 2026-08-12
 substrate:
-  - maistro-engine#ADR-081226-7248
-implements: [maistro-engine#ADR-081226-7248, maistro-engine#ADR-083026-6e2a]
+  - maistro-server#ADR-081226-7248
+implements: [maistro-server#ADR-081226-7248, maistro-server#ADR-083026-6e2a]
 related:
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-69ee
 supersedes: []
 superseded-by: []
 blocks: []

@@ -1,18 +1,18 @@
 ---
 id: SPEC-196
 title: Agent Builder — structured definition + elicitation policy
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-02
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-032   # contracts as acceptance criteria
+  - maistro-server#ADR-032   # contracts as acceptance criteria
 implements: []
 related:
-  - maistro-engine#ADR-092   # capability-vs-control posture (structured-core / free-text override)
-  - maistro-engine#ADR-039   # external-adoption / INSPIRATIONS (AGENTS.md interop)
+  - maistro-server#ADR-092   # capability-vs-control posture (structured-core / free-text override)
+  - maistro-server#ADR-039   # external-adoption / INSPIRATIONS (AGENTS.md interop)
 contracts: []
 tests: []
 layer: Agents

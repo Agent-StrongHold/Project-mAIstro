@@ -30,9 +30,9 @@ hive-conductor's carries none, so its reconcile is unchanged.
 Round-4 re-verification (2026-10-24, job 70562a49, head 4cb4b70a9): all four
 CI reconcile sub-commands re-run gate-exact (security.yml lines 493-540
 arguments) against images freshly rebuilt from this exact tree with the CI
-apt-stage flag — `maistro-engine:pr-2268-r5` (python 3.13.16, in-image
+apt-stage flag — `maistro-server:pr-2268-r5` (python 3.13.16, in-image
 `beartype==0.22.9`), `hive-conductor:pr-2268-r5`,
-`maistro-engine-research:pr-2268-r5`, `maistro-rsi-runner:pr-2268-r5` — all
+`maistro-server-research:pr-2268-r5`, `maistro-rsi-runner:pr-2268-r5` — all
 four print `OK: ... ships exactly the locked set` and the step exits 0. The
 pre-fix script (extracted from parent fe7020f5a) run against the same engine
 image and the same fresh export reproduces the hosted failure verbatim:

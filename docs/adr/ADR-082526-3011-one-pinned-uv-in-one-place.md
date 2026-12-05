@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-3011
 title: "The setup-uv release is the flake fix; the uv pin is determinism. Both live in one wrapper"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25

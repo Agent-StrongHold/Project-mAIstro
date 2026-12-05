@@ -1,19 +1,19 @@
 ---
 id: SPEC-254
 title: "Agent file-edit rollback via shadow git workspace (ADR-049)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-018
-  - maistro-engine#ADR-037
+  - maistro-server#ADR-018
+  - maistro-server#ADR-037
 related:
-  - maistro-engine#ADR-052
-  - maistro-engine#ADR-056
-  - maistro-engine#ADR-049
+  - maistro-server#ADR-052
+  - maistro-server#ADR-056
+  - maistro-server#ADR-049
 implements:
-  - maistro-engine#ADR-049
+  - maistro-server#ADR-049
 supersedes: []
 blocks: []
 blocked-by: []
@@ -35,7 +35,7 @@ history:
 
 > **Convergence note (2026-08-19).** The code behind this spec has no path
 > from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). It
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). It
 > tracks ADR-049, now `Deprecated`.
 >
 > The spec returned to `Proposed` on 2026-09-26 (#374): an accepted plan

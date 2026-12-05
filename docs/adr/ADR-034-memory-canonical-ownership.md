@@ -1,22 +1,22 @@
 ---
 id: ADR-034
 title: Memory Canonical Ownership
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 accepted: 2026-05-07
 substrate:
-  - maistro-engine#ADR-011
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-014
-  - maistro-engine#ADR-015
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-011
+  - maistro-server#ADR-013
+  - maistro-server#ADR-014
+  - maistro-server#ADR-015
+  - maistro-server#ADR-016
+  - maistro-server#ADR-017
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-030
+  - maistro-server#ADR-030
 supersedes: []
 blocks: []
 blocked-by: []
@@ -40,7 +40,7 @@ history:
 
 Memory architecture is currently described in three places:
 
-- `maistro-engine` ADRs 011–017 (engine, types, protocols, learning store, episodic store, outcome store)
+- `maistro-server` ADRs 011–017 (engine, types, protocols, learning store, episodic store, outcome store)
 - `AgentTuring` `turing-dossier`, `turing-memory-consolidator`, `turing-notebook-live-vault`, `turing-obsidian-store`, and `epic-12-memory-v2`
 - `Project_mAIstro` `S-008` (session-summarisation), `S-009` (episodic-memory-bridge), `S-032` (episodic-memory), `S-033` (memory-evolution)
 
@@ -50,7 +50,7 @@ Three teams describing overlapping memory subsystems is the highest drift risk i
 
 ### 1. Canonical owner
 
-`maistro-engine` is the canonical owner of memory architecture. ADRs 011–017 define:
+`maistro-server` is the canonical owner of memory architecture. ADRs 011–017 define:
 
 - **Stores** — learning, episodic, outcome, session
 - **Types** — memory record, scope, decay function
@@ -73,15 +73,15 @@ Every product memory spec MUST have `substrate:` cross-refs to the engine ADRs i
 
 | Product spec | Treatment |
 |---|---|
-| `AgentTuring/turing-dossier` | Recast as `substrate: [maistro-engine#ADR-016]` — dossier is the autonoetic UX over episodic memory |
-| `AgentTuring/turing-memory-consolidator` | Recast as `substrate: [maistro-engine#ADR-016, maistro-engine#ADR-017]` — consolidator is the autonoetic-loop-driven decay/promotion job |
-| `AgentTuring/turing-notebook-live-vault` | Recast as `substrate: [maistro-engine#ADR-011]` — vault is a Turing-specific store implementing `MemoryStore` |
-| `AgentTuring/turing-obsidian-store` | Recast as `substrate: [maistro-engine#ADR-014]` — Obsidian backing implementing memory protocols |
+| `AgentTuring/turing-dossier` | Recast as `substrate: [maistro-server#ADR-016]` — dossier is the autonoetic UX over episodic memory |
+| `AgentTuring/turing-memory-consolidator` | Recast as `substrate: [maistro-server#ADR-016, maistro-server#ADR-017]` — consolidator is the autonoetic-loop-driven decay/promotion job |
+| `AgentTuring/turing-notebook-live-vault` | Recast as `substrate: [maistro-server#ADR-011]` — vault is a Turing-specific store implementing `MemoryStore` |
+| `AgentTuring/turing-obsidian-store` | Recast as `substrate: [maistro-server#ADR-014]` — Obsidian backing implementing memory protocols |
 | `AgentTuring/epic-12-memory-v2` (stub) | Promote to engine ADR if it changes the architecture; otherwise close as duplicate |
-| `Project_mAIstro/S-008 session-summarization` | Recast as `substrate: [maistro-engine#ADR-018]` (task-record-persistence) |
-| `Project_mAIstro/S-009 episodic-memory-bridge` | Recast as `substrate: [maistro-engine#ADR-016]` |
-| `Project_mAIstro/S-032 episodic-memory` | Recast as `substrate: [maistro-engine#ADR-016]` |
-| `Project_mAIstro/S-033 memory-evolution` | Recast as `substrate: [maistro-engine#ADR-017]` |
+| `Project_mAIstro/S-008 session-summarization` | Recast as `substrate: [maistro-server#ADR-018]` (task-record-persistence) |
+| `Project_mAIstro/S-009 episodic-memory-bridge` | Recast as `substrate: [maistro-server#ADR-016]` |
+| `Project_mAIstro/S-032 episodic-memory` | Recast as `substrate: [maistro-server#ADR-016]` |
+| `Project_mAIstro/S-033 memory-evolution` | Recast as `substrate: [maistro-server#ADR-017]` |
 
 ### 4. Memory v2
 

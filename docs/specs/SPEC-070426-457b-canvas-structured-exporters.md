@@ -1,17 +1,17 @@
 ---
 id: SPEC-070426-457b
 title: "Canvas structured exporters — layer tree to editable PPTX and absolute-positioned HTML"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-062326-702b
+  - maistro-server#ADR-062326-702b
 implements:
-  - maistro-engine#ADR-070426-f2a0
+  - maistro-server#ADR-070426-f2a0
 related:
-  - maistro-engine#ADR-062326-616c
-  - maistro-engine#SPEC-070426-a22b
+  - maistro-server#ADR-062326-616c
+  - maistro-server#SPEC-070426-a22b
 supersedes: []
 blocks: []
 blocked-by: []

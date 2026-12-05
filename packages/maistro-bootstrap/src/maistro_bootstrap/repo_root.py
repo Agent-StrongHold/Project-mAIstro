@@ -1,4 +1,4 @@
-"""Locate maistro-engine monorepo root (directory containing root `docker-compose.yml`)."""
+"""Locate maistro-server monorepo root (directory containing root `docker-compose.yml`)."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import os
 from pathlib import Path
 
 
-def find_maistro_engine_root(start: Path | None = None) -> Path | None:
-    """Walk parents for `docker-compose.yml` that defines the `maistro-engine` service."""
+def find_maistro_server_root(start: Path | None = None) -> Path | None:
+    """Walk parents for `docker-compose.yml` that defines the `maistro-server` service."""
     env = os.environ.get("MAISTRO_REPO_ROOT", "").strip()
     if env:
         p = Path(env).expanduser().resolve()
@@ -28,7 +28,7 @@ def _is_engine_root(d: Path) -> bool:
         text = compose.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    if "maistro-engine:" not in text:
+    if "maistro-server:" not in text:
         return False
     pp = d / "pyproject.toml"
     if not pp.is_file():

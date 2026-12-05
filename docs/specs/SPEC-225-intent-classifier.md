@@ -1,19 +1,19 @@
 ---
 id: SPEC-225
 title: "Intent classifier: keyword/LLM-fallback/complexity pipeline and multi-intent detection"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-089
+  - maistro-server#ADR-007
+  - maistro-server#ADR-089
 implements:
-  - maistro-engine#ADR-089
+  - maistro-server#ADR-089
 related:
-  - maistro-engine#ADR-010
-  - maistro-engine#ADR-071
-  - maistro-engine#ADR-078
+  - maistro-server#ADR-010
+  - maistro-server#ADR-071
+  - maistro-server#ADR-078
 supersedes: []
 blocks: []
 blocked-by: []

@@ -35,7 +35,7 @@ For a genuinely proposed decision:
 ---
 id: ADR-MMDDYY-XXXX
 title: "<one-line title>"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: <YYYY-MM-DD>
@@ -62,7 +62,7 @@ For a decision already made:
 ---
 id: ADR-MMDDYY-XXXX
 title: "<one-line title>"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: <YYYY-MM-DD>

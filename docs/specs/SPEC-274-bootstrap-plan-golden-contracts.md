@@ -1,13 +1,13 @@
 ---
 id: SPEC-274
 title: "Bootstrap install-plan golden contracts"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-28
 substrate:
-  - maistro-engine#SPEC-180
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-180
+  - maistro-server#SPEC-205
 related: []
 implements: []
 supersedes: []

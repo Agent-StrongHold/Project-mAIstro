@@ -127,7 +127,7 @@ def test_shipped_policy_resolves_the_research_image_markdown_pdf_dependency(gate
     """The hosted container gate fails on pkg:pypi/markdown-pdf@1.5 without this row.
 
     markdown-pdf 1.5 (transitive via browser-use, shipped in
-    maistro-engine-research) carries ``License: UNKNOWN`` wheel metadata, so
+    maistro-server-research) carries ``License: UNKNOWN`` wheel metadata, so
     syft reports no license and the fail-closed gate demands a reviewed
     resolution. ``quality/*.json`` merges drop rows silently, so pin the row
     and run the real policy through the real classification path using the
@@ -140,7 +140,7 @@ def test_shipped_policy_resolves_the_research_image_markdown_pdf_dependency(gate
     assert len(rows) == 1
     unknown: list[str] = []
     record, _ = gate._component_record(
-        "maistro-engine-research",
+        "maistro-server-research",
         {
             "bom-ref": "pkg:pypi/markdown-pdf@1.5?package-id=ci-shape",
             "purl": "pkg:pypi/markdown-pdf@1.5",
@@ -1048,7 +1048,7 @@ def _run_release_step(step, tmp_path):
         "${{ steps.conductor.outputs.digest }}": "sha256:conductor",
         "${{ steps.rc_evidence.outputs.engine_digest }}": "sha256:engine",
         "${{ steps.rc_evidence.outputs.conductor_digest }}": "sha256:conductor",
-        "${{ steps.tags.outputs.maistro_engine }}": "registry.example/maistro/maistro-engine:v1.0.0",
+        "${{ steps.tags.outputs.maistro_server }}": "registry.example/maistro/maistro-server:v1.0.0",
         "${{ steps.tags.outputs.hive_conductor }}": "registry.example/maistro/hive-conductor:v1.0.0",
         "${{ secrets.GITHUB_TOKEN }}": "test-token",
         "${{ needs.guard.outputs.prerelease }}": "false",
@@ -1115,7 +1115,7 @@ def test_release_scans_quarantine_and_installed_bundle_before_promotion(tmp_path
         result = _run_release_step(step, tmp_path)
         assert result.returncode == 0, result.stdout + result.stderr
     calls = (tmp_path / "calls").read_text()
-    assert "syft registry.example/maistro/maistro-engine-rc@sha256:engine" in calls
+    assert "syft registry.example/maistro/maistro-server-rc@sha256:engine" in calls
     assert "syft registry.example/maistro/hive-conductor-rc@sha256:conductor" in calls
     assert "docker cp license-release-363:/app/frontend/dist/." in calls
     assert "syft dir:packages/hive-conductor/frontend/dist" not in calls
@@ -1126,8 +1126,8 @@ def test_release_scans_quarantine_and_installed_bundle_before_promotion(tmp_path
         assert (
             surface["components"][0]["bom_ref"] == surface["license_evidence"][0]["component_ref"]
         )
-    engine = next(s for s in inventory["surfaces"] if s["id"] == "maistro-engine")
-    assert engine["artifact"] == "registry.example/maistro/maistro-engine@sha256:engine"
+    engine = next(s for s in inventory["surfaces"] if s["id"] == "maistro-server")
+    assert engine["artifact"] == "registry.example/maistro/maistro-server@sha256:engine"
     with tarfile.open(tmp_path / "license-inventory-release.tar.gz") as archive:
         names = archive.getnames()
         assert "quality/license-policy.json" in names

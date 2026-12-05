@@ -1,19 +1,19 @@
 ---
 id: ADR-070
 title: "The Repertoire Pattern — reuse-first cascade (perform, improvise, rehearse, compose)"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-007
-  - maistro-engine#ADR-017
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-069
+  - maistro-server#ADR-007
+  - maistro-server#ADR-017
+  - maistro-server#ADR-032
+  - maistro-server#ADR-051
+  - maistro-server#ADR-068
+  - maistro-server#ADR-069
 supersedes: []
 blocks: []
 blocked-by: []
@@ -36,7 +36,7 @@ history:
 
 > **Convergence note (2026-08-19).** This ADR is marked `Implemented`, but the
 > code implementing it has no path from any process entry point — see
-> [#363](https://github.com/Agent-StrongHold/maistro-engine/issues/363). That
+> [#363](https://github.com/Agent-StrongHold/maistro-server/issues/363). That
 > is not an oversight:
 > [SPEC-258](../specs/SPEC-258-repertoire-pattern-core.md) built the generic
 > `Repertoire` protocol and `repertoire_run` cascade, and put refactoring the

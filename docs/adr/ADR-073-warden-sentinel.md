@@ -1,21 +1,21 @@
 ---
 id: ADR-073
 title: "Warden + Sentinel — threat detection and the policy decision/enforcement substrate"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-30
 substrate:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-072
+  - maistro-server#ADR-068
+  - maistro-server#ADR-072
 implements: []
 related:
-  - maistro-engine#ADR-037
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-069
-  - maistro-engine#ADR-070
-  - maistro-engine#ADR-074
+  - maistro-server#ADR-037
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-069
+  - maistro-server#ADR-070
+  - maistro-server#ADR-074
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,15 +1,15 @@
 ---
 id: SPEC-204
 title: "Partial-feature hardening — connector demo-data honesty, canary stage automation, base-node contract"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-09
 substrate:
-  - maistro-engine#ADR-039
+  - maistro-server#ADR-039
 implements: []
 related:
-  - maistro-engine#SPEC-005
+  - maistro-server#SPEC-005
 supersedes: []
 blocks: []
 blocked-by: []

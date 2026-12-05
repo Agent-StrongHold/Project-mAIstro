@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-2642
 title: Node metrics are measured or absent, and the ingest that reads them has a caller
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,9 +14,9 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-a91e
+  - maistro-server#ADR-083026-a91e
 implements:
-  - maistro-engine#ADR-083026-a91e
+  - maistro-server#ADR-083026-a91e
 related: []
 supersedes: []
 superseded-by: []

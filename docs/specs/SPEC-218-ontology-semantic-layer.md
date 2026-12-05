@@ -1,16 +1,16 @@
 ---
 id: SPEC-218
 title: "Ontology v1.0: Semantic facet types, registry, and InMemoryOntology"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-005
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-036
+  - maistro-server#ADR-005
+  - maistro-server#ADR-031
+  - maistro-server#ADR-036
 implements:
-  - maistro-engine#ADR-036
+  - maistro-server#ADR-036
 related: []
 supersedes: []
 blocks: []

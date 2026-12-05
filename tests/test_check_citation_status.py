@@ -49,7 +49,7 @@ def _doc(
     payload = {
         "id": doc_id,
         "title": f"Doc {doc_id}",
-        "repo": "maistro-engine",
+        "repo": "maistro-server",
         "kind": kind,
         "status": status.value,
         "created": "2026-01-01",
@@ -69,7 +69,7 @@ def _doc(
 
 
 def _ref(doc_id: str) -> str:
-    return f"maistro-engine#{doc_id}"
+    return f"maistro-server#{doc_id}"
 
 
 # --- the rule, across the status combinations --------------------------------
@@ -575,7 +575,7 @@ def test_matrix_relation_does_not_exempt_unqualified_neighbor(
         assert target_status.value in problems[0].reason
         assert module.main([]) == 1
         output = capsys.readouterr().out
-        assert "matrix#Demo.governing -> maistro-engine#ADR-003" in output
+        assert "matrix#Demo.governing -> maistro-server#ADR-003" in output
         if target_status is Status.SUPERSEDED:
             assert "ADR-004" in output
 

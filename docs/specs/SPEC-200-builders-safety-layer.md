@@ -1,20 +1,20 @@
 ---
 id: SPEC-200
 title: Builders Safety Layer — execution contexts + ephemeral workspace
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-06-03
 accepted: 2026-06-03
 implemented: 2026-06-03
 substrate:
-  - maistro-engine#ADR-038
+  - maistro-server#ADR-038
 implements: []
 related:
-  - maistro-engine#SPEC-201
-  - maistro-engine#ADR-095
-  - maistro-engine#ADR-049
-  - maistro-engine#SPEC-190
+  - maistro-server#SPEC-201
+  - maistro-server#ADR-095
+  - maistro-server#ADR-049
+  - maistro-server#SPEC-190
 contracts:
   - boundary
   - behavioral

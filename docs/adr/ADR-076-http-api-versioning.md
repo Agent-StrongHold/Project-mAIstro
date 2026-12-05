@@ -1,7 +1,7 @@
 ---
 id: ADR-076
 title: "HTTP API Versioning via content negotiation"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Implemented
 accepted: 2026-06-10
@@ -10,8 +10,8 @@ implemented: 2026-10-01
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-059
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-059
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []

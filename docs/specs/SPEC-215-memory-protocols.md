@@ -1,19 +1,19 @@
 ---
 id: SPEC-215
 title: "Memory store protocols: LearningStore, EpisodicStore, OutcomeStore"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-013
-  - maistro-engine#ADR-014
+  - maistro-server#ADR-013
+  - maistro-server#ADR-014
 implements:
-  - maistro-engine#ADR-014
+  - maistro-server#ADR-014
 related:
-  - maistro-engine#SPEC-214
-  - maistro-engine#SPEC-216
-  - maistro-engine#SPEC-217
+  - maistro-server#SPEC-214
+  - maistro-server#SPEC-216
+  - maistro-server#SPEC-217
 supersedes: []
 blocks: []
 blocked-by: []

@@ -4,7 +4,7 @@ via the LLM gateway. Replaces the v0 `web_search_background` stub.
 PAT/key isolation: browser-use's LLM client is configured against the
 same LLM gateway as PM agents; the user's virtual key (LITELLM_*)
 travels in headers, not env-baked. The Chromium binary is baked into
-the maistro-engine image (Dockerfile additions, Day 4) so this tool is
+the maistro-server image (Dockerfile additions, Day 4) so this tool is
 in-process — no sidecar.
 
 Headless by default; pass `headless=False` only in dev. Google CAPTCHAs

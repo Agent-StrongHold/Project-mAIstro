@@ -12,7 +12,7 @@
 #
 # Suggested profile names (align with maistro-install / resolver-matrix.md):
 #   data            — postgres only (migrations, local DB)
-#   engine          — postgres + maistro-engine API
+#   engine          — postgres + maistro-server API
 #   llm             — litellm (often with data)
 #   observability   — langfuse (often with data)
 #   webui           — open-webui (depends on engine)

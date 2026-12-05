@@ -1,15 +1,15 @@
 ---
 id: SPEC-062126-971d
 title: "Shared widget/chat tool-call protocol and cached Airtable data plane"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: In Progress
 created: 2026-06-21
 substrate: []
-related: [maistro-engine#SPEC-205]
+related: [maistro-server#SPEC-205]
 implements: []
 supersedes:
-  - maistro-engine#SPEC-070126-b2e4
+  - maistro-server#SPEC-070126-b2e4
 blocks: []
 blocked-by: []
 contracts:

@@ -1,20 +1,20 @@
 ---
 id: SPEC-193
 title: Slot-aware local inference gateway
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-02
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-094
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-094
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#SPEC-194
-  - maistro-engine#SPEC-195
-  - maistro-engine#ADR-091
+  - maistro-server#SPEC-194
+  - maistro-server#SPEC-195
+  - maistro-server#ADR-091
 contracts: []
 tests: []
 layer: Foundation

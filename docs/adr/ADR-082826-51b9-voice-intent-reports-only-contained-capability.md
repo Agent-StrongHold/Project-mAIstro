@@ -1,7 +1,7 @@
 ---
 id: ADR-082826-51b9
 title: "Voice intent reports only the capability containment actually leaves it"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-28

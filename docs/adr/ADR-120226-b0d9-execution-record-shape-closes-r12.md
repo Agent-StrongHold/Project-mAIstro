@@ -1,7 +1,7 @@
 ---
 id: ADR-120226-b0d9
 title: "An execution record is refused by shape, not by name: closing SPEC R12's residue"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-12-02
@@ -9,12 +9,12 @@ history:
   - status: Proposed
     date: 2026-12-02
 substrate:
-  - maistro-engine#ADR-081226-bb3a
+  - maistro-server#ADR-081226-bb3a
 implements:
-  - maistro-engine#SPEC-081226-bb3a
+  - maistro-server#SPEC-081226-bb3a
 related:
-  - maistro-engine#ADR-082926-d0dc
-  - maistro-engine#ADR-082926-65bf
+  - maistro-server#ADR-082926-d0dc
+  - maistro-server#ADR-082926-65bf
 supersedes: []
 superseded-by: []
 blocks: []

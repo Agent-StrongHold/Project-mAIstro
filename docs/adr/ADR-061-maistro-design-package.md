@@ -1,17 +1,17 @@
 ---
 id: ADR-061
 title: "maistro-design — composable design skills + design systems package"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-29
 substrate:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-041
+  - maistro-server#ADR-019
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-041
 related:
-  - maistro-engine#ADR-033
+  - maistro-server#ADR-033
 implements: []
 supersedes: []
 blocks: []

@@ -19,8 +19,8 @@ previous round's claim.
 |---|---|---|
 | `hive-conductor:pr-cr1373-reval` | `--build-arg VITE_POC_MODE=pm --build-arg VITE_BASE_PATH=/pm/ --no-cache-filter runtime-apt` | 3.13.18 |
 | `hive-conductor-observability:pr-cr1373-reval` | `+ --build-arg INSTALL_OBSERVABILITY=1` | 3.13.18 |
-| `maistro-engine:pr-cr1373-reval` | `--no-cache-filter runtime-apt` | 3.13.18 |
-| `maistro-engine-research:pr-cr1373-reval` | `--no-cache-filter production-apt` | 3.12.16 |
+| `maistro-server:pr-cr1373-reval` | `--no-cache-filter runtime-apt` | 3.13.18 |
+| `maistro-server-research:pr-cr1373-reval` | `--no-cache-filter production-apt` | 3.12.16 |
 | `maistro-rsi-runner:pr-cr1373-reval` | `--no-cache-filter runtime-apt` | 3.12.16 |
 
 Base pins re-verified live against Docker Hub before trusting the builds:
@@ -35,7 +35,7 @@ repair refreshed, and `scripts/check-image-pins.py` exits 0 over the tree.
 
 - trivy **0.73.0** `image --severity HIGH,CRITICAL --ignore-unfixed
   --exit-code 1 --ignorefile .trivyignore.yaml` exits **0** on
-  hive-conductor, maistro-engine, maistro-engine-research and
+  hive-conductor, maistro-server, maistro-server-research and
   maistro-rsi-runner.
 - grype **0.116.0** `<image> --fail-on high --only-fixed --output table`
   exits **0** on the same four. No HIGH finding with a published fix

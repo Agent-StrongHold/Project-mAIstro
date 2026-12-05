@@ -1,7 +1,7 @@
 ---
 id: SPEC-081426-1f7c
 title: ExecutionRuntime Contract
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-14
@@ -13,12 +13,12 @@ history:
   - status: AC Defined
     date: 2026-08-14
 substrate:
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-081426-1f7c
 implements:
-  - maistro-engine#ADR-081426-1f7c
+  - maistro-server#ADR-081426-1f7c
 related:
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-69ee
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-69ee
 supersedes: []
 superseded-by: []
 blocks: []

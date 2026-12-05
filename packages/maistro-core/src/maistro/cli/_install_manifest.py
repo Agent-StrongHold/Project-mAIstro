@@ -47,8 +47,16 @@ InstallSurface = Literal["curl", "checkout", "package", "container"]
 #: Standard install parent (mirrors get.sh's ``LEGACY_DIR`` / default target).
 DEFAULT_INSTALL_PARENT = Path("~/.maistro").expanduser()
 
-#: The default curl-install root: ``~/.maistro/maistro-engine``.
-DEFAULT_SOURCE_INSTALL_DIR = DEFAULT_INSTALL_PARENT / "maistro-engine"
+#: The default curl-install root: ``~/.maistro/maistro-server``.
+DEFAULT_SOURCE_INSTALL_DIR = DEFAULT_INSTALL_PARENT / "maistro-server"
+
+#: Where every pre-rename (#2672) curl install keeps living: get.sh's
+#: ``adopt_renamed_install`` deliberately does NOT move those checkouts (the
+#: compose project name — and with it the named volumes — derives from the
+#: directory name), so discovery must still recognize the legacy path.
+PREVIOUS_SOURCE_INSTALL_DIR = (
+    DEFAULT_INSTALL_PARENT / "maistro-engine"  # legacy-name: maistro-engine
+)
 
 #: Subdirectory (relative to the install root) holding the plan + manifest.
 PLAN_SUBDIR = ".maistro-install"
@@ -58,7 +66,7 @@ ARCHIVE_MARKER = ".maistro-archive-install"
 
 #: Services that carry ``build:`` keys in the root compose and are published
 #: as images — the artifacts ``maistro upgrade`` rebuilds or pulls.
-IMAGE_SERVICES: tuple[str, ...] = ("maistro-engine", "hive-conductor")
+IMAGE_SERVICES: tuple[str, ...] = ("maistro-server", "hive-conductor")
 
 #: Default registry the image_pull compose pins to.
 DEFAULT_IMAGE_REPOSITORY = "ghcr.io/agent-stronghold"
@@ -190,7 +198,7 @@ def detect_install_type(root: Path) -> InstallType | None:
 
 
 def is_engine_checkout(root: Path) -> bool:
-    """True when ``root`` is a maistro-engine checkout (for parent-walk discovery)."""
+    """True when ``root`` is a maistro-server checkout (for parent-walk discovery)."""
     compose = root / "docker-compose.yml"
     if not compose.is_file():
         return False
@@ -198,7 +206,7 @@ def is_engine_checkout(root: Path) -> bool:
         text = compose.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return False
-    if "maistro-engine:" not in text:
+    if "maistro-server:" not in text:
         return False
     pyproject = root / "pyproject.toml"
     if not pyproject.is_file():
@@ -310,9 +318,13 @@ def locate_install_root(
         if is_engine_checkout(directory):
             return directory, None
 
-    # 3) The default curl-install location (~/.maistro/maistro-engine).
-    if DEFAULT_SOURCE_INSTALL_DIR.is_dir():
-        return DEFAULT_SOURCE_INSTALL_DIR, load_manifest(DEFAULT_SOURCE_INSTALL_DIR)
+    # 3) The default curl-install location — the new default
+    #    (~/.maistro/maistro-server), then the pre-rename default
+    #    (~/.maistro/maistro-engine) where adopt_renamed_install keeps older  # legacy-name: maistro-engine
+    #    installs updating in place.
+    for default_dir in (DEFAULT_SOURCE_INSTALL_DIR, PREVIOUS_SOURCE_INSTALL_DIR):
+        if default_dir.is_dir():
+            return default_dir, load_manifest(default_dir)
 
     # 4) A packaged or containerized install records a manifest in ~/.maistro.
     packaged = DEFAULT_INSTALL_PARENT / MANIFEST_FILENAME

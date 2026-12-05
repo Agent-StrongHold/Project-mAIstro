@@ -1,20 +1,20 @@
 ---
 id: ADR-053
 title: Recipe overlay composition — engine simple + product overlay
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-006
-  - maistro-engine#ADR-035
-  - maistro-engine#ADR-031
+  - maistro-server#ADR-006
+  - maistro-server#ADR-035
+  - maistro-server#ADR-031
 implements: []
 related:
-  - maistro-engine#ADR-050
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-054
+  - maistro-server#ADR-050
+  - maistro-server#ADR-051
+  - maistro-server#ADR-054
 supersedes: []
 blocks: []
 blocked-by: []

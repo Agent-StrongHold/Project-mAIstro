@@ -1,14 +1,14 @@
 ---
 id: SPEC-015
 title: "Hyperagent Graph Runtime — the conductor is a self-improving graph of AgentSpec nodes"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-009
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-009
+  - maistro-server#ADR-028
+  - maistro-server#ADR-024
 implements: []
 related: []
 supersedes: []

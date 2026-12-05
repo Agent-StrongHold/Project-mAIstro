@@ -10,7 +10,7 @@ images (#346 "built, boot/smoke-tested as applicable").
 The originally added smoke steps never ran: both failed against locally
 built images, so they would have been red required checks, not coverage.
 
-- `maistro-engine-research`: `docker run ... chromium --version` — exit 127,
+- `maistro-server-research`: `docker run ... chromium --version` — exit 127,
   `chromium: executable file not found in $PATH`. `python -m playwright
   install chromium` puts the browser under `PLAYWRIGHT_BROWSERS_PATH`
   (`/opt/playwright/chromium-*/chrome-linux*/chrome`), never on PATH.
@@ -24,7 +24,7 @@ built images, so they would have been red required checks, not coverage.
 
 ## The corrected smokes (both executed against the built images, 2026-10-18)
 
-- `maistro-engine-research`: resolves the Chromium path through Playwright
+- `maistro-server-research`: resolves the Chromium path through Playwright
   (`p.chromium.executable_path`) and executes it with `--version`
   (`check=True`). Proves Playwright is installed, the browser it expects
   exists at the configured path, and the Chromium shared-library layer
@@ -38,7 +38,7 @@ built images, so they would have been red required checks, not coverage.
 ## Build evidence
 
 `docker build -f Dockerfile.rsi-runner -t maistro-rsi-runner:ci .` and
-`docker build -f Dockerfile.research -t maistro-engine-research:ci .` both
+`docker build -f Dockerfile.research -t maistro-server-research:ci .` both
 succeeded locally (BuildKit, docker 29.1.3) before the smokes ran; the
 failed probes above were reproduced against exactly those images.
 
@@ -52,12 +52,12 @@ A second attempt rebuilt all three images from the checked-out tree at head
 `7c3f390a1` under fresh `:verify-346` tags (prior `:ci` tags left untouched)
 and re-ran the evidence rather than trusting the round above:
 
-- `docker build -f Dockerfile.research -t maistro-engine-research:verify-346 .`
+- `docker build -f Dockerfile.research -t maistro-server-research:verify-346 .`
   -> exit 0; research smoke verbatim -> `Google Chrome for Testing
   156.0.8078.4`, exit 0.
 - `docker build -f Dockerfile.rsi-runner -t maistro-rsi-runner:verify-346 .`
   -> exit 0; rsi-runner smoke verbatim -> `rsi runtime imports ok`, exit 0.
-- `docker build -f Dockerfile -t maistro-engine:verify-346 .` -> exit 0; the
+- `docker build -f Dockerfile -t maistro-server:verify-346 .` -> exit 0; the
   full `Boot the shipped engine image` step (extracted verbatim from ci.yml)
   executed against pgvector/pg18: liveness, readiness, alembic revision
   assertion and the second-boot recreated-cluster check all passed, exit 0.
@@ -190,14 +190,14 @@ Executed locally against the converged tree (docker 29.1.3):
 
 - `scripts/prepull-base-images.sh Dockerfile` -> digest-pinned bases
   fetched; `scripts/buildx-build-retry.sh -- -f Dockerfile -t
-  maistro-engine:verify-346 --load .` -> exit 0.
+  maistro-server:verify-346 --load .` -> exit 0.
 - `scripts/check-image-lock-reconciliation.py --image
-  maistro-engine:verify-346 --expected-file <uv export --locked --package
+  maistro-server:verify-346 --expected-file <uv export --locked --package
   maistro-server --extra image ...>` (security.yml:464-471 verbatim) ->
-  "OK: maistro-engine:verify-346 ships exactly the locked set (128
+  "OK: maistro-server:verify-346 ships exactly the locked set (128
   distributions, incl. 3 workspace member(s))", exit 0.
 - `MAISTRO_SMOKE_PORT=18000 scripts/smoke-engine-canvas.sh
-  maistro-engine:verify-346` -> PASS, exit 0 (port 8000 is held on this
+  maistro-server:verify-346` -> PASS, exit 0 (port 8000 is held on this
   host by the rootless-docker forwarder — environment, not image): content-
   only import probe reports `maistro-canvas 0.9.0 PgCanvasStore`; the
   Canvas-less control image FAILS the same probe; PostgreSQL 18 volume

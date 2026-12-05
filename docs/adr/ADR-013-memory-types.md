@@ -1,12 +1,12 @@
 ---
 id: ADR-013
 title: "Memory types — Learning, EpisodicMemory, Outcome, scopes, tiers"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related: []
 supersedes: []
@@ -35,7 +35,7 @@ history:
 
 ## Context
 
-maistro-engine has no multi-tier memory types. Stronghold defines `Learning` (self-improving correction), `EpisodicMemory` (7-tier weighted memory), `Outcome` (request outcome), plus `MemoryTier`, `MemoryScope`, and `WEIGHT_BOUNDS`.
+maistro-server has no multi-tier memory types. Stronghold defines `Learning` (self-improving correction), `EpisodicMemory` (7-tier weighted memory), `Outcome` (request outcome), plus `MemoryTier`, `MemoryScope`, and `WEIGHT_BOUNDS`.
 
 ## Decision
 

@@ -18,11 +18,11 @@ builds to rule that out. All evidence below is first-hand at this head.
 - `uv run pytest tests/test_image_lock_contract.py
   tests/test_distribution_contract.py tests/test_dependency_namespaces.py
   tests/test_engine_canvas_packaging.py` → 107 passed, 3 skipped (the skips
-  are the MAISTRO_ENGINE_IMAGE-gated artifact tests).
+  are the MAISTRO_SERVER_IMAGE-gated artifact tests).
 - `uv lock --check` clean (468 packages); `uv export --locked` succeeds for
   all four image contracts with hashes on every pin.
 - Four real image builds at this head, all green:
-  `maistro-engine:verify-000f08f0e` (engine builder smoke `import
+  `maistro-server:verify-000f08f0e` (engine builder smoke `import
   maistro_server.main` passed post-merge), `maistro-research:verify-000f08f0e`
   (cp312 + browser extra, 146 hash-verified packages), `hive-conductor:
   verify-000f08f0e` (identity smoke: bip-utils=2.12.2, msgpack=1.2.3,

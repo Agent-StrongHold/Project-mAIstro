@@ -1,20 +1,20 @@
 ---
 id: ADR-101826-c3f1
 title: "WebAuthn verification adapter — py_webauthn (`webauthn` 3.0.1) as the candidate verifier for Hybrid Leg 1"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-10-18
 substrate:
-  - maistro-engine#ADR-090726-9a4e
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-039
+  - maistro-server#ADR-090726-9a4e
+  - maistro-server#ADR-068
+  - maistro-server#ADR-039
 implements: []
 related:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-083026-6c72
-  - maistro-engine#ADR-081226-6b46
+  - maistro-server#ADR-024
+  - maistro-server#ADR-022
+  - maistro-server#ADR-083026-6c72
+  - maistro-server#ADR-081226-6b46
 supersedes: []
 blocks: []
 blocked-by: []
@@ -73,7 +73,7 @@ imports the library directly.
 
 ### Why this library (ADR-039 §3 maintainer-signal gate)
 
-`maistro-engine` is a substrate repo under ADR-039 §1: new imports must
+`maistro-server` is a substrate repo under ADR-039 §1: new imports must
 satisfy stronghold's bar, and ADR-039 §3's gate is exactly the evidence this
 contract records. Evaluated against the published 3.0.1 artifact
 (inspection date 2026-10-18):

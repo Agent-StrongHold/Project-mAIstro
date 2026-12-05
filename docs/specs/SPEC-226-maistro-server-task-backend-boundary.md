@@ -1,14 +1,14 @@
 ---
 id: SPEC-226
 title: "Hive task backend boundary: MaistroServerTaskBackend replaces direct TaskRunner construction"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-096
+  - maistro-server#ADR-096
 implements:
-  - maistro-engine#ADR-096
+  - maistro-server#ADR-096
 related: []
 supersedes: []
 blocks: []

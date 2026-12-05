@@ -56,7 +56,7 @@ place:
   `tests/migrations/test_event_schema_agreement.py` 5 passed.
 - strike ladder (PG17) → `test_strike_tracker_conformance.py` 40 passed.
 - `scripts/verify-wheel-imports.py --dist dist/ --python 3.12` → all 12 wheels import from a clean venv.
-- `docker build -f Dockerfile -t maistro-engine:test .` → OK; `scripts/smoke-engine-canvas.sh maistro-engine:test` → **PASS**
+- `docker build -f Dockerfile -t maistro-server:test .` → OK; `scripts/smoke-engine-canvas.sh maistro-server:test` → **PASS**
   (run with `MAISTRO_SMOKE_PORT=18000`; host port 8000 was already taken on this machine — environmental, not a code fault).
 
 **Negative control:** restoring the pre-merge `pg_audit.py` from `c2e7c2cba`

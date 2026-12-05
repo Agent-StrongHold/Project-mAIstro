@@ -1,15 +1,15 @@
 ---
 id: SPEC-282
 title: "Self-generated curriculum with independent validity gates"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-10-01
 substrate:
-  - maistro-engine#SPEC-202
+  - maistro-server#SPEC-202
 related: []
 implements:
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-088
 supersedes: []
 blocks: []
 blocked-by: []

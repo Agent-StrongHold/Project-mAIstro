@@ -1,13 +1,13 @@
 ---
 id: SPEC-233
 title: "Registry Layer enum: 14-member taxonomy (ADR-031 base + ADR-098 extension)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate: []
 implements:
-  - maistro-engine#ADR-098
+  - maistro-server#ADR-098
 related: []
 supersedes: []
 blocks: []

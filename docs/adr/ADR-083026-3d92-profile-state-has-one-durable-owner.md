@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-3d92
 title: "Profile state has one durable owner, and no acknowledged write reaches nothing"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,8 +12,8 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-082926-0b72
-  - maistro-engine#ADR-082926-3b80
+  - maistro-server#ADR-082926-0b72
+  - maistro-server#ADR-082926-3b80
 implements: []
 related: []
 supersedes: []

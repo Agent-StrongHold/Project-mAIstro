@@ -1,19 +1,19 @@
 ---
 id: SPEC-070626-a675
 title: "Networking substrate protocol, did:web resolution, and two concrete substrate implementations"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-06
 substrate:
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-029
+  - maistro-server#ADR-024
+  - maistro-server#ADR-029
 implements:
-  - maistro-engine#ADR-029
+  - maistro-server#ADR-029
 related:
-  - maistro-engine#ADR-026
-  - maistro-engine#SPEC-016
-  - maistro-engine#SPEC-070626-4ec8
+  - maistro-server#ADR-026
+  - maistro-server#SPEC-016
+  - maistro-server#SPEC-070626-4ec8
 supersedes: []
 blocks: []
 blocked-by: []

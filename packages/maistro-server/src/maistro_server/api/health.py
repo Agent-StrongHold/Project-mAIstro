@@ -325,7 +325,7 @@ async def readiness(
         DetailedHealthResponse(
             status="ok" if all_ok else "degraded",
             uptime_seconds=round(uptime, 1),
-            service="maistro-engine",
+            service="maistro-server",
             version=request.app.version,
             checks=checks,
             effective_resource_policy=settings.effective_resource_policy().as_dict(),

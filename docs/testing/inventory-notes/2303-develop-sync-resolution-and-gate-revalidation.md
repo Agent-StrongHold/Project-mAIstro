@@ -61,7 +61,7 @@ the merge.
 
 `security.yml`'s "Container scan + SBOM + cosign" builds and scans five images:
 hive-conductor, hive-conductor-observability (both `packages/hive-conductor/Dockerfile`),
-maistro-engine (`Dockerfile`), maistro-engine-research (`Dockerfile.research`),
+maistro-server (`Dockerfile`), maistro-server-research (`Dockerfile.research`),
 maistro-rsi-runner (`Dockerfile.rsi-runner`). It does **not** build or scan the
 playwright e2e image this PR bumps. On the merged tree every one of those
 inputs — all five Dockerfiles, `uv.lock`, `pyproject.toml`, `.trivyignore.yaml`,

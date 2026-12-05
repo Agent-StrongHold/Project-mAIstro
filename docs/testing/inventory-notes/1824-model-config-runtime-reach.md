@@ -313,7 +313,7 @@ Post-merge validation, all on the merged tree:
   worktree clean). `check-suite-inventory.py` → ok, 21 suites.
 - Compose rendering (`docker compose config` with required install vars
   set): an external-key stack renders `LITELLM_API_KEY`/`LITELLM_PROXY_KEY`
-  = the external key on **both** `hive-conductor` and `maistro-engine`, and
+  = the external key on **both** `hive-conductor` and `maistro-server`, and
   `MAISTRO_LLM_API_KEY` on the conductor; a bundled-only stack derives both
   services' `LITELLM_API_KEY` from `LITELLM_MASTER_KEY` with
   `MAISTRO_LLM_API_KEY` empty — the two compositions the issue's

@@ -1,12 +1,12 @@
 ---
 id: ADR-011
 title: Memory engine + session factory wiring
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related: []
 supersedes: []

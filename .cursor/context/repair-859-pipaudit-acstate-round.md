@@ -43,7 +43,7 @@ Reproduced with the workflow's exact steps
 Fixed versions exist → upgrade, never ALLOWED (the gate's own rule). Both are
 transitive test-tool deps (`gitpython ← cosmic-ray`, `graphql-core ← moto`;
 neither ships in any image — verified `importlib.util.find_spec` inside the
-built maistro-engine image returns None for both). Repair is lock-only:
+built maistro-server image returns None for both). Repair is lock-only:
 
     uv lock --upgrade-package gitpython --upgrade-package graphql-core
     → gitpython 3.1.62→3.2.1, graphql-core 3.2.11→3.3.0; uv sync --locked --all-extras
@@ -59,7 +59,7 @@ resolves the pinned base
 digest), and the built image scans clean:
 
     trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed \
-      --ignorefile .trivyignore.yaml maistro-engine:pr-859-local
+      --ignorefile .trivyignore.yaml maistro-server:pr-859-local
     → 0 findings, exit 0; in-image libexpat1 2.5.0-1+deb12u5
 
 Supporting gates re-run: `scripts/check-image-pins.py` ok (8 pins / 10

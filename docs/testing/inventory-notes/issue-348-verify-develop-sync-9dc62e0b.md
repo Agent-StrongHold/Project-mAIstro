@@ -45,12 +45,12 @@ distribution counts from the prior round's evidence are stale at this tip:
   `maistro-server --extra observability --extra browser` (315 pins),
   hive-conductor (67 pins), sbx `maistro-workspace -package ... -package`
   (208 pins). A lock/pyproject drift would make `--locked` red here first.
-- `maistro-engine:test` built green from `Dockerfile` at `9dc62e0b` (uv
+- `maistro-server:test` built green from `Dockerfile` at `9dc62e0b` (uv
   export `--require-hashes` install + `uv pip check` + builder smoke
   `import maistro_server.main` green → the `image` extra, identity included,
   is installed).
 - `check-image-lock-reconciliation.py` against the built engine image:
-  `OK: maistro-engine:test ships exactly the locked set (127 distributions,
+  `OK: maistro-server:test ships exactly the locked set (127 distributions,
   incl. 3 workspace member(s))`.
 - `check-image-lock-reconciliation.py` against the built
   `maistro-rsi-runner:test` (the image the develop-sync repair targeted):
@@ -75,13 +75,13 @@ distribution counts from the prior round's evidence are stale at this tip:
   tracked exclusion — `extensions/` is carried into every production context).
 - `scripts/check-image-inventory.py`: ok (9 Dockerfiles inventoried).
 - pytest `tests/test_image_lock_contract.py tests/test_distribution_contract.py
-  tests/test_engine_canvas_packaging.py` with `MAISTRO_ENGINE_IMAGE=maistro-engine:test`:
+  tests/test_engine_canvas_packaging.py` with `MAISTRO_SERVER_IMAGE=maistro-server:test`:
   6 passed, 1 skipped (the skip is the opt-in full `pg18`+pgvector boot smoke
-  behind `MAISTRO_ENGINE_IMAGE_SMOKE`); the skipped tests are `maistro-engine`
+  behind `MAISTRO_SERVER_IMAGE_SMOKE`); the skipped tests are `maistro-server`
   image-dependent and were active here. The artifact-level #1825 proof — the
   built image alone imports `maistro_canvas.canvas.store.PgCanvasStore` with
   no network/mounts/PYTHONPATH, and the Canvas-less control fails the probe —
-  passes against `maistro-engine:test`.
+  passes against `maistro-server:test`.
 
 ## Residual
 
@@ -127,10 +127,10 @@ tests/test_ci_quality_split.py` → 171 passed. No test was added or removed;
 
 ### Fresh-build acceptance evidence (docker 29.1.3)
 
-- `docker build --no-cache -f Dockerfile -t maistro-engine:verify-r .` → exit 0.
+- `docker build --no-cache -f Dockerfile -t maistro-server:verify-r .` → exit 0.
 - `uv export --locked --package maistro-server --extra image --no-dev
   --no-emit-workspace` (1446 hashed pins) and
-  `check-image-lock-reconciliation.py` → `OK: maistro-engine:verify-r ships
+  `check-image-lock-reconciliation.py` → `OK: maistro-server:verify-r ships
   exactly the locked set (127 distributions, incl. 3 workspace member(s))`.
 - `docker build --no-cache -f Dockerfile.rsi-runner -t
   maistro-rsi-runner:verify-r .` → exit 0; reconciliation against
@@ -143,7 +143,7 @@ tests/test_ci_quality_split.py` → 171 passed. No test was added or removed;
   ("Computed: sha256:2f6da… ∉ expected"). (Corrupting one of two hashes
   correctly still installs — the other platform hash matches; both must go.)
 - AC-5 locally emulated: dependency manifests dumped from the prior round's
-  `maistro-engine:test` and the fresh `maistro-engine:verify-r` (two
+  `maistro-server:test` and the fresh `maistro-server:verify-r` (two
   independent builds of the same commit) are byte-identical (127 lines).
 - AC-6: all 12 workspace member wheels built to /tmp/348-dist and
   `verify-wheel-imports.py --python 3.12 --mode bare` → "All wheels import

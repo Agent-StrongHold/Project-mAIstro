@@ -1,13 +1,13 @@
 ---
 id: ADR-066
 title: P1 Resilience and Control
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-05-20
 substrate:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-038
+  - maistro-server#ADR-062
 implements: []
 related: []
 supersedes: []

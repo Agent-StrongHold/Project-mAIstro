@@ -1,7 +1,7 @@
 ---
 id: ADR-096
 title: "Hive Conductor / maistro-server boundary"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-06-10

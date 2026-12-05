@@ -1,7 +1,7 @@
 [project]
 name = "maistro-formal-models"
 version = "0.1.0"
-description = "Machine-checkable security models for Maistro Engine (Hypothesis stateful property tests)"
+description = "Machine-checkable security models for Maistro Server (Hypothesis stateful property tests)"
 requires-python = ">=3.12"
 # No license-files here: this project is installed only for its dependencies
 # (packages = [] below) and is never distributed, so there is no wheel to carry

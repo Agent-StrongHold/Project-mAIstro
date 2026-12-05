@@ -1,15 +1,15 @@
 ---
 id: SPEC-276
 title: "Adapter port and protocol ownership classification"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-28
 substrate:
-  - maistro-engine#SPEC-205
+  - maistro-server#SPEC-205
 related:
-  - maistro-engine#SPEC-264
-  - maistro-engine#SPEC-271
+  - maistro-server#SPEC-264
+  - maistro-server#SPEC-271
 implements: []
 supersedes: []
 blocks: []

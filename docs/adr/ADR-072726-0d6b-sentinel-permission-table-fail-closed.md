@@ -1,7 +1,7 @@
 ---
 id: ADR-072726-0d6b
 title: "Sentinel permission table: fail-closed default"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-07-27

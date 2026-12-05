@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-2844
 title: Attempt typed output serialization
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,12 +14,12 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 implements:
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-081226-a66b
 related:
-  - maistro-engine#ADR-081226-69ee
-  - maistro-engine#ADR-062
+  - maistro-server#ADR-081226-69ee
+  - maistro-server#ADR-062
 supersedes: []
 superseded-by: []
 blocks: []

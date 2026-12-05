@@ -1,18 +1,18 @@
 ---
 id: ADR-070426-9f47
 title: Autonoetic self-model threat model and guardrail invariants (maistro-turing)
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-072
-  - maistro-engine#ADR-073
+  - maistro-server#ADR-072
+  - maistro-server#ADR-073
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-064
-  - maistro-engine#ADR-055
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-019
+  - maistro-server#ADR-064
+  - maistro-server#ADR-055
+  - maistro-server#ADR-068
 implements: []
 supersedes: []
 blocks: []

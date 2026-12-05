@@ -1,20 +1,20 @@
 ---
 id: ADR-020
 title: 'Setup Wizard — Browser-first install ceremony'
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 accepted: 2026-06-10
 created: 2026-05-07
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-026
-  - maistro-engine#ADR-028
-  - maistro-engine#ADR-029
+  - maistro-server#ADR-021
+  - maistro-server#ADR-026
+  - maistro-server#ADR-028
+  - maistro-server#ADR-029
 implements: []
 related:
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-023
+  - maistro-server#ADR-022
+  - maistro-server#ADR-023
 supersedes: []
 blocks: []
 blocked-by: []
@@ -40,7 +40,7 @@ history:
 
 ## Context
 
-Fresh-install onboarding is the conversion moment. Every other subsystem in maistro-engine exists to support an operator going from `curl install.sh | sh` to a working conductor. If the wizard is bad, none of the other architectural choices reach a user.
+Fresh-install onboarding is the conversion moment. Every other subsystem in maistro-server exists to support an operator going from `curl install.sh | sh` to a working conductor. If the wizard is bad, none of the other architectural choices reach a user.
 
 The wizard must:
 - Run in the browser with CLI fallback for headless installs
@@ -122,7 +122,7 @@ class SetupWizard:
 
 ## Source references
 
-- `~/maistro-engine/specs/infra/S-139-setup-wizard.md` — full 269-line spec
+- `~/maistro-server/specs/infra/S-139-setup-wizard.md` — full 269-line spec
 - Cross-references: S-016 (Console), S-138 (browser host), S-141 (vault), S-142 (privilege separation → ADR-028), S-147 (signed binaries), S-149 (seed → ADR-021), S-150 (hardware signing → ADR-022), S-151 (crypto → ADR-023), S-153 (substrate → ADR-029), S-155 (TLS → ADR-026)
 
 ## Links

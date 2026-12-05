@@ -14,14 +14,14 @@ def _valid_dict() -> dict[str, Any]:
     return {
         "id": "ADR-030",
         "title": "Four-Repo Governance",
-        "repo": "maistro-engine",
+        "repo": "maistro-server",
         "kind": "adr",
         "status": "Accepted",
         "created": "2026-05-07",
         "accepted": "2026-05-07",
-        "substrate": ["maistro-engine#ADR-019"],
+        "substrate": ["maistro-server#ADR-019"],
         "implements": [],
-        "related": ["maistro-engine#ADR-031"],
+        "related": ["maistro-server#ADR-031"],
         "supersedes": [],
         "blocks": [],
         "blocked-by": [],
@@ -36,7 +36,7 @@ def test_valid_front_matter_parses() -> None:
     fm = FrontMatter.model_validate(_valid_dict())
     assert fm.id == "ADR-030"
     assert fm.status is Status.ACCEPTED
-    assert fm.substrate == ["maistro-engine#ADR-019"]
+    assert fm.substrate == ["maistro-server#ADR-019"]
 
 
 def test_id_must_match_pattern() -> None:
@@ -65,7 +65,7 @@ def test_invalid_reference_rejected() -> None:
 
 
 def test_reference_with_lowercase_id_rejected() -> None:
-    bad = _valid_dict() | {"substrate": ["maistro-engine#adr-001"]}
+    bad = _valid_dict() | {"substrate": ["maistro-server#adr-001"]}
     with pytest.raises(ValidationError):
         FrontMatter.model_validate(bad)
 
@@ -84,8 +84,8 @@ def test_extra_fields_forbidden() -> None:
 
 def test_blocked_by_alias_works() -> None:
     """YAML key `blocked-by` populates the `blocked_by` Python attribute."""
-    fm = FrontMatter.model_validate(_valid_dict() | {"blocked-by": ["maistro-engine#ADR-019"]})
-    assert fm.blocked_by == ["maistro-engine#ADR-019"]
+    fm = FrontMatter.model_validate(_valid_dict() | {"blocked-by": ["maistro-server#ADR-019"]})
+    assert fm.blocked_by == ["maistro-server#ADR-019"]
 
 
 def test_invalid_status_rejected() -> None:
@@ -236,8 +236,8 @@ def test_vestigial_statuses_are_gone() -> None:
 
 
 def test_superseded_by_alias_and_ref_validation() -> None:
-    fm = FrontMatter.model_validate(_valid_dict() | {"superseded-by": ["maistro-engine#ADR-095"]})
-    assert fm.superseded_by == ["maistro-engine#ADR-095"]
+    fm = FrontMatter.model_validate(_valid_dict() | {"superseded-by": ["maistro-server#ADR-095"]})
+    assert fm.superseded_by == ["maistro-server#ADR-095"]
     with pytest.raises(ValidationError):
         FrontMatter.model_validate(_valid_dict() | {"superseded-by": ["ADR-095"]})
 

@@ -12,7 +12,7 @@ monorepo test environment (``uv sync`` installs everything), or
    and the workflows must still invoke the smoke script. Removing Canvas from
    the supported artifact definition fails here first.
 
-2. **Artifact probe** (Docker; opt-in via ``MAISTRO_ENGINE_IMAGE``): the exact
+2. **Artifact probe** (Docker; opt-in via ``MAISTRO_SERVER_IMAGE``): the exact
    import the shipped server makes, executed in a container with
    ``--network=none``, no mounts and no PYTHONPATH — so only image contents
    can satisfy it. The probe text is extracted from
@@ -22,7 +22,7 @@ monorepo test environment (``uv sync`` installs everything), or
    Canvas-less artifact even while this repository workspace has every
    package installed, because the container never sees the workspace.
 
-3. **Full boot smoke** (Docker; also set ``MAISTRO_ENGINE_IMAGE_SMOKE=1``):
+3. **Full boot smoke** (Docker; also set ``MAISTRO_SERVER_IMAGE_SMOKE=1``):
    runs ``scripts/smoke-engine-canvas.sh`` end to end — clean PostgreSQL 18
    volume, migration through the authoritative shipped entrypoint,
    ``canvas_store_wired`` cannot (the production log level filters that
@@ -33,7 +33,7 @@ monorepo test environment (``uv sync`` installs everything), or
    ``docker-build`` job runs on the built candidate and release.yml's
    ``images`` job runs against the exact pushed digest before signing it.
 
-Without ``MAISTRO_ENGINE_IMAGE`` the Docker layers skip with instructions —
+Without ``MAISTRO_SERVER_IMAGE`` the Docker layers skip with instructions —
 the same contract as ``MAISTRO_TEST_PG_DSN`` — and layer 1 still holds the
 tree. The default ``pytest`` run stays hermetic; the artifact-level proof
 lives where the artifact exists (ci.yml ``docker-build``).
@@ -143,7 +143,7 @@ def test_builder_stage_copies_and_installs_maistro_canvas() -> None:
 
 def test_the_workflows_still_run_the_canvas_smoke() -> None:
     ci = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "scripts/smoke-engine-canvas.sh maistro-engine:test" in ci, (
+    assert "scripts/smoke-engine-canvas.sh maistro-server:test" in ci, (
         "ci.yml no longer proves the built engine image ships its Canvas surface"
     )
     release = RELEASE_WORKFLOW.read_text(encoding="utf-8")
@@ -151,7 +151,7 @@ def test_the_workflows_still_run_the_canvas_smoke() -> None:
     # exact digest is proved via its `-rc` reference; promotion re-tags that
     # same digest, so this is still the digest the release tags resolve to.
     assert (
-        'scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-engine-rc@${ENGINE_DIGEST}"'
+        'scripts/smoke-engine-canvas.sh "${IMAGE_NAMESPACE}/maistro-server-rc@${ENGINE_DIGEST}"'
         in release
     ), (
         "release.yml no longer consumes the Canvas proof against the exact "
@@ -214,13 +214,13 @@ def test_smoke_script_asserts_the_isolation_and_the_wiring() -> None:
 @pytest.fixture(scope="module")
 def engine_image() -> str:
     reason = _docker_available()
-    image = os.environ.get("MAISTRO_ENGINE_IMAGE", "")
+    image = os.environ.get("MAISTRO_SERVER_IMAGE", "")
     if image:
-        assert reason is None, f"MAISTRO_ENGINE_IMAGE is set but {reason}"
+        assert reason is None, f"MAISTRO_SERVER_IMAGE is set but {reason}"
     else:
         pytest.skip(
-            "MAISTRO_ENGINE_IMAGE is unset; point it at a built engine image "
-            "(e.g. maistro-engine:test from ci.yml's docker-build job) to run "
+            "MAISTRO_SERVER_IMAGE is unset; point it at a built engine image "
+            "(e.g. maistro-server:test from ci.yml's docker-build job) to run "
             "the artifact-level Canvas proof"
         )
     inspect = subprocess.run(
@@ -231,7 +231,7 @@ def engine_image() -> str:
         check=False,
     )
     assert inspect.returncode == 0, (
-        f"MAISTRO_ENGINE_IMAGE={image!r} is not a local image: {inspect.stderr.strip()[:300]}"
+        f"MAISTRO_SERVER_IMAGE={image!r} is not a local image: {inspect.stderr.strip()[:300]}"
     )
     return image
 
@@ -299,9 +299,9 @@ def test_the_probe_fails_on_a_canvas_less_artifact(engine_image: str) -> None:
 
 
 def test_full_canvas_smoke_runs_against_a_built_image(engine_image: str) -> None:
-    if not os.environ.get("MAISTRO_ENGINE_IMAGE_SMOKE"):
+    if not os.environ.get("MAISTRO_SERVER_IMAGE_SMOKE"):
         pytest.skip(
-            "MAISTRO_ENGINE_IMAGE_SMOKE is unset; set it to run the complete "
+            "MAISTRO_SERVER_IMAGE_SMOKE is unset; set it to run the complete "
             "boot + authenticated Canvas CRUD smoke (pulls pgvector/pgvector:pg18)"
         )
     result = subprocess.run(

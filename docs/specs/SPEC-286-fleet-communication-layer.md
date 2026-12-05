@@ -1,7 +1,7 @@
 ---
 id: SPEC-286
 title: Fleet communication layer — owner relay, alerts, escalation, agent-to-agent
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-12-02
@@ -9,12 +9,12 @@ accepted: null
 implemented: null
 substrate: []
 implements:
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-058
 related:
-  - maistro-engine#SPEC-184
-  - maistro-engine#ADR-058
-  - maistro-engine#SPEC-182
-  - maistro-engine#SPEC-188
+  - maistro-server#SPEC-184
+  - maistro-server#ADR-058
+  - maistro-server#SPEC-182
+  - maistro-server#SPEC-188
 contracts:
   - boundary
   - behavioral

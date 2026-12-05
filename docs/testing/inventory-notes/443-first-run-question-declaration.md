@@ -125,7 +125,7 @@ the gate failure has no tree-level fix, only a superseded queue run):
   required `[docker-build, hive-conductor-e2e, hive-conductor-e2e-ui,
   strike-ladder, wheel-imports]`.
 - The cancelled leg's substance proven on this head: `docker build -f
-  Dockerfile -t maistro-engine:test .` exit 0, `docker build -f
+  Dockerfile -t maistro-server:test .` exit 0, `docker build -f
   packages/hive-conductor/Dockerfile -t hive-conductor:test .` exit 0, and
   the engine image ships the declaration
   (`site-packages/maistro/config/first_run.py` present in the built image).

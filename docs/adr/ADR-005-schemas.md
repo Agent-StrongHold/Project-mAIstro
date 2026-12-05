@@ -1,12 +1,12 @@
 ---
 id: ADR-005
 title: Pydantic schemas + SCHEMA_REGISTRY
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-04-26
 substrate:
-  - maistro-engine#ADR-004
+  - maistro-server#ADR-004
 implements: []
 related: []
 supersedes: []
@@ -36,7 +36,7 @@ history:
 
 ## Context
 
-maistro-engine has basic `PlanOutput`/`CodeOutput`/`ReviewOutput` in `agents/types.py` but lacks schemas for Scout, Architect, Extractor, and Validator agents. There is no registry for runtime schema lookup by dotted-path string.
+maistro-server has basic `PlanOutput`/`CodeOutput`/`ReviewOutput` in `agents/types.py` but lacks schemas for Scout, Architect, Extractor, and Validator agents. There is no registry for runtime schema lookup by dotted-path string.
 
 ## Decision
 

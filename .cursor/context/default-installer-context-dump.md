@@ -202,7 +202,7 @@ index 49f6e02..8dcd09b 100644
  
 +from maistro_bootstrap.materialize import materialize_install_artifacts
  from maistro_bootstrap.plan import build_install_plan, run_apply_spec
- from maistro_bootstrap.repo_root import find_maistro_engine_root
+ from maistro_bootstrap.repo_root import find_maistro_server_root
  from maistro_bootstrap.schema import InstallAnswersV1, parse_answers_dict
 @@ -128,12 +129,25 @@ def main(
              help="Destination path for printed copier copy command.",
@@ -220,7 +220,7 @@ index 49f6e02..8dcd09b 100644
  ) -> None:
      """Resolve install answers into a plan; optionally run compose build (apply)."""
      answers = _resolve_answers(answers_file)
-     rr = maistro_root if maistro_root is not None else find_maistro_engine_root()
+     rr = maistro_root if maistro_root is not None else find_maistro_server_root()
      plan = build_install_plan(answers, repo_root=rr, copier_dest=copier_dest)
  
 +    if materialize_dir is not None:
@@ -340,7 +340,7 @@ index b1d3008..36e3be5 100644
  
 -from maistro_bootstrap.platform_detect import deployment_tier_gate_message
 +from maistro_bootstrap.platform_detect import deployment_tier_gate_message, environment_report
- from maistro_bootstrap.repo_root import find_maistro_engine_root
+ from maistro_bootstrap.repo_root import find_maistro_server_root
  from maistro_bootstrap.resolver import (
      commands_for,
 @@ -20,6 +20,10 @@ from maistro_bootstrap.resolver import (
@@ -441,7 +441,7 @@ index b1d3008..36e3be5 100644
 +            "expected_difference": "source_build takes longer; image_pull is faster",
 +            "source": {
 +                "enabled": answers.delivery_mode == "source_build",
-+                "commands": ["git clone <maistro-engine-url>", "uv sync --extra bootstrap"],
++                "commands": ["git clone <maistro-server-url>", "uv sync --extra bootstrap"],
 +            },
 +            "images": {
 +                "enabled": answers.delivery_mode == "image_pull",

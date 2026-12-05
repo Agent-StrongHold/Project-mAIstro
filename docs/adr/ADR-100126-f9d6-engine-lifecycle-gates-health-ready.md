@@ -1,17 +1,17 @@
 ---
 id: ADR-100126-f9d6
 title: "Engine lifecycle state gates /health/ready with a 503; liveness stays 200"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-10-01
 accepted: 2026-10-01
 substrate:
-  - maistro-engine#ADR-096
+  - maistro-server#ADR-096
 implements: []
 related:
-  - maistro-engine#ADR-038
-  - maistro-engine#ADR-097
+  - maistro-server#ADR-038
+  - maistro-server#ADR-097
 supersedes: []
 blocks: []
 blocked-by: []

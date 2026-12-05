@@ -305,7 +305,7 @@ jobs:
       # Every build below names its image's apt security-patch stage in
       # `--no-cache-filter` (#795): an `apt-get upgrade` layer's cache key
       # never changes, so the GHA cache replayed a months-old mirror state
-      # and the 2026-10-22 gate shipped maistro-engine with libexpat1
+      # and the 2026-10-22 gate shipped maistro-server with libexpat1
       # 2.5.0-1+deb12u4 (CVE-2025-59375/CVE-2026-77214, fixed in deb12u5)
       # from a layer built before the advisory. --no-cache-filter re-runs
       # only that stage, so the venv/Go/npm layers stay cached while the OS
@@ -335,10 +335,10 @@ jobs:
           --load --cache-from type=gha,scope=hive-conductor-observability
           --cache-to type=gha,scope=hive-conductor-observability,mode=max .
 
-      - name: Build maistro-engine image
+      - name: Build maistro-server image
         run: >-
           scripts/buildx-build-retry.sh --
-          -f Dockerfile -t "maistro-engine:pr-${CANDIDATE_TAG}"
+          -f Dockerfile -t "maistro-server:pr-${CANDIDATE_TAG}"
           --no-cache-filter runtime-apt
           --load --cache-from type=gha,scope=engine
           --cache-to type=gha,scope=engine,mode=max .
@@ -376,10 +376,10 @@ jobs:
       # builder stage above stays on the stable pinned base, so the venv
       # keeps its cross-run cache and the per-run cost is apt + the final
       # assembly, not a cold build.
-      - name: Build maistro-engine-research image
+      - name: Build maistro-server-research image
         run: >-
           scripts/buildx-build-retry.sh --
-          -f Dockerfile.research -t "maistro-engine-research:pr-${CANDIDATE_TAG}"
+          -f Dockerfile.research -t "maistro-server-research:pr-${CANDIDATE_TAG}"
           --no-cache-filter production-apt
           --build-arg OS_REFRESH="${{ github.run_id }}-${{ github.run_attempt }}"
           --load --cache-from type=gha,scope=engine-research-r2
@@ -443,26 +443,26 @@ jobs:
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
-      # maistro-engine was built here and never scanned: no Trivy `image-ref`
+      # maistro-server was built here and never scanned: no Trivy `image-ref`
       # named it and the Grype step did not either, while its own Dockerfile
       # header said in as many words "this image is NOT vuln-gated (only the
       # hive-conductor image is trivy/grype scanned)". It is a PUBLISHED image
       # -- release.yml pushes it -- so it is now gated like the rest (#346).
-      - name: Trivy scan maistro-engine (HIGH/CRITICAL only)
+      - name: Trivy scan maistro-server (HIGH/CRITICAL only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
-          image-ref: maistro-engine:pr-${{ env.CANDIDATE_TAG }}
+          image-ref: maistro-server:pr-${{ env.CANDIDATE_TAG }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
           trivyignores: .trivyignore.yaml
 
-      - name: Trivy scan maistro-engine-research (HIGH/CRITICAL only)
+      - name: Trivy scan maistro-server-research (HIGH/CRITICAL only)
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           version: v0.73.0
-          image-ref: maistro-engine-research:pr-${{ env.CANDIDATE_TAG }}
+          image-ref: maistro-server-research:pr-${{ env.CANDIDATE_TAG }}
           severity: HIGH,CRITICAL
           exit-code: "1"
           ignore-unfixed: true
@@ -485,7 +485,7 @@ jobs:
           curl -sSfL -o grype.tgz https://github.com/anchore/grype/releases/download/v0.116.0/grype_0.116.0_linux_amd64.tar.gz
           echo "40aff724297312f91ea390d003bed8d8651c74cc7f5b26732db80b3a408d2fc5  grype.tgz" | sha256sum --check
           tar -xzf grype.tgz grype && sudo mv grype /usr/local/bin/
-          for image in hive-conductor maistro-engine maistro-engine-research maistro-rsi-runner; do
+          for image in hive-conductor maistro-server maistro-server-research maistro-rsi-runner; do
             echo "::group::grype ${image}"
             grype "${image}:pr-${CANDIDATE_TAG}" \
               --fail-on high --only-fixed --output table
@@ -527,7 +527,7 @@ jobs:
           echo "7aa2f03ee92739cf643279ba3990548b9925d4e22cae13f46831ee62821147fe  syft.tgz" | sha256sum --check
           tar -xzf syft.tgz syft && sudo mv syft /usr/local/bin/
           mkdir -p license-sboms
-          for image in hive-conductor maistro-engine maistro-engine-research maistro-rsi-runner; do
+          for image in hive-conductor maistro-server maistro-server-research maistro-rsi-runner; do
             syft "${image}:pr-${CANDIDATE_TAG}" -o cyclonedx-json > "license-sboms/${image}.json"
           done
 
@@ -544,17 +544,17 @@ jobs:
 
           python scripts/check-license-inventory.py \
             --policy quality/license-policy.json \
-            --sbom maistro-engine=license-sboms/maistro-engine.json \
+            --sbom maistro-server=license-sboms/maistro-server.json \
             --sbom hive-conductor=license-sboms/hive-conductor.json \
-            --sbom maistro-engine-research=license-sboms/maistro-engine-research.json \
+            --sbom maistro-server-research=license-sboms/maistro-server-research.json \
             --sbom maistro-rsi-runner=license-sboms/maistro-rsi-runner.json \
             --sbom hive-conductor-frontend-bundle=license-sboms/hive-conductor-frontend-bundle.json \
             --sbom canvas-frontend-bundle=license-sboms/canvas-frontend-bundle.json \
             --sbom hive-conductor-npm-tree=license-sboms/hive-conductor-npm-tree.json \
             --sbom canvas-npm-tree=license-sboms/canvas-npm-tree.json \
-            --artifact "maistro-engine=maistro-engine:pr-${CANDIDATE_TAG}" \
+            --artifact "maistro-server=maistro-server:pr-${CANDIDATE_TAG}" \
             --artifact "hive-conductor=hive-conductor:pr-${CANDIDATE_TAG}" \
-            --artifact "maistro-engine-research=maistro-engine-research:pr-${CANDIDATE_TAG}" \
+            --artifact "maistro-server-research=maistro-server-research:pr-${CANDIDATE_TAG}" \
             --artifact "maistro-rsi-runner=maistro-rsi-runner:pr-${CANDIDATE_TAG}" \
             --output license-inventory.json
 
@@ -585,7 +585,7 @@ jobs:
             --extra image --no-dev --no-emit-workspace \
             --format requirements-txt --output-file /tmp/expected-engine.txt
           python scripts/check-image-lock-reconciliation.py \
-            --image "maistro-engine:pr-${CANDIDATE_TAG}" \
+            --image "maistro-server:pr-${CANDIDATE_TAG}" \
             --expected-file /tmp/expected-engine.txt \
             --member maistro-core==0.9.0 --member maistro-server==0.9.0 \
             --member maistro-canvas==0.9.0
@@ -610,7 +610,7 @@ jobs:
             --no-dev --no-emit-workspace \
             --format requirements-txt --output-file /tmp/expected-research.txt
           python scripts/check-image-lock-reconciliation.py \
-            --image "maistro-engine-research:pr-${CANDIDATE_TAG}" \
+            --image "maistro-server-research:pr-${CANDIDATE_TAG}" \
             --expected-file /tmp/expected-research.txt \
             --member maistro-core==0.9.0 --member maistro-server==0.9.0
 

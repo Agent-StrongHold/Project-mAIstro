@@ -1,18 +1,18 @@
 ---
 id: SPEC-279
 title: "Session Trust Floor — TrustSignal, floor computation, and gate integration"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-070426-e8a3
+  - maistro-server#ADR-070426-e8a3
 related:
-  - maistro-engine#SPEC-245
-  - maistro-engine#SPEC-246
-  - maistro-engine#SPEC-247
+  - maistro-server#SPEC-245
+  - maistro-server#SPEC-246
+  - maistro-server#SPEC-247
 implements:
-  - maistro-engine#ADR-070426-e8a3
+  - maistro-server#ADR-070426-e8a3
 supersedes: []
 blocks: []
 blocked-by: []
@@ -27,7 +27,7 @@ owners:
 
 ## Finding addressed
 
-`ADR-070426-e8a3` decides that maistro-engine needs a monotonically non-increasing, per-session
+`ADR-070426-e8a3` decides that maistro-server needs a monotonically non-increasing, per-session
 trust floor (STF) to close a trust-laundering gap: nothing today tracks that a session as a whole
 has been exposed to untrusted content, so summarizing or compacting a poisoned turn out of the
 context window currently makes the session look clean to any downstream check. This SPEC defines

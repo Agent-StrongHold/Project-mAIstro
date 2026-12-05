@@ -31,7 +31,7 @@ same signature. A transient artifact does not reproduce three for three.
   `--no-cache-filter`, so it keeps re-writing that stale result).
 - Scanner-side causes are excluded by the same job: the trivy DB cache restore
   was a MISS (`Cache not found for input keys: cache-trivy-2026-10-24`, fresh
-  DB download), and the maistro-engine-research image — same trixie base,
+  DB download), and the maistro-server-research image — same trixie base,
   same libbrotli fix, same `--no-cache-filter` pattern — scanned CLEAN in the
   same job minutes earlier. Local fresh rebuild + CI-exact scan was clean
   (prior round) precisely because local builds have no GHA cache.

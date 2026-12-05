@@ -1,10 +1,10 @@
-# maistro-engine
+# maistro-server
 
 The shared Python runtime — and the consolidation monorepo — behind the Maistro products. Not a library you only import: it also *contains* **Agent Conductor** (the personal/homelab app) and the **canvas ability**, and exposes `maistro-core` for downstream products to import.
 
 ```
         ┌────────────────────────────────────────────────────┐
-        │                    maistro-engine                   │
+        │                    maistro-server                   │
         │  shared runtime ........ packages/maistro-core, …   │
         │  Agent Conductor app ... packages/hive-conductor    │
         │  canvas ability ........ packages/maistro-canvas    │
@@ -75,7 +75,7 @@ only when — they can state a Goal and a scored Rubric.
 | Product | Imports | Status |
 |---|---|---|
 | **Canvas book-maker** (name TBD) | `maistro-canvas` (the canvas ability) | POC — frontend app on top of the canvas engine |
-| **Stronghold** | `maistro-engine` | Planned — refactor to import the engine, add multi-tenancy + a stricter security stance, and disable homelab/personal features |
+| **Stronghold** | `maistro-server` | Planned — refactor to import the engine, add multi-tenancy + a stricter security stance, and disable homelab/personal features |
 
 The line between shared runtime and product-specific code is defined in [`ADR-019`](docs/adr/ADR-019-canonical-source-split.md): `maistro-core` stays product-agnostic; tenancy, security posture, and feature toggles live in the importing product.
 
@@ -299,7 +299,7 @@ See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the full author guide. The essentia
 ## Layout
 
 ```
-maistro-engine/
+maistro-server/
 ├── docs/
 │   ├── adr/                          # Architecture Decision Records
 │   ├── specs/                        # Numbered engine specs (SPEC-NNN)
@@ -333,7 +333,7 @@ Every distributable package under `packages/` declares `license = "Apache-2.0"` 
 artifact rather than only with this repository.
 
 ```
-Copyright 2026 The Maistro Engine authors
+Copyright 2026 The Maistro Server authors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

@@ -1,7 +1,7 @@
 ---
 id: ADR-082426-82c7
 title: "A schedule firing is claimed by its occurrence, not by the cursor"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-24
@@ -12,11 +12,11 @@ history:
   - status: Accepted
     date: 2026-08-24
 substrate:
-  - maistro-engine#ADR-082126-f69c
+  - maistro-server#ADR-082126-f69c
 implements: []
 related:
-  - maistro-engine#ADR-046
-  - maistro-engine#ADR-081226-a66b
+  - maistro-server#ADR-046
+  - maistro-server#ADR-081226-a66b
 supersedes: []
 blocks: []
 blocked-by: []

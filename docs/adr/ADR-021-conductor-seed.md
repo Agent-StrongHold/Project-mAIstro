@@ -1,18 +1,18 @@
 ---
 id: ADR-021
 title: 'Conductor Seed — BIP39/BIP32 HD root of trust'
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-07
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-020
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-023
-  - maistro-engine#ADR-024
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-020
+  - maistro-server#ADR-022
+  - maistro-server#ADR-023
+  - maistro-server#ADR-024
+  - maistro-server#ADR-028
 supersedes: []
 blocks: []
 blocked-by: []
@@ -171,7 +171,7 @@ class ConductorSeed:
 
 ## Source references
 
-- `~/maistro-engine/specs/security/S-149-conductor-seed.md` — full spec
+- `~/maistro-server/specs/security/S-149-conductor-seed.md` — full spec
 
 ## Links
 

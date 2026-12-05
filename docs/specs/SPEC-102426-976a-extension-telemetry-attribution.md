@@ -1,18 +1,18 @@
 ---
 id: SPEC-102426-976a
 title: "Extension identity, version, publisher, and provenance in canonical telemetry (issue #976 / M9-I1)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-10-24
 accepted: 2026-10-24
 substrate:
-  - maistro-engine#ADR-083026-1cb1
+  - maistro-server#ADR-083026-1cb1
 implements:
-  - maistro-engine#ADR-104
+  - maistro-server#ADR-104
 related:
-  - maistro-engine#SPEC-083026-20b2
-  - maistro-engine#ADR-100526-9c55
+  - maistro-server#SPEC-083026-20b2
+  - maistro-server#ADR-100526-9c55
 supersedes: []
 blocks: []
 blocked-by: []

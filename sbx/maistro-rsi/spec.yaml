@@ -48,7 +48,7 @@ environment:
 
 commands:
   # Runs once at sandbox creation. Assumes the sandbox project directory is the
-  # maistro-engine checkout (the codebase RSI improves); installs the toolchain
+  # maistro-server checkout (the codebase RSI improves); installs the toolchain
   # editable from the mounted repo rather than from PyPI (it is a monorepo).
   install:
     - command: >-
@@ -72,7 +72,7 @@ commands:
 # RSI harness and what the guardrails are.
 agentContext: |
   You are running inside a Docker Sandboxes (sbx) microVM as the maistro RSI
-  harness. The mounted project is a maistro-engine checkout — the codebase you
+  harness. The mounted project is a maistro-server checkout — the codebase you
   may branch, patch, test, and benchmark. Three subsystems compose here:
   maistro-core is the runtime; maistro.builders is the spec -> tests -> code ->
   review pipeline that produces the actual code change (it is the RSI cycle's

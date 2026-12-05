@@ -1,23 +1,23 @@
 ---
 id: SPEC-243
 title: "Hybrid BM25 + vector memory retrieval ranking (ADR-080 part D)"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Accepted
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-016
+  - maistro-server#ADR-016
 implements:
-  - maistro-engine#ADR-080
+  - maistro-server#ADR-080
 related:
-  - maistro-engine#SPEC-240
-  - maistro-engine#SPEC-241
-  - maistro-engine#SPEC-242
-  - maistro-engine#ADR-079
+  - maistro-server#SPEC-240
+  - maistro-server#SPEC-241
+  - maistro-server#SPEC-242
+  - maistro-server#ADR-079
 supersedes: []
 blocks: []
 blocked-by:
-  - maistro-engine#SPEC-240
+  - maistro-server#SPEC-240
 contracts:
   - behavioral
 tests:

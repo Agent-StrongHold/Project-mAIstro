@@ -1,19 +1,19 @@
 ---
 id: SPEC-080226-510f
 title: "Content-addressed standing approval rules for tool calls"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-08-02
 substrate:
-  - maistro-engine#SPEC-253
-  - maistro-engine#ADR-051
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-069
+  - maistro-server#SPEC-253
+  - maistro-server#ADR-051
+  - maistro-server#ADR-083
+  - maistro-server#ADR-069
 implements: []
 related:
-  - maistro-engine#SPEC-257
-  - maistro-engine#ADR-062
+  - maistro-server#SPEC-257
+  - maistro-server#ADR-062
 blocks: []
 blocked-by: []
 contracts:
@@ -32,7 +32,7 @@ owners:
 `maistro.tools.approval.gate` (SPEC-253/ADR-051) currently makes per-call approval decisions
 (`needs_plan_approval`, `needs_escalation`, `collapse_window`) but has no concept of a durable
 "don't ask again" rule — every risky call is re-evaluated from the declared plan or an escalation
-threshold, with nothing persisted across turns or sessions. Grepping `maistro-engine` for
+threshold, with nothing persisted across turns or sessions. Grepping `maistro-server` for
 `always_approve`, `ApprovalRule`, `dont_ask_again`, or any standing-rule concept returns zero
 matches.
 

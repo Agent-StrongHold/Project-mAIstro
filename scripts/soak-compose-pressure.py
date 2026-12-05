@@ -55,7 +55,7 @@ from pydantic import TypeAdapter, ValidationError
 ROOT = Path(__file__).resolve().parents[1]
 GATE_SCRIPT = ROOT / "scripts" / "check-compose-resources.py"
 DEFAULT_PROFILE = ROOT / "docker-compose.yml"
-DEFAULT_SERVICE = "maistro-engine"
+DEFAULT_SERVICE = "maistro-server"
 DEFAULT_IMAGE = "python:3.12-alpine"
 
 #: Upper bound on PID fan-out attempts; the pids cgroup controller must stop

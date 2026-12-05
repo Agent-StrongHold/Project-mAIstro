@@ -1,7 +1,7 @@
 ---
 id: SPEC-082926-c2d7
 title: An ac-modules anchor must name a module the reachability graph knows
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-29
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-29
 substrate:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 implements:
-  - maistro-engine#ADR-082226-ff3c
+  - maistro-server#ADR-082226-ff3c
 related:
-  - maistro-engine#ADR-082926-25a2
+  - maistro-server#ADR-082926-25a2
 supersedes: []
 superseded-by: []
 blocks: []

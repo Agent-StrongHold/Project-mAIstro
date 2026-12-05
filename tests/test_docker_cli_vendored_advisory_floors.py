@@ -5,7 +5,7 @@ Upstream `docker/cli` ships a vendored module set pinned to `go-jose/v4
 v4.1.5`, `golang.org/x/net v0.60.0` and `github.com/klauspost/compress
 v1.20.1`, all with fixed releases (CVE-2026-116587, CVE-2026-78661 — HIGH;
 GO-2026-6865 — the High that failed the Grype cross-check `--fail-on high`
-on `maistro-engine:pr-2059`, security.yml run 43878205511 job 133336745388).
+on `maistro-server:pr-2059`, security.yml run 43878205511 job 133336745388).
 The Container scan reads the built `/usr/local/bin/docker` binary twice —
 Trivy (HIGH/CRITICAL, exit-code 1) and Grype — so an unraised pin fails the
 image scan even though no Python dependency is at fault.

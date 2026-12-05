@@ -1,20 +1,20 @@
 ---
 id: SPEC-070226-8239
 title: "maistro-server /v2/canvas capability boundary and consumer cutover"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-045
-  - maistro-engine#ADR-076
-  - maistro-engine#SPEC-229
+  - maistro-server#ADR-045
+  - maistro-server#ADR-076
+  - maistro-server#SPEC-229
 implements:
-  - maistro-engine#ADR-045
+  - maistro-server#ADR-045
 related:
-  - maistro-engine#ADR-042
-  - maistro-engine#SPEC-183
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-042
+  - maistro-server#SPEC-183
+  - maistro-server#SPEC-184
 supersedes: []
 blocks: []
 blocked-by: []

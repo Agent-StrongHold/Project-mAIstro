@@ -1395,7 +1395,7 @@ def test_a_manifest_that_is_not_json_is_refused_with_proof_error(harness, tmp_pa
 @pytest.mark.parametrize(
     ("slot_path", "argv"),
     [
-        ("restart.stop", ["sudo", "systemctl", "stop", "maistro-engine"]),
+        ("restart.stop", ["sudo", "systemctl", "stop", "maistro-server"]),
         ("isolate.positive_control", ["chgrp", "docker", "/var/run/docker.sock"]),
         ("fail_closed.case0.arrange", ["ssh-keygen", "-t", "ed25519"]),
     ],

@@ -1,6 +1,6 @@
 name: Fleet Images
 
-# Builds the fleet runtime images (maistro-engine, hive-conductor) on every
+# Builds the fleet runtime images (maistro-server, hive-conductor) on every
 # merge to develop and publishes them to GHCR tagged with the trunk SHA plus a
 # rolling `develop` tag. The box-side deployer (fleet-deploy.sh) can pull these
 # instead of building locally once GHCR auth is configured on the host;
@@ -27,7 +27,7 @@ jobs:
         include:
           - name: engine
             dockerfile: Dockerfile
-            image: maistro-engine
+            image: maistro-server
           - name: conductor
             dockerfile: packages/hive-conductor/Dockerfile
             image: hive-conductor

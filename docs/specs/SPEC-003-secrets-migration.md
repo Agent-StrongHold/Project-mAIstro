@@ -1,12 +1,12 @@
 ---
 id: SPEC-003
 title: "Secrets migration — move plaintext secrets to the vault backend"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-03-23
 substrate:
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

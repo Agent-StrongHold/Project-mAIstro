@@ -92,7 +92,7 @@ def _run(harness: str, extra_env: dict[str, str] | None = None) -> subprocess.Co
 
 
 def _staged_installer(tmp_path: Path) -> Path:
-    install_dir = tmp_path / "maistro-engine"
+    install_dir = tmp_path / "maistro-server"
     install_dir.mkdir()
     (install_dir / "install.sh").write_text(INSTALLER_BODY, encoding="utf-8")
     return install_dir

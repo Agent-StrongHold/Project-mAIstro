@@ -1,16 +1,16 @@
 ---
 id: SPEC-070226-5ce3
 title: "Evolve population — FunSearch-inspired island model for structured diversity"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-07-02
 substrate:
-  - maistro-engine#ADR-088
-  - maistro-engine#SPEC-207
+  - maistro-server#ADR-088
+  - maistro-server#SPEC-207
 implements: []
 related:
-  - maistro-engine#SPEC-062926-8ec5
+  - maistro-server#SPEC-062926-8ec5
 supersedes: []
 blocks: []
 blocked-by: []
@@ -146,10 +146,10 @@ Full-suite regression via `/verify-evolve`.
 - Romera-Paredes et al., "Mathematical discoveries from program search with large
   language models" (FunSearch, DeepMind 2023) — island-model population structure
   as the key mechanism enabling sustained exploration after strong solutions emerge.
-- maistro-engine#SPEC-207 — reflective prompt evolution; defines the
+- maistro-server#SPEC-207 — reflective prompt evolution; defines the
   `PopulationStore`, tournament selection, and diversity mechanism this spec
   restructures.
-- maistro-engine#ADR-088 — evolve experimental posture; basis for removing the
+- maistro-server#ADR-088 — evolve experimental posture; basis for removing the
   `diversity_floor` / emergency-spawn path without a deprecation cycle.
 - Implementation surfaces: `packages/maistro-evolve/src/maistro_evolve/diversity.py`,
   `cycle.py`, `tournament.py`, `types.py` (`EvolutionConfig`), new

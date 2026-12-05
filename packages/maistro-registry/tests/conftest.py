@@ -19,7 +19,7 @@ import pytest
 _FM_TEMPLATE = """---
 id: {doc_id}
 title: "{title}"
-repo: maistro-engine
+repo: maistro-server
 kind: {kind}
 status: {status}
 created: 2026-01-01

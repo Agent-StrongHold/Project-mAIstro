@@ -91,7 +91,7 @@ def test_ensure_env_loaded_rewrites_after_dotenv_outside_pytest(
     monkeypatch.setattr(rc, "_env_loaded", False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr(
-        "maistro_bootstrap.repo_root.find_maistro_engine_root",
+        "maistro_bootstrap.repo_root.find_maistro_server_root",
         lambda: tmp_path,
     )
     rc._ensure_env_loaded()

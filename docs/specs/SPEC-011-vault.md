@@ -1,13 +1,13 @@
 ---
 id: SPEC-011
 title: "Secrets vault — age-encrypted file unlocked by admin keypair"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-04-25
 substrate:
-  - maistro-engine#ADR-021
-  - maistro-engine#ADR-028
+  - maistro-server#ADR-021
+  - maistro-server#ADR-028
 implements: []
 related: []
 supersedes: []

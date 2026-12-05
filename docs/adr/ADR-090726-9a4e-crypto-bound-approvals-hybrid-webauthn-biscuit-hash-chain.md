@@ -1,20 +1,20 @@
 ---
 id: ADR-090726-9a4e
 title: "The Hybrid — crypto-bound approvals: WebAuthn presence, Biscuit delegation, hash-chained evidence"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-09-07
 accepted: 2026-09-07
 substrate:
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-022
-  - maistro-engine#ADR-024
+  - maistro-server#ADR-068
+  - maistro-server#ADR-022
+  - maistro-server#ADR-024
 implements: []
 related:
-  - maistro-engine#ADR-077
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-083026-6c72
+  - maistro-server#ADR-077
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-083026-6c72
 supersedes: []
 blocks: []
 blocked-by: []

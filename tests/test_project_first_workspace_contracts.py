@@ -161,9 +161,9 @@ def test_registry_records_validate_and_cite_active_authority() -> None:
     for ref in governing:
         assert ref in active, f"governing citation {ref} is not active authority"
     # The protocol records stay navigational on purpose: they are Proposed.
-    assert "maistro-engine#ADR-070426-3a1f" in adr_fm.related
-    assert "maistro-engine#ADR-070426-3a1f" not in adr_fm.substrate
-    assert "maistro-engine#SPEC-277" not in adr_fm.substrate
+    assert "maistro-server#ADR-070426-3a1f" in adr_fm.related
+    assert "maistro-server#ADR-070426-3a1f" not in adr_fm.substrate
+    assert "maistro-server#SPEC-277" not in adr_fm.substrate
 
 
 @pytest.mark.contract("behavioral")

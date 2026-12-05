@@ -1,15 +1,15 @@
 ---
 id: ADR-070426-e9da
 title: Header-based CSRF defense for hive-conductor's cookie-authenticated mutations
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-068
+  - maistro-server#ADR-058
+  - maistro-server#ADR-068
 supersedes: []
 blocks: []
 blocked-by: []

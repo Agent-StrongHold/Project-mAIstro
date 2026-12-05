@@ -1,7 +1,7 @@
 ---
 id: ADR-082526-cb51
 title: "The diff gate declares what it measures; absent from the report is a failure, not a skip"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-25

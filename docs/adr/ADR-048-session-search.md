@@ -1,13 +1,13 @@
 ---
 id: ADR-048
 title: Session Search — Episodic memory inspector endpoint
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-05-13
 substrate:
-  - maistro-engine#ADR-016
-  - maistro-engine#ADR-034
+  - maistro-server#ADR-016
+  - maistro-server#ADR-034
 implements: []
 related: []
 supersedes: []
@@ -98,8 +98,8 @@ GET /v1/sessions?q=<query>&profile_id=<id>&since=<iso>&limit=50&cursor=<opaque>
 - `hermes-desktop:src/renderer/src/screens/Sessions/Sessions.tsx` — UX target (debounced search, snippet markers, date grouping)
 - `hermes-desktop:src/main/session-cache.ts` — cached-then-synced list pattern
 - `hermes-desktop:src/main/sessions.ts` — server-side search shape
-- `maistro-engine:src/maistro/memory/episodic/` — underlying store (ADR-016)
-- `maistro-engine:src/maistro/api/ws.py` — existing session-scoped streaming, defines `session_id` semantics
+- `maistro-server:src/maistro/memory/episodic/` — underlying store (ADR-016)
+- `maistro-server:src/maistro/api/ws.py` — existing session-scoped streaming, defines `session_id` semantics
 
 ## Out of scope
 

@@ -54,7 +54,7 @@ fail-log and healthy-completion.
 defect shape in a real server process: a request in flight that never answers,
 SIGTERM, then assertions that the graceful-shutdown deadline fired ("timeout
 graceful shutdown exceeded"), that the process exited inside the deadline, and
-that the lifespan teardown ran to `maistro_engine_stopped` — the callback that
+that the lifespan teardown ran to `maistro_server_stopped` — the callback that
 never ran before the fix. Red-check against the pre-fix tree: the same
 wedge-and-SIGTERM scenario on the unbounded argv left the process alive past
 15s (killed by the harness), reproducing the hang the soak lane reported.

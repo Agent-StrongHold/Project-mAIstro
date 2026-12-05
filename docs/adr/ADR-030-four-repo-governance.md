@@ -1,22 +1,22 @@
 ---
 id: ADR-030
 title: Four-Repo Governance — Substrate + Three Templated Products
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Superseded
 created: 2026-05-07
 accepted: 2026-05-07
-substrate: [maistro-engine#ADR-019]
+substrate: [maistro-server#ADR-019]
 implements: []
 related:
-  - maistro-engine#ADR-031
-  - maistro-engine#ADR-032
-  - maistro-engine#ADR-033
-  - maistro-engine#ADR-034
-  - maistro-engine#ADR-035
+  - maistro-server#ADR-031
+  - maistro-server#ADR-032
+  - maistro-server#ADR-033
+  - maistro-server#ADR-034
+  - maistro-server#ADR-035
 supersedes: []
 superseded-by:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 blocks: []
 blocked-by: []
 contracts: []
@@ -36,7 +36,7 @@ history:
 # ADR-030: Four-Repo Governance — Substrate + Three Templated Products
 
 > **⚠️ SUPERSEDED (2026-05-30) by the monorepo consolidation.** The four-repo / templated-peers
-> model below is **no longer current**. `maistro-engine` is now a single **consolidation
+> model below is **no longer current**. `maistro-server` is now a single **consolidation
 > monorepo** that *contains* the Agent Conductor app (`packages/hive-conductor`) and the canvas
 > ability (`packages/maistro-canvas`); **Stronghold** and the **Canvas book-maker POC** are
 > downstream products that *import* the engine. `Project_mAIstro` and `AgentTuring` were absorbed
@@ -48,12 +48,12 @@ history:
 
 Four repositories share an architecture but have drifted in shape and purpose:
 
-- `BlakeMatthews-dev/maistro-engine` — Python runtime library (the substrate)
+- `BlakeMatthews-dev/maistro-server` — Python runtime library (the substrate)
 - `BlakeMatthews-dev/Project_mAIstro` — single-tenant secure multi-user product (91 numbered specs)
 - `BlakeMatthews-dev/AgentTuring` — autonoetic / self-aware experimental agent
 - `agent-stronghold/stronghold` — enterprise multi-tenant variant
 
-Today `AgentTuring` and `stronghold` are blob-identical at the spec/ADR level (mirror fork). Memory architecture is described in three places. Enterprise Kubernetes deployment ADRs (`ADR-K8S-*`) live in `AgentTuring` even though they describe stronghold's mission. ADR-019 established `maistro-engine` as the canonical source for shared Python subsystems but did not specify the relationship between the three downstream products.
+Today `AgentTuring` and `stronghold` are blob-identical at the spec/ADR level (mirror fork). Memory architecture is described in three places. Enterprise Kubernetes deployment ADRs (`ADR-K8S-*`) live in `AgentTuring` even though they describe stronghold's mission. ADR-019 established `maistro-server` as the canonical source for shared Python subsystems but did not specify the relationship between the three downstream products.
 
 ## Decision
 
@@ -61,7 +61,7 @@ Today `AgentTuring` and `stronghold` are blob-identical at the spec/ADR level (m
 
 | Repo | Role | Dominant constraint |
 |---|---|---|
-| `maistro-engine` | Substrate library + canonical ADRs + registry CI host | n/a — it is the substrate |
+| `maistro-server` | Substrate library + canonical ADRs + registry CI host | n/a — it is the substrate |
 | `Project_mAIstro` | Single-tenant secure multi-user product | **Ease of self-hosting** |
 | `AgentTuring` | Autonoetic experimental agent | **Continuity of self** |
 | `stronghold` | Multi-tenant enterprise product | **Multi-tenant isolation** |
@@ -70,9 +70,9 @@ READMEs and ROADMAPs for the three products are framed by their dominant constra
 
 ### 2. Substrate–product relationship
 
-All three products are **Copier-templated peers** rebasing from templates owned by `maistro-engine` (see ADR-033). They are equal peers, not a hierarchy.
+All three products are **Copier-templated peers** rebasing from templates owned by `maistro-server` (see ADR-033). They are equal peers, not a hierarchy.
 
-The substrate (`maistro-engine`) owns:
+The substrate (`maistro-server`) owns:
 
 - The Python runtime library
 - The canonical ADRs (memory, catalog, orchestration, security, etc.)

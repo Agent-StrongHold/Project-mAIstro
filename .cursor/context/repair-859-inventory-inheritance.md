@@ -95,9 +95,9 @@ Locally rebuilt the actual engine from this worktree with the CI patch-stage
 flag (Docker host `unix:///var/run/docker.sock`):
 
 ```
-scripts/buildx-build-retry.sh -- -f Dockerfile -t maistro-engine:859-inventory-repair --no-cache-filter runtime-apt --load .
-trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml maistro-engine:859-inventory-repair
-grype maistro-engine:859-inventory-repair --fail-on high --only-fixed --output table
+scripts/buildx-build-retry.sh -- -f Dockerfile -t maistro-server:859-inventory-repair --no-cache-filter runtime-apt --load .
+trivy image --severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml maistro-server:859-inventory-repair
+grype maistro-server:859-inventory-repair --fail-on high --only-fixed --output table
 ```
 
 Build passed; Trivy **0 HIGH/CRITICAL** (0.73.0, DB updated 2026-10-23);

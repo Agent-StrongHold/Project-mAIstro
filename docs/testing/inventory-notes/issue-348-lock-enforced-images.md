@@ -52,7 +52,7 @@ the negative control (a deliberately-wrong expected manifest) fails with exit
 
 ## Evidence (all executed locally, docker 29.1.3, uv 0.12.20)
 
-- `uv lock --check` clean; images built: `maistro-engine:l348`,
+- `uv lock --check` clean; images built: `maistro-server:l348`,
   `maistro-rsi-runner:l348`, `hive-conductor-pybuild:l348` (pybuild target,
   in-stage identity contract test green: CPython 3.13.15, bip-utils 2.12.2,
   coincurve 21.0.0, pynacl 1.6.2, ConductorSeed derivation OK).

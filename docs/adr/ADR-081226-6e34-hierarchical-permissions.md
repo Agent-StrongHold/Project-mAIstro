@@ -1,7 +1,7 @@
 ---
 id: ADR-081226-6e34
 title: Scoped Grants and Deny-Wins Authorization
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-12
@@ -15,9 +15,9 @@ history:
   - status: Accepted
     date: 2026-08-12
 related:
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081226-e626
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081226-e626
 ---
 
 # ADR-081226-6e34: Scoped Grants and Deny-Wins Authorization

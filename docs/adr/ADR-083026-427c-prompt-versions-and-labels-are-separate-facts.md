@@ -1,7 +1,7 @@
 ---
 id: ADR-083026-427c
 title: "A prompt version and a prompt label are separate facts, written in one transaction"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-30
@@ -12,10 +12,10 @@ history:
   - status: Accepted
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-081226-9944
+  - maistro-server#ADR-081226-9944
 implements: []
 related:
-  - maistro-engine#ADR-019
+  - maistro-server#ADR-019
 supersedes: []
 blocks: []
 blocked-by: []

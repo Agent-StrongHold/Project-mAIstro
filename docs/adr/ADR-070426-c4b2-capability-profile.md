@@ -1,23 +1,23 @@
 ---
 id: ADR-070426-c4b2
 title: CapabilityProfile — per-agent (capability, intent_class) permission, skill, and cost model
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-07-04
 substrate:
-  - maistro-engine#ADR-092
-  - maistro-engine#ADR-058
+  - maistro-server#ADR-092
+  - maistro-server#ADR-058
 related:
-  - maistro-engine#ADR-079
-  - maistro-engine#SPEC-184
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-093
-  - maistro-engine#ADR-088
+  - maistro-server#ADR-079
+  - maistro-server#SPEC-184
+  - maistro-server#ADR-068
+  - maistro-server#ADR-093
+  - maistro-server#ADR-088
 implements: []
 supersedes: []
 blocks:
-  - maistro-engine#SPEC-278
+  - maistro-server#SPEC-278
 blocked-by: []
 contracts:
   - boundary

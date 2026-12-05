@@ -5,7 +5,7 @@ Phase: repair. Starting head `8b9a60d5b9a8` (branch auto-5), develop base `4de7e
 
 ## Failure reproduced from CI logs (job 120781851142, run 40063516081)
 
-Failing step: **Trivy scan maistro-engine-research (HIGH/CRITICAL only)** — exit 1.
+Failing step: **Trivy scan maistro-server-research (HIGH/CRITICAL only)** — exit 1.
 Findings (trivy 0.73.0, `ignore-unfixed`, table from the runner log):
 
 - `libbrotli1` CVE-2026-111497 (HIGH, brotli decoder OOB write), installed
@@ -14,7 +14,7 @@ Findings (trivy 0.73.0, `ignore-unfixed`, table from the runner log):
   installed `6.21.1`, fixed `6.21.2`
 
 The research image is trixie-based (`python:3.12-slim@sha256:a6e34…` → debian
-13.7); the bookworm-based hive-conductor/maistro-engine scans passed in the
+13.7); the bookworm-based hive-conductor/maistro-server scans passed in the
 same job. The rsi-runner trivy step never ran (job aborted first), but it is
 the same trixie + libcurl surface.
 
@@ -32,7 +32,7 @@ the same trixie + libcurl surface.
 | Gate / step (CI-exact where possible) | Result |
 |---|---|
 | `docker build` production-apt stage → `dpkg -s libbrotli1` | `1.1.0-2+deb13u1` |
-| Full `maistro-engine-research` rebuild (buildx, `--no-cache-filter production-apt`, `--load`) + trivy 0.73.0 `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml` | **exit 0** (debian 13.7: 0 findings) |
+| Full `maistro-server-research` rebuild (buildx, `--no-cache-filter production-apt`, `--load`) + trivy 0.73.0 `--severity HIGH,CRITICAL --exit-code 1 --ignore-unfixed --ignorefile .trivyignore.yaml` | **exit 0** (debian 13.7: 0 findings) |
 | Final image dpkg / importlib.metadata | libbrotli1 `1.1.0-2+deb13u1`, pypdf `6.21.2` |
 | Full `maistro-rsi-runner` rebuild + same trivy invocation | **exit 0**, and dpkg libbrotli1 `1.1.0-2+deb13u1` |
 | `check-image-lock-reconciliation.py` vs research image (CI-exact args) | OK: 148 dists, exit 0 |

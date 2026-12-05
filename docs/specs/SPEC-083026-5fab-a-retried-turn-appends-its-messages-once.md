@@ -1,7 +1,7 @@
 ---
 id: SPEC-083026-5fab
 title: A retried turn appends its session messages once, under an identity it was given
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-08-30
@@ -14,11 +14,11 @@ history:
   - status: AC Defined
     date: 2026-08-30
 substrate:
-  - maistro-engine#ADR-083026-5fab
+  - maistro-server#ADR-083026-5fab
 implements:
-  - maistro-engine#ADR-083026-5fab
+  - maistro-server#ADR-083026-5fab
 related:
-  - maistro-engine#ADR-082326-c126
+  - maistro-server#ADR-082326-c126
 supersedes: []
 superseded-by: []
 blocks: []

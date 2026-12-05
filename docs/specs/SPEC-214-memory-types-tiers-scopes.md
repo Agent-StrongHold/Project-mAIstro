@@ -1,17 +1,17 @@
 ---
 id: SPEC-214
 title: "Memory types: Learning, EpisodicMemory, Outcome, tiers, and scope filtering"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-06-20
 substrate:
-  - maistro-engine#ADR-002
-  - maistro-engine#ADR-013
+  - maistro-server#ADR-002
+  - maistro-server#ADR-013
 implements:
-  - maistro-engine#ADR-013
+  - maistro-server#ADR-013
 related:
-  - maistro-engine#SPEC-215
+  - maistro-server#SPEC-215
 supersedes: []
 blocks: []
 blocked-by: []
@@ -27,7 +27,7 @@ owners:
 
 ## Context
 
-maistro-engine had no multi-tier memory data types. ADR-013 decided to port
+maistro-server had no multi-tier memory data types. ADR-013 decided to port
 `Learning` (self-improving correction), `EpisodicMemory` (7-tier weighted
 memory), `Outcome` (request outcome), and the supporting `MemoryTier` /
 `MemoryScope` enums and weight-bound constants from Stronghold, as plain

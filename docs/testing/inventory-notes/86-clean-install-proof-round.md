@@ -294,7 +294,7 @@ re-listed above.
   #81/#348/#349).
 - Live SIGTERM drain (manual spawn of `maistro_server.main` under uvicorn,
   in-memory spine): on SIGTERM the process logs `task_runner_stopped` →
-  `all_sandboxes_cleaned_up count=0` → `maistro_engine_stopped` → "Application
+  `all_sandboxes_cleaned_up count=0` → `maistro_server_stopped` → "Application
   shutdown complete" and exits — lifespan cleanup runs and no sandbox is
   orphaned (#819; criterion "graceful stop/restart executes lifespan cleanup").
 

@@ -1,7 +1,7 @@
 ---
 id: SPEC-100126-b779
 title: "Cross-artifact consistency evaluation and targeted refinement"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: AC Defined
 created: 2026-10-01
@@ -14,14 +14,14 @@ history:
   - status: AC Defined
     date: 2026-10-01
 substrate:
-  - maistro-engine#ADR-061
-  - maistro-engine#ADR-032
+  - maistro-server#ADR-061
+  - maistro-server#ADR-032
 implements:
-  - maistro-engine#ADR-061
+  - maistro-server#ADR-061
 related:
-  - maistro-engine#ADR-093026-7a90
-  - maistro-engine#SPEC-091726-7c2a
-  - maistro-engine#ADR-092926-7a01
+  - maistro-server#ADR-093026-7a90
+  - maistro-server#SPEC-091726-7c2a
+  - maistro-server#ADR-092926-7a01
 supersedes: []
 superseded-by: []
 blocks: []

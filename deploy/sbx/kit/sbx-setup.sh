@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# First-boot setup for a maistro-engine sbx sandbox (run by the kit's install
+# First-boot setup for a maistro-server sbx sandbox (run by the kit's install
 # command, inside the microVM). Idempotent — safe to re-run.
 #
 # Expects (via `sbx secret set` or the environment at create time):
@@ -10,7 +10,7 @@ set -euo pipefail
 #   GITHUB_TOKEN        — optional; only needed for `maistro-rsi run --open-prs`
 
 PERSIST=/etc/sandbox-persistent.sh
-MARKER="# maistro-engine-setup"
+MARKER="# maistro-server-setup"
 
 info() { echo "[maistro-setup] $*"; }
 
@@ -50,7 +50,7 @@ if ! grep -q "$MARKER" "$PERSIST" 2>/dev/null; then
         echo "export LITELLM_VIRTUAL_KEY='${key}'"
         # Nested RSI test containers: preseeded image + a TTL long enough for
         # the 900s test window (containers run `sleep $SANDBOX_TIMEOUT`).
-        echo "export SANDBOX_IMAGE='maistro-engine-tests:latest'"
+        echo "export SANDBOX_IMAGE='maistro-server-tests:latest'"
         echo "export SANDBOX_TIMEOUT='3600'"
     } >> "$PERSIST"
 fi

@@ -1,7 +1,7 @@
 ---
 id: SPEC-120326-b51f
 title: "Project-first Workspace composition contracts — module/widget/tool identity, host lifecycle, composition ownership, and conformance pins"
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-12-03
@@ -10,19 +10,19 @@ history:
     date: 2026-12-03
     reason: concrete contract drafted against accepted decision ADR-120326-b51e (issue #2551); ratification is this document's merge review
 substrate:
-  - maistro-engine#ADR-120326-b51e
-  - maistro-engine#ADR-081226-9944
-  - maistro-engine#ADR-081426-b1d3
-  - maistro-engine#ADR-081226-a66b
-  - maistro-engine#ADR-081226-6b46
-  - maistro-engine#ADR-081226-6e34
+  - maistro-server#ADR-120326-b51e
+  - maistro-server#ADR-081226-9944
+  - maistro-server#ADR-081426-b1d3
+  - maistro-server#ADR-081226-a66b
+  - maistro-server#ADR-081226-6b46
+  - maistro-server#ADR-081226-6e34
 implements:
-  - maistro-engine#ADR-120326-b51e
+  - maistro-server#ADR-120326-b51e
 related:
-  - maistro-engine#ADR-091626-ba4f
-  - maistro-engine#ADR-070426-3a1f
-  - maistro-engine#SPEC-277
-  - maistro-engine#SPEC-100126-c041
+  - maistro-server#ADR-091626-ba4f
+  - maistro-server#ADR-070426-3a1f
+  - maistro-server#SPEC-277
+  - maistro-server#SPEC-100126-c041
 supersedes: []
 blocks: []
 blocked-by: []

@@ -1,7 +1,7 @@
 ---
 id: ADR-082926-3b80
 title: "A dashboard layout is saved to the Conductor's data boundary, or the save fails"
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Accepted
 created: 2026-08-29
@@ -14,7 +14,7 @@ history:
 substrate: []
 implements: []
 related:
-  - maistro-engine#ADR-078
+  - maistro-server#ADR-078
 supersedes: []
 blocks: []
 blocked-by: []

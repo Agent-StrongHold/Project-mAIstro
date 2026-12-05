@@ -1,21 +1,21 @@
 ---
 id: ADR-101
 title: Foreign harness adapters, hierarchical orchestration, and agent/skill portability
-repo: maistro-engine
+repo: maistro-server
 kind: adr
 status: Proposed
 created: 2026-06-15
 substrate:
-  - maistro-engine#ADR-058
-  - maistro-engine#ADR-062
-  - maistro-engine#SPEC-184
+  - maistro-server#ADR-058
+  - maistro-server#ADR-062
+  - maistro-server#SPEC-184
 implements: []
 related:
-  - maistro-engine#ADR-019
-  - maistro-engine#ADR-068
-  - maistro-engine#ADR-083
-  - maistro-engine#ADR-085
-  - maistro-engine#ADR-086
+  - maistro-server#ADR-019
+  - maistro-server#ADR-068
+  - maistro-server#ADR-083
+  - maistro-server#ADR-085
+  - maistro-server#ADR-086
 supersedes: []
 blocks: []
 blocked-by: []

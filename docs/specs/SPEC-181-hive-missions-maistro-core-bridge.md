@@ -1,18 +1,18 @@
 ---
 id: SPEC-181
 title: Hive missions to maistro-core execution bridge
-repo: maistro-engine
+repo: maistro-server
 kind: spec
 status: Proposed
 created: 2026-05-13
 accepted: null
 implemented: null
 substrate:
-  - maistro-engine#ADR-002
+  - maistro-server#ADR-002
 implements: []
 related:
-  - maistro-engine#SPEC-176
-  - maistro-engine#SPEC-180
+  - maistro-server#SPEC-176
+  - maistro-server#SPEC-180
 contracts:
   - boundary
 tests: []
