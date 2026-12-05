@@ -1,24 +1,49 @@
-"""maistro-server operates the canonical abandoned-Attempt recovery tick."""
+"""maistro-server operates the canonical abandoned-Attempt recovery tick.
+
+#2677's acceptance lives here: the cadence this module starts is the
+composition-root scheduling the issue found missing, so the suite pins the
+interval against the lease TTLs it must beat, proves the loop reclaims real
+lapsed Attempts end-to-end within two intervals, and pins the staleness alarm
+that rings when non-terminal work ages past the recovery threshold.
+"""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from datetime import timedelta
 from typing import Any
 
 import pytest
 
+from maistro.container import create_container
+from maistro.graph.durable_runs.attempt_executor import GRAPH_ATTEMPT_LEASE_TTL
+from maistro.runs.chat_execution import ChatAttemptExecutor
+from maistro.runs.model import AttemptStatus, RunStatus
+from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.types.config import AgentConfig
 from maistro_server.abandoned_attempt_recovery import (
+    evaluate_recovery_staleness,
     start_abandoned_attempt_recovery,
     stop_abandoned_attempt_recovery,
     tick_abandoned_attempt_recovery,
 )
 
 
+def _reset_staleness_alarm() -> None:
+    import maistro_server.abandoned_attempt_recovery as cadence
+
+    cadence._stale_alerting = False
+
+
 @pytest.fixture(autouse=True)
 async def _cadence_stopped() -> Any:
     await stop_abandoned_attempt_recovery()
+    _reset_staleness_alarm()
     yield
     await stop_abandoned_attempt_recovery()
+    _reset_staleness_alarm()
 
 
 async def test_tick_calls_the_container_recovery_sweep() -> None:
@@ -147,3 +172,220 @@ async def test_stop_tolerates_cadence_cancellation() -> None:
     await asyncio.wait_for(stopper, timeout=1)
     assert cadence_task.cancelled()
     assert cadence._task is None
+
+
+# --- #2677 AC-1: the interval must beat the lease TTLs it reclaims ----------
+
+
+class TestTheCadenceBeatsTheLeases:
+    def test_interval_is_a_fraction_of_every_lease_ttl(self) -> None:
+        """A lapsed lease must be reclaimed well inside one TTL.
+
+        #2677's registration contract: the tick is only useful if its interval
+        is small against ``GRAPH_ATTEMPT_LEASE_TTL`` and
+        ``DEFAULT_TASK_LEASE_TTL`` — with both at 30s and the loop at 10s, a
+        worker that dies mid-Attempt is swept within a third of a TTL even if
+        one tick is missed. Pinning the arithmetic, not the current numbers:
+        editing either constant re-runs this guard.
+        """
+        import maistro_server.abandoned_attempt_recovery as cadence
+
+        assert GRAPH_ATTEMPT_LEASE_TTL.total_seconds() >= cadence._INTERVAL_S * 2, (
+            "the recovery interval must be a fraction of GRAPH_ATTEMPT_LEASE_TTL, "
+            "or a crashed worker's Attempt outlives a whole lease period unswept"
+        )
+        assert DEFAULT_TASK_LEASE_TTL.total_seconds() >= cadence._INTERVAL_S * 2, (
+            "the recovery interval must be a fraction of DEFAULT_TASK_LEASE_TTL"
+        )
+
+    async def test_the_tick_resolves_the_canonical_container_sweep(self) -> None:
+        """The cadence must drive ``Container.recover_abandoned_attempts`` —
+        the tick that reclaims lapsed Attempts, replays interrupted
+        reconciliations and refreshes the #338 gauges (#2677) — not a lookalike
+        the sweep could be renamed away from."""
+        seen: list[str] = []
+
+        class Container:
+            async def recover_abandoned_attempts(self, *, limit: int = 100) -> int:
+                seen.append("recover_abandoned_attempts")
+                return 0
+
+        assert await tick_abandoned_attempt_recovery(Container()) == 0
+        assert seen == ["recover_abandoned_attempts"]
+
+    async def test_start_reports_a_live_cadence_for_the_startup_assertion(self) -> None:
+        """The composition root asserts on ``start``'s boolean (#2677): a
+        startup that could not start the sweep must be able to tell. Live
+        before stop, restorable after it."""
+        assert start_abandoned_attempt_recovery(object()) is True
+        # Idempotence still answers truthfully about the same live task.
+        assert start_abandoned_attempt_recovery(object()) is True
+
+    async def test_stop_reports_the_cadence_has_joined(self) -> None:
+        import maistro_server.abandoned_attempt_recovery as cadence
+
+        assert start_abandoned_attempt_recovery(object()) is True
+        assert cadence._task is not None
+        await stop_abandoned_attempt_recovery()
+        assert cadence._task is None
+
+
+# --- #2677 AC-2: N lapsed Attempts, zero RUNNING within two intervals -------
+
+
+_MESSAGES = [{"role": "user", "content": "hi"}]
+
+
+class TestACrashedEngineIsReclaimedByTheCadence:
+    """The issue's integration criterion, at the deployment's own seam.
+
+    ``maistro-core``'s suites prove the sweep's semantics per tick; nothing
+    proved the *cadence loop maistro-server schedules* converges a store full
+    of crashed-worker Attempts without anybody calling the tick by hand. Three
+    workers die mid-turn, exactly as an engine process death leaves them; the
+    unmodified loop then has two intervals to leave zero Attempts RUNNING.
+    """
+
+    _TTL = timedelta(seconds=0.06)
+    _LAPSE_WAIT_S = 0.15  # past the TTL, with no successful renewal
+    _INTERVAL_S = 0.05
+
+    async def _crashed_engine(self) -> Any:
+        """A real Container holding N mid-turn crashes, leases already lapsed.
+
+        Mirrors the engine-death shape from #2677's outage: Attempts durably
+        RUNNING, leases expired, nobody left to renew or settle them.
+        """
+        container = await create_container(AgentConfig(router_api_key="test-key"))
+        actor = DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+
+        async def _dead(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionError("worker is gone")
+
+        container.run_store.renew_lease = _dead  # type: ignore[method-assign]
+
+        crashed: list[tuple[asyncio.Task[None], str, str, str]] = []
+        chat_executor = ChatAttemptExecutor(container.run_store, lease_ttl=self._TTL)
+        for _ in range(3):
+            run = await container.chat_admitter.admit(_MESSAGES, actor_principal_id=actor)
+            await container.run_store.transition_run(run.run_id, RunStatus.QUEUED)
+            run = await container.run_store.transition_run(run.run_id, RunStatus.RUNNING)
+            arrived = asyncio.Event()
+
+            async def _dispatch(arrived: asyncio.Event = arrived) -> dict[str, Any]:
+                arrived.set()
+                await asyncio.sleep(3600)
+                raise AssertionError("the crashed dispatch never returns")  # pragma: no cover
+
+            async def _worker(run_id: str = run.run_id) -> None:
+                with contextlib.suppress(BaseException):
+                    await chat_executor.execute(
+                        run_id=run_id,
+                        messages=_MESSAGES,
+                        dispatch=_dispatch,
+                    )
+
+            worker = asyncio.create_task(_worker())
+            await arrived.wait()
+            node_run = (await container.run_store.list_node_runs(run.run_id))[0]
+            attempt = (await container.run_store.list_attempts(node_run.node_run_id))[0]
+            assert attempt.status is AttemptStatus.RUNNING
+            assert attempt.execution_lease is not None, (
+                "the executor must opt its Attempt into a TTL, or nothing is reclaimable"
+            )
+            crashed.append((worker, run.run_id, node_run.node_run_id, attempt.attempt_id))
+
+        await asyncio.sleep(self._LAPSE_WAIT_S)
+        return container, crashed
+
+    async def test_two_intervals_leave_zero_attempts_running(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import maistro_server.abandoned_attempt_recovery as cadence
+
+        monkeypatch.setattr(cadence, "_INTERVAL_S", self._INTERVAL_S)
+        container, crashed = await self._crashed_engine()
+        try:
+            start_abandoned_attempt_recovery(container)
+            deadline = 2 * self._INTERVAL_S + 0.5  # grace: loop scheduling, not logic
+            loop = asyncio.get_running_loop()
+            start = loop.time()
+
+            async def _running_attempt_ids() -> list[str]:
+                running = []
+                for _worker, _run_id, _node_run_id, attempt_id in crashed:
+                    attempt = await container.run_store.get_attempt(attempt_id)
+                    if attempt is not None and attempt.status is AttemptStatus.RUNNING:
+                        running.append(attempt.attempt_id)
+                return running
+
+            while loop.time() - start < deadline:
+                if not await _running_attempt_ids():
+                    break
+                await asyncio.sleep(0.005)
+
+            running = await _running_attempt_ids()
+            assert running == [], (
+                f"the cadence had {deadline:.2f}s (two intervals) to reclaim; "
+                f"still RUNNING: {running} (#2677)"
+            )
+            for _worker, run_id, node_run_id, attempt_id in crashed:
+                settled = await container.run_store.get_attempt(attempt_id)
+                assert settled is not None
+                assert settled.status is AttemptStatus.CANCELLED, (
+                    "a reclaim is a RECOVERED cancellation naming the dead holder"
+                )
+                node = await container.run_store.get_node_run(node_run_id)
+                assert node is not None and node.status is RunStatus.WAITING
+                parked = await container.run_store.get_run(run_id)
+                assert parked is not None and parked.status is RunStatus.WAITING
+        finally:
+            for worker, *_rest in crashed:
+                worker.cancel()
+            await asyncio.gather(*(w for w, *_ in crashed), return_exceptions=True)
+            await container.aclose()
+
+
+# --- #2677 AC-3: the staleness alarm rings on the recovery-visibility gauge -
+
+
+class TestTheStalenessAlarm:
+    def test_silent_without_gauge_samples(self) -> None:
+        """Before any tick has measured the store, the alarm must not speak:
+        an unmeasured deployment is not a stuck one (#325's stale-signal rule)."""
+        from maistro.observability.metrics import (
+            non_terminal_runs,
+            oldest_non_terminal_run_age_seconds,
+        )
+
+        oldest_non_terminal_run_age_seconds.remove()
+        non_terminal_runs.remove()
+        assert evaluate_recovery_staleness(threshold_s=0.0) is False
+
+    async def test_fires_once_per_crossing_and_clears(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        from maistro.observability.metrics import (
+            non_terminal_runs,
+            oldest_non_terminal_run_age_seconds,
+        )
+
+        oldest_non_terminal_run_age_seconds.set(1500.0)
+        non_terminal_runs.set(3)
+        with caplog.at_level("INFO", logger="maistro_server.abandoned_attempt_recovery"):
+            assert evaluate_recovery_staleness(threshold_s=1200.0) is True
+            assert evaluate_recovery_staleness(threshold_s=1200.0) is True  # latched
+            oldest_non_terminal_run_age_seconds.set(10.0)
+            assert evaluate_recovery_staleness(threshold_s=1200.0) is False
+
+        fired = [r for r in caplog.records if "recovery_stale_non_terminal_run " in r.message]
+        assert len(fired) == 1, "edge-triggered: one warning per crossing, not per tick"
+        assert "oldest_non_terminal_run_age_seconds=1500.0" in fired[0].message
+        cleared = [
+            r for r in caplog.records if "recovery_stale_non_terminal_run_cleared" in r.message
+        ]
+        assert len(cleared) == 1
+        # Leave the shared gauges in a measured, un alarming state.
+        oldest_non_terminal_run_age_seconds.set(0.0)
+        non_terminal_runs.set(0)
+        _reset_staleness_alarm()
