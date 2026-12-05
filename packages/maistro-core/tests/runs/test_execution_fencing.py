@@ -304,10 +304,13 @@ async def test_renewals_failing_below_the_bound_then_recovering_keep_the_executo
     """#2678's other acceptance: unreachable for < TTL, then recovering, is
     still transient.
 
-    Two consecutive renewal failures sit below the bound (`ceil(TTL/interval)`
-    = 3 at the TTL/3 cadence), so the executor must keep running, resume
-    renewing when the store returns, complete normally, leave nothing
-    reclaimable, and never fire the lapse fallback.
+    One renewal failure sits below the bound (`ceil(TTL/interval)` = 3 at
+    the TTL/3 cadence), so the executor must keep running, resume renewing
+    when the store returns, complete normally, leave nothing reclaimable,
+    and never fire the lapse fallback. One failure, not two: the second
+    tick must still land strictly before expiry, or the "recovered"
+    renewal is refused (`InvalidLifecycleTransition`) and recovery is
+    never exercised.
     """
     import asyncio
     from datetime import timedelta
@@ -333,20 +336,20 @@ async def test_renewals_failing_below_the_bound_then_recovering_keep_the_executo
     service = AttemptExecutionService(store=store, runtime=PythonExecutionRuntime(), lease_ttl=ttl)
 
     real_renew = store.renew_lease
-    failures_left = 2
+    failures_left = 1
 
-    async def _blips_twice(attempt_id: str, **kwargs: Any) -> Any:
+    async def _blips_once(attempt_id: str, **kwargs: Any) -> Any:
         nonlocal failures_left
         if failures_left > 0:
             failures_left -= 1
             raise ConnectionError("store partitioned, not gone")
         return await real_renew(attempt_id, **kwargs)
 
-    store.renew_lease = _blips_twice  # type: ignore[method-assign]
+    store.renew_lease = _blips_once  # type: ignore[method-assign]
     lapses_before = _lapse_total()
 
     async def _outlives_the_partition(*_args: Any, **_kwargs: Any) -> str:
-        await asyncio.sleep(0.3)  # several ticks: two failures, then recovery
+        await asyncio.sleep(0.3)  # several ticks: one failure, then recovery
         return "done"
 
     terminal = await service.execute(
@@ -357,7 +360,7 @@ async def test_renewals_failing_below_the_bound_then_recovering_keep_the_executo
     )
 
     assert terminal.status is AttemptStatus.COMPLETED, (
-        "two consecutive failures are below the bound; the executor must not be stopped"
+        "one failed renewal is below the bound; the executor must not be stopped"
     )
     assert failures_left == 0, "the heartbeat must have kept ticking through the partition"
     assert await store.reclaim_expired_attempts() == [], (
