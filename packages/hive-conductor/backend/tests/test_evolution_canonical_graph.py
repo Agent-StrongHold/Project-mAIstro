@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from types import SimpleNamespace
 from typing import Any
 
@@ -46,6 +47,88 @@ def _evolution_route_app(router: Any) -> Any:
 
     app.include_router(router, prefix="/v1/evolution")
     return app
+
+
+# Ceiling for reaching -- and then leaving -- a paused stage. These routes reach
+# their pause in well under a second (in-memory stores, no model call), so the
+# bound is not a performance assertion. It is what turns a cycle that never
+# arrives into a FAILURE that names the response, instead of a wait with no
+# end. The unbounded form held one CI run's `test` job for 11h37m at
+# `test_post_seed_during_real_cycle_is_admitted_after_pair_plan` with nothing
+# to read (#2315): the route had already answered, the answer sat unretrieved in
+# the request task, and the test waited on the started event. That job runs
+# this file with no per-test ceiling (the system-python install of
+# backend/requirements.txt carries no pytest-timeout), so the wait was the
+# job.
+_PAUSED_STAGE_TIMEOUT_S = 30.0
+
+
+def _describe_finished(task: asyncio.Task) -> str:
+    if task.cancelled():
+        return f"{task.get_name()} was cancelled"
+    exc = task.exception()
+    if exc is not None:
+        return f"{task.get_name()} raised {type(exc).__name__}: {exc}"
+    response = task.result()
+    return f"{task.get_name()} answered HTTP {response.status_code}: {response.text[:500]}"
+
+
+def _cancel_in_flight(*requests: asyncio.Task) -> None:
+    for task in requests:
+        if not task.done():
+            task.cancel()
+
+
+async def _await_paused_stage(
+    started: asyncio.Event,
+    *requests: asyncio.Task,
+    stage: str,
+    timeout: float = _PAUSED_STAGE_TIMEOUT_S,
+) -> None:
+    """Block until the cycle reaches ``started``, or fail with whatever ended the wait.
+
+    ``started`` is the test's only evidence that a request reached the paused
+    stage. A cycle that is refused, or that fails before that stage, never sets
+    it -- so the event is raced against the requests themselves under a
+    ceiling, and the first thing to finish names the failure.
+    """
+    waiter = asyncio.create_task(started.wait(), name=f"{stage}.started.wait()")
+    try:
+        await asyncio.wait(
+            {waiter, *requests},
+            timeout=timeout,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+    finally:
+        if not waiter.done():
+            waiter.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await waiter
+    if started.is_set():
+        return
+    finished = [task for task in requests if task.done()]
+    _cancel_in_flight(*requests)
+    if finished:
+        raise AssertionError(
+            f"the cycle never reached {stage}; "
+            + "; ".join(_describe_finished(task) for task in finished)
+        )
+    still_in_flight = sum(1 for task in requests if not task.done())
+    raise AssertionError(
+        f"the cycle did not reach {stage} within {timeout:g}s and "
+        f"{still_in_flight} request(s) were still in flight (stalled before the stage)"
+    )
+
+
+async def _await_response(request: asyncio.Task, timeout: float = _PAUSED_STAGE_TIMEOUT_S) -> Any:
+    """Await one request under the same ceiling: a released stage can still stall."""
+    try:
+        return await asyncio.wait_for(asyncio.shield(request), timeout)
+    except TimeoutError:
+        request.cancel()
+        raise AssertionError(
+            f"{request.get_name()} did not answer within {timeout:g}s after its stage was released"
+        ) from None
 
 
 class _Genome:
@@ -595,15 +678,20 @@ async def test_post_seed_during_real_cycle_is_admitted_after_pair_plan(
         app = _evolution_route_app(evolution_routes.router)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            cycle_task = asyncio.create_task(client.post("/v1/evolution/cycle"))
-            await evaluation_started.wait()
-            seed_task = asyncio.create_task(client.post("/v1/evolution/seed", json={"count": 1}))
+            cycle_task = asyncio.create_task(
+                client.post("/v1/evolution/cycle"), name="POST /v1/evolution/cycle"
+            )
+            await _await_paused_stage(evaluation_started, cycle_task, stage="evaluation")
+            seed_task = asyncio.create_task(
+                client.post("/v1/evolution/seed", json={"count": 1}),
+                name="POST /v1/evolution/seed",
+            )
             await asyncio.sleep(0)
             assert seed_task.done() is False
 
             release_evaluation.set()
-            cycle_response = await cycle_task
-            seed_response = await seed_task
+            cycle_response = await _await_response(cycle_task)
+            seed_response = await _await_response(seed_task)
     finally:
         evolution_service._service = previous
 
@@ -682,15 +770,20 @@ async def test_post_seed_during_battle_traversal_cannot_change_persisted_pairs(
         app = _evolution_route_app(evolution_routes.router)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            cycle_task = asyncio.create_task(client.post("/v1/evolution/cycle"))
-            await battle_started.wait()
-            seed_task = asyncio.create_task(client.post("/v1/evolution/seed", json={"count": 1}))
+            cycle_task = asyncio.create_task(
+                client.post("/v1/evolution/cycle"), name="POST /v1/evolution/cycle"
+            )
+            await _await_paused_stage(battle_started, cycle_task, stage="battle traversal")
+            seed_task = asyncio.create_task(
+                client.post("/v1/evolution/seed", json={"count": 1}),
+                name="POST /v1/evolution/seed",
+            )
             await asyncio.sleep(0)
             assert seed_task.done() is False
 
             release_battle.set()
-            cycle_response = await cycle_task
-            seed_response = await seed_task
+            cycle_response = await _await_response(cycle_task)
+            seed_response = await _await_response(seed_task)
     finally:
         evolution_service._service = previous
 
@@ -777,15 +870,19 @@ async def test_racing_post_cycle_requests_persist_separate_canonical_plans(
         app = _evolution_route_app(evolution_routes.router)
         transport = httpx.ASGITransport(app=app)
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-            first = asyncio.create_task(client.post("/v1/evolution/cycle"))
-            await evaluation_started.wait()
-            second = asyncio.create_task(client.post("/v1/evolution/cycle"))
+            first = asyncio.create_task(
+                client.post("/v1/evolution/cycle"), name="POST /v1/evolution/cycle (first)"
+            )
+            await _await_paused_stage(evaluation_started, first, stage="evaluation")
+            second = asyncio.create_task(
+                client.post("/v1/evolution/cycle"), name="POST /v1/evolution/cycle (second)"
+            )
             await asyncio.sleep(0)
             assert second.done() is False
 
             release_evaluation.set()
-            first_response = await first
-            second_response = await second
+            first_response = await _await_response(first)
+            second_response = await _await_response(second)
     finally:
         evolution_service._service = previous
 
@@ -1216,3 +1313,60 @@ async def test_finalize_cycle_fault_without_node_context_propagates_without_mark
         await _finalize_cycle(cycle, population, config, None)
 
     assert population.get_cycle_marker("finalize:finalize-node-1") is None
+
+
+@pytest.mark.asyncio
+async def test_paused_stage_wait_fails_naming_the_answer_when_the_cycle_never_reaches_the_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The guard the #2315 CI hang asked for: a refused cycle FAILS, naming its response.
+
+    This is the shape of the run that held the ``test`` job for 11h37m: the
+    route answered before the harness was ever entered, and the test waited on
+    the started event regardless. The route's own refusal path (``except
+    Exception`` -> 500, kind only) is exercised here, not a mock of it.
+    """
+    import httpx
+    import services.evolution as evolution_service
+    from routes import evolution as evolution_routes
+
+    class _RefusedBeforeEvaluation:
+        cycle_count = 0
+
+        async def _run_one_cycle(self, *, actor_principal_id: str | None = None) -> str:
+            raise RuntimeError("admission refused (test double)")
+
+    monkeypatch.setattr(evolution_service, "_service", _RefusedBeforeEvaluation())
+    never_entered = asyncio.Event()
+    app = _evolution_route_app(evolution_routes.router)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        cycle_task = asyncio.create_task(
+            client.post("/v1/evolution/cycle"), name="POST /v1/evolution/cycle"
+        )
+        with pytest.raises(
+            AssertionError,
+            match=r"never reached evaluation.*POST /v1/evolution/cycle answered HTTP 500.*RuntimeError",
+        ):
+            await _await_paused_stage(never_entered, cycle_task, stage="evaluation")
+
+    assert never_entered.is_set() is False
+    assert cycle_task.done() is True
+
+
+@pytest.mark.asyncio
+async def test_paused_stage_wait_fails_at_the_ceiling_when_nothing_finishes() -> None:
+    """A cycle that neither reaches the stage nor answers is bounded, not endless."""
+    never_entered = asyncio.Event()
+    stalled = asyncio.create_task(asyncio.Event().wait(), name="POST /v1/evolution/cycle (stalled)")
+
+    with pytest.raises(
+        AssertionError,
+        match=r"did not reach evaluation within 0\.2s and 1 request\(s\) were still in flight",
+    ):
+        await _await_paused_stage(never_entered, stalled, stage="evaluation", timeout=0.2)
+
+    assert never_entered.is_set() is False
+    with contextlib.suppress(asyncio.CancelledError):
+        await stalled
+    assert stalled.cancelled() is True
