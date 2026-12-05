@@ -94,6 +94,7 @@ from maistro.runs.chat_execution import (
 )
 from maistro.runs.chat_refusal import ChatTurnRefused
 from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.runs.lifecycle import RUN_TRANSITIONS, InvalidLifecycleTransition
 from maistro.runs.model import (
     TERMINAL_RUN_STATUSES,
@@ -888,6 +889,22 @@ class Container:
             # window treats it as the stall it is.
             self._release_chat_dispatch(run)
             result = exc.response
+        except ExecutionLeaseLapsed:
+            # The heartbeat stopped the turn at the lapse bound (#2678): the
+            # Attempt stays active on its lapsed lease for the reclaimer, so
+            # the generic net below would terminalize a Run recovery must
+            # own -- FAILED for an ordinary exception, CANCELLED for the
+            # cancellation it is deliberately not. Leave the Run open, and
+            # unshield it like the unrecorded-answer path: the dispatch gap
+            # is past, and once the lease is lapsed the retention window
+            # should treat the stalled Run as reclaimable. The typed failure
+            # travels; recovery owns the outcome.
+            self._release_chat_dispatch(run)
+            logger.warning(
+                "chat turn %s stopped at the lease lapse bound; its Run is left open for recovery",
+                run.run_id,
+            )
+            raise
         except BaseException as exc:
             # Attempt reconciliation already owns cancellation, so a client
             # disconnect observes CANCELLED rather than being reinterpreted as

@@ -597,6 +597,16 @@ recovered_attempts_total = registry.counter(
     "maistro_recovered_attempts_total",
     "Attempts reclaimed from lapsed execution leases and reconciled (#462)",
 )
+# Emitted by the executor's own heartbeat (#2678) when consecutive lease
+# renewals have failed for a full TTL: the lease is provably lapsed, so the
+# heartbeat stops the runtime task instead of leaving live work running
+# unleased — the double-execution window. Each increment is a store outage
+# that outlived a lease this process held, visible at the moment it happens
+# rather than only after a recovery tick settles the record.
+heartbeat_lease_lapses_total = registry.counter(
+    "maistro_heartbeat_lease_lapses_total",
+    "Executor-side self-stops after lease renewals failed for a full TTL (#2678)",
+)
 non_terminal_runs = registry.gauge(
     "maistro_non_terminal_runs",
     "Runs currently in a non-terminal status, as of the last recovery tick",

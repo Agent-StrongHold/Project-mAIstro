@@ -20,13 +20,15 @@ failure exactly as it always did.
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
+from typing import Any
 
 import pytest
 
 from maistro.agents.types import ConductorOutput
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs.cancellation import CancellationDisposition
-from maistro.runs.model import RunStatus
+from maistro.runs.model import AttemptStatus, RunStatus
 from maistro.runs.store import InMemoryRunStore
 from maistro.tasks.admission import TaskRunAdmitter
 from maistro.tasks.execution import TaskAttemptExecutor
@@ -213,5 +215,65 @@ async def test_a_cancelled_dispatched_receipt_only_task_does_not_claim_a_stop(
         assert answer.run_id is None
         assert "executor" in answer.diagnosis
         assert "not proven" in answer.diagnosis
+    finally:
+        await runner.stop(drain_timeout=1)
+
+
+async def test_a_lease_lapse_stop_does_not_terminalize_the_receipt_or_run() -> None:
+    """#2678 at the task boundary. The heartbeat stops the worker once renewals
+    have failed for a full TTL; the generic handler's `update_status(FAILED)`
+    would terminalize the Run through the admitter and cascade its NodeRun --
+    an outcome recovery must own. Neither the receipt nor the Run moves: the
+    reclaimer settles the lapsed Attempt CANCELLED + RECOVERED and parks the
+    NodeRun for the retry policy, and the Run's truth reaches this projection
+    through the ordinary reconciliation (#849)."""
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("w1")
+    runs = InMemoryRunStore(project_store=projects)
+    queue = TaskQueue(admitter=TaskRunAdmitter(runs, workspace_id="w1", project_id=root.project_id))
+    webhook = _RecordingWebhook()
+    executor = _BlockedExecutor()
+    runner = TaskRunner(
+        queue,
+        executor,
+        progress_webhook=webhook,
+        attempts=TaskAttemptExecutor(runs, lease_ttl=timedelta(seconds=0.12)),
+    )
+    try:
+        await runner.start()
+        task = await queue.submit(TaskCreate(description="long running work"))
+        await asyncio.wait_for(executor.started.wait(), timeout=SETTLE_TIMEOUT)
+
+        async def _dead(*_args: Any, **_kwargs: Any) -> Any:
+            raise ConnectionError("store unreachable for renewals")
+
+        runs.renew_lease = _dead  # type: ignore[method-assign]
+
+        await _wait_for(
+            lambda: not runner._active_tasks,
+            description="worker stopped at the lapse bound",
+        )
+
+        snap = queue.get(task.task_id)
+        assert snap is not None
+        assert snap.status is TaskStatus.CODING, (
+            "the lapse stop must not terminalize the receipt: the Run owns the truth"
+        )
+        assert snap.result is None
+
+        run = await runs.get_run(task.run_id or "")
+        assert run is not None and run.status is RunStatus.RUNNING, (
+            "the lapse stop must leave the Run open for the reclaimer"
+        )
+
+        node_runs = await runs.list_node_runs(task.run_id or "")
+        attempts = await runs.list_attempts(node_runs[0].node_run_id)
+        assert attempts[0].status is AttemptStatus.RUNNING, (
+            "the Attempt stays active on its lapsed lease: the RECOVERED leaf is recovery's"
+        )
+        terminal = {TaskStatus.COMPLETED.value, TaskStatus.FAILED.value, TaskStatus.CANCELLED.value}
+        assert all(payload.status not in terminal for payload in webhook.payloads), (
+            "nothing terminal happened, so no terminal state is emitted"
+        )
     finally:
         await runner.stop(drain_timeout=1)
