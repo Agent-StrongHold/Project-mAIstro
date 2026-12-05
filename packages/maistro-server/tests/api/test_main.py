@@ -242,6 +242,38 @@ class TestLifespan:
         stop_recovery.assert_awaited_once()
 
     @pytest.mark.contract("behavioral")
+    async def test_lifespan_fails_startup_when_recovery_cadence_cannot_start(self) -> None:
+        """#2677's fail-fast: a startup that cannot start the sweep must stop.
+
+        This process writes leased task Attempts; a cadence that silently
+        failed to register would leave every lapsed lease orphaned in RUNNING
+        forever — the 2026-12-04 outage. The composition root asserts on the
+        cadence's own liveness report (``start`` returns False here) instead
+        of trusting it, and the outer wrapper must publish the death as
+        StartupPhase.FAILED rather than coming up COMPLETE.
+        """
+        test_app = MagicMock()
+        test_app.state = MagicMock()
+        mock_runner = MagicMock(start=AsyncMock(), stop=AsyncMock())
+
+        with (
+            patch("maistro.agents.conductor.run_task"),
+            patch("maistro.memory.store.get_engine", return_value=None),
+            patch("maistro.memory.store.reset_engine_cache"),
+            patch("maistro.tools.sandbox.server.cleanup_all_containers", AsyncMock()),
+            patch("maistro_server.main.logger", MagicMock(ainfo=AsyncMock(), awarning=AsyncMock())),
+            patch("maistro_server.main.TaskRunner", return_value=mock_runner),
+            patch("maistro_server.main.start_abandoned_attempt_recovery", return_value=False),
+            patch("asyncio.get_running_loop") as mock_loop,
+        ):
+            mock_loop.return_value = _FakeLoop()
+            with pytest.raises(RuntimeError, match="#2677"):
+                async with lifespan(test_app):
+                    raise AssertionError("startup completed without a live recovery cadence")
+
+        assert get_startup_phase(test_app) is StartupPhase.FAILED
+
+    @pytest.mark.contract("behavioral")
     async def test_shutdown_survives_a_missing_sandbox_extra(self) -> None:
         """A deployment without maistro-core's `[llm]` extra still shuts down.
 
