@@ -1,4 +1,4 @@
-# Digest-pinned (#349): v1.65.1-noble index digest recorded 2026-11-21 (#2444); the tag
+# Digest-pinned (#349): v1.65.2-noble index digest recorded 2026-12-05 (#2684); the tag
 # stays as the human-readable version annotation, the digest is the authority.
 # The `@playwright/test` build-time pin below MUST move with the image version:
 # the image ships exactly the browser revisions its own version's playwright-core
@@ -15,7 +15,7 @@ WORKDIR /tests
 # shipped SPA or needs component-level fetch isolation. Versions match the
 # shipped frontend / its lockfile.
 RUN npm init -y && npm install \
-    @playwright/test@1.65.1 \
+    @playwright/test@1.65.2 \
     @axe-core/playwright@4.10.2 \
     typescript \
     esbuild@0.28.1 \
