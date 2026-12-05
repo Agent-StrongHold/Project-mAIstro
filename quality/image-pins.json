@@ -84,11 +84,11 @@
     },
     {
       "image": "node",
-      "tag": "26.13.1-bookworm-slim",
-      "digest": "sha256:0042e17d232a87a2cd485be1da7900fca4d10a4ad11b29e9285da1d2e54798c9",
-      "recorded": "2026-11-28",
-      "recorded_in": "#2572",
-      "note": "Donor for the research image's patchright driver overlay only (Dockerfile.research `node-driver-patch` stage). patchright 1.64.4 still ships node 24.22.1; grype 0.116.0 --only-fixed --fail-on high flags CVE-2026-126051/123865/123866/123874/123863/123872/123864 (HIGH, fixed 24.22.3/26.13.1) on maistro-engine-research while playwright 1.65.2 already ships 26.13.1 and no newer patchright wheel exists on PyPI as of 2026-11-20. Dependabot bump #2431 moved the donor from the 24.22.3 line to this 26.13.1 line (same seven fixes). Hub index digest verified 2026-11-21: node:26.13.1-bookworm-slim resolves to this OCI image index (linux/amd64 child sha256:18a166e2\u2026, created 2026-11-11); the pinned digest was pulled and `node -v` prints v26.13.1. Same-tag index rebuild re-verified 2026-11-28 for Dependabot bump #2572 (5df79989\u2026 -> 0042e17\u2026): the tag now resolves to this index (linux/amd64 child sha256:40168539\u2026, created 2026-11-24 on a newer debian:bookworm-slim base); the pinned digest was pulled and `node -v` still prints v26.13.1, so the overlay assertion in Dockerfile.research is unchanged. Remove this pin and the overlay RUN when a patchright release bundles >=24.22.3.",
+      "tag": "26.14.0-bookworm-slim",
+      "digest": "sha256:c54438ba7af5c051f986abcbd084d07111a0c442343f3c27941806a4dddcb57c",
+      "recorded": "2026-12-05",
+      "recorded_in": "#2683",
+      "note": "Donor for the research image's patchright driver overlay only (Dockerfile.research `node-driver-patch` stage). patchright 1.64.4 still ships node 24.22.1; grype 0.116.0 --only-fixed --fail-on high flags CVE-2026-126051/123865/123866/123874/123863/123872/123864 (HIGH, fixed 24.22.3/26.13.1) on maistro-engine-research while playwright 1.65.2 already ships 26.13.1 and no newer patchright wheel exists on PyPI as of 2026-11-20. Dependabot bump #2431 moved the donor from the 24.22.3 line to the 26.13.1 line (same seven fixes); Dependabot bump #2683 now moves it along the same 26.x line to 26.14.0, which ships every fix 26.13.1 carried. Hub index digest verified 2026-12-05: `docker buildx imagetools inspect node:26.14.0-bookworm-slim` resolves the tag to exactly this OCI image index (linux/amd64 child sha256:6e51a111..., created 2026-12-01, revision 124c1507..., base debian:bookworm-slim sha256:311f7a19...); the pinned digest was pulled and `node -v` prints v26.14.0. The overlay's in-build version assertion in Dockerfile.research moved with the donor per the #2431 precedent, and tests/test_research_image_playwright_runtime.py holds donor and assertion together. Remove this pin and the overlay RUN when a patchright release bundles >=24.22.3.",
       "used_by": [
         "Dockerfile.research"
       ]
@@ -124,11 +124,11 @@
     },
     {
       "image": "mcr.microsoft.com/playwright",
-      "tag": "v1.65.1-noble",
-      "digest": "sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579",
-      "recorded": "2026-11-21",
-      "recorded_in": "#2444",
-      "note": "Playwright browsers + deps, e2e harness only. The #2444 move is a real version bump (v1.64.1-noble -> v1.65.1-noble), not a same-tag rebuild: `docker buildx imagetools inspect` reports the index digest sha256:1507cbfc... live (linux/amd64 766137e2, linux/arm64 56be08ac) and the pulled image ships chromium-1255 / chromium_headless_shell-1255 / firefox-1572 / webkit-2388 on node 26.13.1. The harness build-time pin moved with the image (@playwright/test@1.64.1 -> @playwright/test@1.65.1): playwright-core 1.64.1 expects chromium-1248/firefox-1555/webkit-2370, so the raw dependabot head (FROM bumped, npm pin left behind) failed every browser launch with 'Executable doesn't exist' -- the exact hive-conductor-e2e-ui red. tests/test_playwright_harness_version_parity.py holds the npm pin to the image tag so the next bump cannot land half-done.",
+      "tag": "v1.65.2-noble",
+      "digest": "sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5",
+      "recorded": "2026-12-05",
+      "recorded_in": "#2684",
+      "note": "Playwright browsers + deps, e2e harness only. The #2684 move (v1.65.1-noble -> v1.65.2-noble, dependabot) is verified live: `docker buildx imagetools inspect` reports the index digest sha256:d25b33f3... for tag v1.65.2-noble (linux/amd64 3f936b2f, linux/arm64 84e34788), the pulled image at that digest ships chromium-1255 / chromium_headless_shell-1255 / firefox-1572 / webkit-2388 / ffmpeg-1013 on node v26.14.0, and playwright-core 1.65.2's own browsers.json expects exactly chromium-1255 / firefox-1572 / webkit-2388 / ffmpeg-1013 -- so the harness build-time pin moved with the image in the same change (@playwright/test@1.65.1 -> @playwright/test@1.65.2 in tests/Dockerfile.playwright, e2e package.json and package-lock.json; tests/test_playwright_harness_version_parity.py holds the npm pin to the image tag so the bump cannot land half-done). Browser revisions are unchanged from v1.65.1-noble (#2444, sha256:1507cbfc...): this is a patch-level move within the same chromium-1255/firefox-1572/webkit-2388 set.",
       "used_by": [
         "packages/hive-conductor/tests/Dockerfile.playwright"
       ]

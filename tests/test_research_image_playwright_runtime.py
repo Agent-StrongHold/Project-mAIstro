@@ -32,7 +32,7 @@ ships the fixed Node v26.13.1, and only patchright 1.64.4 still bundles the
 grype-flagged v24.22.1 (seven HIGHs: CVE-2026-126051/123865/123866/123874/
 123863/123872/123864, fixed in 24.22.3/26.13.1; no newer patchright wheel
 on PyPI as of 2026-11-20). The image now copies a single ``node`` binary
-out of the digest-pinned ``node:26.13.1-bookworm-slim`` donor image and
+out of the digest-pinned ``node:26.14.0-bookworm-slim`` donor image and
 overwrites patchright's ``driver/node`` with it, asserting the resulting
 version in-build so a moved wheel layout or a donor/wheel version mismatch
 fails the build instead of shipping the vulnerable binary again. The tests
@@ -54,7 +54,7 @@ _STAGE_FROM = re.compile(r"^FROM \S+ AS (?P<stage>\S+)$", re.MULTILINE)
 
 #: The donor image whose ``/usr/local/bin/node`` replaces patchright's
 #: bundled driver binary, and the version its overlay must assert.
-_DONOR_NODE_VERSION = "26.13.1"
+_DONOR_NODE_VERSION = "26.14.0"
 
 #: The Chromium runtime stack the production-apt stage must name explicitly.
 #: These are the browser-surface packages this image has carried since the
