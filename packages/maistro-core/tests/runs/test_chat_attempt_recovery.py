@@ -265,9 +265,7 @@ class TestChatAttemptsAreLeased:
             await asyncio.sleep(3600)
             raise AssertionError("the lapsed dispatch never returns")  # pragma: no cover
 
-        chat_executor = ChatAttemptExecutor(
-            container.run_store, lease_ttl=timedelta(seconds=0.06)
-        )
+        chat_executor = ChatAttemptExecutor(container.run_store, lease_ttl=timedelta(seconds=0.06))
         worker = asyncio.create_task(
             chat_executor.execute(
                 run_id=run.run_id,
