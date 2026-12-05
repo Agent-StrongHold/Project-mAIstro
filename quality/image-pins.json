@@ -30,10 +30,10 @@
     {
       "image": "python",
       "tag": "3.15-slim",
-      "digest": "sha256:65a65fc7b30b06cb6df4930fd4650697cb23f4c2698ab81fc87e4b031bc36928",
-      "recorded": "2026-11-18",
-      "recorded_in": "#2377",
-      "note": "CPython 3.15 line as of the recording date; the hive-conductor e2e api-tests harness image only (packages/hive-conductor/tests/Dockerfile: pytest + httpx + tzdata over tests/e2e, built only by docker-compose.test.yml's api-tests service and never run outside CI or a developer's machine, INTERNAL per quality/image-inventory.json). Dependabot bumped the Dockerfile from 3.12-slim (#2377); the index digest re-resolved from the moving tag via `docker buildx imagetools inspect python:3.15-slim` (OCI index sha256:65a65fc\u20266928) and registered here in the same change, per the registry-and-tree-hold-each-other-closed rule above.",
+      "digest": "sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e",
+      "recorded": "2026-12-05",
+      "recorded_in": "#2682",
+      "note": "CPython 3.15 line as of the recording date; the hive-conductor e2e api-tests harness image only (packages/hive-conductor/tests/Dockerfile: pytest + httpx + tzdata over tests/e2e, built only by docker-compose.test.yml's api-tests service and never run outside CI or a developer's machine, INTERNAL per quality/image-inventory.json). Dependabot bumped the Dockerfile from 3.12-slim (#2377); the index digest re-resolved from the moving tag via `docker buildx imagetools inspect python:3.15-slim` (OCI index sha256:65a65fc\u20266928) and registered here in the same change, per the registry-and-tree-hold-each-other-closed rule above. Digest refreshed 2026-12-05 (#2682): the tag moved (index rebuilt 2026-11-24, 3.15.2-slim-trixie); the successor pin re-resolved from the moving tag via `docker buildx imagetools inspect python:3.15-slim` (OCI index sha256:08a4c22\u2026abc8e, linux/amd64 present, debian:trixie-slim base sha256:ab3b3c8\u2026575d) and registered here in the same change as the Dependabot Dockerfile bump, same registry-and-tree rule; the pure-wheel harness has no cp315 wheel-ceiling constraint, so the refresh is a straight re-pin.",
       "used_by": [
         "packages/hive-conductor/tests/Dockerfile"
       ]
