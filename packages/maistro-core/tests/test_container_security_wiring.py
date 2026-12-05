@@ -691,3 +691,60 @@ async def test_elevation_grant_cannot_clear_a_denied_capability() -> None:
     )
     assert over.authorized is False
     assert over.reason == "over budget"
+
+
+# ---------------------------------------------------------------------------
+# #2315: the task-acceptance gate ships on the composition path, and so does the
+# configuration that lets it refuse.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("integration")
+async def test_container_installs_configured_task_denials(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deployed process can deny work by configuration, not by code.
+
+    The review round's finding was that the admission gate was structurally
+    incapable of saying no: ``deny_agent`` had no production caller, so every
+    shipped submission answered "allow". ``TASK_POLICY_DENIED_PAIRS`` is that
+    caller's input, read at the same Settings boundary the OIDC selector uses,
+    and installed on the one policy instance the server hands its queue.
+    """
+    from maistro.config.settings import get_settings
+
+    monkeypatch.setenv("TASK_POLICY_DENIED_PAIRS", '["ops:artificer"]')
+    get_settings.cache_clear()
+    try:
+        container = await _container()
+        policy = container.task_acceptance_policy
+        assert policy is not None
+        assert policy.check_task_creation("ops", "artificer") is False
+        # A denial names one pair; it is not a switch for everyone.
+        assert policy.check_task_creation("ops", "mason") is True
+        assert policy.check_task_creation("alice", "artificer") is True
+    finally:
+        get_settings.cache_clear()
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("integration")
+async def test_container_refuses_to_install_an_unparsable_denial(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A dropped denial entry would read as an enforced control.
+
+    Settings rejects the malformed list at the boundary, so the composition
+    never builds a policy whose deny set silently lacks the entry the operator
+    wrote.
+    """
+    from maistro.config.settings import get_settings
+
+    monkeypatch.setenv("TASK_POLICY_DENIED_PAIRS", '["artificer"]')
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(Exception, match="TASK_POLICY_DENIED_PAIRS"):
+            get_settings()
+    finally:
+        get_settings.cache_clear()

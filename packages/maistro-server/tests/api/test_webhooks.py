@@ -345,3 +345,120 @@ class TestWebhookBodyLimits:
             app.dependency_overrides.clear()
         assert response.status_code == 400
         assert response.json()["error"]["message"] == "Invalid Content-Length header"
+
+
+class _DenyingPolicy:
+    """An acceptance policy that refuses every (user, agent) pair.
+
+    The in-memory policy's deny set starts empty; this stub is the operator
+    who has filled it. Only the one method the queue consults at admission
+    matters here.
+    """
+
+    def check_task_creation(self, user_id: str, agent_name: str) -> bool:
+        return False
+
+    def check_budget(
+        self,
+        user_id: str,
+        priority_tier: str,
+        token_budget: float | None = None,
+        cost_budget: float | None = None,
+        wall_clock_seconds: float | None = None,
+    ) -> bool:
+        return False
+
+
+class TestWebhookTaskPolicyDenial:
+    """A policy-refused webhook submission answers 403, not 500 (#2315).
+
+    The queue raises ``TaskPolicyDenied`` before any claim, receipt or Run
+    exists; the webhook routes must translate that into a status that says
+    who was refused and by what instead of letting the generic handler
+    answer 500 for what is a policy decision.
+    """
+
+    def test_github_pr_review_refused_by_policy(self, app_with_webhook_secret: str) -> None:
+        from maistro.tasks.queue import TaskQueue
+
+        app.dependency_overrides[get_task_queue] = lambda: TaskQueue(
+            acceptance_policy=_DenyingPolicy()
+        )
+        try:
+            response = _post_github(
+                _client(),
+                {
+                    "action": "opened",
+                    "pull_request": {"title": "T", "number": 1},
+                    "repository": {"full_name": "org/repo"},
+                },
+                "pull_request",
+                app_with_webhook_secret,
+            )
+        finally:
+            app.dependency_overrides.clear()
+        assert response.status_code == 403
+        # The app's HTTPException handler wraps detail in the error envelope.
+        assert "Task acceptance denied by policy" in response.json()["error"]["message"]
+
+    def test_github_issue_task_refused_by_policy(self, app_with_webhook_secret: str) -> None:
+        from maistro.tasks.queue import TaskQueue
+
+        app.dependency_overrides[get_task_queue] = lambda: TaskQueue(
+            acceptance_policy=_DenyingPolicy()
+        )
+        try:
+            response = _post_github(
+                _client(),
+                {
+                    "action": "opened",
+                    "issue": {"title": "T", "number": 2, "body": "b"},
+                    "repository": {"full_name": "org/repo"},
+                },
+                "issues",
+                app_with_webhook_secret,
+            )
+        finally:
+            app.dependency_overrides.clear()
+        assert response.status_code == 403
+
+    def test_ci_fix_task_refused_by_policy(self, app_with_webhook_secret: str) -> None:
+        from maistro.tasks.queue import TaskQueue
+
+        app.dependency_overrides[get_task_queue] = lambda: TaskQueue(
+            acceptance_policy=_DenyingPolicy()
+        )
+        try:
+            response = _post_ci(_client(), {"status": "failure", "repository": "org/repo"})
+        finally:
+            app.dependency_overrides.clear()
+        assert response.status_code == 403
+
+    def test_refused_submission_leaves_nothing_in_the_queue(
+        self, app_with_webhook_secret: str
+    ) -> None:
+        """Denial happens before any receipt is minted — the queue stays empty.
+
+        A 403 with a task id behind it would mean the denial ran after
+        admission state existed, which is the failure shape #2315 moved
+        ahead of claim/receipt/Run.
+        """
+        from maistro.tasks.queue import TaskQueue
+
+        queue = TaskQueue(acceptance_policy=_DenyingPolicy())
+        app.dependency_overrides[get_task_queue] = lambda: queue
+        try:
+            response = _post_github(
+                _client(),
+                {
+                    "action": "opened",
+                    "pull_request": {"title": "T", "number": 3},
+                    "repository": {"full_name": "org/repo"},
+                },
+                "pull_request",
+                app_with_webhook_secret,
+            )
+        finally:
+            app.dependency_overrides.clear()
+        assert response.status_code == 403
+        assert queue._tasks == {}

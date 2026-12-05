@@ -5,6 +5,7 @@ Evidence: public health endpoints expose only probe status, not operational deta
 
 from __future__ import annotations
 
+import asyncio
 import os
 from unittest.mock import AsyncMock, patch
 
@@ -490,7 +491,7 @@ class TestAdminDiagnosticsAuthorized:
             admin_api_keys=["ops:secret"],
         )
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="secret")
-        assert _admin_diagnostics_authorized(creds, settings) is True
+        assert asyncio.run(_admin_diagnostics_authorized(creds, settings)) is True
 
     def test_admin_only_invalid_token_not_authorized(self) -> None:
         settings = Settings(
@@ -499,8 +500,8 @@ class TestAdminDiagnosticsAuthorized:
             admin_api_keys=["ops:secret"],
         )
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="wrong")
-        assert _admin_diagnostics_authorized(creds, settings) is False
+        assert asyncio.run(_admin_diagnostics_authorized(creds, settings)) is False
 
     def test_auth_disabled_not_authorized(self) -> None:
         settings = Settings(require_auth=False, api_keys=[], admin_api_keys=[])
-        assert _admin_diagnostics_authorized(None, settings) is False
+        assert asyncio.run(_admin_diagnostics_authorized(None, settings)) is False

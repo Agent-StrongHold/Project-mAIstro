@@ -11,12 +11,14 @@ gate is bypassed.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 
 import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from maistro.config.settings import Settings, get_settings
 from maistro_server.api.auth import (
@@ -27,6 +29,11 @@ from maistro_server.api.auth import (
 )
 from maistro_server.api.health import router as health_router
 from maistro_server.api.tasks import router as tasks_router
+
+
+def _bare_request() -> Request:
+    """A request with no headers, for direct verify_api_key calls."""
+    return Request({"type": "http", "headers": []})
 
 
 def _make_app(api_keys: list[str]) -> FastAPI:
@@ -105,7 +112,7 @@ class TestSecretComparison:
     def test_correct_key_accepted(self) -> None:
         settings = Settings(api_keys=["ops:test-key-123"])
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="test-key-123")
-        result = verify_api_key(creds, settings)
+        result = asyncio.run(verify_api_key(_bare_request(), creds, settings))
         # verify_api_key returns a Principal (not the raw key material).
         assert result is not None
         assert result.user_id == "ops"
@@ -115,13 +122,13 @@ class TestSecretComparison:
         settings = Settings(api_keys=["ops:correct-key"])
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="wrong-key")
         with pytest.raises(HTTPException) as exc_info:
-            verify_api_key(creds, settings)
+            asyncio.run(verify_api_key(_bare_request(), creds, settings))
         assert exc_info.value.status_code == 401
 
     def test_missing_header_rejected(self) -> None:
         settings = Settings(api_keys=["ops:some-key"])
         with pytest.raises(HTTPException) as exc_info:
-            verify_api_key(None, settings)
+            asyncio.run(verify_api_key(_bare_request(), None, settings))
         assert exc_info.value.status_code == 401
 
     def test_uses_constant_time_comparison(self) -> None:

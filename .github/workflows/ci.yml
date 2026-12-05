@@ -586,6 +586,15 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # #2315: this job once ran 12 hours. Its hive-conductor step has no
+    # per-test ceiling (the system-python install of backend/requirements.txt
+    # carries no pytest-timeout), so a test awaiting an event nothing sets
+    # holds the job until something outside it stops it. Run 47403546121:
+    # `test` started 18:59Z, the step sat on one test from 19:26Z, the job was
+    # cancelled 01:00Z, and `gates-ran` reported the evidence missing. The job
+    # normally finishes in ~50 minutes; every sibling job here names its
+    # ceiling. 120 is ~2.4x the observed maximum.
+    timeout-minutes: 120
     env:
       # The root suite includes the shipped-state `check-*` self-checks, which
       # run a full ratchet against THIS repository. On a push to `develop` the

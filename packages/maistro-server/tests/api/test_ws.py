@@ -132,27 +132,27 @@ class TestIsTerminal:
 class TestWsOwnerId:
     def test_no_api_keys_returns_dev(self) -> None:
         settings = Settings(api_keys=[])
-        assert _ws_owner_id(None, settings) == "dev"
-        assert _ws_owner_id("anything", settings) == "dev"
+        assert asyncio.run(_ws_owner_id(None, settings)) == "dev"
+        assert asyncio.run(_ws_owner_id("anything", settings)) == "dev"
 
     def test_no_token_with_keys_returns_none(self) -> None:
         settings = Settings(api_keys=["ops:secret"])
-        assert _ws_owner_id(None, settings) is None
+        assert asyncio.run(_ws_owner_id(None, settings)) is None
 
     def test_invalid_token_returns_none(self) -> None:
         settings = Settings(api_keys=["ops:secret"])
-        assert _ws_owner_id("wrong", settings) is None
+        assert asyncio.run(_ws_owner_id("wrong", settings)) is None
 
     def test_valid_token_returns_user_id(self) -> None:
         settings = Settings(api_keys=["alice:secret"])
-        assert _ws_owner_id("secret", settings) == "alice"
+        assert asyncio.run(_ws_owner_id("secret", settings)) == "alice"
 
     def test_legacy_plain_key_fails_closed_on_ws_too(self) -> None:
         """#843: a plain key never resolves — the WS path shares the same
         canonical resolver, so no endpoint family keeps the invented
         ``default`` identity."""
         settings = Settings(api_keys=["legacy-plain"])
-        assert _ws_owner_id("legacy-plain", settings) is None
+        assert asyncio.run(_ws_owner_id("legacy-plain", settings)) is None
 
     def test_admin_only_deployment_is_auth_enabled(self) -> None:
         """#1095: ``API_KEYS=[]`` with ``ADMIN_API_KEYS`` set is auth-enabled,
@@ -164,9 +164,39 @@ class TestWsOwnerId:
         (``if not settings.api_keys`` -> ``"dev"``), under which every
         assertion here would return ``"dev"`` instead."""
         settings = Settings(api_keys=[], admin_api_keys=["ops:secret"])
-        assert _ws_owner_id("secret", settings) == "ops"
-        assert _ws_owner_id("wrong", settings) is None
-        assert _ws_owner_id(None, settings) is None
+        assert asyncio.run(_ws_owner_id("secret", settings)) == "ops"
+        assert asyncio.run(_ws_owner_id("wrong", settings)) is None
+        assert asyncio.run(_ws_owner_id(None, settings)) is None
+
+    def test_cookie_only_handshake_resolves_via_provider_chain(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2315 review: in a BFF deployment the session JWT lives in an
+        HttpOnly cookie that browser JS cannot read, so a cookie-only client
+        has no bearer token to send. The handshake headers must reach the
+        same provider chain REST uses; absent both token and headers the
+        gate still fails closed."""
+        from maistro_server.api import auth as auth_module
+
+        class _Identity:
+            user_id = "bff-user"
+            username = "bff"
+            roles = frozenset({"user"})
+
+        class _CookieProvider:
+            async def authenticate(self, authorization: object, headers=None):
+                assert headers and headers.get("cookie")
+                return _Identity()
+
+        monkeypatch.setattr(
+            auth_module, "build_auth_providers", lambda settings: [_CookieProvider()]
+        )
+        settings = Settings(api_keys=["ops:secret"])
+        assert (
+            asyncio.run(_ws_owner_id(None, settings, {"cookie": "maistro_session=jwt"}))
+            == "bff-user"
+        )
+        assert asyncio.run(_ws_owner_id(None, settings, None)) is None
 
 
 class TestStreamTaskEndpoint:
@@ -178,6 +208,89 @@ class TestStreamTaskEndpoint:
         with (
             pytest.raises(WebSocketDisconnect) as exc_info,
             client.websocket_connect("/stream/t1"),
+        ):
+            pass
+        assert exc_info.value.code == 1008
+
+    def test_cookie_only_handshake_accepted_after_origin_check(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """#2315 review: end-to-end — same-origin handshake carrying only the
+        session cookie is accepted, and the stream is scoped to the cookie
+        principal."""
+        from maistro_server.api import auth as auth_module
+
+        class _Identity:
+            user_id = "bff-user"
+            username = "bff"
+            roles = frozenset({"user"})
+
+        class _CookieProvider:
+            async def authenticate(self, authorization: object, headers=None):
+                assert headers and headers.get("cookie")
+                return _Identity()
+
+        monkeypatch.setattr(
+            auth_module, "build_auth_providers", lambda settings: [_CookieProvider()]
+        )
+        app = _make_app()
+        settings = Settings(api_keys=["ops:secret"], cors_origins=["http://testserver"])
+        app.dependency_overrides[get_settings] = lambda: settings
+        queue = TaskQueue()
+        app.dependency_overrides[get_task_queue] = lambda: queue
+
+        async def seed() -> str:
+            from maistro.tasks.models import TaskCreate
+
+            task = await queue.submit(TaskCreate(description="d"), user_id="bff-user")
+            await queue.update_status(task.task_id, TaskStatus.PLANNING)
+            await queue.update_status(task.task_id, TaskStatus.CODING)
+            await queue.update_status(task.task_id, TaskStatus.COMPLETED)
+            return task.task_id
+
+        task_id = asyncio.run(seed())
+        client = TestClient(app)
+        with client.websocket_connect(
+            f"/stream/{task_id}",
+            headers={
+                "origin": "http://testserver",
+                "cookie": "maistro_session=jwt",
+            },
+        ) as ws:
+            msg = ws.receive_json()
+        assert msg["task_id"] == task_id
+        assert msg["status"] == "completed"
+
+    def test_cross_origin_cookie_handshake_rejected(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Cookie auth never bypasses the origin gate — a cross-site page
+        cannot ride an ambient session cookie onto the socket."""
+        from maistro_server.api import auth as auth_module
+
+        class _Identity:
+            user_id = "bff-user"
+            username = "bff"
+            roles = frozenset({"user"})
+
+        class _CookieProvider:
+            async def authenticate(self, authorization: object, headers=None):
+                return _Identity()
+
+        monkeypatch.setattr(
+            auth_module, "build_auth_providers", lambda settings: [_CookieProvider()]
+        )
+        app = _make_app()
+        settings = Settings(api_keys=["ops:secret"], cors_origins=["http://testserver"])
+        app.dependency_overrides[get_settings] = lambda: settings
+        client = TestClient(app)
+        with (
+            pytest.raises(WebSocketDisconnect) as exc_info,
+            client.websocket_connect(
+                "/stream/t1",
+                headers={
+                    "origin": "http://evil.example",
+                    "cookie": "maistro_session=jwt",
+                },
+            ),
         ):
             pass
         assert exc_info.value.code == 1008

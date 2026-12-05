@@ -161,6 +161,7 @@ class LocalTaskBackend:
         admitter: Any = None,
         run_store: Any = None,
         idempotency_store: Any = None,
+        acceptance_policy: Any = None,
     ) -> None:
         from maistro.tasks.execution import TaskAttemptExecutor
         from maistro.tasks.queue import TaskQueue
@@ -171,7 +172,15 @@ class LocalTaskBackend:
         # the queue then admits without a Run rather than inventing one.
         # The claim store must travel with the Run admitter. Otherwise the
         # demo backend has a canonical Run but retries still mint a second one.
-        self._queue = TaskQueue(admitter=admitter, idempotency_store=idempotency_store)
+        # `acceptance_policy` is the #2315 admission gate: demo mode wires the
+        # same task-acceptance policy maistro-server wires, so a (user, agent)
+        # pair an operator denied is refused at submit in every backend shape,
+        # not only the remote one.
+        self._queue = TaskQueue(
+            admitter=admitter,
+            idempotency_store=idempotency_store,
+            acceptance_policy=acceptance_policy,
+        )
         # `run_store` is the other half (#143): with it, a task's work runs as
         # an Attempt under its Run's NodeRun. Without it the executor is called
         # directly, exactly as before — there is no Run here to hang one on.
