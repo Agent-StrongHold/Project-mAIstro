@@ -189,7 +189,10 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "installable source. No dependency is fetched from it."
         ),
         expires="2027-11-04",
-        versions=("19.2.14", "19.3.0"),
+        # 19.3.3 re-reviewed in the #2688 bump: the types repository URL is
+        # still the same publisher-template documentation link; the lockfile
+        # integrity equals the registry digest for 19.3.3.
+        versions=("19.2.14", "19.3.0", "19.3.3"),
     ),
     ("@types/react-dom", "threat-npm-http-dependency"): Exception(
         reason=(
