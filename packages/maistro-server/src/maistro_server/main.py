@@ -69,7 +69,9 @@ from maistro_server.api import (
 )
 from maistro_server.api.auth import (
     API_KEY_ENTRY_DOC,
+    CSRF_HEADER_NAME,
     ambiguous_api_key_entries,
+    auth_enabled,
     invalid_api_key_entries,
 )
 from maistro_server.api.chat_completions import RUN_ID_HEADER
@@ -165,7 +167,7 @@ async def _teardown_phase(phase: str, step: Callable[[], Awaitable[object]]) -> 
 
 def _validate_startup(settings: Settings) -> None:
     """Fail-fast startup checks. Raises RuntimeError if critical config is missing."""
-    if settings.require_auth and not settings.api_keys and not settings.admin_api_keys:
+    if settings.require_auth and not auth_enabled(settings):
         raise RuntimeError(
             "CRITICAL: No API keys configured and REQUIRE_AUTH is true. "
             "Set API_KEYS or ADMIN_API_KEYS env var, or set REQUIRE_AUTH=false "
@@ -747,6 +749,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # a restart or a replica handoff exactly as far as the Runs it names
         # are durable.
         idempotency_store=container.task_idempotency,
+        # Task acceptance policy (#2315): the Container's policy is the one
+        # admission gate, installed before the first submission reaches the
+        # singleton so no task is ever admitted under a pre-policy regime.
+        acceptance_policy=container.task_acceptance_policy,
     )
     # Rebuild receipts from canonical QUEUED task Runs before starting workers.
     # This is the restart-safe handoff for both admission/receipt gaps; the Run
@@ -955,6 +961,12 @@ app.add_middleware(
         IDEMPOTENCY_KEY_HEADER,
         WORKSPACE_ID_HEADER,
         WORKSPACE_SCOPE_SIGNATURE_HEADER,
+        # The cookie-session CSRF contract (ADR-113026-c5ef): a legitimate
+        # cross-origin browser client must be able to preflight the header the
+        # CSRF gate requires, or a trusted-origin SPA gets 403 from its own
+        # mutating calls. Untrusted origins still fail the allow_origins check
+        # above, so preflighting this header grants nobody a bypass.
+        CSRF_HEADER_NAME,
     ],
     # Response headers a browser client may actually read. Without this the
     # header is sent and then hidden: `response.headers` in browser JS only

@@ -119,15 +119,22 @@ class JWTAuthProvider:
 
         jwks_client = await self._get_jwks_client(pyjwt, PyJWKClient)
 
-        try:
+        def _verify() -> dict[str, Any]:
             signing_key = jwks_client.get_signing_key_from_jwt(token)
-            decoded: dict[str, Any] = pyjwt.decode(
+            return pyjwt.decode(
                 token,
                 signing_key.key,
                 algorithms=["RS256", "RS384", "RS512"],
                 issuer=self._issuer,
                 audience=self._audience,
             )
+
+        try:
+            # PyJWKClient performs a blocking urllib fetch (default 30s timeout)
+            # on cache misses and unknown-kid refreshes; run the whole
+            # verification path in a worker thread so the event loop is never
+            # blocked on issuer I/O.
+            decoded = await asyncio.to_thread(_verify)
         except Exception as e:
             from maistro.protocols.auth import AuthError
 

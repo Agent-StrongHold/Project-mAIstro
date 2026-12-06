@@ -13,6 +13,7 @@ from services.engine import get_engine
 from services.request_principal import require_actor_id
 from services.workspace_mode import is_workspace_member
 
+from maistro.security.task_policy import TaskPolicyDenied
 from routes.audit import log_audit
 
 router = APIRouter(tags=["missions"])
@@ -185,6 +186,11 @@ async def create_mission(
         except WorkspaceNotRoutable as exc:
             logger.warning("workspace_not_routable %s", exc)
             raise HTTPException(status_code=501, detail=WORKSPACE_NOT_ROUTABLE_DETAIL) from exc
+        except TaskPolicyDenied as exc:
+            # #2315: the wired acceptance policy refused the (user, agent)
+            # pair before any receipt or Run existed. 403 says who was
+            # refused and by what; a 500 would read as an outage.
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         log_audit("mission_create", _user_id(request), target=rec.id, detail={"name": body.name})
         return _public_mission(_task_to_mission(rec))
 

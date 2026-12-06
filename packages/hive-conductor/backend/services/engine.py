@@ -92,6 +92,11 @@ class EngineService:
         self._backend: Any = None
         self._configured = False
         self._capabilities: Any = None
+        # The stub-path task-acceptance gate (#2315), memoized for the same
+        # reason `capabilities` is: this object is the one handed to the queue,
+        # so a fresh instance per access would mean a denial recorded on one
+        # access is invisible to the next.
+        self._task_policy: Any = None
         # Lifecycle state machine (#1181): `start()` runs the whole boot
         # sequence under one failure/cleanup contract, and `state`/`health()`
         # are the only externally visible account of where it got to.
@@ -184,6 +189,40 @@ class EngineService:
         """
         container = getattr(self._agent_port, "container", None)
         return getattr(container, "task_idempotency", None)
+
+    @property
+    def task_acceptance_policy(self) -> Any:
+        """The task-acceptance policy the demo queue submits under (#2315).
+
+        With the bridge this is the core Container's own instance — the same
+        object maistro-server's queue consults and the same one an operator
+        mutates via ``deny_agent``. Without a container (stub port, no
+        bridge) the backend still submits through a gate: one local
+        ``InMemoryTaskAcceptancePolicy`` held on the engine, so a denial made
+        through this property is the denial the queue applies on the next
+        submission rather than a write to an object that is thrown away. Every
+        demo submission therefore crosses an acceptance policy, so no
+        backend shape quietly bypasses the admission gate maistro-server
+        enforces.
+        """
+        container = getattr(self._agent_port, "container", None)
+        policy = getattr(container, "task_acceptance_policy", None)
+        if policy is not None:
+            return policy
+        if self._task_policy is None:
+            from maistro.config.settings import get_settings
+            from maistro.security.task_policy import (
+                InMemoryTaskAcceptancePolicy,
+                apply_configured_denials,
+            )
+
+            policy = InMemoryTaskAcceptancePolicy()
+            # Same configuration surface the core Container installs, so a
+            # deployment that denies a pair denies it in every backend shape
+            # (#2315) — the local gate is not a permanently-empty stand-in.
+            apply_configured_denials(policy, get_settings().task_policy_denied_pairs)
+            self._task_policy = policy
+        return self._task_policy
 
     @property
     def run_store(self) -> Any:
@@ -489,6 +528,13 @@ class EngineService:
                 admitter=self.task_admitter,
                 run_store=self.run_store,
                 idempotency_store=self.task_idempotency,
+                # #2315: demo mode enforces the same task-acceptance policy
+                # maistro-server wires on its own queue — one admission gate
+                # for every backend shape. With the bridge the policy is the
+                # Container's own instance, so a (user, agent) pair an operator
+                # denied via ``deny_agent`` is refused here too; without one
+                # the property supplies a local policy of the same shape.
+                acceptance_policy=self.task_acceptance_policy,
             )
             try:
                 await backend.start()

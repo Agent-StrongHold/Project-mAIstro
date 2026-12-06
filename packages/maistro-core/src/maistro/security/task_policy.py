@@ -2,6 +2,20 @@
 
 Evaluates: (user, agent, "task_create") -> allow/deny
 Budget rules: (user, budget_tier, "budget") -> allow/deny
+
+#2315: the enforcement point is task *admission* (``TaskQueue.submit``), not
+chat -- a task is a queued unit of work with its own budget tiers, so its
+acceptance policy sits where that work is accepted. ``check_task_creation``
+runs on every admission; ``check_budget`` activates when a caller declares
+token/cost/wall-clock budget facts (``TaskCreate`` carries none today -- the
+deadline work owns giving tasks a real one).
+
+A denial reaches production through configuration, not through a caller
+holding the object: ``TASK_POLICY_DENIED_PAIRS`` names ``user:agent`` pairs,
+``parse_denied_pair`` is the single syntax (validated at the Settings
+boundary), and ``apply_configured_denials`` installs them on the instance the
+Container hands the queue. Without that path the gate could only ever answer
+"allow", which is the hole #2315 is about.
 """
 
 from __future__ import annotations
@@ -11,6 +25,20 @@ import math
 from typing import Protocol, runtime_checkable
 
 logger = logging.getLogger("maistro.security.task_policy")
+
+
+class TaskPolicyDenied(Exception):
+    """Admission refused by the task acceptance policy.
+
+    Raised by the wired enforcement point before any receipt or Run is minted,
+    so a denied task never enters the queue and leaves no execution identity
+    to clean up.
+    """
+
+    def __init__(self, user_id: str, agent_name: str) -> None:
+        self.user_id = user_id
+        self.agent_name = agent_name
+        super().__init__(f"Task acceptance denied by policy: user={user_id!r} agent={agent_name!r}")
 
 
 @runtime_checkable
@@ -29,6 +57,29 @@ class TaskAcceptancePolicy(Protocol):
         cost_budget: float | None = None,
         wall_clock_seconds: float | None = None,
     ) -> bool: ...
+
+
+DENIED_PAIR_ENTRY_DOC = 'user:agent, e.g. TASK_POLICY_DENIED_PAIRS=["ops:artificer"]'
+
+
+def parse_denied_pair(entry: str) -> tuple[str, str] | None:
+    """Parse one configured denial entry into ``(user_id, agent_name)``.
+
+    The wire format is deliberately only ``user:agent``. Splitting at the first
+    colon keeps every later colon as part of the agent name -- an agent id is
+    not required to be colon-free, and a mis-split would deny a different
+    target than the operator wrote. Returns None for anything that does not
+    name both halves, so the caller can refuse the configuration instead of
+    installing a denial that matches nothing (a silently ignored entry is a
+    control that reads as enabled and is not).
+    """
+    entry = entry.strip()
+    if not entry or entry.startswith(":") or entry.endswith(":"):
+        return None
+    user_id, separator, agent_name = entry.partition(":")
+    if not separator or not user_id.strip() or not agent_name.strip():
+        return None
+    return user_id.strip(), agent_name.strip()
 
 
 class InMemoryTaskAcceptancePolicy:
@@ -134,3 +185,27 @@ class InMemoryTaskAcceptancePolicy:
             return False
 
         return True
+
+
+def apply_configured_denials(
+    policy: InMemoryTaskAcceptancePolicy,
+    entries: list[str] | tuple[str, ...],
+) -> int:
+    """Install every configured ``user:agent`` denial on ``policy``.
+
+    Called once, from the Container's composition seam, so a deployment denies
+    work by configuration (``TASK_POLICY_DENIED_PAIRS``) the same way it
+    selects an auth backend -- not by reaching into a process. Invalid entries
+    are raised rather than skipped: the Settings boundary already rejects them,
+    so arriving here with one means the gate was bypassed, and a denial list
+    that quietly drops an entry is worse than one that refuses to start.
+    """
+    installed = 0
+    for entry in entries:
+        pair = parse_denied_pair(entry)
+        if pair is None:
+            msg = f"Invalid task-policy denial entry; expected {DENIED_PAIR_ENTRY_DOC}"
+            raise ValueError(msg)
+        policy.deny_agent(pair[0], pair[1])
+        installed += 1
+    return installed

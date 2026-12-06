@@ -145,8 +145,8 @@ docstring for what it cannot check):
 | `find_relevant` result cap | 10 results (default) | `memory/learnings/store.py` (`max_results: int = 10`) | Context-overflow protection |
 | Learning `list_all` page cap | 200 entries (default) | `memory/learnings/store.py` (`limit: int = 200`) | Bounds a single audit/listing call |
 | Tool-result truncation | 4,000 chars | `security/sentinel/token_optimizer.py` (`MAX_RESULT_LENGTH`) | Token-budget / context-stuffing protection on oversized tool results |
-| Task-spec description length | 50,000 chars | `constants.py` (`PERMISSION_MAX_INPUT`), enforced in `security/trust_boundary.py` (`TaskSpec.validate_spec`) | Prompt-stuffing prevention on cross-trust-boundary task specs |
-| Permission grant TTL | 3,600 s | `constants.py` (`PERMISSION_TTL`) | Time-boxes a `PermissionGrant` |
+| Task-spec description length | 50,000 chars | `security/trust_boundary.py` (`MAX_TASK_DESCRIPTION_CHARS`), enforced in `TaskSpec.validate_spec` | Prompt-stuffing prevention on cross-trust-boundary task specs |
+| Permission grant TTL | 3,600 s | `security/trust_boundary.py` (`DEFAULT_GRANT_TTL_SECONDS`) | Time-boxes a `PermissionGrant` |
 | Self-elevation grant TTL | 300 s | `security/sentinel/elevation.py` (`DEFAULT_SELF_ELEVATION_TTL_SECONDS`) | Bounds a sudo-style re-auth grant (ADR-068 §D). **Not yet in force:** no surface issues grants, so nothing is bounded by this today (#346) |
 | Scoped-2FA grant TTL | 120 s | `security/sentinel/elevation.py` (`DEFAULT_SCOPED_2FA_TTL_SECONDS`) | Bounds an agent's owner-signed elevation request. **Not yet in force** — same reason |
 | Rate limiter window / burst window | 60 s / 1 s | `security/rate_limiter.py` (`self._window`, `self._burst_window`) | Sliding-window + burst limiting per key |

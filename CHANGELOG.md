@@ -92,12 +92,67 @@ or placeholder-only section.
 
 ### Security
 
+- **A session cookie can no longer answer for a caller that presented its own
+  bearer, and the task-acceptance gate can be told to refuse
+  (#2315 review round).** On a BFF deployment
+  (`AUTH_SESSION_COOKIE`), a mutating request carrying both an
+  `Authorization` header and the ambient cookie authenticated as the **cookie's
+  principal** whatever the bearer claimed — including `Bearer garbage`, because
+  the cookie backend was consulted first and ignores the header. That also
+  stepped the `X-Maistro-Request` CSRF gate down for any throwaway header, so a
+  cross-site request that merely *named* a credential rode the victim's session
+  unchallenged. Resolution is now credential-scoped: a presented bearer is
+  classified by the API-key index and then by the issuer, and if both refuse it
+  the request answers `401` instead of somebody else's identity; the ambient
+  cookie is consulted only for a caller that named no bearer, and the CSRF gate
+  keys on a *parsed* bearer (`Authorization: Basic …` no longer opens it).
+  Recorded as AC-6 of ADR-113026-c5ef. Operator-visible additions and changes:
+  `TASK_POLICY_DENIED_PAIRS` (`["user:agent", …]`) is the configuration the
+  admission gate reads at composition, so a (user, agent) denial needs no code
+  change — a malformed entry refuses to boot rather than silently dropping a
+  denial; `warden.flag_response` moves from an open park to a **RETIRE**
+  decision (superseded by Sentinel's fail-closed output containment and its
+  audit row), and the `auth_static` / `auth_demo_cookie` backends move from
+  "quarantined because nothing constructs them" to a **RETIRE** decision naming
+  the per-principal key index and `build_auth_providers` as their successors.
+  No module is deleted in this change (#35 parity comes first), and a demo-mode
+  hive-conductor engine now keeps one acceptance-policy instance instead of
+  minting a fresh, permanently-empty one per access.
+
+- **Task admission policy, sandbox grants, and the OIDC auth selector are live (#2315).**
+  `InMemoryTaskAcceptancePolicy` is wired as `Container.task_acceptance_policy` and
+  consulted by `TaskQueue.submit` before any claim, receipt or Run exists — a denied
+  (user, agent) pair answers `403` on `POST /tasks` with nothing admitted. Every
+  sandbox tool operation (`exec`/`read`/`write`/`glob`/`grep`) is checked against a
+  per-workspace `PermissionGrant` (read/write path scoping, execute authority, TTL
+  bound to the sandbox lifecycle; an expired grant denies fail-closed). The server's
+  canonical auth dependency selects `JWTAuthProvider` from configuration
+  (`AUTH_JWKS_URL`/`AUTH_JWT_ISSUER`/`AUTH_JWT_AUDIENCE`, optional
+  `AUTH_SESSION_COOKIE` for BFF deployments) and maps the issuer's identity onto the
+  canonical `Principal`; the API-key index classifies its own credentials first, the
+  demo cookie backend has no construction path, and WS/health/rate-limit resolution
+  share the same resolver. `flag_response` was CONNECT-parked in that round —
+  its warn-and-show contract conflicts with the shipped fail-closed tool-result
+  blocking — and is recorded as RETIREd above.
+
 - **Partial wire of unenforced security controls (#2315).** `ToolGuardrail`
   now runs on the Workspace Agent tool path (block exact-repeat loops before
   dispatch). Admin strike recovery is reachable via
   `POST /v1/admin/strikes/{user}/unlock|enable|remove`, which reads
   `Container.strike_recovery`. `task_policy`, `trust_boundary`, and
   `flag_response` stay CONNECT-parked until honest callers exist.
+
+- **`cross-spawn` command-injection advisory closed in both shipped frontends
+  (#2315).** GHSA-ghv9-86vm-4v8m (critical, CWE-78: command injection on
+  Windows when spawning batch files) reaches `packages/hive-conductor/frontend`
+  and `packages/maistro-canvas/frontend` transitively through
+  `eslint` 9.39.5's `cross-spawn: ^7.0.6`, so both lockfiles resolved
+  `cross-spawn` 7.0.6 and `npm audit` failed the JS supply-chain gate. Both
+  lockfiles now resolve 7.1.2 — inside the range ESLint already declares, so
+  no direct dependency or manifest changed. `npm audit
+  --package-lock-only` reports zero findings in all three tracked surfaces,
+  `scripts/js_dependency_gate.py` and `scripts/npm_audit_gate.py` both pass,
+  and `npm ci --dry-run` accepts each rewritten lockfile.
 
 - **Release soak evidence records every resource floor (#75).**
   `scripts/soak-compose-pressure.py --output` now resolves the engine's
@@ -116,7 +171,6 @@ or placeholder-only section.
   were missing), says the supported Compose profiles *do* set container
   ceilings, and separates defaults, enforced minima, and the overrides no
   supported profile grants.
-
 ### Changed
 
 - **Collaboration stays CONNECT / parked until A2UI (#2323).** Disposition

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 from maistro.config.settings import Settings, get_settings
 from maistro.tasks.models import TaskResponse
 from maistro.tasks.queue import TaskQueue, get_task_queue
-from maistro_server.api.auth import resolve_token_principal
+from maistro_server.api.auth import auth_enabled, resolve_principal
 
 logger = structlog.get_logger()
 
@@ -78,13 +78,24 @@ def _is_terminal(status: str) -> bool:
     return status in _TERMINAL_STATUSES
 
 
-def _ws_owner_id(token: str | None, settings: Settings) -> str | None:
-    """Return user_id for WS stream, or None when auth fails."""
-    if not settings.api_keys and not settings.admin_api_keys:
+async def _ws_owner_id(
+    token: str | None,
+    settings: Settings,
+    headers: dict[str, str] | None = None,
+) -> str | None:
+    """Return user_id for WS stream, or None when auth fails.
+
+    ``headers`` carries the handshake headers so the configured session
+    cookie can authenticate the stream through the same provider chain as
+    REST (#2315). Required for BFF deployments: an HttpOnly cookie is
+    unreadable to browser JS, so a cookie-only client cannot supply a
+    bearer token via header, subprotocol or query string.
+    """
+    if not auth_enabled(settings):
         return "dev"
-    if not token:
+    if not token and not headers:
         return None
-    principal = resolve_token_principal(token, settings)
+    principal = await resolve_principal(token or "", settings, headers=headers)
     return principal.user_id if principal else None
 
 
@@ -122,11 +133,19 @@ def _ws_origin_allowed(websocket: WebSocket, settings: Settings) -> bool:
     return origin in settings.cors_origins
 
 
-def _authorize_ws(websocket: WebSocket, query_token: str | None, settings: Settings) -> str | None:
-    """Origin check + token resolution in one gate. Returns owner_id or None."""
+async def _authorize_ws(
+    websocket: WebSocket, query_token: str | None, settings: Settings
+) -> str | None:
+    """Origin check + credential resolution in one gate. Returns owner_id or None.
+
+    Cookie authentication runs only after the origin check passes, so a
+    cross-site page can never ride a ambient session cookie onto a socket.
+    """
     if not _ws_origin_allowed(websocket, settings):
         return None
-    return _ws_owner_id(_extract_ws_token(websocket, query_token), settings)
+    return await _ws_owner_id(
+        _extract_ws_token(websocket, query_token), settings, dict(websocket.headers)
+    )
 
 
 @router.websocket("/stream/{task_id}")
@@ -137,7 +156,7 @@ async def stream_task(
     settings: Annotated[Settings, Depends(get_settings)],
     token: str | None = Query(None),
 ) -> None:
-    owner_id = _authorize_ws(websocket, token, settings)
+    owner_id = await _authorize_ws(websocket, token, settings)
     if owner_id is None:
         await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
         return

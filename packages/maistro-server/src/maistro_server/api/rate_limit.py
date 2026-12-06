@@ -25,9 +25,10 @@ credential text. Consequences:
 * key material never becomes a bucket id, label, or header.
 
 The limiter runs before the route's auth dependency, so it resolves the
-bearer through the *same* canonical resolver the endpoints use
-(`resolve_token_principal`); it does not re-parse or re-authenticate
-credentials a second way (#842 stop condition).
+credential (bearer or session cookie) through the *same* canonical
+resolver the endpoints use (``resolve_principal``), with the same inputs
+(request headers) and precedence; it does not re-parse or
+re-authenticate credentials a second way (#842 stop condition).
 
 **Enforcement scope (per #842 AC):** the limiter state is process-local.
 Each replica enforces `rate_limit_per_minute` independently, so the
@@ -66,7 +67,7 @@ from maistro.observability.metrics import (
 from maistro.security._types import RateLimitConfig
 from maistro.security.rate_limiter import InMemoryRateLimiter
 from maistro.tasks.http_contract import DELEGATION_HEADER, verify_delegation_context
-from maistro_server.api.auth import resolve_token_principal
+from maistro_server.api.auth import auth_enabled, resolve_principal
 from maistro_server.api.route_table import iter_effective_routes
 
 
@@ -98,20 +99,25 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
 
     @staticmethod
-    def _extract_key(request: Request) -> str:
+    async def _extract_key(request: Request) -> str:
         """Extract the rate-limit bucket key from the request (#842).
 
         Priority: canonical authenticated principal > pre-auth client IP.
 
-        A valid bearer resolves — through the one canonical resolver the
-        endpoints also use — to the principal's stable id, so the bucket
-        survives credential rotation and multiple keys per principal.
-        Anything else (no header, non-Bearer scheme, unknown/invalid token)
-        falls back to the connecting client's address: a bounded identity
-        that no attacker-controlled header content can rotate.
+        A valid credential resolves — through the one canonical resolver the
+        endpoints also use, with the same inputs and precedence — to the
+        principal's stable id, so the bucket survives credential rotation and
+        multiple keys per principal. That includes cookie-only requests
+        (#2315): the session-cookie backend runs inside the same provider
+        chain ``verify_api_key`` uses, so a cookie-authenticated user gets
+        their principal's quota instead of sharing an ``ip:`` bucket with
+        everyone behind the same proxy. Anything else (no credential,
+        unknown/invalid token, rejected session) falls back to the
+        connecting client's address: a bounded identity that no
+        attacker-controlled header content can rotate.
 
         With no keys configured, resolution is skipped entirely (#1101):
-        ``resolve_token_principal`` would return the synthetic ``dev``
+        ``resolve_principal`` would return the synthetic ``dev``
         principal for *any* token, so a Bearer header would move the request
         from its ``ip:<client>`` bucket into a global ``principal:dev``
         bucket — two quotas for one client, and one shared quota for every
@@ -125,7 +131,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         than an f-string.
         """
         settings = get_settings()
-        if not settings.api_keys and not settings.admin_api_keys:
+        if not auth_enabled(settings):
             # #1101: auth is disabled — no principal can be resolved, so the
             # Authorization header (present or absent, valid or not) must not
             # influence the bucket. The delegation envelope is ignored too:
@@ -138,9 +144,16 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         auth = request.headers.get("authorization", "")
         scheme, _, token = auth.partition(" ")
-        if scheme.lower() == "bearer" and token.strip():
-            principal = resolve_token_principal(token.strip(), settings)
-            if principal is not None:
+        bearer = token.strip() if scheme.lower() == "bearer" else ""
+        # Same inputs and precedence as the endpoint dependency (#2315): the
+        # key index classifies its own credentials first, then the provider
+        # chain runs with the request headers so the session-cookie backend
+        # can resolve cookie-only requests. Rejected credentials (AuthError)
+        # are swallowed by ``resolve_principal`` into None, landing the
+        # request in the pre-auth bucket below — never in a synthetic one.
+        principal = await resolve_principal(bearer, settings, headers=dict(request.headers))
+        if principal is not None:
+            if bearer:
                 delegation = request.headers.get(DELEGATION_HEADER)
                 if delegation:
                     try:
@@ -153,7 +166,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                         # The service credential remains the authenticated caller;
                         # the signed originating principal gets its own abuse budget.
                         return ":".join(("delegated-principal", context.originating_principal))
-                return ":".join(("principal", principal.user_id))
+            return ":".join(("principal", principal.user_id))
 
         return _pre_auth_client_key(request)
 
@@ -162,7 +175,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.url.path.startswith("/health"):
             return await call_next(request)
 
-        key = self._extract_key(request)
+        key = await self._extract_key(request)
         started = time.monotonic()
         allowed, headers = await self._limiter.check(key)
 

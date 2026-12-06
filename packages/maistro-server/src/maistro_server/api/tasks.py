@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 
 from maistro.runs.chat_refusal import CHAT_TURN_RETRY_AFTER_S
 from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.security.task_policy import TaskPolicyDenied
 from maistro.tasks.http_contract import (
     DELEGATION_HEADER,
     IDEMPOTENCY_KEY_HEADER,
@@ -104,6 +105,14 @@ async def create_task(
     except InvalidIdempotencyKey as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+    except TaskPolicyDenied as exc:
+        # Admission refused by the task acceptance policy (#2315): the queue
+        # raised before any claim, receipt or Run existed, so 403 says who was
+        # refused and by what — there is no task id to return.
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
             detail=str(exc),
         ) from exc
     except IdempotencyKeyMismatch as exc:
