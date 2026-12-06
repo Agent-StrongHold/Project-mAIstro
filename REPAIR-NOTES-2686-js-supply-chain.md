@@ -1,0 +1,118 @@
+# Issue #2686 — JS supply-chain gate repair at head 0739ec3eb6
+
+PR #2686 (`Build(deps-dev): bump @types/react from 19.3.0 to 19.3.3 in
+/packages/maistro-canvas/frontend`) is mergeable on content: its diff is two
+files, `packages/maistro-canvas/frontend/package.json` (`@types/react`
+`^19.2.14` -> `^19.3.3`) and the matching `package-lock.json` resolution
+(`19.3.0` -> `19.3.3`). One required check was red.
+
+## The failing check (measured, not inferred)
+
+| Item | Value |
+|------|-------|
+| Check run | `JS supply chain (npm audit + GuardDog + policy gate)` (job 146080226447, run 47648920034) |
+| Conclusion | `failure`, 2026-12-06T12:23:13Z -> 12:31:35Z |
+| Scan steps | all three `npm audit --package-lock-only` reports parsed; GuardDog produced three merged reports, zero scanner errors |
+| Verdict line | `::error::js dependency gate found policy violations:` |
+
+```
+- packages/maistro-canvas/frontend: GuardDog exception for '@types/react' /
+  'threat-npm-http-dependency' covers ('19.2.14', '19.3.0') but the lockfile
+  resolves ['19.3.3'] — a new version is a new finding
+```
+
+## Root cause
+
+`scripts/js_dependency_gate.py` binds every GuardDog exception to the versions
+the triage actually reviewed (`Exception.versions`), and a locked version
+outside that tuple re-fails on purpose: "the same rule on a new version is a
+new finding" (module docstring; the ledger's own version-provenance comment
+records the same rule for the 2026-11-18 #2399 extensions). The dependabot bump
+moved the canvas surface from a reviewed version to an unreviewed one, so the
+gate asked for a re-read. Nothing in the tree, the lockfile or the scan
+infrastructure is broken: `npm ci`, `npm run lint`, `npm run test:ci` and
+`npm run build` all succeed at 19.3.3, and both npm-audit paths report zero
+advisories.
+
+## Repair
+
+Re-read the finding against the new locked version, then extend the
+reviewed-version tuple — the path the gate documents. No allowlist, threshold,
+severity floor, retry, timeout or scanner argument was widened.
+
+`scripts/js_dependency_gate.py`, `GUARDDOG_EXCEPTIONS[("@types/react",
+"threat-npm-http-dependency")]`:
+
+- `versions` `("19.2.14", "19.3.0")` -> `("19.2.14", "19.3.0", "19.3.3")`, with
+  the measurement recorded beside it.
+- `reason` corrected to what the rule actually matches. The old text said "the
+  types repository URL"; the repository field is an **https** git URL. The
+  measured match — identical at 19.2.14, 19.3.0 and 19.3.3 — is the
+  contributor entry `"url": "http://www.assuresign.com"` at
+  `react/package.json:14` of the published tarball. Same false-positive class
+  (a documentation URL in the manifest read as an installable http source),
+  now stated accurately so the next reviewer is not chasing the wrong field.
+- `expires` unchanged (`2027-11-04`): the re-review cadence is untouched.
+
+## Evidence (executed locally in this worktree, network live)
+
+| Command | Result |
+|---------|--------|
+| `python scripts/js_dependency_gate.py --direct-deps` | 53 direct deps (23 hive-fe, 25 canvas-fe, 5 e2e) — the scan list is the gate's own, single source of truth |
+| `guarddog npm scan @types/react -v {19.2.14,19.3.0,19.3.3} --no-sandbox --output-format json` | each `issues=1`; the one finding is byte-identical: rule `threat-npm-http-dependency`, `location react/package.json:14`, match `: "http://www.assuresign.com"`. No other `threat-*`/metadata rule fires on 19.3.3 |
+| `curl registry.npmjs.org/@types/react/19.3.3` + `tar -xOzf react-19.3.3.tgz react/package.json` | `scripts: {}` (no install hook), `dependencies: {csstype: ^3.2.2}` (no http/git source), only `http://` literal is the contributor URL |
+| `openssl dgst -sha512 -binary react-19.3.3.tgz \| openssl base64 -A` | `sha512-K8uWpJc4teiu…+vDlog==` — exactly `packages/maistro-canvas/frontend/package-lock.json:999`, so the locked integrity is the published artifact |
+| `python scripts/js_guarddog_scan.py --output-dir …` (guarddog 3.2.0, the `requirements-dev-tools.txt` floor) | 3 merged reports, 8m43s, zero `errors` entries — matches CI's 8m20s |
+| `npm audit --package-lock-only --json` in all three surfaces | `total: 0` vulnerabilities each |
+| `python scripts/js_dependency_gate.py --audit-report … --guarddog-report …` (pre-fix ledger) | **rc=1**, the same single violation line as CI, same per-surface counts (`entries=373/435/36`, `licenses-missing-data=324/408/3`) |
+| same command after the ledger amendment | **rc=0** — `ok: every tracked JS surface passes inventory, lock, license, provenance, typosquat, install-script, vulnerability, and malicious-package policy` |
+| `uv run pytest tests/test_js_dependency_gate.py tests/test_npm_audit_gate.py -q` | 55 passed |
+| `python scripts/npm_audit_gate.py <package-lock-only report>` and `<installed report>` | rc=0 both — `npm audit OK (0 advisories reported, all triaged in ALLOWED)` |
+| `npm ci --dry-run`, `npm ci`, `npm run lint`, `npm run test:ci`, `npm run build` in `packages/maistro-canvas/frontend` | rc=0 — 405 packages installed at `@types/react 19.3.3`, 84 tests / 6 files passed, `Frontend ESLint clean; 53 baselined warning groups remain`, vite build succeeded |
+| `uv run ruff check .` / `uv run ruff format --check .` | All checks passed / 7763 files already formatted |
+| `uv run python scripts/check-doc-links.py` | 3895 markdown files, 0 broken relative links |
+
+**Causality control:** the pre-fix and post-fix gate runs consumed the *same*
+captured scanner reports (byte-identical inputs, `/tmp/js-reports/`). The only
+variable was the ledger tuple, and the verdict moved 1 -> 0. The pass is
+produced by the reviewed-version amendment, not by a different environment or
+a regenerated report.
+
+## Lanes deliberately not touched
+
+- `quality/*.json` ledgers: the only red gate was `js-supply-chain`;
+  `exact-debt-ledger`, `Quality / Vulture`, `Quality / Radon` and the
+  reachability lanes were green at this head, and this diff adds no Python
+  identity (`packages/*/src` is untouched; the edit is a dict literal inside
+  `scripts/`). No ledger amendment was needed or made.
+- No test was added, so no `docs/testing/inventory-notes/` delta is due; the
+  mechanism is already pinned by
+  `tests/test_js_dependency_gate.py::TestScannerReports::test_guarddog_exception_version_binds`,
+  the fail-closed `TestScannerReports::test_guarddog_unusable_scan_is_never_a_pass`,
+  and `TestExceptionsAreOwnedExpiringAndVersionSpecific::test_every_exception_expires_and_says_why`
+  (which keeps the amended row owned, dated and reasoned).
+- `.github/workflows/security.yml`: unchanged. The gate's scanner arguments,
+  retry counts and timeout are untouched, so this repair cannot reduce what the
+  job measures.
+- `@types/react-dom` stays at 19.3.0 in both frontends, so its own tuple needed
+  no change; `19.3.0` remains a live lockfile resolution on
+  `packages/hive-conductor/frontend`, which is why the older reviewed versions
+  stay in the tuple (provenance, per the existing entries for `minimatch` and
+  `vite`; only `LICENSE_EXCEPTIONS` carries a no-stale-rows pin, and it is
+  satisfied).
+
+## Residual risks
+
+- The hosted job re-runs `npm audit` and GuardDog live. A new advisory or a new
+  GuardDog rule released after this repair can redden the same check for
+  reasons this diff cannot address; that is the gate working, not a regression.
+- GuardDog's verdicts are registry-driven, so the local re-run and the hosted
+  one can disagree if the registry view shifts mid-flight; the same tool floor
+  (`guarddog>=3.2.0`) was used on both sides.
+- `packages/maistro-canvas/frontend` has no `tsc` step in CI (no
+  `tsconfig.json`; the surface is JSX + vitest), so `@types/react` is consumed
+  by editor tooling and future TypeScript work rather than by the build. The
+  bump's type-compatibility surface is therefore covered by
+  `lint-and-type-check`, `Quality / Frontend typed client` and the canvas
+  `npm run lint`/`test:ci`/`build` steps — all green or reproduced green above.
+- The branch head is committed locally only. This lane does not push.
