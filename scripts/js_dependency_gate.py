@@ -180,6 +180,28 @@ VULNERABILITY_EXCEPTIONS: dict[tuple[str, str], Exception] = {
 # (package, rule, version) triples out of the fresh reports. Each added
 # version is one the rule measurably fired on; the shape rationale is
 # unchanged (same package, same rule, patch/minor drift).
+#
+# The vite 8.3.8 -> 8.4.0 bump (#2696) was read the same way, against
+# `guarddog npm scan vite -v 8.4.0 --no-sandbox --output-format json`, with the
+# report committed as tests/fixtures/guarddog/vite-8.4.0.json (8.3.8 alongside
+# it as the reviewed baseline). 8.4.0 fires the same six threat rules with the
+# same hit counts as 8.3.8 — filesystem-read (5), runtime-enumeration (3),
+# runtime-obfuscation-base64exec (1), runtime-obfuscation-steganography (1),
+# runtime-obfuscation-unicode (1), runtime-system-info (3) — all of them in
+# vite's own first-party dist bundle (package/dist/node/**), on the same
+# literals: the .env / process.env / import.meta.env define-normalization keys,
+# the WSL/container /proc probes, os.homedir()/os.release(), and plain `exec(`
+# call sites. Only line offsets and bundle renaming (fs -> fs$1) moved; the
+# base64exec/steganography hits relocated from the `net use` WSL helper to
+# vite's child_process `pipe()` wrapper in the same chunk, still the decode/exec
+# heuristic on vite's own build code. 8.4.0 does NOT fire
+# runtime-environment-read or risky_new_dependency, so those rows were left
+# alone — an approval without a firing is exactly what the binding test rejects.
+# The bump adds one new transitive package,
+# napi-windows-process-start-time@0.1.0 (optional, os=win32, dev=true, MIT, no
+# install scripts, published by the vite maintainer sapphi-red); GuardDog
+# reports bundled_binary on it, which the direct-dependency scan list never
+# reaches, and it cannot run on the Linux build or shipped image.
 GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
     ("@types/react", "threat-npm-http-dependency"): Exception(
         reason=(
@@ -259,7 +281,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
     ),
     ("vite", "threat-runtime-enumeration"): Exception(
         reason=(
@@ -268,7 +290,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
     ),
     ("vite", "threat-runtime-environment-read"): Exception(
         reason=(
@@ -285,7 +307,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "the transform pipeline. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
     ),
     ("vite", "threat-runtime-obfuscation-steganography"): Exception(
         reason=(
@@ -294,7 +316,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8"),
+        versions=("7.3.7", "7.3.8", "8.3.4", "8.3.8", "8.4.0"),
     ),
     ("vite", "threat-runtime-obfuscation-unicode"): Exception(
         reason=(
@@ -302,7 +324,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "heuristic flags. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "7.3.8", "8.3.8"),
+        versions=("7.3.7", "7.3.8", "8.3.8", "8.4.0"),
     ),
     ("vite", "threat-runtime-system-info"): Exception(
         reason=(
@@ -310,7 +332,7 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "targeting and debugging output. Dev-only build tool."
         ),
         expires="2027-11-04",
-        versions=("7.3.7", "8.3.4", "8.3.8"),
+        versions=("7.3.7", "8.3.4", "8.3.8", "8.4.0"),
     ),
     ("vite", "risky_new_dependency"): Exception(
         reason=(
