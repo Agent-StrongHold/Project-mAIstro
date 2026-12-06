@@ -373,6 +373,38 @@ class TestLicenseExceptionsBindToRealLockfiles:
             )
 
 
+class TestVitestGuarddogExceptionBindsToRealLockfiles:
+    """#2692's regression: a dependabot patch bump of vitest drifted past the
+    reviewed versions in GUARDDOG_EXCEPTIONS and turned the JS supply-chain
+    gate red ("a new version is a new finding"). The threat-filesystem-read
+    rule fires deterministically on vitest's dist literals on every release,
+    so the standing exception must cover every version the real lockfiles
+    install — the same forward binding the license ledger already has.
+
+    Scoped to vitest on purpose: other GuardDog exceptions are conditional
+    (e.g. vite's risky_new_dependency only fires on vite@7's optional chain),
+    so a blanket forward binding over the whole ledger would be wrong.
+    """
+
+    def test_vitest_filesystem_read_exception_covers_locked_versions(self, gate: Any) -> None:
+        locked: set[str] = set()
+        for surface in gate.SURFACES:
+            lock = json.loads((ROOT / surface / "package-lock.json").read_text(encoding="utf-8"))
+            entry = (lock.get("packages") or {}).get("node_modules/vitest")
+            if isinstance(entry, dict) and entry.get("version"):
+                locked.add(entry["version"])
+        # If vitest ever leaves every surface, this pin must fail rather than
+        # silently exercise nothing (the license ledger's degenerate-path rule).
+        assert locked, "vitest is no longer locked on any surface — re-scope this pin"
+        exception = gate.GUARDDOG_EXCEPTIONS[("vitest", "threat-filesystem-read")]
+        reviewed = set(exception.versions)
+        assert locked <= reviewed, (
+            f"GUARDDOG_EXCEPTIONS[('vitest', 'threat-filesystem-read')] reviews "
+            f"{sorted(reviewed)} but lockfiles install {sorted(locked)}; "
+            "a newly locked version is a version nobody triaged"
+        )
+
+
 class TestFailClosed:
     def _surface_tree(self, tmp_path: Path, *, with_lockfile: bool = True) -> Path:
         surface = tmp_path / "packages" / "demo" / "frontend"
