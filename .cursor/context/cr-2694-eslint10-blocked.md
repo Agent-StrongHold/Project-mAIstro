@@ -1,64 +1,93 @@
-# CR-2694: eslint 9→10 bump is BLOCKED by plugin peer dependencies
+# CR-2694: eslint 9→10 bump reverted — plugin ecosystem does not support ESLint 10
 
-## Summary
+## Resolution (2026-12-06, repair round 2)
 
-Dependabot PR #2694 bumps `eslint` from 9.39.5 to 10.16.0 in
-`packages/hive-conductor/frontend`. This is a **semver-major** bump and the
-frontend ESLint plugin ecosystem does not yet support ESLint 10.
+The Dependabot bump of `eslint` 9.39.5 → 10.16.0 in
+`packages/hive-conductor/frontend` is **unlandable**: the frontend ESLint
+plugin ecosystem has no ESLint-10-capable release. The bump (and its lockfile)
+has been reverted to the develop base state on this branch, so the branch
+carries only this documentation note and every CI gate returns to the
+develop-green state. Re-open the major bump only after the "Reopen
+conditions" below hold.
 
-## Evidence
+## Root cause (verified locally with CI-exact tooling)
+
+`npm ci` run with npm 10.9.11 (the npm bundled with the node 22 CI runner)
+fails ERESOLVE on the bumped lockfile:
 
 ```
-$ npm ci
-npm ERR! peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
-npm ERR! Conflicting peer dependency: eslint@9.39.5
-npm ERR! Fix the upstream dependency conflict, or retry with --force or --legacy-peer-deps
+npm error Could not resolve dependency:
+npm error peer eslint@"^3 || ^4 || ^5 || ^6 || ^7 || ^8 || ^9" from eslint-plugin-jsx-a11y@6.10.2
+npm error Conflicting peer dependency: eslint@9.39.5
+npm error Fix the upstream dependency conflict, or retry
+npm error this command with --force or --legacy-peer-deps
 ```
 
-### Plugin compatibility matrix (queried 2026-12-06)
+`eslint-plugin-react@7.37.5` (`^3…^9.7`) conflicts one conflict later.
+Registry check 2026-12-06: **no version of either plugin accepts
+`eslint@^10`** — `eslint-plugin-jsx-a11y` has published nothing since
+6.10.2 (2024-10-26) and has no prerelease line; `eslint-plugin-react`'s
+latest is 7.37.5 (2025-04-03) and its `next` dist-tag (7.8.0-rc.0) is an
+ancient `^3 || ^4` line. Peer overrides or `--legacy-peer-deps` would force
+what npm itself calls "an incorrect (and potentially broken) dependency
+resolution" — that is a hidden gate weakening, not a fix.
+
+### Plugin compatibility matrix (queried 2026-12-06, npm registry)
 
 | Package | Latest | eslint 10 in peerDeps? |
 |---------|--------|------------------------|
-| eslint-plugin-jsx-a11y | 6.10.2 | ❌ `^3‥^9` |
-| eslint-plugin-react | 7.37.5 | ❌ `^3‥^9.7` |
-| eslint-plugin-no-unsanitized | latest | ✅ `^9 ‖ ^10` |
-| eslint-plugin-react-hooks | latest | ✅ `^3‥^10` |
-| eslint-plugin-react-refresh | latest | ✅ `^9 ‖ ^10` |
+| eslint-plugin-jsx-a11y | 6.10.2 | ❌ `^3…^9` |
+| eslint-plugin-react | 7.37.5 | ❌ `^3…^9.7` |
+| eslint-plugin-no-unsanitized | 4.1.5 | ✅ `^9 ‖ ^10` |
+| eslint-plugin-react-hooks | 7.1.1 | ✅ `^3…^10` |
+| eslint-plugin-react-refresh | 0.5.8 | ✅ `^9 ‖ ^10` |
 | typescript-eslint | 8.74.0 | ✅ `^8.57 ‖ ^9 ‖ ^10` |
-| @eslint/js | 10.0.1 | ✅ `^10` (but package.json still pins `^9.39.5`) |
+| @eslint/js | 10.0.1 | ✅ `^10` (branch still pins `^9.39.5`; needs a simultaneous bump) |
 
-### Two independent blockers
+## Why all eight red gates share this one cause
 
-1. **eslint-plugin-jsx-a11y** and **eslint-plugin-react** have no published
-   version with `eslint@^10` in their peerDependencies. `npm ci` fails
-   ERESOLVE before any lint or build step can run.
-2. **@eslint/js** is pinned at `^9.39.5` in package.json; the ESLint 10-compatible
-   version is `10.0.1` (different major). Even if the plugins were fixed, the
-   `@eslint/js` bump was not included in this dependabot PR.
+The PR-head check runs (commit 96385a5c8efc) failed: `docker-build`,
+`hive-conductor-e2e-ui`, `hive-conductor-compose-durability`,
+`hive-conductor-e2e`, `test`, `Container scan + SBOM + cosign`,
+`integration-scope`, `Gate C — canonical clean install`. Every one of them
+installs or builds the hive-conductor frontend from this lockfile:
 
-## Prior attempt diagnosis
+- `.github/workflows/ci.yml:727` — `npm ci && npm run lint && npm run build`
+  (the `test` job's frontend leg).
+- `packages/hive-conductor/Dockerfile` frontend stage —
+  `RUN npm ci --audit-level=high` + `RUN npm run build`. Every failing
+  container/compose/e2e/scan job consumes this image build.
+- `docker-compose.yml:313-316` — the `hive-conductor` service builds from
+  that Dockerfile, and Gate C's `./install.sh` brings the compose stack up,
+  so Gate C failed on the same frontend stage. (Correction to the earlier
+  revision of this note, which claimed Gate C is unaffected: Gate C's
+  compose build includes the frontend stage and did fail on the bump.)
+- `security.yml` "Build frontend license surfaces" — `npm ci` +
+  `npm run build` on both frontends.
 
-Job `54d46063bfc5482bb22d161ac4102d02` ran only Python validation checks
-(`uv sync`, `ruff check`, `ruff format`) — all trivially passed since this is a
-JS-only change. It never tested `npm ci` or the frontend CI gate
-(`npm ci && npm run lint && npm run build` in `.github/workflows/ci.yml:727`),
-and exited without emitting a `MAISTRO_RESULT`.
+`integration-scope` failed as the aggregator over the required legs above.
 
-## Recommended action
+## Local proof of the repair (this branch, after the revert)
 
-Close this PR with `@dependabot ignore this major version`. Re-open the ESLint 10
-upgrade only after:
-- `eslint-plugin-jsx-a11y` publishes a version supporting eslint 10
-- `eslint-plugin-react` publishes a version supporting eslint 10
-- `@eslint/js` is simultaneously bumped to `^10.0.1`
+- `npm ci` (npm 10.9.11, `audit-level=high`) — exit 0, 0 vulnerabilities.
+- `npm run lint` — "Frontend ESLint clean; 93 baselined warning groups
+  remain", keyboard check passed, exit 0.
+- `npm run build` — tsc + vite build, exit 0.
+- `docker build -f packages/hive-conductor/Dockerfile --target frontend .`
+  — exit 0 (the exact stage every failing container gate builds).
+- `scripts/ci_merge_group_scope.py` on the final branch diff
+  (`.cursor/context/cr-2694-eslint10-blocked.md` only): no specialized legs
+  required (`docker_build/hive_e2e/…` all false);
+  `scripts/check-integration-scope.py --required-json` → `[]`.
 
-## Affected CI gate
+## Reopen conditions
 
-`.github/workflows/ci.yml` line 727:
-```yaml
-- run: npm config set audit-level=high && npm ci && npm run lint && npm run build
-  working-directory: packages/hive-conductor/frontend
-```
+- `eslint-plugin-jsx-a11y` publishes a version whose peerDependencies accept
+  `eslint@^10`.
+- `eslint-plugin-react` publishes a version whose peerDependencies accept
+  `eslint@^10`.
+- `@eslint/js` is bumped to `^10.0.1` in the same change (it is a separate
+  major; this Dependabot PR does not include it).
 
-Gate C (`gate-c.yml`) is **unaffected** — it builds the Python-only
-`maistro-engine` Docker image and never touches the frontend.
+Until then, close this PR upstream with `@dependabot ignore this major
+version` (eslint, packages/hive-conductor/frontend).
