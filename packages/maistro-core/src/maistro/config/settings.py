@@ -40,6 +40,26 @@ def validate_permission_preset(value: str) -> str:
     return value
 
 
+def validate_task_policy_denials(entries: list[str]) -> list[str]:
+    """Reject a task-acceptance denial entry that names no (user, agent) pair.
+
+    ``TASK_POLICY_DENIED_PAIRS`` is a security control, so an entry that cannot
+    be parsed must fail the boot rather than be dropped: a denial list that
+    silently ignored ``artificer`` would read as enforced while admitting every
+    submission. The syntax lives with the policy that reads it (#2315).
+    """
+    from maistro.security.task_policy import DENIED_PAIR_ENTRY_DOC, parse_denied_pair
+
+    for position, entry in enumerate(entries, start=1):
+        if parse_denied_pair(str(entry)) is None:
+            msg = (
+                f"TASK_POLICY_DENIED_PAIRS entry {position} is not a "
+                f"{DENIED_PAIR_ENTRY_DOC.split(', e.g.', 1)[0]} pair"
+            )
+            raise ValueError(msg)
+    return entries
+
+
 def _has_http_origin_authority(parsed: SplitResult) -> bool:
     """Require a plain HTTP authority, without userinfo or URL components."""
     port = parsed.port  # May raise for malformed/out-of-range ports.
@@ -299,6 +319,43 @@ class Settings(BaseSettings):
         default=True,
         description="Refuse to start without API keys. Set REQUIRE_AUTH=false for local dev only.",
     )
+    # OIDC bearer-token backend (#2315). When all three are configured the
+    # server's canonical auth dependency validates JWTs through
+    # ``maistro.security.auth_jwt.JWTAuthProvider`` (optionally via the
+    # HttpOnly session cookie wrapper). The API-key index classifies its own
+    # credentials first; every other bearer is judged by the issuer, and a
+    # credential the issuer rejects fails its request. The demo cookie
+    # backend is NOT selectable here: a session cookie names a browser BFF
+    # deployment, and this server ships none.
+    auth_jwks_url: str = Field(
+        default="",
+        description="JWKS endpoint of the OIDC issuer whose JWTs authenticate API callers",
+    )
+    auth_jwt_issuer: str = Field(default="", description="Expected JWT `iss` claim")
+    auth_jwt_audience: str = Field(default="", description="Expected JWT `aud` claim")
+    auth_jwt_role_claim: str = Field(
+        default="realm_access.roles",
+        description="Claim (dotted path) carrying the caller's roles",
+    )
+    auth_session_cookie: str = Field(
+        default="",
+        description=(
+            "HttpOnly session cookie carrying the OIDC JWT (BFF deployments). "
+            "Empty keeps auth bearer-only; the demo cookie backend is never selected."
+        ),
+    )
+    # Task acceptance policy (#2315). The admission gate runs on every
+    # ``TaskQueue.submit``; this is what lets it say no in a deployed process.
+    # The Container installs these pairs on the policy instance it hands the
+    # queue, so a denial needs no code change and no caller holding the object.
+    task_policy_denied_pairs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "'user:agent' pairs whose task submissions the acceptance policy "
+            "refuses at admission (403 from /tasks, no receipt minted). Empty "
+            "means the gate is wired and admits everything it is not told to deny."
+        ),
+    )
     github_webhook_secret: str = ""
     ci_webhook_secret: str = ""
     require_webhook_secrets: bool = Field(
@@ -337,6 +394,10 @@ class Settings(BaseSettings):
 
     _check_circuit_max_domains = field_validator("circuit_breaker_max_domains")(
         validate_circuit_max_domains
+    )
+
+    _check_task_policy_denials = field_validator("task_policy_denied_pairs")(
+        validate_task_policy_denials
     )
 
     default_model: str = "anthropic/claude-sonnet-4-20250514"

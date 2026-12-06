@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import shlex
+import time
 from typing import Annotated, Any
 
 import structlog
@@ -20,6 +21,12 @@ from pydantic import Field
 
 from maistro.observability.metrics import sandbox_containers_active
 from maistro.security.dangerous_tools import is_blocked_path, is_dangerous_command
+from maistro.security.trust_boundary import (
+    Action,
+    PermissionGrant,
+    check_permission,
+    create_grant_for_task,
+)
 from maistro.tools.result import fail, ok
 from maistro.tools.sandbox.canonical import CanonicalSandboxContainer, create_sandbox
 
@@ -31,9 +38,107 @@ mcp = FastMCP("sandbox", instructions="Canonical sandbox for isolated code execu
 _containers: dict[str, CanonicalSandboxContainer] = {}
 _container_lock = asyncio.Lock()
 
+# Per-workspace permission grants (#2315). Every sandbox tool op is checked
+# against its workspace's grant before the container is touched: reads and
+# writes are scoped to the workspace tree, and execution requires a grant
+# that both says so and allowlists the command. The grant is minted when the
+# container is created and lives exactly as long as it — an expired grant is
+# a denial (fail-closed) until the sandbox lifecycle mints the next one.
+_grants: dict[str, PermissionGrant] = {}
+
+
+def _mint_grant(workspace: str, ttl_seconds: int) -> PermissionGrant:
+    """Mint the workspace grant through the one grant factory.
+
+    The sandbox does not author its own ``PermissionGrant``: it asks
+    ``create_grant_for_task`` — the factory every task grant comes from — for
+    the container's ``/workspace`` tree, for the container's remaining TTL.
+    That is what makes the grant a control rather than a restatement of the
+    container mount: execute authority is bounded by the factory's command
+    allowlist, so a command the dangerous-pattern scan does not name is still
+    refused unless the grant lists it. An earlier shape of this function set
+    ``can_execute=True`` with an empty ``allowed_commands``, which
+    ``check_permission`` reads as "any command" — a grant that could only
+    ever deny by expiry. A deployment that needs a different command surface
+    changes the factory's list in one place; it does not mint a second,
+    weaker grant here.
+    """
+    return create_grant_for_task(
+        grantee=f"sandbox:{workspace}",
+        workspace="/workspace",
+        ttl_seconds=ttl_seconds,
+        can_execute=True,
+        # MCP server sandbox restricts commands to the developer-tool set.
+        # The microvm harness path uses an open allowlist because the VMM
+        # is the real isolation boundary for foreign harness binaries.
+        allowed_commands=[r"^(python|pytest|ruff|mypy|git|npm|pip|uv)\b"],
+    )
+
+
+def _workspace_grant(workspace: str, container: CanonicalSandboxContainer) -> PermissionGrant:
+    """Return the workspace's grant, lazily minting one if the dict has none.
+
+    The lazy branch exists for containers that entered ``_containers`` without
+    going through this module's mint (test doubles, embedded reuse): it mints
+    for the container's remaining lifetime so the grant can never outlive the
+    sandbox it names.
+    """
+    grant = _grants.get(workspace)
+    if grant is not None:
+        return grant
+    remaining = int(container.ttl - (time.monotonic() - container.created_at))
+    # Fallback bounds the grant by the container's own TTL period, not a
+    # module default: the grant can never name a lifetime the container did
+    # not have. (Importing PERMISSION_TTL from maistro.constants here would
+    # drag that module onto the promotion surface — see
+    # scripts/check-promotion-surface.py — so the TTL is derived from the
+    # container itself.)
+    grant = _mint_grant(workspace, remaining if remaining > 0 else container.ttl)
+    _grants[workspace] = grant
+    return grant
+
+
+def _permission_denied_result(action: Action) -> dict[str, Any]:
+    return fail(
+        stdout=f"Blocked: the workspace permission grant refused this {action.value} operation",
+        error_code="permission_denied",
+        suggested_action=(
+            "The sandbox grant expired or does not authorize this action; "
+            "retry once the sandbox is recreated for this workspace."
+        ),
+    )
+
+
+def _grant_denies(
+    workspace: str,
+    action: Action,
+    *,
+    container: CanonicalSandboxContainer,
+    path: str | None = None,
+    command: str | None = None,
+) -> bool:
+    """True when the workspace grant refuses the action (fail-closed)."""
+    grant = _workspace_grant(workspace, container)
+    if not check_permission(grant, action, path=path, command=command):
+        logger.warning(
+            "sandbox_permission_denied",
+            workspace=workspace,
+            action=str(action.value),
+            grant_id=grant.grant_id,
+        )
+        return True
+    return False
+
 
 async def _get_or_create(workspace: str) -> CanonicalSandboxContainer:
-    """Get an existing container for this workspace or create one."""
+    """Get an existing container for this workspace or create one.
+
+    The workspace's permission grant (#2315) follows the container's
+    lifecycle: minted on creation for the container's full TTL, re-minted on
+    the same recreation that replaces an expired container. A live container
+    keeps its grant untouched, so an expired grant denies (fail-closed)
+    rather than silently renewing itself.
+    """
     async with _container_lock:
         existing = _containers.get(workspace)
         if existing is not None:
@@ -41,11 +146,13 @@ async def _get_or_create(workspace: str) -> CanonicalSandboxContainer:
                 logger.info("sandbox_ttl_expired", workspace=workspace)
                 await existing.destroy()
                 del _containers[workspace]
+                _grants.pop(workspace, None)
             else:
                 return existing
 
         container = await create_sandbox(workspace)
         _containers[workspace] = container
+        _grants[workspace] = _mint_grant(workspace, int(container.ttl))
         sandbox_containers_active.set(len(_containers))
         return container
 
@@ -60,6 +167,7 @@ async def cleanup_all_containers() -> None:
             except Exception:
                 logger.exception("sandbox_cleanup_error", workspace=workspace)
         _containers.clear()
+        _grants.clear()
         sandbox_containers_active.set(0)
     logger.info("all_sandboxes_cleaned_up", count=count)
 
@@ -119,6 +227,8 @@ async def sandbox_exec(
         )
 
     container = await _get_or_create(workspace)
+    if _grant_denies(workspace, Action.EXECUTE, container=container, command=command):
+        return _permission_denied_result(Action.EXECUTE)
     exit_code, output = await container.exec(command, timeout=timeout)
     if exit_code == 0:
         return ok(stdout=output, exit_code=exit_code)
@@ -140,6 +250,9 @@ async def sandbox_read(workspace: str, path: str) -> dict[str, Any]:
     if err := _check_path(path):
         return err
     container = await _get_or_create(workspace)
+    safe_path = CanonicalSandboxContainer._safe_path("/workspace", path)
+    if _grant_denies(workspace, Action.READ, container=container, path=safe_path):
+        return _permission_denied_result(Action.READ)
     try:
         content = await container.read_file(path)
         return ok(stdout=content, path=path)
@@ -158,6 +271,9 @@ async def sandbox_write(workspace: str, path: str, content: str) -> dict[str, An
     if err := _check_path(path):
         return err
     container = await _get_or_create(workspace)
+    safe_path = CanonicalSandboxContainer._safe_path("/workspace", path)
+    if _grant_denies(workspace, Action.WRITE, container=container, path=safe_path):
+        return _permission_denied_result(Action.WRITE)
     try:
         await container.write_file(path, content)
         return ok(stdout=f"Written: {path}", path=path)
@@ -181,9 +297,12 @@ async def sandbox_glob(workspace: str, pattern: str) -> dict[str, Any]:
     if err := _check_path(pattern):
         return err
     container = await _get_or_create(workspace)
-    safe_pattern = shlex.quote(CanonicalSandboxContainer._safe_path("/workspace", pattern))
+    safe_pattern_path = CanonicalSandboxContainer._safe_path("/workspace", pattern)
+    if _grant_denies(workspace, Action.READ, container=container, path=safe_pattern_path):
+        return _permission_denied_result(Action.READ)
+    quoted_pattern = shlex.quote(CanonicalSandboxContainer._safe_path("/workspace", pattern))
     _exit_code, output = await container.exec(
-        f"find /workspace -path {safe_pattern} -type f 2>/dev/null | head -100"
+        f"find /workspace -path {quoted_pattern} -type f 2>/dev/null | head -100"
     )
     files = [f for f in output.strip().splitlines() if f] if output else []
     return ok(stdout=output or "No files found", files=files, file_count=len(files))
@@ -200,10 +319,13 @@ async def sandbox_grep(workspace: str, pattern: str, path: str = ".") -> dict[st
     if err := _check_path(path):
         return err
     container = await _get_or_create(workspace)
-    safe_pattern = shlex.quote(pattern)
-    safe_path = shlex.quote(CanonicalSandboxContainer._safe_path("/workspace", path))
+    safe_path = CanonicalSandboxContainer._safe_path("/workspace", path)
+    if _grant_denies(workspace, Action.READ, container=container, path=safe_path):
+        return _permission_denied_result(Action.READ)
+    quoted = shlex.quote(pattern)
+    quoted_path = shlex.quote(CanonicalSandboxContainer._safe_path("/workspace", path))
     _exit_code, output = await container.exec(
-        f"grep -rn -- {safe_pattern} {safe_path} 2>/dev/null | head -50"
+        f"grep -rn -- {quoted} {quoted_path} 2>/dev/null | head -50"
     )
     matches = _parse_grep_matches(output)
     return ok(stdout=output or "No matches found", matches=matches, match_count=len(matches))
@@ -214,6 +336,7 @@ async def sandbox_destroy(workspace: str) -> dict[str, Any]:
     """Destroy the sandbox container for a workspace, freeing its resources."""
     async with _container_lock:
         container = _containers.pop(workspace, None)
+        _grants.pop(workspace, None)
     if container:
         await container.destroy()
         sandbox_containers_active.set(len(_containers))

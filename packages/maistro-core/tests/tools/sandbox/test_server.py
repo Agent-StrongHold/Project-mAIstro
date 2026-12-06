@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from maistro.security.dangerous_tools import is_dangerous_command
+from maistro.security.trust_boundary import PermissionGrant, create_grant_for_task
 from maistro.tools.sandbox import server
 from maistro.tools.sandbox.server import (
     _check_path,
@@ -25,16 +28,23 @@ from maistro.tools.sandbox.server import (
 @pytest.fixture(autouse=True)
 def _reset_containers() -> Any:
     server._containers.clear()
+    server._grants.clear()
     yield
     server._containers.clear()
+    server._grants.clear()
 
 
 class _FakeContainer:
     def __init__(self, expired: bool = False) -> None:
         self.expired = expired
         self.destroyed = False
+        # Sandbox grant minting (#2315) sizes the workspace grant from the
+        # container's own TTL, so the double carries the two fields it reads.
+        self.ttl = 3600
+        self.created_at = time.monotonic()
         self.exec_calls: list[tuple[str, int]] = []
         self.exec_result: tuple[int, str] = (0, "")
+        self.read_calls: list[str] = []
         self.read_result: str | Exception = "content"
         self.write_exc: Exception | None = None
 
@@ -46,6 +56,7 @@ class _FakeContainer:
         return self.exec_result
 
     async def read_file(self, path: str) -> str:
+        self.read_calls.append(path)
         if isinstance(self.read_result, Exception):
             raise self.read_result
         return self.read_result
@@ -150,7 +161,7 @@ async def test_sandbox_exec_success() -> None:
     fake = _FakeContainer()
     fake.exec_result = (0, "hello")
     with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
-        result = await sandbox_exec("/ws", "echo hello")
+        result = await sandbox_exec("/ws", "pytest -q")
     assert result == {"success": True, "exit_code": 0, "stdout": "hello"}
 
 
@@ -158,7 +169,7 @@ async def test_sandbox_exec_failure() -> None:
     fake = _FakeContainer()
     fake.exec_result = (1, "boom")
     with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
-        result = await sandbox_exec("/ws", "false")
+        result = await sandbox_exec("/ws", "git status")
     assert result["success"] is False
     assert result["exit_code"] == 1
     assert result["error_code"] == "command_failed"
@@ -177,6 +188,62 @@ async def test_sandbox_read_success() -> None:
     with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
         result = await sandbox_read("/ws", "a.txt")
     assert result == {"success": True, "exit_code": 0, "stdout": "file contents", "path": "a.txt"}
+
+
+async def test_expired_workspace_grant_denies_the_operation() -> None:
+    """The shipped grant's denial path is time, not a foreign grant.
+
+    The minted grant allows its own workspace tree while it lives; the same
+    grant past its TTL must deny — fail-closed — and the denied operation
+    must not touch the container.
+    """
+    fake = _FakeContainer()
+    server._containers["/ws"] = fake
+    server._grants["/ws"] = PermissionGrant(
+        grantee="sandbox:/ws",
+        read_paths=["/workspace", "/workspace/**"],
+        write_paths=["/workspace", "/workspace/**"],
+        can_execute=True,
+        allowed_commands=[],
+        expires_at=time.time() - 1,
+    )
+    with patch("maistro.tools.sandbox.server._get_or_create", new=AsyncMock(return_value=fake)):
+        result = await sandbox_read("/ws", "a.txt")
+    assert result["success"] is False
+    assert result["error_code"] == "permission_denied"
+    # The denied operation never touched the container.
+    assert fake.read_calls == []
+
+
+async def test_production_minted_grant_denies_a_command_the_dangerous_scan_passes() -> None:
+    """The shipped grant refuses on its own account, not only by expiry.
+
+    ``_get_or_create`` is the real path here (only ``create_sandbox`` is
+    doubled), so the grant under test is the one production mints — no grant
+    is installed by hand. ``make build`` is not named by any dangerous-command
+    pattern and is not on the task allowlist, so the refusal below can only
+    come from the grant. An earlier mint set ``allowed_commands=[]`` with
+    ``can_execute=True``, which ``check_permission`` reads as "any command"
+    and this command would have run.
+    """
+    fake = _FakeContainer()
+    command = "make build"
+    assert is_dangerous_command(command) == []  # attribution: not the pattern gate
+    with patch("maistro.tools.sandbox.server.create_sandbox", new=AsyncMock(return_value=fake)):
+        await _get_or_create("/ws")
+    grant = server._grants["/ws"]
+    assert grant.allowed_commands, "an empty allowlist is an unbounded grant"
+    assert grant.allowed_commands == create_grant_for_task("probe", "/workspace").allowed_commands
+
+    denied = await sandbox_exec("/ws", command)
+    assert denied["success"] is False
+    assert denied["error_code"] == "permission_denied"
+    assert fake.exec_calls == []
+
+    # The allowlisted twin runs: the grant names what it permits.
+    fake.exec_result = (0, "ok")
+    assert (await sandbox_exec("/ws", "pytest -q"))["success"] is True
+    assert [c for c, _t in fake.exec_calls] == ["pytest -q"]
 
 
 async def test_sandbox_read_not_found() -> None:

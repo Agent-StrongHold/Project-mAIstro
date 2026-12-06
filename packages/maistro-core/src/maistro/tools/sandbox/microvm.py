@@ -20,6 +20,12 @@ from typing import Literal, Protocol, runtime_checkable
 
 from maistro.config.settings import SandboxSettings
 from maistro.security.dangerous_tools import is_dangerous_command
+from maistro.security.trust_boundary import (
+    Action,
+    PermissionGrant,
+    check_permission,
+    create_grant_for_task,
+)
 from maistro.tools.sandbox._capture import (
     DEFAULT_MAX_OUTPUT_BYTES,
     clamped_output_limit,
@@ -99,7 +105,18 @@ _BLOCKED_EXIT_CODE = 126
 
 
 class MicroVMSandbox:
-    """SandboxExec-compatible backend that runs each command inside a microVM."""
+    """SandboxExec-compatible backend that runs each command inside a microVM.
+
+    Trust boundary (#2315): construction mints a
+    :class:`~maistro.security.trust_boundary.PermissionGrant` scoped to the
+    validated workspace and the sandbox TTL, so every ``exec()`` call checks
+    grant expiry before reaching the launcher.  The grant is minted through
+    the one factory (:func:`create_grant_for_task`) with an open command
+    allowlist — the VMM is the isolation boundary for harness execution,
+    while the dangerous-pattern scan upstream of the grant still refuses
+    commands that scan as destructive.  A deployment that wants a tighter
+    command surface mints its own grant and passes it via ``grant=``.
+    """
 
     def __init__(
         self,
@@ -109,6 +126,7 @@ class MicroVMSandbox:
         workspace: str = ".",
         env: dict[str, str] | None = None,
         trusted_env: dict[str, str] | None = None,
+        grant: PermissionGrant | None = None,
     ) -> None:
         from maistro.tools.sandbox.workspace import validate_workspace_path
 
@@ -137,6 +155,18 @@ class MicroVMSandbox:
         # break the harness. Keeping it a separate, explicitly named parameter
         # means every call site that trusts a secret into a VM says so.
         self._env = {**sanitize_env(dict(env or {})), **dict(trusted_env or {})}
+        # Trust boundary (#2315): mint the grant through the one factory so
+        # the execution is governed by a time-bounded PermissionGrant rather
+        # than by ambient access to the launcher.  An open command allowlist
+        # (empty list) lets the harness run any command the dangerous-pattern
+        # scan does not refuse — the VMM is the real isolation.  A caller
+        # that wants a tighter surface passes ``grant=`` explicitly.
+        self._grant = grant or create_grant_for_task(
+            grantee=f"microvm:{self._workspace}",
+            workspace=self._workspace,
+            ttl_seconds=self._config.timeout,
+            allowed_commands=[],
+        )
 
     @property
     def config(self) -> MicroVMConfig:
@@ -149,10 +179,20 @@ class MicroVMSandbox:
         output limit the string is cut at the byte boundary and a truncation
         notice is appended, so an unbounded emitter cannot flood the harness
         caller even when the injected launcher captured more.
+
+        Trust boundary (#2315): the grant minted at construction time is
+        checked before the launcher is reached — an expired or workspace-
+        mismatched grant refuses the command (fail-closed) without a VMM
+        call, the same contract the MCP sandbox server applies.
         """
         dangers = is_dangerous_command(command)
         if dangers:
             return _BLOCKED_EXIT_CODE, f"blocked dangerous command: {', '.join(dangers)}"
+        if not check_permission(self._grant, Action.EXECUTE, command=command):
+            return (
+                _BLOCKED_EXIT_CODE,
+                "Blocked: the workspace permission grant refused this execute operation",
+            )
         spec = MicroVMRunSpec(
             command=command,
             workspace=self._workspace,

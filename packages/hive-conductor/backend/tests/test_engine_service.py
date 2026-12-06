@@ -252,9 +252,11 @@ async def test_start_in_demo_mode_uses_local_backend(
             *,
             admitter: Any = None,
             idempotency_store: Any = None,
+            acceptance_policy: Any = None,
         ) -> None:
             self.admitter = admitter
             queue_args["idempotency_store"] = idempotency_store
+            queue_args["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:
@@ -368,9 +370,16 @@ async def test_demo_mode_task_backend_executes_through_the_governed_egress(
     captured: dict[str, Any] = {}
 
     class _Q:
-        def __init__(self, *, admitter: Any = None, idempotency_store: Any = None) -> None:
+        def __init__(
+            self,
+            *,
+            admitter: Any = None,
+            idempotency_store: Any = None,
+            acceptance_policy: Any = None,
+        ) -> None:
             self.admitter = admitter
             captured["idempotency_store"] = idempotency_store
+            captured["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:
