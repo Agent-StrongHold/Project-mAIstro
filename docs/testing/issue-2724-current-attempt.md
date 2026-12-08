@@ -1,5 +1,45 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff 2026-12-08 (job `dbfa1956a52b449c8b106bd2669d6545`): re-measurement at the committed evidence head, BLOCKED stands
+
+Only issue #2724 was processed. Starting HEAD `355caf3915c175a1fded9aec68fe1e470f8c0a66`
+(clean; the prior round's committed evidence refresh, docs-only over `6f1f168f1b`). The
+dispatch asked this round to resolve the prior `BLOCKED` as a develop-sync conflict if that
+is what it was: `git fetch origin` returned `origin/develop` **unchanged at
+`e748ee95ec0aec5fd649c59c42771c2e346dacf0`** and `git merge-base --is-ancestor
+origin/develop HEAD` passes — so there was no sync conflict to resolve, and no merge was
+performed. The upstream A9 dependency was re-checked against this round's dispatch snapshot
+(captured 2026-12-08T23:20:02Z): issue #2722 is still open and its implementing PR #2738
+([M3][A9]) is still open WIP unmerged, so the blocker is upstream, not stale lane state.
+No check logs were supplied in this job's directory; every decisive check below was
+re-executed fresh at this exact head. No feature, test or authorization change was made.
+
+**Re-executed at `355caf3915c175a1fded9aec68fe1e470f8c0a66` (all `uv run`):**
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict `BLOCKED`, missing `['A9']` |
+| Same script, `--gate` | exit 1: "BLOCKED at 355caf3915c175a1fded9aec68fe1e470f8c0a66: landed=8/9 missing=A9" |
+| Forwarded-token probe (prior round's job-local `probe-forwarded-link.py`, unchanged, exact pytest `pythonpath`) | **exit 1 — refusal assertion failed: view HTTP 200 / settlement HTTP 201** with only self-asserted `X-External-Identity` (no OIDC exchange, approval evidence or member session). First standalone invocation failed on `ModuleNotFoundError: maistro_server` before the pythonpath fix — a setup error, retained, not evidence. |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | 109 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS |
+| `python scripts/check-suite-inventory.py` (CI-exact no-arg) | PASS, 21 suites match |
+| Ledger re-check after note refresh: gate `--json` + `--gate` again | report exit 0 (BLOCKED), strict exit 1 — ledger edit did not move the gate |
+
+Environment note: this worktree's venv had base deps only (`maistro_server` unimportable);
+`uv sync --locked --extra dev` was re-run (no-op resolution, exit 0) and imports were
+resolved via the configured pytest `pythonpath`, matching how the suite itself reaches the
+server package. The heavy real-PG / durable-runs battery was executed by writer job
+`47e406180c6443278595e4804ea560c0` at `6f1f168f1b`, which this head does not change
+(docs-only diff: `git diff --stat 6f1f168f1b..355caf3915` touches only the two evidence
+docs); it is cited as inherited context, not re-claimed as this round's execution.
+
+**Disposition:** verdict stays **BLOCKED** on the same two re-proven blockers — A9 absent
+upstream (#2722 open, #2738 open WIP) and the shipped HTTP boundary failing the
+forwarded-link / unsigned-settlement negatives (probe exit 1, re-executed at this head).
+Building A9 in this lane would breach the issue's "no parallel authority" boundary; hosted
+CI/UAT evidence remains lane-unverifiable (no GitHub mutations permitted).
+
 ## Writer handoff 2026-12-08 (job `47e406180c6443278595e4804ea560c0`): independent re-verification at lane head, no upstream movement, verdict unchanged
 
 Only issue #2724 was processed. Starting HEAD `6f1f168f1b64da21698094bbd3f3773268a01f10`
