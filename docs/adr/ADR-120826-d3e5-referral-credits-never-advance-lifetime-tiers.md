@@ -15,8 +15,7 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - behavioral
+contracts: []
 tests: []
 layer: Governance
 owners:
@@ -199,8 +198,11 @@ commercial dependencies in the graph runtime (epic AC).
 
 Per [`engine#ADR-032`](ADR-032-contracts-as-acceptance-criteria.md), the
 policy above is a set of behavioral contracts whose enforcement evidence
-lands with #2723 (this record's `tests:` is intentionally empty until then;
-the registry records the debt by design):
+lands with #2723. Until that evidence exists this record declares
+`contracts: []`: ADR-032's cross-check counts a declared kind with no listed
+test as vacuous rather than proven, and its registry refuses a new unevidenced
+claim instead of banking it. #2723 sets `contracts: [behavioral]` and the
+proving `tests:` entries in the same change that lands the marked tests:
 
 - **AC-1 (treatment)** — referral vs other earned credits have explicit,
   distinct rows in the treatment table; no earned credit of any source
