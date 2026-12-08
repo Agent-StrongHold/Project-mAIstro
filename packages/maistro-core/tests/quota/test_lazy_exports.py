@@ -32,11 +32,26 @@ def test_the_sqlite_door_is_the_real_class() -> None:
     assert quota.SqliteInvocationQuota is SqliteInvocationQuota
 
 
+def test_the_entitlement_names_come_from_the_entitlement_modules() -> None:
+    """The #2715 branches: policy/decision types and their durable store."""
+    from maistro.quota.entitlements import EntitlementDecision, EntitlementPolicy
+    from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
+
+    assert quota.EntitlementDecision is EntitlementDecision
+    assert quota.EntitlementPolicy is EntitlementPolicy
+    assert quota.SqliteEntitlementStore is SqliteEntitlementStore
+
+
 def test_the_accounting_names_come_from_invocation_quota() -> None:
     """The shared branch: six names out of one module, by identity not by shape."""
     module = importlib.import_module("maistro.quota.invocation_quota")
 
-    for name in sorted(set(quota.__all__) - {"SqliteInvocationQuota"}):
+    entitlement = {
+        "SqliteEntitlementStore",
+        "EntitlementDecision",
+        "EntitlementPolicy",
+    }
+    for name in sorted(set(quota.__all__) - {"SqliteInvocationQuota"} - entitlement):
         assert getattr(quota, name) is getattr(module, name)
 
 

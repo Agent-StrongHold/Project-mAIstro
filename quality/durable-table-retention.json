@@ -1672,6 +1672,30 @@
       "deletion_path": null,
       "issue": "#37",
       "notes": "One row per historical Project whose Workspace id nothing canonical owned, copied here with its full payload and the reason it was held out before removal from the live tree (alembic 072, the approved non-destructive orphan disposition of #37). This is provenance evidence, not live scope: nothing references a quarantined Workspace id again, and create_root refuses the id via the tombstone. Rows are never auto-deleted \u2014 an operator may quarantine further leftover rows by hand and VALIDATE CONSTRAINT per the migration's runbook; a bounded purge decision has no owner today. SQLite carries no legacy orphan population (its schema is store-created), so the table is PostgreSQL-only."
+    },
+    {
+      "table": "entitlement_policies",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
+      "data_class": "configuration",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2715",
+      "notes": "Registered ratified trial/promotional policy parameterizations (#2715); identity is immutable, so rows are never rewritten. No DELETE path yet."
+    },
+    {
+      "table": "entitlement_grants",
+      "backends": [
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
+      "data_class": "accounting",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2715",
+      "notes": "One allocation receipt per trial subject / promotional key; terminal states (expired/superseded/cancelled) are the audit record of who ended the entitlement. No DELETE path yet."
     }
   ]
 }

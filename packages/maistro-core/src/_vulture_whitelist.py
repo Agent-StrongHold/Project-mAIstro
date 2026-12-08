@@ -126,6 +126,18 @@ from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.projects.rubric_store import RubricStore
 from maistro.protocols.memory import AuditLog
+from maistro.quota.entitlements import (
+    ElevatedLimit,
+    EntitlementDecision,
+    EntitlementEvidenceConflict,
+    EntitlementGrant,
+    EntitlementKind,
+    EntitlementPolicy,
+    EntitlementState,
+    GrantReceipt,
+    budgets_for_grant,
+)
+from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
 from maistro.runs import AdmissionAssessment  # published surface, not the submodule
 from maistro.runs.model import EvalJudge, EvalMethod, RunEvalScore
 from maistro.runs.pg_store import PgRunStore
@@ -818,4 +830,48 @@ _VULTURE_WHITELIST = (
     SelfEditGate.check_skill_activation,
     SelfEditGate.check_persona,
     UserConfirmation.confirmed_at,
+    # --- Trial & promotional entitlements (#2715) --------------------------
+    # The allocation/authorization surface is the production path the
+    # importing product (Stronghold signup/conversion) and the behavioral
+    # suite (packages/maistro-core/tests/quota/) consume; no scanned src call
+    # site exists yet, the same ship-contract-first posture as the M9 pack
+    # registry rows above. `register_policy` installs a ratified
+    # parameterization; `allocate`/`authorize`/`expire_due` are the
+    # idempotent allocation, independent authorization and bookkeeping
+    # expiry; `apply_paid_upgrade`/`apply_cancellation` are the lifecycle
+    # transitions the acceptance criteria name; `grants_for` is the audit
+    # read. `policy` is the ratified-parameterization read-back.
+    SqliteEntitlementStore.ensure_schema,
+    SqliteEntitlementStore.register_policy,
+    SqliteEntitlementStore.policy,
+    SqliteEntitlementStore.allocate,
+    SqliteEntitlementStore.authorize,
+    SqliteEntitlementStore.expire_due,
+    SqliteEntitlementStore.apply_paid_upgrade,
+    SqliteEntitlementStore.apply_cancellation,
+    SqliteEntitlementStore.grants_for,
+    budgets_for_grant,
+    # The state/kind vocabularies are serialized verbatim into the grants
+    # table and read back by audit tooling outside this scan (same posture
+    # as the schema-enum-member rows above); the top-of-file imports are the
+    # scanner-visible name references.
+    EntitlementState,
+    EntitlementKind,
+    # Evidence conflict and receipts are the contract's error/receipt face;
+    # the behavioral suite asserts them by name.
+    EntitlementEvidenceConflict,
+    GrantReceipt.created,  # type: ignore[misc]
+    EntitlementDecision.allowed,
+    EntitlementDecision.credits_microchips,
+    EntitlementDecision.reason,
+    EntitlementDecision.evaluated_at,  # type: ignore[misc]
+    EntitlementGrant.live_at,
+    EntitlementGrant.decided_at,
+    EntitlementGrant.superseded_by,
+    EntitlementPolicy.term_seconds,  # type: ignore[misc]
+    EntitlementPolicy.credits_microchips,  # type: ignore[misc]
+    EntitlementPolicy.elevated_limits,
+    EntitlementPolicy.source_decision,
+    ElevatedLimit.unit,  # type: ignore[misc]
+    ElevatedLimit.limit,  # type: ignore[misc]
 )
