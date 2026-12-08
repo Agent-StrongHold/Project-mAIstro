@@ -14,6 +14,7 @@ from uuid import UUID
 import httpx
 
 from maistro.auth.entra import ENTRA_PROVIDER_NAME, EntraIdTokenVerifier
+from maistro.auth.google import GOOGLE_PROVIDER_NAME, GoogleIdTokenVerifier
 from maistro.auth.oauth import (
     IdTokenVerifier,
     JWKSIdTokenVerifier,
@@ -77,10 +78,23 @@ def entra_tenant_from_provider_config(config: OAuthProviderConfig) -> str:
 
 
 class ProductIdTokenVerifier:
-    """Dispatch Microsoft Entra claims without changing the generic OAuth core."""
+    """Dispatch provider-specific claim verification without changing OAuth core.
 
-    def __init__(self, generic: IdTokenVerifier | None = None) -> None:
+    - ``entra``: enforces admitted tenant and normalizes stable identity to
+      ``tid:oid`` (no email/UPN identity key).
+    - ``google``: enforces Google issuer and optional hosted-domain admission,
+      normalizes stable identity to ``iss|sub`` (no email identity key).
+    - any other provider: generic JWKS OIDC verification only.
+    """
+
+    def __init__(
+        self,
+        generic: IdTokenVerifier | None = None,
+        *,
+        google_allowed_hosted_domains: dict[str, str | None] | None = None,
+    ) -> None:
         self._generic = generic or JWKSIdTokenVerifier()
+        self._google_allowed_hosted_domains = dict(google_allowed_hosted_domains or {})
 
     async def verify(
         self,
@@ -89,12 +103,17 @@ class ProductIdTokenVerifier:
         http: httpx.AsyncClient,
         nonce: str | None,
     ) -> dict[str, object]:
-        if config.name != ENTRA_PROVIDER_NAME:
-            return await self._generic.verify(id_token, config, http, nonce)
-
-        tenant_id = entra_tenant_from_provider_config(config)
-        verifier = EntraIdTokenVerifier(tenant_id=tenant_id, delegate=self._generic)
-        return await verifier.verify(id_token, config, http, nonce)
+        if config.name == ENTRA_PROVIDER_NAME:
+            tenant_id = entra_tenant_from_provider_config(config)
+            verifier = EntraIdTokenVerifier(tenant_id=tenant_id, delegate=self._generic)
+            return await verifier.verify(id_token, config, http, nonce)
+        if config.name == GOOGLE_PROVIDER_NAME:
+            verifier = GoogleIdTokenVerifier(
+                allowed_hosted_domain=self._google_allowed_hosted_domains.get(config.name),
+                delegate=self._generic,
+            )
+            return await verifier.verify(id_token, config, http, nonce)
+        return await self._generic.verify(id_token, config, http, nonce)
 
 
 __all__ = ["ProductIdTokenVerifier", "entra_tenant_from_provider_config"]

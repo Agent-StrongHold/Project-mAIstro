@@ -23,6 +23,7 @@ from models.schemas import HiveAccount
 from routes.audit import log_audit
 
 from maistro.auth.entra import build_entra_provider_config
+from maistro.auth.google import GOOGLE_PROVIDER_NAME, build_google_provider_config
 from maistro.auth.oauth import (
     IdentityLinker,
     InMemoryStateStore,
@@ -207,6 +208,25 @@ class OAuthLoginResult:
     subject: str
 
 
+@dataclass(frozen=True)
+class VerifiedExternalPrincipal:
+    """Verified OIDC identity with no local account, membership, or session.
+
+    This is the only product-safe representation for a non-member external
+    principal: it proves identity (issuer/audience/signature/nonce/state/PKCE/
+    expiry were verified by the OAuth client) but grants no Hive session, no
+    account, no Workspace membership, and no entitlement. Callers may use it
+    only for interaction-scoped authorization decisions bound to the stable
+    ``subject`` (Entra tid:oid / Google iss|sub) — never to email.
+    """
+
+    provider: str
+    subject: str
+    email: str | None = None
+    email_verified: bool = False
+    display_name: str | None = None
+
+
 class OAuthLoginService:
     """Bind core OAuth authentication to durable links and active Hive users."""
 
@@ -257,14 +277,25 @@ class OAuthLoginService:
         # SECURITY-REVIEW: OAuth2Client performs external provider I/O through
         # maistro.http's guarded transport; provider URLs are also registered
         # with core's outbound allowlist and JWKS verification is mandatory.
+        google_allowed_hosted_domains = {
+            name: provider.google_allowed_hosted_domain
+            for name, provider in self._provider_settings.items()
+            if (
+                provider.google_allowed_hosted_domain is not None
+                or provider.google_provider
+                or name == GOOGLE_PROVIDER_NAME
+            )
+        }
         # ProductIdTokenVerifier preserves the generic JWKS path for ordinary
-        # OIDC providers and adds only Entra's verified tid/oid normalization.
+        # OIDC providers and adds Entra/Google verified-identity normalization.
         self._client = OAuth2Client(
             providers=providers,
             state_store=self._states,
             http=self._http,
             secret_resolver=self._resolve_client_secret,
-            id_token_verifier=ProductIdTokenVerifier(),
+            id_token_verifier=ProductIdTokenVerifier(
+                google_allowed_hosted_domains=google_allowed_hosted_domains,
+            ),
             state_ttl_seconds=OAUTH_STATE_TTL_SECONDS,
             clock=clock,
         )
@@ -281,6 +312,27 @@ class OAuthLoginService:
                 scopes=provider.scopes,
                 name=name,
             )
+        is_google = (
+            name == GOOGLE_PROVIDER_NAME
+            or provider.google_allowed_hosted_domain is not None
+            or provider.google_provider
+        )
+        if is_google:
+            # Canonical Google endpoints. The hosted-domain admission constraint is
+            # enforced by ProductIdTokenVerifier against the verified id_token.
+            return build_google_provider_config(
+                client_id=provider.client_id,
+                scopes=provider.scopes,
+                name=name,
+                allowed_hosted_domain=provider.google_allowed_hosted_domain,
+            )
+        if (
+            provider.authorization_url is None
+            or provider.token_url is None
+            or provider.jwks_url is None
+            or provider.issuer is None
+        ):
+            raise OAuthLoginDenied(stage="configuration", reason="missing")
         return OAuthProviderConfig(
             name=name,
             authorization_url=provider.authorization_url,
@@ -351,6 +403,59 @@ class OAuthLoginService:
             if provisioned is not None:
                 user_id = provisioned.id
         return self._resolve_active_user(provider, user_id, exchange)
+
+    async def authenticate_external_principal(
+        self,
+        *,
+        provider: str,
+        code: str,
+        state: str,
+        browser_state: str | None,
+    ) -> VerifiedExternalPrincipal:
+        """Verify an external OIDC identity without creating any local authority.
+
+        This performs the same cryptographic/state checks as ``authenticate`` but
+        intentionally does NOT:
+        - create a Hive account/user
+        - create or mutate Workspace membership
+        - grant admin or any entitlement
+        - issue a Hive session
+        - link the identity to a local account
+
+        The returned principal is proof of identity only. It may be used by an
+        interaction-scoped gateway to bind access to ``(provider, subject)`` for a
+        single invited interaction. Email is carried as contact metadata and must
+        never be used as the binding key.
+        """
+        self._provider(provider)
+        self._validate_browser_state(state, browser_state)
+        try:
+            exchange = await self._client.exchange_code(
+                provider,
+                code,
+                state,
+                self.callback_uri(provider),
+            )
+        except OAuthClientSecretUnavailableError as exc:
+            raise OAuthLoginDenied(stage="configuration", reason="secret_unavailable") from exc
+        except OAuthStateError as exc:
+            raise OAuthLoginDenied(stage="state", reason="invalid") from exc
+        except OAuthTokenValidationError as exc:
+            raise OAuthLoginDenied(stage="token_validation", reason="invalid") from exc
+        except OAuthExchangeError as exc:
+            raise OAuthLoginDenied(stage="exchange", reason="provider_rejected") from exc
+        except OAuthError as exc:
+            raise OAuthLoginDenied(stage="provider", reason="provider_rejected") from exc
+        except Exception as exc:
+            raise OAuthLoginDenied(stage="provider", reason="provider_rejected") from exc
+        identity = exchange.identity
+        return VerifiedExternalPrincipal(
+            provider=identity.provider,
+            subject=identity.sub,
+            email=identity.email,
+            email_verified=bool(identity.email_verified),
+            display_name=identity.display_name,
+        )
 
     async def link_authenticated_user(
         self,
