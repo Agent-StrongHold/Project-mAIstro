@@ -52,8 +52,11 @@ Pre-fix that fold dropped the parked sibling; probed at the pre-fix commit
 
 The remaining tests below pin the repaired behavior (pause durable, retries
 deferred, fan-in waiting), the independently-completed leg of the same fold,
-the exhausted-retry boundary, and — in ``test_pg_external_settlement_replicas
-.py`` — that the repaired park survives a real PostgreSQL replica switch.
+the exhausted-retry boundary, the same fold through the human-decision seam
+(``submit_hitl_answer``: the parking commit is seam-agnostic, and that shape
+stranded identically pre-fix), and — in
+``test_pg_external_settlement_replicas.py`` — that the repaired park survives a
+real PostgreSQL replica switch.
 """
 
 from __future__ import annotations
@@ -71,9 +74,14 @@ from maistro.graph.durable_runs import (
     run_durable_graph,
 )
 from maistro.graph.nodes import BaseNode, NodeContext
-from maistro.graph.nodes.base import PAUSE_AWAITING_HARNESS, now_utc, pause_until
+from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_HARNESS,
+    PAUSE_AWAITING_HUMAN_ANSWER,
+    now_utc,
+    pause_until,
+)
 
-from .._canonical_helpers import graph_from_dag
+from .._canonical_helpers import graph_from_dag, hitl_authorization
 
 _RECEIPT = {"handle_id": "h-1"}
 
@@ -436,6 +444,105 @@ async def test_retryable_failure_beside_external_pause_keeps_the_pause_settleabl
     flaky_runs = [n for n in resumed.node_runs if n.node_id == "flaky"]
     assert [n.status for n in flaky_runs] == [RunStatus.FAILED, RunStatus.COMPLETED]
     assert flaky.calls == 2  # the deferred retry executed exactly once
+    assert "deferred_frontier" not in resumed.graph_state.metadata
+
+
+class _HumanAsk(BaseNode[_In, _WaitOut]):
+    """Parks PAUSED on a human answer; consumes the submitted answer on resume."""
+
+    kind: ClassVar[str] = "test.mixed_frontier.ask"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _WaitOut
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _WaitOut:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        if isinstance(answers, dict) and answers.get(ctx.node_id):
+            return _WaitOut(wait="answered")
+        pause_until(PAUSE_AWAITING_HUMAN_ANSWER, metadata={"question": "Proceed?"})
+
+
+def _human_mixed_graph() -> Graph:
+    """start fans out to {flaky (retry budget 2), ask (human HITL pause)}."""
+    return Graph(
+        graph_id="flaky-human-mixed-frontier",
+        workspace_id="test-workspace",
+        project_id="test-project",
+        name="flaky-human-mixed-frontier",
+        nodes=[
+            Node(node_id="start", node_type=_Compute.kind),
+            Node(node_id="flaky", node_type=_Flaky.kind, policies={"max_attempts": 2}),
+            Node(node_id="ask", node_type=_HumanAsk.kind),
+        ],
+        edges=[
+            Edge(edge_id="s-f", from_node="start", to_node="flaky"),
+            Edge(edge_id="s-a", from_node="start", to_node="ask", metadata={"parallel": True}),
+        ],
+        metadata={"entry_node": "start"},
+    )
+
+
+async def test_retryable_failure_beside_human_pause_keeps_the_pause_answerable() -> None:
+    """The same fold through the human-decision seam: the pause stays answerable.
+
+    ``_commit_parked_frontier`` is seam-agnostic: a human pause (run PAUSED)
+    parks beside a retryable failure exactly as an external one does (run
+    WAITING). Pre-fix this shape stranded the same way — the retry fold popped
+    the pause entry, terminalization raised ``cannot terminalize a Graph Run
+    while logical frontier work is owed`` — so the answer door was gone with
+    it. Now the answer settles through ``submit_hitl_answer`` and the resumed
+    walk runs the deferred retry once and completes; the retry never ran while
+    the human answer was owed.
+    """
+    flaky = _Flaky(failures=1)
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "flaky": flaky,
+        "ask": _HumanAsk(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _human_mixed_graph(),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    # The park survives the retryable failure through the HITL seam: run PAUSED
+    # on the asking member only, pause entry durable as kind ``hitl``, the
+    # failed visit kept as evidence, the retry deferred behind the answer.
+    assert record.run.status is RunStatus.PAUSED
+    assert record.graph_state.active_node_ids == ("ask",)
+    pause = record.graph_state.metadata["pauses"]["ask"]
+    assert pause["kind"] == "hitl"
+    assert pause["metadata"]["question"] == "Proceed?"
+    assert tuple(record.graph_state.metadata["deferred_frontier"]) == ("flaky",)
+    assert [n.status for n in record.node_runs if n.node_id == "flaky"] == [RunStatus.FAILED]
+    assert flaky.calls == 1  # the retry did not run while the answer was owed
+    assert record.traversal_commits[-1].resulting_frontier == ("ask",)
+
+    answered = await store.submit_hitl_answer(
+        record.run_id, "ask", {"answer": "yes"}, authorization=hitl_authorization()
+    )
+    assert answered.run.status is RunStatus.QUEUED
+    assert answered.graph_state.active_node_ids == ("ask",)
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    assert [n.status for n in resumed.node_runs if n.node_id == "flaky"] == [
+        RunStatus.FAILED,
+        RunStatus.COMPLETED,
+    ]
+    assert flaky.calls == 2  # the deferred retry executed exactly once
+    ask_run = next(n for n in resumed.node_runs if n.node_id == "ask")
+    assert ask_run.status is RunStatus.COMPLETED
+    assert ask_run.accepted_outcome is not None
+    assert resumed.hitl_answers["ask"]["answer"] == "yes"
+    assert "pauses" not in resumed.graph_state.metadata
     assert "deferred_frontier" not in resumed.graph_state.metadata
 
 

@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +18
+  packages/maistro-core/tests: +19
 ---
 # 2721-external-settlement-replicas
 
@@ -349,3 +349,79 @@ container, alembic head 075):
 - `mypy --strict packages/maistro-core/src/maistro/graph` — Success (89 files). The repo-wide run reports one unrelated `import-not-found` for `maistro_bootstrap.cli` (`packages/maistro-core/src/maistro/cli/_install.py:20`) because this worktree's venv has no `--extra bootstrap`; `--all-extras` is what CI installs.
 - `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — exit 0, 1201 reviewed identities → 1201 findings, no ledger amendment.
 - `scripts/check-suite-inventory.py` — recorded delta bumped to +18 for `packages/maistro-core/tests` (6 net-new node IDs this round: 5 in `test_mixed_frontier_independence.py`, 1 in `test_pg_external_settlement_replicas.py`; 39885 unique, all suites ok).
+
+## Repair round 5 (independent re-verification at the merged head + HITL-seam leg)
+
+Round 4's claims were re-executed rather than assumed at the current head
+(`c91f6cc22f`, i.e. round 4's `fec94db6bd` with `origin/develop` `1b989adf`
+merged in; the dedicated PG database upgraded to the merged alembic head
+`076`). Every file:line citation above was re-resolved at this head and still
+holds (`authoritative_fold.py:433/477/481/597`, `executor.py:596/664/1341`,
+`stores.py:222/406`, `orchestrator/master.py:379/440`,
+`maistro_design/creative_graph.py:229`).
+
+New test — `test_mixed_frontier_independence.py` (+1):
+
+- `test_retryable_failure_beside_human_pause_keeps_the_pause_answerable` — the
+  same repaired fold through the *human-decision* seam. `_commit_parked_frontier`
+  is seam-agnostic: a human pause (`awaiting_human_answer`, run PAUSED) parks
+  beside a retryable failure exactly as an external one does (run WAITING).
+  The pre-fix probe had shown this shape stranding identically, but no lane
+  test covered it. Pinned: run PAUSED on `ask` only, `pauses.ask.kind ==
+  "hitl"`, `deferred_frontier == ("flaky",)`, the failed visit kept as
+  evidence, `flaky.calls == 1` (the retry does not run while the answer is
+  owed), the parking commit's resulting frontier; `submit_hitl_answer` queues
+  the Run and the resumed walk runs the deferred retry exactly once to
+  COMPLETED with the answer consumed and no leftover
+  `pauses`/`deferred_frontier`.
+
+Mutation evidence re-executed at this head with out-of-tree pytest plugins
+(`/tmp/verify2721`, patching `authoritative_fold._fold_failures` at configure
+time — the tree itself is untouched):
+
+- pre-fix fold (both halves reverted): **6 failed, 3 passed** — the 5 round-4
+  legs plus the new HITL leg; five raise `ValueError: cannot terminalize a
+  Graph Run while logical frontier work is owed` (`executor.py:1341`), the
+  exhausted leg observes `run=FAILED` before any settlement.
+- park-branch absent (`_checkpoint_advancement` kept, roots kept): same 6 fail.
+- partition-roots half absent: exactly
+  `test_retry_fold_defers_a_fanin_whose_other_predecessor_is_parked` fails.
+- `stores._require_external_receipt` no-op'd: exactly the 2 AC5 tests fail
+  (92 pass). `stores._answerable_moment` duplicate-answer refusal removed
+  (verbatim pre-guard copy): exactly the 2 one-logical-resolution regressions
+  fail (92 pass).
+- PG suite under the pre-fix fold: exactly
+  `test_sibling_retry_keeps_the_parked_pause_durable_across_replicas` fails
+  (8 pass), with `cannot terminalize` in its traceback.
+
+Pre-fix vs head end states re-probed (`/tmp/verify2721/probe_prefix_endstates.py`,
+real executor, InMemory store, both fan-in and no-fan-in shapes): pre-fix
+`run_durable_graph` raises the terminalization `ValueError` and the persisted
+record is `run=running`, `active_node_ids=()`, no `pauses`, `wait` NodeRun
+`waiting` forever, and (with fan-in) the join already COMPLETED with the
+parked branch's output absent. At head the retryable shape parks `WAITING`
+with `pauses.wait` durable, `deferred_frontier=("flaky",)`, commit chain
+`(flaky, wait) -> (wait,)`, and `submit_external_result` queues it; the
+exhausted shape (budget spent in the parking frontier, both shapes) is the
+unchanged residual above: `run=failed`, parked NodeRun `cancelled`, nothing
+open, late delivery refused.
+
+Validation at this head (live PostgreSQL `maistro_test_2721`, pgvector/pg18
+container on 127.0.0.1:5434, alembic head 076):
+
+- `pytest test_pg_external_settlement_replicas.py` (PG DSN set) — 9 passed,
+  3 consecutive runs.
+- `pytest test_mixed_frontier_independence.py` — 9 passed.
+- `pytest test_pg_external_settlement_replicas.py test_hitl_settlement.py
+  test_mixed_frontier_independence.py` (PG DSN set) — 103 passed, 0 skipped
+  (9 PG replica legs + 85 HITL settlement + 9 mixed-frontier).
+- `ruff check .` / `ruff format --check .` — clean.
+- `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` — exit 0, 1201 reviewed identities → 1201
+  findings, no ledger amendment.
+- `scripts/check-suite-inventory.py` — delta bumped to +19 (7 net-new node
+  IDs across rounds 4-5: 6 in `test_mixed_frontier_independence.py`, 1 in
+  `test_pg_external_settlement_replicas.py`); 21 suites match.
+- `scripts/check-test-duplicates.py`, `check-backlog-consistency.py`,
+  `check-execution-lifecycles.py`, `check-ratchet-provenance.py`,
+  `check-shipped-surface-truth.py`, `verify-monorepo-layout.sh` — all ok.
