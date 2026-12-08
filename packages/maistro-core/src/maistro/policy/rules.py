@@ -4,6 +4,12 @@ Each rule inspects the *prospective* state (running totals + history, already
 advanced by the action under evaluation) and either returns a non-ALLOW verdict
 to intervene or ``None`` to abstain. The engine combines rule outputs: any DENY
 wins immediately; otherwise the first REQUIRE_APPROVAL stands (unless approved).
+
+An approval-gating rule also states the *assurance* its decision must carry
+(``required_assurance`` / ``require_distinct_approver``, #2712). Those demands
+leave the rule inside the verdict, so they are recorded on the durable approval
+at admission and enforced by the canonical gate at resume; nothing downstream
+gets to renegotiate them.
 """
 
 from __future__ import annotations
@@ -47,11 +53,21 @@ class BudgetRule:
 
 @dataclass(frozen=True)
 class AfterCountRule:
-    """Once a kind has occurred more than ``threshold`` times, gate further ones."""
+    """Once a kind has occurred more than ``threshold`` times, gate further ones.
+
+    ``required_assurance`` / ``require_distinct_approver`` state what the human
+    decision must prove for this rule's gate (#2712): the durable approval
+    records them at admission and the governed resume path enforces them, so an
+    operator demanding step-up for the 40th shell command cannot be satisfied by
+    an unauthenticated click. The rule's own verdict is the only source: an
+    effect payload cannot lower it.
+    """
 
     kind: str
     threshold: int
     decision: Decision = Decision.REQUIRE_APPROVAL
+    required_assurance: str = ""
+    require_distinct_approver: bool = False
 
     @property
     def name(self) -> str:
@@ -61,7 +77,11 @@ class AfterCountRule:
         seen = prospective.counts_by_kind.get(self.kind, 0)
         if action.kind == self.kind and seen > self.threshold:
             return PolicyVerdict(
-                self.decision, f"{self.kind} occurred {seen}x (> {self.threshold})", self.name
+                self.decision,
+                f"{self.kind} occurred {seen}x (> {self.threshold})",
+                self.name,
+                required_assurance=self.required_assurance,
+                require_distinct_approver=self.require_distinct_approver,
             )
         return None
 
@@ -76,6 +96,8 @@ class ForbiddenPairRule:
     before: str
     after: str
     decision: Decision = Decision.REQUIRE_APPROVAL
+    required_assurance: str = ""
+    require_distinct_approver: bool = False
 
     @property
     def name(self) -> str:
@@ -92,7 +114,13 @@ class ForbiddenPairRule:
         if self.before == self.after:
             prior_before -= 1  # the action under evaluation already incremented its own kind
         if prior_before > 0:
-            return PolicyVerdict(self.decision, f"{self.after} follows {self.before}", self.name)
+            return PolicyVerdict(
+                self.decision,
+                f"{self.after} follows {self.before}",
+                self.name,
+                required_assurance=self.required_assurance,
+                require_distinct_approver=self.require_distinct_approver,
+            )
         return None
 
 

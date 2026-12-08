@@ -25,9 +25,11 @@ letting a human decision disappear on restart.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse
 from middleware.auth import resolve_principal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from services.authorization import principal_has_permission
@@ -55,8 +57,14 @@ from maistro.graph.durable_runs import (
     pending_hitl_records,
 )
 from maistro.graph.durable_runs.stores import require_answerable_fence
-from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL
+from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_ANSWER, PAUSE_AWAITING_HUMAN_APPROVAL
 from maistro.identity import Principal
+from maistro.interactions import (
+    ExternalSurfaceError,
+    render_surface_page,
+    surface_from_pause,
+    surface_response_headers,
+)
 from maistro.runs.model import RunStatus
 from routes.agents import ScanBudgetExceeded, scan_config
 from routes.audit import log_audit
@@ -667,6 +675,135 @@ async def inspect_human_work(run_id: str, node_id: str, request: Request) -> Pen
     # Missing, foreign, terminal, and non-HITL nodes share one refusal so this
     # detail door cannot become an existence oracle.
     raise HTTPException(status_code=404, detail="run not found")
+
+
+#: The pause reason assumed when a durable human pause predates the reason field
+#: (the compatibility shape `_paused_record` fixtures use). It is a projection
+#: default only: `answer_human_work` never reads it, so nothing is settled
+#: differently because of it.
+_DEFAULT_HUMAN_PAUSE_REASON = PAUSE_AWAITING_HUMAN_ANSWER
+
+
+def _pause_deadline(record: Any, node_id: str) -> datetime | None:
+    """The canonical response deadline of one pause, if it carries one.
+
+    Read from the pause the store wrote — never from the request. The surface
+    states the deadline so a person can see what the graph already knows; the
+    store remains the only thing that expires anything (#244/#737).
+    """
+    pause = _node_pause(record, node_id)
+    raw = pause.get("resume_at") if isinstance(pause, Mapping) else None
+    if not isinstance(raw, str):
+        return None
+    try:
+        deadline = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return deadline.astimezone(UTC) if deadline.tzinfo is not None else None
+
+
+def _external_surface(
+    record: Any, *, request: Request, run_id: str, node_id: str, payload: dict[str, Any]
+) -> Any:
+    """Project one canonical pause into a renderable external surface.
+
+    The pause payload came from a graph, so it goes through the schema-driven
+    surface's fail-closed parser: a pause whose payload cannot be rendered is
+    refused here rather than rendered under a weaker contract.
+    """
+    metadata = _node_pause_metadata(record, node_id) or {}
+    reason = metadata.get("paused_reason")
+    paused_reason = (
+        reason if isinstance(reason, str) and reason.strip() else _DEFAULT_HUMAN_PAUSE_REASON
+    )
+    try:
+        return surface_from_pause(
+            run_id=run_id,
+            node_id=node_id,
+            paused_reason=paused_reason,
+            payload=payload,
+            expires_at=_pause_deadline(record, node_id),
+        )
+    except ExternalSurfaceError as exc:
+        # The refusal names the violated bound in the audit trail, so an operator
+        # can find out why a graph's pause will not render, and not in the
+        # response, which would echo graph-authored text to a caller that has not
+        # been shown the pause at all.
+        log_audit(
+            "hitl_surface_refused",
+            _session_principal(request),
+            target=run_id,
+            detail={"node_id": node_id, "reason": str(exc)[:200]},
+            severity="warning",
+        )
+        raise HTTPException(
+            status_code=409,
+            detail="pending human work cannot be rendered as an external surface",
+        ) from exc
+
+
+@router.get("/{run_id}/{node_id}/surface", include_in_schema=False)
+async def render_external_interaction_surface(
+    run_id: str, node_id: str, request: Request
+) -> HTMLResponse:
+    """One pending pause, rendered as a schema-driven interaction surface (#2720).
+
+    Read-only by construction: it projects canonical state and changes nothing.
+    The form it renders posts to `answer_human_work` below — the same governed
+    door the product's own UI uses, re-authorized there against live canonical
+    membership. So the surface cannot widen what its visitor may do: an approval,
+    a clarification, a review, or an artifact submission all settle through the
+    one seam, and the page itself carries no scripts, no remote origins, and no
+    navigation or account affordance.
+
+    ``include_in_schema`` is off because this is an HTML document rather than a
+    typed JSON API: the frontend's generated client describes the API it calls,
+    and this surface is served to a host outside that client.
+
+    One boundary is stated rather than assumed. The seam this form names is the
+    product's JSON answer contract, so a script-free browser submission of this
+    exact page is refused (422) rather than settled: the door that carries an
+    external visitor's form body to that seam is #2719's scoped gateway, whose
+    acceptance criteria name the CSRF defenses a cookie-authenticated form door
+    requires. `packages/hive-conductor/backend/tests/test_hitl_external_surface.py`
+    pins that refusal, so this route can never quietly become a tokenless second
+    settlement path.
+    """
+    record = await _authorized_record(request, run_id)
+    await _require_project_access(
+        request,
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        permission=HITL_INSPECT,
+    )
+    item = next((entry for entry in _pending_items(record) if entry.node_id == node_id), None)
+    if item is None:
+        # The same refusal as the detail door: this route must not become an
+        # oracle for whether a node exists, is terminal, or waits on a machine.
+        raise HTTPException(status_code=404, detail="run not found")
+    surface = _external_surface(
+        record, request=request, run_id=run_id, node_id=node_id, payload=item.payload
+    )
+    if surface.is_expired(datetime.now(UTC)):
+        # The store owns expiry and the canonical tick settles it (#1056);
+        # this door only declines to render a page whose deadline has already
+        # passed, so a stale invitation cannot keep offering an answer that the
+        # graph will no longer accept.
+        raise HTTPException(status_code=410, detail="the response deadline has elapsed")
+    log_audit(
+        "hitl_surface_rendered",
+        _session_principal(request),
+        target=run_id,
+        detail={
+            "node_id": node_id,
+            "kind": surface.kind,
+            "surface_sha256": surface.source_sha256[:16],
+        },
+    )
+    return HTMLResponse(
+        render_surface_page(surface, form_action=f"/v1/hitl/{run_id}/{node_id}/answer"),
+        headers=surface_response_headers(),
+    )
 
 
 @router.post("/expire")
