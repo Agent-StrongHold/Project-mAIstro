@@ -134,11 +134,11 @@ Per [#2711](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2711):
 
 | Criterion | Where this record satisfies it |
 | ---- | ---- |
-| Ratify ownership/ADR, cross-repo issue placement and event/API boundaries | Decisions 1–3 and 7 carry the full ownership, placement and boundary terms; ratification is the owner's acceptance of this record |
-| Define source of truth, reconciliation, privacy and idempotency | Decisions 4–6, complete |
-| Link all affected M7 implementation issues | Links below: epic #2704, decisions #2708/#2709/#2710, implementation #2703, #2714, #2715, #2716, #2717, #2718, #2723, #2725, #2726, contracts #827/#718 |
+| Ratify ownership/ADR, cross-repo issue placement and event/API boundaries | Decisions 1–3 carry the ownership and boundary terms, Decision 7 the repo placement, and the ownership matrix under Decision answers it per issue; ratification is the owner's acceptance of this record (procedure below) |
+| Define source of truth, reconciliation, privacy and idempotency | Decisions 4–6, complete; the boundary-evidence section separates what is already true in this tree (protocol-only seam, Run-derived charge key, commercial-free graph runtime, distinct quota ledger) from what ships in Stronghold |
+| Link all affected M7 implementation issues | Links below: epic #2704, decisions #2708/#2709/#2710, implementation #2703, #2714, #2715, #2716, #2717, #2718, #2723, #2725, #2726, contracts #827/#718 — and every one of those issues carries a row in the ownership matrix |
 
-Unresolved choices remain open by design (definition of done): trial duration/credits, reward economics, and lifetime progression are #2708/#2709/#2710's to resolve; no value in this record pre-commits them. Until this record is Accepted, nothing in it releases the affected children to implementation.
+Unresolved choices remain open by design (definition of done): trial duration/credits, reward economics, and lifetime progression are #2708/#2709/#2710's to resolve; no value in this record pre-commits them. Until this record is Accepted, nothing in it releases the affected children to implementation. The choices still open *inside* D4 itself, and the ratification procedure, are listed under "What this record leaves open" below.
 
 ## What this record leaves open, and how it gets ratified
 

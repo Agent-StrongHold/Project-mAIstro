@@ -27,7 +27,8 @@ of the issue's demands were answered only in prose:
 `docs/adr/ADR-120826-2711-commercial-ownership-between-maistro-and-stronghold.md`
 
 - **Ownership matrix** — one row per affected M7 issue: commercial-state owner, the engine
-  authority it builds on, and the repo the work lands in.
+  authority it builds on, and the repo the work lands in. The record's own AC table now points
+  each #2711 criterion at the concrete section that answers it.
 - **Boundary evidence** — file:line anchors, all re-checked in this worktree (below).
 - **Unresolved choices + ratification procedure** — seven items, including the native
   GitHub hierarchy gap for #2711 and the fact that this lane cannot mutate GitHub.
