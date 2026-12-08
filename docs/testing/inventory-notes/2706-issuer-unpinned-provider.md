@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +5
+  packages/maistro-core/tests: +6
 ---
 # #2706 Unpinned-issuer provider through the production JWKS verifier
 
@@ -28,8 +28,8 @@ one instead of an untested default.
 
 ## Why the counts moved
 
-`packages/maistro-core/tests` (+5), all in `tests/auth/test_oauth.py`, each
-driving the production `JWKSIdTokenVerifier` through `exchange_code` against a
+`packages/maistro-core/tests` (+6), all in `tests/auth/test_oauth.py`. Five
+drive the production `JWKSIdTokenVerifier` through `exchange_code` against a
 mocked JWKS with real RS256 tokens:
 
 - an `issuer=None` provider admits a JWKS-signed token without consulting
@@ -43,12 +43,23 @@ mocked JWKS with real RS256 tokens:
   layer (`OAuthLoginService._core_provider`) refuses to build a generic
   provider without `issuer`, which is what keeps that shape library-only (+1).
 
+The sixth covers the arc the line fix uncovered (+1): with line 213 covered,
+the gate moved to its branch floor and reported 3/4 changed arcs in `oauth.py`,
+`225->226` never taken — the shared claim check's own issuer refusal, which the
+public path cannot reach because PyJWT rejects a mismatched `iss` first with
+the same admitted set. `_validate_oidc_claims` is therefore driven directly:
+it admits exactly `issuer + extra_issuers`, refuses everything else (including
+a near-miss of an alias and non-string `iss` values, without a `TypeError`),
+and skips `iss` for an unpinned provider while still enforcing the nonce.
+
 ## Regressions these tests pin
 
 Mutating `_admitted_issuers` so `issuer=None` yields an empty allowlist fails
-all five (the nonce case fails because the issuer mismatch fires first);
-mutating it so the aliases alone become the pin fails the third. Both mutants
-were run in-process against the new tests; both were detected.
+the five public-path tests (the negative one through its nonce case, since the
+issuer mismatch then fires first); mutating it so the aliases alone become the
+pin fails the pin test; mutating it to `None` always — the issuer check off at
+both layers — fails the claim-check test. All three mutants were run in-process
+against the new tests; each was detected.
 
 ## Gate evidence at the candidate tree (CI-parity, local)
 
