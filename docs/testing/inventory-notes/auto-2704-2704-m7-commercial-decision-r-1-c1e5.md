@@ -7,25 +7,26 @@ inventory-delta:
 Epic #2704 slice 1 (`m7-commercial-decision-records`) adds one file,
 `packages/maistro-core/tests/fitness/test_m7_commercial_boundary.py`, and removes
 nothing. All six node IDs are new architecture-fitness cases, collected into the
-`maistro-core` suite (19945 → 19951 at this head, verified with
-`check-suite-inventory.py --suite packages/maistro-core/tests`):
+`maistro-core` suite (verified with `check-suite-inventory.py --suite
+packages/maistro-core/tests`).
 
 | Node | What it holds |
 |---|---|
-| `test_graph_runtime_exists` | anti-vacuity: 89 graph modules still exist, so the boundary test below cannot pass by scanning nothing |
-| `test_graph_runtime_has_no_commercial_dependency` | epic AC "no commercial dependencies in graph runtime", executed over the AST of `maistro/graph/**` |
-| `test_no_decision_gated_commercial_values_are_banked_in_production` | slice AC "no trial durations, credit amounts, or reward amounts in production code" — 1 396 production files |
+| `test_graph_runtime_exists` | anti-vacuity: all five execution-spine packages (`graph`, `scheduling`, `runs`, `tasks`, `orchestrator`) are non-empty and the graph executor is where the record says, so the boundary test below cannot pass by scanning nothing |
+| `test_graph_runtime_has_no_commercial_dependency` | epic AC "no commercial dependencies in graph runtime", executed over the AST of the whole execution spine — 161 modules, 24 commercial tokens, 6 commercial module roots, both import spellings (`import x.y` and `from x import y`) |
+| `test_no_decision_gated_commercial_values_are_banked_in_production` | slice AC "no trial durations, credit amounts, or reward amounts in production code" — 1 396 production files; also run against the four sibling M7 lanes' trees (zero findings, including the #2708 lane's configuration-driven `maistro/policy/trial.py`) |
 | `test_fitness_detector_catches_a_planted_commercial_dependency` | red-proof: module import, package-qualified import and minted commercial state each fail the gate |
-| `test_execution_vocabulary_is_not_commercial` | anti-false-positive: `settle_*`, `WorkspaceMembership*`, `*promotion*`, `PlanOutput` are execution words, not commercial ones |
+| `test_execution_vocabulary_is_not_commercial` | anti-false-positive: `settle_*`, `WorkspaceMembership*`, `*promotion*`, `PlanOutput` are execution words, not commercial ones, and prose is not scanned |
 | `test_gated_value_detector_separates_literals_from_configuration` | a banked literal fails; the same name read from configuration is the required shape (`GAUNTLET_TRIAL_PURPOSE`, `TIER_WEIGHTS` stay legal) |
 
 No compensating removals: nothing was merged, renamed or dropped. The change
-otherwise touches only markdown (`docs/adr/ADR-120826-9a7{1,2,3,4}-*.md`,
-`docs/planning/epic-2704-decision-gates.md`), which moves no count.
+otherwise touches only markdown (`docs/planning/epic-2704-decision-gates.md`) and
+removes four epic-side ADR drafts (`43fe6df797`) whose decisions are recorded on
+their own D lanes (#2708–#2711), which moves no count.
 
-Why these tests rather than prose in the ADRs: `ADR-120826-9a71` requires the
-graph-runtime exclusion to be "an executed constraint, not prose", and a keyword
-scan of the graph tree fires on 33 existing identifiers in 175 occurrences
-(`settlement`, `plan`, `promotion`, `membership` all mean something else there). The two anti-degenerate cases above exist so the
-ratchet is neither vacuous nor disable-able — a gate that everyone switches off is
-prose with extra steps.
+Why these tests rather than prose: the epic's "no commercial dependencies in graph
+runtime" is only a constraint if it fails on a regression, and a keyword scan of the
+graph tree fires on 33 existing identifiers in 175 occurrences (`settlement`, `plan`,
+`promotion`, `membership` all mean something else there). The two anti-degenerate cases
+above exist so the ratchet is neither vacuous nor disable-able — a gate that everyone
+switches off is prose with extra steps.

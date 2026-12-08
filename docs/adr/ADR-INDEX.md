@@ -237,10 +237,6 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-113026-c5ef | v1 | Implemented | 2026-11-30 | 2026-11-30 | — | maistro-server's OIDC session-cookie surface carries the header-based CSRF defense. |
 | ADR-120226-b0d9 | v1 | Proposed | 2026-12-02 | — | — | An execution record is refused by shape, not by name: closing SPEC R12's residue. |
 | ADR-120326-b51e | v1 | Accepted | 2026-12-03 | 2026-12-03 | — | Project-first Workspace composition — canonical Projects are the primary surface, modules are capabilities, and no second UI authority exists. |
-| ADR-120826-9a71 | v1 | Proposed | 2026-12-08 | — | 2026-12-08 01:11 CST | Commercial truth lives in Stronghold; the engine names the seam and holds none of it. |
-| ADR-120826-9a72 | v1 | Proposed | 2026-12-08 | — | 2026-12-08 01:11 CST | A trial is policy resolved at the commercial seam, never a constant in the engine. |
-| ADR-120826-9a73 | v1 | Proposed | 2026-12-08 | — | 2026-12-08 01:11 CST | A referral reward is earned by a full paid month, and its amount stays an owner parameter. |
-| ADR-120826-9a74 | v1 | Proposed | 2026-12-08 | — | 2026-12-08 01:11 CST | Spendable balance, lifetime earned, lifetime used and reputation are four quantities, and only the owner may link them. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*

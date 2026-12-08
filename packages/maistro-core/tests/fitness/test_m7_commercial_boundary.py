@@ -1,17 +1,20 @@
-"""Architecture fitness: the graph runtime may not know what a trial or a reward is.
+"""Architecture fitness: the execution spine may not know what a trial or a reward is.
 
 Epic #2704's closing criterion — "no commercial dependencies in graph runtime;
-deploy external interaction capability independently" — and the D4 commercial
-ownership record `ADR-120826-9a71` turn that sentence into a boundary this file
-executes. Two halves, both structural:
+deploy external interaction capability independently" — is turned into a
+boundary this file executes. The epic lane carries no decision record of its
+own (D1-D4 are recorded under #2708/#2709/#2710/#2711, one record each); what
+it does carry are the two constraints that hold regardless of how those
+decisions are ratified. Both are structural:
 
-1. **The graph layer names no commercial surface.** `maistro.graph` (the
-   canonical `Goal -> Graph -> Run -> NodeRun -> Attempt` runtime) must not
-   import or reference the coin ledger protocol, and must not mint trial,
-   referral, reward, subscription or entitlement identities of its own.
-   Charging is the agent/ledger seam's job (`ADR-100826-c0e1`: the billable unit
-   is the canonical Run, and `Agent._record_outcome` hands the ledger its
-   idempotency key); graph nodes schedule work, they do not price it.
+1. **The execution spine names no commercial surface.** `maistro.graph` (the
+   canonical `Goal -> Graph -> Run -> NodeRun -> Attempt` runtime) together with
+   `scheduling`, `runs`, `tasks` and `orchestrator` — the spine #2711's D4 record
+   defines — must not import or reference the coin ledger protocol, and must not
+   mint trial, referral, reward, subscription or entitlement identities of its
+   own. Charging is the agent/ledger seam's job (`ADR-100826-c0e1`: the billable
+   unit is the canonical Run, and `Agent._record_outcome` hands the ledger its
+   idempotency key); nodes schedule work, they do not price it.
 2. **No slice may bank a value that only an owner decision may set.** Trial
    terms, credit amounts and reward amounts are the open parameters of
    #2708/#2709/#2710/#2711. Production code that binds one to a literal has
@@ -26,9 +29,9 @@ settles *tenancy*; ``PromotionScope`` / ``to_promotion_candidate``
 (`graph/editing.py`) promote *learnings*; ``PlanOutput`` plans *work*. A keyword
 scanner would fire on all of them, so the ratchet would be disabled inside a
 week and the constraint would be prose again. The commercial tokens below were
-each checked to have zero occurrences in `maistro/graph/**` at the time of
-writing, and `test_execution_vocabulary_is_not_commercial` pins that separation
-against a planted graph module written in the honest execution voice.
+each checked to have zero occurrences across the whole execution spine at the
+time of writing, and `test_execution_vocabulary_is_not_commercial` pins that
+separation against a planted module written in the honest execution voice.
 """
 
 from __future__ import annotations
@@ -41,13 +44,23 @@ import pytest
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _PACKAGES = _REPO_ROOT / "packages"
-_GRAPH_SRC = _PACKAGES / "maistro-core" / "src" / "maistro" / "graph"
+_CORE_SRC = _PACKAGES / "maistro-core" / "src" / "maistro"
+_GRAPH_SRC = _CORE_SRC / "graph"
+
+#: The execution spine: `maistro.graph` plus the packages that schedule, persist
+#: and drive its Runs. Every package here was scanned at the time of writing and
+#: carried zero commercial tokens, so widening the epic's "graph runtime" to the
+#: spine #2711 names changed no verdict — it only closed the door on a commercial
+#: read landing one package out. `maistro.agents` is deliberately absent: the
+#: agent boundary is where the coin-ledger seam is *called*, which is allowed.
+_EXECUTION_SPINE: tuple[str, ...] = ("graph", "scheduling", "runs", "tasks", "orchestrator")
 
 #: Modules that are, or would be, a commercial charge/entitlement surface.
 #: ``maistro.protocols.coins`` exists today (the #827 coin-ledger protocol); the
 #: rest are the names an M7 implementation slice would naturally reach for, and
-#: `ADR-120826-9a71` says the state behind them lives in Stronghold, so nothing
-#: in this repo may import them from the execution runtime even after they exist.
+#: the D4 ownership record (#2711) says the state behind them lives in Stronghold,
+#: so nothing in this repo may import them from the execution spine even after
+#: they exist.
 _COMMERCIAL_MODULES: frozenset[str] = frozenset(
     {
         "maistro.protocols.coins",
@@ -231,7 +244,7 @@ def _gated_value_violations(path: Path) -> list[str]:
         else:
             continue
         if not isinstance(value, ast.Constant):
-            # A config/env read is the *required* shape (ADR-120826-9a72): this
+            # A config/env read is the *required* shape (#2708): this
             # ratchet bans banked values, not parameter names.
             continue
         for name in targets:
@@ -249,21 +262,38 @@ def _gated_value_violations(path: Path) -> list[str]:
     return findings
 
 
+def _spine_roots() -> list[Path]:
+    roots: list[Path] = []
+    for package in _EXECUTION_SPINE:
+        root = _CORE_SRC / package
+        assert root.is_dir(), f"missing execution-spine package at {root}"
+        roots.append(root)
+    return roots
+
+
 @pytest.mark.contract("boundary")
 @pytest.mark.scope("unit")
 def test_graph_runtime_exists() -> None:
     """The guarded surface is really there, so the ratchet cannot pass vacuously."""
-    assert _GRAPH_SRC.is_dir(), f"expected graph runtime source at {_GRAPH_SRC}"
+    for root in _spine_roots():
+        modules = _iter_python_files(root)
+        assert modules, f"{root.name} corpus is empty; the scan proves nothing"
     assert len(_iter_python_files(_GRAPH_SRC)) > 40, "graph runtime unexpectedly small; scope drift"
+    assert (_GRAPH_SRC / "executor.py").is_file(), "graph executor is not where the record says"
     assert _production_roots(), "no production source roots discovered"
 
 
 @pytest.mark.contract("boundary")
 @pytest.mark.scope("unit")
 def test_graph_runtime_has_no_commercial_dependency() -> None:
-    """`ADR-120826-9a71` / epic #2704: no commercial dependency in graph runtime."""
-    violations = [v for py in _iter_python_files(_GRAPH_SRC) for v in _commercial_violations(py)]
-    assert not violations, "maistro.graph must carry no commercial surface:\n" + "\n".join(
+    """Epic #2704 AC7 / #2711: no commercial dependency in the execution spine."""
+    violations = [
+        f"{root.name}/{v}"
+        for root in _spine_roots()
+        for py in _iter_python_files(root)
+        for v in _commercial_violations(py)
+    ]
+    assert not violations, "the execution spine must carry no commercial surface:\n" + "\n".join(
         sorted(violations)
     )
 
@@ -275,7 +305,10 @@ def test_no_decision_gated_commercial_values_are_banked_in_production() -> None:
 
     The value behind every finding here belongs to an owner decision record
     (#2708/#2709/#2710/#2711). Until that record is ratified the code must read
-    it from configuration at the D4 boundary, which this check permits.
+    it from configuration at the D4 boundary, which this check permits. Measured
+    against every sibling M7 lane's tree at the time of writing (including the
+    #2708 lane's ``maistro/policy/trial.py``): zero findings, so the ratchet
+    gates the decisions without gating their configuration-driven delivery.
     """
     files = _iter_production_files()
     assert len(files) > 500, f"production scan looks too small ({len(files)} files): scope drift"
