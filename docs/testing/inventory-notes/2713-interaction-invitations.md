@@ -89,7 +89,12 @@ HTTP layer (real `main.app`, real canonical-store seam, real sessions):
   receipt;
 - no route accepts the invitation token as a URL path parameter, and the whole
   interaction-invitation route surface is pinned to four identities, so a new
-  token-bearing URL fails rather than goes unreviewed;
+  token-bearing URL fails rather than goes unreviewed; the invitee door itself
+  mounts under the reviewed `/v1/auth` identity surface
+  (`/v1/auth/interaction-access/{preview,redeem}`) rather than minting a new
+  top-level `/v1/{segment}` prefix, because a brand-new authenticated-only
+  prefix needs a route-permission exemption whose grant must land before the
+  prefix ships (#53 AC-P2) and invitees hold no platform permission by design.
 - the audit trail names the `invitation_id` only: neither the token nor its
   SHA-256 digest appears in any `interaction_invitation_*` audit entry.
 

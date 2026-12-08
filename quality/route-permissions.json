@@ -23,7 +23,7 @@
       "exempt_reason": "authenticated-only",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
-      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation."
+      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation. Also the invited external human's one-time interaction door (#2713) at /v1/auth/interaction-access: preview/redeem are bound to the caller's verified federated identity and grant no platform permission, so no permission classification can express them without inventing a capability every invitee silently holds."
     },
     "/v1/backlog": {
       "exempt_reason": "authenticated-only",
@@ -126,12 +126,6 @@
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
       "reason": "Bootstrap installer progress for the deployment the caller already authenticated to; no host-infrastructure control beyond the caller's own install session."
-    },
-    "/v1/interaction-access": {
-      "exempt_reason": "authenticated-only",
-      "owner": "@BlakeMatthews-dev",
-      "disposition": "permanent",
-      "reason": "The invited external human's own one-time invitation door (#2713): GET /preview is a pure read and POST /redeem spends the caller's own single-use credential, both authenticated by AuthMiddleware and bound to the caller's verified federated identity (services/oauth_login identity links), never to an email or to the token alone. Redemption grants no platform permission -- the token cannot become a role, membership, scope or approval, and settling the interaction still goes through routes/hitl.py under dags.write -- so a task-scoped elevation here would lock every no-membership invitee out of the exact surface epic #2703 creates for them. Any other route mounted on this prefix must be scoped or re-classified here and in scripts/check_enumerations.ROUTE_EXEMPT."
     },
     "/v1/mcp": {
       "permission": "mcp.write",

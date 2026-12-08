@@ -600,7 +600,9 @@ def test_preview_get_never_consumes_and_a_scanner_gets_nothing(seeded_run, ephem
 
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
     for _ in range(3):
-        preview = invitee.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+        preview = invitee.get(
+            "/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token}
+        )
         assert preview.status_code == 200
         assert preview.json()["status"] == "pending"
 
@@ -608,12 +610,14 @@ def test_preview_get_never_consumes_and_a_scanner_gets_nothing(seeded_run, ephem
     from main import app
 
     scanner = TestClient(app)
-    leaked = scanner.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+    leaked = scanner.get("/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token})
     assert leaked.status_code == 401
     # GET is not a redemption verb, whichever URL a prefetcher guesses.
-    assert scanner.get("/v1/interaction-access/redeem").status_code in {401, 405}
+    assert scanner.get("/v1/auth/interaction-access/redeem").status_code in {401, 405}
 
-    redeemed = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    redeemed = invitee.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert redeemed.status_code == 200
     assert redeemed.json()["replayed"] is False
     assert redeemed.headers["cache-control"] == "no-store"
@@ -627,14 +631,20 @@ def test_forwarded_link_is_refused_over_http_and_remains_spendable(
     token = _issue_over_http(client, "run-http").json()["token"]
 
     bystander = ephemeral_users("bystander", provider=_RECIPIENT.provider, subject="other-subject")
-    refused = bystander.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    refused = bystander.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert refused.status_code == 403
 
     # Still unspent, so the real recipient can use it.
-    preview = bystander.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+    preview = bystander.get(
+        "/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token}
+    )
     assert preview.json()["status"] == "unavailable"
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
-    redeemed = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    redeemed = invitee.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert redeemed.status_code == 200
     assert redeemed.json()["receipt_id"]
 
@@ -650,7 +660,9 @@ def test_redeem_requires_a_verified_federated_identity(seeded_run) -> None:
 
     unlinked = TestClient(app)
     unlinked.post("/v1/auth/login", json={"username": "testuser", "password": "testpass"})
-    refused = unlinked.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    refused = unlinked.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert refused.status_code == 403
     assert "verified federated identity" in refused.json()["detail"]
 
@@ -672,7 +684,7 @@ def test_revoked_and_reissued_invitations_over_http(seeded_run, ephemeral_users)
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
     assert (
         invitee.post(
-            "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: issued["token"]}
+            "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: issued["token"]}
         ).status_code
         == 404
     )
@@ -684,12 +696,12 @@ def test_revoked_and_reissued_invitations_over_http(seeded_run, ephemeral_users)
     assert new_token != fresh["token"]
     assert (
         invitee.post(
-            "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: fresh["token"]}
+            "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: fresh["token"]}
         ).status_code
         == 404
     )
     redeemed = invitee.post(
-        "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: new_token}
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: new_token}
     )
     assert redeemed.status_code == 200
 
@@ -700,8 +712,8 @@ def test_retried_redemption_returns_the_same_receipt_over_http(seeded_run, ephem
     token = _issue_over_http(client, "run-http").json()["token"]
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
 
-    first = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
-    second = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    first = invitee.post("/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    second = invitee.post("/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token})
     assert first.status_code == second.status_code == 200
     assert first.json()["receipt_id"] == second.json()["receipt_id"]
     assert second.json()["replayed"] is True
@@ -725,12 +737,12 @@ def test_no_route_carries_the_invitation_token_in_its_url() -> None:
         assert "token" not in path.lower()
         if path.startswith("/v1/hitl") and "invitation" in path:
             invitation_paths.append(path)
-        if path.startswith("/v1/interaction-access"):
+        if path.startswith("/v1/auth/interaction-access"):
             access_paths.append(path)
             assert "{" not in path, "the invitation credential must not be a path parameter"
     assert sorted(access_paths) == [
-        "/v1/interaction-access/preview",
-        "/v1/interaction-access/redeem",
+        "/v1/auth/interaction-access/preview",
+        "/v1/auth/interaction-access/redeem",
     ]
     # The whole interaction-invitation surface, pinned (account registration
     # invitations are #313's separate feature). A new route that carried the
@@ -957,7 +969,9 @@ def test_preview_and_listing_write_nothing_to_the_ledger_or_the_record(
     record_before = asyncio.run(run_store.get("run-http"))
 
     for _ in range(3):
-        preview = invitee.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+        preview = invitee.get(
+            "/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token}
+        )
         assert preview.status_code == 200
         assert preview.json()["status"] == "pending"
     assert client.get("/v1/hitl/invitations", params={"run_id": "run-http"}).status_code == 200
@@ -966,7 +980,7 @@ def test_preview_and_listing_write_nothing_to_the_ledger_or_the_record(
 
     scanner = TestClient(app)
     scanner_read = scanner.get(
-        "/v1/interaction-access/preview", headers={_INVITATION_HEADER: token}
+        "/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token}
     )
     assert scanner_read.status_code == 401
 
@@ -975,7 +989,9 @@ def test_preview_and_listing_write_nothing_to_the_ledger_or_the_record(
     assert record_after.version == record_before.version
     assert record_after.run.status is RunStatus.PAUSED
 
-    redeemed = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    redeemed = invitee.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert redeemed.status_code == 200
     assert redeemed.json()["replayed"] is False
 
@@ -996,7 +1012,9 @@ def test_redemption_settles_nothing_and_grants_no_authority(seeded_run, ephemera
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
 
     before = asyncio.run(run_store.get("run-http"))
-    redeemed = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    redeemed = invitee.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert redeemed.status_code == 200
 
     after = asyncio.run(run_store.get("run-http"))
@@ -1060,7 +1078,9 @@ def test_the_token_never_reaches_the_audit_trail(seeded_run, ephemeral_users) ->
     issued = _issue_over_http(client, "run-http").json()
     token = issued["token"]
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
-    redeemed = invitee.post("/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token})
+    redeemed = invitee.post(
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+    )
     assert redeemed.status_code == 200
 
     named = [
@@ -1411,11 +1431,13 @@ def test_a_degraded_canonical_spine_refuses_rather_than_lies(
     # A read that cannot reach the spine says so rather than answering
     # "unavailable", which would be indistinguishable from a revoked token and
     # would leave an operator to conclude the invitation died when the store did.
-    preview = invitee.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+    preview = invitee.get(
+        "/v1/auth/interaction-access/preview", headers={_INVITATION_HEADER: token}
+    )
     assert preview.status_code == 503
     assert (
         invitee.post(
-            "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+            "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: token}
         ).status_code
         == 503
     )
@@ -1449,14 +1471,14 @@ def test_redeem_accepts_the_token_in_the_body_when_headers_are_not_available(
     token = _issue_over_http(client, "run-http").json()["token"]
     invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
 
-    body_only = invitee.post("/v1/interaction-access/redeem", json={"token": token})
+    body_only = invitee.post("/v1/auth/interaction-access/redeem", json={"token": token})
     assert body_only.status_code == 200
     assert body_only.json()["replayed"] is False
     assert (
-        invitee.post("/v1/interaction-access/redeem", json={"token": token}).json()["replayed"]
+        invitee.post("/v1/auth/interaction-access/redeem", json={"token": token}).json()["replayed"]
         is True
     )
-    assert invitee.post("/v1/interaction-access/redeem", json={}).status_code == 404
+    assert invitee.post("/v1/auth/interaction-access/redeem", json={}).status_code == 404
 
 
 def test_an_unauthorized_spend_marker_refuses_over_http(seeded_run, ephemeral_users) -> None:
@@ -1489,7 +1511,7 @@ def test_an_unauthorized_spend_marker_refuses_over_http(seeded_run, ephemeral_us
     )
 
     refused = invitee.post(
-        "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: issued["token"]}
+        "/v1/auth/interaction-access/redeem", headers={_INVITATION_HEADER: issued["token"]}
     )
     assert refused.status_code == 409
     assert "forged" not in refused.json()["detail"]

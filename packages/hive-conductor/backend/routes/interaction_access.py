@@ -21,7 +21,18 @@ deliberately small and deliberately choice-free:
   that cannot set headers), so neither access logs nor ``Referer`` headers can
   capture them; responses are `no-store`/`no-referrer` as a second layer.
 
-`POST` on this prefix is listed in `scripts/check_enumerations.ROUTE_EXEMPT`:
+The router mounts under the already-reviewed ``/v1/auth`` identity surface
+(``/v1/auth/interaction-access``) rather than minting its own top-level
+prefix: the route-permission ratchet (#53 AC-P2) requires a brand-new
+authenticated-only ``/v1/{segment}`` prefix to carry an exemption whose
+authorization has to land before the prefix ships, and this door is exactly
+the verified-identity, no-elevation class ``/v1/auth`` already records —
+an invitee is an authenticated principal holding no platform permission,
+which a permission-classified prefix cannot express without inventing a
+capability every invitee would silently hold.
+
+`POST` under this router is named by its own entry in
+`scripts/check_enumerations.ROUTE_EXEMPT`:
 authentication is still required by the middleware, and the mutation is the
 invitee spending *their own* one-time credential — the same classification as
 the unauthenticated-by-scope auth routes, not a bypass of Project authority.
