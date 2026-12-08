@@ -17,18 +17,20 @@ Issue #2726 acceptance criteria
    dependency (structural clause tested in
    ``test_graph_runtime_commercial_purity.py``).
 
-State at develop ``eba7d05afd`` (round 11)
-------------------------------------------
+State at develop ``8bd310b5b6`` (round 13)
+-------------------------------------------
 Landed and now certified by behavior: the trial-offer flow (B3, #2725),
 the full-month qualification evaluator (B6, #2718), the owner-ratified D2
-economics (ADR-120826-5aba, #2709) and the durable referral attribution
-authority (B5, #2717). The D3 decision record (ADR-120826-d3e5, #2710) is
+economics (ADR-120826-5aba, #2709), the durable referral attribution
+authority (B5, #2717) and the external-principal conversion flow (B1,
+#2714, PR #2741). The D3 decision record (ADR-120826-d3e5, #2710) is
 merged as Proposed pending owner ratification; like D2, its presence is
 detected by its ``Issue:`` link line. Still absent from the tree, and the
 only reason this gate still fails: the tenant promotion-policy authority
 (B4, #2716), the settlement ledger and its migration (B7, #2723), the
 trial/entitlement migration (B2, #2715), and decision records D1 (#2708)
-and D4 (#2711).
+and D4 (#2711). B1's landing did not move any gap: the exactly-once
+settlement claim AC2 needs is B7's, not B1's.
 
 How "ratified" is read
 ----------------------
@@ -239,11 +241,11 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop eba7d05afd -- B3 (#2725), "
-        "B6 (#2718), D2 (#2709), B5 (#2717, PR #2732) and the D3 record (#2710, "
-        "ADR-120826-d3e5, Proposed) are merged, but B4 (#2716), B7 (#2723), "
-        "the B2 migration (#2715) and D1/D4 (#2708/#2711) are not. Remove this "
-        "xfail marker once they land."
+        "Issue #2726 B8 certification is INCOMPLETE at develop 8bd310b5b6 -- B3 (#2725), "
+        "B6 (#2718), D2 (#2709), B5 (#2717, PR #2732), the D3 record (#2710, "
+        "ADR-120826-d3e5, Proposed) and B1 (#2714, PR #2741) are merged, but "
+        "B4 (#2716), B7 (#2723), the B2 migration (#2715) and D1/D4 "
+        "(#2708/#2711) are not. Remove this xfail marker once they land."
     ),
     strict=True,
 )
