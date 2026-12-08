@@ -383,6 +383,35 @@ def _segments_of(value: str) -> frozenset[str]:
     return frozenset(key_segments(value))
 
 
+def _project_promotional_mapping(
+    value: Mapping[Any, Any],
+    *,
+    policy: TenantBrandingPolicy,
+    path: str,
+    depth: int,
+    violations: list[SurfaceViolation],
+    protected: bool,
+) -> Any:
+    """Handle a mapping that declares itself promotional.
+
+    AC-2 meets "never gate" here: a protected resolution field cannot be
+    withheld — dropping the question would gate the transaction, which #2704
+    forbids more firmly than it forbids an advert — but a block that declares
+    itself a promotion is not *rendered* as one either. So the declaring
+    entries go, the rest of the block is projected by the ordinary structural
+    rules, and the refusal is reported.
+    """
+    violations.append(
+        SurfaceViolation(
+            path=path, key=path.rsplit(".", 1)[-1], code=SurfaceViolationCode.PROMOTIONAL
+        )
+    )
+    if not protected:
+        return _DROP
+    stripped = {name: item for name, item in value.items() if not _is_promotion_marker(name, item)}
+    return _project_mapping(stripped, policy=policy, path=path, depth=depth, violations=violations)
+
+
 def _project_value(
     value: Any,
     *,
@@ -400,27 +429,13 @@ def _project_value(
         return _DROP
     if isinstance(value, Mapping):
         if _declares_promotion(value):
-            violations.append(
-                SurfaceViolation(
-                    path=path, key=path.rsplit(".", 1)[-1], code=SurfaceViolationCode.PROMOTIONAL
-                )
-            )
-            if not protected:
-                return _DROP
-            # AC-2 meets "never gate" here. A protected resolution field cannot
-            # be withheld -- dropping the question would gate the transaction,
-            # which #2704 forbids more firmly than it forbids an advert -- but a
-            # block that declares itself a promotion is not *rendered* as one
-            # either. So the declaring entries go, the rest of the block is
-            # projected by the ordinary structural rules (identity, promotion,
-            # foreign-tenant and unsafe-link checks still apply to its children),
-            # and the refusal is reported. Without this branch, naming a banner
-            # `question` stepped over the whole marker classifier.
-            stripped = {
-                name: item for name, item in value.items() if not _is_promotion_marker(name, item)
-            }
-            return _project_mapping(
-                stripped, policy=policy, path=path, depth=depth, violations=violations
+            return _project_promotional_mapping(
+                value,
+                policy=policy,
+                path=path,
+                depth=depth,
+                violations=violations,
+                protected=protected,
             )
         return _project_mapping(value, policy=policy, path=path, depth=depth, violations=violations)
     if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
@@ -440,6 +455,59 @@ def _project_value(
     return projected
 
 
+def _child_path(parent: str, name: str) -> str:
+    """Dotted path for a child key, or bare name at the root."""
+    return f"{parent}.{name}" if parent else name
+
+
+def _check_tenant_scope(
+    normalized: str,
+    value: Any,
+    *,
+    policy: TenantBrandingPolicy,
+    child_path: str,
+    violations: list[SurfaceViolation],
+) -> bool | None:
+    """Check whether a key scopes the payload to a tenant.
+
+    Returns ``None`` when the key is not a tenant-scope name, ``True`` when
+    the value matches the policy's tenant (keep as-is), and ``False`` when it
+    names a foreign tenant (drop, recording a violation).
+    """
+    if normalized not in _TENANT_SCOPE_NAMES:
+        return None
+    if str(value).strip() == policy.tenant_id:
+        return True
+    violations.append(
+        SurfaceViolation(path=child_path, key=normalized, code=SurfaceViolationCode.FOREIGN_TENANT)
+    )
+    return False
+
+
+def _check_identity_or_promotional(
+    normalized: str,
+    segments: frozenset[str],
+    value: Any,
+    *,
+    child_path: str,
+    violations: list[SurfaceViolation],
+) -> bool:
+    """True when the entry should be dropped for identity or promotional reasons."""
+    if _claims_identity(normalized, segments):
+        violations.append(
+            SurfaceViolation(
+                path=child_path, key=normalized, code=SurfaceViolationCode.IDENTITY_CLAIM
+            )
+        )
+        return True
+    if _is_promotional(normalized, segments) and _carries_copy(value):
+        violations.append(
+            SurfaceViolation(path=child_path, key=normalized, code=SurfaceViolationCode.PROMOTIONAL)
+        )
+        return True
+    return False
+
+
 def _project_mapping(
     mapping: Mapping[Any, Any],
     *,
@@ -454,55 +522,38 @@ def _project_mapping(
         name = str(key)
         normalized = normalized_key(name)
         segments = _segments_of(name)
-        child_path = f"{path}.{name}" if path else name
+        cp = _child_path(path, name)
         if name.startswith("_"):
             # The server's namespace. Whatever it is called, a payload writing
             # an underscore-prefixed key is writing the surface's own identity
             # or execution state, which is the claim AC-3 refuses.
             violations.append(
-                SurfaceViolation(
-                    path=child_path, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM
-                )
+                SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM)
             )
             continue
         protected = depth == 0 and normalized in RESOLUTION_FIELDS
         if not protected:
-            if normalized in _TENANT_SCOPE_NAMES:
-                # Scoped before the identity rule: `workspace_id` is the
-                # surface's own tenancy claim, and it is only honest when it
-                # names the tenant the policy was resolved for.
-                if str(value).strip() == policy.tenant_id:
-                    out[name] = value
-                    continue
-                violations.append(
-                    SurfaceViolation(
-                        path=child_path, key=name, code=SurfaceViolationCode.FOREIGN_TENANT
-                    )
-                )
+            tenant = _check_tenant_scope(
+                normalized, value, policy=policy, child_path=cp, violations=violations
+            )
+            if tenant is False:
                 continue
-            if _claims_identity(normalized, segments):
-                violations.append(
-                    SurfaceViolation(
-                        path=child_path, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM
-                    )
-                )
+            if tenant is True:
+                out[name] = value
                 continue
-            if _is_promotional(normalized, segments) and _carries_copy(value):
-                violations.append(
-                    SurfaceViolation(
-                        path=child_path, key=name, code=SurfaceViolationCode.PROMOTIONAL
-                    )
-                )
+            if _check_identity_or_promotional(
+                normalized, segments, value, child_path=cp, violations=violations
+            ):
                 continue
         if _is_unsafe_link(segments, value):
             violations.append(
-                SurfaceViolation(path=child_path, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
+                SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
             )
             continue
         projected = _project_value(
             value,
             policy=policy,
-            path=child_path,
+            path=cp,
             depth=depth + 1,
             violations=violations,
             protected=protected,

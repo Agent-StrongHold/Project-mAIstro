@@ -196,6 +196,7 @@ def test_a_declaration_cannot_name_its_own_promotion_knob() -> None:
         "https://user:pw@cdn.acme.test/logo.png",
         "https:///logo.png",
         "https://cdn.acme.test/a b.png",
+        "https://[",
         "",
     ],
 )

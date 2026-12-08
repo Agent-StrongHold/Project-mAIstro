@@ -207,7 +207,11 @@ def safe_logo_url(value: str) -> str:
         raise BrandingPolicyError(f"logo_url exceeds {MAX_LOGO_URL_CHARS} characters")
     if any(ord(char) < 32 or char.isspace() for char in cleaned):
         raise BrandingPolicyError("logo_url must not contain whitespace or control characters")
-    parts = urlsplit(cleaned)
+    try:
+        parts = urlsplit(cleaned)
+    except ValueError as exc:
+        # e.g. ``https://[`` — an unparseable URL is bad input, not a crash.
+        raise BrandingPolicyError("logo_url is not a valid URL") from exc
     if parts.scheme != "https":
         raise BrandingPolicyError("logo_url must be an https URL")
     if not parts.netloc:
