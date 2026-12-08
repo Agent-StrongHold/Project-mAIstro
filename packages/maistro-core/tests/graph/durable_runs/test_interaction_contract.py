@@ -1170,3 +1170,99 @@ async def test_elapsed_deadline_makes_timeout_win_the_cancel_race() -> None:
     assert raced.status is RunStatus.TIMED_OUT
     with pytest.raises(InteractionStateError, match="no durable human pause"):
         interaction_request_from_pause(raced, "step", recipient=_internal())
+
+
+def _persisted_deadline(record: DurableRunRecord, node_id: str) -> datetime:
+    """The deadline the durable pause carries, read without the contract layer."""
+    raw = record.graph_state.metadata["pauses"][node_id]["resume_at"]
+    return datetime.fromisoformat(raw) if isinstance(raw, str) else raw
+
+
+async def test_branch_interactions_survive_a_process_restart(tmp_path: Path) -> None:
+    """Restart-safe branch independence: the durable pause is the interaction.
+
+    A brand-new store instance over the same SQLite file re-derives both
+    branch interactions, each deadline comes from that branch's own persisted
+    pause entry (never a contract-owned timer), answering one after the restart
+    leaves the sibling live, and the restarted process still completes the Run.
+    """
+    db_path = tmp_path / "interaction-restart.db"
+    paused = await run_durable_graph(
+        graph_from_dag(_branch_dag()),
+        store=SqliteDurableRunStore(db_path),
+        node_resolver=_kind_resolver,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert paused.status is RunStatus.PAUSED
+
+    # ---- restarted process: fresh store instance, same durable file ----
+    reopened = SqliteDurableRunStore(db_path)
+    restored = await reopened.get(paused.run_id)
+    assert restored is not None
+    assert set(restored.graph_state.active_node_ids) == {"left", "right"}
+
+    left = interaction_request_from_pause(restored, "left", recipient=_internal("alice"))
+    right = interaction_request_from_pause(restored, "right", recipient=_internal("bob"))
+    assert left.kind is InteractionKind.QUESTION
+    assert left.payload["question"] == "Left?"
+    assert left.deadline == _persisted_deadline(restored, "left")
+    assert right.deadline == _persisted_deadline(restored, "right")
+
+    settled_left = await settle_interaction(
+        reopened, left, {"answer": "after restart"}, authorization=_AUTHORIZATION
+    )
+    assert settled_left.status is RunStatus.PAUSED
+
+    after_left = await reopened.get(paused.run_id)
+    assert after_left is not None
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(after_left, "left", recipient=_internal("alice"))
+    sibling = interaction_request_from_pause(after_left, "right", recipient=_internal("bob"))
+    assert sibling.continuation.node_id == "right"
+
+    settled_right = await settle_interaction(
+        reopened, sibling, {"answer": "also after restart"}, authorization=_AUTHORIZATION
+    )
+    final = await resume_durable_graph(
+        settled_right.run_id, store=reopened, node_resolver=_kind_resolver
+    )
+    assert final.status is RunStatus.COMPLETED
+    assert final.hitl_answers["left"]["answer"] == "after restart"
+    assert final.hitl_answers["right"]["answer"] == "also after restart"
+
+
+async def test_canonical_timeout_settles_a_restarted_interaction(tmp_path: Path) -> None:
+    """Restart-safe timeout: the persisted deadline survives, the tick still owns expiry.
+
+    The re-derived interaction carries the same absolute deadline, and the
+    canonical :func:`expire_hitl_pauses` tick run against the restarted store
+    settles it — after which nothing in the restarted process can resolve it.
+    """
+    db_path = tmp_path / "interaction-timeout.db"
+    paused = await run_legacy_dag_fixture(
+        _human_dag("human.ask_question"),
+        store=SqliteDurableRunStore(db_path),
+        node_resolver=_resolver,
+        inputs={"question": "Expiry after restart?", "timeout_seconds": 3600},
+    )
+    before_restart = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert before_restart.deadline is not None
+
+    reopened = SqliteDurableRunStore(db_path)
+    restored = await reopened.get(paused.run_id)
+    assert restored is not None
+    request = interaction_request_from_pause(restored, "step", recipient=_internal())
+    assert request.deadline == before_restart.deadline
+    assert request.payload["question"] == "Expiry after restart?"
+
+    expired = await expire_hitl_pauses(
+        reopened,
+        now=request.deadline + timedelta(seconds=1) if request.deadline else _T0,
+        authorization=_AUTHORIZATION,
+    )
+    assert [record.run_id for record in expired] == [paused.run_id]
+    terminal = await reopened.get(paused.run_id)
+    assert terminal is not None
+    assert terminal.status is RunStatus.TIMED_OUT
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(terminal, "step", recipient=_internal())

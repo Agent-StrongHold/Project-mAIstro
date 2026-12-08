@@ -1,10 +1,10 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +69
+  packages/maistro-core/tests: +71
 ---
 # Inventory note — #2705 canonical asynchronous interaction contract
 
-Sixty-nine node IDs added to `packages/maistro-core/tests`, all in one new
+Seventy-one node IDs added to `packages/maistro-core/tests`, all in one new
 file, `tests/graph/durable_runs/test_interaction_contract.py`; no test
 removed or renamed. The production surface is a new module,
 `src/maistro/graph/durable_runs/interaction.py` (the typed interaction
@@ -40,4 +40,10 @@ Coverage by issue acceptance criterion (#2705):
   answered one branch at a time until the Run queued and completed;
   canonical timeout via `expire_hitl_pauses` with the late resolution
   refused; cancel with the late resolution refused; and the deterministic
-  deadline race where cancel at the deadline settles as a timeout.
+  deadline race where cancel at the deadline settles as a timeout. Both
+  halves are then re-proven restart-safe on the SQLite durable backend with a
+  fresh store instance over the same file: both branch interactions re-derive
+  with deadlines equal to their persisted pause entries, one settles after the
+  restart while the sibling stays live and the resumed run completes, and the
+  canonical expiry tick settles the re-derived interaction and refuses any
+  later read of it.
