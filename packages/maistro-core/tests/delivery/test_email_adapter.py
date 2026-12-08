@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import ast
 import inspect
+from email.message import EmailMessage
 from pathlib import Path
 
 import pytest
 
 from maistro.capabilities.binding import Binding
+from maistro.capabilities.credential_routing import CredentialBackedProvider
 from maistro.capabilities.effect_context import (
     CapabilityEffectContext,
     binding_scope_policy,
@@ -23,15 +25,19 @@ from maistro.capabilities.effect_context import (
 )
 from maistro.capabilities.email import (
     EMAIL_CAPABILITY,
+    EmailTransport,
+    InvitationLinkResolver,
     register_email_transport,
     register_invitation_link_resolver,
 )
 from maistro.capabilities.email_delivery import invoke_email_delivery
 from maistro.capabilities.invocation import EffectNotApplied, InvocationStatus
+from maistro.capabilities.providers import email as email_provider
 from maistro.capabilities.providers.email import (
     EmailProvider,
     EmailSendRequest,
     SmtpEnvelope,
+    execute_email_send,
     render_message,
     resolve_email_provider,
 )
@@ -39,6 +45,7 @@ from maistro.credentials.router import CredentialRouter
 from maistro.credentials.types import CredentialRecord
 from maistro.delivery.email import EmailChannel, email_request
 from maistro.delivery.governed import DeliveryIdentity, GovernedChannel, delivery_identity
+from maistro.delivery.receipts import redact_error
 from maistro.delivery.types import DeliveryPayload, DeliveryTarget
 
 INVITATION_BODY = "Open {{invitation_link}} to decide before Friday."
@@ -764,3 +771,354 @@ def test_identity_defaults_when_metadata_is_absent() -> None:
 
     assert identity.delivery_id == "d" * 12
     assert identity.effect_scope == ""
+
+
+# --- delivery scope: a channel's Binding is not a process-wide permit ----------
+
+
+async def test_a_delivery_addressed_to_another_workspace_is_dropped_before_authorizing() -> None:
+    """The Binding's own ids must not be what authorizes a send (P1, #2747).
+
+    Re-resolving with the Binding's workspace made the store's scope check
+    tautological: any delivery handed to this channel was "in scope" by
+    construction, so one workspace's channel could mail another's invitation
+    under that Binding's credential. The delivery now has to *name* the
+    workspace it belongs to, and a mismatch is dropped before the ledger opens.
+    """
+
+    transport = RecordingTransport()
+    effects, channel, _ = await _wired(transport, StaticResolver())
+    target = DeliveryTarget(channel="email", address="sam.rex@example.org", config_ref="ws-2")
+    payload = _payload(workspace_id="ws-2")
+
+    result = await channel.send(target, payload)
+
+    assert result.status == "dropped"
+    assert result.attempts == 0
+    assert "outside the channel Binding's workspace" in (result.error or "")
+    assert transport.envelopes == []
+    identity = delivery_identity(target, payload)
+    assert identity is not None
+    row = await effects.invocations.latest_effect(
+        binding=channel.binding,
+        run_id=identity.run_id,
+        node_run_id=identity.node_run_id,
+        effect_key=identity.delivery_id,
+        effect_scope=identity.effect_scope,
+    )
+    assert row is None, "a scope refusal must not leave an effect row behind"
+
+
+async def test_a_delivery_that_declares_no_workspace_is_dropped() -> None:
+    """Fail closed: an unscoped delivery is not assumed to belong to the Binding."""
+
+    transport = RecordingTransport()
+    _, channel, _ = await _wired(transport, StaticResolver())
+    metadata = {k: v for k, v in _payload().metadata.items() if k != "workspace_id"}
+    payload = DeliveryPayload(text=INVITATION_BODY, metadata=metadata)
+
+    result = await channel.send(
+        DeliveryTarget(channel="email", address="sam.rex@example.org"), payload
+    )
+
+    assert result.status == "dropped"
+    assert "outside the channel Binding's workspace" in (result.error or "")
+    assert transport.envelopes == []
+
+
+async def test_the_workspace_scope_may_come_from_the_payload_metadata() -> None:
+    """``config_ref`` is one source of the scope; the composed payload is the other.
+
+    ``compose_invitation_delivery`` sets both to the same workspace, and an
+    out-of-band caller that only fills the payload metadata is still in scope --
+    the check reads the delivery, it does not demand one particular field.
+    """
+
+    transport = RecordingTransport()
+    _, channel, _ = await _wired(transport, StaticResolver())
+
+    result = await channel.send(
+        DeliveryTarget(channel="email", address="sam.rex@example.org"), _payload()
+    )
+
+    assert result.status == "sent", result.error
+    assert len(transport.envelopes) == 1
+
+
+# --- recipient privacy survives a provider's own error text --------------------
+
+
+async def test_a_provider_error_that_quotes_the_mailbox_is_masked_in_the_result() -> None:
+    """AC-3: a routine SMTP refusal must not carry the recipient downstream.
+
+    ``SMTPRecipientsRefused`` renders as a dict keyed by the full address, so an
+    error string built from it re-introduces exactly the mailbox the rest of the
+    adapter is careful to mask -- into the receipt *and* the warning log.
+    """
+
+    transport = RecordingTransport(
+        error=EffectNotApplied("smtp rejected the recipient: ['sam.rex@example.org']")
+    )
+    _, channel, _ = await _wired(transport, StaticResolver())
+
+    result = await channel.send(_target(), _payload())
+
+    assert result.status == "failed"
+    assert "sam.rex@example.org" not in (result.error or "")
+    assert "s***@example.org" in (result.error or "")
+
+
+def test_redact_error_masks_every_address_an_error_quotes() -> None:
+    text = redact_error(
+        {"sam.rex@example.org": (550, b"unknown user"), "ab@relay.test": (452, b"mailbox full")}
+    )
+
+    assert "sam.rex@example.org" not in text
+    assert "s***@example.org" in text
+    assert "ab@relay.test" not in text
+    assert "***@relay.test" in text, "a short local part is fully masked, as receipts do"
+    assert "550" in text, "the classification an operator needs survives the masking"
+
+
+# --- the shipped SMTP transport's own decisions (no relay, no socket) ----------
+
+
+def _wire_message(message_id: str = "<abcdef1234567890@maistro.delivery>") -> EmailMessage:
+    message = EmailMessage()
+    message["Message-ID"] = message_id
+    message.set_content("body")
+    return message
+
+
+def _envelope(*, security: str = "none", port: int = 587) -> SmtpEnvelope:
+    return SmtpEnvelope(
+        host="smtp.internal.example",
+        port=port,
+        security=security,
+        username="relay-user",
+        from_address="invites@example.com",
+        recipient="sam.rex@example.org",
+        message=_wire_message(),
+        timeout_s=5.0,
+        require_auth=False,
+    )
+
+
+class _FakeSocket:
+    """A stand-in for ``smtplib.SMTP`` recording what the transport asked for."""
+
+    def __init__(self, host: str, port: int, timeout: float | None = None) -> None:
+        self.host, self.port, self.timeout = host, port, timeout
+        self.tls_context: object = None
+        self.refusals: dict[str, tuple[int, bytes]] = {}
+        self.quit_called = False
+
+    def starttls(self, context: object = None) -> None:
+        self.tls_context = context
+
+    def send_message(self, message: object) -> dict[str, tuple[int, bytes]]:
+        return self.refusals
+
+    def quit(self) -> None:
+        self.quit_called = True
+
+
+def test_tls_mode_connects_through_the_implicit_tls_constructor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``security="tls"`` opens TLS from the first byte; it never STARTTLSes."""
+
+    opened: list[_FakeSocket] = []
+
+    def _fake_ssl(
+        host: str, port: int, timeout: float | None = None, context: object = None
+    ) -> _FakeSocket:
+        conn = _FakeSocket(host, port, timeout)
+        conn.tls_context = context
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(email_provider.smtplib, "SMTP_SSL", _fake_ssl)
+
+    conn = email_provider._connect(_envelope(security="tls", port=465))
+
+    assert conn is opened[0]
+    assert (conn.host, conn.port, conn.timeout) == ("smtp.internal.example", 465, 5.0)
+    assert conn.tls_context is not None, "an implicit-TLS connection verifies the relay"
+
+
+def test_starttls_mode_upgrades_a_plain_connection_and_none_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[_FakeSocket] = []
+
+    def _fake_smtp(host: str, port: int, timeout: float | None = None) -> _FakeSocket:
+        conn = _FakeSocket(host, port, timeout)
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(email_provider.smtplib, "SMTP", _fake_smtp)
+
+    upgraded = email_provider._connect(_envelope(security="starttls"))
+    plaintext = email_provider._connect(_envelope(security="none"))
+
+    assert upgraded.tls_context is not None
+    assert plaintext.tls_context is None, "security='none' is the operator's explicit choice"
+    assert [conn.port for conn in opened] == [587, 587]
+
+
+def test_a_recipient_the_server_declines_is_a_proven_no_send(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``send_message`` *returning* refusals is still "nothing was delivered".
+
+    A 5xx per recipient means the server examined and declined this envelope, so
+    the effect provably did not happen and a later Attempt may retry it -- the
+    opposite of the UNKNOWN a bare exception would record.
+    """
+
+    conn = _FakeSocket("smtp.internal.example", 587)
+    conn.refusals = {"sam.rex@example.org": (550, b"5.1.1 unknown user")}
+    monkeypatch.setattr(email_provider.smtplib, "SMTP", lambda *a, **k: conn)
+
+    with pytest.raises(EffectNotApplied, match="rejected the recipient"):
+        email_provider._smtp_deliver(_envelope(), "")
+
+    assert conn.quit_called is True, "a refused send still closes the connection"
+
+
+# --- provider unwrapping and the refusals ahead of any connection --------------
+
+
+def _resolved_provider(
+    *,
+    transport: EmailTransport | None = None,
+    link_resolver: InvitationLinkResolver | None = None,
+    reply_to: str = "",
+    require_auth: bool = False,
+) -> EmailProvider:
+    """A provider shaped the way ``resolve_email_provider`` shapes one."""
+
+    return EmailProvider(
+        host="smtp.internal.example",
+        port=25,
+        security="none",
+        username="",
+        from_address="invites@example.com",
+        timeout_s=5.0,
+        require_auth=require_auth,
+        allow_insecure=True,
+        recipient_domains=(),
+        reply_to=reply_to,
+        transport=transport,
+        link_resolver=link_resolver,
+    )
+
+
+def _request(**overrides: str) -> EmailSendRequest:
+    base = {
+        "delivery_id": "abcdef1234567890",
+        "recipient": "sam.rex@example.org",
+        "subject": "A decision needs you",
+        "body": "Plain body, no link.",
+    }
+    base.update(overrides)
+    return EmailSendRequest(**base)
+
+
+async def test_an_anonymous_relay_binding_sends_without_a_credential() -> None:
+    """``require_auth=False`` is a real deployment, not a misconfiguration.
+
+    The unwrapped provider is accepted exactly there, and the transport is handed
+    an empty password rather than a pool lookup that could only fail.
+    """
+
+    transport = RecordingTransport()
+
+    receipt = await execute_email_send(_resolved_provider(transport=transport), _request())
+
+    assert len(transport.envelopes) == 1
+    assert transport.passwords == [""]
+    assert receipt["delivery_id"] == "abcdef1234567890"
+    assert receipt["recipient_domain"] == "example.org"
+    assert receipt["has_invitation"] is False
+
+
+async def test_a_binding_that_requires_auth_never_connects_without_a_credential() -> None:
+    transport = RecordingTransport()
+
+    with pytest.raises(EffectNotApplied, match="no authorized credential"):
+        await execute_email_send(
+            _resolved_provider(transport=transport, require_auth=True), _request()
+        )
+
+    assert transport.envelopes == []
+
+
+async def test_foreign_requests_and_providers_are_refused_by_the_adapter() -> None:
+    """The adapter names what it was handed instead of sending something else."""
+
+    transport = RecordingTransport()
+    wrapped_foreign = CredentialBackedProvider(
+        base=object(),  # type: ignore[arg-type]
+        credential=CredentialRecord(key_id="smtp-1", provider="smtp", api_key="relay-secret"),
+        workspace_id="ws-1",
+        project_id="pr-1",
+    )
+
+    with pytest.raises(TypeError, match="foreign request"):
+        await execute_email_send(_resolved_provider(transport=transport), object())
+    with pytest.raises(TypeError, match="foreign provider"):
+        await execute_email_send(object(), _request())  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="foreign provider"):
+        await execute_email_send(wrapped_foreign, _request())
+
+    assert transport.envelopes == []
+
+
+# --- rendering and link resolution: refuse, never degrade ----------------------
+
+
+def test_a_plain_body_is_rendered_verbatim_with_no_threading_header() -> None:
+    """No invitation and no interaction: nothing is substituted, nothing added."""
+
+    message = render_message(_resolved_provider(), _request())
+
+    assert message.get_body().get_content().strip() == "Plain body, no link."
+    assert message["Message-ID"] == "<abcdef1234567890@maistro.delivery>"
+    assert "In-Reply-To" not in message, "threading is claimed only for a real interaction"
+    assert "Reply-To" not in message
+
+
+def test_reply_to_is_the_bindings_address_not_the_payloads() -> None:
+    message = render_message(_resolved_provider(reply_to="replies@example.com"), _request())
+
+    assert message["Reply-To"] == "replies@example.com"
+
+
+def test_an_invitation_with_no_resolver_is_refused_before_connecting() -> None:
+    with pytest.raises(EffectNotApplied, match="no resolver is configured"):
+        render_message(_resolved_provider(), _request(body=INVITATION_BODY, invitation_ref="inv-7"))
+
+
+def test_a_resolver_that_returns_no_link_refuses_the_send() -> None:
+    resolver = StaticResolver(link="")
+
+    with pytest.raises(EffectNotApplied, match="returned no link"):
+        render_message(
+            _resolved_provider(link_resolver=resolver),
+            _request(body=INVITATION_BODY, invitation_ref="inv-7"),
+        )
+
+    assert resolver.refs == ["inv-7"], "the resolver was asked, and its empty answer is a refusal"
+
+
+async def test_a_comma_separated_domain_allowlist_comes_from_the_binding() -> None:
+    """Operators write allowlists as one string; the Binding is still the authority."""
+
+    provider = await resolve_email_provider(
+        _binding(recipient_domains=" Partner.Example ,other.test , ")
+    )
+
+    assert isinstance(provider, EmailProvider)
+    assert provider.recipient_domains == ("partner.example", "other.test")

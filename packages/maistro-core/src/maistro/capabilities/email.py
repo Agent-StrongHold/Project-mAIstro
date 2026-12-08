@@ -60,6 +60,7 @@ class InvitationLinkResolver(Protocol):
 
     def resolve_link(self, invitation_ref: str) -> str:
         """Return the full https invitation URL for ``invitation_ref``."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,7 @@ class EmailTransport(Protocol):
 
     async def deliver(self, envelope: SmtpEnvelope, password: str) -> str:
         """Send ``envelope`` and return the provider-reported message id."""
+        ...
 
 
 def stable_delivery_id(

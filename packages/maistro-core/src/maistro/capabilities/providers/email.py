@@ -369,6 +369,7 @@ def render_message(provider: EmailProvider, request: EmailSendRequest) -> EmailM
     message["Message-ID"] = f"<{request.delivery_id}@maistro.delivery>"
     message["Auto-Submitted"] = "auto-generated"
     if request.interaction_id:
+        # nosemgrep: python.django.security.injection.raw-html-format.raw-html-format -- RFC 5322 threading header, not HTML; interaction_id is validated single-line and extra-forbid at the model boundary above
         message["In-Reply-To"] = f"<interaction:{request.interaction_id}>"
     message.set_content(body)
     return message

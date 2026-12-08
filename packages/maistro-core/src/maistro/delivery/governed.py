@@ -154,7 +154,22 @@ class GovernedChannel:
         health = await self.health()
         if not health.healthy:
             return _refused(target, health.detail or "channel is not ready")
-        binding = await self._authorize()
+        # The delivery's own scope, never the Binding's: a channel registered
+        # for one Workspace must not carry another's mail, and a delivery that
+        # declares no scope at all is dropped rather than assumed to belong.
+        # ``config_ref`` carries the owning Workspace for a governed channel
+        # (``compose_invitation_delivery`` sets it), with the composed payload's
+        # metadata as the second source -- the same precedence ``email_request``
+        # gives the recipient. ``Binding.workspace_id`` is validated non-empty,
+        # so this equality is the whole check.
+        requesting_workspace = target.config_ref or payload.metadata.get("workspace_id", "")
+        if requesting_workspace != self.binding.workspace_id:
+            return _refused(
+                target,
+                f"delivery targets workspace {requesting_workspace!r} outside the "
+                f"channel Binding's workspace {self.binding.workspace_id!r}",
+            )
+        binding = await self._authorize(workspace_id=requesting_workspace)
         if isinstance(binding, str):
             return _refused(target, binding)
         try:
@@ -195,7 +210,7 @@ class GovernedChannel:
 
         raise NotImplementedError("a governed Channel must dispatch through an Invocation")
 
-    async def _authorize(self) -> Binding | str:
+    async def _authorize(self, *, workspace_id: str) -> Binding | str:
         """Re-resolve this channel's Binding at send time, or say why it cannot.
 
         The channel is constructed with a Binding, but a queued or retried
@@ -205,12 +220,20 @@ class GovernedChannel:
         BindingStore on every send is what makes that true, and it is the same
         door every other capability effect crosses, so a delivery gains no
         authority the effect path would deny.
+
+        ``workspace_id`` is required and is the *requesting* delivery's scope.
+        Passing the Binding's own id back here would make the store's scope
+        check tautological -- one workspace's channel could send another's
+        mail -- so there is deliberately no default to fall back to. The node
+        is this process's node identity, so a node-restricted Binding can only
+        authorize sends from its own node; the project stays the Binding's,
+        because the gateway contract carries no requesting project to compare.
         """
 
         try:
             return await self.effects.bindings.resolve(
                 self.binding.binding_id,
-                workspace_id=self.binding.workspace_id,
+                workspace_id=workspace_id,
                 project_id=self.binding.project_id,
                 node_id=self.binding.node_id or _DELIVERY_NODE_ID,
                 capability=self.capability,

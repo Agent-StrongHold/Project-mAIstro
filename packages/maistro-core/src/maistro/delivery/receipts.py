@@ -25,6 +25,7 @@ did not write.
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 from typing import Literal
@@ -42,6 +43,18 @@ from maistro.security.redact import redact
 #: mis-handles a URL, credentials.
 _MAX_ERROR_CHARS = 400
 
+#: Bare email addresses that provider errors quote (e.g. an ``SMTPRecipientsRefused``
+#: dict keyed by recipient) are masked like receipts do, so a routine delivery
+#: failure cannot smuggle addresses past the recipient-privacy boundary.
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+
+
+def _mask_addresses(text: str) -> str:
+    """Mask every address an error string quotes, leaving the rest readable."""
+
+    return _EMAIL_RE.sub(lambda m: mask_address(m.group(0)), text)
+
+
 ReceiptStatus = Literal["none", "sent", "retryable", "ambiguous", "in-flight"]
 
 
@@ -51,7 +64,7 @@ def redact_error(value: object) -> str:
     text = " ".join(str(value or "").split())
     if not text:
         return ""
-    return redact(text)[:_MAX_ERROR_CHARS]
+    return redact(_mask_addresses(text))[:_MAX_ERROR_CHARS]
 
 
 def result_from(invocation: Invocation, target: DeliveryTarget) -> DeliveryResult:
