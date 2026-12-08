@@ -55,6 +55,7 @@ from routes import (
     projects,
     providers,
     quotas,
+    referrals,
     rum,
     schedules,
     setup,
@@ -498,6 +499,9 @@ def create_app() -> FastAPI:
     attention_service.set_message_rows_provider(messages.list_messages)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
+    # Referral credit settlement — authoritative commercial ledger (#2723).
+    # Distinct from the provider quota panel; kept outside core graph runtime.
+    app.include_router(referrals.router, prefix="/v1/referrals")
     # Perceived-load telemetry collector (#1420). The route exists even when
     # ingest is disabled so an enabled client gets a bounded 202 instead of a
     # 404 churn loop; services/rum_store.py decides whether anything is kept.

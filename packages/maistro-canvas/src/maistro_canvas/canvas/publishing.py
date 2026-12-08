@@ -615,6 +615,11 @@ class GovernedCanvasExporter:
                 request=request,
                 resolver=self._resolver,
                 executor=self._execute_with_provider,
+                # The export already carries an authenticated principal from the
+                # route (`_owner_id(auth)`); dropping it here left the governed
+                # resume gate unable to check a policy-demanded distinct approver
+                # (#2712 AC-1), so the effect was attributed to nobody.
+                actor_id=actor_principal_id or "",
             )
             terminal.append(invocation)
             return invocation, self._result_from(invocation)
