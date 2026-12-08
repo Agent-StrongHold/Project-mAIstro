@@ -194,3 +194,34 @@ commits = ["7e00a4aa818427813399b24160c7bd4676aa362b"]
 paths = [
   '''packages/hive-conductor/backend/tests/test_dag_failure_public_projection\.py$'''
 ]
+
+[[allowlists]]
+# PR #2740's interaction-assurance suite (#2712) binds its pinned approval
+# signing sentinel through keyword-named parameters (historically
+# `secret=_SECRET`, now `material=_SECRET`) as the last argument of a mint
+# call, and gitleaks' generic-api-key rule flags those bindings as credential
+# assignments: its keyword set matches the `assurance="password"` on the same
+# line, its assignment operator set includes `,`, and the captured secret is
+# the following binding. `gitleaks git` scans each commit's own patch, so the
+# introducing commits (c8a7d9a4ad, e1cd36f859) keep the finding until history
+# stops being scanned -- the same situation as the de04b449 / 1e4058c3c /
+# 4806d967 / 7e00a4aa8 entries above. `condition = "and"` is load-bearing:
+# gitleaks evaluates allowlist criteria with OR semantics by default, and a
+# matching path alone is then enough to allow a fragment (det.go's
+# checkCommitOrPathAllowed), so a plain paths + targetRules entry would
+# silently blanket-disable generic-api-key for the whole file -- a real
+# credential committed there later would be suppressed. With AND, this entry
+# only allows findings that both sit in that one file and whose captured
+# secret ends with the `_SECRET` sentinel; any other credential-shaped value
+# in that file still fails closed (verified against gitleaks 8.30.1: a
+# synthetic commit adding non-sentinel credential-shaped bindings to that
+# file is flagged identically with and without this entry, and the
+# `commits` constraint is ignored by this version, which is why it is not
+# used here).
+description = "Pinned signing-sentinel bindings (_SECRET) in the PR #2740 interaction-assurance suite."
+condition = "and"
+targetRules = ["generic-api-key"]
+paths = [
+  '''packages/maistro-core/tests/capabilities/test_interaction_assurance_policy\.py$'''
+]
+regexes = ['_SECRET$']
