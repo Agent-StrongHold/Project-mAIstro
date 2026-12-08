@@ -393,3 +393,99 @@ def test_a_protected_advert_is_reported_without_repeating_its_copy() -> None:
         and violation.key == "summary"
         for violation in surface.violations
     )
+
+
+def test_a_delegate_contract_survives_inside_its_payload_field() -> None:
+    """The delegate task document is the thing being decided on, not branding.
+
+    ``human.delegate_to_role`` pauses with ``payload`` holding the reviewer's
+    contract. Its business fields collide with claim words (a B2B contract has
+    a company, an offer amount and a counterparty address), and stripping them
+    would hand the reviewer an empty task while canonical state moved on —
+    the data loss the door's audit showed as three refusals and one blank
+    payload.
+    """
+    contract = {
+        "company": "Customer Inc",
+        "offer_amount": "100 USD",
+        "sender_email": "customer@example.com",
+    }
+    surface = project_restricted_surface(POLICY, {"payload": contract, "question": "Approve?"})
+    assert surface.payload["payload"] == contract
+    assert surface.payload["question"] == "Approve?"
+    assert surface.violations == ()
+
+
+def test_contract_protection_is_sticky_through_nested_data() -> None:
+    """A contract's rows and nested documents are contract too."""
+    contract = {
+        "rows": [{"company": "Acme", "offer_amount": "5 EUR"}],
+        "terms": {"sender_email": "billing@acme.test"},
+    }
+    surface = project_restricted_surface(POLICY, {"payload": contract})
+    assert surface.payload["payload"] == contract
+    assert surface.violations == ()
+
+
+def test_structural_rules_hold_inside_a_contract() -> None:
+    """The carve-out suspends the claim heuristics, not the structural rules."""
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "payload": {
+                "doc_href": "javascript:alert(1)",
+                "_pause": {"spoofed": True},
+                "company": "Acme",
+            }
+        },
+    )
+    assert surface.payload["payload"] == {"company": "Acme"}
+    codes = {(v.path, v.code.value) for v in surface.violations}
+    assert ("payload.doc_href", SurfaceViolationCode.UNSAFE_LINK.value) in codes
+    assert ("payload._pause", SurfaceViolationCode.IDENTITY_CLAIM.value) in codes
+
+
+def test_a_declared_advert_inside_a_contract_is_stripped_and_audited() -> None:
+    """Even contract data cannot *declare* itself an advert and be rendered."""
+    surface = project_restricted_surface(
+        POLICY, {"payload": {"kind": "promo", "offer_amount": "100 USD"}}
+    )
+    assert surface.payload["payload"] == {"offer_amount": "100 USD"}
+    assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+def test_the_carve_out_does_not_open_the_payload_name_as_a_laundering_key() -> None:
+    """Screening around the contract is unchanged: siblings are still screened.
+
+    The carve-out is a rule about contract *content*, not a pass that makes
+    everything next to it advertisable: a promotional sibling key still goes,
+    and a banner nested under an ordinary (non-contract) field still goes.
+    """
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "payload": {"company": "Acme"},
+            "trial_offer": "sign up free",
+            "details": {"promo_banner": "upgrade now"},
+        },
+    )
+    assert surface.payload["payload"] == {"company": "Acme"}
+    keys = _walk_keys(surface.payload)
+    assert "trial_offer" not in keys
+    assert "promo_banner" not in keys
+    assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+def test_the_resolution_frame_fields_are_never_screened_away() -> None:
+    """Approver binding keys are facts, not claims the payload is making."""
+    bindings = {
+        "approver_id": "user-42",
+        "approver_principal_id": "user-42",
+        "reviewer_id": "user-7",
+        "reviewer_principal_id": "user-7",
+        "approval_request_id": "ar-1",
+    }
+    surface = project_restricted_surface(POLICY, dict(bindings))
+    for field, value in bindings.items():
+        assert surface.payload[field] == value, field
+    assert surface.violations == ()

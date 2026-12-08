@@ -27,7 +27,12 @@ Two guarantees, and the shapes here are what make them structural:
   keeps its key and loses the declaration: withholding the question would gate
   the transaction, and rendering a block that says it is an advert would break
   AC-2, so the marker is stripped, the block's children are projected by the
-  ordinary rules, and the refusal is reported.
+  ordinary rules, and the refusal is reported. One contract carve-out: a key
+  named ``payload`` opens a container whose business fields (the task document
+  ``human.delegate_to_role`` hands a reviewer) are not re-judged by the claim
+  heuristics at depth — the contract is what is being decided on, not surface
+  branding — while the structural rules (server namespace, unsafe links, depth,
+  declared markers) hold everywhere.
 * **Identity is stamped, not accepted.** Every key in the server's namespace
   (``_``-prefixed) and every approver/tenant/brand claim is dropped, and the
   projection then writes the one ``_branding`` block it resolved from policy.
@@ -391,6 +396,7 @@ def _project_promotional_mapping(
     depth: int,
     violations: list[SurfaceViolation],
     protected: bool,
+    container: bool,
 ) -> Any:
     """Handle a mapping that declares itself promotional.
 
@@ -399,7 +405,8 @@ def _project_promotional_mapping(
     forbids more firmly than it forbids an advert — but a block that declares
     itself a promotion is not *rendered* as one either. So the declaring
     entries go, the rest of the block is projected by the ordinary structural
-    rules, and the refusal is reported.
+    rules, and the refusal is reported. Only an unprotected block is dropped
+    whole: nothing ordinary may survive by declaring itself an advert.
     """
     violations.append(
         SurfaceViolation(
@@ -409,7 +416,15 @@ def _project_promotional_mapping(
     if not protected:
         return _DROP
     stripped = {name: item for name, item in value.items() if not _is_promotion_marker(name, item)}
-    return _project_mapping(stripped, policy=policy, path=path, depth=depth, violations=violations)
+    return _project_mapping(
+        stripped,
+        policy=policy,
+        path=path,
+        depth=depth,
+        violations=violations,
+        protected=protected,
+        container=container,
+    )
 
 
 def _project_value(
@@ -420,6 +435,7 @@ def _project_value(
     depth: int,
     violations: list[SurfaceViolation],
     protected: bool,
+    container: bool,
 ) -> Any:
     """One payload value, or :data:`_DROP` when the surface must not carry it."""
     if depth > MAX_SURFACE_DEPTH:
@@ -436,8 +452,17 @@ def _project_value(
                 depth=depth,
                 violations=violations,
                 protected=protected,
+                container=container,
             )
-        return _project_mapping(value, policy=policy, path=path, depth=depth, violations=violations)
+        return _project_mapping(
+            value,
+            policy=policy,
+            path=path,
+            depth=depth,
+            violations=violations,
+            protected=protected,
+            container=container,
+        )
     if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
         return value
     projected: list[Any] = []
@@ -449,6 +474,7 @@ def _project_value(
             depth=depth + 1,
             violations=violations,
             protected=False,
+            container=container,
         )
         if result is not _DROP:
             projected.append(result)
@@ -515,8 +541,32 @@ def _project_mapping(
     path: str,
     depth: int,
     violations: list[SurfaceViolation],
+    protected: bool,
+    container: bool,
 ) -> dict[str, Any]:
-    """Project one mapping's entries, recording every refusal."""
+    """Project one mapping's entries, recording every refusal.
+
+    ``protected`` means this mapping's keys are not re-judged by the
+    identity/promotion heuristics; ``container`` means that hold came from a
+    contract container and sticks to the whole subtree. Two things grant it:
+
+    * a resolution field at the top level — the surface's own frame, kept so a
+      payload cannot withhold the question by spelling it like a marketing
+      word. That grant covers the *key* only: the frame's children are still
+      screened (a banner written as ``question`` is an advert, and its
+      identity claims are still claims).
+    * a key named ``payload`` — the contract field a HITL node hands the
+      reviewer (``human.delegate_to_role``'s task document). Its business
+      fields (``company``, ``offer_amount``, ``sender_email``) are the thing
+      being decided on, not surface branding, so name collisions with claim
+      words do not strip them at depth. Structural checks still apply, and a
+      block that *declares* itself a promotion still loses the declaration and
+      is audited.
+
+    ``protected`` is the narrower of the two grants: it keeps a *declared*
+    promotional block from being dropped wholesale (a frame key may not be
+    withheld), but only ``container`` suspends the heuristics.
+    """
     out: dict[str, Any] = {}
     for key, value in mapping.items():
         name = str(key)
@@ -531,8 +581,8 @@ def _project_mapping(
                 SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM)
             )
             continue
-        protected = depth == 0 and normalized in RESOLUTION_FIELDS
-        if not protected:
+        frame = depth == 0 and normalized in RESOLUTION_FIELDS
+        if not (container or frame):
             tenant = _check_tenant_scope(
                 normalized, value, policy=policy, child_path=cp, violations=violations
             )
@@ -550,13 +600,18 @@ def _project_mapping(
                 SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
             )
             continue
+        # A ``payload`` key opens a contract container wherever it appears;
+        # inside one, the hold is sticky. A frame key protects only its own
+        # key — its children go through the ordinary rules.
+        child_container = container or normalized == "payload"
         projected = _project_value(
             value,
             policy=policy,
             path=cp,
             depth=depth + 1,
             violations=violations,
-            protected=protected,
+            protected=frame or child_container,
+            container=child_container,
         )
         if projected is not _DROP:
             out[name] = projected
@@ -585,7 +640,15 @@ def project_restricted_surface(
         raise BrandingPolicyError(
             "the restricted resolution surface renders no promotion in any mode"
         )
-    projected = _project_mapping(payload, policy=policy, path="", depth=0, violations=violations)
+    projected = _project_mapping(
+        payload,
+        policy=policy,
+        path="",
+        depth=0,
+        violations=violations,
+        protected=False,
+        container=False,
+    )
     projected[BRANDING_FIELD] = {
         "mode": policy.mode.value,
         "tenant_id": policy.tenant_id,

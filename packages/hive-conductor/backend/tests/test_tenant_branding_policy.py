@@ -270,6 +270,38 @@ def test_a_workspace_the_caller_cannot_see_has_no_branding_door(
     assert admin_client.get("/v1/workspaces/does-not-exist/branding").status_code == 404
 
 
+def test_the_write_door_refuses_an_unseeable_workspace_and_a_non_owner(
+    admin_client,
+) -> None:  # type: ignore[no-untyped-def]
+    """The write door's own guards, not just the route gate in front of it.
+
+    The read-door 404 test above uses GET; the PUT handler repeats the
+    visibility check before its ownership check, and both refusals are the
+    handler's own. A member who can see the Workspace but does not hold it is
+    refused here even though the platform-wide write permission let the
+    request past the middleware: owning the platform is not owning the
+    tenant's brand (AC-1 — the decision is the tenant's owner's to make).
+    """
+    ws, _project = _new_workspace("Door Studio")
+    assert (
+        admin_client.put("/v1/workspaces/does-not-exist/branding", json={"mode": "white_label"})
+    ).status_code == 404
+
+    from services.workspace_authority import set_member
+
+    # Hand the ownership to the daily account first: a Workspace must retain
+    # at least one owner, and the point of the second half is that the
+    # platform admin — who holds the write permission — is NOT the holder.
+    asyncio.run(set_member(ws, user_id="user", role="owner"))
+    asyncio.run(set_member(ws, user_id="admin", role="editor"))
+    response = admin_client.put(f"/v1/workspaces/{ws}/branding", json={"mode": "white_label"})
+    assert response.status_code == 403
+    assert "owner" in response.json()["detail"]
+    # The refusal stored nothing: the Workspace still has no declaration.
+    body = admin_client.get(f"/v1/workspaces/{ws}/branding").json()
+    assert body["mode"] == "standard"
+
+
 # --------------------------------------------------------------------------
 # AC-2 / AC-3: the restricted surface, served
 # --------------------------------------------------------------------------
