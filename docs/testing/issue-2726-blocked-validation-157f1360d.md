@@ -1,12 +1,12 @@
 # Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics) — BLOCKED validation record
 
-- Candidate SHA: `fb6e0603bf37e54b76ebbf018cca33b0dd572496` (this lane's head; round 3 — rounds 1–2
-  recorded the same verdict at `157f1360dd` / `45ab1d174a`)
-- Develop base: `157f1360dd2ea5e87f355ffbc5860223e2914f6e` — re-fetched 2026-12-08 (round 3),
-  `origin/develop` is still exactly `157f1360dd`, so this branch is already up to date with develop
-  (no sync conflict, no merge needed; the previous round's BLOCKED was **not** a develop-sync
-  conflict).
-- Date: 2026-12-08 (round 3)
+- Candidate SHA: merge commit of `f45bb9266a952374c94c91d83113657f8f17d528` (develop) into
+  `8f6f50da701bda770652059fe0609d641d2c98b1` (round 3 head); round 4 — rounds 1–3 recorded the same
+  verdict at `157f1360dd` / `45ab1d174a` / `fb6e0603bf` / `8f6f50da70`.
+- Develop base: `f45bb9266a952374c94c91d83113657f8f17d528` — re-fetched 2026-12-08 (round 4).
+  Develop advanced one commit since round 3 (`f45bb9266a`: docs/planning epic-2704 decomposition,
+  gate-neutral planning artifact). Merged cleanly into this branch; no conflict.
+- Date: 2026-12-08 (round 4)
 - Verdict: **BLOCKED — the certification target does not exist in the merged tree at this SHA**
 - Lane: `auto-2726-2726-certify-adoption-funnel-and-paid-retention` (no code changes; this note is the
   only artifact. No test added ⇒ no `inventory-delta` owed; `scripts/check-suite-inventory.py` is
@@ -166,3 +166,41 @@ directory, so every check below was run locally at the candidate head.
 
 Verdict remains **BLOCKED**: the certification target (B1–B7 merged production path plus ratified
 D1–D4 economics) still does not exist at this SHA, and nothing has merged since round 2.
+
+## Round-4 re-verification (2026-12-08, at merged head)
+
+Re-executed, not inherited. Previous attempt (job `fe33e50fc`) died on a provider error (429 rate
+limit on `zai/glm-5.3-flashx`), not a check failure. Every check below was run locally at the
+candidate head.
+
+- `git fetch origin && git rev-parse origin/develop` → `f45bb9266a…` — develop advanced by one
+  commit since round 3 (`f45bb9266a`: `docs(planning): decompose epic #2704 (M7) into 7
+  decision-gated adoption/referral slices (#2727)`). Merged cleanly into this branch; gate-neutral
+  planning artifact (adds `docs/planning/epic-2704-slices.{md,json}`, no product code).
+- PR states from the round-4 dispatch snapshot (captured `2026-12-08T07:08Z`): #2728 (B7), #2730
+  (D1, draft), #2731 (D2), #2732 (B5), #2733 (D3), #2735 (B3), #2736 (B6, draft), **and new #2741
+  (B1, WIP)** all `state: open`, `base: develop`, none merged. **Change since round 3:** B1 now has
+  PR #2741 (was PR-less). B2 (#2715), B4 (#2716), and D4 (#2711) still have no PR. All dependency
+  issues (#2708–#2711, #2714–#2718, #2723, #2725) remain `state: open`.
+- Tree survey re-run at this head: `referral`, `ref_code`, `referral_code`, `reward_eligib`,
+  `qualifying_payment`, `settle_referral`, `trial_entitlement`, `paid_activation`, `opt_out`,
+  `full_month` → **0 files** each under `packages/*/src` + `packages/hive-conductor/backend`
+  (py/ts/tsx). `alembic/versions/` → **81 files, 0** mentioning `referral`/`trial`/`reward`.
+- Structural graph-purity re-assertion (B7 owns the invariant; B8 observes it over the merged tree):
+  `grep -rnE '(import|from).*(coin|ledger|settle|referral|payment|billing|trial)' --include='*.py'
+  packages/maistro-core/src/maistro/graph/` → only a docstring (`private ledger`) and
+  `settle_open_node_run` / "settled" NodeRun-lifecycle calls in `durable_runs/` — canonical
+  execution-model settlement, **no commercial import**.
+- `uv run ruff check .` → **All checks passed!**
+- `uv run ruff format --check .` → **7768 files already formatted** (+1 vs round 3 from the merged
+  epic-2704-slices.md planning artifact).
+- `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py
+  packages/maistro-core/tests/auth/test_oauth.py
+  packages/hive-conductor/backend/tests/test_registration_policy.py -q` → **110 passed** in 12.21s
+  (8 #827 + 45 #491 + 57 #313), single benign `CallSpec2` deprecation warning.
+- `uv run python scripts/check-suite-inventory.py` → **ok: 21 suite(s) match the recorded
+  inventory** — this branch adds no tests, so no `inventory-delta` note is owed.
+
+Verdict remains **BLOCKED**: the certification target (B1–B7 merged production path plus ratified
+D1–D4 economics) still does not exist at this SHA. One new PR appeared (#2741 for B1) but is WIP
+and unmerged; all other dependencies are unchanged.
