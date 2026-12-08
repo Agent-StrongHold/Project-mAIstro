@@ -1,6 +1,73 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate cf912aa4b668a1ab83be918a21983f7169e93f38
+## Current handoff: candidate c173e33f333779b829a8571b73d0c699cbca7986 (job 96248d6dc9954d3588daeff5eae491d8)
+
+### Scope and decision
+
+This writer round re-checked the unchanged candidate `c173e33f33` (the exact lane
+starting head) against supplied base `1e8e74cefdccf5459adc4d85d4a4c2ec5a9ca664`.
+Both refs resolve locally; the worktree entered clean and the previous block was
+**BLOCKED**, not a develop sync conflict, so no merge was performed. No remote
+fetch, GitHub mutation or ledger edit was made. The dispatch snapshot shows all
+nine prerequisite lanes (#2705, #2706, #2707, #2712, #2713, #2719, #2720, #2721,
+#2722) still in flight (blocked/failed/handed-off for review, none merged); the
+develop base is unchanged since the previous round.
+
+The job directory contained **no** driver `check-*.log` files at entry. Every
+result below was executed by this worker at the exact head above; earlier claims
+were not assumed true. Logs: `/tmp/2724-logs-96248/`. This handoff changes only
+this document; no tests were added, so no inventory delta is needed.
+
+### Executed validation at the candidate
+
+| Command (all `uv run`) | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict **BLOCKED**, `admissible=false`, `certified=false`, 9/9 prerequisites `absent`, sha `c173e33f33` |
+| same, `--require-admissible` | expected exit 1: `landed=0/9 missing=A1..A9` |
+| same, `--gate` | expected exit 1 (not CERTIFIED) |
+| `pytest tests/test_external_interaction_certification.py -x -q` | 85 passed |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 858 passed, 76 skipped, 4 xfailed (skips/xfails excluded from positive evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 74 passed, 5075 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | 39 passed |
+| `ruff check .` | PASS |
+| `ruff format --check .` | PASS (7793 files) |
+
+### Independent production-composition observation (scanner not trusted)
+
+- Direct grep over `packages/hive-conductor/backend/routes/` and
+  `packages/maistro-server/src/` found **no** external-interaction route, token
+  parameter or `/external/` path: the A1–A9 composition is genuinely absent at
+  this SHA, so the scanner's 0/9 matches reality.
+- `packages/hive-conductor/backend/main.py:403-408` mounts only member surfaces
+  (auth, credentials, install, providers, chat, hitl, tasks, schedules).
+- `packages/hive-conductor/backend/services/hitl_authorization.py:125-128`
+  requires Workspace membership and raises `HitlAuthorizationDenied` otherwise:
+  the existing HITL door is member-scoped, not the required no-account gateway.
+- `docs/testing/issue-2724-certification-evidence.json` still records
+  `exit_ready: false` with empty claims; it was not edited (no-ledger-edits rule).
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account required; independent branches; restart/replay/race; revoked/forwarded links | **UNVERIFIED / BLOCKED** — no external-human target exists at this SHA (independently observed above); no real-PG/provider positive lifecycle or invitation negatives runnable. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED** — same absent target; internal HITL negatives are not external security certification. |
+| AC3: preserve internal HITL regression | **VERIFIED for the executed internal regressions** at this SHA: 858 durable-run, 74 member-HITL and 39 approval-pin/fail-closed-verdict tests passed; skips excluded. No execution/auth implementation changed. |
+| AC4: publish exact SHA and CI/UAT evidence | Exact locally tested SHA published above; **UNVERIFIED** for hosted CI/UAT and deployed email/Entra/Google provider certification. |
+| Definition of done | **BLOCKED** — no prerequisite production composition to certify; this documentation handoff adds no scheduler, Run/Goal store, event, approval or authorization authority. |
+
+**Re-admission boundary unchanged:** re-admit A10 only once the A1–A9
+production composition is available at a resolved candidate, then execute the
+complete positive/adversarial matrix through real PostgreSQL and both provider
+environments (or documented live certification) with exact-head CI/UAT evidence.
+An unchanged-head retry cannot change this result.
+
+Progress: checked 1 issue; certification done 0; skipped 0 issues; all executed
+commands matched expected outcomes; no unresolved validation errors.
+
+---
+
+## Previous handoff (preserved): candidate cf912aa4b668a1ab83be918a21983f7169e93f38
 
 ### Scope and decision
 
