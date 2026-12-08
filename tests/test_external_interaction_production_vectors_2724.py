@@ -27,8 +27,9 @@ What this deliberately does **not** do:
   (``packages/maistro-server/src/maistro_server/main.py``) — own the
   ``restart``/``race``/``weak_factor`` vectors. Those are listed in
   :data:`BLOCKED_VECTORS` with the owning slice, and no test here passes because
-  of them. A vector that cannot be exercised has no node, which the certification
-  gate reads as a blocker rather than a green row.
+  of them. Strict expected-failure impersonation probes below make the known
+  header-only bypass reproducible, but are not in COVERED_VECTORS and cannot
+  count as certification evidence. Other blocked vectors have no node.
 * It adds no authority. Every request goes through the routes and the canonical
   ``ExternalInteractionGateway``; nothing here mints a session, a ticket, an
   approval or a second store. ``maistro.interactions`` owns non-member access and
@@ -429,6 +430,66 @@ class TestAC1NoAccountRequired:
             json={"data": {"approved": True}},
         )
         assert settle_forwarded.status_code == 404
+
+
+class _UnverifiedContactAccepted(AssertionError):
+    """The known identity-composition gap, not a setup or unrelated HTTP failure."""
+
+
+class TestUnverifiedContactBoundary:
+    """Known failures, excluded from COVERED_VECTORS until verified identity is wired."""
+
+    @pytest.mark.parametrize(
+        ("method", "path", "accepted_status"),
+        [("GET", VIEW_PATH, 200), ("POST", SETTLE_PATH, 201)],
+        ids=["reveal", "settlement"],
+    )
+    @pytest.mark.xfail(
+        strict=True,
+        raises=_UnverifiedContactAccepted,
+        reason="A2/A6 (#2706/#2719): HTTP door trusts an unverified recipient contact header",
+    )
+    async def test_forwarded_link_cannot_impersonate_recipient_by_header(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+        method: str,
+        path: str,
+        accepted_status: int,
+    ) -> None:
+        """Knowing the intended contact is not OIDC authentication or signing proof.
+
+        The older forwarded-link case changes the contact header to the attacker's
+        own address. This attacker instead copies the intended address. No member
+        session, federated exchange or approval assertion is supplied. Run with
+        --runxfail to see both refusal assertions fail on the shipped boundary.
+        Only the known successful HTTP status is an expected failure: broken
+        setup, an unrelated HTTP error or a write on refusal must fail normally.
+        """
+        invite = await _mint(shipped_gateway)
+        headers = _csrf_headers() if method == "POST" else _identity_headers()
+        body = {"json": {"data": {"approved": True}}} if method == "POST" else {}
+
+        # Anti-vacuity control: the route and gateway must refuse a forged token
+        # before the copied-recipient attack can be interpreted as evidence.
+        forged = await client.request(
+            method, path, params={"token": "0" * 16}, headers=headers, **body
+        )
+        assert forged.status_code == 404
+        assert _audit_store(shipped_gateway).settlements == []
+
+        response = await client.request(
+            method, path, params={"token": invite.token}, headers=headers, **body
+        )
+        assert not client.cookies
+        assert "set-cookie" not in response.headers
+        if response.status_code == accepted_status:
+            raise _UnverifiedContactAccepted(
+                f"{method} {path} returned {response.status_code} for a forwarded-token "
+                "holder with only a copied contact header; verified identity is required"
+            )
+        assert response.status_code in {401, 403, 404}
+        assert _audit_store(shipped_gateway).settlements == [], "a refused claim must not settle"
 
 
 class TestAC2AdversarialMatrix:
