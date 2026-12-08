@@ -1,6 +1,118 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 7b5e39098f5f7317fdb97a2da6cd4c2f5de93cca (writer job bca942694ea641e2833cdccba43935f1)
+## Current handoff: candidate 10222e14e382163e95a815060f5bd88985bac05d (writer job f4e815ceafaf49999c807a8511c875b5)
+
+### Why this round changed strategy
+
+Six consecutive cycles on this lane produced no artifact at all — five provider
+abortions (model retired, then an ITPM rate limit) after a last completed round that
+ended `BLOCKED`. Every completed round before this one committed prose: the same
+shipped-composition findings re-derived by hand, plus a `probe-production.py` that
+lived in a job directory outside the repository and nowhere the next round could run
+it. The blocker was always real; the *evidence procedure* was the part that kept
+failing. The smallest independently solvable change was therefore not another
+verification paragraph but the thing the definition of done names and this tree still
+lacked: **executable negative and positive tests in the repo**.
+
+Scope stayed frozen to #2724. Entry HEAD `e49e0e46984fa47c494497174562c1ce6019859a`,
+clean tree, supplied base `a83f69db4c5d97515f49801f10fe554bd5b0c176` — no remote
+enumeration, no merge, no GitHub mutation. Slice 7 of `docs/planning/epic-2703-slices.md`
+still grants A10 no feature scope, so no upstream slice was implemented here and no
+prerequisite claim was softened: `docs/testing/issue-2724-certification-evidence.json`
+keeps `exit_ready: false`, `claims: {}` and `candidate_sha: null`, and no ledger, grant,
+gate or workflow was touched.
+
+### Committed artifact
+
+`tests/test_external_interaction_production_vectors_2724.py` (new, 19 nodes) drives the
+**deployed `maistro_server.main.app` object** — its real router, middleware stack and
+OpenAPI surface — over `httpx.ASGITransport`, with the gateway wired exactly the way
+startup wires it. No dependency override, no test-built app, no second store, nothing
+patched. Nodes are named after the vectors
+`scripts/external_interaction_certification.py::REQUIRED_COVERAGE` declares, because
+`_covers_problems` rejects a closure claim whose cited node does not exist — so these
+are the node ids a future claim cites.
+
+- 11 vectors now have an executable node: `no_account_required`, `replay`,
+  `revoked_link`, `forwarded_link`, `wrong_identity`, `scanner_get`, `payload_change`,
+  `malicious_input`, `cross_tenant`, `internal_hitl_regression` (structural boundary
+  half), `canonical_authority`.
+- 8 vectors are recorded in `BLOCKED_VECTORS` **with the owning slice** and get no
+  node: `independent_branch_progress`, `restart`, `race`, `weak_factor`,
+  `cancellation`, `ci_evidence`, `uat_evidence`, `merged_production_path`. None of them
+  is asserted as passing, and no test asserts that a gap is correct — a test that
+  passed because invites vanish on restart would certify the bug rather than name it.
+- `test_vector_table_matches_the_harness_vocabulary` fails if a declared vector loses
+  its node, or if any harness vector ends up with neither a node nor a blocker, so the
+  table cannot quietly drift from the issue's own AC list.
+- `test_refusals_are_conditional_and_not_a_blanket_failure` is the anti-vacuity
+  control: a door answering 404 to everything would pass every negative vector by
+  accident, so the same token, client and route must answer 200/201 when only the
+  secret is right.
+
+**Mutation check (this suite is not vacuous).** With the identity-binding line
+`packages/maistro-core/src/maistro/interactions/gateway.py:155` temporarily neutered
+(`!= external_identity and False`), the suite failed exactly on the identity vectors —
+`test_forwarded_link_is_answered_as_unknown`,
+`test_wrong_identity_never_distinguishes_itself_from_a_forgery`,
+`test_refusals_are_conditional_and_not_a_blanket_failure` — 3 failed, 16 passed. The
+line was restored byte-for-byte and the suite re-run green (19 passed) before the
+commit; `git status` was clean at commit time. That is a scratch edit inside this
+round, not a product change.
+
+### Independently re-verified production state at this candidate
+
+The blockers are unchanged, and were re-established rather than inherited:
+
+- `grep -rn "authenticate_external_principal|VerifiedExternalPrincipal" packages --include=*.py` outside
+  `*/tests/*` yields **only the declarations** in
+  `packages/hive-conductor/backend/services/oauth_login.py:369,583,590,628` — A2 (#2706,
+  merged into this lane at `7b5e39098f`) ships a verified-principal service with **zero
+  production consumers**, so the interaction door still does not verify anyone.
+- The shipped door still trusts a self-asserted claim:
+  `packages/maistro-server/src/maistro_server/api/interactions.py:353` and `:391` take
+  `X-External-Identity` as the identity, and the gateway compares it as a raw string
+  (`gateway.py:155`).
+- Durability is still process-local: `packages/maistro-server/src/maistro_server/main.py:798`
+  wires `InMemoryInteractionInviteStore`, which this lane's own harness lists in
+  `FORBIDDEN_EVIDENCE_CLASSES` — correctly, and the reason the 19 new nodes cannot and do
+  not certify a production lifecycle.
+- The gate agrees: `scripts/check-external-interaction-certification.py --json` at
+  `10222e14e3` reports `verdict=BLOCKED`, `admissible=false`, `certified=false`,
+  6/9 prerequisites landed, `missing=A2,A5,A9`; `--require-admissible` exits 1.
+
+### Executed evidence at this candidate
+
+No driver `check-*.log` files were present in the job directory at entry, so every
+number below was executed in this worktree.
+
+| Command | Result |
+| --- | --- |
+| `uv run pytest tests/test_external_interaction_production_vectors_2724.py -q` | 19 passed |
+| same suite with `gateway.py:155` neutered (mutation control) | 3 failed, 16 passed — failures are exactly the identity vectors |
+| `uv run pytest tests/test_external_interaction_certification.py -q` | 90 passed (existing harness untouched and still green) |
+| `uv run pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | 969 passed, 76 skipped, 4 xfailed |
+| `uv run pytest packages/hive-conductor/backend/tests/test_google_external_principal.py ...test_entra_oauth_wiring.py ...test_entra_product_wiring.py -q` | 83 passed (mocked provider transport, not live certification) |
+| `uv run python scripts/check-external-interaction-certification.py --json` / `--require-admissible` | exit 0 BLOCKED / exit 1, as expected |
+| `uv run python scripts/check-suite-inventory.py --suite tests/` | PASS after recording `tests/: +19` in `docs/testing/inventory-notes/2724-a10-production-vectors.md` |
+| `uv run ruff check .` / `uv run ruff format --check .` | PASS / 7835 files already formatted |
+
+AC3 is again **VERIFIED for executed regression coverage** (969 durable-run/interaction/
+approval-pin nodes plus the 19 new ones); skips and xfails are excluded from positive
+evidence. AC4 remains partially proven: an exact locally validated SHA is published
+here, hosted CI/UAT is **UNVERIFIED** from an isolated worktree.
+
+Next: A2 (#2706), A5 (#2707) and A9 (#2722) must actually land, and the verified
+principal plus a durable `InteractionInviteStore` implementation must be wired into the
+shipping composition. When they do, the 11 nodes here are already citable, and the 8
+`BLOCKED_VECTORS` entries are the exact list a real-PG/provider run must convert into
+nodes before `exit_ready` can be set — gate marker counts alone remain insufficient.
+
+Progress: checked 1 issue; certification still BLOCKED; 1 committed artifact (19
+executable vectors + inventory note); 0 upstream slices implemented; 0 gates, ledgers,
+grants or workflows changed; 0 uncommitted files.
+
+## Previous handoff (preserved): candidate 7b5e39098f5f7317fdb97a2da6cd4c2f5de93cca (writer job bca942694ea641e2833cdccba43935f1)
 
 ### Frozen scope and prerequisite synchronization
 
