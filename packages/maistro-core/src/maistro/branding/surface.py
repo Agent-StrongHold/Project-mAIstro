@@ -1,0 +1,527 @@
+"""Projecting a policy onto the restricted surface — the enforcement point (#2716).
+
+The "restricted surface" is the payload a person is shown when they are asked
+to decide: the human pause on a canonical Run today (``GET /v1/hitl/...``), and
+the external resolution/receipt surface when epic #2703's contract lands. It is
+*restricted* in one specific sense: nothing may be advertised on it, and
+nothing on it may claim an identity the server did not resolve.
+
+Why a projection rather than a template filter. The payload a node pauses with
+is authored upstream — by an agent, a graph author, or a connector — and by the
+time it reaches a person it *is* the thing they read as "what am I approving,
+and who is asking?". So the seam that maps canonical state onto the
+human-facing shape is where the decision belongs, and it has to be made from
+server-held state: the resolved
+:class:`~maistro.branding.policy.TenantBrandingPolicy`, plus the server's own
+view of who holds the decision — never from a field of the payload.
+
+Two guarantees, and the shapes here are what make them structural:
+
+* **Promotion is never rendered, and never gates.** Content is classified by
+  *key and marker*, never by prose: rewriting a person's question would itself
+  gate the resolution. :data:`RESOLUTION_FIELDS` are the surface's own
+  resolution frame and no rule in this module can drop them at the top level,
+  so a payload that spells a load-bearing key like a marketing word is still
+  answerable ("never gate a transactional interaction", #2704). Everything else
+  promotional simply does not appear.
+* **Identity is stamped, not accepted.** Every key in the server's namespace
+  (``_``-prefixed) and every approver/tenant/brand claim is dropped, and the
+  projection then writes the one ``_branding`` block it resolved from policy.
+  There is no path by which payload content changes what a surface says about
+  who approves, whose tenant it is, or whether the platform's mark appears.
+"""
+
+from __future__ import annotations
+
+import unicodedata
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import Any
+
+from maistro.branding.policy import (
+    BrandingPolicyError,
+    TenantBrandingPolicy,
+    clean_display_name,
+    normalize_identity,
+    visible_token,
+)
+
+#: The server's own namespace on a projected surface. A payload cannot write
+#: it; the projection writes it last. Mirrors the HITL door's ``_pause`` rule,
+#: which exists for the same reason: a responder must not name the state it is
+#: answering (#244).
+BRANDING_FIELD = "_branding"
+
+#: How deep the projection walks before it stops. A payload is bounded
+#: elsewhere, but a surface projector is not the place to speculate about
+#: unbounded recursion: past this depth, content is dropped and reported.
+MAX_SURFACE_DEPTH = 8
+
+#: Field names the surface resolves *on*. They are protected from the promotion
+#: and identity rules at the top level: an approval whose binding key happened
+#: to be spelled like a marketing word still has to be answerable.
+RESOLUTION_FIELDS: frozenset[str] = frozenset(
+    {
+        "answer",
+        "answers",
+        "approval_request_id",
+        "approver_id",
+        "approver_principal_id",
+        "capability",
+        "choices",
+        "deadline",
+        "details",
+        "document",
+        "draft",
+        "expected_approval_request_id",
+        "expires_at",
+        "instructions",
+        "node_id",
+        "options",
+        "paused_reason",
+        "payload",
+        "project_id",
+        "question",
+        "reason",
+        "requested_capability",
+        "reviewer_id",
+        "reviewer_principal_id",
+        "run_id",
+        "subject",
+        "summary",
+        "title",
+    }
+)
+
+#: Word segments that mean "this exists to sell something". Matched against
+#: normalized key segments, so ``trial_offer`` and ``upsellBanner`` are caught
+#: while ``options`` is not.
+PROMOTION_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "ad",
+        "ads",
+        "advertisement",
+        "affiliate",
+        "banner",
+        "campaign",
+        "cta",
+        "deal",
+        "discount",
+        "marketing",
+        "offer",
+        "promo",
+        "promotion",
+        "promotional",
+        "referral",
+        "sale",
+        "sponsor",
+        "sponsorship",
+        "trial",
+        "upsell",
+    }
+)
+
+#: Whole-word identity claims a payload is never allowed to make about the
+#: surface: who it is from, who decides, whose tenant it is, who brands it.
+IDENTITY_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "approver",
+        "as_tenant",
+        "author",
+        "brand",
+        "branded",
+        "branding",
+        "company",
+        "display_name",
+        "from",
+        "impersonate",
+        "logo",
+        "made_with",
+        "merchant",
+        "official",
+        "organization",
+        "powered",
+        "reviewer",
+        "sender",
+        "signer",
+        "signoff",
+        "support",
+        "tenant",
+        "verified",
+        "white_label",
+        "workspace",
+    }
+)
+
+#: A claim spelled with no separator (``brandingUrl``, ``poweredBy``) still has
+#: to be seen. These are long and unambiguous enough to match as substrings.
+_STRONG_PROMOTION_TOKENS: frozenset[str] = frozenset(
+    {
+        "advert",
+        "banner",
+        "campaign",
+        "discount",
+        "offer",
+        "promo",
+        "promotion",
+        "referral",
+        "sponsor",
+        "trial",
+        "upsell",
+    }
+)
+
+_STRONG_IDENTITY_TOKENS: frozenset[str] = frozenset(
+    {"approver", "branding", "impersonate", "logo", "powered", "reviewer", "tenantname", "white"}
+)
+
+#: Keys whose *value* is a display name — a costume even when the surrounding
+#: name is innocuous, but only in combination (``title`` alone is a heading).
+_IDENTITY_LEAF_NAMES: frozenset[str] = frozenset({"contact", "label", "name", "signature"})
+
+#: Keys that scope a payload to a tenant. Kept only when they name the policy's
+#: own tenant, so one tenant's stored payload cannot label itself another's.
+_TENANT_SCOPE_NAMES: frozenset[str] = frozenset(
+    {"account_id", "org_id", "organization_id", "tenant", "tenant_id", "workspace_id"}
+)
+
+#: A block may declare what it is: ``{"kind": "promo_banner"}``,
+#: ``{"sponsored": true}``. Honoured in the drop direction only.
+_BLOCK_KIND_NAMES: frozenset[str] = frozenset(
+    {"block_kind", "block_type", "content_kind", "content_type", "kind", "type"}
+)
+
+#: Boolean "this is an ad" flags.
+_PROMOTION_FLAG_NAMES: frozenset[str] = frozenset(
+    {"is_ad", "is_promo", "is_promotion", "is_sponsored", "is_upsell", "promotional", "sponsored"}
+)
+
+#: Key segments naming a link, checked for a scheme no untrusted payload may
+#: hand to a renderer.
+_LINK_SEGMENTS: frozenset[str] = frozenset(
+    {"avatar", "href", "icon", "image", "link", "src", "uri", "url"}
+)
+
+_UNSAFE_LINK_PREFIXES = ("javascript:", "data:", "vbscript:", "file:")
+
+#: The projection's "drop this value" marker — distinct from a legitimate empty
+#: mapping that survived.
+_DROP: Any = object()
+
+
+class SurfaceViolationCode(StrEnum):
+    """Why the projection dropped something. Reported, never silently applied."""
+
+    PROMOTIONAL = "promotional"
+    IDENTITY_CLAIM = "identity_claim"
+    FOREIGN_TENANT = "foreign_tenant"
+    UNSAFE_LINK = "unsafe_link"
+    DEPTH_LIMIT = "depth_limit"
+
+
+@dataclass(frozen=True)
+class SurfaceViolation:
+    """One dropped piece of a surface, with the path it was dropped from.
+
+    Deliberately value-free: what got scrubbed is often exactly what must not be
+    copied into a log a different audience can read, and the door's audit row is
+    built from these three fields and nothing else.
+    """
+
+    path: str
+    key: str
+    code: SurfaceViolationCode
+
+
+@dataclass(frozen=True)
+class DecisionAuthority:
+    """Who the server says holds the decision — never what the payload claims.
+
+    Built by the caller from canonical state (the bound reviewer on a pause,
+    the acting principal on a receipt). A ``label`` here is trusted because it
+    was resolved, not because it was well-formed: that is the whole difference
+    between this field and an ``approver_display_name`` in a payload.
+    """
+
+    principal_id: str
+    label: str | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self, "principal_id", visible_token(self.principal_id, field="principal_id")
+        )
+        if self.label is not None:
+            try:
+                object.__setattr__(self, "label", clean_display_name(self.label, field="label"))
+            except BrandingPolicyError:
+                # A canonical record with an unusable display name still names
+                # its principal: the id is the honest half, so the label goes.
+                object.__setattr__(self, "label", None)
+
+    def block(self) -> dict[str, str | None]:
+        """The identity block the surface renders for the decision holder."""
+        return {"principal_id": self.principal_id, "label": self.label}
+
+
+@dataclass(frozen=True)
+class RestrictedSurface:
+    """The projected, human-facing payload plus what was refused.
+
+    Keys are stringified on the way out: a surface is a document someone
+    renders, and a payload that arrives with a tuple for a key has no business
+    being shown to a person deciding on a Run.
+    """
+
+    payload: dict[str, Any]
+    violations: tuple[SurfaceViolation, ...]
+
+
+def key_segments(value: str) -> list[str]:
+    """The word segments of a key, camel/snake/kebab-insensitive and folded.
+
+    ``"Trial Offer"``, ``"trial_offer"``, ``"trialOffer"`` and ``"TRIAL-OFFER"``
+    all yield ``["trial", "offer"]``; the classification rules are only as good
+    as this normalization, which is why it is exported and pinned directly.
+    """
+    text = unicodedata.normalize("NFKC", str(value))
+    segments: list[str] = []
+    current: list[str] = []
+    for index, char in enumerate(text):
+        if not char.isalnum():
+            if current:
+                segments.append("".join(current).casefold())
+                current = []
+            continue
+        previous = text[index - 1] if index else ""
+        if char.isupper() and (previous.islower() or previous.isdigit()) and current:
+            segments.append("".join(current).casefold())
+            current = []
+        current.append(char)
+    if current:
+        segments.append("".join(current).casefold())
+    return segments
+
+
+def normalized_key(value: str) -> str:
+    """The canonical comparison form of a key: ``"trialOffer"`` -> ``"trial_offer"``."""
+    return "_".join(key_segments(value))
+
+
+def _claims_identity(key: str, segments: frozenset[str]) -> bool:
+    """True when a key asserts who the surface is from, for, or of.
+
+    The server's namespace is handled by the caller before this: ``_branding``
+    and ``_pause`` are spelled, not normalized, and normalization folds the
+    leading underscore away.
+    """
+    if segments & IDENTITY_SEGMENTS:
+        return True
+    if any(token in key for token in _STRONG_IDENTITY_TOKENS):
+        return True
+    return bool(segments & _IDENTITY_LEAF_NAMES) and len(segments) > 1
+
+
+def _is_promotional(key: str, segments: frozenset[str]) -> bool:
+    if segments & PROMOTION_SEGMENTS:
+        return True
+    return any(token in key for token in _STRONG_PROMOTION_TOKENS)
+
+
+def _carries_copy(value: Any) -> bool:
+    """Whether a value can actually render a sentence someone is sold on.
+
+    A promotional-looking key holding a number or a flag is a datum, not an
+    advert: dropping ``trial_period_days: 30`` from an approval would gate the
+    transaction on a naming coincidence, which is the failure #2704 names. A
+    string, a block, or a list can all *say* something, so those go.
+    """
+    if isinstance(value, (bytes, bytearray)):
+        return False
+    if isinstance(value, str):
+        return bool(value.strip())
+    return isinstance(value, (Mapping, Sequence))
+
+
+def _is_unsafe_link(segments: frozenset[str], value: Any) -> bool:
+    if not segments & _LINK_SEGMENTS or not isinstance(value, str):
+        return False
+    probe = unicodedata.normalize("NFKC", value).strip().casefold()
+    return probe.startswith(_UNSAFE_LINK_PREFIXES)
+
+
+def _declares_promotion(mapping: Mapping[Any, Any]) -> bool:
+    """Whether a block says of itself that it exists to sell something."""
+    for name, value in mapping.items():
+        key = normalized_key(str(name))
+        if key in _BLOCK_KIND_NAMES and isinstance(value, str):
+            if normalize_identity(value) in {
+                "ad",
+                "offer",
+                "promo",
+                "promotion",
+                "promotional",
+                "sponsor",
+            }:
+                return True
+            if _segments_of(value) & PROMOTION_SEGMENTS:
+                return True
+        elif key in _PROMOTION_FLAG_NAMES and value is True:
+            return True
+    return False
+
+
+def _segments_of(value: str) -> frozenset[str]:
+    return frozenset(key_segments(value))
+
+
+def _project_value(
+    value: Any,
+    *,
+    policy: TenantBrandingPolicy,
+    path: str,
+    depth: int,
+    violations: list[SurfaceViolation],
+    protected: bool,
+) -> Any:
+    """One payload value, or :data:`_DROP` when the surface must not carry it."""
+    if depth > MAX_SURFACE_DEPTH:
+        violations.append(
+            SurfaceViolation(path=path, key="depth", code=SurfaceViolationCode.DEPTH_LIMIT)
+        )
+        return _DROP
+    if isinstance(value, Mapping):
+        if not protected and _declares_promotion(value):
+            violations.append(
+                SurfaceViolation(
+                    path=path, key=path.rsplit(".", 1)[-1], code=SurfaceViolationCode.PROMOTIONAL
+                )
+            )
+            return _DROP
+        return _project_mapping(value, policy=policy, path=path, depth=depth, violations=violations)
+    if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
+        return value
+    projected: list[Any] = []
+    for index, item in enumerate(value):
+        result = _project_value(
+            item,
+            policy=policy,
+            path=f"{path}[{index}]",
+            depth=depth + 1,
+            violations=violations,
+            protected=False,
+        )
+        if result is not _DROP:
+            projected.append(result)
+    return projected
+
+
+def _project_mapping(
+    mapping: Mapping[Any, Any],
+    *,
+    policy: TenantBrandingPolicy,
+    path: str,
+    depth: int,
+    violations: list[SurfaceViolation],
+) -> dict[str, Any]:
+    """Project one mapping's entries, recording every refusal."""
+    out: dict[str, Any] = {}
+    for key, value in mapping.items():
+        name = str(key)
+        normalized = normalized_key(name)
+        segments = _segments_of(name)
+        child_path = f"{path}.{name}" if path else name
+        if name.startswith("_"):
+            # The server's namespace. Whatever it is called, a payload writing
+            # an underscore-prefixed key is writing the surface's own identity
+            # or execution state, which is the claim AC-3 refuses.
+            violations.append(
+                SurfaceViolation(
+                    path=child_path, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM
+                )
+            )
+            continue
+        protected = depth == 0 and normalized in RESOLUTION_FIELDS
+        if not protected:
+            if normalized in _TENANT_SCOPE_NAMES:
+                # Scoped before the identity rule: `workspace_id` is the
+                # surface's own tenancy claim, and it is only honest when it
+                # names the tenant the policy was resolved for.
+                if str(value).strip() == policy.tenant_id:
+                    out[name] = value
+                    continue
+                violations.append(
+                    SurfaceViolation(
+                        path=child_path, key=name, code=SurfaceViolationCode.FOREIGN_TENANT
+                    )
+                )
+                continue
+            if _claims_identity(normalized, segments):
+                violations.append(
+                    SurfaceViolation(
+                        path=child_path, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM
+                    )
+                )
+                continue
+            if _is_promotional(normalized, segments) and _carries_copy(value):
+                violations.append(
+                    SurfaceViolation(
+                        path=child_path, key=name, code=SurfaceViolationCode.PROMOTIONAL
+                    )
+                )
+                continue
+        if _is_unsafe_link(segments, value):
+            violations.append(
+                SurfaceViolation(path=child_path, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
+            )
+            continue
+        projected = _project_value(
+            value,
+            policy=policy,
+            path=child_path,
+            depth=depth + 1,
+            violations=violations,
+            protected=protected,
+        )
+        if projected is not _DROP:
+            out[name] = projected
+    return out
+
+
+def project_restricted_surface(
+    policy: TenantBrandingPolicy,
+    payload: Mapping[Any, Any],
+    *,
+    authority: DecisionAuthority | None = None,
+) -> RestrictedSurface:
+    """Render one tenant's restricted surface from a payload it cannot steer.
+
+    The projection is total: no payload makes it raise, and no payload makes it
+    withhold the surface's own resolution frame. It cannot *add* promotion
+    either — the ``_branding`` block it stamps is the only identity a surface
+    may state, and ``adoption_surface`` says where the *next* surface (the
+    post-resolution receipt, #2725) may offer, never here.
+    """
+    violations: list[SurfaceViolation] = []
+    if policy.allows_promotion_on_restricted_surface:  # pragma: no cover - reviewed set is empty
+        # AC-2 is not a knob. Reaching this line means a mode was added to
+        # RESTRICTED_SURFACE_PROMOTION_MODES; the projector refuses rather than
+        # advertising on a surface where a person is deciding.
+        raise BrandingPolicyError(
+            "the restricted resolution surface renders no promotion in any mode"
+        )
+    projected = _project_mapping(payload, policy=policy, path="", depth=0, violations=violations)
+    projected[BRANDING_FIELD] = {
+        "mode": policy.mode.value,
+        "tenant_id": policy.tenant_id,
+        "tenant_display_name": policy.tenant_display_name,
+        # Honest attribution: the surface says whether the name it prints is
+        # the canonical record or a configured alias (AC-3).
+        "tenant_display_name_is_alias": policy.display_name_is_alias,
+        "platform_mark": policy.platform_mark,
+        "logo_url": policy.logo_url,
+        "adoption_surface": "post_resolution" if policy.adoption_offers_allowed else "none",
+        "promotion_on_this_surface": "never",
+        "decision_authority": authority.block() if authority is not None else None,
+    }
+    return RestrictedSurface(payload=projected, violations=tuple(violations))

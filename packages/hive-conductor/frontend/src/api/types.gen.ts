@@ -5104,6 +5104,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Branding
+         * @description The branding policy this Workspace's surfaces are rendered under.
+         */
+        get: operations["get_workspace_branding_v1_workspaces__workspace_id__branding_get"];
+        /**
+         * Put Workspace Branding
+         * @description Declare a Workspace's branding posture; the server decides what it means.
+         *
+         *     Owner-only, like every other presentation mutation here. The response is
+         *     the resolved policy: a declaration that a mode cannot honour is a 422 with
+         *     the reason, never a silently narrowed record.
+         */
+        put: operations["put_workspace_branding_v1_workspaces__workspace_id__branding_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/composition/modules": {
         parameters: {
             query?: never;
@@ -8905,6 +8933,49 @@ export interface components {
             persona_template_id: string;
             /** Workspace Agent Id */
             workspace_agent_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * WorkspaceBrandingBody
+         * @description What a tenant may ask its outward surfaces to look like (#2716).
+         *
+         *     ``extra="forbid"`` is deliberate: a body naming a knob this contract does
+         *     not have -- ``gate_answer_on_trial``, ``approver_display_name`` -- is
+         *     refused at the door instead of being stored and interpreted later.
+         */
+        WorkspaceBrandingBody: {
+            /** Adoption Offers Enabled */
+            adoption_offers_enabled?: boolean | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+        };
+        /**
+         * WorkspaceBrandingResponse
+         * @description The *effective* policy the server will enforce, not what was requested.
+         *
+         *     The difference is the product: ``promotion_on_restricted_surface`` is
+         *     ``false`` for every Workspace in every mode (AC-2), and a ``standard``
+         *     tenant sees the canonical name even when it asked for an alias, because
+         *     the mode decides identity claims (AC-3).
+         */
+        WorkspaceBrandingResponse: {
+            /** Adoption Offers Allowed */
+            adoption_offers_allowed: boolean;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+            /** Promotion On Restricted Surface */
+            promotion_on_restricted_surface: boolean;
+            /** Shows Platform Mark */
+            shows_platform_mark: boolean;
+            /** Tenant Display Name */
+            tenant_display_name: string;
             /** Workspace Id */
             workspace_id: string;
         };
@@ -18256,6 +18327,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_branding_v1_workspaces__workspace_id__branding_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workspace_branding_v1_workspaces__workspace_id__branding_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceBrandingBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
                 };
             };
             /** @description Validation Error */

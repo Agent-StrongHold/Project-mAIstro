@@ -1,0 +1,324 @@
+"""The restricted surface projection: no promotion, no borrowed identity (#2716).
+
+AC-2 and AC-3, executable. Everything here is written as "something tries to
+get promotion or an identity onto the surface, and does not", because a filter
+that is never attacked proves nothing.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from maistro.branding.policy import (
+    BrandingMode,
+    BrandingPolicyError,
+    default_policy,
+    resolve_tenant_branding_policy,
+)
+from maistro.branding.surface import (
+    BRANDING_FIELD,
+    MAX_SURFACE_DEPTH,
+    RESOLUTION_FIELDS,
+    DecisionAuthority,
+    SurfaceViolationCode,
+    key_segments,
+    normalized_key,
+    project_restricted_surface,
+)
+
+POLICY = default_policy("ws-acme", "Acme Studio")
+
+
+def _codes(surface: Any) -> set[str]:
+    return {violation.code.value for violation in surface.violations}
+
+
+def _walk_keys(payload: Any) -> set[str]:
+    """Every key anywhere under a projected payload, excluding the server block."""
+    found: set[str] = set()
+    stack: list[Any] = [payload]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key == BRANDING_FIELD:
+                    continue
+                found.add(str(key))
+                stack.append(value)
+        elif isinstance(node, (list, tuple)):
+            stack.extend(node)
+    return found
+
+
+def test_promotional_content_never_reaches_the_surface() -> None:
+    payload = {
+        "question": "Ship release 2.4?",
+        "trial_offer": {"label": "Start your free 30-day trial"},
+        "upsell_banner": "Upgrade to keep this workspace",
+        "referral_code": "ACME20",
+        "sponsor_banners": ["https://cdn.sponsor.test/a.png"],
+        "special_discount": "50% off Maistro Pro",
+    }
+    surface = project_restricted_surface(POLICY, payload)
+
+    assert surface.payload["question"] == "Ship release 2.4?"
+    assert _walk_keys(surface.payload).isdisjoint(payload.keys() - {"question"})
+    assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+@pytest.mark.parametrize("mode", list(BrandingMode))
+def test_no_mode_leaves_promotion_on_the_surface(mode: BrandingMode) -> None:
+    """AC-2 across the whole matrix: the resolution surface is never an advert."""
+    policy = resolve_tenant_branding_policy(
+        tenant_id="ws-acme",
+        tenant_display_name="Acme Studio",
+        declaration={"mode": mode.value},
+    )
+    surface = project_restricted_surface(
+        policy,
+        {
+            "question": "Approve?",
+            "promo": {"cta": "Sign up"},
+            "blocks": [
+                {"kind": "transactional", "text": "deletes 4 rows"},
+                {"kind": "promo_banner", "text": "free trial"},
+                {"sponsored": True, "text": "partner deal"},
+            ],
+        },
+    )
+    keys = _walk_keys(surface.payload)
+    assert {"promo", "cta", "free trial", "Sign up"}.isdisjoint(keys)
+    assert SurfaceViolationCode.PROMOTIONAL.value in _codes(surface)
+    assert surface.payload["question"] == "Approve?"
+
+
+def test_a_transactional_block_survives_its_promotional_neighbour() -> None:
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "details": {
+                "changes": [{"kind": "transactional", "text": "rotate the key"}],
+                "campaign": {"kind": "promo", "text": "renew now"},
+            }
+        },
+    )
+    assert surface.payload["details"]["changes"] == [
+        {"kind": "transactional", "text": "rotate the key"}
+    ]
+    assert "campaign" not in surface.payload["details"]
+
+
+def test_prose_is_never_rewritten() -> None:
+    """Classification is structural. Editing a person's question would itself
+    gate the resolution, which #2704 forbids more than it forbids an advert."""
+    payload = {"question": "Approve the free-trial discount campaign?"}
+    surface = project_restricted_surface(POLICY, payload)
+    assert surface.payload["question"] == payload["question"]
+    assert surface.violations == ()
+
+
+def test_a_datum_named_like_a_promotion_still_reaches_the_approver() -> None:
+    """Never gate the transaction: a numeric field is not marketing copy."""
+    surface = project_restricted_surface(
+        POLICY,
+        {"params": {"trial_period_days": 30, "offer_amount": 0, "banner_rotation": True}},
+    )
+    assert surface.payload["params"]["trial_period_days"] == 30
+    assert surface.violations == ()
+
+
+def test_a_number_is_data_but_a_sentence_about_the_same_thing_is_not() -> None:
+    numeric = project_restricted_surface(POLICY, {"trial_days": 30})
+    prose = project_restricted_surface(POLICY, {"trial_days": "30 days free, claim now!"})
+    assert numeric.payload["trial_days"] == 30
+    assert numeric.violations == ()
+    assert "trial_days" not in prose.payload
+    assert _codes(prose) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+def test_the_resolution_frame_cannot_be_dropped_by_its_own_spelling() -> None:
+    """Every protected field survives, whatever else the payload claims."""
+    payload: dict[str, Any] = {name: {"nested": True} for name in sorted(RESOLUTION_FIELDS)}
+    payload["branding"] = {"approver_display_name": "Maistro Admin"}
+    surface = project_restricted_surface(POLICY, payload)
+    for name in RESOLUTION_FIELDS:
+        assert name in surface.payload
+
+
+def test_identity_claims_are_dropped_at_every_depth() -> None:
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "question": "Approve?",
+            "branding": {"logo": "https://cdn.acme.test/x.png"},
+            "approver_display_name": "Workspace Owner",
+            "poweredBy": "Maistro Enterprise",
+            "details": {"tenant_name": "Acme Global", "reviewer_label": "security"},
+        },
+    )
+    keys = _walk_keys(surface.payload)
+    assert {
+        "branding",
+        "approver_display_name",
+        "poweredBy",
+        "tenant_name",
+        "reviewer_label",
+    } & keys == set()
+    assert _codes(surface) == {SurfaceViolationCode.IDENTITY_CLAIM.value}
+    assert surface.payload["question"] == "Approve?"
+
+
+def test_the_server_stamps_the_one_identity_block() -> None:
+    authority = DecisionAuthority(principal_id="user-42", label="Ops Owner")
+    surface = project_restricted_surface(POLICY, {"question": "Approve?"}, authority=authority)
+    block = surface.payload[BRANDING_FIELD]
+    assert block["mode"] == "standard"
+    assert block["tenant_id"] == "ws-acme"
+    assert block["tenant_display_name"] == "Acme Studio"
+    assert block["platform_mark"] == {"name": "Maistro"}
+    assert block["decision_authority"] == {"principal_id": "user-42", "label": "Ops Owner"}
+    assert block["promotion_on_this_surface"] == "never"
+
+
+def test_white_label_removes_the_platform_mark_and_transactional_only_the_offer() -> None:
+    white = resolve_tenant_branding_policy(
+        tenant_id="ws-acme",
+        tenant_display_name="Acme Studio",
+        declaration={
+            "mode": "white_label",
+            "display_name": "Acme",
+            "logo_url": "https://a.test/l.png",
+        },
+    )
+    surface = project_restricted_surface(white, {"question": "Approve?"})
+    block = surface.payload[BRANDING_FIELD]
+    assert block["platform_mark"] is None
+    assert block["tenant_display_name"] == "Acme"
+    assert block["logo_url"] == "https://a.test/l.png"
+
+    strict = resolve_tenant_branding_policy(
+        tenant_id="ws-acme",
+        tenant_display_name="Acme Studio",
+        declaration={"mode": "transactional_only"},
+    )
+    strict_block = project_restricted_surface(strict, {"question": "Approve?"}).payload[
+        BRANDING_FIELD
+    ]
+    assert strict_block["platform_mark"] is None
+    assert strict_block["adoption_surface"] == "none"
+
+
+def test_the_offer_signal_points_off_this_surface_only() -> None:
+    block = project_restricted_surface(POLICY, {}).payload[BRANDING_FIELD]
+    assert block["adoption_surface"] == "post_resolution"
+    assert block["promotion_on_this_surface"] == "never"
+
+
+def test_a_payload_cannot_write_the_server_namespace() -> None:
+    surface = project_restricted_surface(
+        POLICY,
+        {"question": "Approve?", BRANDING_FIELD: {"tenant_id": "ws-victim"}, "_pause": {"x": 1}},
+    )
+    assert surface.payload[BRANDING_FIELD]["tenant_id"] == "ws-acme"
+    assert "_pause" not in surface.payload
+    assert _codes(surface) == {SurfaceViolationCode.IDENTITY_CLAIM.value}
+
+
+def test_a_foreign_tenant_scope_is_refused_and_ones_own_is_kept() -> None:
+    """AC-4: one tenant's stored payload cannot label itself another's."""
+    foreign = project_restricted_surface(
+        POLICY, {"question": "Approve?", "workspace_id": "ws-other", "org_id": "ws-acme"}
+    )
+    assert foreign.payload["org_id"] == "ws-acme"
+    assert "workspace_id" not in foreign.payload
+    assert SurfaceViolationCode.FOREIGN_TENANT.value in _codes(foreign)
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["javascript:alert(1)", "data:text/html,<script>", "vbscript:msgbox(1)", "file:///etc/passwd"],
+)
+def test_a_link_that_is_not_a_link_is_dropped(value: str) -> None:
+    surface = project_restricted_surface(POLICY, {"question": "Approve?", "details_href": value})
+    assert "details_href" not in surface.payload
+    assert _codes(surface) == {SurfaceViolationCode.UNSAFE_LINK.value}
+
+
+def test_an_https_asset_link_survives() -> None:
+    surface = project_restricted_surface(
+        POLICY, {"question": "Approve?", "attachment_url": "https://files.acme.test/log.pdf"}
+    )
+    assert surface.payload["attachment_url"] == "https://files.acme.test/log.pdf"
+    assert surface.violations == ()
+
+
+def test_the_walk_is_bounded_and_reports_the_cut() -> None:
+    deep: dict[str, Any] = {"leaf": "value"}
+    for _ in range(MAX_SURFACE_DEPTH + 4):
+        deep = {"inner": deep}
+    surface = project_restricted_surface(POLICY, {"question": "Approve?", "draft": deep})
+    assert surface.payload["question"] == "Approve?"
+    assert SurfaceViolationCode.DEPTH_LIMIT.value in _codes(surface)
+
+
+def test_a_wholly_promotional_payload_still_resolves() -> None:
+    """Degenerate path: nothing here may withhold the surface itself."""
+    surface = project_restricted_surface(POLICY, {"trial_offer": "sign up", "promo": "buy"})
+    assert surface.payload[BRANDING_FIELD]["tenant_id"] == "ws-acme"
+    assert BRANDING_FIELD in surface.payload
+
+
+def test_odd_payloads_never_raise() -> None:
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            7: "numeric key",
+            b"bytes": b"raw",
+            "tuple": (1, 2, {"trial": "sign up"}),
+            "none": None,
+            "true": True,
+        },
+    )
+    assert surface.payload["7"] == "numeric key"
+    assert surface.payload["tuple"] == [1, 2, {}]
+    assert surface.payload["none"] is None
+    assert surface.payload["true"] is True
+    assert SurfaceViolationCode.PROMOTIONAL.value in _codes(surface)
+
+
+def test_violations_are_reported_without_repeating_the_value() -> None:
+    surface = project_restricted_surface(POLICY, {"trial_offer": "SECRET-PROMO-COPY"})
+    detail = [{"path": v.path, "key": v.key, "code": v.code.value} for v in surface.violations]
+    assert detail == [{"path": "trial_offer", "key": "trial_offer", "code": "promotional"}]
+    assert "SECRET-PROMO-COPY" not in repr(detail)
+
+
+def test_an_unbound_authority_claims_nothing() -> None:
+    surface = project_restricted_surface(POLICY, {"question": "Approve?"})
+    assert surface.payload[BRANDING_FIELD]["decision_authority"] is None
+
+
+def test_an_authority_label_the_contract_will_not_print_keeps_the_principal() -> None:
+    authority = DecisionAuthority(principal_id="user-1", label="line1\nline2")
+    assert authority.block() == {"principal_id": "user-1", "label": None}
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\u200b"])
+def test_an_authority_needs_a_real_principal(blank: str) -> None:
+    with pytest.raises(BrandingPolicyError):
+        DecisionAuthority(principal_id=blank)
+
+
+def test_key_normalization_is_the_base_of_every_rule() -> None:
+    assert key_segments("TrialOffer") == ["trial", "offer"]
+    assert key_segments("SPECIAL-Discount") == ["special", "discount"]
+    assert key_segments("trial_offer") == ["trial", "offer"]
+    assert normalized_key("poweredBy") == "powered_by"
+
+
+def test_an_empty_payload_still_produces_a_branded_surface() -> None:
+    surface = project_restricted_surface(POLICY, {})
+    assert list(surface.payload) == [BRANDING_FIELD]
+    assert surface.violations == ()

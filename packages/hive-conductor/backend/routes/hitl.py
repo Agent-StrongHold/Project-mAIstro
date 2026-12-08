@@ -40,12 +40,19 @@ from services.hitl_authorization import (
     authorized_project_ids,
 )
 from services.request_principal import request_principal, require_actor_id, require_principal
+from services.tenant_branding import resolve_branding_policy
 from services.workspace_authority import (
     hitl_membership_mutation_lock,
     is_member,
     list_workspace_ids_for_user,
 )
 
+from maistro.branding import (
+    BrandingPolicyError,
+    DecisionAuthority,
+    TenantBrandingPolicy,
+    project_restricted_surface,
+)
 from maistro.capabilities.approval_store import ApprovalStatus, DurableApproval
 from maistro.graph.durable_runs import (
     HitlAuthorization,
@@ -513,6 +520,69 @@ def _pending_items(record: Any) -> list[PendingHumanWork]:
     return items
 
 
+def _decision_authority(record: Any, node_id: str) -> DecisionAuthority | None:
+    """The principal the *record* says holds this decision, if any.
+
+    Read from canonical pause metadata, never from the payload being projected:
+    the surface states who decides because the server resolved it, and a node
+    that writes `approver_display_name` into its own pause is answered by AC-3
+    (that claim is dropped, and this block stays whatever the record says).
+    An unbound pause claims no authority at all, which is the honest answer.
+    """
+    reviewer = _intended_reviewer(record, node_id)
+    if not reviewer:
+        return None
+    try:
+        return DecisionAuthority(principal_id=reviewer)
+    except BrandingPolicyError:
+        # A canonical record naming an unprintable principal: state nothing
+        # rather than render something unverifiable.
+        return None
+
+
+async def disclose_pending_items(
+    record: Any,
+    *,
+    policies: dict[str, TenantBrandingPolicy],
+    principal: str,
+) -> list[PendingHumanWork]:
+    """The pending items of one record as a restricted surface (#2716).
+
+    This is the door's own enforcement point: canonical pause state is mapped
+    onto the human-facing shape and then projected through the tenant's
+    branding policy, so promotion cannot be shown on a surface someone
+    decides on and no payload content can state who the tenant or the
+    approver is. Refusals are audited, and the resolution itself is never
+    withheld -- a payload that fails the projection comes back scrubbed, not
+    empty and not an error, because gating a transaction on branding would be
+    the failure the epic names (#2704).
+    """
+    workspace_id = record.run.workspace_id
+    policy = policies.get(workspace_id)
+    if policy is None:
+        policy = await resolve_branding_policy(workspace_id)
+        policies[workspace_id] = policy
+    items: list[PendingHumanWork] = []
+    for item in _pending_items(record):
+        authority = _decision_authority(record, item.node_id)
+        surface = project_restricted_surface(policy, item.payload, authority=authority)
+        if surface.violations:
+            log_audit(
+                "hitl_restricted_surface_scrubbed",
+                principal,
+                target=f"{item.run_id}/{item.node_id}",
+                detail={
+                    "violations": [
+                        {"path": v.path, "key": v.key, "code": v.code.value}
+                        for v in surface.violations
+                    ]
+                },
+                severity="warning",
+            )
+        items.append(item.model_copy(update={"payload": surface.payload}))
+    return items
+
+
 async def _collect_pending_items_for_scope(
     store: Any,
     authorization: HitlAuthorization,
@@ -521,6 +591,8 @@ async def _collect_pending_items_for_scope(
     project_id: str,
     items: list[PendingHumanWork],
     bounded_limit: int,
+    policies: dict[str, TenantBrandingPolicy],
+    principal: str,
 ) -> None:
     """Walk one authorized Workspace/Project scope into ``items``.
 
@@ -540,7 +612,7 @@ async def _collect_pending_items_for_scope(
         limit=bounded_limit - len(items),
     )
     for record in scan.records:
-        items.extend(_pending_items(record))
+        items.extend(await disclose_pending_items(record, policies=policies, principal=principal))
 
 
 @router.get("/pending")
@@ -606,6 +678,8 @@ async def list_pending_human_work(
     # the same discovery-mode predicate `list_hitl_due` applies for the expiry
     # path, not a second, weaker check written here.
     authorization = _hitl_authorization(request, allowed_workspace_ids)
+    policies: dict[str, TenantBrandingPolicy] = {}
+    principal = _session_principal(request)
     for workspace_id in sorted(allowed_workspace_ids):
         permitted_project_ids = await authorized_project_ids(
             principal_id=user_id,
@@ -628,6 +702,8 @@ async def list_pending_human_work(
                 project_id=authorized_project_id,
                 items=items,
                 bounded_limit=bounded_limit,
+                policies=policies,
+                principal=principal,
             )
             if len(items) >= bounded_limit:
                 break
@@ -646,7 +722,9 @@ async def inspect_human_work(run_id: str, node_id: str, request: Request) -> Pen
         project_id=record.run.project_id,
         permission=HITL_INSPECT,
     )
-    for item in _pending_items(record):
+    for item in await disclose_pending_items(
+        record, policies={}, principal=_session_principal(request)
+    ):
         if item.node_id == node_id:
             return item
     # Missing, foreign, terminal, and non-HITL nodes share one refusal so this
