@@ -1,6 +1,126 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Verification round: independent re-measurement BLOCKED 8/9 missing=A9 at entry head 1e5e025a24536eab84ac1a2d5f509483394d2828 (job d2b809e017c6430cabfc401a9c3447a1)
+## Current writer handoff: HTTP acceptance failure after supplied A3 integration
+
+Job `65edc29dbeb546168d18948ebfa07882`; only issue #2724 was processed.
+Starting HEAD: `412c3f7a053568ee2b747f8774960866de120804` (clean).
+Locally merged the resolved supplied develop base
+`8e65d01626d41d17bea6db39c45132b07ba99395` (A3 assurance policy, #2740),
+without conflicts, fetching, or GitHub mutations. All previous lane artifacts
+are preserved. **Exact tested candidate:**
+`f346c908d6ac2e8a323139f559de9df369e0b337`.
+This subsequent handoff changes documentation only; it is not deployed UAT.
+No driver `check-*.log` files existed at entry; the logs below were generated
+by this worker. Earlier verification claims were not assumed true.
+
+### Actual reachable HTTP failure, not a scanner inference
+
+A job-local acceptance probe drives the shipped `maistro_server.main.app`
+with `httpx.ASGITransport`, using the same gateway/reference-store combination
+startup installs (`packages/maistro-server/src/maistro_server/main.py:798`).
+It issues a synthetic invite through `gateway.issue_invite`, then acts as a
+holder of that forwarded token: no member session, OIDC exchange, or approval
+evidence, only `X-External-Identity: intended-recipient@example.test`.
+
+- `GET /v1/interactions/external/view?token=...` returns **200**.
+- `POST /v1/interactions/external/settle?token=...` with
+  `X-External-Request: 1` and `{"data":{"verdict":"approved"}}` returns **201**.
+- The probe asserts refusal (401/403/404) for these unverified requests and
+  **fails**, exit 1. These responses are not passing security-negative tests.
+
+Reproduction artifact: `probe-forwarded-link.py` in the job directory
+`/home/dev/maistro/jobs/65edc29dbeb546168d18948ebfa07882/`;
+executed with `uv run python` and `PYTHONPATH` resolved from the exact
+`tool.pytest.ini_options.pythonpath` in `pyproject.toml`. Result:
+`check-forwarded-link-resolved.log`. Its first standalone invocation lacked
+pytest's import paths and raised `ModuleNotFoundError`; that retained setup
+failure (`check-forwarded-link.log`) is **not** acceptance evidence.
+
+Independent source checks explain the observed failure:
+
+- `packages/maistro-server/src/maistro_server/api/interactions.py:353-357`
+  takes the header as identity; the settlement route likewise passes it
+  directly to the gateway, without verified identity or signing evidence.
+- `packages/hive-conductor/backend/services/oauth_login.py:583` defines
+  `authenticate_external_principal`; searching production packages finds no
+  consumer, only this declaration (other occurrences are tests).
+- `packages/maistro-core/src/maistro/interactions/gateway.py:167-214`
+  resolves the invite and records its use/settlement. It does not call the
+  canonical HITL answer/continuation or governed approval seam.
+- Startup still wires process-local invites. The actual PostgreSQL
+  continuation seam is tested below, but it is not connected by these HTTP
+  routes. A lost invite failing closed is not successful restart durability.
+
+The A3 policy landing passes its own behavioral tests but does not fix this
+HTTP composition. Thus the earlier shorthand **"sole blocker A9" is not an
+acceptance conclusion**: A9 remains absent in the preflight, while verified
+identity, durable invitations, policy-bound decisions and graph continuation
+are also missing from the exercised end-to-end door. A source marker counted
+as "landed" is not proof of production integration.
+
+### Executed validation at the exact candidate
+
+All Python/tool commands used `uv run`, with 1800-second command timeouts.
+Logs are job-local `check-*.log`, not hosted CI/UAT. No skips/xfails count as
+positive evidence.
+
+| Command after `uv run` | Observed result | Log suffix |
+| --- | --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; BLOCKED, 8/9 markers landed, missing A9, not admissible/certified | `certification-report` |
+| same script, `--gate` | exit 1; certification refused | `certification-strict` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 109 passed; reference-store vectors, not full lifecycle | `certification-tests` |
+| `pytest packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py -x -q` | 66 passed; governed approval policy seam | `assurance-policy` |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs` | **12 passed, zero skipped**, real PostgreSQL | `pg-external-settlement` |
+| `pytest packages/maistro-core/tests/conformance/test_approval_store_conformance.py -x -q -rs` | **38 passed, zero skipped**, including PostgreSQL | `pg-approval-conformance-resolved` |
+| `pytest packages/maistro-canvas/tests/test_publishing.py -x -q` | 28 passed | `canvas-publishing` |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 954 passed, 76 skipped, 4 xfailed | `durable-hitl` |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | 39 passed | `approval-pin` |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 89 passed, 5154 deselected | `member-hitl` |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 31 passed | `gateway` |
+| `ruff check .` / `ruff format --check .` | PASS / PASS, 7873 files | `lint`, `format` |
+| `python scripts/check-suite-inventory.py` (CI-exact, no args) | PASS; 21 suites, 40680 unique identities, zero duplicates | `inventory` |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` | PASS / PASS | `doc-links`, `merge-markers` |
+
+Real-PG runs used the existing lane database `maistro_test_2724` on the
+existing PostgreSQL container, migration head **076** checked directly.
+Settlement uses `MAISTRO_TEST_PG_DSN`; approval conformance instead uses
+`MAISTRO_TEST_DATABASE_URL` plus `MAISTRO_REQUIRE_PG_LEGS=1`. The initial
+conformance invocation set only the former and yielded 26 passed/12 skipped;
+only the corrected 38-pass, zero-skip invocation counts as PG evidence.
+No new repository tests were added this round. The merged A3 tests carry their
+existing inventory note; the CI-exact inventory gate passes without changes.
+No evidence ledger, grant, or quality baseline was edited.
+
+### Acceptance disposition and architectural reconciliation
+
+| Criterion | Evidence / disposition |
+| --- | --- |
+| AC1: no account; independent branches; restart/replay/race; revoked/forwarded links | **NOT PROVEN.** Forwarded-token/self-asserted-contact probe fails secure refusal. The 12 real-PG continuation tests and reference-store vectors cover component behavior, not deployed invitation → provider → continuation. Full no-account lifecycle/restart/replica certification remains UNVERIFIED. |
+| AC2: cross-tenant, weak factor, changed payload, wrong identity, scanner GET, malicious inputs, cancellation | **NOT PROVEN.** Unsigned HTTP settlement succeeds without verified identity/evidence. Passing A3 policy and component negative tests cannot prove this door enforces them. Complete deployed adversarial matrix remains UNVERIFIED. |
+| AC3: preserve internal HITL regression | **VERIFIED for the scoped regression battery above:** durable-run, member HITL, #2405 durable-admission and fail-closed-verdict suites passed. Skipped/xfail cases excluded. |
+| AC4: exact SHA and CI/UAT evidence | Exact tested SHA and local commands published above. **Hosted CI/UAT and deployed email/Entra/Google test-environment or documented live certification UNVERIFIED.** Local ASGI/PG runs are not substitutes. |
+| Definition of done | **BLOCKED.** No merged integrated production lifecycle, despite individual seams landing; strict gate exits 1 and the reachable HTTP probe fails secure refusal. |
+
+Read Accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72,
+090726-9a4e and 120326-b51e in full. They preserve
+`Goal -> Graph -> Run -> NodeRun -> Attempt`, one canonical settlement owner,
+crypto-bound approval evidence and projection-only Workspace composition.
+ADR-120826-b7f4 was also read but is **Proposed**, not overriding authority.
+The A3 ownership document assigns policy to ApprovalStore/GovernedInvocation;
+its presence does not authorize the external HTTP door to bypass those seams.
+A10's slice 7 explicitly adds no feature scope: missing upstream integration
+must be repaired by its owning lanes, not by introducing another authorization,
+invitation, approval or execution authority here.
+
+**Next:** re-admit certification only after the verified-principal, durable
+invitation, policy and canonical continuation seams are composed through the
+shipped door and A9 management is available; then run the complete real-PG,
+provider and deployed UI matrix with exact-head CI/UAT. This round provides
+local handoff only, never integration approval. Checked 1 issue; certification
+done 0; skipped 0 issues; actual acceptance failures 1 probe; setup errors
+resolved. All previous work preserved.
+
+## Previous verification round (preserved): independent re-measurement BLOCKED 8/9 missing=A9 at entry head 1e5e025a24536eab84ac1a2d5f509483394d2828 (job d2b809e017c6430cabfc401a9c3447a1)
 
 Frozen scope: #2724 only; entry HEAD
 `1e5e025a24536eab84ac1a2d5f509483394d2828`, clean worktree, develop base
