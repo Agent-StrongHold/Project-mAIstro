@@ -594,6 +594,71 @@ def test_one_callback_kind_binds_one_reason() -> None:
         assert "awaiting_ext_second_webhook" not in _INTERACTION_KIND_FOR_REASON
 
 
+def test_register_pause_reason_refuses_a_blank_reason() -> None:
+    """A blank reason would classify nothing and read as classified everywhere."""
+    owners = dict(node_base.PAUSE_REASON_OWNERS)
+    conditions = dict(node_base.PAUSE_RESUME_CONDITIONS)
+    with pytest.raises(ValueError, match="cannot be blank"):
+        register_pause_reason(
+            "   ",
+            owner="human",
+            resume_condition=RESUME_ON_ANSWER,  # type: ignore[arg-type]
+        )
+    # The refusal wrote nothing: the classification tables are untouched.
+    assert dict(node_base.PAUSE_REASON_OWNERS) == owners
+    assert dict(node_base.PAUSE_RESUME_CONDITIONS) == conditions
+
+
+def test_register_pause_reason_refuses_an_unknown_owner() -> None:
+    """The owner vocabulary is closed: a pause is owed by a person or the system."""
+    with pytest.raises(ValueError, match="owner must be 'human' or 'system'"):
+        register_pause_reason(
+            "awaiting_pause_guard_probe",
+            owner="agent",  # type: ignore[arg-type]
+            resume_condition=RESUME_ON_ANSWER,
+        )
+    assert "awaiting_pause_guard_probe" not in node_base.PAUSE_REASON_OWNERS
+
+
+def test_register_pause_reason_refuses_an_unnamed_waker() -> None:
+    """Every classification must say what wakes the pause up."""
+    with pytest.raises(ValueError, match="must name a waker"):
+        register_pause_reason(
+            "awaiting_pause_guard_probe",
+            owner="human",
+            resume_condition="whenever",  # type: ignore[arg-type]
+        )
+    assert "awaiting_pause_guard_probe" not in node_base.PAUSE_RESUME_CONDITIONS
+
+
+def test_classification_views_are_live_reads_of_the_table() -> None:
+    """``len`` and ``repr`` read the tables too, not a snapshot taken at import.
+
+    ``_ClassifiedPauseReasons`` promises that a ``register_pause_reason`` call
+    is visible to every reader the moment it happens. ``in`` and iteration
+    prove that for membership; this proves it for the two remaining readers,
+    so a reader cannot silently hold a pre-registration copy of the answer.
+    """
+    reason = "awaiting_pause_view_probe"
+    owners = dict(node_base.PAUSE_REASON_OWNERS)
+    conditions = dict(node_base.PAUSE_RESUME_CONDITIONS)
+    try:
+        register_pause_reason(reason, owner="human", resume_condition=RESUME_ON_ANSWER)
+        human_view = node_base.HUMAN_PAUSE_REASONS
+        expected = sum(1 for value in node_base.PAUSE_REASON_OWNERS.values() if value == "human")
+        assert len(human_view) == expected
+        assert reason in human_view
+        assert reason in repr(human_view)
+        assert "human-owned" in repr(human_view)
+        # Membership stays table-derived: the canonical human reasons stay listed.
+        assert PAUSE_AWAITING_HUMAN_ANSWER in human_view
+    finally:
+        node_base.PAUSE_REASON_OWNERS.clear()
+        node_base.PAUSE_REASON_OWNERS.update(owners)
+        node_base.PAUSE_RESUME_CONDITIONS.clear()
+        node_base.PAUSE_RESUME_CONDITIONS.update(conditions)
+
+
 def test_recipient_union_discriminates_audiences() -> None:
     """All three recipient shapes parse; an unknown audience refuses."""
     assert (

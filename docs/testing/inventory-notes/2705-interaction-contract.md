@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +82
+  packages/maistro-core/tests: +86
 ---
 # Inventory note — #2705 canonical asynchronous interaction contract
 
@@ -77,3 +77,29 @@ store writes (`submit_hitl_answer`, `redirect_fence`) on the wall-clock
 default, so every run past `_DEADLINE` raised `HitlDeadlineElapsed`. Both
 writes now stamp `at=_T0` (the parity test's idiom), pinning the settlement
 clock to the fixture. Test count unchanged (still +82; suite-inventory green).
+
+## Repair note (diff-coverage gate, +4 tests)
+
+The hosted coverage gate failed not on the 87% publish-set floor but on the
+per-file diff gate: `graph/nodes/base.py` measured 83.9% of its 31 changed
+lines (floor 90), with `_ClassifiedPauseReasons.__len__`/`__repr__` and three
+`register_pause_reason` guards (blank reason, unknown owner, unnamed waker)
+uncovered. Four tests pin those behaviors in the contract file:
+
+- `test_register_pause_reason_refuses_a_blank_reason` — blank refuses and the
+classification tables stay untouched;
+- `test_register_pause_reason_refuses_an_unknown_owner` — the owner vocabulary
+is closed (human/system), refusal writes nothing;
+- `test_register_pause_reason_refuses_an_unnamed_waker` — a classification must
+name its resume condition, refusal writes nothing;
+- `test_classification_views_are_live_reads_of_the_table` — after registering a
+human-owned reason, `len(HUMAN_PAUSE_REASONS)` equals the table's human-owned
+count, the new reason appears in `in` and in `repr`, and the canonical human
+reasons stay listed — the live-read promise behind the derived views, proved
+for the two readers the registration seam had not exercised.
+
+Delta moves +82 → +86; suite-inventory green. After the addition the diff gate
+passes locally at the candidate (`check-diff-coverage.py` against the develop
+base: "ok: every measured file this change touches is at or above 90% lines /
+80% branch arcs"), and the publish-set floor re-measures at 92.95% (unit legs
+only — a lower bound on the gate's unit+archive combine).
