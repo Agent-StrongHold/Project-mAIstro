@@ -549,6 +549,7 @@ class OAuthLoginService:
         except username_registry.UsernameTakenError as exc:
             # Username conflict — try with a suffix
             import re
+
             _JIT_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,62}[A-Za-z0-9]$")
             for i in range(1, 100):
                 suffixed = f"{username}-{i}"
@@ -600,7 +601,9 @@ class OAuthLoginService:
             from services.persona_authoring import all_persona_templates
 
             templates = all_persona_templates()
-            persona_template_id = "default" if "default" in templates else next(iter(templates.keys()), "default")
+            persona_template_id = (
+                "default" if "default" in templates else next(iter(templates.keys()), "default")
+            )
             template = templates.get(persona_template_id)
             checklist = default_checklist_ids(template) if template is not None else []
             workspace = await create_canonical_workspace(

@@ -73,16 +73,18 @@ def _isolated_stores(monkeypatch: pytest.MonkeyPatch) -> None:
     # Set OAuth environment variables for get_settings()
     monkeypatch.setenv(
         "OAUTH_PROVIDERS",
-        json.dumps({
-            _PROVIDER: {
-                "authorization_url": f"{_PROVIDER_BASE}/authorize",
-                "token_url": f"{_PROVIDER_BASE}/token",
-                "client_id": "client",
-                "jwks_url": f"{_PROVIDER_BASE}/jwks",
-                "issuer": f"{_PROVIDER_BASE}/issuer",
-                "scopes": ["openid", "profile", "email"],
+        json.dumps(
+            {
+                _PROVIDER: {
+                    "authorization_url": f"{_PROVIDER_BASE}/authorize",
+                    "token_url": f"{_PROVIDER_BASE}/token",
+                    "client_id": "client",
+                    "jwks_url": f"{_PROVIDER_BASE}/jwks",
+                    "issuer": f"{_PROVIDER_BASE}/issuer",
+                    "scopes": ["openid", "profile", "email"],
+                }
             }
-        }),
+        ),
     )
     monkeypatch.setenv("OAUTH_PUBLIC_ORIGIN", _PUBLIC_ORIGIN)
     monkeypatch.setenv("OAUTH_SUCCESS_PATH", _SUCCESS_PATH)
@@ -134,6 +136,7 @@ class TestConvertExternalPrincipal:
 
         # Verify workspace was created
         from services.workspace_authority import list_views_for_user
+
         workspaces = await list_views_for_user(result.user.id)
         assert len(workspaces) == 1
         workspace = workspaces[0]
@@ -175,6 +178,7 @@ class TestConvertExternalPrincipal:
             created_at=datetime.now(UTC),
         )
         from services import username_registry
+
         username_registry.create_users([existing])
 
         identity = OAuthIdentity(
@@ -199,7 +203,9 @@ class TestConvertExternalPrincipal:
         assert stores.users.get("existing-user") is not None
 
     @pytest.mark.asyncio
-    async def test_convert_rejects_already_linked_identity(self, service: OAuthLoginService) -> None:
+    async def test_convert_rejects_already_linked_identity(
+        self, service: OAuthLoginService
+    ) -> None:
         """Conversion fails if identity is already linked to another user."""
         # Create a user and link the identity
         existing = HiveAccount(
@@ -212,6 +218,7 @@ class TestConvertExternalPrincipal:
             created_at=datetime.now(UTC),
         )
         from services import username_registry
+
         username_registry.create_users([existing])
         await service._links.link(_PROVIDER, _SUBJECT, existing.id)
 
@@ -255,7 +262,9 @@ class TestConvertExternalPrincipal:
 
 
 class TestConvertEndpoint:
-    def test_convert_endpoint_creates_account_and_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_convert_endpoint_creates_account_and_session(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """POST /v1/auth/oauth/{provider}/convert creates account and issues session."""
         from services.oauth_login import get_oauth_login_service
 
@@ -274,9 +283,10 @@ class TestConvertEndpoint:
         # Create a mock service instance
         mock_service = OAuthLoginService(_settings())
         mock_service.convert_external_principal = mock_convert
-        
+
         # Patch get_oauth_login_service to return our mock service
         import services.oauth_login as oauth_login_module
+
         monkeypatch.setattr(oauth_login_module, "get_oauth_login_service", lambda: mock_service)
 
         client = _client()
@@ -313,7 +323,9 @@ class TestConvertEndpoint:
 
         assert response.status_code == 400
 
-    def test_convert_endpoint_handles_conversion_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_convert_endpoint_handles_conversion_failure(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Conversion endpoint returns appropriate error on failure."""
         from services.oauth_login import get_oauth_login_service
 
@@ -353,6 +365,7 @@ class TestConvertEndpoint:
         monkeypatch.setattr(OAuthLoginService, "convert_external_principal", mock_convert)
         # Reset throttle for this test
         import routes.auth as auth_routes
+
         auth_routes._REGISTER_THROTTLE = AuthThrottle(auth_routes._STRICTER.register)
 
         client = _client()
@@ -375,11 +388,15 @@ class TestConvertEndpoint:
 class TestOAuthCallbackReturnsSubjectForUnlinkedIdentity:
     """OAuth callback returns subject/provider for unlinked identities (opt-out preservation)."""
 
-    def test_callback_returns_subject_for_unlinked_identity(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_callback_returns_subject_for_unlinked_identity(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Failed OAuth callback for unlinked identity includes subject in response."""
         from services.oauth_login import get_oauth_login_service
 
-        async def mock_authenticate(self, *, provider: str, code: str, state: str, browser_state: str | None):
+        async def mock_authenticate(
+            self, *, provider: str, code: str, state: str, browser_state: str | None
+        ):
             raise OAuthLoginDenied(
                 stage="identity",
                 reason="unlinked_identity",
@@ -402,11 +419,15 @@ class TestOAuthCallbackReturnsSubjectForUnlinkedIdentity:
         assert body["subject"] == _SUBJECT
         assert body["provider"] == _PROVIDER
 
-    def test_callback_does_not_return_subject_for_other_failures(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_callback_does_not_return_subject_for_other_failures(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         """Other OAuth failures don't include subject in response."""
         from services.oauth_login import get_oauth_login_service
 
-        async def mock_authenticate(self, *, provider: str, code: str, state: str, browser_state: str | None):
+        async def mock_authenticate(
+            self, *, provider: str, code: str, state: str, browser_state: str | None
+        ):
             raise OAuthLoginDenied(
                 stage="browser_state",
                 reason="missing",
