@@ -17,15 +17,18 @@ Issue #2726 acceptance criteria
    dependency (structural clause tested in
    ``test_graph_runtime_commercial_purity.py``).
 
-State at develop ``e074944a`` (round 8)
----------------------------------------
+State at develop ``eba7d05afd`` (round 11)
+------------------------------------------
 Landed and now certified by behavior: the trial-offer flow (B3, #2725),
-the full-month qualification evaluator (B6, #2718) and the owner-ratified D2
-economics (ADR-120826-5aba, #2709). Still absent from the tree, and the
+the full-month qualification evaluator (B6, #2718), the owner-ratified D2
+economics (ADR-120826-5aba, #2709) and the durable referral attribution
+authority (B5, #2717). The D3 decision record (ADR-120826-d3e5, #2710) is
+merged as Proposed pending owner ratification; like D2, its presence is
+detected by its ``Issue:`` link line. Still absent from the tree, and the
 only reason this gate still fails: the tenant promotion-policy authority
-(B4, #2716), the referral attribution surface (B5, #2717), the settlement
-ledger and its migration (B7, #2723), and decision records D1 (#2708),
-D3 (#2710) and D4 (#2711).
+(B4, #2716), the settlement ledger and its migration (B7, #2723), the
+trial/entitlement migration (B2, #2715), and decision records D1 (#2708)
+and D4 (#2711).
 
 How "ratified" is read
 ----------------------
@@ -96,8 +99,13 @@ def _files_containing(files: list[Path], terms: list[str]) -> dict[str, int]:
 
 
 def _adrs_linking_issue(issue: int) -> list[str]:
-    """ADR filenames whose ``## Links`` section declares ``Issue: #<issue>``."""
-    pattern = re.compile(rf"^- Issue: #{issue}\s*$", re.MULTILINE)
+    """ADR filenames whose ``## Links`` section declares ``Issue: #<issue>``.
+
+    The claim may carry a parenthetical annotation (ADR-120826-d3e5 writes
+    ``- Issue: #2710 (D3)``); an annotated claim is still a claim. A longer
+    issue number (``#27100``) is not a claim for ``#2710``.
+    """
+    pattern = re.compile(rf"^- Issue: #{issue}(?:\s+\([^)]*\))?\s*$", re.MULTILINE)
     hits: list[str] = []
     if not _ADR_DIR.is_dir():
         return hits
@@ -231,20 +239,20 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop 1e8e74cef -- B3 (#2725), "
-        "B6 (#2718), D2 (#2709) and B5 (#2717, PR #2732) are merged and certified by "
-        "test_m7_b8_funnel_certification.py, but B4 (#2716), B7 (#2723) "
-        "and D1/D3/D4 (#2708/#2710/#2711) are not. Remove this xfail marker once "
-        "they land."
+        "Issue #2726 B8 certification is INCOMPLETE at develop eba7d05afd -- B3 (#2725), "
+        "B6 (#2718), D2 (#2709), B5 (#2717, PR #2732) and the D3 record (#2710, "
+        "ADR-120826-d3e5, Proposed) are merged, but B4 (#2716), B7 (#2723), "
+        "the B2 migration (#2715) and D1/D4 (#2708/#2711) are not. Remove this "
+        "xfail marker once they land."
     ),
     strict=True,
 )
 def test_m7_certification_surface_exists() -> None:
     """The merged tree contains every production surface B8 certification needs.
 
-    This test is ``xfail(strict=True)``: it fails while B4/B7 and
-    D1/D3/D4 are unmerged (documenting the exact gaps), and raises ``XPASS``
-    once they land (signaling that this marker should be removed).
+    This test is ``xfail(strict=True)``: it fails while B4/B7, the B2
+    migration and D1/D4 are unmerged (documenting the exact gaps), and raises
+    ``XPASS`` once they land (signaling that this marker should be removed).
     """
     missing = _missing_surfaces()
 
@@ -252,8 +260,9 @@ def test_m7_certification_surface_exists() -> None:
         "Issue #2726 B8 certification is INCOMPLETE -- the following production "
         "surfaces are missing from the merged tree:\n\n"
         + "\n".join(f"  - {m}" for m in missing)
-        + "\n\nUnblock contract: merge B4 (#2716), B7 (#2723) and ratify "
-        "D1/D3/D4 (#2708/#2710/#2711) into develop, then re-run this gate."
+        + "\n\nUnblock contract: merge B4 (#2716), B7 (#2723) and the B2 "
+        "migration (#2715), and ratify D1/D4 (#2708/#2711) into develop, "
+        "then re-run this gate."
     )
 
 
@@ -298,3 +307,12 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     ]
     assert _adrs_linking_issue(2711) == []
     assert _adrs_linking_issue(999_999) == []
+
+    # The merged D3 record (develop eba7d05afd) annotates its link line as
+    # ``- Issue: #2710 (D3)``. An annotated claim is still a claim: the reader
+    # must find it, or the gate reports a merged decision as missing.
+    assert _adrs_linking_issue(2710) == [
+        "ADR-120826-d3e5-referral-credits-never-advance-lifetime-tiers.md"
+    ]
+    # Prefix collisions must not count: #2710 is not #27100.
+    assert _adrs_linking_issue(271) == []

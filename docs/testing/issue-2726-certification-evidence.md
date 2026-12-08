@@ -1,9 +1,9 @@
 ---
 status: partial — AC2 still fails on the settlement side; see findings
-candidate: round-10 tip (this docs commit on the merge of develop
-  1e8e74cefdccf5459adc4d85d4a4c2ec5a9ca664 at d740656880)
+candidate: round-11 tip (this docs commit on the merge of develop
+  eba7d05afdc5572684f22e8c0644359661a337fa at e348b81ef7)
 issue: 2726
-round: 10
+round: 11
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -27,6 +27,37 @@ with no conversion facts before the repair and pass afterward, covering opt-in,
 opt-out and sequential decision replay. They do not claim concurrency or
 billing-to-credit coverage. The round-by-round history below is preserved as
 an audit trail, not current integration approval.
+
+## Round 11 — develop eba7d05afd merged; readiness false negative repaired
+
+The prior attempt died on a provider error before producing any artifact;
+the worktree was clean at `cb2c595619` and all round-10 evidence was
+re-executed, not assumed. The assigned develop base `eba7d05afd` adds one
+commit: ADR-120826-d3e5 (D3, #2710 via PR #2733, **Proposed** pending owner
+ratification — referral credits never advance lifetime capability tiers).
+Merged at `e348b81ef7`, no conflicts; `git diff --numstat origin/develop --
+quality/` empty.
+
+That merge exposed a reproduced false negative in the readiness gate: the
+D3 ADR claims its issue as `- Issue: #2710 (D3)`
+(`docs/adr/ADR-120826-d3e5-referral-credits-never-advance-lifetime-tiers.md:292`),
+but `_adrs_linking_issue` matched only bare link lines, so the gate reported
+the merged decision record as missing. Repair (test-side only, no production
+change): the reader accepts an optional parenthetical annotation and rejects
+prefix collisions; the detector-control test pins both (executed failing
+before the fix, passing after — see
+`docs/testing/inventory-notes/issue-2726-b8-round11-d3-link-detection.md`).
+The gate still `xfail(strict=True)`s, now with the accurate **five** gaps:
+B7 #2723 settlement, B4 #2716 tenant authority, the B2 #2715 trial migration,
+D1 #2708 and D4 #2711. D3 is detected as a merged decision record exactly as
+the Proposed D2 record already was; ratification status is tracked in the
+ADR front matter, not claimed by this gate.
+
+All other round-10 findings are unchanged at this tip: the three AC2
+settlement reproductions and the AC3 cancellation divergence still fail
+under `--runxfail` for their recorded reasons (F1, F2). The D3 ADR does not
+reach them: it governs tier progression of credits, not settlement
+idempotency or cancellation semantics. **Verdict stays BLOCKED.**
 
 ## Historical rounds 8–10
 
@@ -239,6 +270,21 @@ D1 #2708, D3 #2710, D4 #2711. The xfail reason was corrected to name them.
 - `uv run ruff check .` / `uv run ruff format --check .` → clean
 - `uv run python scripts/check-suite-inventory.py` → ok, with this round's
   `+4` note on top of B5's own `2717-referral-attribution.md` note
+
+## Commands run (all at this branch tip, round 11)
+
+- develop merge: `git merge eba7d05afd` → `e348b81ef7`, no conflicts;
+  `git diff --numstat origin/develop -- quality/` empty
+- `uv sync --locked --extra dev` → resolved 465, checked 215
+- combined run (`fitness + adoption + referral + workspaces/referral_attribution`
+  + both server adoption modules) → **220 passed, 8 skipped, 5 xfailed**
+  (identical to round 10; the 8 skips are B5's PG-requiring tests, DSN unset)
+- `uv run pytest .../test_m7_b8_funnel_certification.py .../test_m7_certification_readiness.py --runxfail -q`
+  → **5 failed, 25 passed**: the three AC2 settlement reproductions, the AC3
+  cancellation divergence, and the readiness gate (five gaps after the repair)
+- regression proof: detector-control assertion added first →
+  `test_certification_readiness_detector_is_not_vacuous` **1 failed**
+  (`_adrs_linking_issue(2710) == []`); after the reader fix → passes
 
 ## Verdict
 
