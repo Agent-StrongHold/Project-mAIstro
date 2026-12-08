@@ -9,10 +9,11 @@ this router deliberately exposes no competing lifecycle route.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from services.hitl_authorization import HITL_INSPECT, authorize_project
+from services.hitl_authorization import HITL_INSPECT, authorize_project, authorized_project_ids
 from services.interactions import list_interactions, record_reminder
 from services.request_principal import require_actor_id, require_principal
 from services.workspace_authority import is_member
@@ -65,12 +66,27 @@ async def get_workspace_interactions(
             detail="Permission 'dags.write' required. Elevate to proceed.",
         )
     await _authorized_project_or_404(request, workspace_id, project_id)
+    if project_id is not None:
+        # Authorized above: the walk narrows to the selected Project only.
+        scopes: Sequence[str] = [project_id]
+    else:
+        # A selector, never a grant (#1110): without one, resolve this
+        # principal's authorized Project set from canonical state before any
+        # store query — the same resolution the HITL door applies — so a
+        # Workspace-wide read cannot cross the per-Project disclosure
+        # boundary.
+        scopes = await authorized_project_ids(
+            principal_id=user_id,
+            workspace_id=workspace_id,
+            permission=HITL_INSPECT,
+        )
     body = await list_interactions(
         user_id,
         workspace_id,
         project_id,
         include_resolved=include_resolved,
         limit=limit,
+        authorized_project_ids=scopes,
     )
     if body is None:
         raise HTTPException(status_code=404, detail="workspace not found")
@@ -120,6 +136,7 @@ async def remind_workspace_interaction(
             run_id,
             node_id,
             actor=require_actor_id(request),
+            principal_id=user_id,
         )
     except LookupError as exc:
         # Missing, foreign, settled, and machine-paused targets share one

@@ -586,3 +586,180 @@ async def test_anonymous_and_non_member_cannot_read_or_remind(canonical_store, s
         ).status_code
         == 401
     )
+
+
+async def test_a_workspace_wide_list_discloses_only_authorized_projects(
+    canonical_store, seed, admin_client
+) -> None:
+    """Omitting the project selector grants nothing (#1110).
+
+    The selector-less walk covers exactly the Project set `authorize_project`
+    admits for the caller — the same resolution the HITL door applies before
+    scanning. A Project whose membership explicitly denies `hitl.inspect` is
+    withheld from the page even though Workspace membership alone permits
+    inspection elsewhere, so this door cannot be the weaker reader that
+    routes around a denial the canonical resolver honors.
+    """
+    from services.project_authority import create_project
+    from services.workspace_authority import canonical_store_for_tests, set_member
+
+    from maistro.projects.scope import ProjectMembership
+
+    ws, root_project = await seed("inter-filter-root")
+    child = await create_project(
+        ws, parent_project_id=root_project, name="Filter child", principal_id="admin"
+    )
+    child_run = "inter-filter-child"
+    await canonical_store.create(
+        _paused_record(child_run, workspace_id=ws, project_id=child.project_id)
+    )
+    try:
+        await set_member(ws, user_id="filter-reader", role="editor")
+        projects = canonical_store_for_tests().project_store
+        # Granted on the root, explicitly denied on the child: the resolver's
+        # own answer, not a second opinion written here.
+        await projects.set_membership(
+            ProjectMembership(
+                workspace_id=ws,
+                project_id=root_project,
+                principal_id="filter-reader",
+                grants={"hitl.inspect"},
+            )
+        )
+        await projects.set_membership(
+            ProjectMembership(
+                workspace_id=ws,
+                project_id=child.project_id,
+                principal_id="filter-reader",
+                denies={"hitl.inspect"},
+            )
+        )
+        reader = _client_for("filter-reader")
+
+        # The selector-less walk discloses the authorized Project's pending
+        # interaction; the explicitly denied Project's is withheld.
+        body = reader.get(f"/v1/workspaces/{ws}/interactions").json()
+        assert {item["interaction_id"] for item in body["items"]} == {"inter-filter-root/ask"}
+        assert body["project_id"] is None
+
+        # Naming the granted Project explicitly answers identically.
+        named = reader.get(
+            f"/v1/workspaces/{ws}/interactions", params={"project_id": root_project}
+        ).json()
+        assert [item["interaction_id"] for item in named["items"]] == ["inter-filter-root/ask"]
+
+        # Naming the denied Project is refused outright, as everywhere else.
+        denied = reader.get(
+            f"/v1/workspaces/{ws}/interactions", params={"project_id": child.project_id}
+        )
+        assert denied.status_code == 404
+    finally:
+        _drop_user("filter-reader")
+        canonical_store._rows.pop(child_run, None)
+
+
+async def test_remind_without_a_selector_authorizes_the_canonical_project(
+    canonical_store, seed, admin_client
+) -> None:
+    """Project authority follows the pause, not the request (#1110).
+
+    The pause's canonical Project is authorized before any evidence is
+    written, so a member the Project explicitly denies `hitl.inspect` cannot
+    remind by omitting the selector — the refusal is a 404 that writes no
+    evidence row, the same fail-closed answer the HITL door gives, so the
+    reminder door is no weaker than the inspection boundary it summarizes.
+    """
+    from services.interactions import reminders_of
+    from services.workspace_authority import canonical_store_for_tests, set_member
+
+    from maistro.projects.scope import ProjectMembership
+
+    ws, project = await seed("inter-remind-authz")
+    remind_path = f"/v1/workspaces/{ws}/interactions/inter-remind-authz/ask/remind"
+
+    await set_member(ws, user_id="remind-granted", role="editor")
+    await set_member(ws, user_id="remind-denied", role="editor")
+    projects = canonical_store_for_tests().project_store
+    await projects.set_membership(
+        ProjectMembership(
+            workspace_id=ws,
+            project_id=project,
+            principal_id="remind-denied",
+            denies={"hitl.inspect"},
+        )
+    )
+    granted = _client_for("remind-granted")
+    denied = _client_for("remind-denied")
+    try:
+        # Denied on the pause's own Project: no evidence row, and a 404 that
+        # does not disclose the interaction's existence.
+        refused = denied.post(remind_path)
+        assert refused.status_code == 404
+        assert reminders_of(ws, "inter-remind-authz", "ask") is None
+
+        # Every other Workspace member (Workspace membership permits
+        # inspection) can remind without naming the Project.
+        ok = granted.post(remind_path)
+        assert ok.status_code == 200, ok.text
+        assert ok.json()["generation"] == 1
+        evidence = reminders_of(ws, "inter-remind-authz", "ask")
+        assert evidence is not None and evidence["generation"] == 1
+    finally:
+        _drop_user("remind-granted")
+        _drop_user("remind-denied")
+
+
+async def test_a_reminder_selector_must_name_the_canonical_project(
+    canonical_store, seed, admin_client
+) -> None:
+    """A selector is never a grant for someone else's interaction (#1110).
+
+    Authority on a sibling Project does not license reminding a Run that
+    lives in another Project of the same Workspace: the selector must name
+    the pause's canonical Project, so reminder evidence can never be written
+    for — or attributed to — a Project the interaction does not belong to.
+    """
+    from services.interactions import reminders_of
+    from services.project_authority import create_project
+    from services.workspace_authority import canonical_store_for_tests, set_member
+
+    from maistro.projects.scope import ProjectMembership
+
+    ws, root_project = await seed("inter-remind-selector")
+    child = await create_project(
+        ws, parent_project_id=root_project, name="Selector child", principal_id="admin"
+    )
+    await set_member(ws, user_id="selector-holder", role="editor")
+    projects = canonical_store_for_tests().project_store
+    # Pure positive authority on the sibling Project: no denies anywhere, so
+    # the refusal below can only be the mismatch check, not a resolver deny.
+    await projects.set_membership(
+        ProjectMembership(
+            workspace_id=ws,
+            project_id=child.project_id,
+            principal_id="selector-holder",
+            grants={"hitl.inspect"},
+        )
+    )
+    holder = _client_for("selector-holder")
+    try:
+        # Authorized selector, wrong interaction: refused without disclosure,
+        # even though the named Project itself is one the caller may read.
+        wrong = holder.post(
+            f"/v1/workspaces/{ws}/interactions/inter-remind-selector/ask/remind",
+            params={"project_id": child.project_id},
+        )
+        assert wrong.status_code == 404
+        assert reminders_of(ws, "inter-remind-selector", "ask") is None
+
+        # Control: naming the pause's canonical Project itself reminds, and
+        # the evidence is attributed to the Project the interaction lives in.
+        canonical = holder.post(
+            f"/v1/workspaces/{ws}/interactions/inter-remind-selector/ask/remind",
+            params={"project_id": root_project},
+        )
+        assert canonical.status_code == 200, canonical.text
+        evidence = reminders_of(ws, "inter-remind-selector", "ask")
+        assert evidence is not None and evidence["generation"] == 1
+    finally:
+        _drop_user("selector-holder")

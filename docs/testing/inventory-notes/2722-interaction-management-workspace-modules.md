@@ -1,7 +1,7 @@
 ---
 inventory-delta:
+  packages/hive-conductor/backend/tests: +23
   packages/maistro-core/tests: +9
-  packages/hive-conductor/backend/tests: +19
 ---
 
 # 2722 — interaction management through Workspace modules and Attention
@@ -32,7 +32,7 @@ canonical `reassign_hitl` seam:
 
 ## packages/hive-conductor/backend/tests: +19
 
-`tests/test_interactions.py` (10) — the project-scoped interaction projection,
+`tests/test_interactions.py` (13) — the project-scoped interaction projection,
 the idempotent reminder evidence, and stale-binding revocation, driven over
 HTTP against the app's own durable store with both store accessors bound to
 one store (the shared-state property):
@@ -60,7 +60,24 @@ one store (the shared-state property):
 - an external response moves Attention and the projection without a duplicate
   store: deleting the durable record removes the answered interaction from
   the projection, and the only persisted slice state is reminder evidence;
-- anonymous and non-member callers are refused.
+- anonymous and non-member callers are refused;
+- the selector-less list walk discloses exactly the Project set
+  `authorize_project` admits — a Project whose membership explicitly denies
+  `hitl.inspect` is withheld even though Workspace membership alone permits
+  inspection elsewhere (repair regression for the selector-omission
+  disclosure bypass found in PR review);
+- the reminder door authorizes the pause's canonical Project before writing
+  evidence when the selector is omitted (a denied member writes no row), and
+  a selector naming a different Project is refused as a 404 with no evidence
+  row, so reminders can never be misattributed (repair regressions for the
+  reminder authorization gaps found in PR review).
+
+`tests/test_attention_projection.py` (27, +1) — Attention is a read-time
+projection over canonical sources; the added node proves a frozen `delivery`
+block (durable state freezes nested mappings, and the pending walk
+shallow-copies them) is still disclosed with its delivery status and as a
+plain JSON dict — repair regression for the Attention projection silently
+dropping frozen delivery metadata found in PR review.
 
 `tests/test_interactions_module_contract.py` (9) — the `core.interactions`
 first-party module contract: registered and project-scoped only (no Home

@@ -153,6 +153,39 @@ async def test_each_member_sees_only_their_own_workspace(run_store) -> None:
     assert await list_attention("user", "ws-does-not-exist", now=_NOW) is None
 
 
+async def test_a_frozen_delivery_block_is_still_disclosed(run_store) -> None:
+    """Durable freezing turns nested metadata into immutable mappings.
+
+    `GraphExecutionState` freezes pause metadata recursively and the pending
+    walk shallow-copies it, so a carried `delivery` block arrives as an
+    immutable mapping rather than the dict it went in as. Attention must
+    still disclose it — the delivery path's durable fact (#2703 A5) cannot
+    vanish because of how the canonical state is stored (repair regression
+    for the Attention projection silently dropping frozen delivery blocks).
+    """
+    ws = await _workspace("admin", "Attention frozen delivery")
+    await run_store.create(
+        _paused_record(
+            "attention-frozen-delivery",
+            workspace_id=ws,
+            extra_metadata={"delivery": {"channel": "email", "status": "sent"}},
+        )
+    )
+
+    body = await list_attention("admin", ws, now=_NOW)
+
+    assert body is not None
+    item = next(
+        entry for entry in body["items"] if entry["source_id"] == "attention-frozen-delivery/ask"
+    )
+    evidence = item["evidence"]
+    assert evidence["delivery"] == {"channel": "email", "status": "sent"}
+    assert evidence["delivery_status"] == "sent"
+    # The disclosed evidence is plain JSON containers, never aliased frozen
+    # state: a consumer may treat it as an ordinary response body.
+    assert type(evidence["delivery"]).__name__ == "dict"
+
+
 async def test_a_near_deadline_outranks_an_older_undated_question(run_store) -> None:
     ws = await _workspace("admin", "Attention ranking")
     await run_store.create(

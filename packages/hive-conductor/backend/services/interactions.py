@@ -28,7 +28,7 @@ lifecycle:
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -44,6 +44,7 @@ from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
 from maistro.graph.durable_runs.types import DurableRunRecord
 from maistro.graph.execution_state import thaw_json_value
 from maistro.runs.model import RunStatus
+from services.hitl_authorization import HITL_INSPECT, authorize_project
 from services.model_store import JsonStore
 from services.workspace_authority import hitl_membership_mutation_lock, is_member
 
@@ -103,9 +104,15 @@ def _delivery_of(pause_metadata: Mapping[str, Any]) -> dict[str, Any] | None:
     projection never invents channel, address, or attempt evidence, and it
     redacts nothing it did not read: whatever the canonical pause carries is
     what the manager sees.
+
+    Durable state freezes nested mappings (`GraphExecutionState`), and callers
+    that shallow-copy pause metadata — Attention reads `pending.payload` —
+    hand the nested block through as an immutable mapping. Accepting any
+    `Mapping` (not only a concrete `dict`) is what keeps a carried delivery
+    block disclosed instead of silently dropped.
     """
     delivery = pause_metadata.get("delivery")
-    return dict(delivery) if isinstance(delivery, dict) else None
+    return dict(delivery) if isinstance(delivery, Mapping) else None
 
 
 def _delivery_status(delivery: dict[str, Any] | None) -> str:
@@ -136,14 +143,21 @@ def reminders_of(workspace_id: str, run_id: str, node_id: str) -> dict[str, Any]
 
 
 async def _pending_interactions(
-    user_id: str, workspace_id: str, project_id: str | None
-) -> tuple[list[dict[str, Any]], DurableRunRecord]:
+    user_id: str, workspace_id: str, project_ids: Sequence[str]
+) -> tuple[list[dict[str, Any]], DurableRunRecord | None]:
     """Pending interactions walked exactly like `/v1/hitl/pending` (#1109).
 
     Returns the items and the canonical store, so callers that need further
     reads reuse one resolution. The authorization is the HITL walk's own:
     Workspace membership bounds every read and each item-carrying record is
     revalidated against live membership inside the walk.
+
+    ``project_ids`` is the caller's *authorized* Project set, resolved from
+    canonical Workspace + Project state before any store query — a selector,
+    never a grant (#1110). One bounded walk per authorized Project composes
+    the page, the same scope-at-a-time shape the HITL door applies; an empty
+    set walks nothing, so a member with `dags.write` but no `hitl.inspect`
+    grant on any Project discloses nothing.
     """
     from services.dag_agents import CanonicalGraphUnavailable, get_run_store
 
@@ -158,17 +172,20 @@ async def _pending_interactions(
         membership_check=is_member,
         membership_mutation_lock=hitl_membership_mutation_lock(),
     )
-    scan = await pending_hitl_records(
-        store,
-        authorization=authorization,
-        workspace_id=workspace_id,
-        project_id=project_id,
-        limit=MAX_PENDING_SCAN_RECORDS,
-    )
     items: list[dict[str, Any]] = []
-    for record in scan.records:
-        for pending in _pending_items(record):
-            items.append(_pending_item(record, pending))
+    for project_id in project_ids:
+        scan = await pending_hitl_records(
+            store,
+            authorization=authorization,
+            workspace_id=workspace_id,
+            project_id=project_id,
+            limit=MAX_PENDING_SCAN_RECORDS,
+        )
+        for record in scan.records:
+            for pending in _pending_items(record):
+                items.append(_pending_item(record, pending))
+        if len(items) >= _MAX_INTERACTIONS:
+            break
     return items, store
 
 
@@ -337,16 +354,25 @@ async def list_interactions(
     *,
     include_resolved: bool = True,
     limit: int = 100,
+    authorized_project_ids: Sequence[str] = (),
 ) -> dict[str, Any] | None:
     """The caller's interactions in one Workspace (optionally one Project).
 
     None means the caller is not a member — indistinguishable from a missing
     Workspace, the same fail-closed answer the HITL door gives. Pending first
     (soonest deadline first), then resolved history.
+
+    With an explicit ``project_id`` the walk narrows to that one authorized
+    Project (the route has already authorized the selector). Without one, the
+    walk covers exactly ``authorized_project_ids`` — the Project set resolved
+    from canonical state for this principal — never the whole Workspace, so
+    omitting the selector cannot read past the per-Project disclosure
+    boundary the HITL door enforces.
     """
     if not await is_member(user_id, workspace_id):
         return None
-    pending, store = await _pending_interactions(user_id, workspace_id, project_id)
+    scopes = [project_id] if project_id is not None else list(authorized_project_ids)
+    pending, store = await _pending_interactions(user_id, workspace_id, scopes)
     items = pending
     if include_resolved and store is not None and project_id is not None:
         items.extend(
@@ -405,6 +431,7 @@ async def record_reminder(
     node_id: str,
     *,
     actor: str,
+    principal_id: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Record one reminder request; repeated requests inside the window are
@@ -415,6 +442,13 @@ async def record_reminder(
     state, and the refusal is the honest answer rather than invented delivery
     evidence. Delivery itself stays with the delivery path; this evidence
     never claims a message was sent.
+
+    Project authority follows the pause, not the request: a caller-supplied
+    ``project_id`` is only a selector and must name the pause's canonical
+    Project (a mismatch is the same 404 as a missing target), and when
+    ``principal_id`` is given without a selector the pause's own Project is
+    authorized before any evidence is written — omitting the selector cannot
+    skip the per-Project boundary the HITL door applies (#1110).
     """
     from services.dag_agents import CanonicalGraphUnavailable, get_run_store
 
@@ -427,6 +461,24 @@ async def record_reminder(
     if found is None:
         raise LookupError(f"no pending interaction {run_id}/{node_id}")
     record_run, _pending = found
+
+    canonical_project = record_run.run.project_id
+    if project_id is not None and project_id != canonical_project:
+        raise LookupError(f"interaction {run_id}/{node_id} does not live in project {project_id!r}")
+    if principal_id is not None and project_id is None:
+        try:
+            await authorize_project(
+                principal_id=principal_id,
+                workspace_id=workspace_id,
+                project_id=canonical_project,
+                permission=HITL_INSPECT,
+            )
+        except Exception as exc:
+            # Missing, foreign, and unauthorized targets share one refusal so
+            # this door cannot become an existence oracle.
+            raise LookupError(
+                f"no remindable interaction {run_id}/{node_id} for this caller"
+            ) from exc
 
     moment = settlement_time(now or datetime.now(UTC))
     key = _reminder_key(workspace_id, run_id, node_id)
