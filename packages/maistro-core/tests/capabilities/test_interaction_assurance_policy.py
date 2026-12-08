@@ -810,6 +810,44 @@ async def test_a_raised_policy_floor_binds_the_next_spend() -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_raised_distinct_approver_demand_binds_the_next_spend() -> None:
+    """Separation of duties, raised-demand half: a distinct-approver demand the
+    policy starts making after a decision was admitted binds the next spend of
+    that decision, exactly as a raised assurance floor does — an approval
+    admitted under a laxer policy must not survive a stricter one. The live
+    verdict's demand reaches the spend gate, not just the admission path."""
+
+    approvals = InMemoryApprovalStore()
+    events = InMemoryEventStore()
+    calls: list[Any] = []
+    admitted = _service(approvals=approvals, events=events, verdict=_verdict())
+    approval = await _park(admitted, approvals, request={"value": 1})
+    await approvals.resolve(approval.request.request_id, approved=True, actor="alice")
+
+    # The same lax policy still honors it: neither side demanded a distinct
+    # approver, so any attributed executor releases the effect.
+    assert (await _resume(admitted, request={"value": 1}, calls=calls)) is not None
+    assert calls == [{"value": 1}]
+
+    # A demand raised afterwards binds the next spend: the approver can no
+    # longer double as the executor, though a genuinely distinct one still can.
+    tightened = _service(
+        approvals=approvals,
+        events=events,
+        verdict=_verdict(require_distinct_approver=True),
+    )
+    refused: list[Any] = []
+    with pytest.raises(InvocationDenied, match="distinct approver is required"):
+        await _resume(tightened, request={"value": 1}, calls=refused, actor_id="alice")
+    assert refused == []
+
+    released: list[Any] = []
+    invocation = await _resume(tightened, request={"value": 1}, calls=released, actor_id="agent-2")
+    assert invocation is not None
+    assert released == [{"value": 1}]
+
+
+@pytest.mark.asyncio
 async def test_an_elapsed_decision_window_cannot_release_the_effect() -> None:
     """Freshness is checked at spend time: outside its window a decision is no
     longer anybody's authorization, however well it was signed."""

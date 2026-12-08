@@ -338,6 +338,7 @@ def approval_policy_violation(
     request_digest: str,
     invoking_actor: str = "",
     required_assurance: str = "",
+    require_distinct_approver: bool = False,
     now: datetime | None = None,
     secret: str | None = None,
 ) -> str | None:
@@ -380,7 +381,15 @@ def approval_policy_violation(
         return None
     if moment >= approval.decision_window_ends_at:
         return "has passed its decision window"
-    duty = _duty_violation(approval, approver=approval.actor.strip(), invoking_actor=invoking_actor)
+    duty = _duty_violation(
+        approval,
+        approver=approval.actor.strip(),
+        invoking_actor=invoking_actor,
+        # A policy that has since started demanding a distinct approver binds
+        # the next spend of an approval admitted under a laxer one (#2712):
+        # enforce whichever demand is stricter, mirroring the assurance floor.
+        require_distinct_approver=approval.require_distinct_approver or require_distinct_approver,
+    )
     if duty is not None:
         return duty
     key = approval_signing_secret() if secret is None else secret
@@ -413,7 +422,13 @@ def _stricter_floor(recorded: str, live: str) -> str:
     return live if demands.rank > was.rank else recorded
 
 
-def _duty_violation(approval: DurableApproval, *, approver: str, invoking_actor: str) -> str | None:
+def _duty_violation(
+    approval: DurableApproval,
+    *,
+    approver: str,
+    invoking_actor: str,
+    require_distinct_approver: bool,
+) -> str | None:
     """Separation of duties for a settled decision (#2712 AC-1).
 
     Three collapses matter and are ruled out separately: a requester that answers
@@ -434,7 +449,7 @@ def _duty_violation(approval: DurableApproval, *, approver: str, invoking_actor:
     executing = invoking_actor.strip()
     if approver and approver == approval.request.requester.strip():
         return f"was decided by {approver!r}, the requester it was asked of (separation of duties)"
-    if approval.require_distinct_approver and approver:
+    if require_distinct_approver and approver:
         if not executing:
             return (
                 "requires a distinct approver but the effect was invoked with no attributable "

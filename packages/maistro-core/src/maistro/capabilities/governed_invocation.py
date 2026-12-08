@@ -582,6 +582,7 @@ class GovernedInvocationExecutionService:
             request_digest=request_digest,
             invoking_actor=actor_id,
             required_assurance=required_assurance,
+            require_distinct_approver=verdict.require_distinct_approver,
         )
         if violation is not None:
             raise InvocationDenied(f"approval {approval.request.request_id!r} {violation}")

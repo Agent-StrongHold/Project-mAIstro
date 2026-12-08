@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +80
+  packages/maistro-core/tests: +81
   packages/maistro-canvas/tests: +1
 ---
 
@@ -11,9 +11,9 @@ negative or positive control on the same two canonical seams: the durable
 approval record plus its resolving stores (`maistro.capabilities.approval_store`)
 and the governed resume gate (`maistro.capabilities.governed_invocation`).
 
-## `packages/maistro-core/tests` (+80)
+## `packages/maistro-core/tests` (+81)
 
-### +65 — new `tests/capabilities/test_interaction_assurance_policy.py`
+### +66 — new `tests/capabilities/test_interaction_assurance_policy.py`
 
 Policy vocabulary (AC-3, fail closed on weak/unknown claims):
 
@@ -60,6 +60,12 @@ The resume gate in front of the provider (AC-1/AC-2/AC-4):
   and the `approval_satisfied` audit names the floor and the level that cleared it,
 - `test_a_changed_payload_cannot_be_approved_by_the_parked_decision`,
 - `test_a_raised_policy_floor_binds_the_next_spend` (insufficient assurance),
+- `test_a_raised_distinct_approver_demand_binds_the_next_spend` — the SoD twin of
+  the raised-floor test: the live verdict's `require_distinct_approver` reaches
+  the spend gate and is OR-ed with the demand recorded at admission, so a policy
+  that starts demanding a distinct approver denies the next spend by the approver
+  as executor while still releasing it for a genuinely distinct one. Fails
+  against the gate before the live demand was threaded (`DID NOT RAISE`).
 - `test_an_elapsed_decision_window_cannot_release_the_effect` (freshness),
 - `test_a_late_answer_is_measured_from_the_answer_not_the_ask`,
 - `test_a_shortened_window_survives_the_decision`,
@@ -181,3 +187,16 @@ sentinel are exempted. Verified against gitleaks 8.30.1 on this branch:
 
 Test count and node identities are unchanged by this round — the
 inventory-delta above still holds.
+
+## Salvage round (live SoD demand threaded to the spend gate)
+
+One production seam left the stricter-of principle half-applied: the resume gate
+in `governed_invocation.GovernedInvocationExecutionService._handle_existing_approval`
+passed the live `required_assurance` into `approval_policy_violation` but not the
+live `require_distinct_approver`, so the SoD demand was frozen at admission while
+the assurance floor stayed live. `approval_policy_violation` now accepts
+`require_distinct_approver` and enforces `recorded or live` (the same shape
+`_stricter_floor` uses for assurance, and the same fail-closed direction: it can
+only add refusals), and the resume gate threads `verdict.require_distinct_approver`.
+Covered by `test_a_raised_distinct_approver_demand_binds_the_next_spend` above
+(+1 node, reflected in the delta).
