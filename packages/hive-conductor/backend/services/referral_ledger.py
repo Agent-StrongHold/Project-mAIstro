@@ -23,10 +23,14 @@ Design invariants
 5. **Thread safety**: a per-key lock ensures that two concurrent calls
    with the same idempotency key cannot both settle.
 
-The store is process-local (module-level dict) matching the existing
-hive-conductor pattern (see ``stores.py``). Persistence is through the
-same ``ModelStore`` / ``PersistedStore`` path used by every other
-hive-conductor domain store.
+The store is process-local (module-level dicts, the existing
+hive-conductor domain-store pattern before a store joins the durable
+cutover ledger #1046). It is deliberately NOT registered with
+``stores.configure_persistence()``: exactly-once settlement is enforced
+within a process lifetime, and wiring the settlement/reversal logs into
+a ``JsonStore`` via ``stores.register_json_store`` is the recorded
+follow-up before this ledger is treated as restart-durable. Restarting
+the backend today clears settlements, reversals, and attributions.
 """
 
 from __future__ import annotations
@@ -78,8 +82,17 @@ CREDIT_POLICY: dict[ReferralConversionTier, float] = {
 
 
 def _idempotency_key(referrer_id: str, conversion_event_id: str) -> str:
-    """Deterministic dedup key: server-generated, not caller-supplied."""
-    return f"ref-settle:{referrer_id}:{conversion_event_id}"
+    """Deterministic dedup key: server-generated, not caller-supplied.
+
+    Length-prefixed tuple encoding. A naive ``a:b`` join collides distinct
+    pairs — ``('alice:team', 'evt-1')`` and ``('alice', 'team:evt-1')``
+    would both join to ``ref-settle:alice:team:evt-1``, so the second
+    referrer's billing event would silently receive the first referrer's
+    settlement (wrong attribution, dropped reward). Prefixing each
+    component with its length makes the split unique for every pair of
+    identifier strings, including identifiers that contain ``:``.
+    """
+    return f"ref-settle:{len(referrer_id)}:{referrer_id}:{conversion_event_id}"
 
 
 def _get_lock(key: str) -> asyncio.Lock:

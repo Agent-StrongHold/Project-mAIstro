@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +28
+  packages/hive-conductor/backend/tests: +29
 ---
-# 2723 Referral credit settlement exactly-once ledger (+28)
+# 2723 Referral credit settlement exactly-once ledger (+29)
 
 Issue #2723 (M7/B7) adds an authoritative commercial referral ledger that
 settles referral credits exactly once per (referrer, conversion_event_id)
@@ -39,7 +39,11 @@ authoritative commercial mutations, so ``PROTECTED_OPS`` now gates
 ``POST /v1/referrals/*`` on ``billing.write`` and the route tests drive
 mutations as the admin/billing operator while the GETs stay authenticated-only
 reads. Two new zero-permission refusal cases in ``test_scope_coverage.py``
-prove the scope fires (+2 cases; route tests keep their node IDs).
+prove the scope fires (+2 cases; route tests keep their node IDs). One further
+exactly-once regression case proves the length-prefixed idempotency key keeps
+``('alice:team', 'evt-1')`` and ``('alice', 'team:evt-1')`` distinct (+1 case).
+Ledger stores are process-local; restart-durable ``JsonStore`` wiring is
+recorded in ``services/referral_ledger.py`` as follow-up, not claimed.
 
 Total: 26 test functions. A conftest fixture
 (``_isolate_referral_ledger``) resets the process-local settlement

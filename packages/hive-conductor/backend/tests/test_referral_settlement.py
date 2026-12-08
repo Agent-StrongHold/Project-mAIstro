@@ -37,7 +37,7 @@ class TestExactlyOnceSettlement:
             rec.credit_amount
             == referral_ledger.CREDIT_POLICY[ReferralConversionTier.FULL_MONTH_PAID]
         )
-        assert rec.idempotency_key == "ref-settle:alice:evt-001"
+        assert rec.idempotency_key == "ref-settle:5:alice:evt-001"
         assert rec.referrer_id == "alice"
         assert rec.referee_id == "bob"
         assert rec.settled_at is not None
@@ -117,6 +117,37 @@ class TestExactlyOnceSettlement:
         )
         assert rec1.settlement_id != rec2.settlement_id
         assert rec1.idempotency_key != rec2.idempotency_key
+
+    @pytest.mark.asyncio
+    async def test_idempotency_key_survives_delimiter_in_identifiers(self) -> None:
+        """Distinct pairs that join to the same naive string stay distinct.
+
+        Regression for the delimiter-collision review finding: the key is
+        length-prefixed, so ``('alice:team', 'evt-1')`` and
+        ``('alice', 'team:evt-1')`` produce different keys and independent
+        settlements instead of the second pair silently receiving the
+        first pair's settlement record.
+        """
+        rec1 = await referral_ledger.settle_referral_credit(
+            referrer_id="alice:team",
+            referee_id="bob",
+            conversion_event_id="evt-1",
+            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
+        )
+        rec2 = await referral_ledger.settle_referral_credit(
+            referrer_id="alice",
+            referee_id="carol",
+            conversion_event_id="team:evt-1",
+            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
+        )
+        assert rec1.idempotency_key == "ref-settle:10:alice:team:evt-1"
+        assert rec2.idempotency_key == "ref-settle:5:alice:team:evt-1"
+        assert rec1.idempotency_key != rec2.idempotency_key
+        assert rec1.referrer_id == "alice:team"
+        assert rec2.referrer_id == "alice"
+        assert len(referral_ledger.settlements) == 2
+        assert referral_ledger.get_balance("alice").settled_count == 1
+        assert referral_ledger.get_balance("alice:team").settled_count == 1
 
 
 # --------------------------------------------------------------------------- #
