@@ -25,6 +25,7 @@ from typing import Any
 from maistro.capabilities.approval_store import (
     ApprovalStatus,
     DurableApproval,
+    approval_policy_violation,
 )
 from maistro.capabilities.authority import (
     ApprovalEvidence,
@@ -257,6 +258,51 @@ async def verified_assurance_evidence_round_trips(store: Any, leg: Any) -> None:
         raise _fail("the policy floor was lost across the store")
 
 
+async def a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor(
+    store: Any, leg: Any
+) -> None:
+    """Separation of duties is enforced from the *persisted* demand (#2712 AC-1/AC-4).
+
+    The resume gate can only refuse on a demand it can read back. If a backend
+    dropped ``require_distinct_approver`` the gate would see ``False`` and release
+    an effect its own policy forbade, so each store must round-trip the flag and
+    the canonical gate must then refuse an unattributed spend of it while still
+    honoring a named, distinct executor.
+    """
+
+    ns = uuid.uuid4().hex
+    await store.create(_approval(ns, f"req-{ns}", "gate:write", require_distinct_approver=True))
+    resolved = await store.resolve(f"req-{ns}", approved=True, actor="alice")
+    if not resolved.require_distinct_approver:
+        raise _fail("resolve() dropped the distinct-approver demand")
+
+    readback = await (await leg.restart()).get(f"req-{ns}")
+    if readback is None:
+        raise _fail("the approval vanished across a restart")
+    if not readback.require_distinct_approver:
+        raise _fail("the distinct-approver demand was lost across the store")
+
+    unattributed = approval_policy_violation(
+        readback, request_digest=readback.request_digest, invoking_actor=""
+    )
+    if unattributed is None or "no attributable executing principal" not in unattributed:
+        raise _fail(f"an unattributed executor spent a distinct-approver demand: {unattributed!r}")
+    if (
+        approval_policy_violation(
+            readback, request_digest=readback.request_digest, invoking_actor="alice"
+        )
+        is None
+    ):
+        raise _fail("the approver was allowed to execute its own approval")
+    if (
+        approval_policy_violation(
+            readback, request_digest=readback.request_digest, invoking_actor="agent-1"
+        )
+        is not None
+    ):
+        raise _fail("a named distinct executor was refused for a demand it satisfies")
+
+
 async def a_requester_cannot_approve_its_own_effect(store: Any, leg: Any) -> None:
     """Separation of duties is a store invariant, not a route's courtesy."""
 
@@ -319,6 +365,7 @@ APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
         verified_assurance_evidence_round_trips,
         a_requester_cannot_approve_its_own_effect,
         revocation_withdraws_and_survives,
+        a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor,
     )
 }
 

@@ -351,7 +351,9 @@ def approval_policy_violation(
     2. **exact payload** — the stored digest must equal the live request digest,
        so an approval for one effect can never release another;
     3. **freshness** — a settled decision's window must still be open;
-    4. **separation of duties** — see :func:`_duty_violation`;
+    4. **separation of duties** — see :func:`_duty_violation`, which an
+       unattributed ``invoking_actor`` cannot satisfy once policy demanded a
+       distinct approver;
     5. **authority** — see :func:`_authority_violation`, judged against the
        stricter of the recorded floor and the live ``required_assurance`` the
        policy now demands, so a raised floor binds the next spend of an approval
@@ -413,18 +415,35 @@ def _stricter_floor(recorded: str, live: str) -> str:
 def _duty_violation(approval: DurableApproval, *, approver: str, invoking_actor: str) -> str | None:
     """Separation of duties for a settled decision (#2712 AC-1).
 
-    Two collapses matter and are ruled out separately: a requester that answers
-    its own ask makes the approval a formality, and — where policy demanded a
-    distinct approver — the principal executing the effect cannot be the principal
-    that authorized it.
+    Three collapses matter and are ruled out separately: a requester that answers
+    its own ask makes the approval a formality; where policy demanded a distinct
+    approver, the principal executing the effect cannot be the principal that
+    authorized it; and that same demand cannot be met by an invocation that
+    cannot say who is executing it.
+
+    The third case is the one a caller reaches by *not* threading ``actor_id``.
+    A distinct-approver demand is only checkable against a named executor, so an
+    unattributed invocation context is an unknown rather than a pass: treating it
+    as a pass made the control opt-out-by-omission, since any caller could
+    self-approve simply by declining to say who it was (#2712 AC-3 — unknown
+    claims fail closed). Rows that policy did not ask a distinct approver for are
+    unaffected, so this refuses strictly more than before.
     """
 
+    executing = invoking_actor.strip()
     if approver and approver == approval.request.requester.strip():
         return f"was decided by {approver!r}, the requester it was asked of (separation of duties)"
-    if approval.require_distinct_approver and approver and approver == invoking_actor.strip():
-        return (
-            f"was decided by the executing principal {approver!r} (a distinct approver is required)"
-        )
+    if approval.require_distinct_approver and approver:
+        if not executing:
+            return (
+                "requires a distinct approver but the effect was invoked with no attributable "
+                "executing principal (separation of duties is unproven)"
+            )
+        if approver == executing:
+            return (
+                f"was decided by the executing principal {approver!r} "
+                "(a distinct approver is required)"
+            )
     return None
 
 

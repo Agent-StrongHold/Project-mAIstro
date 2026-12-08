@@ -15,7 +15,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 _PROCESS_APPROVAL_SECRET = secrets.token_urlsafe(32)
 
@@ -220,22 +220,3 @@ def verify_approval_evidence(evidence: ApprovalEvidence, secret: str) -> tuple[b
     if not verify_approval_authority(approval_evidence_authority(evidence), secret):
         return False, "signature_mismatch"
     return True, ""
-
-
-def _vulture_assurance_usage() -> None:
-    """Keep the assurance seam visible to production-only scans (#2712).
-
-    ``Assurance`` / ``parse_assurance`` / ``assurance_satisfies`` are read by
-    consumers outside the ``packages/*/src`` Vulture surface (the Conductor HITL
-    door and the step-up ceremony adapters mint and compare levels there), and
-    ``sign_approval_authority`` over ``approval_evidence_authority`` is the
-    documented minting composition. Non-executing reference, not a shim: it
-    records the reviewed downstream consumer instead of banking real evidence
-    helpers as dead code.
-    """
-
-    _ = (Assurance.WEBAUTHN.rank, parse_assurance, assurance_satisfies)
-
-
-if TYPE_CHECKING:  # pragma: no cover - marker only, never executes
-    _ = _vulture_assurance_usage

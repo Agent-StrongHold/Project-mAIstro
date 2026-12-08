@@ -1,6 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +72
+  packages/maistro-core/tests: +80
+  packages/maistro-canvas/tests: +1
 ---
 
 # auto-2712-2712-enforce-interaction-assurance-and-exact (#2712, epic #2703 A3)
@@ -10,9 +11,9 @@ negative or positive control on the same two canonical seams: the durable
 approval record plus its resolving stores (`maistro.capabilities.approval_store`)
 and the governed resume gate (`maistro.capabilities.governed_invocation`).
 
-## `packages/maistro-core/tests` (+69)
+## `packages/maistro-core/tests` (+80)
 
-### +60 — new `tests/capabilities/test_interaction_assurance_policy.py`
+### +65 — new `tests/capabilities/test_interaction_assurance_policy.py`
 
 Policy vocabulary (AC-3, fail closed on weak/unknown claims):
 
@@ -74,7 +75,23 @@ The resume gate in front of the provider (AC-1/AC-2/AC-4):
 - `test_a_naive_expiry_is_read_as_utc_not_as_forever`,
 - `test_an_aging_approval_default_expires_without_being_told_to`.
 
-### +12 — `tests/conformance/_approval_contract.py` (4 checks x 3 backends)
+Executor attribution, added in the repair round (AC-1/AC-3/AC-4):
+
+- `test_a_distinct_approver_demand_is_not_satisfied_by_an_unknown_executor` (3
+  params: `""`, `"   "`, `"\t"`) — a policy-demanded distinct approver is not
+  discharged by an invocation that names no executor, and the same row still
+  refuses the approver and still releases for a named distinct principal. This is
+  the fail-open the gate used to have: `invoking_actor` defaulted to `""` and the
+  old `approver == invoking_actor.strip()` comparison matched nothing, so omitting
+  `actor_id` silently deleted the control. Fails against the pre-fix gate.
+- `test_a_resume_that_names_no_principal_denies_a_distinct_approver_effect` — the
+  same refusal proven at the production seam, asserting `InvocationDenied` and
+  that no provider call happened. Fails against the pre-fix gate (`DID NOT RAISE`).
+- `test_an_unattributed_resume_still_releases_where_no_distinct_approver_is_demanded`
+  — positive control bounding the fix: no demand, no refusal. Passes before and
+  after, which is the point: it prevents the repair becoming an outage.
+
+### +15 — `tests/conformance/_approval_contract.py` (5 checks x 3 backends)
 
 One durable-approval contract, run unchanged against the in-memory, SQLite and
 PostgreSQL stores, so the assurance semantics cannot depend on which backend a
@@ -88,10 +105,35 @@ deployment selected:
 - `revocation_withdraws_and_survives` — anonymous and unknown-id revocations
   refuse; a revocation does not settle the request, is idempotent, and survives a
   restart.
+- `a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor` —
+  the demand itself must survive the backend: `require_distinct_approver` is
+  recorded, read back after a restart, and the canonical gate then refuses an
+  unattributed spend and the approver-as-executor while releasing a named distinct
+  executor. Without this leg a store that dropped the flag would read as `False`
+  to the gate and release a forbidden effect. Fails against the pre-fix gate on
+  both the memory and SQLite legs.
 
 The PostgreSQL leg skips without a server (the suite records that honestly); the
 memory and SQLite legs run in CI and both pass here.
 
+## `packages/maistro-canvas/tests` (+1)
+
+- `TestGovernedExportVersions::test_export_attributes_the_invocation_to_the_authenticated_principal`
+  — `export_canvas` already receives the route's authenticated principal for the
+  Run spine but dropped it before `invoke`, leaving the durable Invocation
+  attributed to nobody and the resume gate unable to check a distinct-approver
+  demand. Asserts the principal reaches the Invocation and that an unstated
+  principal stays empty rather than being invented. Fails when the threading is
+  removed.
+
 ## Removed
 
-Nothing. No test was deleted or renamed by this change.
+One non-test deletion, recorded here because it is a dead-code ledger concern:
+`maistro.capabilities.authority._vulture_assurance_usage` (and its
+`typing.TYPE_CHECKING` marker) was removed. Its docstring justified the shim by
+downstream consumers "outside the `packages/*/src` Vulture surface (the Conductor
+HITL door and the step-up ceremony adapters)" — no such consumers exist at this
+SHA, and `Assurance`, `parse_assurance` and `assurance_satisfies` are all used
+in-surface, so `vulture` reports nothing for them with or without the shim and
+`quality/vulture-baseline.json` carries no assurance rows. No test node changed as
+a result.

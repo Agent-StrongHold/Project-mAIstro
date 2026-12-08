@@ -1074,3 +1074,102 @@ def test_an_aging_approval_default_expires_without_being_told_to() -> None:
         "has passed its decision window"
     )
     assert approval_policy_violation(recent, request_digest=recent.request_digest) is None
+
+
+# --------------------------------------------------------------------------
+# AC-1 / AC-3 / AC-4: a distinct-approver demand survives an unknown executor
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unattributed", ["", "   ", "\t"])
+def test_a_distinct_approver_demand_is_not_satisfied_by_an_unknown_executor(
+    unattributed: str,
+) -> None:
+    """Separation of duties is unprovable without a named executor (#2712 AC-3).
+
+    ``invoking_actor`` defaults to ``""``, and the check that consumed it compared
+    ``approver == invoking_actor.strip()`` — so an empty actor matched nothing and
+    the demand silently vanished for exactly the callers that never stated who was
+    executing. A policy demand cannot be discharged by declining to say who the
+    executor was: an unknown is a refusal, not a pass.
+    """
+
+    approval = _record(
+        status=ApprovalStatus.APPROVED,
+        actor="alice",
+        resolved_at=datetime.now(UTC),
+        require_distinct_approver=True,
+    )
+
+    assert approval_policy_violation(
+        approval,
+        request_digest=approval.request_digest,
+        invoking_actor=unattributed,
+    ) == (
+        "requires a distinct approver but the effect was invoked with no attributable "
+        "executing principal (separation of duties is unproven)"
+    )
+    # The refusal is about attribution, not about this row being unsound: named
+    # and distinct still releases, and the approver named still refuses.
+    assert (
+        approval_policy_violation(
+            approval, request_digest=approval.request_digest, invoking_actor="agent-1"
+        )
+        is None
+    )
+    assert approval_policy_violation(
+        approval, request_digest=approval.request_digest, invoking_actor="alice"
+    ) == ("was decided by the executing principal 'alice' (a distinct approver is required)")
+
+
+@pytest.mark.asyncio
+async def test_a_resume_that_names_no_principal_denies_a_distinct_approver_effect() -> None:
+    """The bypass closed at the production seam, not only in the helper.
+
+    ``CanvasExporter.export_canvas`` and the self-repair ``infra_action`` seam
+    reach ``invoke`` without an ``actor_id``. Their policy can demand a distinct
+    approver, and the effect used to be released on that silence — the caller
+    withholds one string and the control is gone. Denied here also means no
+    provider call, so a refusal cannot half-execute.
+    """
+
+    approvals = InMemoryApprovalStore()
+    calls: list[Any] = []
+    service = _service(
+        approvals=approvals,
+        events=InMemoryEventStore(),
+        verdict=_verdict(require_distinct_approver=True),
+    )
+    approval = await _park(service, approvals, request={"value": 1})
+    await approvals.resolve(approval.request.request_id, approved=True, actor="alice")
+
+    with pytest.raises(InvocationDenied, match="no attributable executing principal"):
+        await _resume(service, request={"value": 1}, calls=calls, actor_id="")
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_an_unattributed_resume_still_releases_where_no_distinct_approver_is_demanded() -> (
+    None
+):
+    """Positive control: the refusal is scoped to the demand, not a blanket veto.
+
+    A caller with no principal is normal for an autonomous effect whose policy
+    asked only for a human decision. Refusing those too would have traded a
+    fail-open for an availability outage, which is not what AC-3 asks for.
+    """
+
+    approvals = InMemoryApprovalStore()
+    calls: list[Any] = []
+    service = _service(
+        approvals=approvals,
+        events=InMemoryEventStore(),
+        verdict=_verdict(required_assurance="webauthn"),
+    )
+    approval = await _park(service, approvals, request={"value": 1})
+    await _settle_step_up(approvals, approval)
+
+    invocation = await _resume(service, request={"value": 1}, calls=calls, actor_id="")
+
+    assert invocation is not None
+    assert calls == [{"value": 1}]

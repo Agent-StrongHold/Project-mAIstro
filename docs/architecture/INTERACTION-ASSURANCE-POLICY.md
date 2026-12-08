@@ -76,7 +76,15 @@ permission, and it has no permissive branch:
    ask (`ApprovalRequest.requester`), and never the executing principal when the
    policy demanded a distinct approver (`require_distinct_approver`). The store
    enforces the first half when the decision is made; the gate enforces both when
-   it is spent.
+   it is spent. A distinct-approver demand also cannot be spent by an invocation
+   that names no executing principal at all: `invoke(actor_id=...)` is optional,
+   so treating an empty actor as a pass would let any caller opt out of the
+   control by declining to say who it was. An unknown executor is an
+   **unattributed** one and refuses (AC-3), which means callers that hold a real
+   principal must pass it — `GovernedCanvasExporter.export_canvas` threads the
+   route's `actor_principal_id` for exactly this reason. Autonomous seams with no
+   human principal (the self-repair `infra_action` path) stay unattributed and are
+   therefore refused by a distinct-approver policy rather than passing on silence.
 5. **authority** — against the **stricter** of the recorded floor and the live
    policy floor, so raising a floor binds the next spend of an older approval.
    The level must rank at or above it *and* its signature must verify over this
@@ -106,16 +114,28 @@ to refuse.
 
 ## Failure posture
 
-Unknown level, missing signature, unconfigured signing key, blank approver,
-blank correlation identity, naive expiry timestamps, partial evidence claims, and
-unattributable revocations all refuse. The stored record keeps the floor it was
-admitted under, the level it was answered with, the evidence id and the signature,
-and the `capability.invocation.approval_required` /
+Unknown level, missing signature, unconfigured signing key, blank approver, blank
+correlation identity, partial evidence claims, an unattributed executor for a
+distinct-approver demand, and unattributable revocations all refuse.
+
+Freshness is the deliberate exception to that list: a *naive* stored timestamp is
+read as UTC rather than refused. A backend that dropped the offset would otherwise
+make the comparison raise, and an exception inside a freshness check reads as an
+outage rather than a refusal — so `approval_store._aware()` normalizes both sides
+and the row still expires on its own terms (pinned by
+`test_a_naive_expiry_is_read_as_utc_not_as_forever`). Normalizing the *timezone*
+is not waiving the *deadline*: an expired approval still refuses.
+
+The stored record keeps the floor it was admitted under, the level it was answered
+with, the evidence id and the signature, and the
+`capability.invocation.approval_required` /
 `capability.invocation.approval_satisfied` events carry `required_assurance` /
 `assurance` / `evidence_id` so an auditor can tell a step-up approval from an
 unproven one without the database.
 
-Tests: `packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py`
-and the four new legs of
-`packages/maistro-core/tests/conformance/_approval_contract.py`, which run the same
-contract against the in-memory, SQLite and PostgreSQL approval stores.
+Tests: `packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py`,
+the assurance and duty legs of `packages/maistro-core/tests/conformance/_approval_contract.py`
+(which run the same contract against the in-memory, SQLite and PostgreSQL approval
+stores, including that a distinct-approver demand survives the store), and
+`packages/maistro-canvas/tests/test_publishing.py` for the exporter threading its
+authenticated principal.
