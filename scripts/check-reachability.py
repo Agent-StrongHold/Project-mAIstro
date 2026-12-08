@@ -89,6 +89,24 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/factory/dependency_gates.py",
         "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
         "packages/maistro-core/src/maistro/factory/verdicts.py",
+        # Trial / promotional entitlement contract leaves (#2715, M7-B2): the
+        # idempotent allocation-and-authorization mechanism over the canonical
+        # quota contracts ships dormant, because the commercial values it
+        # enforces are still owner-ratified (#2708) and `EntitlementPolicy`
+        # refuses to encode an unratified decision. Nothing imports it from a
+        # process entry point yet; the runtime consumers are separately reviewed
+        # lanes (the offer/decision surface and the conversion wiring) that will
+        # import it by module path, exactly as #2718's qualification leaf waits
+        # on attribution #2717 and settlement #2723. It is deliberately NOT
+        # re-exported through `maistro.quota.__init__`: that initializer sits on
+        # the promotion-path import closure, so a re-export would smuggle a
+        # containment-surface raise into a commercial slice (the `#783` remedy
+        # for that is its own escalation change, not this one). Classified per the
+        # #1893/#2625 inactive-contract-leaf precedent; classification keeps the
+        # source universe honest without expanding the reachability ratchet
+        # baseline.
+        "packages/maistro-core/src/maistro/quota/entitlements.py",
+        "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",

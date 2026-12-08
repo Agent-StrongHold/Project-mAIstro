@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +40
+  packages/maistro-core/tests: +38
 ---
 
 # Trial & promotional entitlement policies (#2715)
@@ -12,7 +12,7 @@ left to the owner-ratified decision (#2708), which this change does not guess.
 
 ## What moved
 
-`packages/maistro-core/tests` gains 40 node IDs, all in
+`packages/maistro-core/tests` gains 38 node IDs, all in
 `packages/maistro-core/tests/quota/`:
 
 - `test_entitlements.py` (+33): one test per acceptance-criterion face —
@@ -31,13 +31,20 @@ left to the owner-ratified decision (#2708), which this change does not guess.
   six subjects in parallel, and a two-OS-process signup race (spawn context,
   barrier-aligned) proving exactly one `created=True` receipt and one grant
   row per subject.
-- `test_lazy_exports.py` (+1 test, +4 node IDs): a new branch test pinning
-  that the three entitlement names `maistro.quota` now advertises resolve to
-  the entitlement modules by identity; the existing `__all__`-parametrized
-  resolution test widens by three parameters because `__all__` itself grew by
-  those three names. The accounting-names test now excludes the entitlement
-  names explicitly rather than silently asserting every non-sqlite export
-  comes from `invocation_quota`.
+- `test_lazy_exports.py` (+2 tests, +2 node IDs): the entitlement surface is
+  pinned to be reachable **only** by direct module import. One test parses this
+  package initializer's AST and refuses any import edge to
+  `maistro.quota.entitlements` / `maistro.quota.sqlite_entitlements`, alongside
+  the `__all__` assertions — because `scripts/check-promotion-surface.py` walks
+  exactly that AST from the promotion roots and `maistro/quota/__init__.py` is
+  itself on the closure (`maistro_rsi.autorun -> maistro.quota`). A re-export
+  branch here would put both entitlement modules inside the containment closure,
+  which a candidate-tree baseline edit cannot authorize. The guard was
+  demonstrated red against the re-exporting initializer it replaces, and the
+  second test shows the removal costs no availability: the names still import
+  from their own modules while `maistro.quota.EntitlementPolicy` raises
+  `AttributeError`. The pre-existing `__all__`-parametrized resolution test went
+  back to the seven Invocation-accounting names this slice found.
 
 No count moved anywhere else: no test was deleted or weakened, and the
-pre-existing lazy-export assertions are retained and extended, not relaxed.
+pre-existing lazy-export assertions are retained, not relaxed.

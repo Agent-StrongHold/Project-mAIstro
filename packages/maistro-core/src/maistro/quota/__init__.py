@@ -1,17 +1,27 @@
 """Quota subsystem: legacy usage tracking and canonical Invocation accounting."""
 
 __all__ = [
-    "EntitlementDecision",
-    "EntitlementPolicy",
     "InvocationQuotaDenied",
     "QuotaBalance",
     "QuotaBudget",
     "QuotaEstimate",
     "QuotaEvidenceConflict",
     "QuotaObservation",
-    "SqliteEntitlementStore",
     "SqliteInvocationQuota",
 ]
+
+# The #2715 entitlement surface (`maistro.quota.entitlements`,
+# `maistro.quota.sqlite_entitlements`) is deliberately NOT re-exported here.
+# This initializer sits on the promotion-path import closure (`maistro_rsi.autorun
+# -> maistro.quota`), and `scripts/check-promotion-surface.py` reads the AST of
+# this file: a re-export branch here puts every re-exported module inside the
+# containment closure, where it must either already be protected or carry an
+# authorization landed on the target branch before the change that uses it. A
+# candidate-tree baseline edit cannot approve its own expansion, so advertising
+# these three names here would have been a promotion-surface raise smuggled into
+# a commercial slice. Consumers import the modules by name instead:
+# ``from maistro.quota.entitlements import EntitlementPolicy``. Widening this
+# initializer is a containment decision (see #783), not an ergonomics one.
 
 
 def __getattr__(name: str) -> object:
@@ -20,11 +30,6 @@ def __getattr__(name: str) -> object:
         from maistro.quota.sqlite_invocation_quota import SqliteInvocationQuota
 
         return SqliteInvocationQuota
-    if name == "SqliteEntitlementStore":
-        from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
-
-        return SqliteEntitlementStore
-    from maistro.quota.entitlements import EntitlementDecision, EntitlementPolicy
     from maistro.quota.invocation_quota import (
         InvocationQuotaDenied,
         QuotaBalance,
@@ -35,8 +40,6 @@ def __getattr__(name: str) -> object:
     )
 
     values = {
-        "EntitlementDecision": EntitlementDecision,
-        "EntitlementPolicy": EntitlementPolicy,
         "InvocationQuotaDenied": InvocationQuotaDenied,
         "QuotaBalance": QuotaBalance,
         "QuotaBudget": QuotaBudget,
