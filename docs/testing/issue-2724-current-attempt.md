@@ -1,6 +1,120 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: lane head 32612953d9e88520a20876d0927bd6136d1ee7aa (verifier/writer job b3d295dbea1546a58d71becfada58c4c)
+## Current handoff: candidate 7b5e39098f5f7317fdb97a2da6cd4c2f5de93cca (writer job bca942694ea641e2833cdccba43935f1)
+
+### Frozen scope and prerequisite synchronization
+
+Only #2724 was processed. Entry HEAD was
+`5b18779e608711ab44df4bae82eb9d824de981ed`, with a clean worktree. All prior
+implementation, tests and evidence are preserved. The supplied base
+`8f3cf4fde351081a3ba339d8ab04e488f490274d` resolved locally but was **not** an
+ancestor of entry HEAD. Its single new commit supplies A2's Google/Entra
+verification and non-member-principal service. It was merged locally without
+conflicts as **`7b5e39098f5f7317fdb97a2da6cd4c2f5de93cca`**, the exact candidate
+validated below. No remote enumeration, push or GitHub mutation was performed.
+The prior BLOCKED result predates that base; its assertion that A2 is unmerged
+must not be carried forward as the current finding.
+
+Repeated attempts stalled on incomplete composition, not a reason to discard
+existing work or implement other slices within A10. This round's independently
+solvable change is the prerequisite sync and focused post-merge verification.
+[Slice 7](../planning/epic-2703-slices.md#slice-7--external-interaction-certification-p2)
+explicitly grants A10 no new feature scope. No new diagnostic tests assert that
+insecure behavior is correct. No test additions/removals beyond the merged
+base; its inventory notes are preserved. No ledger, grant, gate or workflow
+was edited.
+
+### Production findings after the merge
+
+- **A2 now has implementation, but is not connected to the interaction door.**
+  `packages/hive-conductor/backend/services/oauth_login.py:583-634` exposes
+  `authenticate_external_principal`, returning a stable verified identity
+  without provisioning an account/session. A source search for this method and
+  `VerifiedExternalPrincipal` under the backend finds only declarations and
+  test callers. The merged provider suites pass below; they use mocked provider
+  transport, not Google/Entra live certification.
+- **The shipped gateway still accepts a self-asserted identity.**
+  `packages/maistro-server/src/maistro_server/api/interactions.py:351-366`
+  accepts `X-External-Identity` directly; the settle handler also passes that
+  string to the gateway. The production-app diagnostic returned 404 for a wrong
+  claim, but **200 for the matching claim without any OIDC/session**, and **201
+  for settlement without policy/signing evidence**. This does not prove
+  verified-recipient binding or safety of a forwarded invitation.
+- **Durability and canonical continuation remain uncertifiable.** Startup at
+  `packages/maistro-server/src/maistro_server/main.py:780-798` still selects
+  `InMemoryInteractionInviteStore`. Replacing that store made a pending invite
+  change from 200 to 404. `packages/maistro-core/src/maistro/interactions/gateway.py:175-232`
+  records uses and a separate settlement object; it does not call canonical
+  HITL answer/resume or validate assurance evidence. A 201 is therefore **not**
+  evidence of a resumed Graph or an exact-effect approval.
+- **Preflight is not acceptance.** Report mode exits 0 with BLOCKED,
+  `admissible=false`, `certified=false`, heuristic `landed=6/9`, missing
+  A2/A5/A9. Its A2 wording “no source implementation” is too broad after this
+  merge: the verified-principal service exists, but no shipped interaction
+  verification route consumes it. Likewise marker-landed A3/A7/A8 do not prove
+  signing, an accessible UI, or canonical continuation. Both strict modes
+  actually exit 1. No detector was changed to promote unavailable behavior.
+
+### Executed evidence
+
+There were **no driver `check-*.log` files at entry**. Every result below was
+executed by this worker at the merged candidate, with 1800-second command
+budgets. Logs and the independent `probe-production.py` are retained under
+`/home/dev/maistro/jobs/bca942694ea641e2833cdccba43935f1/`.
+
+| Command after `uv run` | Observed result / log |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0, BLOCKED; `check-certification-report.log` |
+| Same script `--require-admissible` / `--gate` | expected exit 1 / 1; `check-certification-require-admissible.log`, `check-certification-gate.log` |
+| `pytest tests/test_external_interaction_certification.py -x -q` | 90 passed; `check-preflight-tests.log` |
+| `pytest packages/maistro-core/tests/auth -x -q` | 218 passed; `check-core-auth.log` |
+| `pytest packages/hive-conductor/backend/tests/test_google_external_principal.py packages/hive-conductor/backend/tests/test_entra_oauth_wiring.py packages/hive-conductor/backend/tests/test_entra_product_wiring.py -x -q` | 83 passed; `check-provider-wiring.log` |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 31 passed; `check-server-interactions.log` |
+| `pytest packages/maistro-core/tests/interactions -x -q` | 41 passed; `check-core-interactions.log` |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 858 passed, 76 skipped, 4 xfailed; `check-durable-runs.log` |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 74 passed, 5154 deselected; `check-member-hitl.log` |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | 39 passed; `check-approval-pin.log` |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -x -q` | 139 passed; `check-ci-wiring.log` |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7833 files); `check-lint.log`, `check-format.log` |
+| `python scripts/check-merge-markers.py` / `python scripts/check-doc-links.py` | PASS / PASS; `check-markers.log`, `check-links.log` |
+| `python scripts/check-suite-inventory.py --suite tests/` | PASS, 7442 unique identities; `check-inventory.log` |
+| `python <job>/probe-production.py` with `PYTHONPATH=packages/maistro-server/src` | exit 0: wrong identity 404, claimed identity 200, unsigned settlement 201, replay 404, pending before/after store recreation 200/404; `check-production-probe-with-import-path.log` |
+
+The diagnostic imports the shipped app/router but **does not run lifespan**, use
+PostgreSQL or contact providers. It seeds invitations directly and uses the
+same gateway/store classes selected at startup; it does not override auth or
+sessions. Store recreation is not a real multi-replica test. The initial probe
+command failed before import (`ModuleNotFoundError: maistro_server`); retained
+as `check-production-probe.log`, then rerun with the explicit server source
+path that pytest normally supplies. No production code was changed to pass it.
+
+### AC-by-AC disposition and handoff
+
+| Criterion | Evidence / disposition |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED / BLOCKED.** Accountless provider service tests pass, but matching self-asserted header reveals the interaction; pending invite is lost on store recreation. No real-PG/provider lifecycle, branch progression or replica-race certification. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED.** Adjacent gateway negatives pass, and wrong-header/replay probes return 404, but unsigned settlement is accepted and verified identity is not wired. Those local negatives cannot certify the deployed adversarial matrix. |
+| AC3: preserve internal HITL | **VERIFIED for executed regression coverage:** 858 durable-run, 74 member-HITL and 39 durable-admission/fail-closed tests passed at the candidate. Skips/xfails are excluded from positive evidence. |
+| AC4: publish exact SHA and CI/UAT evidence | Exact locally validated SHA above, with command/log evidence. Hosted CI, deployed email, live Google/Entra and UAT **UNVERIFIED**; no such execution was fabricated. |
+| Definition of done | **BLOCKED.** No shipped, certified end-to-end production lifecycle. This sync/handoff adds no authority or M1 feature scope; the accepted `Goal -> Graph -> Run -> NodeRun -> Attempt` model is unchanged. |
+
+Read accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e and
+120326-b51e in full. They require mechanics-only runtime, canonical store and
+serialized answer/timeout/cancel settlement, exact-effect evidence, and
+presentation-only composition. ADR-059, including its new A2 amendment, remains
+**Proposed**, so it cannot override those accepted boundaries.
+
+Next: re-admit when provider verification, assurance, durable invitations,
+governed delivery, UI and canonical continuation are actually connected in the
+shipping composition. Then execute the complete real-PG/provider positive and
+adversarial matrix and attach exact-head CI/UAT evidence. Gate marker counts
+alone are not a sufficient re-admission or certification condition.
+
+Progress: checked 1 issue; completed certification 0; skipped 0; prerequisite
+sync committed, no merge conflicts; one diagnostic import failure resolved;
+remaining blocker is production composition and deployed acceptance evidence.
+
+## Previous handoff (preserved): lane head 32612953d9e88520a20876d0927bd6136d1ee7aa (verifier/writer job b3d295dbea1546a58d71becfada58c4c)
 
 ### Scope, sync check and fresh re-verification
 
