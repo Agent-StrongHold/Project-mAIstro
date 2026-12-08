@@ -266,7 +266,7 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop 6d9d7e314c -- "
+        "Issue #2726 B8 certification is INCOMPLETE at develop deb46ae383 -- "
         "B3 (#2725), B6 (#2718), D2 (#2709), B5 (#2717, PR #2732), the D3 "
         "record (#2710, ADR-120826-d3e5, Proposed), B1 (#2714, PR #2741), "
         "the D4 record (#2711, ADR-120826-2711, Proposed, PR #2745), A2 "
@@ -279,10 +279,13 @@ def _missing_surfaces() -> list[str]:
         "interactions -- HITL settlement semantics, not commercial referral "
         "settlement), A1 (#2739, canonical asynchronous interaction "
         "contract -- one durable pause classification authority, no "
-        "commercial surface) and B2's mechanism half (#2715, PR #2743 -- "
+        "commercial surface), B2's mechanism half (#2715, PR #2743 -- "
         "durable idempotent trial/promotional entitlement policies over the "
         "authoritative quota contracts, registered via the durable-table "
-        "retention ledger, with the commercial values left to D1 #2708) have "
+        "retention ledger, with the commercial values left to D1 #2708) and "
+        "A7 (#2746, schema-driven external interaction surfaces -- a "
+        "read-only HITL rendering contract, no commercial or referral "
+        "surface) have "
         "landed, but B4 (#2716), B7 (#2723), the B2 "
         "migration (#2715) and D1 (#2708) have not. #2749 authored the map "
         "only: all four records remain Proposed, not ratified. "
