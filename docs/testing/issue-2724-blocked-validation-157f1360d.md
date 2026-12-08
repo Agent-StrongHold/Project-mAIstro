@@ -53,3 +53,34 @@ one issue per lane; "no parallel authority or M1 scope expansion").
    (delivery order per epic #2703) with their own AC-by-AC evidence.
 2. Re-dispatch A10 against the resulting SHA with real PG composition; provider test
    environments or explicitly documented live certification per the issue scope.
+
+## Re-verification round (2026-12-08, job 91c1315ee6c44bad94033abf31daf209)
+
+Independent re-check at the branch head (the commit containing this note), not a
+restatement of the round above:
+
+- Head `e7efaaef78234e0c747e75e4cd92c12d6b0f6bf4`; `origin/develop` still at
+  `157f1360dd2ea5e87f355ffbc5860223e2914f6e` (base is an ancestor; no dependency
+  PRs merged since the round above).
+- Fresh GitHub context captured 2026-12-08T06:01–06:04Z: all nine dependencies
+  (#2705, #2706, #2707, #2712, #2713, #2719, #2720, #2721, #2722) **open**, zero
+  linked PRs; attempts f2564c1d/ce2ee43a/77c75d11/568039bd/06cd1243 ended on
+  provider quota/availability errors (429/404), not on evidence.
+- Surface greps re-run at head: no `external_interaction|/interactions/` in
+  `maistro-server`/`maistro-core`; no `webauthn|fido` in `packages/*/src`; the
+  sole `invitation` hit is prose (`goals/reconciliation/discovery.py:134`,
+  "an invitation to…"); hive-conductor `nonmember` hits are workspace RBAC
+  membership fixtures, not external non-member principals.
+- Internal HITL regression re-run at head: core
+  (`test_durable_hitl_approval.py`, `test_wait_hitl_negative_kinds.py`,
+  `test_capability_hitl.py`, `test_hitl_paused_index.py`) → **80 passed,
+  5 skipped**; conductor (`test_hitl_door.py`,
+  `test_hitl_authorization_service.py`, `test_hitl_timeout_cancel.py`,
+  `test_hitl_durable_approval.py`) → **64 passed**.
+- Tree health re-run at head: `uv run ruff check .` → all checks passed (the
+  earlier invalid-`# noqa` warning in `discovery_source_fetch.py:67` is no
+  longer reported); `uv run ruff format --check .` → 7767 files already
+  formatted.
+- Verdict unchanged: **BLOCKED** — AC1/AC2/AC4 remain UNVERIFIED by construction
+  (the surface they certify does not exist at this SHA); AC3 remains green.
+  No code changes in this round; this addendum is the only edit.
