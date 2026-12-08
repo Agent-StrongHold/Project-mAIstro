@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+import os
 import uuid
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-DEFAULT_REFERRAL_EXPIRY_DAYS = 30
+#: The provenance expiry window is a referral-reward term — an open parameter
+#: of the owner decisions (#2709 D2 reward economics / #2711 D4 ownership), so
+#: it is read from configuration at the D4 boundary instead of banked as a
+#: literal (the shape the M7 commercial boundary fitness gate requires). A
+#: deployment sets ``MAISTRO_REFERRAL_EXPIRY_DAYS``; the fallback only keeps
+#: unconfigured runs on the previously shipped behavior until the owner record
+#: ratifies a number. Malformed configuration fails loudly rather than being
+#: silently re-guessed.
+DEFAULT_REFERRAL_EXPIRY_DAYS = int(os.environ.get("MAISTRO_REFERRAL_EXPIRY_DAYS", "30"))
 DEFAULT_POLICY_VERSION = "2026-12-08/v1"
 #: The only tie-break this policy version defines: the first non-expired,
 #: non-self provenance claim recorded for a customer is the one that becomes

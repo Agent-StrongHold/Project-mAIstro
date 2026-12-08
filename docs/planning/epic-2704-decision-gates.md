@@ -131,6 +131,16 @@ is OpenRouter's published free-tier cap, the #718 surface the table below alread
 distinguishes). Re-run after the repair: **zero findings** on the develop tip, zero on this
 tree; the spine detector is unaffected (develop touches no spine package).
 
+The same detector was re-run against this tree after its develop base moved to `eba7d05afd`,
+where #2732 (B5 durable referral attribution) had landed: first run **one finding** —
+`DEFAULT_REFERRAL_EXPIRY_DAYS = 30` (`workspaces/referral_attribution/model.py`), a genuine
+banked owner-set value, not a false positive: the provenance expiry window is a D2
+`month_boundary`-class term. The repair moves it behind `MAISTRO_REFERRAL_EXPIRY_DAYS`
+configuration at the D4 boundary (the `MAISTRO_MAX_PROJECTS_PER_USER` shape: env read with
+the shipped fallback, malformed configuration fails loudly), and the attribution suite pins
+the seam (configured window honored, unconfigured fallback kept, malformed input refused).
+Re-run after the repair: **zero findings** at this head.
+
 Two facts from the scan are worth the owner's attention and are recorded here rather than
 in a competing record:
 

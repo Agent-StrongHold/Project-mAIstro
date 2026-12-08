@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +6
+  packages/maistro-core/tests: +9
 ---
 # auto-2704-2704-m7-commercial-decision-r-1-c1e5
 
@@ -18,6 +18,21 @@ packages/maistro-core/tests`).
 | `test_fitness_detector_catches_a_planted_commercial_dependency` | red-proof: module import, package-qualified import and minted commercial state each fail the gate |
 | `test_execution_vocabulary_is_not_commercial` | anti-false-positive: `settle_*`, `WorkspaceMembership*`, `*promotion*`, `PlanOutput` are execution words, not commercial ones, and prose is not scanned |
 | `test_gated_value_detector_separates_literals_from_configuration` | a banked literal fails; the same name read from configuration is the required shape (`GAUNTLET_TRIAL_PURPOSE`, `TIER_WEIGHTS` stay legal). The name gate keys on the *thing being set*: a name whose final word is a value unit (`TRIAL_DAYS`, `REFERRAL_REWARD_CREDITS`, `QUALIFYING_PAID_MONTHS`) or a bare `FREE_TRIAL`/`FREE_CREDITS` flag is gated; status and reason names (`REASON_FREE_TRIAL_ONLY`, `TRIAL_STARTED` — the vocabulary the referral lanes shipped on develop) and provider-quota rate-plan names (`FREE_MODEL_RPD_WITH_CREDITS`, the #718 surface) are not gated |
+
+Repair-round additions (same lane, +3 in
+`packages/maistro-core/tests/workspaces/referral_attribution/test_referral_attribution.py`):
+the gate's second re-measurement caught a real regression on the refreshed develop base
+`eba7d05afd` — #2732's attribution model banked its provenance expiry window as the literal
+`DEFAULT_REFERRAL_EXPIRY_DAYS = 30`. The repair moves the value behind
+`MAISTRO_REFERRAL_EXPIRY_DAYS` configuration at the D4 boundary (the shape the gate calls
+the required one, matching the `MAISTRO_MAX_PROJECTS_PER_USER` precedent), and three tests
+pin the seam:
+
+| Node | What it holds |
+|---|---|
+| `test_default_expiry_window_is_read_from_configuration` | a configured deployment observes its configured window — module constant and default `AttributionPolicy` both follow `MAISTRO_REFERRAL_EXPIRY_DAYS` (red-proofed: the test fails when the literal is swapped back) |
+| `test_unconfigured_expiry_window_keeps_the_shipped_fallback` | an unconfigured deployment keeps the window #2717 shipped, so the seam cannot silently move behavior for existing tenants |
+| `test_malformed_expiry_configuration_fails_loudly` | a non-integer window is a startup failure, never re-guessed into a plausible default — the silent guess is exactly the failure the gate exists to prevent |
 
 No compensating removals: nothing was merged, renamed or dropped. The change
 otherwise touches only markdown (`docs/planning/epic-2704-decision-gates.md`) and

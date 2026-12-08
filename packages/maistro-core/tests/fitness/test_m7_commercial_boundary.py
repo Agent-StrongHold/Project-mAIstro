@@ -364,6 +364,13 @@ def test_no_decision_gated_commercial_values_are_banked_in_production() -> None:
     referral/adoption lanes landed (#2731/#2735/#2736): zero findings, with the
     one earlier false positive — ``REASON_FREE_TRIAL_ONLY``, a status name —
     removed by the value-name vs status-name split the companion test pins.
+    Re-measured again against this tree's develop base ``eba7d05afd``, where
+    #2732's attribution model had reached develop: first run returned one
+    finding — ``DEFAULT_REFERRAL_EXPIRY_DAYS = 30``, an owner-set window
+    banked as a literal — and the repair moved the value behind
+    ``MAISTRO_REFERRAL_EXPIRY_DAYS`` configuration at the D4 boundary, the
+    same shape ``MAISTRO_MAX_PROJECTS_PER_USER`` uses. Zero findings at this
+    head.
     """
     files = _iter_production_files()
     assert len(files) > 500, f"production scan looks too small ({len(files)} files): scope drift"
