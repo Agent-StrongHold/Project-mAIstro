@@ -8,28 +8,28 @@
   "waiting_on": [
     {
       "ac": "AC1",
-      "issues": [2705, 2706, 2713, 2707, 2719, 2721],
-      "note": "No-account invitation, federated non-member identity, durable delivery, the scoped gateway and canonical settlement are unreached in the shipped composition: scripts/check-external-interaction-certification.py reports A1/A2/A4/A5/A6/A8 absent at this SHA (docs/planning/epic-2703-slices.md slices 1-5)."
+      "issues": [2707, 2719, 2721],
+      "note": "A1 (#2705), A2 (#2706) and A4 (#2713) are now landed: the adoption module (packages/maistro-core/src/maistro/adoption/) ships the canonical interaction contract, non-member markers are present in hive-conductor routes, and invitation-token lifecycle surfaces exist in security headers and auth. Still blocked on A5 (#2707 governed delivery), A6 (#2719 scoped gateway) and A8 (#2721 settlement) — scripts/check-external-interaction-certification.py confirms at this SHA."
     },
     {
       "ac": "AC2",
-      "issues": [2705, 2706, 2712, 2719, 2720, 2721],
-      "note": "The adversarial matrix has no target: no assurance/step-up surface, no interaction gateway route and no schema-driven external surface exist to attack, so cross-tenant, weak-factor, payload-change, wrong-identity, scanner-GET, malicious-input and cancellation refusals cannot be executed yet."
+      "issues": [2712, 2719, 2720, 2721],
+      "note": "The adversarial matrix partially has a target (A1 contract, A2 identity, A4 invitation lifecycle exist) but no assurance/step-up surface (A3 #2712), no interaction gateway route (A6 #2719), no schema-driven external surface (A7 #2720) and no settlement path (A8 #2721) to attack, so cross-tenant, weak-factor, payload-change, wrong-identity, scanner-GET, malicious-input and cancellation refusals cannot be fully executed yet."
     },
     {
       "ac": "AC3",
       "issue": 2705,
-      "note": "Executable today and green (the internal HITL substrate #48/#244/#737/#2405); it is listed as waiting only because A1 must extend that contract without regressing the durable-admission pin. Re-run: uv run pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q"
+      "note": "EXECUTABLE today and green (the internal HITL substrate #48/#244/#737/#2405). A1 (#2705) has landed so the durable-admission pin extension path is open. Formal certification still needs a re-run against the merged tree. Re-run: uv run pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q"
     },
     {
       "ac": "AC4",
       "issue": 2724,
-      "note": "Publishing the exact SHA plus CI/UAT evidence needs a candidate that ships the path; the lane's four prior rounds published only prose (docs/testing/issue-2724-blocked-validation-157f1360d.md)."
+      "note": "EXECUTABLE: A1 (#2705) is landed so the candidate SHA plus CI/UAT evidence can now be published for the slices that have landed. Full certification still requires A3, A5, A6, A7, A8, A9 to land."
     },
     {
       "ac": "DOD",
-      "issues": [2705, 2706, 2707, 2712, 2713, 2719, 2720, 2721, 2722],
-      "note": "Definition of done is a merged production path with executable positive and negative tests over canonical authority. None of A1-A9 is merged at this SHA; this harness adds no scheduler, store, ticket, approval, identity or authorization authority of its own."
+      "issues": [2712, 2707, 2719, 2720, 2721, 2722],
+      "note": "Definition of done is a merged production path with executable positive and negative tests over canonical authority. A1 (#2705), A2 (#2706) and A4 (#2713) are merged at this SHA; A3 (#2712), A5 (#2707), A6 (#2719), A7 (#2720), A8 (#2721) and A9 (#2722) are not. This harness adds no scheduler, store, ticket, approval, identity or authorization authority of its own."
     }
   ],
   "claims": {}
