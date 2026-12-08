@@ -115,8 +115,9 @@ COVERED_VECTORS: dict[str, tuple[str, ...]] = {
 #: owned by another slice*, never a pass and never a negative test dressed as one.
 BLOCKED_VECTORS: dict[str, str] = {
     "independent_branch_progress": (
-        "requires A8 (#2721) canonical graph continuation; the gateway records a "
-        "settlement and never answers or resumes a waiting NodeRun"
+        "A1/A8 (#2705/#2721) provide canonical continuation at the library seam, "
+        "but the shipped gateway records a settlement without answering or "
+        "resuming a waiting NodeRun; independent-branch E2E proof is still missing"
     ),
     "restart": (
         "requires the durable invite store behind the InteractionInviteStore seam "
@@ -132,12 +133,17 @@ BLOCKED_VECTORS: dict[str, str] = {
         "requires A3 (#2712) assurance policy enforcement and A2 (#2706) verified "
         "principals; the shipped door accepts a self-asserted identity claim"
     ),
-    "cancellation": ("requires A8 (#2721) settlement against a cancelled or timed-out NodeRun"),
+    "cancellation": (
+        "A1/A8 (#2705/#2721) typed-contract refusal after cancellation/timeout is "
+        "tested on real PG in test_pg_external_settlement_replicas.py; this HTTP "
+        "door still does not settle a canonical NodeRun, so E2E proof is missing"
+    ),
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",
     "merged_production_path": (
-        "A2 (#2706), A5 (#2707) and A9 (#2722) are still open upstream, so no merged "
-        "end-to-end production path exists to certify at this SHA"
+        "A2's (#2706) verifier is not wired to this door, invitations remain "
+        "process-local, and A9 (#2722) has no shipped management surface; merged "
+        "A1/A5/A8 library seams do not constitute an end-to-end production path"
     ),
 }
 

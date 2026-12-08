@@ -42,10 +42,15 @@ from pydantic import BaseModel
 from maistro.graph import Edge, Graph, Node
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
+    ExternalHumanRecipient,
     HitlAuthorization,
+    InteractionAssurance,
+    InteractionAssuranceFloor,
+    interaction_request_from_pause,
     recover_queued_graph_runs,
     resume_due_graph_runs,
     run_durable_graph,
+    settle_interaction,
 )
 from maistro.graph.durable_runs import canonical_store as canonical_store_module
 from maistro.graph.durable_runs.hitl import HitlDeadlineElapsed
@@ -415,6 +420,79 @@ async def test_external_result_mirror_crash_is_reconciled_and_continues(
     completed = await b.durable().get(run_id)
     assert completed is not None and completed.run.status is RunStatus.COMPLETED
     assert completed.hitl_answers["work"]["result"] == "done"
+
+
+@pytest.mark.parametrize("outcome", ["answered", "cancelled", "timed_out"])
+async def test_external_human_contract_cannot_revive_settled_work_on_peer(
+    replicas: tuple[_Replica, _Replica, str], outcome: str
+) -> None:
+    """#2724: compose A1's external-human contract with A8's real-PG store.
+
+    Keep the request derived *before* settlement, just as a stale browser or
+    delayed delivery would. A fresh peer must consult canonical state rather
+    than treating that once-valid request as authority to revive the Run.
+    The answered case is the positive control: the same typed request and
+    resolution can continue live work, so a blanket refusal cannot pass.
+
+    This is library-seam evidence, not gateway/OIDC/assurance certification:
+    the fixture supplies operator authorization and no provider is contacted.
+    """
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _Ask(), "ask")
+    parked = await a.durable().get(run_id)
+    assert parked is not None and parked.run.status is RunStatus.PAUSED
+    request = interaction_request_from_pause(
+        parked,
+        "ask",
+        recipient=ExternalHumanRecipient(subject_ref="external:certification-recipient"),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+    )
+    answer = {"answer": "yes"}
+
+    if outcome == "answered":
+        accepted = await settle_interaction(
+            b.durable(), request, answer, at=_BEFORE, authorization=_authorization()
+        )
+        assert accepted.run_id == run_id
+        assert accepted.run.status is RunStatus.QUEUED
+        assert accepted.hitl_answers["ask"]["answer"] == "yes"
+        assert await _resume_queued(b, _Ask()) == 1
+        completed = await a.durable().get(run_id)
+        assert completed is not None and completed.run.status is RunStatus.COMPLETED
+        assert await _resume_queued(a, _Ask()) == 0
+        return
+
+    expected_status = RunStatus.CANCELLED if outcome == "cancelled" else RunStatus.TIMED_OUT
+    if outcome == "cancelled":
+        await a.durable().cancel_hitl(run_id, "ask", at=_BEFORE, authorization=_authorization())
+    else:
+        await a.durable().timeout_hitl(run_id, "ask", at=_AFTER, authorization=_authorization())
+
+    # New independent pool/store objects: no process-local request or lock
+    # from the terminalizing replica can supply the refusal on this reader.
+    peer = await _fresh_replica()
+    try:
+        terminal = await peer.durable().get(run_id)
+        assert terminal is not None and terminal.run.status is expected_status
+        assert terminal.node_runs[-1].status is expected_status
+        assert terminal.hitl_answers == {}
+        assert terminal.attempts == parked.attempts
+        assert terminal.graph_state.metadata["hitl_settlements"]["ask"]["outcome"] == outcome
+
+        with pytest.raises(ValueError, match="not paused on HITL"):
+            await settle_interaction(
+                peer.durable(),
+                request,
+                answer,
+                # Backdating cannot bypass the terminal-state check, either.
+                at=_BEFORE,
+                authorization=_authorization(),
+            )
+        assert await peer.durable().get(run_id) == terminal
+        assert await _resume_queued(peer, _Ask()) == 0
+        assert await a.durable().get(run_id) == terminal
+    finally:
+        await peer.pool.close()
 
 
 async def test_answer_and_cancel_race_across_replicas_has_one_winner(
