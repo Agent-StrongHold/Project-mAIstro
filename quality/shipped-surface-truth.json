@@ -155,6 +155,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/auth.py",
       "method": "POST",
+      "route": "/oauth/{provider}/convert",
+      "handler": "convert_external_principal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "explicit progressive conversion (M7/B1 #2714): consents, through a server-held single-use ticket the unlinked callback issued, to a role=user account for the verified identity; admitted by the durable registration policy",
+      "effect_owner": "pending-conversion ticket store + username claim registry + durable identity-link store + default Workspace authority + hive session/user stores + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/auth.py",
+      "method": "POST",
       "route": "/oauth/{provider}/link/start",
       "handler": "oauth_link_start",
       "disposition": "domain-state",
@@ -2952,6 +2962,36 @@
       "production_enabled": true,
       "reason": "admin strike recovery over Container.strike_recovery (#2315): removes N (count>=1, default all) recorded strikes; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
       "effect_owner": "strike tracker records + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "POST",
+      "route": "/workspaces/{workspace_id}/invites",
+      "handler": "create_invite",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: mints one scoped non-member invite (interaction id + external identity + expiry + use budget) and returns its opaque token once; the canonical Workspace membership check runs first, so a non-member gets the same 404 an unknown Workspace gets",
+      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.issue_invite"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "DELETE",
+      "route": "/workspaces/{workspace_id}/invites/{invite_id}",
+      "handler": "revoke_invite",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: revokes one invite so its token stops resolving; membership is checked canonically and the gateway binds the id to this workspace, so another tenant's id is answered as unknown rather than as a refusal that proves it exists",
+      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.revoke_invite"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "POST",
+      "route": "/interactions/external/settle",
+      "handler": "external_settle",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: the only external write on the non-member surface. Requires the X-External-Request header, re-resolves the token through the gateway's full validation chain, derives the interaction id from the invite rather than the body, and records a use plus a settlement carrying the token's digest and never the token",
+      "effect_owner": "maistro.interactions invite use counts + settlement records via ExternalInteractionGateway.settle"
     }
   ],
   "frontend_surfaces": [
