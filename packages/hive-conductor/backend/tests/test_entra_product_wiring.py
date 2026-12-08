@@ -31,6 +31,7 @@ from main import app
 from pydantic import ValidationError
 from services.oauth_login import (
     HiveIdentityLinkStore,
+    OAuthLoginDenied,
     OAuthLoginService,
     _identity_link_key,
 )
@@ -526,3 +527,77 @@ class TestLoginModePolicyIsReachedByTheRoute:
         )
 
         assert response.status_code == 200
+
+
+# --- Entra specialization under a non-literal provider name (#2706) ----------
+#
+# Real settings + real RS256/JWKS wiring: a tenant provider named anything other
+# than ``entra`` must still reach the Entra admitted-tenant check and the
+# immutable ``tid:oid`` key. Before the fix the verifier dispatched only on the
+# literal name, so such a provider fell through to the generic JWKS path.
+
+
+@pytest.mark.parametrize("provider_name", ["microsoft", "corp-entra"])
+def test_tenant_provider_under_any_name_verifies_tid_oid_via_real_wiring(
+    provider_name: str,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        oauth_providers={
+            provider_name: {"client_id": _ENTRA_CLIENT_ID, "entra_tenant_id": _ENTRA_TENANT}
+        },
+        oauth_public_origin=_PUBLIC_ORIGIN,
+    )
+    idp = FakeIdentityProvider()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(idp.handler))
+    svc = OAuthLoginService(settings, http=http, link_store=HiveIdentityLinkStore())
+    links_before = dict(stores.oauth_identity_links.items())
+    try:
+        url, state = asyncio.run(svc.start(provider_name))
+        nonce = parse_qs(urlparse(url).query)["nonce"][0]
+        idp.codes["c-any"] = {
+            "access_token": "at",
+            "token_type": "Bearer",
+            "id_token": _entra_id_token(nonce),
+        }
+        principal = asyncio.run(
+            svc.authenticate_external_principal(
+                provider=provider_name, code="c-any", state=state, browser_state=state
+            )
+        )
+        assert principal.subject == _ENTRA_SUBJECT
+        assert principal.subject != _PAIRWISE_SUB
+        # an external principal creates no durable link
+        assert dict(stores.oauth_identity_links.items()) == links_before
+    finally:
+        asyncio.run(http.aclose())
+
+
+def test_tenant_provider_under_any_name_rejects_foreign_tid_via_real_wiring() -> None:
+    settings = Settings(
+        _env_file=None,
+        oauth_providers={
+            "microsoft": {"client_id": _ENTRA_CLIENT_ID, "entra_tenant_id": _ENTRA_TENANT}
+        },
+        oauth_public_origin=_PUBLIC_ORIGIN,
+    )
+    idp = FakeIdentityProvider()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(idp.handler))
+    svc = OAuthLoginService(settings, http=http, link_store=HiveIdentityLinkStore())
+    try:
+        url, state = asyncio.run(svc.start("microsoft"))
+        nonce = parse_qs(urlparse(url).query)["nonce"][0]
+        idp.codes["c-foreign"] = {
+            "access_token": "at",
+            "token_type": "Bearer",
+            "id_token": _entra_id_token(nonce, tid=_OTHER_TENANT),
+        }
+        with pytest.raises(OAuthLoginDenied) as exc:
+            asyncio.run(
+                svc.authenticate_external_principal(
+                    provider="microsoft", code="c-foreign", state=state, browser_state=state
+                )
+            )
+        assert exc.value.stage == "token_validation"
+    finally:
+        asyncio.run(http.aclose())

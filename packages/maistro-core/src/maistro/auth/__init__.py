@@ -48,6 +48,15 @@ _OAUTH_EXPORTS = (
     "default_id_token_verifier",
 )
 
+_GOOGLE_EXPORTS = (
+    "GOOGLE_ISSUERS",
+    "GOOGLE_PROVIDER_NAME",
+    "GoogleIdentityKey",
+    "GoogleIdTokenVerifier",
+    "build_google_provider_config",
+    "canonical_google_issuer",
+)
+
 
 def __getattr__(name: str) -> object:
     if name in (
@@ -63,12 +72,20 @@ def __getattr__(name: str) -> object:
         from maistro.auth import oauth as _o
 
         return getattr(_o, name)
+    if name in _GOOGLE_EXPORTS:
+        from maistro.auth import google as _g
+
+        return getattr(_g, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 __all__ = [
+    "GOOGLE_ISSUERS",
+    "GOOGLE_PROVIDER_NAME",
     "AuthorizationDecision",
     "AuthorizationResolver",
+    "GoogleIdTokenVerifier",
+    "GoogleIdentityKey",
     "IdTokenVerifier",
     "IdentityLinkStore",
     "IdentityLinker",
@@ -100,6 +117,8 @@ __all__ = [
     "ServiceKeyRegistry",
     "StateStore",
     "WorkspaceMembership",
+    "build_google_provider_config",
+    "canonical_google_issuer",
     "default_id_token_verifier",
     "expand_scopes",
     "extract_service_identity",
