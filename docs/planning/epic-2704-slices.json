@@ -1,0 +1,9 @@
+[
+  {"slug": "m7-commercial-decision-records", "title": "Ratify D1-D4 owner decisions as durable decision records gating all M7 implementation", "p": "P0"},
+  {"slug": "progressive-conversion-external-principal", "title": "Consent-based account conversion of verified external principals into isolated personal Workspaces", "p": "P1"},
+  {"slug": "trial-entitlements-and-promotion-policy", "title": "Configurable trial entitlements with server-enforced tenant branding and promotion policy", "p": "P1"},
+  {"slug": "post-resolution-adoption-offer", "title": "Post-settlement receipt and optional opt-in trial offer that never gates interaction resolution", "p": "P2"},
+  {"slug": "referral-attribution-and-qualification", "title": "Durable privacy-safe referral attribution plus full-paid-month reward qualification", "p": "P1"},
+  {"slug": "referral-settlement-exactly-once", "title": "Exactly-once referral credit settlement through the authoritative commercial ledger with reversal reconciliation", "p": "P1"},
+  {"slug": "adoption-funnel-certification", "title": "End-to-end certification of adoption funnel and paid-retention referral economics with privacy-safe reporting", "p": "P2"}
+]
