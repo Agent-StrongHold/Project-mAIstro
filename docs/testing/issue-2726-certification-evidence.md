@@ -1,6 +1,7 @@
 ---
 status: partial — two acceptance criteria fail against the merged path; see findings
-candidate: e4403366d3 + this change (branch tip after round 8; develop base 82810ee544714f723aafcc5f7f49704e8867a49b)
+candidate: round-9 tip (this docs commit on 68623e3b96; develop
+  82810ee544714f723aafcc5f7f49704e8867a49b merged at d80cd564b5)
 issue: 2726
 round: 9
 ---
@@ -26,7 +27,8 @@ the table: the defect is a missing pre-provision claim, not a missing lock,
 so it cannot be closed inside B8 without inventing the very settlement
 authority #2723 owns. The assigned develop base also moved from `e074944a` to
 `82810ee5` (one frontend dev-dependency bump); nothing in it reaches these
-suites, so no merge was needed.
+suites, and it was merged at `d80cd564b5` so the certification is measured on
+the base it will land on.
 
 Executable evidence lives in:
 
@@ -159,14 +161,18 @@ B2 #2715 migration, D1 #2708, D3 #2710, D4 #2711.
 ## Commands run (all at this branch tip, round 9)
 
 - `uv run pytest packages/maistro-core/tests/fitness -q` → 76 passed, 5 xfailed
-- `uv run pytest packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py --runxfail -q` → 4 failed (the four findings), 20 passed
-- `uv run pytest packages/maistro-core/tests/fitness/test_m7_certification_readiness.py --runxfail -q` → 1 failed (8 gaps listed), 1 passed
+  (before round 9: 75 passed, 3 xfailed)
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py --runxfail -q` → 4 failed (the four findings), 20 passed; re-run five times, identical results
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_certification_readiness.py --runxfail -q` → 1 failed (exactly the 8 gaps listed), 1 passed
 - `uv run pytest packages/maistro-server/tests/api/test_adoption_b8_certification.py packages/maistro-server/tests/api/test_adoption_api.py -q` → 18 passed
 - `uv run pytest packages/maistro-core/tests/referral packages/maistro-core/tests/adoption -q` → 89 passed
+- post-merge combined run (`fitness + adoption + referral + both server adoption modules`) → 183 passed, 5 xfailed
 - `uv run ruff check .` / `uv run ruff format --check .` → clean
-- `uv run python scripts/check-suite-inventory.py` → ok: suites match with `+24` / `+2`
-- `uv run python scripts/check-contract-markers.py` → OK
+- `uv run python scripts/check-suite-inventory.py` → ok: 21 suites match with `+24` / `+2`
+- `uv run python scripts/check-contract-markers.py` → exit 0
 - `uv run python scripts/check-reachability.py` → exit 0
+- `uv run python scripts/check-test-duplicates.py` → exit 0
+- `uv run python scripts/check-merge-markers.py` → exit 0
 
 ## Verdict
 
