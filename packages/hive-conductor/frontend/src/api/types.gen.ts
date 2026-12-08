@@ -315,6 +315,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/interaction-access/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Invitation
+         * @description Non-consuming inspection of the invitation named by the header.
+         *
+         *     Returns `pending`, `redeemed` (only to the identity that spent it), or
+         *     `unavailable` for everything else — expired, revoked, superseded, answered,
+         *     unknown, or bound to someone else. No tenant, recipient, contact or paused
+         *     payload is disclosed.
+         */
+        get: operations["preview_invitation_v1_auth_interaction_access_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/interaction-access/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem Invitation
+         * @description Spend the presented invitation for this session's verified identity.
+         *
+         *     Atomic (one conflict-safe insert decides the winner), idempotent for the
+         *     same recipient (a retried redemption returns the same receipt), refused
+         *     for a different recipient, and refused without spending anything when the
+         *     identity does not match — so a forwarded link cannot use or burn the
+         *     invitation it does not own.
+         */
+        post: operations["redeem_invitation_v1_auth_interaction_access_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/login": {
         parameters: {
             query?: never;
@@ -2598,6 +2649,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hitl/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Interaction Invitations
+         * @description Invitations issued for one Run, narrowed to a scope the caller holds.
+         *
+         *     `run_id` is required: an instance-wide listing would be a cross-tenant
+         *     disclosure surface, and there is no product question it answers. Metadata
+         *     only — never a token, digest, or paused payload.
+         */
+        get: operations["list_interaction_invitations_v1_hitl_invitations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/invitations/{invitation_id}/reissue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reissue Interaction Invitation
+         * @description Revoke the named invitation and return its successor's one-time token.
+         */
+        post: operations["reissue_interaction_invitation_v1_hitl_invitations__invitation_id__reissue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/invitations/{invitation_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Interaction Invitation
+         * @description Revoke one outstanding invitation. Idempotent; never re-stamps the end.
+         */
+        post: operations["revoke_interaction_invitation_v1_hitl_invitations__invitation_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hitl/pending": {
         parameters: {
             query?: never;
@@ -2696,6 +2811,32 @@ export interface paths {
          * @description Request canonical cancellation of one durable human pause.
          */
         post: operations["cancel_human_work_v1_hitl__run_id___node_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/{run_id}/{node_id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Interaction Invitation
+         * @description Issue one single-use invitation for the pause this caller may answer.
+         *
+         *     Requires `HITL_ANSWER` over the Run's Project (and the pause's intended
+         *     reviewer, when one is stamped): delegating an answer to an external person
+         *     is exactly as authority-bearing as answering it here. The token is
+         *     returned in this response only, and this response is `no-store` /
+         *     `no-referrer`.
+         */
+        post: operations["issue_interaction_invitation_v1_hitl__run_id___node_id__invitations_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7582,6 +7723,25 @@ export interface components {
             /** Ttl Seconds */
             ttl_seconds?: number | null;
         };
+        /**
+         * InvitationIssueRequest
+         * @description Who a one-time interaction invitation is issued to (#2713).
+         *
+         *     ``provider``/``subject`` name the recipient's *verified* stable identity
+         *     (an Entra tenant / Google issuer provider and its immutable subject), not
+         *     an email address. ``delivery_contact`` is where A5 delivers the link; it
+         *     is never consulted for authorization.
+         */
+        InvitationIssueRequest: {
+            /** Delivery Contact */
+            delivery_contact?: string | null;
+            /** Provider */
+            provider: string;
+            /** Subject */
+            subject: string;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
+        };
         /** LoginBody */
         LoginBody: {
             /** Password */
@@ -8148,6 +8308,14 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /**
+         * RedemptionRequest
+         * @description Body for a redemption; the header wins when both are present.
+         */
+        RedemptionRequest: {
+            /** Token */
+            token?: string | null;
         };
         /** RegionPinBody */
         RegionPinBody: {
@@ -9530,6 +9698,63 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ElevateBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_invitation_v1_auth_interaction_access_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    redeem_invitation_v1_auth_interaction_access_redeem_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RedemptionRequest"] | null;
             };
         };
         responses: {
@@ -13561,6 +13786,108 @@ export interface operations {
             };
         };
     };
+    list_interaction_invitations_v1_hitl_invitations_get: {
+        parameters: {
+            query: {
+                run_id: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reissue_interaction_invitation_v1_hitl_invitations__invitation_id__reissue_post: {
+        parameters: {
+            query?: {
+                ttl_seconds?: number | null;
+            };
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_interaction_invitation_v1_hitl_invitations__invitation_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pending_human_work_v1_hitl_pending_get: {
         parameters: {
             query?: {
@@ -13674,6 +14001,44 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_interaction_invitation_v1_hitl__run_id___node_id__invitations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationIssueRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
