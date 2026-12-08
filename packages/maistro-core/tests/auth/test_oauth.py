@@ -32,6 +32,7 @@ from maistro.auth.oauth import (
     OAuthStateError,
     OAuthToken,
     OAuthTokenValidationError,
+    _validate_oidc_claims,
     default_id_token_verifier,
 )
 
@@ -443,6 +444,157 @@ async def test_id_token_wrong_issuer_raises() -> None:
     client = make_client(idp)
     with pytest.raises(OAuthTokenValidationError):
         await _exchange_with_id_token(idp, client, make_id_token(iss="https://evil.example.com"))
+
+
+async def test_id_token_issuer_alias_admitted_through_real_jwks_delegate() -> None:
+    """``extra_issuers`` admits a documented alternate ``iss`` spelling in the
+    cryptographic path (PyJWT issuer check + claim check), not around it."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(extra_issuers=("idp.example.com",)))
+    state, nonce, _ = await start_flow(client)
+    idp.valid_codes["c"] = {
+        "access_token": "at",
+        "token_type": "Bearer",
+        "id_token": make_id_token(iss="idp.example.com", nonce=nonce),
+    }
+    exchange = await client.exchange_code("test", "c", state, REDIRECT_URI)
+    assert exchange.identity.sub == "sub-123"
+    assert exchange.identity.provider == "test"
+
+
+async def test_id_token_issuer_alias_not_configured_is_still_rejected() -> None:
+    """Without ``extra_issuers`` the alternate spelling fails closed — the
+    default behavior is unchanged for every existing provider."""
+    idp = FakeIdP()
+    client = make_client(idp)
+    with pytest.raises(OAuthTokenValidationError, match="Invalid issuer"):
+        await _exchange_with_id_token(idp, client, make_id_token(iss="idp.example.com"))
+
+
+async def test_id_token_issuer_outside_admitted_set_is_rejected() -> None:
+    """Extra issuers widen admission to exactly issuer + aliases; anything
+    else — including a near-miss of an alias — is still refused, in the
+    cryptographic verification itself."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(extra_issuers=("idp.example.com",)))
+    for forged in ("https://evil.example.com", "idp.example.com.evil.com", "oidp.example.com"):
+        with pytest.raises(OAuthTokenValidationError, match="Invalid issuer"):
+            await _exchange_with_id_token(idp, client, make_id_token(iss=forged))
+
+
+# ---------------------------------------------------------------------------
+# issuer=None — a provider pinned by its JWKS URL alone
+#
+# ``OAuthProviderConfig.issuer`` has always been optional: without it the
+# provider is pinned by its JWKS URL and ``iss`` is not consulted, in PyJWT
+# (``verify_iss`` off) and in the claim checks alike. ``_admitted_issuers``
+# keeps that contract (``None`` = skip) and ``extra_issuers`` does not change
+# it. These tests drive that branch through the production JWKS verifier so
+# the skip is a tested contract, not an untested default.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("iss", [ISSUER, "idp.example.com", "https://unrelated.example.net"])
+async def test_id_token_unpinned_issuer_admits_jwks_signed_token_whatever_the_iss(iss: str) -> None:
+    """``issuer=None`` pins the provider by its JWKS URL alone: a token signed by
+    the served key is admitted without consulting ``iss`` — not for the
+    canonical-looking spelling, the bare host, or a foreign issuer string."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(issuer=None))
+    state, nonce, _ = await start_flow(client)
+    idp.valid_codes["c"] = {
+        "access_token": "at",
+        "token_type": "Bearer",
+        "id_token": make_id_token(iss=iss, nonce=nonce),
+    }
+    exchange = await client.exchange_code("test", "c", state, REDIRECT_URI)
+    assert exchange.identity.sub == "sub-123"
+    assert exchange.identity.provider == "test"
+
+
+async def test_id_token_unpinned_issuer_still_enforces_every_other_check() -> None:
+    """Skipping ``iss`` for an unpinned provider skips only ``iss``: the
+    signature, audience, expiry, nonce and subject checks are each still
+    mandatory on the same code path."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(issuer=None))
+    for forged, reason in (
+        # PyJWT enforces aud/exp/sub itself ("Audience doesn't match",
+        # "Signature has expired"); the nonce check is ours.
+        ({"aud": "someone-else"}, "(?i)audience"),
+        ({"exp": int(time.time()) - 60}, "expired"),
+        ({"nonce": "stolen-different-nonce"}, "nonce"),
+        ({"sub": None}, "subject|sub"),
+    ):
+        with pytest.raises(OAuthTokenValidationError, match=reason):
+            await _exchange_with_id_token(idp, client, make_id_token(iss=ISSUER, **forged))
+    wrong_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    with pytest.raises(OAuthTokenValidationError, match="verification failed"):
+        await _exchange_with_id_token(idp, client, make_id_token(_key=wrong_key))
+
+
+async def test_id_token_aliases_without_a_canonical_issuer_are_not_a_pin() -> None:
+    """``extra_issuers`` widens a configured ``issuer``; it is not a pin by
+    itself. With no canonical form the provider stays unpinned (an ``iss``
+    outside the aliases is admitted) rather than silently admitting exactly
+    the aliases — the product layer's refusal to build a generic provider
+    without ``issuer`` is the fence that keeps this shape library-only."""
+    idp = FakeIdP()
+    client = make_client(
+        idp, config=provider_config(issuer=None, extra_issuers=("idp.example.com",))
+    )
+    # Admitted: the JWKS signature is the trust anchor; the alias list alone
+    # constrains nothing. The identity is still built from the verified token.
+    state, nonce, _ = await start_flow(client)
+    idp.valid_codes["c"] = {
+        "access_token": "at",
+        "token_type": "Bearer",
+        "id_token": make_id_token(iss="https://other.example.org", nonce=nonce),
+    }
+    exchange = await client.exchange_code("test", "c", state, REDIRECT_URI)
+    assert exchange.identity.sub == "sub-123"
+
+
+def test_claim_check_refuses_an_unadmitted_issuer_independently_of_pyjwt() -> None:
+    """The shared claim check is a second issuer fence, independent of PyJWT's.
+
+    Through ``JWKSIdTokenVerifier`` PyJWT rejects a mismatched ``iss`` first, so
+    the claim check's own refusal is the one arc the public path never reaches
+    while the crypto layer does its job. It is driven directly so that fence is
+    a tested contract: were ``verify_iss`` ever switched off or the crypto
+    library replaced, the claim check alone would still admit exactly
+    ``issuer + extra_issuers`` and fail closed on anything else — including a
+    near-miss of an alias and a non-string ``iss`` — without raising TypeError.
+    An unpinned provider (``issuer=None``) skips the check at this layer too."""
+    now = time.time()
+    pinned = provider_config(extra_issuers=("idp.example.com",))
+    claims = {"aud": CLIENT_ID, "exp": now + 60, "sub": "sub-123", "nonce": "n"}
+
+    for iss in (ISSUER, "idp.example.com"):
+        _validate_oidc_claims({**claims, "iss": iss}, pinned, "n", now)  # admitted: no raise
+
+    for iss in (
+        "https://evil.example.com",
+        "idp.example.com.evil.com",
+        "https://idp.example.com/",
+        None,
+        ["https://idp.example.com"],
+    ):
+        with pytest.raises(OAuthTokenValidationError, match="issuer mismatch"):
+            _validate_oidc_claims({**claims, "iss": iss}, pinned, "n", now)
+
+    # Unpinned: the claim check skips ``iss`` (the JWKS URL is the pin), and
+    # the remaining checks still apply — a wrong nonce is still refused.
+    _validate_oidc_claims(
+        {**claims, "iss": "https://unrelated.example.net"}, provider_config(issuer=None), "n", now
+    )
+    with pytest.raises(OAuthTokenValidationError, match="nonce"):
+        _validate_oidc_claims(
+            {**claims, "iss": "https://unrelated.example.net"},
+            provider_config(issuer=None),
+            "other",
+            now,
+        )
 
 
 async def test_id_token_wrong_audience_raises() -> None:
