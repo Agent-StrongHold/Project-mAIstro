@@ -1,12 +1,24 @@
 ---
 status: blocked — production E2E and realized economics unverified; duplicate provisioning and HTTP worker replay reproduced
-candidate: b153158260a92e45a07c2501f814eedc5ec41b0c
+candidate: 1f3a2d86240e32fd571844cf83d1ee64b739b845
 issue: 2726
-round: 23
+round: 25
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
 ## Current validation boundary
+
+Fresh validation at `1f3a2d86240e32fd571844cf83d1ee64b739b845` is recorded in
+[`issue-2726-current-validation.md`](issue-2726-current-validation.md): core
+**174 passed, 8 skipped, 5 xfailed**; server **21 passed, 1 xfailed**.
+Unmasking the existing markers reproduces **5 core failures and 1 HTTP
+failure**. AC2 account-provisioning/reporting failures are in the existing
+#2725/#2714 seam; absent B7 reward settlement is a separate unverified
+boundary, not proof that adding a settlement ledger fixes account creation.
+The assigned develop base is already merged. No production/test edits or
+readiness re-pin were needed, and all seven executed CI check scripts plus
+ruff pass. **BLOCKED**: component positives still do not prove production
+reward settlement, tenant-policy resolution, or realized referral cost.
 
 The independent validation of candidate `7cecf5ef12` is recorded in
 [`issue-2726-candidate-7cecf5ef-validation.md`](issue-2726-candidate-7cecf5ef-validation.md).
