@@ -1,6 +1,72 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (lane head f67ad76542, verifier/writer job 5f9f664e98ff4244bfda7b396f2db94d)
+## Current handoff: lane head 32612953d9e88520a20876d0927bd6136d1ee7aa (verifier/writer job b3d295dbea1546a58d71becfada58c4c)
+
+### Scope, sync check and fresh re-verification
+
+Only #2724 was processed. The worktree entered clean at the assigned head
+`32612953d9e88520a20876d0927bd6136d1ee7aa` (the previous round's ledger-refresh
+commit; every prior commit, repair, test and handoff below is preserved). The
+assigned job directory contained **no driver `check-*.log` files** (manifest
+`checks: []`); every result in this section was executed fresh by this worker
+at the lane head, with logs written to the job directory.
+
+The prior block was again **not** a develop sync conflict and did not move: a
+fresh `git fetch origin develop` (2026-12-08, this round) shows `origin/develop`
+still at `1b989adf31feb4e4420a410d6edbe161f629254b` — exactly the declared base,
+already merged as `fe6e8e84fb` — so the lane is 28 ahead / 0 behind. A2
+(#2706/PR #2742), A5 (#2707/PR #2747) and A9 (#2722/PR #2738) are **not** in
+develop. An unchanged-prerequisite retry cannot alter this result.
+
+### Executed validation at the lane head
+
+| Command (all `uv run`) | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; **BLOCKED, admissible=false, certified=false, landed=6/9 missing=A2,A5,A9**, sha `32612953d9…` |
+| same gate, `--require-admissible` | expected exit 1: `#2724 BLOCKED at 32612953d9…: landed=6/9 missing=A2,A5,A9` |
+| same gate, `--gate` | expected exit 1 (ledger honestly records `exit_ready: false`) |
+| `pytest tests/test_external_interaction_certification.py -q` | 90 passed |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | 858 passed, 76 skipped, 4 xfailed (skips/xfails excluded from positive evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | 74 passed, 5100 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | 39 passed |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7,827 files) |
+| `check-merge-markers.py` / `check-doc-links.py` / `check-suite-inventory.py --suite tests/` | PASS / PASS / PASS (1 suite matches recorded inventory) |
+| `python <job 5471e1ee>/probe-production.py` (in-process diagnostic, no lifespan/PG/provider) | exit 0; 153 paths incl. `/v1/interactions/external/{view,settle}`; **wrong claimed identity → 404; matching self-asserted header, no IdP/session → 200; settle without signing/factor evidence → 201; pending invitation lost after store recreation → 404** |
+
+### Observations and disposition this round
+
+- **Read-only re-confirmation of both shipped-code gaps at this head:**
+  `packages/maistro-server/src/maistro_server/api/interactions.py:351-366`
+  binds `x_external_identity` as a plain self-asserted `Header()` compared as a
+  string (no IdP/session verification — A2 gap), and
+  `packages/maistro-server/src/maistro_server/main.py:793-798` ships
+  `ExternalInteractionGateway(InMemoryInteractionInviteStore())` at startup
+  (pending invites lost on restart/second replica — A5/durability gap). The
+  `packages/maistro-core/src/maistro/interactions/` modules contain zero
+  oidc/entra references. The probe above shows both gaps as reachable behavior,
+  not just static reads.
+- **No tree change was needed or made by this round.** The ledger rows already
+  record the corrected 6/9 state (repaired in `32612953d9`), the gate's own
+  `verify_ledger` passes, and no test was added or removed, so no inventory
+  note is required. No gate, workflow, grant or ledger authorization changed.
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED / BLOCKED** at `32612953d9`: A2/A5 unlanded upstream; probe shows self-asserted identity accepted and pending state lost on store recreation; no real-PG/provider multi-replica lifecycle executable at this head. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED**: A2 has no shipped verification surface (probe: unsigned settlement accepted 201); adversarial matrix not executable against shipped composition. |
+| AC3: preserve internal HITL regression | **VERIFIED fresh at this head:** 858 durable-run + 74 member-HITL + 39 approval-pin/fail-closed + 139 CI-wiring tests passed; skips/xfails excluded from positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact SHA `32612953d9e88520a20876d0927bd6136d1ee7aa` published here with fresh local executions and job-dir logs. Hosted CI/UAT and deployed-provider evidence **UNVERIFIED** (no GitHub mutations permitted from this lane). |
+| Definition of done | **BLOCKED.** Prerequisite production composition (A2/A5/A9) incomplete upstream; this round adds only this re-verification record. No competing scheduler, store, event, settlement or authorization authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged. |
+
+Next: re-admit only when A2, A5 and A9 land upstream (gate `--require-admissible`
+exit 0 at a resolved candidate), then execute the shipped real-PG/provider
+positive/adversarial pack and publish exact-head CI/UAT evidence. An
+unchanged-prerequisite retry cannot alter this result.
+
+## Previous handoff (preserved): candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (lane head f67ad76542, verifier/writer job 5f9f664e98ff4244bfda7b396f2db94d)
 
 ### Scope, sync check and fresh re-verification
 
