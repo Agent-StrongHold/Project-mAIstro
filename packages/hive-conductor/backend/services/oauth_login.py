@@ -5,10 +5,13 @@ from __future__ import annotations
 import base64
 import hmac
 import json
+import secrets
 import threading
 import time
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Literal
 
 import httpx
@@ -31,6 +34,7 @@ from maistro.auth.oauth import (
     OAuthError,
     OAuthExchange,
     OAuthExchangeError,
+    OAuthIdentity,
     OAuthProviderConfig,
     OAuthStateError,
     OAuthTokenValidationError,
@@ -38,7 +42,9 @@ from maistro.auth.oauth import (
     complete_login,
 )
 from maistro.http import get_shared_client
-from services.entra_jit import EntraJitProvisioner, build_entra_jit_provisioner
+from services import registration_policy, username_registry
+from services.default_workspace import resolve_default_workspace
+from services.entra_jit import EntraJitProvisioner, _candidate_username, build_entra_jit_provisioner
 from services.entra_oauth import ProductIdTokenVerifier
 from services.model_store import JsonStore
 from services.secrets import resolve_secret
@@ -48,6 +54,26 @@ OAUTH_STATE_COOKIE_PREFIX = "__Host-hive_oauth_state_"
 OAUTH_STATE_TTL_SECONDS = 300
 OAUTH_STATE_MAX_LENGTH = 256
 OAUTH_MAX_PENDING_STATES = 1024
+
+# Explicit progressive account conversion (M7/B1 #2714).
+#
+# A conversion ticket is the server-side half of a callback whose identity
+# verified but maps to no local account. The verified identity stays in this
+# process; the browser receives only an opaque handle (in the callback body and
+# in an HttpOnly cookie) and presents it back to consent to an isolated
+# account. Nothing about the identity is ever accepted from the client, so a
+# client can neither assert a subject it did not prove nor pre-link one.
+OAUTH_CONVERSION_COOKIE_PREFIX = "__Host-hive_oauth_convert_"
+#: The person is answering a consent prompt right after the callback; the same
+#: short window as the login state is enough and keeps the exposure bounded.
+OAUTH_CONVERSION_TTL_SECONDS = OAUTH_STATE_TTL_SECONDS
+OAUTH_CONVERSION_TICKET_MAX_LENGTH = 128
+OAUTH_CONVERSION_MAX_PENDING = OAUTH_MAX_PENDING_STATES
+#: Same fail-closed contract as ``ENTRA_JIT_UNUSABLE_PASSWORD_HASH``: it carries
+#: no Argon2id or bcrypt prefix, so ``verify_password`` refuses it. A converted
+#: account signs in through its linked provider identity only; an operator can
+#: still set a password hash through the ordinary account surface.
+EXTERNAL_CONVERSION_PASSWORD_HASH = "!external-conversion"
 
 OAuthFailureStage = Literal[
     "browser_state",
@@ -68,9 +94,78 @@ OAuthFailureReason = Literal[
     "unknown_provider",
     "unknown_user",
     "unlinked_identity",
+    "registration_refused",
+    "username_allocation_failed",
+    "workspace_creation_failed",
 ]
 
 _IDENTITY_LINK_LOCK = threading.RLock()
+
+
+@dataclass(frozen=True)
+class PendingConversion:
+    """A verified identity held for one consent decision."""
+
+    provider: str
+    identity: OAuthIdentity
+    expires_at: float
+
+
+class PendingConversionStore:
+    """Server-side, single-use, TTL-bound conversion tickets.
+
+    ``issue`` returns an opaque 256-bit handle and keeps the identity here;
+    ``consume`` removes the entry, so a ticket converts at most once and an
+    expired one is gone either way. Like the login state store it is bounded,
+    so pending conversions cannot grow without limit, and it is process-local
+    for the same reason: a restart asks the person to sign in again rather
+    than persisting verified identities on disk.
+    """
+
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.monotonic,
+        *,
+        max_entries: int = OAUTH_CONVERSION_MAX_PENDING,
+    ) -> None:
+        if max_entries < 1:
+            raise ValueError("max_entries must be positive")
+        self._entries: dict[str, PendingConversion] = {}
+        self._clock = clock
+        self._max_entries = max_entries
+        self._lock = threading.Lock()
+
+    def issue(self, provider: str, identity: OAuthIdentity) -> str:
+        now = self._clock()
+        with self._lock:
+            self._entries = {
+                key: value for key, value in self._entries.items() if now < value.expires_at
+            }
+            if len(self._entries) >= self._max_entries:
+                oldest = min(self._entries, key=lambda key: self._entries[key].expires_at)
+                del self._entries[oldest]
+            ticket = secrets.token_urlsafe(32)
+            self._entries[ticket] = PendingConversion(
+                provider=provider,
+                identity=identity,
+                expires_at=now + OAUTH_CONVERSION_TTL_SECONDS,
+            )
+            return ticket
+
+    def consume(self, ticket: str, provider: str) -> OAuthIdentity | None:
+        """The verified identity for ``ticket``, once, for the same provider only."""
+        if not ticket or len(ticket) > OAUTH_CONVERSION_TICKET_MAX_LENGTH:
+            return None
+        with self._lock:
+            entry = self._entries.pop(ticket, None)
+        if entry is None or entry.provider != provider or self._clock() >= entry.expires_at:
+            return None
+        return entry.identity
+
+    def pending_count(self) -> int:
+        now = self._clock()
+        with self._lock:
+            return sum(1 for value in self._entries.values() if now < value.expires_at)
 
 
 class IdentityLinkConflictError(Exception):
@@ -91,12 +186,17 @@ class OAuthLoginDenied(Exception):
         reason: OAuthFailureReason,
         subject: str | None = None,
         local_user_id: str | None = None,
+        conversion_ticket: str | None = None,
     ) -> None:
         super().__init__("OAuth authentication failed")
         self.stage = stage
         self.reason = reason
         self.subject = subject
         self.local_user_id = local_user_id
+        # M7/B1 #2714: an opaque handle, never identity material. Set only for
+        # an ``unlinked_identity`` refusal whose verified identity is held
+        # server-side pending an explicit conversion decision.
+        self.conversion_ticket = conversion_ticket
 
 
 def oauth_callback_path(provider: str) -> str:
@@ -105,6 +205,10 @@ def oauth_callback_path(provider: str) -> str:
 
 def oauth_state_cookie_name(provider: str) -> str:
     return f"{OAUTH_STATE_COOKIE_PREFIX}{provider}"
+
+
+def oauth_conversion_cookie_name(provider: str) -> str:
+    return f"{OAUTH_CONVERSION_COOKIE_PREFIX}{provider}"
 
 
 def _validate_link_component(value: str, *, name: str, max_length: int) -> str:
@@ -215,12 +319,50 @@ class HiveIdentityLinkStore:
             if resolved != user_id:
                 raise IdentityLinkConflictError("identity is already linked")
 
+    async def unlink(self, provider: str, sub: str, user_id: str) -> bool:
+        """Remove a link only while it still points at ``user_id``.
+
+        Exists for a transaction that created the link in this same call and
+        now has to unwind (the M7/B1 #2714 conversion rollback). The
+        compare-before-delete runs under the same lock as ``link``, so it can
+        never remove a link another account won, and a corrupt record is left
+        for the operator rather than deleted.
+        """
+        key = _identity_link_key(provider, sub)
+        with _IDENTITY_LINK_LOCK:
+            record = self._store.get(key)
+            if record is None:
+                return False
+            try:
+                resolved = self._local_user_id(record, provider, sub)
+            except IdentityLinkConflictError:
+                return False
+            if resolved != user_id:
+                return False
+            self._store.pop(key, None)
+        log_audit(
+            "auth.oauth.link",
+            user_id,
+            target=provider,
+            detail={
+                "provider": provider,
+                "stage": "identity",
+                "reason": "unlinked",
+                "subject": sub,
+                "local_user_id": user_id,
+            },
+        )
+        return True
+
 
 @dataclass(frozen=True)
 class OAuthLoginResult:
     user: HiveAccount
     provider: str
     subject: str
+    #: Set by explicit conversion (M7/B1 #2714): the isolated personal default
+    #: Workspace the converted account was given.
+    workspace_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +396,7 @@ class OAuthLoginService:
         link_store: HiveIdentityLinkStore | None = None,
         clock: Callable[[], float] = time.monotonic,
         jit_provisioner: EntraJitProvisioner | None = None,
+        conversions: PendingConversionStore | None = None,
     ) -> None:
         if not settings.oauth_providers or settings.oauth_public_origin is None:
             raise OAuthLoginDenied(stage="configuration", reason="missing")
@@ -274,6 +417,9 @@ class OAuthLoginService:
         )
         self._links = link_store or HiveIdentityLinkStore()
         self._linker = IdentityLinker(store=self._links, open_registration=False)
+        # M7/B1 #2714: verified-but-unlinked identities pending a consent
+        # decision never leave the process, and only as opaque handles out.
+        self._conversions = conversions or PendingConversionStore(clock)
         # #492: group-gated JIT admission for unlinked Entra identities.
         # None — the shipped default — keeps the pre-JIT behavior exactly:
         # an unknown identity is refused, never provisioned. The explicit
@@ -421,6 +567,17 @@ class OAuthLoginService:
             provisioned = await self._jit.provision(exchange.identity, exchange)
             if provisioned is not None:
                 user_id = provisioned.id
+        if user_id is None:
+            # M7/B1 #2714: the identity verified but maps to no account. Hold
+            # it server-side and refuse with only an opaque handle, so the
+            # person can consent to an isolated account without the browser
+            # ever carrying — or being able to assert — the identity itself.
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="unlinked_identity",
+                subject=exchange.identity.sub,
+                conversion_ticket=self._offer_conversion(provider, exchange.identity),
+            )
         return self._resolve_active_user(provider, user_id, exchange)
 
     async def authenticate_external_principal(
@@ -607,6 +764,238 @@ class OAuthLoginService:
         # The exchange's access/id/refresh tokens deliberately leave scope
         # here. Human login needs only the verified identity and Hive session.
         return OAuthLoginResult(user=user, provider=provider, subject=subject)
+
+    def _offer_conversion(self, provider: str, identity: OAuthIdentity) -> str | None:
+        """Hold ``identity`` for a consent decision; None when none can follow.
+
+        Conversion is anonymous account creation, so it is admitted by the same
+        durable registration policy as ``/register`` (#313). A closed hive has
+        nothing to offer and the refusal stays exactly the pre-M7 one; an open
+        hive may offer the conversion step, and a policy that tightened in the
+        meantime still honours an invitation presented with the ticket.
+        """
+        if registration_policy.current_mode() == registration_policy.MODE_CLOSED:
+            return None
+        return self._conversions.issue(provider, identity)
+
+    async def _linked_active_user(self, provider: str, subject: str) -> HiveAccount | None:
+        """The active account ``subject`` is linked to, or None."""
+        try:
+            user_id = await self._links.resolve(provider, subject)
+        except IdentityLinkConflictError:
+            return None
+        if user_id is None:
+            return None
+        user = username_registry.get_user(user_id)
+        if user is None or not user.is_active:
+            return None
+        return user
+
+    async def convert_external_principal(
+        self,
+        *,
+        provider: str,
+        ticket: str,
+        invitation_token: str | None = None,
+    ) -> OAuthLoginResult:
+        """Explicit progressive account conversion for an external principal.
+
+        ``ticket`` is the handle a callback issued for an identity that
+        verified against the provider but mapped to no local account; the
+        identity is read back from the server-side store here and is never
+        taken from the caller. On consent this creates one ``role="user"``
+        account with no permissions, links the verified identity to it, and
+        gives it one isolated personal default Workspace through the canonical
+        Workspace authority. Nothing from an originating tenant is read: no
+        membership, role, or interaction is imported (M7/B1 #2714).
+
+        Admission is the durable registration policy (#313): the same closed /
+        invitation / open decision as ``/register``, with invitation tokens
+        spent atomically. A principal whose identity is already linked to an
+        active account is returned that account, which is what the next
+        ordinary callback would resolve to as well.
+
+        Raises:
+            OAuthLoginDenied: ``stage="state"`` for an unknown, expired,
+                replayed, or other-provider ticket; otherwise ``stage="identity"``
+                with ``registration_refused``, ``username_allocation_failed``,
+                ``link_conflict`` or ``workspace_creation_failed``.
+        """
+        self._provider(provider)
+        identity = self._conversions.consume(ticket, provider)
+        if identity is None:
+            raise OAuthLoginDenied(stage="state", reason="invalid")
+        subject = identity.sub
+
+        existing = await self._linked_active_user(provider, subject)
+        if existing is not None:
+            log_audit(
+                "auth.external.convert",
+                existing.id,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "subject": subject,
+                    "local_user_id": existing.id,
+                    "reason": "already_linked",
+                },
+            )
+            return OAuthLoginResult(user=existing, provider=provider, subject=subject)
+
+        token = (invitation_token or "").strip() or None
+        decision = registration_policy.evaluate_registration(token)
+        if not decision.allowed:
+            log_audit(
+                "auth.external.convert.refused",
+                subject,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "reason": "registration_refused",
+                    "registration_mode": decision.mode,
+                    "registration_reason": decision.reason,
+                },
+                severity="warning",
+            )
+            raise OAuthLoginDenied(stage="identity", reason="registration_refused", subject=subject)
+
+        username = _candidate_username(identity)
+        if decision.reason == "invitation" and not registration_policy.redeem_invitation(
+            token or "", username=username
+        ):
+            log_audit(
+                "auth.external.convert.refused",
+                subject,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "reason": "registration_refused",
+                    "registration_mode": decision.mode,
+                    "registration_reason": "invitation_race",
+                    "invitation_id": decision.invitation_id,
+                },
+                severity="warning",
+            )
+            raise OAuthLoginDenied(stage="identity", reason="registration_refused", subject=subject)
+
+        user = HiveAccount(
+            id=str(uuid.uuid4()),
+            username=username,
+            password_hash=EXTERNAL_CONVERSION_PASSWORD_HASH,
+            role="user",
+            is_active=True,
+            permissions=[],
+            did=None,
+            created_at=datetime.now(UTC),
+        )
+        try:
+            username_registry.create_users([user])
+        except username_registry.UsernameAllocationError as exc:
+            # Deterministic refusal, as the JIT provisioner does: guessing a
+            # suffix would hand this person a differently-named second account
+            # and the operator no signal. The claim index is casefolded, so a
+            # case-variant of the name refuses here too (#1248).
+            log_audit(
+                "auth.external.convert",
+                subject,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "subject": subject,
+                    "username": username,
+                    "reason": "username_allocation_failed",
+                },
+                severity="warning",
+            )
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="username_allocation_failed",
+                subject=subject,
+            ) from exc
+
+        try:
+            await self._links.link(provider, subject, user.id)
+        except IdentityLinkConflictError as exc:
+            # A concurrent login or conversion won the identity link. Keep the
+            # canonical account it points at and roll this duplicate
+            # allocation back, so one human never holds two accounts.
+            username_registry.rollback_users([user])
+            existing = await self._linked_active_user(provider, subject)
+            if existing is not None:
+                log_audit(
+                    "auth.external.convert",
+                    existing.id,
+                    target=provider,
+                    detail={
+                        "provider": provider,
+                        "subject": subject,
+                        "local_user_id": existing.id,
+                        "reason": "superseded_by_existing_link",
+                    },
+                )
+                return OAuthLoginResult(user=existing, provider=provider, subject=subject)
+            log_audit(
+                "auth.external.convert",
+                subject,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "subject": subject,
+                    "local_user_id": None,
+                    "reason": "link_conflict_without_account",
+                },
+                severity="warning",
+            )
+            raise OAuthLoginDenied(
+                stage="identity", reason="link_conflict", subject=subject
+            ) from exc
+
+        try:
+            # The caller's personal default Workspace, created exactly once
+            # through the canonical authority with the new account as owner.
+            # No other member is added and no source-tenant data is consulted.
+            workspace = await resolve_default_workspace(user.id)
+        except Exception as exc:
+            # No partially converted principal: unwind the account and the link
+            # this call created. ``unlink`` only removes a link that still
+            # points at this account, so a concurrent winner is untouched.
+            username_registry.rollback_users([user])
+            await self._links.unlink(provider, subject, user.id)
+            log_audit(
+                "auth.external.convert",
+                subject,
+                target=provider,
+                detail={
+                    "provider": provider,
+                    "subject": subject,
+                    "local_user_id": user.id,
+                    "reason": "workspace_creation_failed",
+                },
+                severity="warning",
+            )
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="workspace_creation_failed",
+                subject=subject,
+            ) from exc
+
+        log_audit(
+            "auth.external.convert",
+            user.id,
+            target=provider,
+            detail={
+                "provider": provider,
+                "subject": subject,
+                "username": username,
+                "local_user_id": user.id,
+                "workspace_id": workspace.id,
+                "registration_mode": decision.mode,
+                "reason": "converted",
+            },
+        )
+        return OAuthLoginResult(
+            user=user, provider=provider, subject=subject, workspace_id=workspace.id
+        )
 
     async def close(self) -> None:
         if self._owns_http:
