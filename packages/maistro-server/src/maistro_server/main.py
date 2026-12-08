@@ -52,6 +52,7 @@ from maistro_server.abandoned_attempt_recovery import (
 )
 from maistro_server.api import (
     a2a,
+    adoption,
     canvas,
     catalog,
     chat_completions,
@@ -1104,11 +1105,16 @@ app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
-# does not count as a use of the decorated callables (#2315).
+# does not count as a use of the decorated callables (#2315). Same for the
+# adoption surface's handlers (#2725).
 _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    adoption.register_settlement,
+    adoption.get_receipt,
+    adoption.get_offer,
+    adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
@@ -1123,6 +1129,12 @@ app.include_router(user_model.router, prefix=API_V1_PREFIX)
 # External interaction gateway: scoped non-member access (#2719).
 # Member routes (workspace-scoped) and external routes (token-gated).
 app.include_router(interactions.router, prefix=API_V1_PREFIX)
+
+# Post-settlement adoption surface (#2725): receipt + optional trial opt-in
+# for external participants, authenticated by receipt-token capability (no
+# Workspace principal exists for the participant and none is granted here).
+# Unconfigured deployments fail closed with 503 on every adoption route.
+app.include_router(adoption.router, prefix=API_V1_PREFIX)
 
 # API v2 — canvas ability boundary (ADR-045 / SPEC-070226-8239 Phase 1).
 # The router carries its own /v2/canvas prefix (ADR-042 mount). Deployments
