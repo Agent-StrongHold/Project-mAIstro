@@ -19,8 +19,11 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts: []
-tests: []
+contracts:
+  - boundary
+  - cross-service
+tests:
+  - packages/maistro-core/tests/agents/test_coin_ledger_conformance.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -57,7 +60,7 @@ The gap this ADR fills is ownership and integration terms, not economics. Trial 
 - **Canonical execution identity** — `Run → NodeRun → Attempt` (ADR-081226-a66b) and `Capability → Provider → Binding → Invocation`; every commercial or usage fact names these, because they are the only always-present, server-generated, retry-stable identities.
 - **Typed protocol seams** — the `CoinLedger` protocol (`maistro.protocols.coins`) and any future commercial-event contract follow the same pattern: the engine declares the contract and conformance rules; the adapter (Stronghold) owns persistence, schema and migrations.
 - **Provider-quota usage ledger** — #718's canonical Invocation usage recording is *evidence of provider consumption*, a distinct surface from the commercial ledger; it never settles money and the commercial ledger never re-derives it.
-- **A graph runtime with zero commercial dependencies.** No commercial SDK import, no balance read, no entitlement check inside graph execution or admission. The engine's spend governance (ADR-054/068/085 budgets and quota veto) is cost containment, not commerce; it reads usage evidence, never commercial balances.
+- **A graph runtime with zero commercial dependencies.** No commercial SDK import, no balance read, no entitlement check inside graph execution or admission. The engine's spend governance — ADR-054 sandbox budgets and ADR-085 quota veto — is cost containment, not commerce; it reads usage evidence, never commercial balances, and ADR-068's admission path checks authority without consulting commercial state.
 
 **3. The event/API boundary is evidence out, money decisions in through contracts.** The engine emits canonical identity + usage evidence; commercial services consume that evidence through the protocol seams and decide everything monetary. Commercial state flows back only as: (a) adapter responses to protocol calls (receipts, per ADR-100826-c0e1), and (b) product-surface presentation. Graph runtime and admission never branch on commercial state; a trial offer is optional and never gates a transactional interaction (epic AC), and the external interaction capability (#2703) deploys independently of any commercial service.
 
@@ -68,6 +71,54 @@ The gap this ADR fills is ownership and integration terms, not economics. Trial 
 **6. Idempotency terms.** Every money-moving operation carries a **server-generated** idempotency key naming its unit of work — the Run-scoped `charge_key` for engine spend (ADR-100826-c0e1), and server-generated attribution/qualification keys for referral settlement (#2723). A replayed or out-of-order billing event settles once; concurrent retries converge on one reward per qualifying new customer; **a client-supplied correlation id (`X-Request-ID` or any caller-chosen value) can never suppress, dedupe, or duplicate money movement.** Work arriving with no canonical key records unconditionally in the safe direction rather than dropping (same rationale as ADR-100826-c0e1).
 
 **7. Cross-repository issue placement.** Engine repo (Project-mAIstro) hosts: substrate contracts (protocols, identity, evidence semantics), conformance suites proving adapters (as `test_coin_ledger_conformance.py` does today), and all graph/runtime concerns. Stronghold repo hosts: commercial service implementation — subscription, trial, attribution, qualification, settlement — including its schema/index migrations (per SPEC-100826-c0e1's downstream requirements). Epic #2704 remains the single coordination point; its implementation children (#2714, #2715, #2716, #2717, #2718, #2723, #2725, #2726) and decision children (#2708, #2709, #2710) link back to this record.
+
+### Ownership matrix — the placement answer, one row per affected issue
+
+This is Decision 1–3 and 7 applied to each piece of M7 work, so no child has to infer its
+authority. "Engine authority" names what already ships in this repo; nothing in the middle column
+becomes a second money store.
+
+| Affected issue | Who owns the commercial state | Engine authority it builds on | Where the work lands |
+| --- | --- | --- | --- |
+| #2703 external interaction foundation | nobody — no money state | canonical interaction/Run identity and the event spine | engine repo; deploys with no commercial dependency (epic AC) |
+| #2708 D1 trial duration/credits | owner decision → Stronghold policy | none; the engine never stores a trial clock | decision record, then Stronghold configuration |
+| #2709 D2 reward amount/economics | owner decision → Stronghold policy | none | decision record, then Stronghold policy |
+| #2710 D3 lifetime capability progression | owner decision over Stronghold's ledger | usage evidence (#718) informs limits, never balances | decision record, then Stronghold policy |
+| #2714 B1 progressive conversion | Stronghold presents and grants; consent state is product state | canonical identity + consent/conversion event evidence | engine: identity and evidence; Stronghold: the offer surface |
+| #2715 B2 trial entitlements | Stronghold (grant, expiry, settlement) | canonical unit-of-work identity for server-generated idempotency keys; unchanged admission | Stronghold service, engine-side conformance only |
+| #2716 B4 tenant branding / promotion policy | Stronghold (tenant configuration surface) | engine never branches on promotional or entitlement state | Stronghold; engine carries no branding authority |
+| #2717 B5 referral attribution | Stronghold stores commercial provenance | engine emits the canonical interaction evidence; attribution keys are server-generated, never client-supplied | Stronghold store, engine evidence contract |
+| #2718 B6 paid-month qualification | Stronghold's authoritative billing events | engine does not derive qualification and never reads it in an execution path | Stronghold |
+| #2723 B7 ledger settlement | Stronghold's **one** commercial ledger | `CoinLedger`-shaped contract + conformance suite; the provider-quota ledger stays distinct (#718) | Stronghold implementation, engine-side conformance suite |
+| #2725 B3 post-resolution adoption | nobody — adoption is product behavior, not money | canonical Goal/Run evidence | engine repo, no commercial import |
+| #2726 B8 funnel and certification | Stronghold owns the money facts of the funnel | engine supplies privacy-safe evidence references, not transcripts | both: Stronghold reporting source, engine instrumentation |
+
+### Boundary evidence in the tree today
+
+The split above is not aspirational prose; it describes what the engine already does, which is what
+makes it a decision rather than a wish. Rechecked at draft time:
+
+- **No concrete money ledger ships here.** `CoinLedger` is a `Protocol`
+  (`packages/maistro-core/src/maistro/protocols/coins.py:67`), injected rather than implemented
+  (`packages/maistro-core/src/maistro/agents/factory.py:600`, `packages/maistro-core/src/maistro/agents/base.py:252`);
+  no `packages/*/src` module implements it. The other `*Ledger` classes in the engine
+  (`DecisionLedger`, `AttentionLedger`, `PromotionLedger`, `ExtensionQuotaLedger`, the quota usage
+  log) carry no money state — so "one commercial ledger" contradicts nothing.
+- **The idempotency rule is production behavior, not a proposal.** The only charge call site derives
+  `charge_key = context.run_id or None` and passes `request_id` separately as audit correlation
+  (`packages/maistro-core/src/maistro/agents/base.py:1256`), which is Decision 6's no-client-suppression
+  rule already enforced, with adapter conformance proven by
+  `packages/maistro-core/tests/agents/test_coin_ledger_conformance.py`.
+- **The graph runtime is already commercial-free.** No module under
+  `packages/maistro-core/src/maistro/graph/` imports `maistro.protocols.coins` or names a
+  subscription, entitlement or balance; the only `billing`-adjacent hits are the provider-quota
+  pacing node (`graph/nodes/rsi_quota_pace_trigger.py:45`, reading usage evidence) and the word
+  "invoice" as a document-kind label (`graph/nodes/human_review_and_edit.py:38`). Reading quota
+  *usage* is cost containment (ADR-085), which is exactly the line Decision 2 draws.
+- **The two ledgers are already separate modules.** Provider usage is recorded by
+  `quota/recorder.py:75` (`CanonicalInvocationUsageRecorder`, #718) and bucketed by
+  `quota/billing.py:1`, whose "billing cycle" is a time bucket for provider spend — not money state.
+  Decision 4's "distinct surface" is a naming clarification over code that is already distinct.
 
 ### Reconciliation of prior records
 
@@ -88,6 +139,37 @@ Per [#2711](https://github.com/Agent-StrongHold/Project-mAIstro/issues/2711):
 | Link all affected M7 implementation issues | Links below: epic #2704, decisions #2708/#2709/#2710, implementation #2703, #2714, #2715, #2716, #2717, #2718, #2723, #2725, #2726, contracts #827/#718 |
 
 Unresolved choices remain open by design (definition of done): trial duration/credits, reward economics, and lifetime progression are #2708/#2709/#2710's to resolve; no value in this record pre-commits them. Until this record is Accepted, nothing in it releases the affected children to implementation.
+
+## What this record leaves open, and how it gets ratified
+
+Ratification is the owner's act. Accepting this record means flipping its front-matter `status` to
+`Accepted` with an `accepted:` date, then re-running `python scripts/check-adr-index.py --fix` so the
+index's derived columns follow, and moving `DECISION-BACKLOG.md`'s billing item from "decided in
+draft" to decided. The `OUT-OF-SCOPE.md` pointer needs no change — the disposition was always
+Stronghold's; this record is what it lacked, namely integration terms.
+
+These choices are *inside* D4's scope and this record deliberately does not guess them, because each
+is a product/operational ruling rather than an ownership rule:
+
+1. **Transport of the commercial event/API boundary** — webhook, queue or polling projection from
+   Stronghold's billing events into attribution and qualification (#2718, #2723). Ownership is
+   decided; the mechanism is not.
+2. **The "one full month" boundary definition** (#2718's own AC asks for it explicitly): calendar
+   month vs billing period, and how discounts/part-month proration count. Decided by #2709's economics
+   plus Stronghold's billing period, not silently in an implementation PR.
+3. **Attribution tie-breaking and expiry policy** (#2717's own AC asks for it): the record fixes that
+   the keys are server-generated and that attribution is Stronghold's, not which attribution wins a
+   collision or how long it survives.
+4. **Reconciliation cadence and the reconciliation owner** — Decision 4 says drift surfaces to an
+   operator rather than being silenced; who that operator is, and how often, is unassigned.
+5. **Retention of attribution keys and commercial evidence** against ADR-055's PII-tier vocabulary
+   (ADR-055 is itself Proposed, so it is a frame here, not authority).
+6. **Whether #2726's funnel/certification reporting reads the commercial ledger directly or through a
+   projection** — ownership of the numbers is settled; the read path is not.
+7. **Native GitHub hierarchy for #2711** — the live issue has no native parent, no sub-issue list and
+   no `blocked_by` edges (checked 2026-12-08), while #2715–#2718 and #2723 each name #2711 as a
+   dependency in their bodies. The prose links in this record are the authority until #2503
+   reconciles the native metadata; this lane cannot mutate GitHub.
 
 ## Consequences
 
