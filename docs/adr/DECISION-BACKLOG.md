@@ -147,7 +147,7 @@ in `OUT-OF-SCOPE.md`, not here. `(←ADR-NNN)` marks an item the named ADR expli
 
 ### Quota / billing / rate-limiting
 - ☐ **Cost attribution + quota policy ADR** — per-user/agent/task spend; rate-limiting/throttling.
-- **Billing / invoicing / metering** — Stronghold (multi-tenant commercial).
+- ✅ **Billing / invoicing / metering ownership** — decided in draft: Stronghold owns commercial money movement (one commercial ledger, sole source of truth for money; reversals reconcile; server-generated idempotency keys), the engine owns canonical identity, protocol seams, the distinct provider-quota usage ledger, and a graph runtime with no commercial logic (ADR-120826-2711, Proposed — pending owner ratification per epic #2704's ordering).
 
 ---
 
