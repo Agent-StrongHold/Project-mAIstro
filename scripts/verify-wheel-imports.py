@@ -50,6 +50,12 @@ from pathlib import Path
 CORE_PUBLIC_SURFACE = [
     "maistro",
     "maistro.a2a",
+    # Post-settlement adoption surface (#2725): receipt, optional trial opt-in,
+    # explicit decision and privacy-safe conversion events. Pure-library domain
+    # module composed by maistro-server's adoption API; no process entry point
+    # in this repository drives it directly until a downstream product wires
+    # the canonical settlement path (#2721 seam).
+    "maistro.adoption",
     "maistro.agents",
     "maistro.agents.intents",
     # ADR-076 API-wide HTTP version negotiation (shared by maistro-server and

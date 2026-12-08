@@ -196,6 +196,14 @@ def decision_event_id(settlement_id: str) -> str:
 class CanonicalEventDecisionStore:
     """Trial decisions as canonical events on the ``adoption`` stream.
 
+    M1 product-local projection: Event
+
+    This store is a domain-specific adapter over the canonical
+    :class:`EventStore` port, not a second event authority. It writes one
+    deterministic ``EventEnvelope`` per settlement decision and reads them
+    back through the same port; the canonical event concepts remain owned
+    by :mod:`maistro.events`.
+
     Durability comes from the canonical event authority rather than a second
     store: each settlement's decision is one :class:`EventEnvelope` with a
     deterministic ``event_id``, so a concurrent signup, a retry after a lost
