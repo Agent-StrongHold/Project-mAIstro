@@ -17,12 +17,20 @@ blocks: []
 blocked-by: []
 # ADR-032's cross-check (`scripts/check-contract-markers.py`) requires every
 # declared contract kind to be proven by a `pytest.mark.contract` test named in
-# `tests:`. This is a Proposed owner decision: no engine code computes a referral
-# reward yet (#2717/#2718/#2723 are open), so there is no behaviour to mark and no
-# kind is claimed here. The accepting revision declares `behavioral` together with
-# the settlement tests that prove it — see "Contract evidence boundary" below.
-contracts: []
-tests: []
+# `tests:`. While this was an unratified owner decision with no settlement
+# code, the front matter deliberately declared no kind: naming one would have
+# been the claim without a measurement behind it that ADR-031 exists to remove.
+# The accepting revision for #2723 (B7 settlement) now lands the implementation
+# and declares `behavioral` in the same change as the tests that carry the
+# marker — the core qualification evaluator suite and the engine-side
+# settlement conformance suite. `cross-service` stays undeclared until the
+# Stronghold billing path exists to carry a consumer-driven test; see
+# "Contract evidence boundary" below.
+contracts:
+  - behavioral
+tests:
+  - packages/maistro-core/tests/referral/test_qualification.py
+  - packages/hive-conductor/backend/tests/test_referral_settlement.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -237,27 +245,27 @@ from the referrer's settled charges for the vesting period.
 
 ### Contract evidence boundary
 
-This record **declares no `contracts:` kind in its front matter**, and that is
-deliberate rather than an omission. ADR-032's cross-check — enforced by
-`scripts/check-contract-markers.py`, which fails on any *new* unevidenced claim
-— reads a declared kind as "a test in `tests:` carries
-`pytest.mark.contract(<kind>)`". No engine code computes a referral reward yet,
-so no such test can exist, and naming a kind here would be exactly the claim
-without a measurement behind it that ADR-031 exists to remove.
+ADR-032's cross-check — enforced by `scripts/check-contract-markers.py`, which
+fails on any *new* unevidenced claim — reads a declared kind as "a test in
+`tests:` carries `pytest.mark.contract(<kind>)`". While this record was an
+unratified owner decision with no settlement code in the tree, no kind could be
+marked and none was claimed; the front matter said so honestly. The accepting
+revision for #2723 (B7 settlement) lands the implementation and declares
+`behavioral` in the same change as the tests that carry the marker:
 
-The behavioral contract this ADR settles — accrual conditions, the
-paid-duration cap, dedup identity, and reversal semantics — is proven when the
-implementation lands, and the accepting revision declares `behavioral` in the
-same change as the tests that carry the marker:
-
-| Kind | Test evidence expected | Lands with |
+| Kind | Test evidence carried | Landed with |
 |---|---|---|
-| behavioral | reward accrues only on a settled, non-reversed full paid month; one credit per distinct referred customer (idempotent `charge_key`); self-referral refused | #2717, #2718 |
-| behavioral | credit priced from settled charges, pro-rated by paid duration at each tier; post-vesting chargeback debits the credited amount; credits expire on lapse | #2723 |
+| behavioral | reward accrues only on a settled, non-reversed full paid month, evaluated fold-style over the provider's billing events (`maistro/referral/qualification.py` evaluator suite) | #2717, #2718 |
+| behavioral | one credit per distinct referred customer (idempotent server-generated `charge_key`, concurrent retries and restart replays included); self-referral refused before any store is touched; a post-vesting chargeback debits the credited amount, a replayed refund returns the original receipt, a different reversal event is refused; the amount resolves through the reward policy port and no engine code banks it (`test_referral_settlement.py`) | #2723 |
 | cross-service | engine→Stronghold "qualified referral event" consumer-driven contract over the ledger identity fields (`charge_key`, `request_id`) | #2723 + Stronghold billing path |
 
-Until then the downstream issues implement against the **text** of this ADR, and
-the front matter says honestly that it is not yet backed by a marked test.
+`cross-service` stays undeclared rather than marked: ADR-032 S3 means a
+consumer-driven inter-service test, and nothing in this repo exercises the
+engine↔Stronghold edge — marking it to go green would be the inert decoration
+ADR-031/032 exist to refuse. The in-policy clauses of the #2723 row —
+pro-rating by paid duration at each tier inside the pricing path and credit
+expiration on lapse at application time — live behind the reward policy port
+in Stronghold's billing path and are proven there, not decorated here.
 
 ## Consequences
 

@@ -31,6 +31,18 @@ from services.model_store import JsonStore
 
 from maistro.referral.qualification import BillingEvent, evaluate_referral_qualification
 
+# ADR-120826-5aba "Contract evidence boundary": the accepting revision for
+# #2723 declares `behavioral` in the same change as the marker. Every test in
+# this suite carries one clause of the settlement behavior the ADR settles:
+# accrual only on a settled, non-reversed full paid month; one credit per
+# distinct referred customer under the idempotent server-generated charge_key
+# (concurrent retries and restart replays included); self-referral refused
+# before any store is touched; a post-vesting chargeback debits the credited
+# amount, a replayed refund returns the original receipt, a different reversal
+# event is refused; the amount comes from the reward policy port and no engine
+# code banks it.
+pytestmark = [pytest.mark.contract("behavioral")]
+
 T0 = datetime(2026, 3, 15, 12, tzinfo=UTC)
 MONTH_END = T0 + timedelta(days=30)
 QUALIFIED_AT = MONTH_END
