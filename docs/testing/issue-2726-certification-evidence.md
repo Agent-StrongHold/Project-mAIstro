@@ -7,6 +7,29 @@ round: 10
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
+## Current validation boundary
+
+The independent validation of candidate `7cecf5ef12` is recorded in
+[`issue-2726-candidate-7cecf5ef-validation.md`](issue-2726-candidate-7cecf5ef-validation.md).
+It **narrows the historical PASS claims below**: AC1 proves evaluator eligibility
+and HTTP component composition, not production reward settlement. The HTTP test
+creates billing events and invokes the evaluator itself; the checkout contains
+no production evaluator consumer. AC4 proves enforcement of a supplied mode,
+not tenant-policy resolution. AC5 proves commercial-free graph imports and
+records proposed economics, but does not report realized ledger credit cost.
+Therefore full AC1, AC4 and AC5 acceptance remain **UNVERIFIED**, alongside the
+reproduced AC2 failures and AC3 cancellation-policy disagreement. The current
+verdict is **BLOCKED**, not full certification.
+
+This follow-up also repairs an observed B8 reporting gap: the HTTP service now
+uses the existing privacy-safe logging sink. Two HTTP integration cases failed
+with no conversion facts before the repair and pass afterward, covering opt-in,
+opt-out and sequential decision replay. They do not claim concurrency or
+billing-to-credit coverage. The round-by-round history below is preserved as
+an audit trail, not current integration approval.
+
+## Historical rounds 8–10
+
 Supersedes the BLOCKED record in
 [`issue-2726-blocked-validation-157f1360d.md`](issue-2726-blocked-validation-157f1360d.md).
 Rounds 1-7 could not certify because the commercial production path was

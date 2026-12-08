@@ -1,17 +1,13 @@
-"""Issue #2726 (M7-B8): production HTTP path of the funnel, certified AC by AC.
+"""Issue #2726 (M7-B8): HTTP adoption and qualification component evidence.
 
-The only production-reachable entry into the adoption funnel is the HTTP
-surface ``maistro_server.api.adoption`` (B3, #2725): the settlement path
-registers a confirmed settlement, the participant fetches a receipt and an
-optional offer, and records a decision. The full-month qualification
-evaluator (B6, #2718) has no HTTP surface by design — its consumer is the
-settlement lane (#2723) — so "production E2E" for B8 means: drive the real
-router with a ``TestClient`` against the real app, then feed what the
-production flow *recorded* (the accepted decision) into the production
-evaluator and read the reward-eligibility verdict across the funnel.
-
-Every prior #2726 round asserted this path did not exist. It does now; these
-tests are the executable positive and negative evidence at the candidate SHA.
+Drive the real adoption router with a TestClient and a fake #2714 provisioner.
+The AC1 test then constructs billing history and invokes the production pure
+evaluator *from test code*. This proves its boundary rules composed with a
+recorded trial decision, not a production billing-to-credit E2E: there is no
+production evaluator consumer or referral credit settlement in this checkout.
+Likewise, the opt-out case proves enforcement of a supplied mode, not the
+missing tenant-policy authority. The reporting cases use the production
+logging sink and certify its closed privacy-safe vocabulary over HTTP.
 """
 
 from __future__ import annotations
@@ -22,6 +18,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from structlog.testing import capture_logs
 
 from maistro.adoption import ProvisionedAccount
 from maistro.config.settings import Settings, get_settings
@@ -109,12 +106,12 @@ def _add_one_calendar_month(moment: datetime) -> datetime:
     return moment.replace(year=year, month=month, day=day)
 
 
-@pytest.mark.scope("e2e")
+@pytest.mark.scope("integration")
 @pytest.mark.contract("behavioral")
 def test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month(
     client: TestClient,
 ) -> None:
-    """register -> receipt -> offer -> accept over HTTP; no reward until the month ends."""
+    """HTTP trial acceptance + test-fed billing history obey the evaluator's month boundary."""
     provisioner = FakeProvisioner()
     app.dependency_overrides[adoption.get_account_provisioner] = lambda: provisioner
     token = _register(client, "stl-b8-e2e", "opt_in")
@@ -192,3 +189,57 @@ def test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance(
     assert declined.json()["decision"]["offer_id"] is None
 
     assert client.get(f"/v1/adoption/receipts/{token}").json() == receipt_before.json()
+
+
+@pytest.mark.scope("integration")
+@pytest.mark.contract("behavioral")
+@pytest.mark.parametrize(
+    ("mode", "kind", "expected_stages"),
+    [
+        ("opt_in", "accepted", ["offer_shown", "trial_accepted"]),
+        ("off", "declined", ["trial_declined"]),
+    ],
+)
+def test_http_funnel_emits_only_privacy_safe_conversion_facts(
+    client: TestClient, mode: str, kind: str, expected_stages: list[str]
+) -> None:
+    """Use the production sink, not a test sink; decision replays emit no new fact."""
+    provisioner = FakeProvisioner()
+    app.dependency_overrides[adoption.get_account_provisioner] = lambda: provisioner
+    token = _register(client, f"stl-b8-report-{mode}", mode)
+    body = _accept_body() if kind == "accepted" else {"kind": "declined"}
+
+    with capture_logs() as logs:
+        offer = client.get(f"/v1/adoption/receipts/{token}/offer")
+        assert offer.status_code == (200 if mode == "opt_in" else 204)
+        decision = client.post(f"/v1/adoption/receipts/{token}/decision", json=body)
+        assert decision.status_code == 200, decision.text
+        replay = client.post(f"/v1/adoption/receipts/{token}/decision", json=body)
+        assert replay.status_code == 200, replay.text
+        assert replay.json() == decision.json()
+
+    facts = [entry for entry in logs if entry.get("event") == "adoption.conversion"]
+    assert [fact["stage"] for fact in facts] == expected_stages
+    assert provisioner.calls == (1 if kind == "accepted" else 0)
+    for fact in facts:
+        assert set(fact) == {
+            "event",
+            "log_level",
+            "stage",
+            "occurred_at",
+            "promotion_mode",
+            "pseudonym",
+        }
+        assert fact["log_level"] == "info"
+        assert fact["promotion_mode"] == mode
+        assert datetime.fromisoformat(fact["occurred_at"]).tzinfo is not None
+        assert _IDENTITY_REF not in repr(fact)
+        assert token not in repr(fact)
+        assert "ws-b8-personal" not in repr(fact)
+        assert f"stl-b8-report-{mode}" not in repr(fact)
+
+    assert facts[0]["pseudonym"] is None  # offer or anonymous decline
+    if kind == "accepted":
+        pseudonym = decision.json()["decision"]["pseudonym"]
+        assert len(pseudonym) == 32
+        assert facts[-1]["pseudonym"] == pseudonym
