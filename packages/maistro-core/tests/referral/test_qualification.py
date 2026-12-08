@@ -12,7 +12,7 @@ resend of a differently-kinded event as the same event.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from itertools import permutations
 
 import pytest
@@ -660,6 +660,52 @@ def test_delivery_order_never_changes_any_field_of_the_decision() -> None:
     assert decision.excluded_future_event_ids == ("evt-term-later", "evt-rev-later")
 
 
+def test_replays_rendered_in_different_timezones_yield_one_identical_decision() -> None:
+    """AC3/AC4: the same instant delivered in two timezones is one settlement.
+
+    Regression (Codex P2 on #2736): the derived month used to be counted on
+    each delivery's own calendar, so ``2026-02-28T23:00Z`` derived March 28
+    while the equivalent ``2026-03-01T00:00+01:00`` derived April 1. The
+    value-based tie-break could not separate the two deliveries — same
+    instant, same payload — so whichever arrived first decided the payout.
+    """
+    as_utc = datetime(2026, 2, 28, 23, 0, tzinfo=UTC)
+    as_cet = datetime(2026, 3, 1, 0, 0, tzinfo=timezone(timedelta(hours=1)))
+    assert as_utc == as_cet  # one instant, rendered twice by the provider
+    march_30 = datetime(2026, 3, 30, 12, 0, tzinfo=UTC)
+
+    decisions = {
+        evaluate(list(order), evaluated_at=march_30)
+        for order in permutations([settled(at=as_utc), settled(at=as_cet)], 2)
+    }
+
+    assert len(decisions) == 1, "the timezone a replay was rendered in changed the decision"
+    decision = decisions.pop()
+    assert decision.qualifies_now is True
+    assert decision.month_ends_at == datetime(2026, 3, 28, 23, 0, tzinfo=UTC)
+    assert decision.ignored_event_ids == ("evt-settle-1",)
+
+
+def test_derived_month_is_counted_on_the_utc_calendar_of_the_settlement_instant() -> None:
+    """The boundary rule the module docstring states, pinned where it matters.
+
+    ``2026-03-01T00:30+01:00`` is ``2026-02-28T23:30Z``. The UTC calendar
+    counts the month from February 28, so it completes on March 28 at 23:30Z —
+    not on April 1, which the provider's local calendar would have named.
+    Both sides of that exclusive boundary are asserted.
+    """
+    settlement = settled(at=datetime(2026, 3, 1, 0, 30, tzinfo=timezone(timedelta(hours=1))))
+    boundary = datetime(2026, 3, 28, 23, 30, tzinfo=UTC)
+
+    just_before = evaluate([settlement], evaluated_at=boundary - timedelta(seconds=1))
+    at_boundary = evaluate([settlement], evaluated_at=boundary)
+
+    assert just_before.qualifies_now is False
+    assert just_before.reasons == (REASON_MONTH_NOT_COMPLETE,)
+    assert at_boundary.qualifies_now is True
+    assert at_boundary.month_ends_at == boundary
+
+
 def test_a_period_that_closed_before_settlement_cannot_pay_out_at_activation() -> None:
     """Scope line "pending at paid activation": a billed past month is not earned.
 
@@ -688,6 +734,37 @@ def test_a_period_that_closed_before_settlement_cannot_pay_out_at_activation() -
     assert at_activation.month_ends_at == boundary
     assert at_activation.paid_activation_at == late_settlement.occurred_at
     assert after_window.qualifies_now is True
+
+
+def test_a_termination_before_a_derived_replacement_window_does_not_disqualify_it() -> None:
+    """When an expired stated period is discarded, the start must be reset too.
+
+    A February 10 settlement naming January 1-31 derives a February 10 - March
+    10 replacement window. A February 1 termination precedes that replacement
+    window entirely, so it must not flip the March 10 verdict from qualified to
+    refused.
+    """
+    settlement = BillingEvent(
+        event_id="evt-late-settle",
+        kind=PAYMENT_SETTLED,
+        occurred_at=datetime(2026, 2, 10, 12, 0, tzinfo=UTC),
+        payment_id="pay-1",
+        period_start=datetime(2026, 1, 1, 12, 0, tzinfo=UTC),
+        period_end=datetime(2026, 1, 31, 12, 0, tzinfo=UTC),
+        amount_paid_minor=4900,
+        currency="usd",
+    )
+    termination = BillingEvent(
+        event_id="evt-term",
+        kind=MEMBERSHIP_TERMINATED,
+        occurred_at=datetime(2026, 2, 1, 12, 0, tzinfo=UTC),
+    )
+    boundary = datetime(2026, 3, 10, 12, 0, tzinfo=UTC)
+
+    decision = evaluate([settlement, termination], evaluated_at=boundary)
+
+    assert decision.qualifies_now is True
+    assert decision.month_completed is True
 
 
 def test_a_period_ending_exactly_at_settlement_is_not_a_qualifying_month() -> None:

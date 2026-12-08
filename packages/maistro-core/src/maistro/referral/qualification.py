@@ -25,9 +25,11 @@ The qualifying month, defined exactly
 The qualifying month is **the billing period the qualifying settled payment
 bought**: ``[period_start, period_end)`` as stated by the provider on the
 settlement event. When the provider omits explicit period fields, the period
-is derived as the **calendar month starting at the settlement instant** (same
-time-of-day and timezone; the day is clamped to the target month's length, so
-January 31 completes February 28 — or 29 in a leap year). A stated period that
+is derived as the **calendar month starting at the settlement instant**,
+counted on the UTC calendar of that instant so the boundary is a function of
+the instant alone and never of the timezone a delivery was rendered in (the
+day is clamped to the target month's length, so January 31 completes
+February 28 — or 29 in a leap year). A stated period that
 ended at or before the settlement instant is unusable as a qualifying month —
 it names elapsed time rather than membership yet to be served — so the window
 derives from the settlement instant instead, and no reward can be payable at
@@ -67,7 +69,8 @@ Determinism contract
   in ``excluded_future_event_ids`` so the audit can see what was set aside.
 - Duplicates: an ``event_id`` names one logical billing event, and its
   authoritative delivery is the earliest one at or before ``evaluated_at``.
-  Every further delivery of that id — however it was timed — is a replay, and
+  Every further delivery of that id — however it was timed, including one that
+  renders the same instant in a different timezone — is a replay, and
   the id is named once in ``ignored_event_ids``. A repeated id reported under
   two different kinds is not a replay: it is a provider contract violation and
   raises, because folding away a refund that reused a settlement's id would hide
@@ -93,7 +96,7 @@ from __future__ import annotations
 import calendar
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 
 TRIAL_STARTED = "trial_started"
 PAYMENT_SETTLED = "payment_settled"
@@ -319,12 +322,16 @@ def _evidence_is_wellformed(decision: ReferralQualification, evaluated_at: datet
 
 
 def _add_one_calendar_month(moment: datetime) -> datetime:
-    """The same wall-clock instant one calendar month later, day-clamped.
+    """The instant one calendar month later, counted on the UTC calendar, day-clamped.
 
-    January 31 completes February 28 (29 in a leap year); the time of day and
-    timezone carry over unchanged, so the derived boundary is a function of
-    the settlement instant alone.
+    January 31 completes February 28 (29 in a leap year). The month is counted
+    on the UTC calendar of the settlement instant, so the derived boundary is
+    a function of the instant alone: equivalent instants have different local
+    calendar dates in different timezones, and counting on a delivery's own
+    calendar would let a replay rendered in another timezone derive a
+    different month — and a different payout verdict.
     """
+    moment = moment.astimezone(UTC)
     target_month = moment.month % 12 + 1
     target_year = moment.year + (1 if moment.month == 12 else 0)
     target_day = min(moment.day, calendar.monthrange(target_year, target_month)[1])
@@ -343,8 +350,11 @@ def _occurrence_key(event: BillingEvent) -> tuple[str | datetime, ...]:
     delivery by value rather than by arrival order is what makes the whole
     decision a function of the event set, as the determinism contract promises.
     """
+    # The instant is normalized to UTC so the key reads as the same instant
+    # whichever timezone the delivery was rendered in; the remaining fields
+    # break ties between deliveries that disagree on payload.
     return (
-        event.occurred_at,
+        event.occurred_at.astimezone(UTC),
         event.kind,
         event.payment_id or "",
         event.reverses_payment_id or "",
@@ -371,6 +381,53 @@ def _reject_conflicting_event_ids(kinds: dict[str, set[str]]) -> None:
             )
 
 
+def _index_deliveries(
+    events: Iterable[BillingEvent], evaluated_at: datetime
+) -> tuple[dict[str, set[str]], dict[str, list[BillingEvent]], dict[str, tuple[datetime, str]]]:
+    """Group the deliveries by id and note each id's earliest beyond-horizon instant.
+
+    Returns ``(kinds, arrivals, future)``: the kinds each id was reported
+    under, every delivery grouped under its id in arrival order, and — for
+    every id with at least one delivery after ``evaluated_at`` — the
+    ``(occurred_at, event_id)`` of its earliest such delivery.
+    """
+    kinds: dict[str, set[str]] = {}
+    arrivals: dict[str, list[BillingEvent]] = {}
+    future: dict[str, tuple[datetime, str]] = {}
+    for event in events:
+        kinds.setdefault(event.event_id, set()).add(event.kind)
+        arrivals.setdefault(event.event_id, []).append(event)
+        if event.occurred_at > evaluated_at:
+            held = future.get(event.event_id)
+            if held is None or event.occurred_at < held[0]:
+                future[event.event_id] = (event.occurred_at, event.event_id)
+    return kinds, arrivals, future
+
+
+def _select_authoritative_deliveries(
+    arrivals: dict[str, list[BillingEvent]], evaluated_at: datetime
+) -> tuple[list[BillingEvent], list[tuple[datetime, str]]]:
+    """Pick each id's authoritative delivery and name the ids that were replayed.
+
+    The authoritative delivery is the earliest readable one *by value* (see
+    :func:`_occurrence_key`), never the one that happened to arrive first. An
+    id delivered more than once is a replay whether or not its extra
+    deliveries were readable. Returns ``(ordered, replayed)`` unsorted; the
+    caller imposes the fold order.
+    """
+    ordered: list[BillingEvent] = []
+    replayed: list[tuple[datetime, str]] = []
+    for deliveries in arrivals.values():
+        readable = [event for event in deliveries if event.occurred_at <= evaluated_at]
+        if not readable:
+            continue
+        logical = min(readable, key=_occurrence_key)
+        ordered.append(logical)
+        if len(deliveries) > 1:
+            replayed.append(_fold_order(logical))
+    return ordered, replayed
+
+
 def _dedupe(
     events: Iterable[BillingEvent], evaluated_at: datetime
 ) -> tuple[list[BillingEvent], list[str], list[str]]:
@@ -384,28 +441,9 @@ def _dedupe(
     the fold's own ``(occurred_at, event_id)`` key, so neither the verdict nor
     the evidence trail depends on the order events were delivered in.
     """
-    kinds: dict[str, set[str]] = {}
-    arrivals: dict[str, list[BillingEvent]] = {}
-    future: dict[str, tuple[datetime, str]] = {}
-    for event in events:
-        kinds.setdefault(event.event_id, set()).add(event.kind)
-        arrivals.setdefault(event.event_id, []).append(event)
-        if event.occurred_at > evaluated_at:
-            held = future.get(event.event_id)
-            if held is None or event.occurred_at < held[0]:
-                future[event.event_id] = (event.occurred_at, event.event_id)
+    kinds, arrivals, future = _index_deliveries(events, evaluated_at)
     _reject_conflicting_event_ids(kinds)
-
-    ordered: list[BillingEvent] = []
-    replayed: list[tuple[datetime, str]] = []
-    for deliveries in arrivals.values():
-        readable = [event for event in deliveries if event.occurred_at <= evaluated_at]
-        if not readable:
-            continue
-        logical = min(readable, key=_occurrence_key)
-        ordered.append(logical)
-        if len(deliveries) > 1:
-            replayed.append(_fold_order(logical))
+    ordered, replayed = _select_authoritative_deliveries(arrivals, evaluated_at)
 
     ordered.sort(key=_fold_order)
     replay_ids = [event_id for _, event_id in sorted(replayed)]
@@ -471,8 +509,18 @@ def _qualifying_month_start(activation: BillingEvent) -> datetime:
     not begun cannot be interrupted before it begins. The window therefore opens
     at the earlier of the stated period start and the settlement instant, and it
     never opens after paid activation.
+
+    A period that already ended at settlement is discarded by
+    _qualifying_month_end, which derives the replacement month from the
+    settlement instant. The start must fall back the same way: keeping the
+    expired period's start would let a termination that precedes the
+    replacement window disqualify a month it never interrupted.
     """
-    if activation.period_start is None:
+    if (
+        activation.period_start is None
+        or activation.period_end is None
+        or activation.period_end <= activation.occurred_at
+    ):
         return activation.occurred_at
     return min(activation.period_start, activation.occurred_at)
 
