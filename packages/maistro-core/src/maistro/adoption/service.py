@@ -325,8 +325,15 @@ class CanonicalEventDecisionStore:
             outcome = await self._store.append_with_disposition(envelope)
             return outcome.inserted
         # Without a disposition surface, claim ownership cannot be observed;
-        # append idempotently and treat this caller as the owner (the same
-        # single-process degradation ``save_decision`` falls back to below).
+        # append idempotently and treat this caller as the owner. This is a
+        # best-effort degradation, not exactly-once: every concurrent caller
+        # believes it owns, and ``record_decision`` below reports
+        # ``inserted=True`` for each, so duplicate funnel facts remain
+        # possible. All stores this repo ships (in-memory, SQLite, PG) expose
+        # the disposition surface; a custom adapter without one violates the
+        # :class:`TrialDecisionStore` claim contract ("exactly one
+        # ``claim_decision`` call ever returns ``True``") and must not be
+        # relied on under concurrency.
         await self._store.append(envelope)
         return True
 

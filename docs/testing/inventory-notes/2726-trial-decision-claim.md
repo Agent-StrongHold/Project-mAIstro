@@ -38,3 +38,29 @@ Negative controls executed on a scratch copy (tree untouched): disabling the
 claim re-fails the concurrent and two-worker tests; violating the provisioner
 idempotency contract re-fails the crash/retry test. Both repaired mechanisms
 are load-bearing for the assertions.
+
+## Deep-review round (27): independent mechanism decomposition
+
+The verifier round re-derived the load-bearing decomposition independently, in
+a scratch process against the production `CanonicalEventDecisionStore` +
+`TrialOfferService` (no test doubles from this file, no tree edits), with a
+deliberately contract-VIOLATING provisioner (fresh account per call):
+
+1. Claim intact + violating provisioner: 1 provision call, 1 account, 1
+   `trial_accepted` fact — the pre-provision claim alone holds account-level
+   exactly-once even when the provisioner contract is broken.
+2. Claim disabled + violating provisioner: 8 calls, 8 accounts — the claim is
+   the mechanism guarding calls/accounts; the funnel fact stays at 1 because
+   `record_decision`'s insert disposition independently guards it.
+3. Lying record disposition (every record reports `inserted=True`) + claim
+   disabled + 8 concurrent callers: 8 `trial_accepted` facts — the
+   insert-reported record is the mechanism guarding funnel-fact exactly-once
+   on the claim-completion path.
+
+So the two repaired primitives guard distinct invariants and neither control
+is vacuous. One documentation defect found and fixed in this round:
+`CanonicalEventDecisionStore.claim_decision`'s degraded (disposition-less)
+fallback still referenced the removed `save_decision` and did not state that
+funnel-fact exactly-once is NOT guaranteed without a disposition surface —
+the comment now says so. No production behavior, test node, or ledger change;
+inventory delta remains +0/+0.
