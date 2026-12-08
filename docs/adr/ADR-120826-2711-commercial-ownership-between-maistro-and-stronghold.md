@@ -24,6 +24,7 @@ contracts:
   - cross-service
 tests:
   - packages/maistro-core/tests/agents/test_coin_ledger_conformance.py
+  - packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py
 layer: Governance
 owners:
   - '@BlakeMatthews-dev'
@@ -96,25 +97,30 @@ becomes a second money store.
 ### Boundary evidence in the tree today
 
 The split above is not aspirational prose; it describes what the engine already does, which is what
-makes it a decision rather than a wish. Rechecked at draft time:
+makes it a decision rather than a wish. Rechecked at draft time, and now executed by
+`packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py`, which `quality.yml`
+Pillar 7 runs as a blocking gate:
 
+- **The execution and admission spine imports no commercial surface.** No module under
+  `maistro/graph`, `maistro/scheduling`, `maistro/runs`, `maistro/tasks` or
+  `maistro/orchestrator` imports `maistro.protocols.coins` or names `CoinLedger` /
+  `charge_usage`; the fitness function fails on a planted import, so the line is checked rather
+  than asked for. The only `billing`-adjacent hits in that spine are the provider-quota pacing
+  node (`graph/nodes/rsi_quota_pace_trigger.py:45`, reading usage evidence) and the word
+  "invoice" as a document-kind label (`graph/nodes/human_review_and_edit.py:38`). Reading quota
+  *usage* is cost containment (ADR-085), which is exactly the line Decision 2 draws.
 - **No concrete money ledger ships here.** `CoinLedger` is a `Protocol`
   (`packages/maistro-core/src/maistro/protocols/coins.py:67`), injected rather than implemented
   (`packages/maistro-core/src/maistro/agents/factory.py:600`, `packages/maistro-core/src/maistro/agents/base.py:252`);
-  no `packages/*/src` module implements it. The other `*Ledger` classes in the engine
+  no production module under `packages/*/src` or `packages/hive-conductor/backend` defines
+  `charge_usage` — the fitness function asserts it, and the other `*Ledger` classes in the engine
   (`DecisionLedger`, `AttentionLedger`, `PromotionLedger`, `ExtensionQuotaLedger`, the quota usage
-  log) carry no money state — so "one commercial ledger" contradicts nothing.
+  log) carry no money state. So "one commercial ledger" contradicts nothing.
 - **The idempotency rule is production behavior, not a proposal.** The only charge call site derives
   `charge_key = context.run_id or None` and passes `request_id` separately as audit correlation
   (`packages/maistro-core/src/maistro/agents/base.py:1256`), which is Decision 6's no-client-suppression
   rule already enforced, with adapter conformance proven by
   `packages/maistro-core/tests/agents/test_coin_ledger_conformance.py`.
-- **The graph runtime is already commercial-free.** No module under
-  `packages/maistro-core/src/maistro/graph/` imports `maistro.protocols.coins` or names a
-  subscription, entitlement or balance; the only `billing`-adjacent hits are the provider-quota
-  pacing node (`graph/nodes/rsi_quota_pace_trigger.py:45`, reading usage evidence) and the word
-  "invoice" as a document-kind label (`graph/nodes/human_review_and_edit.py:38`). Reading quota
-  *usage* is cost containment (ADR-085), which is exactly the line Decision 2 draws.
 - **The two ledgers are already separate modules.** Provider usage is recorded by
   `quota/recorder.py:75` (`CanonicalInvocationUsageRecorder`, #718) and bucketed by
   `quota/billing.py:1`, whose "billing cycle" is a time bucket for provider spend — not money state.
@@ -174,7 +180,7 @@ is a product/operational ruling rather than an ownership rule:
 ## Consequences
 
 - Delivery children can now name their intended authority instead of guessing one — once the owner accepts this record: #2715/#2723 consume Stronghold's authoritative commercial services; #2717/#2718 record against Stronghold-owned stores fed by engine-emitted evidence; #2714/#2725/#2726 build on the identity/consent boundary without dragging money into it. Before acceptance, the epic's own ordering governs: no affected child starts.
-- The engine gains a bright line it can enforce in review: commercial imports or balance reads in graph runtime are a boundary violation, and "avoid duplicate ledgers" becomes checkable (one money ledger, owned by Stronghold).
+- The engine gains a bright line that is executed, not merely asserted: `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (Pillar 7) fails on a commercial import in the execution/admission spine or on a concrete coin-charge implementation landing in this repository, and "avoid duplicate ledgers" is checkable in the same place (one money ledger, owned by Stronghold).
 - Stronghold's ledger work (subscriptions, trials, attribution, settlement) lands in its own repo with engine-side conformance coverage, matching the ADR-100826-c0e1 precedent rather than inventing a second integration pattern.
 - Cross-repo changes now have a governing citation: implementation PRs in either repo cite this record for ownership questions, the way PRs cite ADR-100826-c0e1 for charge identity.
 

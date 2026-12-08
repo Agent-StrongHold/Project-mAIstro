@@ -21,6 +21,10 @@ of the issue's demands were answered only in prose:
 3. **"unresolved choices remain open"** (definition of done) had no list, so a reviewer could
    not tell what the owner still has to rule on, and the record's own claims about the live
    GitHub hierarchy were unverified.
+4. **The boundary was prose.** develop's own M7 decomposition (#2727, `origin/develop` at
+   `b6fde2b834`, two commits past this lane's base and *not* merged in) states Slice 1's
+   acceptance as "graph-runtime exclusion is stated as an executed constraint, not prose". That
+   is a gate-shaped requirement this lane can meet, so it now does — see below.
 
 ## Changes (docs/adr only)
 
@@ -38,8 +42,38 @@ of the issue's demands were answered only in prose:
 - Corrected one citation: spend governance is ADR-054 (budgets) + ADR-085 (quota veto);
   ADR-068 governs the admission path, not budgets.
 
-No Python, no test, no ledger/grant change — so no `docs/testing/inventory-notes/` entry is
-required (test counts are unchanged; `scripts/check-suite-inventory.py` sees no delta).
+## Executed constraint (this round's second deliverable)
+
+develop gained `docs/planning/epic-2704-slices.md` (#2727, landed after this lane's base) whose
+Slice 1 acceptance says the ownership record must make "graph-runtime exclusion ... an executed
+constraint, not prose". Round 1's record asserted it in prose only, so it is now executed:
+
+`packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (4 cases, wired into
+the already-blocking Pillar 7 step `uv run pytest packages/maistro-core/tests/fitness`):
+
+- no module in the execution/admission spine (`maistro/graph`, `scheduling`, `runs`, `tasks`,
+  `orchestrator`) imports `maistro.protocols.coins` or names `CoinLedger`/`charge_usage`, with a
+  populated-corpus guard so the scan cannot pass on an empty directory;
+- no production module under `packages/*/src` or `packages/hive-conductor/backend` defines a
+  concrete `charge_usage`, while asserting the `CoinLedger` protocol declaration still exists — a
+  renamed seam fails rather than silently passing;
+- two planted-regression cases run the same detectors over synthetic trees.
+
+Non-vacuity was proved by experiment, not by argument: a copy of the real `maistro/graph` tree
+with one planted `from maistro.protocols.coins import CoinLedger` module reported
+`{'trial_gate.py': ['line 1: imports maistro.protocols.coins', 'line 3: names CoinLedger']}`, and a
+copy of `maistro/` with a planted `class LocalCoinLedger: async def charge_usage(...)` reported
+`['coins.py', 'local_coin_ledger.py']` (the protocol appears in the copy because the exclusion is
+by canonical path — which is what keeps the real scan honest). Against the untouched tree both
+scans report nothing, and the directory runs 51 passed in ~20s with `--timeout=30`.
+
+`docs/testing/inventory-notes/commercial-ownership-boundary-fitness.md` records
+`packages/maistro-core/tests: +4`. The note is load-bearing, verified both ways: with it,
+`check-suite-inventory.py --suite packages/maistro-core/tests` prints
+`ok packages/maistro-core/tests: 19949` and exits 0; with the note moved aside it exits 1. The note
+was then restored (`ls` confirms it in place).
+
+No ledger/grant file was touched.
 
 ## Anchors verified (not inherited from round 1)
 
@@ -68,8 +102,10 @@ required (test counts are unchanged; `scripts/check-suite-inventory.py` sees no 
 | actual-base guard | `GITHUB_EVENT_NAME=merge_group … check-ac-state.py --run-tests` | `OK: candidate preserves the actual measured AC-state of base 157f1360dd2e` |
 | backlog consistency | `python scripts/check-backlog-consistency.py` | OK, 167 items |
 | doc links | `python scripts/check-doc-links.py` | 3905 files, 0 broken relative links |
-| lint / format | `ruff check .`, `ruff format --check .` | `All checks passed!`, 7767 files already formatted |
+| lint / format | `ruff check .`, `ruff format --check .` | `All checks passed!`, 7770 files already formatted |
+| fitness (Pillar 7) | `pytest packages/maistro-core/tests/fitness -q --timeout=30` | 51 passed (47 before this lane) |
 | registry test suites | `pytest tests/tools/registry tests/tools/test_lint_lifecycle.py packages/maistro-registry/tests tests/test_check_adr_index.py tests/test_check_ac_state.py -q` | 364 passed |
+| suite inventory | `python scripts/check-suite-inventory.py --suite packages/maistro-core/tests` | ok, 19949 node IDs match baseline + recorded deltas |
 | cited suite | `pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py -q` | 8 passed |
 
 ## The one red gate is pre-existing, not this lane's
