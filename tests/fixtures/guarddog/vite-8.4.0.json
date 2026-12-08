@@ -1,0 +1,455 @@
+{
+ "vite": {
+  "errors": {},
+  "issues": 43,
+  "package": "vite",
+  "package_version": "8.4.0",
+  "path": "<redacted: guarddog ephemeral download dir>/vite",
+  "results": {
+   "bundled_binary": null,
+   "capability-filesystem-browser": {},
+   "capability-filesystem-delete": [
+    {
+     "code": "\ttry {\n\t\tfs.unlinkSync(file);\n\t} catch {}\n}",
+     "location": "package/dist/node/cli.js:705",
+     "match": "fs.unlinkSync(",
+     "message": "Detects file/directory deletion capabilities"
+    }
+   ],
+   "capability-filesystem-read": [
+    {
+     "code": "\t\ttry {\n\t\t\tconst parsed = JSON.parse(fs.readFileSync(lockPath, \"utf8\"));\n\t\t\tif (!isCommandLockRecord(parsed)) continue;\n\t\t\trecord = parsed;",
+     "location": "package/dist/node/cli.js:720",
+     "match": "fs.readFile",
+     "message": "Detects filesystem read capabilities"
+    }
+   ],
+   "capability-filesystem-write-executable": {},
+   "capability-network-download": [
+    {
+     "code": "\t\t\t\tlink.onclick = () => {\n\t\t\t\t\tfetch(new URL(`${base$1}__open-in-editor?file=${encodeURIComponent(file)}`, import.meta.url));\n\t\t\t\t};\n\t\t\t\tel.appendChild(link);",
+     "location": "package/dist/client/bundledDevClient.mjs:1215",
+     "match": "fetch(",
+     "message": "Detects downloading files from network"
+    }
+   ],
+   "capability-network-lolbas": {},
+   "capability-network-outbound": [
+    {
+     "code": "\t\t\t\tlink.onclick = () => {\n\t\t\t\t\tfetch(new URL(`${base$1}__open-in-editor?file=${encodeURIComponent(file)}`, import.meta.url));\n\t\t\t\t};\n\t\t\t\tel.appendChild(link);",
+     "location": "package/dist/client/bundledDevClient.mjs:1215",
+     "match": "fetch(",
+     "message": "Detects network request capabilities (HTTP, sockets, etc.)"
+    }
+   ],
+   "capability-process-hooks": {},
+   "capability-process-schedule": {},
+   "capability-process-spawn": [
+    {
+     "code": "\t\t\tfileRE.lastIndex = 0;\n\t\t\twhile (match = fileRE.exec(text)) {\n\t\t\t\tconst { 0: file, index } = match;\n\t\t\t\tconst frag = text.slice(curIndex, index);",
+     "location": "package/dist/client/bundledDevClient.mjs:1207",
+     "match": "exec(t",
+     "message": "Detects process execution and spawning"
+    }
+   ],
+   "capability-runtime-clipboard": {},
+   "deceptive_author": null,
+   "direct_url_dependency": null,
+   "metadata_mismatch": null,
+   "potentially_compromised_email_domain": null,
+   "provenance_regression": null,
+   "risky_new_dependency": null,
+   "threat-filesystem-autostart": {},
+   "threat-filesystem-destruction": {},
+   "threat-filesystem-read": [
+    {
+     "code": "const envProxy = new Proxy({}, { get(_, p) {\n\tthrow Error(`[module runner] Dynamic access of \"import.meta.env\" is not supported. Please, use \"import.meta.env.${String(p)}\" instead.`);\n} });\nfunction createDefaultImportMeta(modulePath) {",
+     "location": "package/dist/node/module-runner.js:1052",
+     "match": "\"import.meta.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\t\tObject.assign(processEnv, {\n\t\t\t\"process.env\": `{}`,\n\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,",
+     "location": "package/dist/node/chunks/node.js:18187",
+     "match": "\"process.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\t\t\t\"process.env\": `{}`,\n\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,\n\t\t\t\"process.env.NODE_ENV\": JSON.stringify(nodeEnv),",
+     "location": "package/dist/node/chunks/node.js:18188",
+     "match": "\"global.process.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,\n\t\t\t\"process.env.NODE_ENV\": JSON.stringify(nodeEnv),\n\t\t\t\"global.process.env.NODE_ENV\": JSON.stringify(nodeEnv),",
+     "location": "package/dist/node/chunks/node.js:18189",
+     "match": "\"globalThis.process.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\t\t\timportMetaKeys[\"import.meta.env.SSR\"] = `undefined`;\n\t\t\timportMetaFallbackKeys[\"import.meta.env\"] = `undefined`;\n\t\t}\n\t\tconst userDefine = {};",
+     "location": "package/dist/node/chunks/node.js:18209",
+     "match": "\"import.meta.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    }
+   ],
+   "threat-network-dns-exfil": {},
+   "threat-network-exfil-messenger": {},
+   "threat-network-exfil-sysinfo": {},
+   "threat-network-exfiltration": {},
+   "threat-network-outbound-shady-links": {},
+   "threat-network-reverse-shell": {},
+   "threat-npm-dependency-confusion": {},
+   "threat-npm-http-dependency": {},
+   "threat-npm-preinstall-script": {},
+   "threat-process-cryptomining": {},
+   "threat-process-download-exec": {},
+   "threat-process-hooks": {},
+   "threat-process-injection-dll": {},
+   "threat-process-memory": {},
+   "threat-process-powershell-encoded": {},
+   "threat-process-spawn-silent": {},
+   "threat-process-sysinfo": {},
+   "threat-runtime-dynamic-loader": {},
+   "threat-runtime-enumeration": [
+    {
+     "code": "\ttry {\n\t\treturn fs$1.readFileSync(\"/proc/self/cgroup\", \"utf8\").includes(\"docker\");\n\t} catch {\n\t\treturn false;",
+     "location": "package/dist/node/chunks/node.js:15015",
+     "match": "/proc/",
+     "message": "Detects extensive system/network enumeration activities"
+    },
+    {
+     "code": "\ttry {\n\t\tif (fs$1.readFileSync(\"/proc/version\", \"utf8\").toLowerCase().includes(\"microsoft\")) return !isInsideContainer();\n\t} catch {}\n\tif (fs$1.existsSync(\"/pro...",
+     "location": "package/dist/node/chunks/node.js:15046",
+     "match": "/proc/",
+     "message": "Detects extensive system/network enumeration activities"
+    },
+    {
+     "code": "\t} catch {}\n\tif (fs$1.existsSync(\"/proc/sys/fs/binfmt_misc/WSLInterop\") || fs$1.existsSync(\"/run/WSL\")) return !isInsideContainer();\n\treturn false;\n};",
+     "location": "package/dist/node/chunks/node.js:15048",
+     "match": "/proc/",
+     "message": "Detects extensive system/network enumeration activities"
+    }
+   ],
+   "threat-runtime-environment-read": {},
+   "threat-runtime-keylogging": {},
+   "threat-runtime-obfuscation": {},
+   "threat-runtime-obfuscation-api": {},
+   "threat-runtime-obfuscation-base64exec": [
+    {
+     "code": "\tpipe(command, args, options) {\n\t\treturn exec(command, args, {\n\t\t\t...options,\n\t\t\tstdin: this",
+     "location": "package/dist/node/chunks/node.js:15699",
+     "match": " exec(",
+     "message": "Detects base64 decoding followed by code execution"
+    }
+   ],
+   "threat-runtime-obfuscation-chr": {},
+   "threat-runtime-obfuscation-dynamic-eval": {},
+   "threat-runtime-obfuscation-general": {},
+   "threat-runtime-obfuscation-hidden-code": {},
+   "threat-runtime-obfuscation-import-exec": {},
+   "threat-runtime-obfuscation-js-mangling": {},
+   "threat-runtime-obfuscation-log-suppress": {},
+   "threat-runtime-obfuscation-pyarmor": {},
+   "threat-runtime-obfuscation-steganography": [
+    {
+     "code": "\tpipe(command, args, options) {\n\t\treturn exec(command, args, {\n\t\t\t...options,\n\t\t\tstdin: this",
+     "location": "package/dist/node/chunks/node.js:15699",
+     "match": " exec(",
+     "message": "Detects steganography decode followed by code execution"
+    }
+   ],
+   "threat-runtime-obfuscation-unicode": [
+    {
+     "code": "...\u210b\u0126\u224e\u224f\u0415\u0132\u0401\u00cd\u00ce\u0418\u0130\u2111\u00cc\u2111\u012a\u2148\u21d2\u222c\u222b\u22c2\u2063\u2062\u012e\ud835\udd40\u0399\u2110\u0128\u0406\u00cf\u0134\u0419\ud835\udd0d\ud835\udd41\ud835\udca5\u0408\u0404\u0425\u040c\u039a\u0136\u041a\ud835\udd0e\ud835\udd42\ud835\udca6\u0409<\u0139\u039b\u27ea\u2112\u219e\u013d\u013b\u041b\u27e8\u2190\u21e4\u21c6\u2308\u27e6\u2961\u21c3\u2959\u230a\u2194\u294e\u22a3\u21a4\u295a\u22b2\u29cf\u22b4\u2951\u2960\u21bf\u2958\u21bc\u2952\u21d0\u21d4\u22da\u2266\u2276\u2aa1\u2a7d\u2272\ud835\udd0f\u22d8\u21da\u013f\u27f5\u27f7\u27f6\u27f8\u27fa\u27f9\ud835\udd43\u2199\u2198\u2112\u21b0\u0141\u226a\u2905\u041c\u205f\u2133\ud835\udd10\u2213\ud835\udd44\u2133\u039c\u040a\u0143\u0147\u0145\u041d\u200b\u200b\u200b\u200b\u226b\u226a\\n\ud835\udd11\u2060\\xA0\u2115\u2aec\u2262\u226d\u2226\u2209\u2260\u2242\u0338\u2204\u226f\u2271\u2267\u0338\u226b\u0338\u2279\u2a7e\u0338\u2275\u224e\u0338\u224f\u0338\u22ea\u29cf\u0338\u22ec\u226e\u2270\u2278\u226a\u0338\u2a7d\u0338\u2274\u2aa2\u0338\u2aa1\u0338\u2280\u2aaf\u0338\u22e0\u220c\u22eb\u29d0\u0338\u22ed\u228f\u0338\u22e2\u2290\u0338\u22e3\u2282\u20d2\u2288\u2281\u2ab0\u0338\u22e1\u227f\u0338\u2283\u20d2\u2289\u2241\u2244\u2247\u2249\u2224\ud835\udca9\u00d1\u039d\u0152\u00d3\u00d4\u041e\u0150\ud835\udd12\u00d2\u014c\u03a9\u039f\ud835\udd46\u201c\u2018\u2a54\ud835\udcaa\u00d8\u00d5\u2a37\u00d6\u203e\u23de\u23b4\u23dc\u2202\u041f\ud835\udd13\u03a6\u03a0\u00b1\u210c\u2119\u2abb\u227a\u2aaf\u227c\u227e\u2033\u220f\u2237\u221d\ud835\udcab\u03a8\\\"...",
+     "location": "package/dist/node/chunks/dist.js:397",
+     "match": "n\ud835\udd11",
+     "message": "Detects unicode homoglyphs and uncommon characters used for obfuscation"
+    }
+   ],
+   "threat-runtime-screencapture": {},
+   "threat-runtime-self-propagation": {},
+   "threat-runtime-system-info": [
+    {
+     "code": "...Name = path.resolve(fileName);\n\t\tif (process.platform === \"linux\" && fileName.startsWith(\"/mnt/\") && /Microsoft/i.test(os.release())) fileName = `./${path.relative(\"\", fileName)}`;\n\t\tif (!lineNumber) return [fileName];\n\t\tswitch (path.basename(editor)...",
+     "location": "package/dist/node/chunks/node.js:14472",
+     "match": "os.release()",
+     "message": "Detects active collection of system information (hostname, platform, architecture, user)"
+    },
+    {
+     "code": "\tif (process$1.platform !== \"linux\") return false;\n\tif (os.release().toLowerCase().includes(\"microsoft\")) {\n\t\tif (isInsideContainer()) return false;\n\t\treturn true;",
+     "location": "package/dist/node/chunks/node.js:15041",
+     "match": "os.release()",
+     "message": "Detects active collection of system information (hostname, platform, architecture, user)"
+    },
+    {
+     "code": "\t\tconst conf = {\n\t\t\tstopDir: os.homedir(),\n\t\t\tsearchPlaces: getDefaultSearchPlaces(name, sync),\n\t\t\tignoreEmptySearchPlaces: true,",
+     "location": "package/dist/node/chunks/node.js:6071",
+     "match": "os.homedir()",
+     "message": "Detects active collection of system information (hostname, platform, architecture, user)"
+    }
+   ],
+   "threat-setup-import-aliasing": {},
+   "threat-setup-network-in-install": {},
+   "threat-setup-suspicious-imports": {},
+   "typosquatting": null,
+   "unclaimed_maintainer_email_domain": null
+  },
+  "risk_score": {
+   "findings_count": 19,
+   "label": "suspicious",
+   "score": 5.9,
+   "score_breakdown": {
+    "chain_component": 0.14,
+    "dominant_sophistication": "low",
+    "dominant_specificity": "low",
+    "has_source_code_risks": true,
+    "max_severity": 3,
+    "num_stages": 2,
+    "severity_component": 0.3,
+    "sophistication_component": 0.06,
+    "specificity_component": 0.09
+   }
+  },
+  "risks": [
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/node/module-runner.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "const envProxy = new Proxy({}, { get(_, p) {\n\tthrow Error(`[module runner] Dynamic access of \"import.meta.env\" is not supported. Please, use \"import.meta.env.${String(p)}\" instead.`);\n} });\nfunction createDefaultImportMeta(modulePath) {",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/node/module-runner.js:1052",
+    "threat_match": "\"import.meta.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "\t\tObject.assign(processEnv, {\n\t\t\t\"process.env\": `{}`,\n\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/node/chunks/node.js:18187",
+    "threat_match": "\"process.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "\t\t\t\"process.env\": `{}`,\n\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,\n\t\t\t\"process.env.NODE_ENV\": JSON.stringify(nodeEnv),",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/node/chunks/node.js:18188",
+    "threat_match": "\"global.process.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "\t\t\t\"global.process.env\": `{}`,\n\t\t\t\"globalThis.process.env\": `{}`,\n\t\t\t\"process.env.NODE_ENV\": JSON.stringify(nodeEnv),\n\t\t\t\"global.process.env.NODE_ENV\": JSON.stringify(nodeEnv),",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/node/chunks/node.js:18189",
+    "threat_match": "\"globalThis.process.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "\t\t\timportMetaKeys[\"import.meta.env.SSR\"] = `undefined`;\n\t\t\timportMetaFallbackKeys[\"import.meta.env\"] = `undefined`;\n\t\t}\n\t\tconst userDefine = {};",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/node/chunks/node.js:18209",
+    "threat_match": "\"import.meta.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "discovery"
+    ],
+    "name": "risk.runtime.enumeration",
+    "severity": "medium",
+    "threat_code": "\ttry {\n\t\treturn fs$1.readFileSync(\"/proc/self/cgroup\", \"utf8\").includes(\"docker\");\n\t} catch {\n\t\treturn false;",
+    "threat_description": "Detects extensive system/network enumeration activities",
+    "threat_identifies": "threat.runtime.enumeration",
+    "threat_location": "package/dist/node/chunks/node.js:15015",
+    "threat_match": "/proc/",
+    "threat_rule": "threat-runtime-enumeration"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "discovery"
+    ],
+    "name": "risk.runtime.enumeration",
+    "severity": "medium",
+    "threat_code": "\ttry {\n\t\tif (fs$1.readFileSync(\"/proc/version\", \"utf8\").toLowerCase().includes(\"microsoft\")) return !isInsideContainer();\n\t} catch {}\n\tif (fs$1.existsSync(\"/pro...",
+    "threat_description": "Detects extensive system/network enumeration activities",
+    "threat_identifies": "threat.runtime.enumeration",
+    "threat_location": "package/dist/node/chunks/node.js:15046",
+    "threat_match": "/proc/",
+    "threat_rule": "threat-runtime-enumeration"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "discovery"
+    ],
+    "name": "risk.runtime.enumeration",
+    "severity": "medium",
+    "threat_code": "\t} catch {}\n\tif (fs$1.existsSync(\"/proc/sys/fs/binfmt_misc/WSLInterop\") || fs$1.existsSync(\"/run/WSL\")) return !isInsideContainer();\n\treturn false;\n};",
+    "threat_description": "Detects extensive system/network enumeration activities",
+    "threat_identifies": "threat.runtime.enumeration",
+    "threat_location": "package/dist/node/chunks/node.js:15048",
+    "threat_match": "/proc/",
+    "threat_rule": "threat-runtime-enumeration"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "defense-evasion"
+    ],
+    "name": "risk.runtime.obfuscation",
+    "severity": "high",
+    "threat_code": "\tpipe(command, args, options) {\n\t\treturn exec(command, args, {\n\t\t\t...options,\n\t\t\tstdin: this",
+    "threat_description": "Detects base64 decoding followed by code execution",
+    "threat_identifies": "threat.runtime.obfuscation.base64exec",
+    "threat_location": "package/dist/node/chunks/node.js:15699",
+    "threat_match": " exec(",
+    "threat_rule": "threat-runtime-obfuscation-base64exec"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "defense-evasion"
+    ],
+    "name": "risk.runtime.obfuscation",
+    "severity": "high",
+    "threat_code": "\tpipe(command, args, options) {\n\t\treturn exec(command, args, {\n\t\t\t...options,\n\t\t\tstdin: this",
+    "threat_description": "Detects steganography decode followed by code execution",
+    "threat_identifies": "threat.runtime.obfuscation.steganography",
+    "threat_location": "package/dist/node/chunks/node.js:15699",
+    "threat_match": " exec(",
+    "threat_rule": "threat-runtime-obfuscation-steganography"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/dist.js",
+    "mitre_tactics": [
+     "defense-evasion"
+    ],
+    "name": "risk.runtime.obfuscation",
+    "severity": "medium",
+    "threat_code": "...\u210b\u0126\u224e\u224f\u0415\u0132\u0401\u00cd\u00ce\u0418\u0130\u2111\u00cc\u2111\u012a\u2148\u21d2\u222c\u222b\u22c2\u2063\u2062\u012e\ud835\udd40\u0399\u2110\u0128\u0406\u00cf\u0134\u0419\ud835\udd0d\ud835\udd41\ud835\udca5\u0408\u0404\u0425\u040c\u039a\u0136\u041a\ud835\udd0e\ud835\udd42\ud835\udca6\u0409<\u0139\u039b\u27ea\u2112\u219e\u013d\u013b\u041b\u27e8\u2190\u21e4\u21c6\u2308\u27e6\u2961\u21c3\u2959\u230a\u2194\u294e\u22a3\u21a4\u295a\u22b2\u29cf\u22b4\u2951\u2960\u21bf\u2958\u21bc\u2952\u21d0\u21d4\u22da\u2266\u2276\u2aa1\u2a7d\u2272\ud835\udd0f\u22d8\u21da\u013f\u27f5\u27f7\u27f6\u27f8\u27fa\u27f9\ud835\udd43\u2199\u2198\u2112\u21b0\u0141\u226a\u2905\u041c\u205f\u2133\ud835\udd10\u2213\ud835\udd44\u2133\u039c\u040a\u0143\u0147\u0145\u041d\u200b\u200b\u200b\u200b\u226b\u226a\\n\ud835\udd11\u2060\\xA0\u2115\u2aec\u2262\u226d\u2226\u2209\u2260\u2242\u0338\u2204\u226f\u2271\u2267\u0338\u226b\u0338\u2279\u2a7e\u0338\u2275\u224e\u0338\u224f\u0338\u22ea\u29cf\u0338\u22ec\u226e\u2270\u2278\u226a\u0338\u2a7d\u0338\u2274\u2aa2\u0338\u2aa1\u0338\u2280\u2aaf\u0338\u22e0\u220c\u22eb\u29d0\u0338\u22ed\u228f\u0338\u22e2\u2290\u0338\u22e3\u2282\u20d2\u2288\u2281\u2ab0\u0338\u22e1\u227f\u0338\u2283\u20d2\u2289\u2241\u2244\u2247\u2249\u2224\ud835\udca9\u00d1\u039d\u0152\u00d3\u00d4\u041e\u0150\ud835\udd12\u00d2\u014c\u03a9\u039f\ud835\udd46\u201c\u2018\u2a54\ud835\udcaa\u00d8\u00d5\u2a37\u00d6\u203e\u23de\u23b4\u23dc\u2202\u041f\ud835\udd13\u03a6\u03a0\u00b1\u210c\u2119\u2abb\u227a\u2aaf\u227c\u227e\u2033\u220f\u2237\u221d\ud835\udcab\u03a8\\\"...",
+    "threat_description": "Detects unicode homoglyphs and uncommon characters used for obfuscation",
+    "threat_identifies": "threat.runtime.obfuscation.unicode",
+    "threat_location": "package/dist/node/chunks/dist.js:397",
+    "threat_match": "n\ud835\udd11",
+    "threat_rule": "threat-runtime-obfuscation-unicode"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "collection"
+    ],
+    "name": "risk.runtime.system",
+    "severity": "low",
+    "threat_code": "...Name = path.resolve(fileName);\n\t\tif (process.platform === \"linux\" && fileName.startsWith(\"/mnt/\") && /Microsoft/i.test(os.release())) fileName = `./${path.relative(\"\", fileName)}`;\n\t\tif (!lineNumber) return [fileName];\n\t\tswitch (path.basename(editor)...",
+    "threat_description": "Detects active collection of system information (hostname, platform, architecture, user)",
+    "threat_identifies": "threat.runtime.system.info",
+    "threat_location": "package/dist/node/chunks/node.js:14472",
+    "threat_match": "os.release()",
+    "threat_rule": "threat-runtime-system-info"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "collection"
+    ],
+    "name": "risk.runtime.system",
+    "severity": "low",
+    "threat_code": "\tif (process$1.platform !== \"linux\") return false;\n\tif (os.release().toLowerCase().includes(\"microsoft\")) {\n\t\tif (isInsideContainer()) return false;\n\t\treturn true;",
+    "threat_description": "Detects active collection of system information (hostname, platform, architecture, user)",
+    "threat_identifies": "threat.runtime.system.info",
+    "threat_location": "package/dist/node/chunks/node.js:15041",
+    "threat_match": "os.release()",
+    "threat_rule": "threat-runtime-system-info"
+   },
+   {
+    "capability_identifies": null,
+    "capability_rule": null,
+    "category": "runtime",
+    "file_path": "package/dist/node/chunks/node.js",
+    "mitre_tactics": [
+     "collection"
+    ],
+    "name": "risk.runtime.system",
+    "severity": "low",
+    "threat_code": "\t\tconst conf = {\n\t\t\tstopDir: os.homedir(),\n\t\t\tsearchPlaces: getDefaultSearchPlaces(name, sync),\n\t\t\tignoreEmptySearchPlaces: true,",
+    "threat_description": "Detects active collection of system information (hostname, platform, architecture, user)",
+    "threat_identifies": "threat.runtime.system.info",
+    "threat_location": "package/dist/node/chunks/node.js:6071",
+    "threat_match": "os.homedir()",
+    "threat_rule": "threat-runtime-system-info"
+   }
+  ]
+ }
+}
