@@ -1,0 +1,1172 @@
+"""Canonical asynchronous interaction contract (M3-A1, #2705).
+
+Positive and negative coverage for the typed interaction contract over
+canonical durable HITL pauses: internal/external humans and the callback
+seams, round-trips of the existing human node kinds through the real
+executor, invalid schema rejection, the single canonical settlement
+authority, and branch independence with the canonical timeout/cancel
+contract.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any, ClassVar
+
+import pytest
+from pydantic import BaseModel, ValidationError
+
+import maistro.graph.nodes.base as node_base
+from maistro.graph.durable_runs import (
+    ExtensionCallbackRecipient,
+    ExternalHumanRecipient,
+    InMemoryDurableRunStore,
+    InteractionAssurance,
+    InteractionAssuranceFloor,
+    InteractionAudience,
+    InteractionContinuation,
+    InteractionKind,
+    InteractionRequest,
+    InteractionResolutionError,
+    InteractionResolutionSchema,
+    InteractionSchemaError,
+    InteractionSettlementRoutingError,
+    InteractionStateError,
+    InternalHumanRecipient,
+    RunStatus,
+    SqliteDurableRunStore,
+    canonical_resolution_for_kind,
+    declare_interaction,
+    expire_hitl_pauses,
+    interaction_request_from_pause,
+    parse_interaction_recipient,
+    pause_metadata,
+    pause_reason_for_kind,
+    redirect_fence,
+    register_callback_reason,
+    resume_durable_graph,
+    run_durable_graph,
+    settle_interaction,
+)
+from maistro.graph.durable_runs.hitl import HitlSettlementError
+from maistro.graph.durable_runs.interaction import (
+    _INTERACTION_KIND_FOR_REASON,
+    _PAUSE_REASON_FOR_KIND,
+    _REGISTERED_CALLBACK_REASONS,
+    assurance_floor_at_least,
+)
+from maistro.graph.durable_runs.types import DurableRunRecord
+from maistro.graph.nodes import BaseNode, NodeContext, get_node, register_node
+from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_DECISION
+from maistro.graph.nodes.human_delegate_to_role import HumanDelegateToRoleNode
+from maistro.runs.lifecycle import transition_node_run
+from maistro.runs.model import NodeRun
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+
+from .._canonical_helpers import (
+    durable_record,
+    graph_from_dag,
+    hitl_authorization,
+    run_legacy_dag_fixture,
+)
+
+_AUTHORIZATION = hitl_authorization()
+_WORKSPACE = "test-workspace"
+_T0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
+_DEADLINE = _T0 + timedelta(hours=1)
+
+
+def _internal(principal: str = "alice") -> InternalHumanRecipient:
+    return InternalHumanRecipient(principal=principal, workspace_id=_WORKSPACE)
+
+
+def _external(subject: str = "ext:pat@example.com") -> ExternalHumanRecipient:
+    return ExternalHumanRecipient(subject_ref=subject)
+
+
+def _callback(
+    audience: InteractionAudience = InteractionAudience.AGENT_CALLBACK,
+) -> ExtensionCallbackRecipient:
+    return ExtensionCallbackRecipient(
+        audience=audience,
+        seam="test.sessions",
+        callback_ref="session-42",
+    )
+
+
+def _node_run_at(run_id: str, node_id: str, status: RunStatus) -> NodeRun:
+    """A NodeRun transitioned to ``status`` through the canonical lifecycle."""
+    node_run = NodeRun(run_id=run_id, node_id=node_id, ordinal=1)
+    node_run = transition_node_run(node_run, RunStatus.QUEUED)
+    node_run = transition_node_run(node_run, RunStatus.RUNNING)
+    node_run = transition_node_run(node_run, RunStatus.PAUSED)
+    if status is not RunStatus.PAUSED:
+        node_run = transition_node_run(node_run, status)
+    return node_run
+
+
+def _pause_entry(reason: str, payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "kind": "hitl",
+        "metadata": {"paused_reason": reason, **payload},
+        "resume_at": _DEADLINE.isoformat(),
+    }
+
+
+def _paused_interaction_record(
+    run_id: str,
+    node_id: str,
+    kind: str,
+    reason: str,
+    payload: dict[str, Any],
+    *,
+    pause_kind: str = "hitl",
+    node_status: RunStatus = RunStatus.PAUSED,
+) -> DurableRunRecord:
+    entry = _pause_entry(reason, payload)
+    entry["kind"] = pause_kind
+    record = durable_record(
+        {
+            "id": f"dag-{run_id}",
+            "entry_node": node_id,
+            "nodes": [{"id": node_id, "kind": kind}],
+            "edges": [],
+        },
+        run_id=run_id,
+        status=RunStatus.PAUSED,
+        active_node_id=node_id,
+        node_runs=(_node_run_at(run_id, node_id, node_status),),
+        metadata={
+            "initial_inputs": {},
+            "hitl_answers": {},
+            "pauses": {node_id: entry},
+            "pause": entry,
+        },
+    )
+    return record
+
+
+# ---------------------------------------------------------------------------
+# AC1: internal/external humans and the callback seams are one contract.
+# ---------------------------------------------------------------------------
+
+
+_CANONICAL_HUMAN_KINDS = (
+    (InteractionKind.QUESTION, "human.ask_question", node_base.PAUSE_AWAITING_HUMAN_ANSWER),
+    (InteractionKind.APPROVAL, "human.approve_draft", node_base.PAUSE_AWAITING_HUMAN_APPROVAL),
+    (InteractionKind.REVIEW, "human.review_and_edit", node_base.PAUSE_AWAITING_HUMAN_REVIEW),
+    (InteractionKind.DECISION, "human.fence_decision", PAUSE_AWAITING_HUMAN_DECISION),
+    (
+        InteractionKind.ROLE_DELEGATION,
+        "human.delegate_to_role",
+        node_base.PAUSE_AWAITING_ROLE_DELEGATE,
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "node_kind", "reason"),
+    _CANONICAL_HUMAN_KINDS,
+    ids=[case[0].value for case in _CANONICAL_HUMAN_KINDS],
+)
+def test_canonical_human_pause_derives_typed_interaction(
+    kind: InteractionKind,
+    node_kind: str,
+    reason: str,
+) -> None:
+    """Every canonical human pause projects onto the one typed contract."""
+    payload = {"title": "Signal review", "timeout_seconds": 3600}
+    record = _paused_interaction_record("run-derive", "gate", node_kind, reason, payload)
+
+    request = interaction_request_from_pause(record, "gate", recipient=_internal())
+
+    assert request.kind is kind
+    assert request.audience is InteractionAudience.INTERNAL_HUMAN
+    assert request.payload == payload
+    assert request.deadline == _DEADLINE
+    assert request.continuation == InteractionContinuation(run_id="run-derive", node_id="gate")
+    assert request.interaction_id == "run-derive:gate"
+    assert request.assurance.floor is InteractionAssuranceFloor.AUTHENTICATED
+    assert request.resolution is canonical_resolution_for_kind(kind)
+
+
+def test_external_human_recipient_sets_the_same_contract() -> None:
+    """An external human is addressed by the same contract, with declared assurance."""
+    record = _paused_interaction_record(
+        "run-external",
+        "gate",
+        "human.approve_draft",
+        node_base.PAUSE_AWAITING_HUMAN_APPROVAL,
+        {"title": "External approval"},
+    )
+
+    request = interaction_request_from_pause(
+        record,
+        "gate",
+        recipient=_external(),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.STEP_UP),
+    )
+
+    assert request.audience is InteractionAudience.EXTERNAL_HUMAN
+    assert request.recipient.subject_ref == "ext:pat@example.com"
+    assert request.assurance.floor is InteractionAssuranceFloor.STEP_UP
+    assert request.resolution.choice_values == ("approved", "rejected", "modified")
+
+
+def test_external_human_requires_explicit_assurance() -> None:
+    """Nothing may default an assurance floor for a recipient outside the Workspace."""
+    record = _paused_interaction_record(
+        "run-external-no-assurance",
+        "gate",
+        "human.ask_question",
+        node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+        {"question": "Q?"},
+    )
+
+    with pytest.raises(InteractionSchemaError, match="assurance"):
+        interaction_request_from_pause(record, "gate", recipient=_external())
+
+
+def test_internal_human_defaults_to_authenticated_assurance() -> None:
+    """A Workspace member's floor defaults to authenticated session evidence."""
+    record = _paused_interaction_record(
+        "run-internal-default",
+        "gate",
+        "human.ask_question",
+        node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+        {"question": "Q?"},
+    )
+
+    request = interaction_request_from_pause(record, "gate", recipient=_internal())
+
+    assert request.assurance.floor is InteractionAssuranceFloor.AUTHENTICATED
+    assert assurance_floor_at_least(
+        request.assurance.floor, InteractionAssuranceFloor.AUTHENTICATED
+    )
+
+
+def test_internal_recipient_bound_to_a_foreign_workspace_is_refused() -> None:
+    """The interaction cannot cross the waiting Run's tenant boundary."""
+    record = _paused_interaction_record(
+        "run-cross-tenant",
+        "gate",
+        "human.ask_question",
+        node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+        {"question": "Q?"},
+    )
+    foreign = InternalHumanRecipient(principal="alice", workspace_id="other-workspace")
+
+    with pytest.raises(InteractionSchemaError, match="Workspace"):
+        interaction_request_from_pause(record, "gate", recipient=foreign)
+    # An explicitly declared assurance does not weaken the tenant check.
+    with pytest.raises(InteractionSchemaError, match="Workspace"):
+        interaction_request_from_pause(
+            record,
+            "gate",
+            recipient=foreign,
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.SIGNATURE),
+        )
+
+
+def test_agent_callback_pause_binds_the_callback_seam() -> None:
+    """A remote delegation pause is an agent-callback interaction, not a human one."""
+    record = _paused_interaction_record(
+        "run-agent-callback",
+        "delegate",
+        "agent.delegate_remote",
+        node_base.PAUSE_AWAITING_REMOTE_DELEGATION,
+        {"peer_name": "peer-session"},
+    )
+
+    request = interaction_request_from_pause(
+        record,
+        "delegate",
+        recipient=_callback(),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.SIGNATURE),
+    )
+
+    assert request.kind is InteractionKind.AGENT_CALLBACK
+    assert request.audience is InteractionAudience.AGENT_CALLBACK
+    assert request.recipient.seam == "test.sessions"
+    assert request.assurance.floor is InteractionAssuranceFloor.SIGNATURE
+    assert request.resolution.choice_values == (
+        "completed",
+        "failed",
+        "rejected",
+        "timed_out",
+        "uncertain",
+    )
+    assert not request.resolution.settlement_gated
+
+
+def test_unclassified_pause_reason_is_refused() -> None:
+    """Derivation fails closed on a durable reason nothing bound to a kind."""
+    record = _paused_interaction_record(
+        "run-unknown-reason",
+        "gate",
+        "custom.node",
+        "awaiting_something_new",
+        {"detail": "unclassified"},
+    )
+
+    with pytest.raises(InteractionSchemaError, match="not bound to an interaction kind"):
+        interaction_request_from_pause(record, "gate", recipient=_internal())
+
+
+def test_machine_wait_pause_is_not_an_interaction() -> None:
+    """A system poll pause never becomes a resolvable interaction."""
+    record = _paused_interaction_record(
+        "run-wait",
+        "poll",
+        "jira.wait_for_subtasks",
+        node_base.PAUSE_WAITING_ON_JIRA_SUBTASKS,
+        {"key": "PROJ-1"},
+        pause_kind="wait",
+    )
+
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(record, "poll", recipient=_internal())
+
+
+def test_consumed_pause_is_no_longer_an_interaction() -> None:
+    """A pause whose NodeRun left PAUSED is settled history, not a live ask."""
+    record = _paused_interaction_record(
+        "run-consumed",
+        "gate",
+        "human.ask_question",
+        node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+        {"question": "Q?"},
+        node_status=RunStatus.QUEUED,
+    )
+
+    with pytest.raises(InteractionStateError, match="already settled or consumed"):
+        interaction_request_from_pause(record, "gate", recipient=_internal())
+
+
+def test_declaration_round_trips_through_the_durable_pause() -> None:
+    """Declare -> pause -> derive reproduces the request's typed facts.
+
+    Recipient and assurance are interaction-time facts the product layer
+    supplies on both sides; kind, payload, deadline, and continuation come
+    from the durable pause alone and must survive the round trip exactly.
+    """
+    payload = {"question": "Proceed?", "timeout_seconds": 600}
+    request = InteractionRequest(
+        kind=InteractionKind.QUESTION,
+        payload=dict(payload),
+        recipient=_internal(),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+        resolution=canonical_resolution_for_kind(InteractionKind.QUESTION),
+        deadline=_DEADLINE,
+        continuation=InteractionContinuation(run_id="run-declare", node_id="gate"),
+    )
+
+    reason = pause_reason_for_kind(request.kind)
+    assert reason == node_base.PAUSE_AWAITING_HUMAN_ANSWER
+    metadata = pause_metadata(request)
+    assert metadata == payload
+
+    record = _paused_interaction_record(
+        "run-declare", "gate", "human.ask_question", reason, payload
+    )
+    derived = interaction_request_from_pause(record, "gate", recipient=request.recipient)
+
+    assert derived.kind == request.kind
+    assert derived.payload == request.payload
+    assert derived.deadline == request.deadline
+    assert derived.continuation == request.continuation
+    assert derived.resolution == request.resolution
+
+
+@pytest.mark.parametrize("reserved", ["paused_reason", "resume_at", "_pause"])
+def test_reserved_pause_payload_keys_are_refused(reserved: str) -> None:
+    """Payload keys the runtime owns are rejected, never silently shadowed."""
+    with pytest.raises(InteractionSchemaError, match="runtime-owned"):
+        declare_interaction(
+            kind=InteractionKind.QUESTION,
+            payload={reserved: "forged"},
+            recipient=_internal(),
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+            resolution=canonical_resolution_for_kind(InteractionKind.QUESTION),
+            continuation=InteractionContinuation(run_id="run-reserved", node_id="gate"),
+        )
+
+
+_EXT_WEBHOOK_REASON = "awaiting_ext_webhook"
+
+
+def _register_ext_webhook() -> InteractionResolutionSchema:
+    resolution = InteractionResolutionSchema(
+        required_keys=("receipt",),
+        description="extension webhook acknowledgment",
+    )
+    register_callback_reason(
+        _EXT_WEBHOOK_REASON,
+        kind=InteractionKind.SYSTEM_CALLBACK,
+        resolution=resolution,
+    )
+    return resolution
+
+
+def _unregister_ext_webhook() -> None:
+    _REGISTERED_CALLBACK_REASONS.pop(_EXT_WEBHOOK_REASON, None)
+    _INTERACTION_KIND_FOR_REASON.pop(_EXT_WEBHOOK_REASON, None)
+    _PAUSE_REASON_FOR_KIND.pop(InteractionKind.SYSTEM_CALLBACK, None)
+
+
+def test_system_callback_registration_binds_the_extension_seam(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A registered extension reason derives a system-callback interaction."""
+    monkeypatch.setitem(node_base.PAUSE_REASON_OWNERS, _EXT_WEBHOOK_REASON, "human")
+    monkeypatch.setitem(
+        node_base.PAUSE_RESUME_CONDITIONS, _EXT_WEBHOOK_REASON, node_base.RESUME_ON_ANSWER
+    )
+    resolution = _register_ext_webhook()
+    try:
+        record = _paused_interaction_record(
+            "run-system-callback",
+            "hook",
+            "ext.webhook",
+            _EXT_WEBHOOK_REASON,
+            {"hook": "payments"},
+        )
+
+        derived = interaction_request_from_pause(
+            record,
+            "hook",
+            recipient=_callback(InteractionAudience.SYSTEM_CALLBACK),
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.SIGNATURE),
+        )
+
+        assert derived.kind is InteractionKind.SYSTEM_CALLBACK
+        assert derived.resolution is resolution
+        assert pause_reason_for_kind(InteractionKind.SYSTEM_CALLBACK) == _EXT_WEBHOOK_REASON
+    finally:
+        _unregister_ext_webhook()
+
+
+def test_registration_refuses_canonical_reason_shadowing() -> None:
+    with pytest.raises(InteractionSchemaError, match="canonical"):
+        register_callback_reason(
+            node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+def test_registration_refuses_human_interaction_kinds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Human kinds are the closed canonical set; extensions bind callbacks only."""
+    monkeypatch.setitem(node_base.PAUSE_REASON_OWNERS, _EXT_WEBHOOK_REASON, "human")
+    monkeypatch.setitem(
+        node_base.PAUSE_RESUME_CONDITIONS, _EXT_WEBHOOK_REASON, node_base.RESUME_ON_ANSWER
+    )
+    with pytest.raises(InteractionSchemaError, match="only callback kinds"):
+        register_callback_reason(
+            _EXT_WEBHOOK_REASON,
+            kind=InteractionKind.QUESTION,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+def test_registration_refuses_unclassified_reasons() -> None:
+    with pytest.raises(InteractionSchemaError, match="not classified human-owned"):
+        register_callback_reason(
+            "awaiting_never_classified",
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+def test_registration_refuses_poll_pauses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A timer-resumable pause cannot be registered as a resolution seam."""
+    monkeypatch.setitem(node_base.PAUSE_REASON_OWNERS, _EXT_WEBHOOK_REASON, "human")
+    monkeypatch.setitem(
+        node_base.PAUSE_RESUME_CONDITIONS, _EXT_WEBHOOK_REASON, node_base.RESUME_ON_ELAPSED
+    )
+    with pytest.raises(InteractionSchemaError, match="not answer-gated"):
+        register_callback_reason(
+            _EXT_WEBHOOK_REASON,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+def test_registration_refuses_duplicate_binding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second registration is a composition bug, not an update."""
+    monkeypatch.setitem(node_base.PAUSE_REASON_OWNERS, _EXT_WEBHOOK_REASON, "human")
+    monkeypatch.setitem(
+        node_base.PAUSE_RESUME_CONDITIONS, _EXT_WEBHOOK_REASON, node_base.RESUME_ON_ANSWER
+    )
+    _register_ext_webhook()
+    try:
+        with pytest.raises(InteractionSchemaError, match="already registered"):
+            _register_ext_webhook()
+    finally:
+        _unregister_ext_webhook()
+
+
+def test_registration_refuses_settlement_gated_schemas(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Extension callbacks settle through the plain answer path only."""
+    monkeypatch.setitem(node_base.PAUSE_REASON_OWNERS, _EXT_WEBHOOK_REASON, "human")
+    monkeypatch.setitem(
+        node_base.PAUSE_RESUME_CONDITIONS, _EXT_WEBHOOK_REASON, node_base.RESUME_ON_ANSWER
+    )
+    with pytest.raises(InteractionSchemaError, match="settlement-gated"):
+        register_callback_reason(
+            _EXT_WEBHOOK_REASON,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(
+                required_keys=("decision",),
+                choice_key="decision",
+                choice_values=("go", "stop"),
+                settlement_gated=True,
+            ),
+        )
+
+
+def test_recipient_union_discriminates_audiences() -> None:
+    """All three recipient shapes parse; an unknown audience refuses."""
+    assert (
+        parse_interaction_recipient(
+            {"audience": "internal_human", "principal": "alice", "workspace_id": _WORKSPACE}
+        )
+        == _internal()
+    )
+    assert parse_interaction_recipient(
+        {"audience": "external_human", "subject_ref": "ext:x"}
+    ) == _external("ext:x")
+    parsed = parse_interaction_recipient(
+        {"audience": "agent_callback", "seam": "a2a", "callback_ref": "s1"}
+    )
+    assert isinstance(parsed, ExtensionCallbackRecipient)
+    with pytest.raises(ValidationError):
+        parse_interaction_recipient({"audience": "anonymous_crowd", "principal": "x"})
+
+
+@pytest.mark.parametrize(
+    ("schema_kwargs", "match"),
+    [
+        ({"required_keys": ()}, "at least one key"),
+        ({"required_keys": ("  ",)}, "cannot be blank"),
+        ({"required_keys": ("a", "a")}, "cannot repeat"),
+        (
+            {"required_keys": ("v",), "choice_key": " ", "choice_values": ("a",)},
+            "choice key cannot be blank",
+        ),
+        (
+            {"required_keys": ("v",), "choice_key": "v", "choice_values": ()},
+            "choice values cannot be empty",
+        ),
+        (
+            {"required_keys": ("v",), "choice_key": "v", "choice_values": (" ",)},
+            "choice values cannot be blank",
+        ),
+    ],
+)
+def test_invalid_resolution_schemas_are_rejected(schema_kwargs: dict[str, Any], match: str) -> None:
+    with pytest.raises((InteractionSchemaError, ValidationError), match=match):
+        InteractionResolutionSchema(**schema_kwargs)
+
+
+def test_internal_recipient_blank_workspace_id_is_refused() -> None:
+    with pytest.raises(ValidationError, match="Workspace id"):
+        InternalHumanRecipient(principal="alice", workspace_id=" ")
+
+
+def test_callback_recipient_blank_reference_is_refused() -> None:
+    with pytest.raises(ValidationError, match="callback reference"):
+        ExtensionCallbackRecipient(
+            audience=InteractionAudience.SYSTEM_CALLBACK, seam="s", callback_ref=" "
+        )
+
+
+def test_blank_callback_reason_is_refused() -> None:
+    with pytest.raises(InteractionSchemaError, match="cannot be blank"):
+        register_callback_reason(
+            " ",
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+def test_system_callback_kind_has_no_canonical_resolution() -> None:
+    """A system seam can never inherit a human verdict vocabulary."""
+    with pytest.raises(InteractionSchemaError, match="no canonical resolution schema"):
+        canonical_resolution_for_kind(InteractionKind.SYSTEM_CALLBACK)
+
+
+def test_unbound_kind_has_no_pause_reason() -> None:
+    """Declaration refuses a kind no pause reason is bound to."""
+    with pytest.raises(InteractionSchemaError, match="no bound pause reason"):
+        pause_reason_for_kind(InteractionKind.SYSTEM_CALLBACK)
+
+
+def test_pause_metadata_round_trips_and_refuses_reserved_keys() -> None:
+    """The declaration half passes the payload through and polices runtime keys."""
+    request = _request(payload={"question": "Q?"})
+    assert pause_metadata(request) == {"question": "Q?"}
+    with pytest.raises(InteractionSchemaError, match="runtime-owned"):
+        declare_interaction(
+            kind=InteractionKind.QUESTION,
+            payload={"_pause": {"forged": True}},
+            recipient=_internal(),
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+            resolution=canonical_resolution_for_kind(InteractionKind.QUESTION),
+            continuation=InteractionContinuation(run_id="run-meta", node_id="gate"),
+        )
+
+
+def test_blank_continuation_identifiers_are_refused() -> None:
+    with pytest.raises(ValidationError, match="run id"):
+        InteractionContinuation(run_id=" ", node_id="n")
+    with pytest.raises(ValidationError, match="node id"):
+        InteractionContinuation(run_id="r", node_id=" ")
+
+
+# ---------------------------------------------------------------------------
+# AC2: the existing human node kinds round-trip through the real executor.
+# ---------------------------------------------------------------------------
+
+
+def _node_kinds(dag: Any) -> dict[str, str]:
+    """Node id -> kind, from either the legacy fixture dict or a Graph."""
+    if isinstance(dag, dict):
+        return {raw["id"]: raw["kind"] for raw in dag["nodes"]}
+    return {node.node_id: node.node_type for node in dag.nodes}
+
+
+class _RoleResolver:
+    def resolve(self, role: str) -> str | None:
+        return f"user-for-{role}"
+
+
+def _resolver(node_id: str, dag: Any) -> BaseNode[Any, Any]:
+    kind = _node_kinds(dag)[node_id]
+    if kind == "human.delegate_to_role":
+        return HumanDelegateToRoleNode(role_resolver=_RoleResolver())
+    return get_node(kind)()
+
+
+def _human_dag(kind: str) -> dict[str, Any]:
+    return {
+        "id": f"round-trip-{kind}",
+        "entry_node": "step",
+        "nodes": [{"id": "step", "kind": kind}],
+        "edges": [],
+    }
+
+
+_ROUND_TRIP_CASES = (
+    (
+        "human.ask_question",
+        {"question": "What is the answer?", "response_kind": "text"},
+        {"answer": "forty-two"},
+        lambda out: out["answer"] == "forty-two",
+    ),
+    (
+        "human.approve_draft",
+        {"draft": {"ticket": "PROJ-1"}, "title": "Release note"},
+        {"verdict": "approved"},
+        lambda out: out["verdict"] == "approved",
+    ),
+    (
+        "human.review_and_edit",
+        {"document": {"terms.price": 10}, "title": "Contract"},
+        {
+            "verdict": "edited",
+            "edits": [{"path": "terms.price", "new_value": 12, "note": "CPI adjustment"}],
+        },
+        lambda out: (
+            out["verdict"] == "edited"
+            and out["edits"][0]["new_value"] == 12
+            and out["edits"][0]["path"] == "terms.price"
+        ),
+    ),
+    (
+        "human.delegate_to_role",
+        {"role": "on_call_pm", "title": "Handoff"},
+        {"verdict": "approved"},
+        lambda out: (
+            out["verdict"] == "approved" and out["resolved_user_id"] == "user-for-on_call_pm"
+        ),
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    ("kind", "inputs", "resolution", "expect"),
+    _ROUND_TRIP_CASES,
+    ids=[case[0].split(".")[1] for case in _ROUND_TRIP_CASES],
+)
+async def test_existing_human_node_kinds_round_trip_through_the_contract(
+    kind: str,
+    inputs: dict[str, Any],
+    resolution: dict[str, Any],
+    expect: Any,
+) -> None:
+    """Pause -> typed request -> typed resolution -> canonical settlement -> resume.
+
+    The typed resolution is the same answer the canonical store settles; the
+    resumed node must produce its own typed output from it.
+    """
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _human_dag(kind),
+        store=store,
+        node_resolver=_resolver,
+        inputs={**inputs, "timeout_seconds": 3600},
+    )
+    assert paused.status is RunStatus.PAUSED
+
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert request.payload["timeout_seconds"] == 3600
+
+    settled = await settle_interaction(store, request, resolution, authorization=_AUTHORIZATION)
+    assert settled.status is RunStatus.QUEUED
+    answer = settled.hitl_answers["step"]
+    assert any(key in answer for key in resolution)
+    assert answer["_pause"]["metadata"]["paused_reason"]
+
+    final = await resume_durable_graph(settled.run_id, store=store, node_resolver=_resolver)
+    assert final.status is RunStatus.COMPLETED
+    output = final.node_runs[-1].result
+    assert isinstance(output, dict)
+    assert expect(output)
+
+
+async def test_settlement_gated_fence_resolution_routes_to_canonical_verbs() -> None:
+    """A fence decision refuses the plain path and settles through the fence verb."""
+    binding = {
+        "goal_id": "goal-1",
+        "goal_revision": 1,
+        "rubric_id": "rubric-1",
+        "rubric_revision": 1,
+        "brief_version": 1,
+    }
+    store = InMemoryDurableRunStore()
+    record = _paused_interaction_record(
+        "run-fence",
+        "gate",
+        "human.fence_decision",
+        PAUSE_AWAITING_HUMAN_DECISION,
+        {"fence_point": "evaluate.accept", **binding, "timeout_seconds": 3600},
+    )
+    values = record.model_dump(mode="json")
+    values["graph_state"]["metadata"]["loop_binding"] = dict(binding)
+    record = DurableRunRecord.model_validate(values)
+    await store.create(record)
+    fetched = await store.get("run-fence")
+    assert fetched is not None
+    request = interaction_request_from_pause(fetched, "gate", recipient=_internal())
+    assert request.resolution.settlement_gated is True
+
+    with pytest.raises(InteractionSettlementRoutingError, match="fence verbs"):
+        await settle_interaction(
+            store, request, {"decision": "redirect"}, authorization=_AUTHORIZATION
+        )
+
+    # The canonical rule the routing refusal protects: an unsettled fence
+    # answer is persisted for audit while the pause stays live.
+    audited = await store.submit_hitl_answer(
+        "run-fence", "gate", {"decision": "redirect"}, authorization=_AUTHORIZATION
+    )
+    assert audited.status is RunStatus.PAUSED
+
+    settled = await redirect_fence(
+        store, "run-fence", "gate", target="brief", authorization=_AUTHORIZATION
+    )
+    assert settled.status is RunStatus.QUEUED
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(settled, "gate", recipient=_internal())
+
+
+# ---------------------------------------------------------------------------
+# AC3: invalid schemas are rejected.
+# ---------------------------------------------------------------------------
+
+
+def _request(**overrides: Any) -> InteractionRequest:
+    fields: dict[str, Any] = {
+        "kind": InteractionKind.QUESTION,
+        "payload": {"question": "Q?"},
+        "recipient": _internal(),
+        "assurance": InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+        "resolution": canonical_resolution_for_kind(InteractionKind.QUESTION),
+        "continuation": InteractionContinuation(run_id="run-schema", node_id="gate"),
+    }
+    fields.update(overrides)
+    return declare_interaction(**fields)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "match"),
+    [
+        ({"deadline": datetime(2026, 1, 1, 12, 0)}, "timezone"),
+        ({"kind": InteractionKind.APPROVAL, "recipient": _callback()}, "human recipient"),
+        (
+            {
+                "kind": InteractionKind.AGENT_CALLBACK,
+                "recipient": lambda: _internal(),
+            },
+            r"addressed to a 'agent_callback' recipient",
+        ),
+        (
+            {
+                "kind": InteractionKind.QUESTION,
+                "resolution": canonical_resolution_for_kind(InteractionKind.DECISION),
+            },
+            "settlement verbs",
+        ),
+        (
+            {
+                "kind": InteractionKind.DECISION,
+                "resolution": canonical_resolution_for_kind(InteractionKind.QUESTION),
+            },
+            "settlement-gated",
+        ),
+        ({"payload": {"paused_reason": "forged"}}, "runtime-owned"),
+        ({"payload": {"resume_at": "forged"}}, "runtime-owned"),
+        (
+            {"recipient": lambda: InternalHumanRecipient(principal="  ", workspace_id=_WORKSPACE)},
+            "principal",
+        ),
+        ({"recipient": lambda: _external(" ")}, "subject reference"),
+        (
+            {
+                "recipient": lambda: ExtensionCallbackRecipient(
+                    audience=InteractionAudience.SYSTEM_CALLBACK, seam=" ", callback_ref="c"
+                )
+            },
+            "seam",
+        ),
+        ({"continuation": lambda: InteractionContinuation(run_id=" ", node_id="n")}, "run id"),
+    ],
+)
+def test_invalid_request_schemas_are_rejected(overrides: dict[str, Any], match: str) -> None:
+    # Recipient-model violations surface through pydantic's wrapper; request
+    # coherence violations surface as the typed contract error. The refusal
+    # and its message are the contract in both cases.
+    with pytest.raises((InteractionSchemaError, ValidationError), match=match):
+        for key, value in overrides.items():
+            if callable(value):
+                overrides[key] = value()
+        _request(**overrides)
+
+
+def test_unknown_assurance_floor_string_is_rejected() -> None:
+    with pytest.raises(ValidationError):
+        InteractionAssurance(floor="anonymous")  # type: ignore[arg-type]
+
+
+def test_naive_durable_deadline_is_refused() -> None:
+    """The pause's own deadline must carry a timezone to become a contract one."""
+    values = _paused_interaction_record(
+        "run-naive-deadline",
+        "gate",
+        "human.ask_question",
+        node_base.PAUSE_AWAITING_HUMAN_ANSWER,
+        {"question": "Q?"},
+    ).model_dump(mode="json")
+    values["graph_state"]["metadata"]["pauses"]["gate"]["resume_at"] = "2026-12-09T12:00:00"
+    naive_record = DurableRunRecord.model_validate(values)
+
+    with pytest.raises(HitlSettlementError, match="no timezone"):
+        interaction_request_from_pause(naive_record, "gate", recipient=_internal())
+
+
+@pytest.mark.parametrize(
+    ("resolution", "match"),
+    [
+        ({}, "missing required keys"),
+        ("approved", "must be a JSON object"),
+    ],
+)
+def test_invalid_question_resolutions_are_rejected(resolution: Any, match: str) -> None:
+    schema = canonical_resolution_for_kind(InteractionKind.QUESTION)
+    with pytest.raises(InteractionResolutionError, match=match):
+        schema.validate_resolution(resolution)
+
+
+@pytest.mark.parametrize(
+    ("resolution", "match"),
+    [
+        ({"verdict": "delete_everything"}, "is not one of"),
+        ({"verdict": "   "}, "non-blank string"),
+        ({"verdict": 1}, "non-blank string"),
+        ({"note": "no verdict"}, "missing required keys"),
+    ],
+)
+def test_invalid_verdict_resolutions_are_rejected(resolution: dict[str, Any], match: str) -> None:
+    schema = canonical_resolution_for_kind(InteractionKind.APPROVAL)
+    with pytest.raises(InteractionResolutionError, match=match):
+        schema.validate_resolution(resolution)
+
+
+def test_resolution_schema_requires_coherent_choice_binding() -> None:
+    with pytest.raises(ValidationError, match="together"):
+        InteractionResolutionSchema(required_keys=("verdict",), choice_key="verdict")
+    with pytest.raises(ValidationError, match="required key"):
+        InteractionResolutionSchema(
+            required_keys=("verdict",),
+            choice_key="decision",
+            choice_values=("a",),
+        )
+
+
+# ---------------------------------------------------------------------------
+# AC4: no second lifecycle or store authority.
+# ---------------------------------------------------------------------------
+
+
+async def test_contract_settlement_is_the_canonical_store_settlement(tmp_path: Path) -> None:
+    """Settling through the contract byte-matches settling through the store.
+
+    The contract layer adds typed validation on the way in and nothing else:
+    the same fixture settled both ways produces the identical durable record,
+    which is what "references waiting NodeRun and never owns execution" means
+    operationally.
+    """
+    fixture = _paused_interaction_record(
+        "run-parity",
+        "gate",
+        "human.approve_draft",
+        node_base.PAUSE_AWAITING_HUMAN_APPROVAL,
+        {"draft": {"a": 1}, "title": "T"},
+    )
+    contract_store = InMemoryDurableRunStore()
+    await contract_store.create(fixture)
+    stored = await contract_store.get("run-parity")
+    assert stored is not None
+    request = interaction_request_from_pause(stored, "gate", recipient=_internal())
+    via_contract = await settle_interaction(
+        contract_store,
+        request,
+        {"verdict": "approved"},
+        authorization=_AUTHORIZATION,
+        at=_T0,
+    )
+
+    direct_store = InMemoryDurableRunStore()
+    await direct_store.create(fixture)
+    via_store = await direct_store.submit_hitl_answer(
+        "run-parity",
+        "gate",
+        {"verdict": "approved"},
+        authorization=_AUTHORIZATION,
+        at=_T0,
+    )
+
+    assert via_contract.model_dump(mode="json") == via_store.model_dump(mode="json")
+
+    # The same single-write property holds on the SQLite durable backend.
+    sqlite_store = SqliteDurableRunStore(tmp_path / "interaction-parity.db")
+    await sqlite_store.create(fixture)
+    sqlite_request = interaction_request_from_pause(
+        await sqlite_store.get("run-parity"), "gate", recipient=_internal()
+    )
+    sqlite_settled = await settle_interaction(
+        sqlite_store,
+        sqlite_request,
+        {"verdict": "approved"},
+        authorization=_AUTHORIZATION,
+        at=_T0,
+    )
+    assert sqlite_settled.status is RunStatus.QUEUED
+
+
+def test_contract_module_declares_no_persistence_or_lifecycle_authority() -> None:
+    """No store, no lifecycle vocabulary, no record mutation surface."""
+    from maistro.graph.durable_runs import interaction as interaction_module
+    from maistro.runs.model import RunStatus as CanonicalRunStatus
+
+    exported = set(interaction_module.__all__)
+    assert not [name for name in exported if "Store" in name or "Status" in name]
+    # The interaction vocabulary is disjoint from the canonical lifecycle: a
+    # kind or audience must never be readable as a Run status.
+    lifecycle_values = {status.value for status in CanonicalRunStatus}
+    interaction_values = {member.value for member in InteractionKind} | {
+        member.value for member in InteractionAudience
+    }
+    assert interaction_values.isdisjoint(lifecycle_values)
+
+
+# ---------------------------------------------------------------------------
+# AC5: branch independence and the canonical timeout/cancel contract.
+# ---------------------------------------------------------------------------
+
+
+class _EmptyIn(BaseModel):
+    pass
+
+
+class _SeedOut(BaseModel):
+    seed: str
+
+
+class _StartNode(BaseNode[_EmptyIn, _SeedOut]):
+    kind: ClassVar[str] = "test.interaction.start"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _EmptyIn
+    output_schema: ClassVar[type[BaseModel]] = _SeedOut
+
+    async def _execute(self, inputs: _EmptyIn, ctx: NodeContext) -> _SeedOut:
+        return _SeedOut(seed="go")
+
+
+with contextlib.suppress(ValueError):
+    register_node(_StartNode)
+
+
+def _branch_dag() -> dict[str, Any]:
+    return {
+        "id": "interaction-branches",
+        "entry_node": "start",
+        "nodes": [
+            {"id": "start", "kind": _StartNode.kind},
+            {
+                "id": "left",
+                "kind": "human.ask_question",
+                "inputs": {"question": "Left?", "timeout_seconds": 3600},
+            },
+            {
+                "id": "right",
+                "kind": "human.ask_question",
+                "inputs": {"question": "Right?", "timeout_seconds": 3600},
+            },
+        ],
+        "edges": [
+            {"id": "start-left", "from_node": "start", "to_node": "left", "parallel": True},
+            {"id": "start-right", "from_node": "start", "to_node": "right", "parallel": True},
+        ],
+    }
+
+
+def _kind_resolver(node_id: str, dag: Any) -> BaseNode[Any, Any]:
+    return get_node(_node_kinds(dag)[node_id])()
+
+
+async def test_parallel_branch_interactions_settle_independently() -> None:
+    """Two live interactions on one Run answer one at a time, branch by branch."""
+    store = InMemoryDurableRunStore()
+
+    paused = await run_durable_graph(
+        graph_from_dag(_branch_dag()),
+        store=store,
+        node_resolver=_kind_resolver,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert paused.status is RunStatus.PAUSED
+    assert set(paused.graph_state.active_node_ids) == {"left", "right"}
+
+    left = interaction_request_from_pause(paused, "left", recipient=_internal("alice"))
+    right = interaction_request_from_pause(paused, "right", recipient=_internal("bob"))
+    assert left.interaction_id != right.interaction_id
+
+    settled_left = await settle_interaction(
+        store, left, {"answer": "left-says-yes"}, authorization=_AUTHORIZATION
+    )
+    assert settled_left.status is RunStatus.PAUSED
+    assert "left" not in settled_left.graph_state.metadata["pauses"]
+    # The sibling branch stays live and derivable.
+    still_waiting = await store.get(settled_left.run_id)
+    assert still_waiting is not None
+    sibling = interaction_request_from_pause(still_waiting, "right", recipient=_internal("bob"))
+    assert sibling.continuation.node_id == "right"
+
+    settled_right = await settle_interaction(
+        store, right, {"answer": "right-says-no"}, authorization=_AUTHORIZATION
+    )
+    assert settled_right.status is RunStatus.QUEUED
+    assert "pauses" not in settled_right.graph_state.metadata
+
+    final = await resume_durable_graph(
+        settled_right.run_id, store=store, node_resolver=_kind_resolver
+    )
+    assert final.status is RunStatus.COMPLETED
+    answers = final.hitl_answers
+    assert answers["left"]["answer"] == "left-says-yes"
+    assert answers["right"]["answer"] == "right-says-no"
+
+
+class _Clock:
+    def __init__(self, value: datetime) -> None:
+        self.value = value
+
+    def __call__(self) -> datetime:
+        return self.value
+
+
+async def test_canonical_timeout_tick_settles_expired_interaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Timeout stays the canonical tick's decision; a late resolution refuses."""
+    clock = _Clock(_T0)
+    monkeypatch.setattr(node_base, "now_utc", clock)
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _human_dag("human.approve_draft"),
+        store=store,
+        node_resolver=_resolver,
+        inputs={"draft": {"ticket": "PROJ-1"}, "timeout_seconds": 10},
+    )
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert request.deadline is not None
+
+    clock.value = request.deadline + timedelta(seconds=1)
+    expired = await expire_hitl_pauses(store, now=clock.value, authorization=_AUTHORIZATION)
+    assert [record.run_id for record in expired] == [paused.run_id]
+    assert expired[0].status is RunStatus.TIMED_OUT
+
+    terminal = await store.get(paused.run_id)
+    assert terminal is not None
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(terminal, "step", recipient=_internal())
+    with pytest.raises(ValueError, match="not paused on HITL"):
+        await settle_interaction(
+            store, request, {"verdict": "approved"}, authorization=_AUTHORIZATION
+        )
+
+
+async def test_cancel_settles_the_interaction_and_a_late_answer_refuses() -> None:
+    """Cancellation goes through the canonical verb; nothing revives it."""
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _human_dag("human.ask_question"),
+        store=store,
+        node_resolver=_resolver,
+        inputs={"question": "Cancel me?", "timeout_seconds": 3600},
+    )
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+
+    cancelled = await store.cancel_hitl(paused.run_id, "step", authorization=_AUTHORIZATION)
+    assert cancelled.status is RunStatus.CANCELLED
+
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(cancelled, "step", recipient=_internal())
+    with pytest.raises(ValueError, match="not paused on HITL"):
+        await settle_interaction(
+            store, request, {"answer": "after cancel"}, authorization=_AUTHORIZATION
+        )
+
+
+async def test_elapsed_deadline_makes_timeout_win_the_cancel_race() -> None:
+    """Cancel at or past the deadline deterministically settles as a timeout."""
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _human_dag("human.ask_question"),
+        store=store,
+        node_resolver=_resolver,
+        inputs={"question": "Race?", "timeout_seconds": 3600},
+    )
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert request.deadline is not None
+
+    raced = await store.cancel_hitl(
+        paused.run_id, "step", at=request.deadline, authorization=_AUTHORIZATION
+    )
+    assert raced.status is RunStatus.TIMED_OUT
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(raced, "step", recipient=_internal())
