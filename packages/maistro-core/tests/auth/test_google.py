@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+import base64
+import time
 from typing import Any
 
 import httpx
+import jwt as pyjwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from maistro.auth.google import (
     GoogleIdentityKey,
@@ -11,11 +15,70 @@ from maistro.auth.google import (
     build_google_provider_config,
     canonical_google_issuer,
 )
-from maistro.auth.oauth import OAuthProviderConfig, OAuthTokenValidationError
+from maistro.auth.oauth import JWKSIdTokenVerifier, OAuthProviderConfig, OAuthTokenValidationError
 
 ISSUER = "https://accounts.google.com"
 SUB = "google-sub-1234567890"
 CLIENT = "google-client-id"
+
+# A real RS256 key pair so the production JWKS delegate (not a stub) verifies
+# signatures at the core layer, mirroring the product wiring tests.
+_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_FOREIGN_KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+_KID = "g1"
+
+
+def _b64(n: int) -> str:
+    size = max(1, (n.bit_length() + 7) // 8)
+    return base64.urlsafe_b64encode(n.to_bytes(size, "big")).rstrip(b"=").decode()
+
+
+def _jwks() -> dict[str, object]:
+    pub = _KEY.public_key().public_numbers()
+    return {
+        "keys": [
+            {
+                "kty": "RSA",
+                "kid": _KID,
+                "use": "sig",
+                "alg": "RS256",
+                "n": _b64(pub.n),
+                "e": _b64(pub.e),
+            }
+        ]
+    }
+
+
+def _signed(
+    nonce: str,
+    *,
+    sub: str = SUB,
+    iss: str = ISSUER,
+    aud: str = CLIENT,
+    exp: int | None = None,
+    hd: str | None = None,
+    key: Any = None,
+) -> str:
+    now = int(time.time())
+    claims: dict[str, Any] = {
+        "iss": iss,
+        "aud": aud,
+        "sub": sub,
+        "exp": exp if exp is not None else now + 300,
+        "iat": now,
+        "nonce": nonce,
+        "email": "person@example.com",
+        "email_verified": True,
+    }
+    if hd is not None:
+        claims["hd"] = hd
+    return pyjwt.encode(claims, key or _KEY, algorithm="RS256", headers={"kid": _KID})
+
+
+def _jwks_client() -> httpx.AsyncClient:
+    return httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=_jwks()))
+    )
 
 
 class StubVerifier:
@@ -186,3 +249,52 @@ def test_google_identity_key_uses_iss_sub_not_email() -> None:
     assert first == second
     assert first.stable_subject == f"{ISSUER}|{SUB}"
     assert "one@example.com" not in first.stable_subject
+
+
+# --- Real JWKS delegate (production crypto path, no stub) --------------------
+
+
+@pytest.mark.asyncio
+async def test_real_jwks_delegate_verifies_signature_and_normalizes_iss_sub() -> None:
+    """Exercise the production JWKSIdTokenVerifier delegate end-to-end at the
+    core layer: a real RS256 id_token is signature/issuer/audience/expiry/nonce
+    verified against a mocked JWKS, then normalized to the stable iss|sub key."""
+    config = build_google_provider_config(client_id=CLIENT)
+    verifier = GoogleIdTokenVerifier(delegate=JWKSIdTokenVerifier())
+    async with _jwks_client() as http:
+        claims = await verifier.verify(_signed("nonce-real"), config, http, "nonce-real")
+    assert claims["sub"] == f"{ISSUER}|{SUB}"
+    assert claims["iss"] == ISSUER
+    assert claims["email"] == "person@example.com"
+
+
+@pytest.mark.asyncio
+async def test_real_jwks_delegate_enforces_hosted_domain_after_crypto() -> None:
+    config = build_google_provider_config(client_id=CLIENT)
+    verifier = GoogleIdTokenVerifier(
+        allowed_hosted_domain="corp.example", delegate=JWKSIdTokenVerifier()
+    )
+    async with _jwks_client() as http:
+        ok = await verifier.verify(_signed("n-ok", hd="corp.example"), config, http, "n-ok")
+        assert ok["sub"] == f"{ISSUER}|{SUB}"
+        with pytest.raises(OAuthTokenValidationError, match="hosted domain is not admitted"):
+            await verifier.verify(_signed("n-bad", hd="evil.example"), config, http, "n-bad")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "token_factory",
+    [
+        lambda: _signed("n", aud="someone-else"),  # wrong audience
+        lambda: _signed("n", exp=int(time.time()) - 10),  # expired
+        lambda: _signed("other-nonce"),  # nonce mismatch
+        lambda: _signed("n", key=_FOREIGN_KEY),  # signature by a foreign key
+    ],
+    ids=["wrong_audience", "expired", "nonce_mismatch", "foreign_signature"],
+)
+async def test_real_jwks_delegate_fails_closed(token_factory: Any) -> None:
+    config = build_google_provider_config(client_id=CLIENT)
+    verifier = GoogleIdTokenVerifier(delegate=JWKSIdTokenVerifier())
+    async with _jwks_client() as http:
+        with pytest.raises(OAuthTokenValidationError):
+            await verifier.verify(token_factory(), config, http, "n")

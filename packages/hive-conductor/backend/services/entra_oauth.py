@@ -26,9 +26,13 @@ _ENTRA_HOST = "login.microsoftonline.com"
 
 
 def entra_tenant_from_provider_config(config: OAuthProviderConfig) -> str:
-    """Validate that an ``entra`` provider is one tenant-specific v2 config."""
-    if config.name != ENTRA_PROVIDER_NAME:
-        raise ValueError("provider is not the Entra specialization")
+    """Validate that a provider config is one tenant-specific Microsoft v2 config.
+
+    Selection is the caller's authority (the configured tenant mapping or the
+    literal ``entra`` name in :class:`ProductIdTokenVerifier`); this function
+    only validates the endpoint shape and derives the admitted directory UUID,
+    so a tenant provider configured under any name is checked identically.
+    """
     if config.issuer is None:
         raise OAuthTokenValidationError("Entra provider requires a tenant-specific issuer")
 
@@ -80,8 +84,16 @@ def entra_tenant_from_provider_config(config: OAuthProviderConfig) -> str:
 class ProductIdTokenVerifier:
     """Dispatch provider-specific claim verification without changing OAuth core.
 
-    - ``entra``: enforces admitted tenant and normalizes stable identity to
-      ``tid:oid`` (no email/UPN identity key).
+    - ``entra`` (the literal name, fail-closed) or any provider key in the
+      configured ``entra_tenant_ids`` mapping: enforces the admitted tenant and
+      normalizes stable identity to ``tid:oid`` (no email/UPN identity key).
+      The mapping is the dispatch authority for a tenant provider configured
+      under a non-literal name, exactly as the Google mapping is: the config
+      builder derives tenant endpoints from ``entra_tenant_id`` regardless of
+      name, so verification must admit the same providers by whatever name they
+      are configured under. The literal ``entra`` name is retained as a
+      fail-closed fallback so a pre-existing provider named ``entra`` keeps its
+      tenant checks and already-linked ``tid:oid`` subjects.
     - any provider key in ``google_allowed_hosted_domains``: enforces Google
       issuer and the mapped hosted-domain admission (``None`` = unconstrained),
       and normalizes stable identity to ``iss|sub`` (no email identity key).
@@ -101,9 +113,11 @@ class ProductIdTokenVerifier:
         generic: IdTokenVerifier | None = None,
         *,
         google_allowed_hosted_domains: dict[str, str | None] | None = None,
+        entra_tenant_ids: dict[str, str] | None = None,
     ) -> None:
         self._generic = generic or JWKSIdTokenVerifier()
         self._google_allowed_hosted_domains = dict(google_allowed_hosted_domains or {})
+        self._entra_tenant_ids = dict(entra_tenant_ids or {})
 
     async def verify(
         self,
@@ -112,8 +126,13 @@ class ProductIdTokenVerifier:
         http: httpx.AsyncClient,
         nonce: str | None,
     ) -> dict[str, object]:
-        if config.name == ENTRA_PROVIDER_NAME:
+        mapped_tenant = self._entra_tenant_ids.get(config.name)
+        if mapped_tenant is not None or config.name == ENTRA_PROVIDER_NAME:
             tenant_id = entra_tenant_from_provider_config(config)
+            if mapped_tenant is not None and tenant_id != mapped_tenant:
+                raise OAuthTokenValidationError(
+                    "Entra provider tenant does not match the configured admitted tenant"
+                )
             verifier = EntraIdTokenVerifier(tenant_id=tenant_id, delegate=self._generic)
             return await verifier.verify(id_token, config, http, nonce)
         if config.name in self._google_allowed_hosted_domains:

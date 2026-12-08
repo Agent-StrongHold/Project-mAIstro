@@ -207,17 +207,17 @@ class OAuthProviderSettings(BaseModel):
         if self.entra_tenant_id is not None:
             if google:
                 raise ValueError("Google provider options are not valid for Entra providers")
-            if any(url is not None for url in explicit):
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
                 raise ValueError(
                     "entra_tenant_id derives all endpoints; do not also set "
-                    "authorization_url, token_url, jwks_url, or issuer"
+                    "authorization_url, token_url, jwks_url, issuer, or userinfo_url"
                 )
             return self
         if google:
-            if any(url is not None for url in explicit):
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
                 raise ValueError(
                     "Google provider uses canonical Google endpoints; "
-                    "do not also set authorization_url, token_url, jwks_url, or issuer"
+                    "do not also set authorization_url, token_url, jwks_url, issuer, or userinfo_url"
                 )
             return self
         if any(url is None for url in explicit):

@@ -24,6 +24,7 @@ tests:
   - packages/maistro-core/tests/auth/test_google.py
   - packages/hive-conductor/backend/tests/test_oauth_product_wiring.py
   - packages/hive-conductor/backend/tests/test_entra_oauth_wiring.py
+  - packages/hive-conductor/backend/tests/test_entra_product_wiring.py
   - packages/hive-conductor/backend/tests/test_google_external_principal.py
 layer: Identity
 owners:

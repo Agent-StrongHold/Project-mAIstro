@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import time
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -24,6 +25,7 @@ import pytest
 import stores
 from config import OAuthProviderSettings, Settings
 from cryptography.hazmat.primitives.asymmetric import rsa
+from models.schemas import HiveAccount
 from pydantic import ValidationError
 from services.oauth_login import (
     HiveIdentityLinkStore,
@@ -167,7 +169,7 @@ def google_service():
     # remove any accidentally created users
     for k in list(stores.users.keys()):
         if k not in users_before:
-            del stores.users[k]
+            stores.users.pop(k, None)
 
 
 def test_google_provider_derives_canonical_endpoints(google_service) -> None:
@@ -480,3 +482,88 @@ class TestGoogleProviderSettings:
             issuer="https://idp.example.test",
         )
         assert provider.google_provider is False
+
+    def test_a_derived_google_provider_refuses_an_explicit_userinfo_url(self) -> None:
+        """userinfo_url is an endpoint URL: a derived Google provider must not
+        silently discard a configured one (it would disagree with the canonical
+        endpoints the verifier admits). Refused, not resolved."""
+        with pytest.raises(ValidationError, match="do not also set"):
+            OAuthProviderSettings(
+                client_id=_CLIENT_ID,
+                google_provider=True,
+                userinfo_url="https://custom.example/userinfo",
+            )
+
+    def test_a_derived_entra_provider_refuses_an_explicit_userinfo_url(self) -> None:
+        with pytest.raises(ValidationError, match="do not also set"):
+            OAuthProviderSettings(
+                client_id=_CLIENT_ID,
+                entra_tenant_id="11111111-2222-3333-4444-555555555555",
+                userinfo_url="https://custom.example/userinfo",
+            )
+
+
+def test_google_external_principal_links_and_authenticates_with_consistent_iss_sub(
+    google_service,
+) -> None:
+    """AC4 account linking: the stable ``iss|sub`` key surfaced by
+    ``authenticate_external_principal`` is the same key the explicit link flow
+    persists and the same key ordinary ``authenticate`` resolves -- and it stays
+    stable when the contact email changes (email is never the identity key)."""
+    svc, fake = google_service
+
+    # 1. Verified external principal: no account, no link.
+    state1, nonce1 = _start(svc)
+    fake.codes["c-ext"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce1, sub="link-sub", email="person@example.com"),
+        "token_type": "Bearer",
+    }
+    principal = _external(svc, "google", "c-ext", state1)
+    assert principal.subject == f"{_ISSUER}|link-sub"
+    assert len(stores.oauth_identity_links.items()) == 0
+
+    # 2. An existing local user explicitly links the verified identity.
+    stores.users["user-link"] = HiveAccount(
+        id="user-link",
+        username="google-link-alice",
+        password_hash="unused",
+        role="user",
+        is_active=True,
+        permissions=[],
+        did=None,
+        created_at=datetime.now(UTC),
+    )
+    state2, nonce2 = _start(svc)
+    fake.codes["c-link"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce2, sub="link-sub", email="person@example.com"),
+        "token_type": "Bearer",
+    }
+    linked = asyncio.run(
+        svc.link_authenticated_user(
+            provider="google",
+            code="c-link",
+            state=state2,
+            browser_state=state2,
+            user_id="user-link",
+        )
+    )
+    assert linked.subject == principal.subject
+    assert linked.user.id == "user-link"
+    assert len(stores.oauth_identity_links.items()) == 1
+
+    # 3. Ordinary login resolves the same stable key to the linked user, even
+    #    though the contact email changed between exchanges.
+    state3, nonce3 = _start(svc)
+    fake.codes["c-login"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce3, sub="link-sub", email="changed@example.com"),
+        "token_type": "Bearer",
+    }
+    result = asyncio.run(
+        svc.authenticate(provider="google", code="c-login", state=state3, browser_state=state3)
+    )
+    assert result.subject == principal.subject
+    assert result.user.id == "user-link"
+    assert "changed@example.com" not in result.subject

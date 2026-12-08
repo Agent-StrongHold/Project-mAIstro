@@ -229,3 +229,71 @@ async def test_mapped_google_provider_without_hosted_domain_is_unconstrained() -
         claims = await verifier.verify("token", _google("googlecorp"), http, "nonce")
 
     assert claims["sub"] == f"{GOOGLE_ISSUER}|{GOOGLE_SUB}"
+
+
+# --- Entra dispatch by tenant mapping (#2706) --------------------------------
+#
+# Regression: the config builder derives tenant endpoints from `entra_tenant_id`
+# under ANY provider name, but the verifier previously dispatched only on the
+# literal name `entra`. A hybrid deployment that named its tenant provider e.g.
+# `microsoft` therefore had a tenant-derived issuer yet its tokens verified by
+# the generic JWKS path -- the admitted-tenant `tid` check was skipped and the
+# raw pairwise `sub` was returned instead of the immutable `tid:oid` key. The
+# tenant mapping is now the dispatch authority, exactly as the config is.
+
+OTHER_TENANT = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", ["entra", "microsoft", "corp-entra"])
+async def test_entra_tenant_provider_dispatches_by_mapping_not_by_name(
+    provider_name: str,
+) -> None:
+    generic = StubVerifier({"sub": "pairwise-subject", "tid": TENANT, "oid": OBJECT})
+    verifier = ProductIdTokenVerifier(generic=generic, entra_tenant_ids={provider_name: TENANT})
+    config = build_entra_provider_config(tenant_id=TENANT, client_id=CLIENT, name=provider_name)
+
+    async with httpx.AsyncClient() as http:
+        claims = await verifier.verify("token", config, http, "nonce")
+
+    assert generic.calls == [provider_name]
+    assert claims["sub"] == f"{TENANT}:{OBJECT}"
+
+
+@pytest.mark.asyncio
+async def test_mapped_entra_wrong_tid_is_denied_under_any_name() -> None:
+    generic = StubVerifier({"sub": "pairwise-subject", "tid": OTHER_TENANT, "oid": OBJECT})
+    verifier = ProductIdTokenVerifier(generic=generic, entra_tenant_ids={"microsoft": TENANT})
+    config = build_entra_provider_config(tenant_id=TENANT, client_id=CLIENT, name="microsoft")
+
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(OAuthTokenValidationError, match="tenant is not admitted"):
+            await verifier.verify("token", config, http, "nonce")
+
+    assert generic.calls == ["microsoft"]
+
+
+@pytest.mark.asyncio
+async def test_mapped_entra_tenant_disagreeing_with_config_is_denied() -> None:
+    """The mapping and the derived config must name the same admitted tenant;
+    a divergence fails closed rather than verifying against the wrong one."""
+    generic = StubVerifier({"sub": "pairwise-subject", "tid": OTHER_TENANT, "oid": OBJECT})
+    verifier = ProductIdTokenVerifier(generic=generic, entra_tenant_ids={"microsoft": TENANT})
+    config = build_entra_provider_config(tenant_id=OTHER_TENANT, client_id=CLIENT, name="microsoft")
+
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(OAuthTokenValidationError, match="does not match"):
+            await verifier.verify("token", config, http, "nonce")
+
+
+@pytest.mark.asyncio
+async def test_literal_entra_name_still_dispatches_without_a_mapping() -> None:
+    """Backward compatibility: a pre-existing provider named ``entra`` keeps its
+    fail-closed tenant checks and ``tid:oid`` key even with no mapping entry."""
+    generic = StubVerifier({"sub": "pairwise-subject", "tid": TENANT, "oid": OBJECT})
+    verifier = ProductIdTokenVerifier(generic=generic)
+
+    async with httpx.AsyncClient() as http:
+        claims = await verifier.verify("token", _entra(), http, "nonce")
+
+    assert claims["sub"] == f"{TENANT}:{OBJECT}"

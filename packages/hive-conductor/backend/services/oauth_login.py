@@ -297,6 +297,15 @@ class OAuthLoginService:
             for name, provider in self._provider_settings.items()
             if _is_google_provider(provider)
         }
+        # The Entra tenant mapping is the dispatch authority for a tenant
+        # provider configured under any name, mirroring the Google mapping:
+        # `_core_provider` derives tenant endpoints from `entra_tenant_id`
+        # regardless of name, so verification must admit the same providers.
+        entra_tenant_ids = {
+            name: provider.entra_tenant_id
+            for name, provider in self._provider_settings.items()
+            if provider.entra_tenant_id is not None
+        }
         # ProductIdTokenVerifier preserves the generic JWKS path for ordinary
         # OIDC providers and adds Entra/Google verified-identity normalization.
         # Its Google mapping keys are exactly the providers built by
@@ -309,6 +318,7 @@ class OAuthLoginService:
             secret_resolver=self._resolve_client_secret,
             id_token_verifier=ProductIdTokenVerifier(
                 google_allowed_hosted_domains=google_allowed_hosted_domains,
+                entra_tenant_ids=entra_tenant_ids,
             ),
             state_ttl_seconds=OAUTH_STATE_TTL_SECONDS,
             clock=clock,
