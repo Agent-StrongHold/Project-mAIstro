@@ -324,3 +324,97 @@ Verdict remains **BLOCKED**: develop has not moved since round 4, no dependency 
 and the certification target still does not exist in this tree. This round's contribution is a
 committed evidence refresh (not another uncommitted no-artifact exit). The unblock contract from
 round 2 stands: D1–D4 ratification + B1–B7 merge into develop must precede B8 certification.
+
+## Round-6 re-verification (2026-12-08, at `ae1f297a92`) — strategy change: AC5's structural clause made executable
+
+Re-executed, not inherited. Rounds 1–5 each re-verified "no graph-runtime commercial dependency" by
+hand with a grep and each recorded BLOCKED. A fifth identical refresh would be a cosmetic change, so
+this round decomposed B8 to the one clause that depends on no unratified decision and made it an
+executable negative test, per the issue's definition of done ("executable negative and positive tests").
+
+### Blocker re-verified (unchanged)
+
+- `git fetch origin && git rev-parse origin/develop` → `b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`
+  — **unchanged since round 4**. Branch head `ae1f297a92`, clean tree before this round; nothing to
+  salvage and no sync conflict (`git merge-base HEAD origin/develop` = `f45bb9266a`, already merged).
+- Dependency PRs from this round's dispatch snapshot (captured `2026-12-08T08:56:10Z`): **every
+  dependency now has a PR and none is merged.** B1 #2741, B2 #2743 (new since round 5), B3 #2735,
+  B4 #2748 (new since round 5), B5 #2732, B6 #2736, B7 #2728; D1 #2730, D2 #2731, D3 #2733,
+  D4 #2745 (new since round 5). All `WIP`, `state: open`. Issues #2704, #2708–#2711, #2714–#2718,
+  #2723, #2725 all `state: open`. Round 5's "B2/B4/D4 have no PR at all" is therefore superseded;
+  the conclusion is not, because a WIP PR is not a merged production path.
+- Tree survey at this head (`.py/.ts/.tsx` under `packages/*/src` + `packages/hive-conductor/backend`):
+  `referral|payout|reward_elig|self_referr|chargeback|full_month|trial_entitle|paid_activation|qualifying_payment`
+  → **0 hits**. The 48 `trial` hits are evaluation trials (`memory/learnings/gauntlet.py`, `promoter.py`),
+  not subscriptions. `alembic/versions` (81 files) → **0** for `referral|trial|reward|payout`.
+
+### New artifact: `packages/maistro-core/tests/fitness/test_graph_runtime_commercial_purity.py`
+
+An architecture fitness function in the established `tests/fitness/` style (AST scan, not regex;
+`@pytest.mark.contract("boundary")`; paired planted-violation self-proof). It asserts that no module
+under `maistro.graph` imports, **at any scope** (module level, guarded, function-local,
+`TYPE_CHECKING`, or via a relative import resolved against `src/`), a module whose path names the M7
+commercial surface: referral / reward / payout / billing / invoice / subscription / chargeback /
+adoption / trial / entitlement / commercial / credit / coin / promotion, plus the exact
+`maistro.protocols.coins` path (ADR-100826-c0e1 coin-ledger **billing** identity; consumed by
+`maistro.agents.base`/`factory`, never by graph). It runs as a hard CI step (`quality.yml`, job
+`Quality / Architecture fitness`: `uv run pytest packages/maistro-core/tests/fitness -v --timeout=30`).
+
+Deliberately allowed, each with its reason in the module docstring: `maistro.quota.{rate_profile,usage_log}`
+(provider quota ledger, distinct per ADR-100826-c0e1 and B7 AC4 — the graph runtime imports both
+today, so a naive `quota` rule would have been wrong); `maistro.governance.promotion` (candidate →
+active promotion, ADR-082926-65bf; existence-checked exemption); `maistro.credentials.*` and
+`maistro.integrations.coinswarm` (whole snake_case words only, never substrings); `settle_open_node_run`
+and the canonical "settled" state (names/states, not module paths — and "settlement" is also the M3
+external-interaction term, so it is not a commercial marker here).
+
+**Reconciliation with round 2 above**, which declined to add this ("duplicating it now would create
+two authorities for the same invariant"): PR #2728's check runs the *other* direction (the referral
+ledger must not import provider usage) from an unmerged hive-conductor backend branch. This gate runs
+graph → commercial over the merged core tree. Different direction, different tree; neither observes
+what the other does. Two assertions of one invariant are not two authorities — an authority decides;
+this only refuses.
+
+### Proven to fail on the regression it names
+
+- Planted-violation test (`tmp_path`): seven planted imports (absolute, nested, guarded,
+  `TYPE_CHECKING`, function-local, relative `from ...protocols.coins` climbing out of the graph
+  package) are flagged; one innocent file using quota ledger, governance promotion, `credentials`
+  and `coinswarm` is spared. Flagged set asserted equal to exactly the seven.
+- On a `/tmp` copy of the real 89-file graph tree: clean → `[]`; with one planted
+  `from maistro.workspaces.referral_attribution import …` plus a `TYPE_CHECKING` coins import →
+  `nodes/_planted_regression.py:1 imports maistro.workspaces.referral_attribution` and
+  `:3 imports maistro.protocols.coins` → the gate's `assert not violations` **fails**. Worktree
+  untouched by this proof (`git status` shows only the two new files).
+
+### Validation outcomes (run locally at this head, not inherited)
+
+| Command | Outcome |
+| --- | --- |
+| `uv run ruff check .` | **All checks passed!** |
+| `uv run ruff format --check .` | **7770 files already formatted** (+2: the test and its inventory note) |
+| `PYTHONPATH=packages/maistro-core/src uv run pytest packages/maistro-core/tests/fitness -v --timeout=30` (CI's exact step) | **49 passed** (47 + 2) |
+| `uv run python scripts/check-suite-inventory.py --update --suite packages/maistro-core/tests --note issue-2726-graph-commercial-purity` | recorded `packages/maistro-core/tests: +2` |
+| `uv run python scripts/check-suite-inventory.py` | **ok: 21 suite(s) match**; 39,761 unique identities (= round 5's 39,759 + 2), 0 duplicates |
+| `uv run python scripts/check-test-duplicates.py` | **ok: no byte-identical test files** |
+| `git diff --check` | PASS |
+
+No production file, migration, route, quality ledger, grant or `inventory/baseline.json` was
+changed. Inventory note: `docs/testing/inventory-notes/issue-2726-graph-commercial-purity.md`.
+
+### AC-by-AC at `ae1f297a92` + this round
+
+| Acceptance criterion | Status |
+| --- | --- |
+| Production E2E proves no reward before full paid month | **UNVERIFIED** — no qualification or payout path merged (B6 #2736, B7 #2728 open). |
+| No duplicates under concurrent or replayed events | **UNVERIFIED** — no settlement idempotency surface merged (B5 #2732, B7 #2728 open). |
+| Self-referral, refunds, chargebacks and early cancellation tested | **UNVERIFIED** — no attribution/reversal path merged; D2/D3 economics unratified. |
+| Tenant opt-out respected | **UNVERIFIED** — B4 #2748 is now open (WIP), not merged. |
+| Record exact evidence and economics; no graph-runtime commercial dependency | **Structural clause: EXECUTED, GREEN, self-proving** via the new fitness function (this round). **Economics clause: UNVERIFIED** — D2 #2731 / D4 #2745 open; no realized referral cost or reward unit exists to record. |
+
+Verdict remains **BLOCKED** on AC1–AC4 and AC5's economics clause: the certification target (merged
+B1–B7 path + ratified D1–D4) still does not exist. This round's contribution is the one B8 artifact
+that is both independent of that target and required by the definition of done. The unblock contract
+from round 2 stands; its step "structural assertion over the shipped tree that
+`maistro/graph/**` imports no commercial module" is now `uv run pytest
+packages/maistro-core/tests/fitness/test_graph_runtime_commercial_purity.py` and need not be re-derived by hand.
