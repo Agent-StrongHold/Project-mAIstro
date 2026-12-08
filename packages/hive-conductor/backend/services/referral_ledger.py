@@ -59,6 +59,14 @@ Invariants
    ``settlement_id``, not a scan of cached reversal rows, so two store
    instances over one backend (a second worker warm-booted after the first
    reversal) cannot each append a correction and double-debit the balance.
+8. **Status is derived from the receipts, then repaired.** The stored
+   ``status`` is a projection written *after* the durable reversal receipt,
+   so a crash between the two writes could leave a stale "settled" row
+   (issue #2723 closeout box b). Every read therefore derives the status
+   from the durable reversal receipts — the same authoritative log the
+   balance derives from — so no read can retain stale settled status; and a
+   replay of the winning reversal event re-applies the interrupted
+   projection, converging the stored row itself.
 """
 
 from __future__ import annotations
@@ -334,7 +342,9 @@ async def reverse_settlement(
     """Reverse a settled credit for a post-vesting refund or chargeback (AC2).
 
     Returns ``(record, inserted)``. A replayed reversal event returns the
-    original receipt with ``inserted=False``. Raises
+    original receipt with ``inserted=False`` — re-applying the stored status
+    projection if an earlier attempt was interrupted between the receipt and
+    the projection write. Raises
     :class:`SettlementNotFoundError` for an unknown settlement and
     :class:`DuplicateReversalError` when a *different* reversal event already
     reversed it — the debit is the full credited amount and there is never a
@@ -348,7 +358,13 @@ async def reverse_settlement(
     async with _get_lock(key):
         existing_doc = reversals.get(key)
         if existing_doc is not None:
-            return ReversalRecord.model_validate(existing_doc), False
+            receipt = ReversalRecord.model_validate(existing_doc)
+            # Recovery proof (issue #2723 closeout box b): the stored status
+            # is a projection written after this receipt; if the process
+            # crashed between the two writes, re-applying the projection here
+            # converges the stored row before the original receipt returns.
+            _project_reversal_status(receipt.charge_key)
+            return receipt, False
 
         # A cached scan also catches a legacy pre-pointer reversal that is
         # already visible locally, but it is NOT the decision: cache-only
@@ -389,11 +405,18 @@ async def reverse_settlement(
         )
         inserted = reversals.put_if_absent(key, record.model_dump(mode="json"))
         if not inserted:
-            return ReversalRecord.model_validate(reversals.get(key)), False
+            receipt = ReversalRecord.model_validate(reversals.get(key))
+            # A receipt this instance did not write (another worker won the
+            # insert) means the settlement is reversed here too: converge the
+            # local projection before returning the winner's receipt.
+            _project_reversal_status(receipt.charge_key)
+            return receipt, False
 
-        settlements[target.charge_key] = target.model_copy(
-            update={"status": SettlementStatus.REVERSED}
-        ).model_dump(mode="json")
+        # The receipt is now the durable reversal fact; the stored status is
+        # only a projection. A crash before this write cannot show a stale
+        # settled status (reads derive from the receipt, invariant 8), and a
+        # replay of this same event re-applies the interrupted projection.
+        _project_reversal_status(target.charge_key)
         logger.info(
             "referral credit reversed: settlement=%s amount=%d %s reason=%s event=%s",
             settlement_id,
@@ -410,9 +433,61 @@ async def reverse_settlement(
 # --------------------------------------------------------------------------- #
 
 
+def _reversed_settlement_ids() -> frozenset[str]:
+    """Settlement ids that have a durable reversal receipt.
+
+    The receipt (an append-only ``reversals`` row keyed by
+    ``(settlement_id, reversal_event_id)``) is the authoritative reversal
+    fact; this is the same cache projection the balance derivation reads,
+    reconciled by the restart ``initialize()`` reload.
+    """
+    return frozenset(
+        settlement_id
+        for doc in reversals.values()
+        if (settlement_id := doc.get("settlement_id")) is not None
+    )
+
+
+def _with_derived_status(
+    record: SettlementRecord, reversed_ids: frozenset[str] | None = None
+) -> SettlementRecord:
+    """Overlay the status derived from the authoritative reversal receipts.
+
+    The stored ``status`` is a projection written after the receipt (a crash
+    between the two writes must not be able to show a stale settled status —
+    issue #2723 closeout box b), so every read derives from the receipts the
+    way the balance does. A receipt for the settlement *is* the reversal: no
+    decision reads the stored field, so this cannot change exactly-once
+    behavior — only what is reported.
+    """
+    ids = _reversed_settlement_ids() if reversed_ids is None else reversed_ids
+    if record.settlement_id in ids and record.status is not SettlementStatus.REVERSED:
+        return record.model_copy(update={"status": SettlementStatus.REVERSED})
+    return record
+
+
+def _project_reversal_status(charge_key: str) -> None:
+    """(Re-)apply the ``REVERSED`` status projection for one settlement.
+
+    Idempotent and crash-safe (invariant 8): this runs after the durable
+    receipt insert, so a crash before it leaves the stored row stale
+    "settled" — the same-event replay calls this again before returning the
+    original receipt, converging the stored row.
+    """
+    doc = settlements.get(charge_key)
+    if doc is None or doc.get("status") == SettlementStatus.REVERSED.value:
+        return
+    stored = SettlementRecord.model_validate(doc)
+    settlements[charge_key] = stored.model_copy(
+        update={"status": SettlementStatus.REVERSED}
+    ).model_dump(mode="json")
+
+
 def _load_settlement(key: str) -> SettlementRecord | None:
     doc = settlements.get(key)
-    return SettlementRecord.model_validate(doc) if doc is not None else None
+    if doc is None:
+        return None
+    return _with_derived_status(SettlementRecord.model_validate(doc))
 
 
 def get_settlement(charge_key: str) -> SettlementRecord | None:
@@ -422,16 +497,18 @@ def get_settlement(charge_key: str) -> SettlementRecord | None:
 
 def get_settlement_by_id(settlement_id: str) -> SettlementRecord | None:
     """Look up a settlement by its settlement id."""
+    reversed_ids = _reversed_settlement_ids()
     for doc in settlements.values():
         if doc.get("settlement_id") == settlement_id:
-            return SettlementRecord.model_validate(doc)
+            return _with_derived_status(SettlementRecord.model_validate(doc), reversed_ids)
     return None
 
 
 def get_settlements_for_referrer(referrer_id: str) -> list[SettlementRecord]:
     """Return every settlement record for a referrer."""
+    reversed_ids = _reversed_settlement_ids()
     return [
-        SettlementRecord.model_validate(doc)
+        _with_derived_status(SettlementRecord.model_validate(doc), reversed_ids)
         for doc in settlements.values()
         if doc.get("referrer_id") == referrer_id
     ]

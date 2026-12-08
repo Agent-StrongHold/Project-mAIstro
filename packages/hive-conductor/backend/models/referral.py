@@ -20,7 +20,12 @@ Identity contract (ADR-100826-c0e1, reused unchanged):
 Immutability: settlement and reversal records are frozen and their evidence
 is held as a canonical JSON string, so a stored record cannot be edited in
 place — the only permitted transition is the explicit status change an
-appended reversal record carries (append-only reconciliation, AC2).
+appended reversal record carries (append-only reconciliation, AC2). That
+stored status is a projection written after the durable reversal receipt:
+reads derive it from the receipts (``referral_ledger._with_derived_status``)
+so a crash between the two writes cannot retain stale settled status, and a
+replayed reversal event re-applies the interrupted projection (issue #2723
+closeout box b).
 
 No reward amount is defined here. ADR-120826-5aba: "No engine code computes
 a dollar amount"; the credit is resolved from the referrer's settled charges

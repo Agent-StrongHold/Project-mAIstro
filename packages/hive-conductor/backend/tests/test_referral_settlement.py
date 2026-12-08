@@ -247,6 +247,32 @@ class TestExactlyOnceSettlement:
         assert len(rows) == 1
 
     @pytest.mark.asyncio
+    async def test_claim_interrupted_by_a_crash_pays_once_and_refuses_a_second_attribution(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        """A crash after the durable referee claim but before the settlement
+        insert leaves a claim row with no settlement. The original
+        attribution's replay self-heals — it finds its own claim — and pays
+        exactly once; a *different* attribution for the same customer stays
+        refused with nothing recorded. Fail-closed is deliberate: the
+        insert-once claim cannot distinguish a crash from a concurrent
+        writer, so it refuses rather than risk a second reward."""
+        key = referral_ledger.charge_key_for("alice", "bob", "p1")
+        assert referral_ledger._referee_claims.put_if_absent("bob", key)
+        assert len(referral_ledger.settlements) == 0  # crashed before the insert
+
+        rec, inserted = await _settle()
+        assert (rec.charge_key, inserted) == (key, True)
+        assert len(referral_ledger.settlements) == 1
+
+        with pytest.raises(referral_ledger.AlreadyRewardedError):
+            await _settle(referrer_id="carol")
+        assert len(referral_ledger.settlements) == 1
+        assert all(
+            doc.get("referrer_id") == "alice" for doc in referral_ledger.settlements.values()
+        )
+
+    @pytest.mark.asyncio
     async def test_non_conflict_safe_backend_fails_closed(
         self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
     ) -> None:
@@ -646,6 +672,95 @@ class TestReversalReconciliation:
             await referral_ledger.reverse_settlement(
                 settlement_id=rec.settlement_id, reversal_event_id="cb-2", reason="chargeback"
             )
+
+    @pytest.mark.asyncio
+    async def test_status_reads_derive_from_the_durable_reversal_receipts(
+        self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
+    ) -> None:
+        """Closeout box (b), derivation half: the receipt and the stored
+        status projection are separate writes, so a crash between them must
+        not leave a stale settled status *readable*. The status every read
+        projection reports is derived from the durable reversal receipts —
+        the same authoritative log the balance derives from — so no read can
+        retain stale settled status even with no replay at all."""
+        backend = _FakePersisted()
+        _bind_stores(monkeypatch, backend, reload=False)
+        rec, _ = await _settle()
+        other, _ = await _settle(referee_id="carol", billing_events=[_settled("p2")])
+
+        def _crashed_before_projection(charge_key: str) -> None:
+            raise RuntimeError("crashed between the receipt and the status projection")
+
+        monkeypatch.setattr(referral_ledger, "_project_reversal_status", _crashed_before_projection)
+        with pytest.raises(RuntimeError, match="status projection"):
+            await referral_ledger.reverse_settlement(
+                settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+            )
+
+        # Reads report the derived status: a receipt exists for `rec` only.
+        stored = referral_ledger.get_settlement(rec.charge_key)
+        assert stored is not None
+        assert stored.status == referral_ledger.SettlementStatus.REVERSED
+        by_id = referral_ledger.get_settlement_by_id(rec.settlement_id)
+        assert by_id is not None
+        assert by_id.status == referral_ledger.SettlementStatus.REVERSED
+        statuses = {
+            s.settlement_id: s.status for s in referral_ledger.get_settlements_for_referrer("alice")
+        }
+        assert statuses == {
+            rec.settlement_id: referral_ledger.SettlementStatus.REVERSED,
+            other.settlement_id: referral_ledger.SettlementStatus.SETTLED,
+        }
+        assert referral_ledger.get_balance("alice").net_minor == 1250
+
+        # A cold boot reloads the receipts from the durable backend and the
+        # derivation still holds — the stale stored projection never shows.
+        _bind_stores(monkeypatch, backend, reload=True)
+        after_boot = referral_ledger.get_settlement_by_id(rec.settlement_id)
+        assert after_boot is not None
+        assert after_boot.status == referral_ledger.SettlementStatus.REVERSED
+
+    @pytest.mark.asyncio
+    async def test_same_event_replay_repairs_a_projection_interrupted_after_the_receipt(
+        self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
+    ) -> None:
+        """Closeout box (b), recovery half: a crash after the durable receipt
+        but before the stored status projection leaves the settlement row
+        stale "settled". The replay of the same reversal event — the retry a
+        billing provider always sends — returns the original receipt *and*
+        re-applies the interrupted projection, converging the stored row
+        itself; no second correction identity is minted."""
+        real_projection = referral_ledger._project_reversal_status
+        crashed: list[None] = []
+
+        def _crash_on_first_projection(charge_key: str) -> None:
+            if not crashed:
+                crashed.append(None)
+                raise RuntimeError("crashed between the receipt and the status projection")
+            real_projection(charge_key)
+
+        monkeypatch.setattr(referral_ledger, "_project_reversal_status", _crash_on_first_projection)
+        rec, _ = await _settle()
+        with pytest.raises(RuntimeError, match="status projection"):
+            await referral_ledger.reverse_settlement(
+                settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+            )
+        # The receipt is durable; only the projection write was lost.
+        assert len(referral_ledger.reversals) == 1
+        assert referral_ledger.settlements.get(rec.charge_key)["status"] == "settled"
+
+        rev, inserted = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+        )
+        assert inserted is False
+        assert rev.reversal_event_id == "cb-1"
+        assert len(referral_ledger.reversals) == 1
+        # The stored row itself converged — asserted against the raw store,
+        # not a derived read, so the repair is what this case proves.
+        assert (
+            referral_ledger.settlements.get(rec.charge_key)["status"]
+            == referral_ledger.SettlementStatus.REVERSED.value
+        )
 
     @pytest.mark.asyncio
     async def test_unknown_settlement_raises(self) -> None:
