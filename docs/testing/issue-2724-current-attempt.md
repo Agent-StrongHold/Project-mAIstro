@@ -1,6 +1,115 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 1e26e9f12f67ee1eb35cfa480c921ebbc16b6bb9 (job 971e70e37aa64159a7d356f461deb9ee)
+## Current handoff: candidate 3ca5c09347530c863dbab5b77d4c8a64526439fe (job 5471e1ee6cfd403b8136341934d1ad2b)
+
+### Scope, salvage and actual repair
+
+Only #2724 was processed, starting from clean assigned HEAD
+`361c12e9e44c14fd900586ef4bdc0d2fbe765c80`. Earlier implementation, tests,
+inventory notes and handoffs are preserved. The previous BLOCKED result was
+not a sync conflict: the supplied base `1b989adf31feb4e4420a410d6edbe161f629254b`
+resolves, and its unincorporated changes concern commercial-ownership ADRs and
+fitness tests, not this lifecycle. No remote refresh or unrelated merge was
+performed. The job directory contained no driver `check-*.log` files at entry;
+all logs below were generated independently by this worker there.
+
+Repeated unchanged-head certification retries cannot supply missing production
+prerequisites. Instead, this round fixes one demonstrated defect in the existing
+preflight: its five A2 citations were solely **non-member prose**, not federated
+identity verification. At the starting HEAD it reported `landed=7/9`, with A2
+citing the interactions initializer, gateway, model, HTTP router and server main.
+The HTTP router passes `X-External-Identity` unchanged to a string comparison;
+non-member access describes scope, not Entra/Google verification.
+
+Commit `3ca5c09347530c863dbab5b77d4c8a64526439fe` removes only that generic
+A2 marker and adds five real-source regression cases. All five failed before
+the repair and pass after it; the existing positive typed-principal and complete
+synthetic-product corpus still passes. The corrected report is **BLOCKED,
+`landed=6/9 missing=A2,A5,A9`**, and AC2 is now BLOCKED, not EXECUTABLE.
+The six remaining marker-positive classifications are heuristic preflight
+observations, **not** six proven production implementations or passed criteria.
+The historical evidence JSON is unchanged under the no-ledger-edits rule;
+its `7/9` and `AC2 EXECUTABLE` prose is superseded by this executed report.
+
+### Independent reachable-behavior diagnostic
+
+`probe-production.py` in the job directory imports `maistro_server.main.app`
+(153 assembled OpenAPI paths) and exercises its real ASGI routes without auth
+dependency overrides. It explicitly installs the same gateway/store types selected
+by production startup (`main.py:793-798`); lifespan/DB startup is **not** run.
+This is an in-process diagnostic, not shipped-composition-with-real-PG evidence.
+
+| Observed request / operation | Result |
+| --- | --- |
+| Valid invitation token, wrong claimed identity header | 404 |
+| Same token, matching **self-asserted** header, no IdP/session | 200, reveals scoped metadata |
+| Settlement with matching header and CSRF header, no factor/signature evidence | 201, one local settlement row |
+| Same-process sequential settlement replay | 404 |
+| Cookies issued on reveal/settlement | none |
+| Pending invitation after recreating startup-selected store | 404, invitation lost |
+
+These observations substantiate the A2 false positive and show why no-account
+access alone does not prove authenticated external access. They also confirm that
+process-local settlement is not restart-safe canonical graph continuation.
+`api/interactions.py:360-427` consumes the header and calls the gateway;
+`interactions/gateway.py:158-212` records uses and settlement in its invite store,
+not the canonical Run/NodeRun answer seam. `main.py:798` selects an
+`InMemoryInteractionInviteStore` even in shipped wiring. Full A1/A3/A7/A8 behavior
+therefore must still be proved independently; source/route markers cannot do so.
+
+### Executed validation
+
+Commands below used `uv run` and 1800-second timeouts. Internal/gateway suites
+ran on the implementation tree committed unchanged as the candidate above;
+preflight tests and report/admissibility were also rerun at that committed SHA.
+Logs reside in `/home/dev/maistro/jobs/5471e1ee6cfd403b8136341934d1ad2b/`.
+
+| Command / log | Result |
+| --- | --- |
+| `uv sync --locked --extra dev` / `check-sync.log` | PASS |
+| `pytest tests/test_external_interaction_certification.py -k non_member_gateway -q`, before repair / `check-regression-before.log` | 5 failed as expected, each incorrectly classified A2 as landed |
+| `coverage run --branch --source=scripts -m pytest tests/test_external_interaction_certification.py -x -q` / `check-preflight-committed.log` | 90 passed at candidate SHA |
+| `python scripts/check-external-interaction-certification.py --json` / `check-certification-committed.log` | exit 0; BLOCKED; 6/9 marker-positive, missing A2/A5/A9; no composition import limitations |
+| same, `--require-admissible` / `check-admissible-committed.log` | expected exit 1 at candidate SHA |
+| same, `--gate` / `check-certification-gate.log` | expected exit 1 on identical implementation tree |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` / `check-gateway-tests.log` | 72 passed; isolated/in-memory, not certification |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` / `check-durable-runs.log` | 858 passed, 76 skipped, 4 xfailed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` / `check-hitl-door.log` | 74 passed, 5100 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` / `check-approval-pin.log` | 39 passed |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -x -q` / `check-ci-wiring-tests.log` | 139 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS, 7822 files |
+| `coverage xml` then `python scripts/check-diff-coverage.py <job>/coverage.xml --base 1b989adf31feb4e4420a410d6edbe161f629254b` / `check-diff-coverage.log` | PASS; both measured scripts meet 90% line / 80% branch floors |
+| `check-suite-inventory.py --suite tests/` / `check-doc-links.py` / `check-merge-markers.py` | PASS / PASS / PASS |
+| `check-reachability.py` / `check-reachability-dispositions.py` / `check-shipped-surface-truth.py` | PASS (1591 modules, 75 existing unreachable) / PASS / PASS |
+| `python <job>/probe-production.py` / `check-production-probe.log` | PASS for diagnostic assertions above; no external acceptance claimed |
+
+### Acceptance and handoff
+
+| Criterion | Evidence / disposition |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED / BLOCKED.** Real-app diagnostic shows no session requirement and sequential replay refusal, but identity is self-asserted and pending state is lost after store recreation. No real-PG/provider multi-replica lifecycle executed; no durable delivery or branch-continuation proof. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED.** Corrected preflight requires A2; wrong string refusal is not verified-identity security. Unsigned settlement succeeded diagnostically. Existing 72 gateway tests are not the required real-PG/provider adversarial pack. |
+| AC3: preserve internal HITL regression | **VERIFIED for executed internal regressions:** 858 durable-run, 74 member HITL and 39 durable-admission/verdict tests passed. Skips, xfails and deselections are not positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact tested implementation SHA published above with local logs. Hosted CI/UAT, deployed email, both providers and policy-required signing **UNVERIFIED**; local diagnostics do not substitute. |
+| Definition of done | **BLOCKED.** Complete production lifecycle and AC-by-AC positive/negative certification unavailable. No production feature implementation, authority or M1 expansion introduced by this repair. |
+
+Read accepted runtime, canonical-store, deadline/cancel, crypto-bound-approval
+and Project-first composition ADRs (081426-1f7c, 082826-d9f5, 083026-6c72,
+090726-9a4e, 120326-b51e) and the epic slice plan. Reconciliation: A10 proves
+existing composition; implementing missing A1-A9 behavior here would exceed
+its certification-only scope. `Goal -> Graph -> Run -> NodeRun -> Attempt` and
+all execution/approval/authorization ownership remain unchanged.
+
+Changed files: preflight model, its test module, the
+[+5 inventory note](inventory-notes/2724-a10-non-member-identity-regression.md)
+and this handoff. No ledger/grant/workflow edits. Next: supply the real federated,
+governed-delivery and contextual-management prerequisites, independently verify
+all marker-positive slices, then execute the full shipped real-PG/provider pack
+and publish exact-head CI/UAT evidence. A passing `--require-admissible` alone
+will not prove those behaviors. Progress: checked 1, certification done 0,
+skipped 0; focused false-positive repair committed; no unexpected check errors.
+
+## Previous handoff (preserved): candidate 1e26e9f12f67ee1eb35cfa480c921ebbc16b6bb9 (job 971e70e37aa64159a7d356f461deb9ee)
 
 ### Frozen scope and independently executed results
 
