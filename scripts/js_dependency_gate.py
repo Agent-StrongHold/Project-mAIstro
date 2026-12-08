@@ -179,7 +179,9 @@ VULNERABILITY_EXCEPTIONS: dict[tuple[str, str], Exception] = {
 # GuardDog scan set against the merged tree and reading the fired
 # (package, rule, version) triples out of the fresh reports. Each added
 # version is one the rule measurably fired on; the shape rationale is
-# unchanged (same package, same rule, patch/minor drift).
+# unchanged (same package, same rule, patch/minor drift). The @types/react
+# tuple was extended the same way for #2686's 19.3.0 -> 19.3.3 dependabot
+# bump, against a fresh single-package scan (see that entry's comment).
 #
 # The vite 8.3.8 -> 8.4.0 bump (#2696) was read the same way, against
 # `guarddog npm scan vite -v 8.4.0 --no-sandbox --output-format json`, with the
@@ -205,12 +207,28 @@ VULNERABILITY_EXCEPTIONS: dict[tuple[str, str], Exception] = {
 GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
     ("@types/react", "threat-npm-http-dependency"): Exception(
         reason=(
-            "The DefinitelyTyped stub's package.json carries the types "
-            "repository URL (a documentation link in the publisher's "
-            "template), which the http-dependency heuristic reads as an "
-            "installable source. No dependency is fetched from it."
+            "The DefinitelyTyped stub's published package.json carries plain "
+            "non-TLS documentation links in its publisher template — the "
+            "measured match is a contributors[] entry, "
+            '"url": "www.assuresign.com" (plain-http scheme omitted here; '
+            "no TLS) at react/package.json:14 — "
+            "which the http-dependency heuristic reads as an installable "
+            "source. The manifest declares no http/git dependency (only "
+            "`csstype: ^3.2.2`) and empty `scripts`, so nothing is fetched "
+            "from it."
         ),
         expires="2027-11-04",
+        # 19.3.3 re-reviewed for #2686 (Dependabot patch bump of the canvas
+        # frontend's devDependency). guarddog 3.2.0, `npm scan @types/react
+        # -v <version> --no-sandbox --output-format json`: 19.2.14, 19.3.0 and
+        # 19.3.3 each report issues=1, and the single finding is byte-identical
+        # across all three — same rule (threat-npm-http-dependency), same
+        # location (react/package.json:14), same match. No threat-*/metadata
+        # rule fires on 19.3.3, its dist.integrity matches the lockfile entry,
+        # and `scripts` stays empty (no new install hook). Same false-positive
+        # shape on patch drift, so the reviewed-version tuple is extended
+        # rather than a new exception opened.
+        #
         # 19.3.3 re-reviewed in the #2688 bump: the types repository URL is
         # still the same publisher-template documentation link; the lockfile
         # integrity equals the registry digest for 19.3.3.

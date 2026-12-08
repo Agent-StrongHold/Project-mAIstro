@@ -89,6 +89,15 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/factory/dependency_gates.py",
         "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
         "packages/maistro-core/src/maistro/factory/verdicts.py",
+        # Referral paid-membership qualification contract leaf (#2718, M7-B6):
+        # the deterministic evaluator over authoritative billing events ships
+        # first; the runtime consumers are separately reviewed lanes (attribution
+        # #2717, settlement #2723) that import it through `maistro.referral`.
+        # Classified per the #1893/#2625 inactive-contract-leaf precedent;
+        # classification keeps the source universe honest without expanding the
+        # reachability ratchet baseline.
+        "packages/maistro-core/src/maistro/referral/__init__.py",
+        "packages/maistro-core/src/maistro/referral/qualification.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",
