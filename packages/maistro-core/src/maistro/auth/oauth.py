@@ -105,6 +105,15 @@ class OAuthProviderConfig:
     jwks_url: str | None = None
     userinfo_url: str | None = None
     issuer: str | None = None
+    # Documented alternate spellings of ``issuer`` that a real provider may
+    # sign tokens with (Google issues id_tokens under both
+    # "https://accounts.google.com" and "accounts.google.com"). Every
+    # admitted value is verified in the cryptographic path (PyJWT issuer check)
+    # and again in the claim checks below; anything outside
+    # ``issuer + extra_issuers`` still fails closed. ``issuer`` remains the
+    # canonical form identities normalize to. Empty by default: a provider
+    # without aliases verifies exactly as before.
+    extra_issuers: tuple[str, ...] = ()
     scopes: tuple[str, ...] = ("openid", "profile", "email")
     require_id_token: bool = False
 
@@ -193,6 +202,18 @@ class InMemoryStateStore:
         return entry
 
 
+def _admitted_issuers(config: OAuthProviderConfig) -> tuple[str, ...] | None:
+    """Every ``iss`` value this config admits, or ``None`` to skip issuer checks.
+
+    ``config.issuer`` stays the canonical form; ``extra_issuers`` adds the
+    provider's documented alternate spellings so a real provider token is not
+    rejected by generic validation before the specialization canonicalizes it.
+    """
+    if config.issuer is None:
+        return None
+    return (config.issuer, *config.extra_issuers)
+
+
 def _validate_oidc_claims(
     claims: dict[str, Any],
     config: OAuthProviderConfig,
@@ -200,9 +221,10 @@ def _validate_oidc_claims(
     now: float,
 ) -> None:
     """Issuer / audience / expiry / nonce checks shared by both verifiers."""
-    if config.issuer is not None and claims.get("iss") != config.issuer:
+    admitted = _admitted_issuers(config)
+    if admitted is not None and claims.get("iss") not in admitted:
         raise OAuthTokenValidationError(
-            f"id_token issuer mismatch: expected {config.issuer!r}, got {claims.get('iss')!r}"
+            f"id_token issuer mismatch: expected one of {admitted!r}, got {claims.get('iss')!r}"
         )
     aud = claims.get("aud")
     audiences = aud if isinstance(aud, list) else [aud]
@@ -274,12 +296,15 @@ class JWKSIdTokenVerifier:
                     break
             if key is None:
                 raise OAuthTokenValidationError("no matching JWKS key for id_token")
+            # PyJWT admits a Container[str] issuer: the token must carry one
+            # of the admitted ``iss`` values, so alternate spellings are still
+            # verified, never skipped.
             claims: dict[str, Any] = pyjwt.decode(
                 id_token,
                 key=key,
                 algorithms=["RS256", "ES256", "PS256"],
                 audience=config.client_id,
-                issuer=config.issuer,
+                issuer=_admitted_issuers(config),
                 options={
                     "verify_iss": config.issuer is not None,
                     "require": ["aud", "exp", "sub"],
