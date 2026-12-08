@@ -1,6 +1,80 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (job 00356c1a3b6c4d5ab98d5a318efdc304)
+## Current handoff: candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (lane head f67ad76542, verifier/writer job 5f9f664e98ff4244bfda7b396f2db94d)
+
+### Scope, sync check and fresh re-verification
+
+Only #2724 was processed. The worktree entered clean at the assigned head
+`f67ad7654205b89843d5ee446abb163ab12a6036`; every prior commit, repair, test and
+handoff below is preserved. The supplied job directory contained **no driver
+`check-*.log` files** (manifest `checks: []`); every result in this section was
+executed fresh by this worker at the lane head.
+
+The previous BLOCKED was **not** a develop sync conflict and did not move: a
+fresh `git fetch origin develop` shows `origin/develop` still at
+`1b989adf31feb4e4420a410d6edbe161f629254b` — exactly this lane's declared base,
+already merged as `fe6e8e84fb` — so the lane is 27 ahead / 0 behind. The
+upstream merge-queue branch for A2 (`gh-readonly-queue/develop/pr-2742-1b989adf31…`)
+still exists, but A2 (#2706/PR #2742), A5 (#2707/PR #2747) and A9 (#2722/PR #2738)
+are **not** in develop and their owning issues were all `state=open` in the
+2026-12-08T16:33Z dispatch snapshot. An unchanged-prerequisite retry cannot
+alter this result.
+
+### Executed validation at the lane head
+
+| Command (all `uv run`) | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; **BLOCKED, admissible=false, landed=6/9 missing=A2,A5,A9**, sha `f67ad76542…`, no ledger problems |
+| same gate, `--require-admissible` | expected exit 1: `#2724 BLOCKED at f67ad76542…: landed=6/9 missing=A2,A5,A9` |
+| `pytest tests/test_external_interaction_certification.py -q` | 90 passed (re-run again after the ledger repair below: 90 passed) |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | 858 passed, 76 skipped, 4 xfailed (skips/xfails excluded from positive evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | 74 passed, 5100 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | 39 passed |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7,827 files) |
+| `check-suite-inventory.py --suite tests/` / `check-doc-links.py` / `check-merge-markers.py` | PASS / PASS / PASS |
+
+### Repairs made this round
+
+1. **Ledger accuracy repair (the only tree change).** The `waiting_on` rows in
+   `docs/testing/issue-2724-certification-evidence.json` still described the
+   pre-correction state at `1e26e9f12f` (7/9 landed, AC1 blocked only by A5;
+   AC2/DOD listed A5/A9 but not A2). That state was invalidated by
+   `3ca5c09347` (do not count header-string non-member prose as A2 federated
+   identity). The rows now state the corrected 6/9 reality at `fe6e8e84fb`:
+   AC1/AC2/DOD name `#2706` alongside `#2707`/`#2722`, DOD's stale "gate reports
+   missing=A5,A9" claim is fixed, AC3/AC4 carry the fresh re-run numbers and
+   candidate SHA. `exit_ready` stays `false`, `claims` stay `{}`, no gate,
+   workflow, grant or ledger authorization was changed; the 90-test
+   certification suite and the gate's own `verify_ledger` pass on the refresh.
+2. **Production-defect re-confirmation at this head (read-only).**
+   `packages/maistro-server/src/maistro_server/api/interactions.py` binds
+   `x_external_identity` as a plain self-asserted `Header()` on both external
+   routes (no IdP/session verification — the A2 gap), and
+   `packages/maistro-server/src/maistro_server/main.py:798` ships
+   `InMemoryInteractionInviteStore()` at startup (pending invites lost on
+   restart/second replica — pending the durable slice). Both are honestly
+   documented in-code as pending upstream slices; neither is repairable from
+   this certification lane without taking over the missing prerequisites.
+
+No tests were added or removed by this round, so no new inventory note is
+needed. No ledger authorization, grant or workflow edit was made.
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED / BLOCKED** at `fe6e8e84fb` (fresh gate + code inspection): prerequisites A2/A5 unlanded; shipped routes authenticate self-asserted headers and ride the in-memory invite store; no real-PG/provider multi-replica lifecycle executed. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED**: A2 has no shipped surface and no source implementation once the prose marker was removed (3ca5c09347); A5/A9 unmerged upstream; the adversarial matrix cannot be executed against shipped composition, and in-memory-store evidence is forbidden. |
+| AC3: preserve internal HITL regression | **VERIFIED at the lane head:** 858 durable-run, 74 member-HITL and 39 approval-pin/fail-closed tests passed, plus 139 CI-wiring tests; skips/xfails/deselections excluded from positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested SHA `fe6e8e84fb53e6bdc41d96c6e191bb8441353773` (lane head `f67ad7654205b89843d5ee446abb163ab12a6036`) published above with fresh executions. Hosted CI/UAT, deployed email and Entra/Google provider certification **UNVERIFIED** (no GitHub mutations permitted from this lane). |
+| Definition of done | **BLOCKED.** Prerequisite production composition incomplete (6/9; A2/A5/A9 open upstream). No competing scheduler, store, event, settlement or authorization authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged. |
+
+Next: re-admit only when A2, A5 and A9 land upstream (gate `--require-admissible`
+exit 0 at a resolved candidate), then execute the shipped real-PG/provider
+positive/adversarial pack and publish exact-head CI/UAT evidence.
+
+## Previous handoff (preserved): candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (job 00356c1a3b6c4d5ab98d5a318efdc304)
 
 ### Scope, sync and fresh verification
 
