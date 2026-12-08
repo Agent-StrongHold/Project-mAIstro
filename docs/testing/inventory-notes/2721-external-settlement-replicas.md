@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +10
+  packages/maistro-core/tests: +12
 ---
 # 2721-external-settlement-replicas
 
@@ -94,19 +94,17 @@ pytest plugin), so they are non-vacuous proofs of the guard, not fixtures
 that pin the accepted value.
 
 `packages/maistro-core/tests/graph/durable_runs/test_mixed_frontier_independence.py`
-(+1, strict xfail) — AC3 confirmed gap reproduction. The strong form of
-"independent branches proceed" (an independent compute branch completing
-beside an externally paused sibling in one frontier) is not reachable: the
-canonical pause checkpoint shrinks `active_node_ids` to paused-only without
-committing the completed sibling, violating the latest-TraversalCommit-
-frontier invariant (`graph/durable_runs/types.py:222-226`) and raising a
-ValidationError. Reproduced on InMemory and PG alike. Kept as a strict xfail
-so the gap stays executable evidence; the fix is a dedicated authoritative-
-fold change (commit the completed subset with `resulting_frontier` = the
-paused frontier), recorded for deep review rather than performed as a
-settlement-seam repair. The uniform-pause frontier (`test_frontier_hitl.py`)
+(+1, strict xfail) — AC3 gap reproduction, later **superseded by the fix in
+the next section** (the same test now passes unmarked, plus two companions).
+When recorded, the strong form of "independent branches proceed" (an
+independent compute branch completing beside an externally paused sibling in
+one frontier) was not reachable: the canonical pause checkpoint shrinks
+`active_node_ids` to paused-only without committing the completed sibling,
+violating the latest-TraversalCommit-frontier invariant
+(`graph/durable_runs/types.py`) and raising a ValidationError. Reproduced on
+InMemory and PG alike. The uniform-pause frontier (`test_frontier_hitl.py`)
 and the all-compute concurrent fan-out (`test_frontier_execution.py`) remain
-the reachable AC3 evidence at this SHA.
+the other reachable AC3 evidence at this SHA.
 
 Scoped out of this round (dependency-blocked, not settlement-seam repairs):
 the typed external-interaction response + signed-assurance contract belongs
@@ -122,3 +120,76 @@ Validation (live migrated PostgreSQL `maistro_test_2721`, alembic 075):
   93 passed, 0 skipped (all 8 replica tests executed).
 - `pytest test_mixed_frontier_independence.py` — 1 xfailed (documented gap).
 - Negative proof: receipt guard no-op'd → the 2 new AC5 tests fail.
+
+## Repair round 2 (AC3 mixed-frontier fix: independent branches proceed)
+
+The deep-review block on the AC3 gap was resolved in the authoritative fold
+itself — the dedicated change the xfail note called for, not a
+settlement-seam workaround.
+
+Production change:
+
+- `packages/maistro-core/src/maistro/graph/durable_runs/authoritative_fold.py`
+  — new `_commit_parked_frontier`: when one frontier member completes while
+  a sibling parks on an external interaction, the completed subset is
+  accepted and committed in the *same* durable checkpoint that parks the
+  paused members. One `TraversalCommit` whose resulting frontier is the
+  parked frontier (routed successors deferred until the pause settles),
+  built with `TraversalCommit.from_transition` over the exact pre-fold state
+  and bridged through a `TraversalCheckpoint` when a recovery claim
+  intervened — the same chain contract as an advancing commit, so
+  settlement/resume walks link onto it without a second authority.
+- `packages/maistro-core/src/maistro/graph/durable_runs/executor.py` — the
+  parked-state construction (`_paused_frontier_state`) is extracted from
+  `_checkpoint_paused_frontier` so the pure-pause path and the new mixed
+  path build one parked-state contract; the pure-pause path (uniform pause,
+  every frontier member parking) is byte-for-byte the same behavior.
+
+`test_mixed_frontier_independence.py` is now three positive proofs on the
+real durable executor (`run_durable_graph` /
+`store.submit_external_result` / `resume_durable_graph`):
+
+- `test_independent_compute_branch_proceeds_beside_an_external_pause` — the
+  former strict-xfail reproduction, unmarked: run parks WAITING, the compute
+  sibling is durably COMPLETED with an accepted outcome and its own
+  TraversalCommit whose resulting frontier is the parked frontier. The
+  pre-fix failure is the recorded strict-xfail run at 968c560 (same
+  assertions, ValidationError from the latest-commit-frontier invariant);
+  post-fix it XPASSed under the strict marker before the marker was removed.
+- `test_settled_external_pause_continues_mixed_frontier_to_completion` —
+  settlement through the canonical seam continues the mixed run to
+  COMPLETED exactly once; the parked commit keeps its identity and the
+  chain grows through it without rewriting history. Pre-fix this test
+  cannot pass for a stronger reason: the run never reached WAITING (it
+  FAILED at the mixed fold), so no settlement was possible.
+- `test_mixed_frontier_fanin_defers_until_pause_settles` — a fan-in fed by
+  both branches defers while one branch parks (no join NodeRun exists yet)
+  and executes exactly once after settlement, with both branches' outputs
+  (`answered+computed`) — the completed branch's committed result survives
+  the park and reaches the join.
+
+Known residual (pre-existing, out of scope for the settlement seam): a
+*retryable* failure mixed with a pause in one frontier (`_fold_failures`)
+re-queues the retry without parking the paused sibling; the exhausted
+failure path terminalizes the Run and settles the paused sibling visibly
+(probed: run FAILED, wait CANCELLED). A retry requires an explicit node
+retries policy (`_visit_budget`), so the corner is policy-gated; recorded
+here so the work is not lost. Scoped out as before: typed external-interaction
+response + signed assurance (slices 1-2, #2705/#2706/#2712 open);
+atomic-settlement posture remains the ADR-082826-d9f5 continuation-first +
+spine-mirror + reconcile-backstop design.
+
+Validation (live migrated PostgreSQL, dedicated pgvector/pg18 container,
+alembic head 075):
+
+- `pytest test_pg_external_settlement_replicas.py test_hitl_settlement.py
+  test_mixed_frontier_independence.py` (PG DSN set) — 96 passed, 0 skipped.
+- `pytest packages/maistro-core/tests/graph/durable_runs
+  packages/maistro-core/tests/persistence/test_schedule_winner_crash.py`
+  (PG DSN set) — 942 passed, 4 xfailed, 0 skipped.
+- `pytest packages/maistro-core/tests/runs
+  packages/hive-conductor/backend/tests/test_hitl_door.py` (PG DSN set) —
+  2146 passed, 4 skipped.
+- `ruff check .` / `ruff format --check .` — clean; `mypy --strict
+  packages/maistro-core/src` — Success (882 files); vulture gate exit 0
+  (1201 identities, no ledger amendment needed).
