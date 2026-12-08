@@ -266,12 +266,14 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop 1b989adf31 -- "
+        "Issue #2726 B8 certification is INCOMPLETE at develop 8f3cf4fde -- "
         "B3 (#2725), B6 (#2718), D2 (#2709), B5 (#2717, PR #2732), the D3 "
-        "record (#2710, ADR-120826-d3e5, Proposed), B1 (#2714, PR #2741) and "
-        "the D4 record (#2711, ADR-120826-2711, Proposed, PR #2745) have "
-        "landed, but B4 (#2716), B7 (#2723), the B2 migration (#2715) and D1 "
-        "(#2708) have not. D2/D3/D4 records are Proposed, not ratified. "
+        "record (#2710, ADR-120826-d3e5, Proposed), B1 (#2714, PR #2741), "
+        "the D4 record (#2711, ADR-120826-2711, Proposed, PR #2745) and A2 "
+        "(#2742, Google OIDC external principals -- auth-only, no commercial "
+        "surface) have landed, but B4 (#2716), B7 (#2723), the B2 migration "
+        "(#2715) and D1 (#2708) have not. D2/D3/D4 records are Proposed, not "
+        "ratified. "
         "Remove this xfail marker once the production gaps close and all "
         "four decisions are Accepted."
     ),
