@@ -1,6 +1,81 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current writer handoff: HTTP acceptance failure after supplied A3 integration
+## Writer handoff 2026-12-08 (job `8daee849c99e4545a0b5027453481719`): supplied B7 base merged, verdict unchanged
+
+Only issue #2724 was processed. Starting HEAD `46509e23a27f766b3b02824ac6b65300f8670b70`
+(clean; prior round's committed certification report). The supplied develop base
+`e748ee95ec0aec5fd649c59c42771c2e346dacf0` ([M7][B7] #2728 referral credits, one
+commit on top of the previously merged A3 base `8e65d01626`) was merged locally,
+conflict-free (merge commit `6526e22225fe186ad6a6ffa8043fc9d79e2eb6a7`, the exact
+candidate SHA for everything below). No fetch, rebase or GitHub mutation. All
+earlier lane artifacts preserved; the previous handoff section below is intact.
+
+**The verdict stays BLOCKED, and the two blockers are unchanged at the new SHA:**
+
+1. **Prerequisite A9 (#2722) is still absent.** The CI-exact preflight reports
+   `landed=8/9 missing=A9` at `6526e22225` (report exit 0, strict `--gate` exit 1).
+   The dispatch snapshot supplied with this job confirms upstream state: issue
+   #2722 open, its implementing PR #2738 open (WIP), and the captured develop tip
+   is B7 — not A9. A10's own definition of done forbids certifying by building the
+   missing prerequisite here: "no parallel authority or M1 scope expansion"
+   (upstream #2738 owns the A9 slice; implementing it in this lane would be a
+   second, competing implementation).
+2. **The reachable HTTP boundary still fails the forwarded-link and unsigned-settlement
+   negatives.** The prior round's job-local probe
+   (`/home/dev/maistro/jobs/65edc29dbeb546168d18948ebfa07882/probe-forwarded-link.py`,
+   re-executed unchanged this round with the exact `pyproject.toml` pytest
+   `pythonpath`) drove the shipped `maistro_server.main.app` at the new merged
+   HEAD and again got **view HTTP 200 / settle HTTP 201** for a forwarded-token
+   holder supplying only `X-External-Identity`, with no OIDC exchange, approval
+   evidence or member session; its refusal assertion fails, exit 1
+   (`check-forwarded-link-resolved.log`). Source unchanged on the relevant lines:
+   self-asserted identity at `packages/maistro-server/src/maistro_server/api/interactions.py:353-357`,
+   process-local in-memory invites wired at `packages/maistro-server/src/maistro_server/main.py:798`.
+   The merged A3 assurance policy passes its own suite (66 tests, below) but is
+   not composed into this HTTP path.
+
+### Executed validation at `6526e22225fe186ad6a6ffa8043fc9d79e2eb6a7`
+
+All commands `uv run` from the worktree; logs are job-local
+`/home/dev/maistro/jobs/8daee849c99e4545a0b5027453481719/check-*.log`. Real-PG
+suites used the lane database `maistro_test_2721` (container `maistro-test-2721-pg`,
+port 5434), re-verified this round at migration head **076 = tree head 076**
+(`check-postgres-schema.log`); PG leg env vars set explicitly
+(`MAISTRO_TEST_PG_DSN`, `MAISTRO_TEST_DATABASE_URL`, `MAISTRO_REQUIRE_PG_LEGS=1`)
+so no skip can masquerade as evidence.
+
+| Command after `uv run` | Observed result | Log |
+| --- | --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; BLOCKED, landed 8/9, missing A9 | `check-certification-report.log` |
+| same, `--gate` | exit 1 (certification refused) | `check-certification-strict.log` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 109 passed | `check-certification-tests.log` |
+| forwarded-token probe (AC1/AC2 negative) | **FAIL, exit 1**: view 200, settle 201 | `check-forwarded-link-resolved.log` |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs` | **12 passed, 0 skipped**, real PG | `check-pg-external-settlement.log` |
+| `pytest packages/maistro-core/tests/conformance/test_approval_store_conformance.py -x -q -rs` (PG legs required) | **38 passed, 0 skipped** | `check-pg-approval-conformance-resolved.log` |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 954 passed, 76 skipped, 4 xfailed | `check-durable-hitl.log` |
+| `pytest packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py -x -q` | 66 passed | `check-assurance-policy.log` |
+| `pytest ... test_durable_hitl_approval.py ... test_human_verdict_fail_closed.py -x -q` | 39 passed | `check-approval-pin.log` |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 89 passed, 5215 deselected | `check-member-hitl.log` |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 31 passed | `check-gateway.log` |
+| `pytest packages/maistro-canvas/tests/test_publishing.py -x -q` | 28 passed | `check-canvas-publishing.log` |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7879 files) | `check-lint.log`, `check-format.log` |
+| CI-exact `python scripts/check-suite-inventory.py` | ok: 21 suites match | `check-inventory.log` |
+| `python scripts/check-doc-links.py` / `check-merge-markers.py` | PASS / PASS | `check-doc-links.log`, `check-merge-markers.log` |
+
+No test was added or changed this round (merge + re-measurement only), so no
+inventory-note delta is required; the CI-exact inventory gate passing confirms it.
+
+### What would unblock the next round
+
+- A9 (#2722, upstream PR #2738) landing in develop, then re-syncing this lane.
+- The gateway composition consuming verified federated identity (A2's
+  `authenticate_external_principal` still has zero production consumers) and the
+  durable invitation/settlement stores replacing the process-local wiring — those
+  are A2/A4/A8 owners' composition fixes, not A10 scope.
+- Hosted CI/UAT evidence remains UNVERIFIED from this lane (no GitHub mutations
+  permitted); local logs are not CI/UAT evidence.
+
+## Previous writer handoff: HTTP acceptance failure after supplied A3 integration
 
 Job `65edc29dbeb546168d18948ebfa07882`; only issue #2724 was processed.
 Starting HEAD: `412c3f7a053568ee2b747f8774960866de120804` (clean).
