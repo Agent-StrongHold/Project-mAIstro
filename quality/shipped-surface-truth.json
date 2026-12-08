@@ -155,6 +155,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/auth.py",
       "method": "POST",
+      "route": "/oauth/{provider}/convert",
+      "handler": "convert_external_principal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "explicit progressive conversion (M7/B1 #2714): consents, through a server-held single-use ticket the unlinked callback issued, to a role=user account for the verified identity; admitted by the durable registration policy",
+      "effect_owner": "pending-conversion ticket store + username claim registry + durable identity-link store + default Workspace authority + hive session/user stores + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/auth.py",
+      "method": "POST",
       "route": "/oauth/{provider}/link/start",
       "handler": "oauth_link_start",
       "disposition": "domain-state",
