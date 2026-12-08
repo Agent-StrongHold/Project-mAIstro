@@ -1,6 +1,77 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 36e3641868f068e9fa4115365ae89e6015e4c849 (job 3f94b2e8fa074430afdc8e67a7068a0d)
+## Current handoff: candidate 5f9a201bc5734aa5787ac62928461174e1392930 (job da45273e20624ca59d7f1f8c527526f2)
+
+### Frozen scope and independently executed results
+
+Only #2724 was processed. Incoming worktree was clean at the assigned head
+`5f9a201bc5734aa5787ac62928461174e1392930`; all earlier commits, the gate, the
+evidence ledger, the test suite and every prior handoff below are preserved.
+The prior round's BLOCKED verdict was not assumed: this round re-derived it at
+the same HEAD with fresh executions. The assigned job directory contained no
+driver `check-*.log` files at entry; this round wrote its own logs to
+`/home/dev/maistro/jobs/da45273e20624ca59d7f1f8c527526f2/checks/`.
+
+The develop base `eba7d05afdc5572684f22e8c0644359661a337fa` (= local
+`origin/develop`) is still not an ancestor of the candidate; its sole delta is
+the #2733 referral-credit ADR and ADR-index update, unrelated to external
+interaction. The prior block was again confirmed **not** to be a develop sync
+conflict, so no base merge was performed (same recorded assumption as the
+previous handoff: do not fold unrelated develop work into a blocked exit-gate
+lane). The dispatch snapshot (captured 2026-12-08T14:16Z) shows all nine
+prerequisite issues still `state=open`: #2705, #2706, #2707, #2712, #2713,
+#2719, #2720, #2721, #2722.
+
+| Executed command (all `uv run`) | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict BLOCKED at this exact SHA; landed=0/9, all nine surfaces `absent`; AC1/AC2/AC4/DOD BLOCKED, AC3 EXECUTABLE |
+| same, `--require-admissible` | exit 1 as designed (`landed=0/9 missing=A1..A9`) |
+| same, `--gate` | exit 1 as designed (ledger honestly records `exit_ready: false`, so the CI step itself still passes) |
+| `pytest tests/test_external_interaction_certification.py -q` | 85 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | 74 passed, 5075 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | 39 passed |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | 858 passed, 76 skipped, 4 xfailed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7806 files) |
+| `python scripts/check-doc-links.py` / `check-merge-markers.py` / `check-suite-inventory.py --suite tests/` | PASS / PASS / PASS (1 suite matches recorded inventory) |
+
+### Independent composition corroboration (not the gate's own detectors)
+
+An OpenAPI probe importing both product apps exactly as the suite does resolved
+**149 maistro-server paths and 282 hive-conductor paths; zero paths name an
+interaction**, and the only invitation route is `/v1/auth/registration/invitations`
+(member account registration, not an external interaction invitation). A
+separate grep over `packages/*/src` and hive-conductor `backend/services` +
+`backend/routes` (non-test) for `external[_ -]?interaction`, `InteractionKind`,
+`ExternalPrincipal`, `interaction[_ -]?gateway`, `settle[_ -]?external`
+returned **zero files**. The 0/9 prerequisite absence is a composition fact,
+not a detector artifact.
+
+Referenced ADRs all resolve (`docs/adr/ADR-081426-1f7c`, `ADR-082826-d9f5`,
+`ADR-083026-6c72`, `ADR-090726-9a4e`, `ADR-120326-b51e`) and
+[the slice plan](../planning/epic-2703-slices.md) still scopes A10 as
+ certification-only, dependent on all nine slices ("A10 needs all nine").
+No tests were added or removed, so no inventory delta is needed. No ledger,
+grant or workflow edit was made.
+
+### Acceptance disposition and handoff
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account; independent branches; restart/replay/race; revoked/forwarded links | **UNVERIFIED / BLOCKED:** independently reconfirmed — no shipped external lifecycle exists at this SHA to exercise. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED:** absent production target; the adversarial matrix cannot be executed. |
+| AC3: preserve internal HITL regression | **VERIFIED at this exact SHA:** 858 durable-run, 74 member-HITL and 39 approval/verdict tests passed (fresh executions above). |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested SHA published above and re-run by the gate at `5f9a201bc5…`; hosted CI/UAT and deployed email/Entra/Google certification **UNVERIFIED** from this lane (no GitHub mutations permitted). |
+| Definition of done | **BLOCKED:** all nine prerequisite slices unmerged upstream; their owning issues are open in the freshest snapshot. |
+
+Next: re-admit only at a candidate whose composition contains the landed A1–A9
+surfaces (gate `--require-admissible` exit 0), then execute the shipped
+real-PG/provider matrix and attach exact-head CI/UAT evidence. An unchanged-head
+retry cannot resolve a prerequisite blocker. Progress: checked 1, certification
+done 0, skipped 0, unexpected errors 0.
+
+---
+
+## Previous handoff (preserved): candidate 36e3641868f068e9fa4115365ae89e6015e4c849 (job 3f94b2e8fa074430afdc8e67a7068a0d)
 
 ### Frozen scope and independently executed results
 
