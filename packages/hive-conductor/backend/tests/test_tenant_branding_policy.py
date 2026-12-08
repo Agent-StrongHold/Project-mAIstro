@@ -19,8 +19,14 @@ import asyncio
 from typing import Any
 
 import pytest
+from services.tenant_branding import (
+    BrandingDeclarationRejected,
+    apply_branding_declaration,
+    resolve_branding_policy,
+)
 from services.workspace_authority import create_workspace, presentation_store
 
+from maistro.branding.policy import BrandingMode, TenantBrandingDeclaration
 from maistro.graph.definitions import Graph, Node
 from maistro.graph.durable_runs import InMemoryDurableRunStore
 from maistro.graph.execution_state import GraphExecutionState
@@ -467,3 +473,60 @@ def test_the_attention_projection_uses_the_same_policy(admin_client, hitl_store)
     assert evidence, body.json()
     assert "trial_offer" not in evidence[0]
     assert evidence[0][BRANDING_FIELD]["tenant_id"] == ws
+
+
+# --------------------------------------------------------------------------
+# The fail-closed read paths (the ones no route can reach)
+# --------------------------------------------------------------------------
+
+
+def test_a_stored_declaration_the_contract_refuses_resolves_to_standard() -> None:
+    """A record written by anything other than the door still cannot advertise.
+
+    ``TenantBrandingDeclaration`` has no self-validation on purpose, so a
+    standard-mode alias is constructible in-process (an out-of-band write, a
+    later contract tightening). The read path refuses it, falls back to the
+    canonical posture, and keeps the canonical name.
+    """
+    ws, _project = _new_workspace("Acme Studio")
+    presentation = presentation_store().get(ws)
+    assert presentation is not None
+    presentation_store()[ws] = presentation.model_copy(
+        update={
+            "branding": TenantBrandingDeclaration(
+                mode=BrandingMode.STANDARD, display_name="Maistro"
+            )
+        }
+    )
+    policy = asyncio.run(resolve_branding_policy(ws))
+    assert policy.mode is BrandingMode.STANDARD
+    assert policy.tenant_display_name == "Acme Studio"
+    assert policy.allows_promotion_on_restricted_surface is False
+
+
+def test_an_unprintable_canonical_name_resolves_without_a_display_claim() -> None:
+    """Degenerate identity: a name the contract will not print is not printed.
+
+    The Workspace stays resolvable and answerable -- withholding the surface
+    would gate the transaction -- but the block states the id it is scoped to
+    rather than a 200-character string nobody reviewed.
+    """
+    ws, _project = _new_workspace("N" * 200)
+    policy = asyncio.run(resolve_branding_policy(ws))
+    assert policy.tenant_display_name == ws
+    assert policy.mode is BrandingMode.STANDARD
+    assert policy.display_name_is_alias is False
+
+
+def test_a_workspace_that_does_not_exist_still_yields_a_policy() -> None:
+    """No canonical tenant, no claim: the id only, and no promotion either."""
+    policy = asyncio.run(resolve_branding_policy("ws-never-created"))
+    assert policy.tenant_id == "ws-never-created"
+    assert policy.tenant_display_name == "ws-never-created"
+    assert policy.allows_promotion_on_restricted_surface is False
+
+
+def test_declaring_branding_for_an_unknown_workspace_is_refused() -> None:
+    """The write path is the one place a missing tenant is a caller error."""
+    with pytest.raises(BrandingDeclarationRejected):
+        asyncio.run(apply_branding_declaration("ws-never-created", {"mode": "white_label"}))

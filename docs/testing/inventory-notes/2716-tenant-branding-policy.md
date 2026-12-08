@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +80
-  packages/hive-conductor/backend/tests: +27
+  packages/hive-conductor/backend/tests: +31
 ---
 
 # #2716 — tenant branding and promotion policy tests
@@ -49,7 +49,8 @@ would pass while the prohibition was being stepped over.
   value absent (`test_violations_are_reported_by_path_and_not_by_value`), so the
   scrubbed copy cannot reappear in a log a different audience reads.
 - `packages/hive-conductor/backend/tests/test_tenant_branding_policy.py`
-  (**+27**): the same contract over the real HTTP app.
+  (**+31**): the same contract over the real HTTP app, plus the
+  service-level fail-closed paths no route can reach.
   `PUT`/`GET /v1/workspaces/{id}/branding` answers with the *effective* policy
   (so `promotion_on_restricted_surface` is `false` in the API for every mode,
   not just in the renderer), refuses a non-owner, an invisible Workspace, a
