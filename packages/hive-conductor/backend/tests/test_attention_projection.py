@@ -186,6 +186,37 @@ async def test_a_frozen_delivery_block_is_still_disclosed(run_store) -> None:
     assert type(evidence["delivery"]).__name__ == "dict"
 
 
+async def test_a_reviewer_binding_is_disclosed_in_attention_evidence(run_store) -> None:
+    """The pause's reviewer binding rides Attention evidence when present.
+
+    Interaction management (#2722) reads who a pause is bound to from the
+    same canonical metadata Attention already projects — an unbound pause
+    discloses no recipient rather than inventing one.
+    """
+    ws = await _workspace("admin", "Attention reviewer binding")
+    await run_store.create(
+        _paused_record(
+            "attention-bound",
+            workspace_id=ws,
+            extra_metadata={"reviewer_id": "on-call-reviewer"},
+        )
+    )
+    unbound_ws = await _workspace("admin", "Attention unbound")
+    await run_store.create(_paused_record("attention-unbound", workspace_id=unbound_ws))
+
+    bound = await list_attention("admin", ws, now=_NOW)
+    assert bound is not None
+    item = next(entry for entry in bound["items"] if entry["source_id"] == "attention-bound/ask")
+    assert item["evidence"]["recipient"] == {"reviewer_id": "on-call-reviewer"}
+
+    unbound = await list_attention("admin", unbound_ws, now=_NOW)
+    assert unbound is not None
+    item = next(
+        entry for entry in unbound["items"] if entry["source_id"] == "attention-unbound/ask"
+    )
+    assert "recipient" not in item["evidence"]
+
+
 async def test_a_near_deadline_outranks_an_older_undated_question(run_store) -> None:
     ws = await _workspace("admin", "Attention ranking")
     await run_store.create(

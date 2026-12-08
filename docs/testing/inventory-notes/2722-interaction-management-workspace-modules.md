@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/hive-conductor/backend/tests: +37
   packages/maistro-core/tests: +9
 ---
 
@@ -32,7 +32,7 @@ canonical `reassign_hitl` seam:
 
 ## packages/hive-conductor/backend/tests: +19
 
-`tests/test_interactions.py` (13) — the project-scoped interaction projection,
+`tests/test_interactions.py` (26) — the project-scoped interaction projection,
 the idempotent reminder evidence, and stale-binding revocation, driven over
 HTTP against the app's own durable store with both store accessors bound to
 one store (the shared-state property):
@@ -72,12 +72,53 @@ one store (the shared-state property):
   row, so reminders can never be misattributed (repair regressions for the
   reminder authorization gaps found in PR review).
 
-`tests/test_attention_projection.py` (27, +1) — Attention is a read-time
-projection over canonical sources; the added node proves a frozen `delivery`
+`tests/test_interactions.py` (+14, this round) — the refusal and degradation
+faces the diff-coverage gate named at candidate `5febd78`, each driven
+through its production door rather than by calling private helpers where a
+route exists:
+
+- both doors demand the coarse `dags.write` permission before any data is
+  touched (403 for a signed-in, non-elevated principal);
+- membership revoked between the route's precheck and the projection's own
+  re-check answers the same 404 as a missing Workspace, and a caller who was
+  never a member gets None at the service boundary;
+- a remind selector the caller holds no `hitl.inspect` on is authorized, not
+  trusted: 404, no evidence row (with an authorized-caller control);
+- without the canonical graph spine, reminders answer 503 and the read page
+  answers an honest empty 200 — Attention's unavailable-source posture;
+- reassignment of an interaction whose deadline has elapsed is the store's
+  refusal mapped to 409, leaving the binding untouched;
+- a reassignment that loses a concurrent settlement race (the pause consumed
+  between the route's pre-read and the store's write) maps to the one
+  missing-run 404, not a 500;
+- a cancelled interaction projects the delivery evidence and reviewer
+  binding its settled pause retained (with the reassignment provenance the
+  deadlock escape wrote), every action href None;
+- a delivery block without a stated outcome reads `recorded`, never an
+  invented success;
+- the selector-less walk halts at the projection ceiling: the page stays
+  bounded at 200 while the counts disclose exactly one Project's scan of
+  the two authorized ones (order-independent, both past the ceiling);
+- a pause whose persisted deadline is not an ISO timestamp still lists, its
+  deadline degraded to None — a corrupt field must not hide pending work;
+- reminding an unpaused node of a genuinely paused run names nothing (404,
+  no evidence row);
+- corrupt durable shapes degrade field-by-field instead of raising: missing
+  or non-mapping pause projections disclose no metadata, and blank or
+  unparseable reminder stamps parse as None;
+- the resolved history contributes nothing from a store without the
+  recent-Runs projection or whose projection fails, never crosses Workspaces,
+  and a reminder for an unreadable run names nothing.
+
+`tests/test_attention_projection.py` (28, +1 this round) — Attention is a read-time
+projection over canonical sources; one added node proves a frozen `delivery`
 block (durable state freezes nested mappings, and the pending walk
 shallow-copies them) is still disclosed with its delivery status and as a
 plain JSON dict — repair regression for the Attention projection silently
-dropping frozen delivery metadata found in PR review.
+dropping frozen delivery metadata found in PR review — and a second added
+node proves the pause's reviewer binding is disclosed as `recipient`
+evidence while an unbound pause invents none (the interaction-management
+disclosure #2722 reads from the same canonical metadata).
 
 `tests/test_interactions_module_contract.py` (9) — the `core.interactions`
 first-party module contract: registered and project-scoped only (no Home

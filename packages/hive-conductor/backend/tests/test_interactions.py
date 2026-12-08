@@ -763,3 +763,481 @@ async def test_a_reminder_selector_must_name_the_canonical_project(
         assert evidence is not None and evidence["generation"] == 1
     finally:
         _drop_user("selector-holder")
+
+
+async def test_the_read_and_remind_doors_require_the_route_permission(
+    canonical_store, seed, authed_client
+) -> None:
+    """Coarse route gate first: `dags.write` before any data is touched.
+
+    A signed-in principal without the elevated permission gets the same 403
+    on both doors, whatever Workspaces or Projects exist — the disclosure
+    question never even comes up (routes/interactions.py refusals).
+    """
+    ws, project = await seed("inter-perm")
+    read = authed_client.get(f"/v1/workspaces/{ws}/interactions")
+    assert read.status_code == 403
+    assert "dags.write" in read.json()["detail"]
+    remind = authed_client.post(
+        f"/v1/workspaces/{ws}/interactions/inter-perm/ask/remind",
+        params={"project_id": project},
+    )
+    assert remind.status_code == 403
+    assert "dags.write" in remind.json()["detail"]
+
+
+async def test_membership_revoked_between_the_precheck_and_the_walk_returns_404(
+    canonical_store, seed, admin_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The projection re-checks membership; a mid-request revocation is 404.
+
+    The route's precheck passes, then the projection's own `is_member` (the
+    second import site) refuses: `list_interactions` returns None — the
+    fail-closed answer a revoked member shares with a non-member — and the
+    route maps it to the same 404 as a missing Workspace.
+    """
+    import services.interactions as interactions_module
+
+    ws, _project = await seed("inter-revoked")
+
+    async def _revoked(user_id: str, workspace_id: str) -> bool:
+        return False
+
+    monkeypatch.setattr(interactions_module, "is_member", _revoked)
+    body = admin_client.get(f"/v1/workspaces/{ws}/interactions")
+    assert body.status_code == 404
+    assert body.json()["detail"] == "workspace not found"
+
+    # The service boundary answers the same way for a caller who never was
+    # a member — None, indistinguishable from a missing Workspace.
+    assert await interactions_module.list_interactions("stranger", ws) is None
+
+
+async def test_a_remind_selector_the_caller_is_not_authorized_for_is_a_404(
+    canonical_store, seed, admin_client
+) -> None:
+    """An explicit selector is authorized, not trusted (#1110).
+
+    A Workspace member with `dags.write` who names a Project they hold no
+    `hitl.inspect` on gets the same 404 as a missing Workspace, and no
+    evidence row — naming the selector must not turn into a grant.
+    """
+    from services.interactions import reminders_of
+    from services.workspace_authority import canonical_store_for_tests, set_member
+
+    from maistro.projects.scope import ProjectMembership
+
+    ws, project = await seed("inter-remind-unauth")
+    remind_path = f"/v1/workspaces/{ws}/interactions/inter-remind-unauth/ask/remind"
+
+    await set_member(ws, user_id="selector-unauth", role="editor")
+    projects = canonical_store_for_tests().project_store
+    await projects.set_membership(
+        ProjectMembership(
+            workspace_id=ws,
+            project_id=project,
+            principal_id="selector-unauth",
+            denies={"hitl.inspect"},
+        )
+    )
+    caller = _client_for("selector-unauth")
+    try:
+        refused = caller.post(remind_path, params={"project_id": project})
+        assert refused.status_code == 404
+        assert reminders_of(ws, "inter-remind-unauth", "ask") is None
+
+        # Control: the same door admits an authorized caller naming the
+        # same selector, so the refusal above is authorization, not shape.
+        ok = admin_client.post(remind_path, params={"project_id": project})
+        assert ok.status_code == 200, ok.text
+        assert reminders_of(ws, "inter-remind-unauth", "ask") is not None
+    finally:
+        _drop_user("selector-unauth")
+
+
+async def test_without_the_graph_spine_reminders_are_503_and_the_page_is_honestly_empty(
+    canonical_store, seed, admin_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Standalone deployments have no spine; each door degrades its own way.
+
+    The reminder write cannot record evidence without the canonical store,
+    so it answers 503 rather than pretending. The read side is a projection:
+    it discloses an empty page with a 200, exactly like Attention's
+    unavailable-source posture — never a 500.
+    """
+    from services import dag_agents
+    from services.dag_agents import CanonicalGraphUnavailable
+
+    ws, project = await seed("inter-no-spine")
+
+    def _refuse() -> None:
+        raise CanonicalGraphUnavailable("canonical graph execution spine is unavailable")
+
+    monkeypatch.setattr(dag_agents, "get_run_store", _refuse)
+
+    remind = admin_client.post(
+        f"/v1/workspaces/{ws}/interactions/inter-no-spine/ask/remind",
+        params={"project_id": project},
+    )
+    assert remind.status_code == 503
+    assert "canonical execution spine" in remind.json()["detail"]
+
+    page = admin_client.get(f"/v1/workspaces/{ws}/interactions", params={"project_id": project})
+    assert page.status_code == 200
+    assert page.json()["items"] == []
+    assert page.json()["pending_count"] == 0
+
+
+async def test_reassignment_refuses_an_elapsed_deadline_without_moving_the_binding(
+    canonical_store, seed, admin_client
+) -> None:
+    """A deadline that has elapsed is the store's refusal, mapped to 409.
+
+    The node still projects as pending (expiry is the tick's job, not the
+    walk's), so the route reaches the canonical write — and the store's
+    answerable rule refuses: reassignment neither extends a deadline nor
+    revokes a binding whose interaction is already due.
+    """
+    from services.interactions import reminders_of
+
+    ws, _project = await seed(
+        "inter-reassign-expired",
+        reviewer_id="still-bound-reviewer",
+        deadline=datetime.now(UTC) - timedelta(minutes=5),
+    )
+    record = await canonical_store.get("inter-reassign-expired")
+    assert record is not None
+    before = record.graph_state.metadata["pauses"]["ask"]["metadata"]["reviewer_id"]
+
+    refused = admin_client.post(
+        "/v1/hitl/inter-reassign-expired/ask/reassign", json={"reviewer_id": "next-reviewer"}
+    )
+    assert refused.status_code == 409
+
+    after = await canonical_store.get("inter-reassign-expired")
+    assert after is not None
+    binding = after.graph_state.metadata["pauses"]["ask"]["metadata"]
+    assert binding["reviewer_id"] == before == "still-bound-reviewer"
+    assert "reviewer_binding_epoch" not in binding
+    assert reminders_of(ws, "inter-reassign-expired", "ask") is None
+
+
+async def test_reassign_maps_a_lost_settlement_race_to_404(
+    canonical_store, seed, admin_client, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run that settles between the pre-read and the write is 404, not 500.
+
+    The reassign route reads the record, then hands the write to the store;
+    a concurrent answer/cancel can consume the pause in that window (the
+    canonical settlement-crash window #2721 repairs). The loser of the race
+    gets the route's one missing-run answer, and the pause stays settled.
+    """
+
+    async def _lost_race(*args: Any, **kwargs: Any) -> Any:
+        raise KeyError("run settled concurrently")
+
+    monkeypatch.setattr(canonical_store, "reassign_hitl", _lost_race)
+    _ws, _project = await seed("inter-reassign-race", reviewer_id="first-reviewer")
+
+    refused = admin_client.post(
+        "/v1/hitl/inter-reassign-race/ask/reassign", json={"reviewer_id": "second-reviewer"}
+    )
+    assert refused.status_code == 404
+    assert refused.json()["detail"] == "run not found"
+
+    record = await canonical_store.get("inter-reassign-race")
+    assert record is not None
+    assert record.run.status is RunStatus.PAUSED
+
+
+async def test_a_settled_interaction_projects_its_retained_pause_evidence(
+    canonical_store, seed, admin_client
+) -> None:
+    """Cancelled interactions disclose the delivery evidence the pause kept.
+
+    Settlement retains the pause on the record (`hitl_settlements`), so the
+    resolved history projects it with the reviewer binding and delivery
+    block that were true when it settled — without re-opening any door:
+    every action href is None for a settled interaction.
+    """
+    ws, project = await seed(
+        "inter-settled-evidence",
+        reviewer_id="gone-reviewer",
+        extra_pause_metadata={"delivery": {"channel": "email", "status": "sent"}},
+    )
+    # The pause's binding gates its own cancellation; management moves the
+    # binding first (the documented deadlock escape), then settles it.
+    self_rebind = admin_client.post(
+        "/v1/hitl/inter-settled-evidence/ask/reassign", json={"reviewer_id": "admin"}
+    )
+    assert self_rebind.status_code == 200, self_rebind.text
+    cancelled = admin_client.post("/v1/hitl/inter-settled-evidence/ask/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+
+    body = admin_client.get(
+        f"/v1/workspaces/{ws}/interactions", params={"project_id": project}
+    ).json()
+    item = next(
+        entry for entry in body["items"] if entry["interaction_id"] == "inter-settled-evidence/ask"
+    )
+    assert item["status"] == "cancelled"
+    assert item["settled_at"] is not None
+    assert item["deadline"] is None
+    # The retained pause keeps the binding that was true when it settled:
+    # management moved it to the settling actor first, and the evidence
+    # records both the new binding and who it replaced.
+    assert item["recipient"]["reviewer_id"] == "admin"
+    assert item["recipient"]["reviewer_reassigned_from"] == "gone-reviewer"
+    assert item["delivery"] == {"channel": "email", "status": "sent"}
+    assert item["delivery_status"] == "sent"
+    assert item["answer_href"] is None
+    assert item["remind_href"] is None
+    assert item["reassign_href"] is None
+    assert item["cancel_href"] is None
+    assert body["counts_by_status"]["cancelled"] == 1
+
+
+async def test_a_delivery_block_without_a_stated_verdict_is_recorded(
+    canonical_store, seed, admin_client
+) -> None:
+    """A delivery block the channel wrote without an outcome reads `recorded`.
+
+    The projection never invents an outcome: a block that carries channel
+    facts but no status/state/outcome is disclosed verbatim and its status
+    says the delivery was recorded, not that it succeeded.
+    """
+    ws, project = await seed(
+        "inter-delivery-unstated",
+        extra_pause_metadata={"delivery": {"channel": "email", "provider_message_id": "pm-9"}},
+    )
+
+    body = admin_client.get(
+        f"/v1/workspaces/{ws}/interactions", params={"project_id": project}
+    ).json()
+    item = body["items"][0]
+    assert item["delivery"] == {"channel": "email", "provider_message_id": "pm-9"}
+    assert item["delivery_status"] == "recorded"
+
+
+async def test_the_pending_walk_caps_at_the_projection_ceiling(
+    canonical_store, seed, admin_client
+) -> None:
+    """One Workspace cannot grow the page past the projection ceiling.
+
+    The walk stops once a Project's scan has filled `_MAX_INTERACTIONS`
+    items: the page stays bounded, the counts stay honest about what was
+    walked, and the next Project's scan is withheld until the next page —
+    a flooded Workspace cannot starve the responder.
+    """
+    from services.interactions import _MAX_INTERACTIONS
+    from services.project_authority import create_project
+    from services.workspace_authority import canonical_store_for_tests
+
+    ws, root_project = await seed("inter-cap-base")
+    root = await canonical_store_for_tests().project_store.root_for_workspace(ws)
+    for index in range(_MAX_INTERACTIONS + 5):
+        await canonical_store.create(
+            _paused_record(f"inter-cap-root-{index}", workspace_id=ws, project_id=root.project_id)
+        )
+    # A second authorized Project in the same Workspace, also past the
+    # ceiling (the seeded base record brings the root to 206): whichever
+    # Project the walk reaches first fills the ceiling, so the assertion
+    # below is order-independent.
+    child = await create_project(
+        ws, parent_project_id=root_project, name="Cap child", principal_id="admin"
+    )
+    for index in range(_MAX_INTERACTIONS + 6):
+        await canonical_store.create(
+            _paused_record(f"inter-cap-child-{index}", workspace_id=ws, project_id=child.project_id)
+        )
+
+    body = admin_client.get(
+        f"/v1/workspaces/{ws}/interactions",
+        params={"limit": _MAX_INTERACTIONS + 50},
+    ).json()
+    # The page itself is bounded at the ceiling...
+    assert len(body["items"]) == _MAX_INTERACTIONS
+    # ...while the counts disclose exactly one Project's scan — the walk
+    # halted (412 pending interactions exist; 206 were walked).
+    assert body["pending_count"] == _MAX_INTERACTIONS + 6
+    assert body["counts_by_status"]["pending"] == _MAX_INTERACTIONS + 6
+
+
+async def test_a_corrupt_deadline_does_not_break_the_projection(
+    canonical_store, seed, admin_client
+) -> None:
+    """A pause whose persisted deadline is not an ISO timestamp still lists.
+
+    `hitl_deadline` refuses to parse a corrupt `resume_at`; the projection
+    degrades that one field to None and keeps disclosing the interaction —
+    a corrupt deadline must not hide a person's pending work.
+    """
+    from services.workspace_authority import canonical_store_for_tests, create_workspace
+
+    workspace = await create_workspace(
+        creator_user_id="admin",
+        name="Interactions-corrupt-deadline",
+        persona_template_id="default",
+        checklist=[],
+        theme_id="default",
+        voice_tone_override=None,
+    )
+    root = await canonical_store_for_tests().project_store.root_for_workspace(workspace.id)
+    record = _paused_record(
+        "inter-corrupt-deadline", workspace_id=workspace.id, project_id=root.project_id
+    )
+    state = record.graph_state.model_copy(
+        update={
+            "metadata": {
+                **record.graph_state.metadata,
+                "pauses": {
+                    "ask": {
+                        "kind": "hitl",
+                        "metadata": dict(record.graph_state.metadata["pauses"]["ask"]["metadata"]),
+                        "resume_at": "not-a-timestamp",
+                    }
+                },
+            }
+        }
+    )
+    await canonical_store.create(record.model_copy(update={"graph_state": state}))
+
+    body = admin_client.get(
+        f"/v1/workspaces/{workspace.id}/interactions",
+        params={"project_id": root.project_id},
+    ).json()
+    assert [item["interaction_id"] for item in body["items"]] == ["inter-corrupt-deadline/ask"]
+    assert body["items"][0]["deadline"] is None
+
+
+async def test_a_reminder_for_an_unpaused_node_of_a_paused_run_is_404(
+    canonical_store, seed, admin_client
+) -> None:
+    """Reminding a node that holds no human pause names nothing.
+
+    The run is genuinely paused and the caller fully authorized, but node
+    `elsewhere` carries no pause — the reminder door answers the one 404 it
+    answers for settled and foreign targets, and writes no evidence.
+    """
+    from services.interactions import reminders_of
+
+    ws, project = await seed("inter-wrong-node")
+    remind = admin_client.post(
+        f"/v1/workspaces/{ws}/interactions/inter-wrong-node/elsewhere/remind",
+        params={"project_id": project},
+    )
+    assert remind.status_code == 404
+    assert reminders_of(ws, "inter-wrong-node", "elsewhere") is None
+
+
+def test_degraded_pause_and_reminder_evidence_disclose_nothing_and_never_raise() -> None:
+    """Corrupt durable shapes produce honest emptiness, not exceptions.
+
+    `_pause_metadata_of` returns no metadata when the pauses projection or
+    the pause entry itself is not a mapping; `_parse_or_none` returns None
+    for blank and unparseable reminder stamps — so the projection and the
+    dedupe window degrade field-by-field instead of hiding the page.
+    """
+    import services.interactions as interactions_module
+
+    from maistro.graph.execution_state import GraphExecutionState
+
+    base = _paused_record("inter-junk", workspace_id="ws", project_id="p")
+    no_pauses = base.model_copy(
+        update={
+            "graph_state": GraphExecutionState(
+                run_id="inter-junk",
+                active_node_ids=("ask",),
+                blackboard_snapshot={},
+                metadata={"initial_inputs": {}, "hitl_answers": {}},
+            )
+        }
+    )
+    junk_pause = base.model_copy(
+        update={
+            "graph_state": GraphExecutionState(
+                run_id="inter-junk",
+                active_node_ids=("ask",),
+                blackboard_snapshot={},
+                metadata={
+                    "initial_inputs": {},
+                    "hitl_answers": {},
+                    "pauses": {"ask": "not-a-mapping"},
+                },
+            )
+        }
+    )
+    assert interactions_module._pause_metadata_of(no_pauses, "ask") == {}
+    assert interactions_module._pause_metadata_of(junk_pause, "ask") == {}
+    assert interactions_module._parse_or_none("") is None
+    assert interactions_module._parse_or_none("   ") is None
+    assert interactions_module._parse_or_none("not-a-timestamp") is None
+    parsed = interactions_module._parse_or_none("2026-12-08T12:00:00+00:00")
+    assert parsed is not None and parsed.tzinfo is not None
+    naive = interactions_module._parse_or_none("2026-12-08T12:00:00")
+    assert naive is not None and naive.tzinfo is not None
+
+
+async def test_resolved_history_degrades_honestly_and_never_crosses_workspaces(
+    canonical_store, seed
+) -> None:
+    """The resolved window is bounded by what the store can honestly give.
+
+    A store without the recent-Runs projection contributes nothing; a store
+    whose projection fails contributes nothing; a record from another
+    Workspace never enters this Workspace's history — and a reminder for a
+    run the store cannot even read names nothing.
+    """
+    import services.interactions as interactions_module
+
+    from maistro.graph.execution_state import GraphExecutionState
+
+    class ProjectionlessStore:
+        pass
+
+    class FailingStore:
+        def list_for_project(self, project_id: str, *, limit: int) -> list[Any]:
+            raise RuntimeError("projection unavailable")
+
+    class UnreadableStore:
+        async def get(self, run_id: str) -> Any:
+            raise RuntimeError("store read failed")
+
+    def _settled_record(run_id: str, workspace_id: str) -> Any:
+        base = _paused_record(run_id, workspace_id=workspace_id, project_id="p")
+        return base.model_copy(
+            update={
+                "graph_state": GraphExecutionState(
+                    run_id=run_id,
+                    active_node_ids=(),
+                    blackboard_snapshot={},
+                    metadata={
+                        "initial_inputs": {},
+                        "hitl_answers": {},
+                        "hitl_settlements": {
+                            "ask": {
+                                "outcome": "cancelled",
+                                "decided_at": "2026-12-08T12:00:00+00:00",
+                            }
+                        },
+                    },
+                )
+            }
+        )
+
+    ws, _project = await seed("inter-degrade")
+    assert await interactions_module._resolved_records(ProjectionlessStore(), "p") == []
+    assert await interactions_module._resolved_records(FailingStore(), "p") == []
+
+    own = _settled_record("inter-degrade-own", ws)
+    foreign = _settled_record("inter-degrade-foreign", "other-workspace")
+    items = interactions_module._resolved_interactions([foreign, own], ws)
+    assert [item["interaction_id"] for item in items] == ["inter-degrade-own/ask"]
+
+    found = await interactions_module._pending_interaction_or_none(
+        UnreadableStore(),
+        "inter-degrade-own",
+        "ask",
+        workspace_id=ws,
+    )
+    assert found is None
