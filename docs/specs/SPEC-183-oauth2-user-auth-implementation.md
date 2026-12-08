@@ -20,7 +20,12 @@ contracts:
   - behavioral
 tests:
   - packages/maistro-core/tests/auth/test_oauth.py
+  - packages/maistro-core/tests/auth/test_entra.py
+  - packages/maistro-core/tests/auth/test_google.py
   - packages/hive-conductor/backend/tests/test_oauth_product_wiring.py
+  - packages/hive-conductor/backend/tests/test_entra_oauth_wiring.py
+  - packages/hive-conductor/backend/tests/test_entra_product_wiring.py
+  - packages/hive-conductor/backend/tests/test_google_external_principal.py
 layer: Identity
 owners:
   - '@BlakeMatthews-dev'
@@ -70,7 +75,9 @@ Phased PRs to `integration`, TDD throughout. Negative tests (no token on bad inp
 ### Phase 2 — identity linking
 - `IdentityLinkStore` protocol (`resolve(provider, sub)`, `link(...)`) with in-memory default; map `(provider, sub) → HiveUser.id`.
 - Linking rules: known link → that user; no link → explicit account-link while logged in, OR `role="user"` empty-permissions creation **only** if open registration enabled; never auto-create admin.
-- Tests: first-time identity gets no admin/no privileged auto-provision; explicit link resolves to existing user; email is not used as the join key.
+- External principals (non-member interactions): verified OIDC identity may be resolved as a `VerifiedExternalPrincipal` (provider + stable subject + contact metadata) without creating a Hive account, identity link, Workspace membership, admin, or session. This is interaction-scoped identity evidence only.
+- Stable identity keys: Entra uses immutable `(tid, oid)`; Google uses immutable `(iss, sub)`. Email is mutable contact metadata and MUST NOT be used as identity key or recipient binding.
+- Tests: first-time identity gets no admin/no privileged auto-provision; explicit link resolves to existing user; email is not used as the join key; unknown external identity yields no account/member/admin creation.
 
 ### Phase 3 — hive-conductor routes + middleware
 - Add exact `/v1/auth/oauth/{provider}/start` and `/v1/auth/oauth/{provider}/callback`
