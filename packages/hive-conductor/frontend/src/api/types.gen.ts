@@ -369,6 +369,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/oauth/{provider}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert External Principal
+         * @description Explicit progressive account conversion for an external principal.
+         *
+         *     Consents to a new isolated account for the identity a callback verified
+         *     and held server-side (M7/B1 #2714). The request proves both halves of the
+         *     browser binding — the ticket in the body and the same value in the HttpOnly
+         *     cookie the callback set — and admission is the durable registration
+         *     policy. On success the account is ``role="user"`` with no permissions, the
+         *     identity is linked to it, it owns one isolated personal default Workspace,
+         *     and an ordinary ``hive_session`` is issued. Declining (never calling this)
+         *     leaves the callback's refusal in place and nothing else.
+         */
+        post: operations["convert_external_principal_v1_auth_oauth__provider__convert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/oauth/{provider}/link/start": {
         parameters: {
             query?: never;
@@ -6745,6 +6774,13 @@ export interface components {
             /** Rule Id */
             rule_id: string;
         };
+        /** ConvertExternalPrincipalBody */
+        ConvertExternalPrincipalBody: {
+            /** Invitation Token */
+            invitation_token?: string | null;
+            /** Ticket */
+            ticket: string;
+        };
         /** CreateAgentBody */
         CreateAgentBody: {
             /**
@@ -9605,6 +9641,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_external_principal_v1_auth_oauth__provider__convert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertExternalPrincipalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
