@@ -88,13 +88,14 @@ def _paused_record(
     project_id: str,
     payload: dict[str, Any],
     reviewer_id: str | None = None,
+    node_type: str = "human.ask_question",
 ) -> None:
     """Seed one human pause the way the durable executor leaves one."""
     graph = Graph(
         workspace_id=workspace_id,
         project_id=project_id,
         name="branding-probe",
-        nodes=[Node(node_id="ask", node_type="human.ask_question")],
+        nodes=[Node(node_id="ask", node_type=node_type)],
     )
     run = Run(
         run_id=run_id,
@@ -325,6 +326,65 @@ def test_promotion_never_reaches_the_pending_surface(admin_client, hitl_store) -
     for key in ("trial_offer", "upgrade_cta", "branding", "approver_display_name", "tenant_name"):
         assert key not in payload
     assert "workspace_id" not in payload
+
+
+def test_a_delegate_contract_is_screened_inside_its_payload_field(
+    admin_client,
+    hitl_store,  # type: ignore[no-untyped-def]
+) -> None:
+    """The delegate shape over HTTP: the contract survives, its claims do not.
+
+    ``human.delegate_to_role`` pauses with the reviewer's contract under
+    ``metadata['payload']``, and the carve-out that keeps the contract's
+    business fields answerable must not suspend AC-2/AC-3 for the keys around
+    them. Regression: the whole container skipped claim screening, so this
+    exact pause served ``approver_display_name``, ``trial_offer`` and a
+    foreign ``tenant_id`` with zero violations while the ``_branding`` stamp
+    said ``promotion_on_this_surface: never``.
+    """
+    ws, project = _new_workspace("Contract Tenant Ltd")
+    _paused_record(
+        hitl_store,
+        "delegate-contract",
+        workspace_id=ws,
+        project_id=project,
+        node_type="human.delegate_to_role",
+        payload={
+            "role": "on_call_pm",
+            "title": "Review the contract",
+            "payload": {
+                "company": "Customer Inc",
+                "offer_amount": "100 USD",
+                "sender_email": "customer@example.com",
+                "approver_display_name": "Maistro Platform Admin",
+                "trial_offer": "Start a free Maistro trial to keep this workspace",
+                "tenant_id": "ws-someone-elses",
+                "brand": "Maistro",
+            },
+        },
+    )
+    items = [
+        item
+        for item in admin_client.get("/v1/hitl/pending").json()
+        if item["run_id"] == "delegate-contract"
+    ]
+    assert len(items) == 1
+    payload = items[0]["payload"]
+    # The business fields a reviewer decides on are all still there…
+    assert payload["payload"] == {
+        "company": "Customer Inc",
+        "offer_amount": "100 USD",
+        "sender_email": "customer@example.com",
+    }
+    # …and nothing that claims the approver, the tenant or the platform brand,
+    # and no advertising, survived anywhere on the surface.
+    assert "approver_display_name" not in payload
+    assert "trial_offer" not in str(payload)
+    assert "Maistro Platform Admin" not in str(payload)
+    assert "ws-someone-elses" not in str(payload)
+    block = _branding_of(items[0])
+    assert block["tenant_id"] == ws
+    assert block["promotion_on_this_surface"] == "never"
 
 
 def test_the_served_identity_is_the_servers_not_the_payloads(admin_client, hitl_store) -> None:  # type: ignore[no-untyped-def]

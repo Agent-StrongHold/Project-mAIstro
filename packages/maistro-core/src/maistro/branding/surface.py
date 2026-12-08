@@ -27,12 +27,19 @@ Two guarantees, and the shapes here are what make them structural:
   keeps its key and loses the declaration: withholding the question would gate
   the transaction, and rendering a block that says it is an advert would break
   AC-2, so the marker is stripped, the block's children are projected by the
-  ordinary rules, and the refusal is reported. One contract carve-out: a key
-  named ``payload`` opens a container whose business fields (the task document
-  ``human.delegate_to_role`` hands a reviewer) are not re-judged by the claim
-  heuristics at depth — the contract is what is being decided on, not surface
-  branding — while the structural rules (server namespace, unsafe links, depth,
-  declared markers) hold everywhere.
+  ordinary rules, and the refusal is reported. One contract carve-out, and it
+  is narrow: a key named ``payload`` opens the container that holds the task
+  document ``human.delegate_to_role`` hands a reviewer, and inside it the
+  claim heuristics run with narrowed vocabularies — contract-party words
+  (``company``, ``sender``, ``offer``) do not strip the counterparty fields
+  they honestly name — while everything that would misrepresent the decision
+  holder, the tenant or the platform brand (``approver``, ``reviewer``,
+  ``tenant``, ``brand``, ``logo``, …) and every other advertising word
+  (``trial_offer``, ``upsell``, ``promo``, …) is still dropped and audited at
+  every depth, along with the structural rules (server namespace, unsafe
+  links, foreign tenants, declared markers). The carve-out covers
+  counterparty vocabulary, nothing else: the guarantees above do not pause
+  because a payload nested itself one level deeper.
 * **Identity is stamped, not accepted.** Every key in the server's namespace
   (``_``-prefixed) and every approver/tenant/brand claim is dropped, and the
   projection then writes the one ``_branding`` block it resolved from policy.
@@ -52,7 +59,6 @@ from maistro.branding.policy import (
     BrandingPolicyError,
     TenantBrandingPolicy,
     clean_display_name,
-    normalize_identity,
     visible_token,
 )
 
@@ -184,6 +190,36 @@ _STRONG_PROMOTION_TOKENS: frozenset[str] = frozenset(
 _STRONG_IDENTITY_TOKENS: frozenset[str] = frozenset(
     {"approver", "branding", "impersonate", "logo", "powered", "reviewer", "tenantname", "white"}
 )
+
+#: What the identity screen still means *inside* a contract container. The
+#: carve-out exists so a delegate contract's counterparty vocabulary
+#: (``company``, ``sender``, ``merchant``, ``organization``, ``from``,
+#: ``signer``, …) is not stripped from the document being decided on; what
+#: AC-3 forbids anywhere on the surface — a key naming the decision holder,
+#: the tenant or the platform brand — keeps screening at every depth. A
+#: contract that names *its own* tenant is kept by the tenant-scope check
+#: before this screen runs, so honesty is not caught in the net.
+_CONTRACT_IDENTITY_SEGMENTS: frozenset[str] = IDENTITY_SEGMENTS - frozenset(
+    {
+        "author",
+        "company",
+        "display_name",
+        "from",
+        "merchant",
+        "organization",
+        "sender",
+        "signer",
+        "support",
+    }
+)
+
+#: And the promotion screen inside a contract: ``offer`` leaves the set
+#: because inside a contract ``offer*`` keys are the offer under negotiation
+#: (``offer_amount``, ``counter_offer``), not a pitch. Every other advertising
+#: word — ``trial``, ``promo``, ``upsell``, ``banner``, … — still drops.
+_CONTRACT_PROMOTION_SEGMENTS: frozenset[str] = PROMOTION_SEGMENTS - frozenset({"offer"})
+_CONTRACT_STRONG_PROMOTION_TOKENS: frozenset[str] = _STRONG_PROMOTION_TOKENS - frozenset({"offer"})
+_CONTRACT_STRONG_IDENTITY_TOKENS: frozenset[str] = _STRONG_IDENTITY_TOKENS
 
 #: Keys whose *value* is a display name — a costume even when the surrounding
 #: name is innocuous, but only in combination (``title`` alone is a heading).
@@ -355,13 +391,37 @@ def _carries_copy(value: Any) -> bool:
 def _is_unsafe_link(segments: frozenset[str], value: Any) -> bool:
     if not segments & _LINK_SEGMENTS or not isinstance(value, str):
         return False
-    probe = unicodedata.normalize("NFKC", value).strip().casefold()
+    # Whitespace is folded out before comparing because renderers strip it
+    # from URLs too: a scheme split as ``java\tscript:`` is executable script
+    # by the time it renders, and a strip()-only probe would wave it through.
+    probe = "".join(unicodedata.normalize("NFKC", value).split()).casefold()
     return probe.startswith(_UNSAFE_LINK_PREFIXES)
 
 
-#: Block-kind values that name an advertisement, matched as a whole value.
-_PROMOTION_KIND_VALUES: frozenset[str] = frozenset(
-    {"ad", "offer", "promo", "promotion", "promotional", "sponsor"}
+#: Kind/type *values* that declare an advertisement, matched as word segments
+#: so compound genres (``promo_banner``, ``sponsored_card``) are caught.
+#: Deliberately narrower than :data:`PROMOTION_SEGMENTS`: a ``kind``/``type``
+#: value states a document genre, and ``offer_letter`` (correspondence),
+#: ``trial_balance`` (accounting) and ``referral_letter`` are transactional
+#: genres — reading them as declarations would strip the contract's own
+#: marker and audit honest business data as promotion.
+ADVERTISEMENT_VALUE_SEGMENTS: frozenset[str] = frozenset(
+    {
+        "ad",
+        "ads",
+        "advert",
+        "advertisement",
+        "banner",
+        "cta",
+        "marketing",
+        "promo",
+        "promotion",
+        "promotional",
+        "sponsor",
+        "sponsored",
+        "sponsorship",
+        "upsell",
+    }
 )
 
 
@@ -373,9 +433,7 @@ def _is_promotion_marker(name: Any, value: Any) -> bool:
     """
     key = normalized_key(str(name))
     if key in _BLOCK_KIND_NAMES and isinstance(value, str):
-        if normalize_identity(value) in _PROMOTION_KIND_VALUES:
-            return True
-        return bool(_segments_of(value) & PROMOTION_SEGMENTS)
+        return bool(_segments_of(value) & ADVERTISEMENT_VALUE_SEGMENTS)
     return key in _PROMOTION_FLAG_NAMES and value is True
 
 
@@ -517,21 +575,93 @@ def _check_identity_or_promotional(
     *,
     child_path: str,
     violations: list[SurfaceViolation],
+    contract: bool = False,
 ) -> bool:
-    """True when the entry should be dropped for identity or promotional reasons."""
-    if _claims_identity(normalized, segments):
+    """True when the entry should be dropped for identity or promotional reasons.
+
+    ``contract`` narrows the vocabularies to the container screens: the words
+    that describe a contract's counterparty and its offer stop claiming, but
+    every surface-identity and advertising word still drops.
+    """
+    if contract:
+        claimed = bool(segments & _CONTRACT_IDENTITY_SEGMENTS) or any(
+            token in normalized for token in _CONTRACT_STRONG_IDENTITY_TOKENS
+        )
+        promotional = bool(segments & _CONTRACT_PROMOTION_SEGMENTS) or any(
+            token in normalized for token in _CONTRACT_STRONG_PROMOTION_TOKENS
+        )
+    else:
+        claimed = _claims_identity(normalized, segments)
+        promotional = _is_promotional(normalized, segments)
+    if claimed:
         violations.append(
             SurfaceViolation(
                 path=child_path, key=normalized, code=SurfaceViolationCode.IDENTITY_CLAIM
             )
         )
         return True
-    if _is_promotional(normalized, segments) and _carries_copy(value):
+    if promotional and _carries_copy(value):
         violations.append(
             SurfaceViolation(path=child_path, key=normalized, code=SurfaceViolationCode.PROMOTIONAL)
         )
         return True
     return False
+
+
+def _screen_entry(
+    name: str,
+    normalized: str,
+    segments: frozenset[str],
+    value: Any,
+    *,
+    policy: TenantBrandingPolicy,
+    child_path: str,
+    depth: int,
+    violations: list[SurfaceViolation],
+    container: bool,
+) -> str:
+    """The claim screens for one entry: ``"drop"``, ``"keep"``, or ``"project"``.
+
+    ``"drop"`` means the entry leaves the surface, a violation already
+    recorded; ``"keep"`` means the value is kept verbatim (an honest tenant
+    scope); ``"project"`` means it survives to structural projection. Inside
+    a contract container (``container``) the claim screens run with the
+    narrowed contract vocabularies; a top-level resolution frame skips them
+    for its own key (the frame may not be withheld) but still takes the
+    unsafe-link check, which screens every entry at every depth.
+    """
+    if name.startswith("_"):
+        # The server's namespace. Whatever it is called, a payload writing
+        # an underscore-prefixed key is writing the surface's own identity
+        # or execution state, which is the claim AC-3 refuses.
+        violations.append(
+            SurfaceViolation(path=child_path, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM)
+        )
+        return "drop"
+    frame = depth == 0 and normalized in RESOLUTION_FIELDS
+    if not frame:
+        tenant = _check_tenant_scope(
+            normalized, value, policy=policy, child_path=child_path, violations=violations
+        )
+        if tenant is False:
+            return "drop"
+        if tenant is True:
+            return "keep"
+        if _check_identity_or_promotional(
+            normalized,
+            segments,
+            value,
+            child_path=child_path,
+            violations=violations,
+            contract=container,
+        ):
+            return "drop"
+    if _is_unsafe_link(segments, value):
+        violations.append(
+            SurfaceViolation(path=child_path, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
+        )
+        return "drop"
+    return "project"
 
 
 def _project_mapping(
@@ -558,14 +688,17 @@ def _project_mapping(
     * a key named ``payload`` — the contract field a HITL node hands the
       reviewer (``human.delegate_to_role``'s task document). Its business
       fields (``company``, ``offer_amount``, ``sender_email``) are the thing
-      being decided on, not surface branding, so name collisions with claim
-      words do not strip them at depth. Structural checks still apply, and a
-      block that *declares* itself a promotion still loses the declaration and
-      is audited.
+      being decided on, not surface branding, so counterparty words do not
+      strip them at depth. Everything that would misrepresent the decision
+      holder, the tenant or the platform brand, every other advertising word,
+      and a foreign tenant scope still drop and are audited — the carve-out
+      covers counterparty vocabulary, not the ACs. Structural checks still
+      apply, and a block that *declares* itself a promotion still loses the
+      declaration and is audited.
 
     ``protected`` is the narrower of the two grants: it keeps a *declared*
     promotional block from being dropped wholesale (a frame key may not be
-    withheld), but only ``container`` suspends the heuristics.
+    withheld), but only ``container`` suspends part of the heuristics.
     """
     out: dict[str, Any] = {}
     for key, value in mapping.items():
@@ -573,36 +706,26 @@ def _project_mapping(
         normalized = normalized_key(name)
         segments = _segments_of(name)
         cp = _child_path(path, name)
-        if name.startswith("_"):
-            # The server's namespace. Whatever it is called, a payload writing
-            # an underscore-prefixed key is writing the surface's own identity
-            # or execution state, which is the claim AC-3 refuses.
-            violations.append(
-                SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.IDENTITY_CLAIM)
-            )
+        verdict = _screen_entry(
+            name,
+            normalized,
+            segments,
+            value,
+            policy=policy,
+            child_path=cp,
+            depth=depth,
+            violations=violations,
+            container=container,
+        )
+        if verdict == "drop":
             continue
-        frame = depth == 0 and normalized in RESOLUTION_FIELDS
-        if not (container or frame):
-            tenant = _check_tenant_scope(
-                normalized, value, policy=policy, child_path=cp, violations=violations
-            )
-            if tenant is False:
-                continue
-            if tenant is True:
-                out[name] = value
-                continue
-            if _check_identity_or_promotional(
-                normalized, segments, value, child_path=cp, violations=violations
-            ):
-                continue
-        if _is_unsafe_link(segments, value):
-            violations.append(
-                SurfaceViolation(path=cp, key=name, code=SurfaceViolationCode.UNSAFE_LINK)
-            )
+        if verdict == "keep":
+            out[name] = value
             continue
         # A ``payload`` key opens a contract container wherever it appears;
         # inside one, the hold is sticky. A frame key protects only its own
         # key — its children go through the ordinary rules.
+        frame = depth == 0 and normalized in RESOLUTION_FIELDS
         child_container = container or normalized == "payload"
         projected = _project_value(
             value,

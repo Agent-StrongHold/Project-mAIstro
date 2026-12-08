@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +1
-  packages/maistro-core/tests: +7
+  packages/hive-conductor/backend/tests: +2
+  packages/maistro-core/tests: +12
 ---
 # auto-2716-2716-govern-external-interaction-branding-and-abf1
 
@@ -58,3 +58,57 @@ core suite's projection module from the PR head in isolation):
   66.7% of 6 changed branch arcs, partial at 507/509); re-measured with CI's
   own selection, the diff gate now reports every measured file at or above the
   90%/80% floors.
+
+## Third round — the carve-out itself was the leak (AC-2/AC-3 at depth)
+
+The verifier's probe turned the second round's carve-out against it: because
+the contract container suspended *every* claim screen for its whole sticky
+subtree, a delegate pause could carry its misrepresentation inside the one
+field a reviewer must read. `GET /v1/hitl/pending` served
+`approver_display_name: "Maistro Platform Admin"`, `trial_offer: "Start a free
+Maistro trial…"`, a foreign `tenant_id` and `brand: "Maistro"` from under
+`payload` with **zero** violations while the `_branding` stamp said
+`promotion_on_this_surface: never`. Three narrower defects came with it:
+kind/type *values* were read with the full promotion segments, so honest
+document genres (`trial_balance`, `offer_letter`, `referral_letter`) were
+stripped and audited as adverts; and the unsafe-link probe compared the
+stripped ends of the value, so `java\tscript:` passed.
+
+The repair narrows the carve-out instead of widening the screens around it:
+
+- Inside a contract container the claim screens run with contract
+  vocabularies: counterparty words (`company`, `sender`, `offer`, `merchant`,
+  `from`, …) stop claiming — the second round's legitimate goal — but
+  decision-holder/brand words (`approver`, `reviewer`, `tenant`, `brand`,
+  `logo`, `powered`, …), every other advertising word, and a foreign tenant
+  scope still drop and are audited at every depth. A contract naming its own
+  tenant is still kept verbatim by the scope check.
+- `_is_promotion_marker` reads kind/type values against an advertisement-only
+  vocabulary (`promo_banner`, `sponsored_card` still declare; business genres
+  do not).
+- The unsafe-link probe folds whitespace out before comparing the scheme,
+  matching what renderers do.
+
+`_project_mapping` was split (`_screen_entry`) to keep the Radon gate's
+trusted base intact — no grant was filed; the refactor is behavior-preserving
+(the whole projection suite pins the old semantics and passes unchanged).
+
+New tests, all failing against the pre-fix projector (verified by running the
+core suite's projection module from the PR head in isolation):
+
+- `test_a_delegate_contract_cannot_carry_surface_claims_or_advertising` — the
+  verifier's exact hostile contract: business fields survive, the four claims
+  drop with per-path codes.
+- `test_a_contract_scoped_to_its_own_tenant_keeps_its_scope` — the honest
+  tenant scope is not caught in the narrowed net.
+- `test_a_kind_value_is_a_document_genre_not_a_declaration` — `trial_balance`
+  / `offer_letter` / `referral_letter` arrive whole, zero violations.
+- `test_a_compound_advert_genre_is_still_declared_and_stripped` — the genre
+  narrowing does not open an advert hole.
+- `test_a_link_cannot_hide_its_scheme_in_whitespace` — `java\tscript:` is
+  refused at the top level and inside a contract.
+- Served side, `test_a_delegate_contract_is_screened_inside_its_payload_field`
+  (`packages/hive-conductor/backend/tests/test_tenant_branding_policy.py`):
+  the delegate pause shape (`human.delegate_to_role`) over HTTP — contract
+  fields served, claims absent from the response, `_branding` naming the real
+  tenant.

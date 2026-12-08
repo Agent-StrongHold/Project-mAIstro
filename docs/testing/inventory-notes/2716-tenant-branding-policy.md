@@ -130,3 +130,23 @@ totals recorded above.
 
 - `packages/hive-conductor/frontend/src/api/types.gen.ts` is regenerated
   (`npm run gen:api`) for the two new routes, per #1048.
+
+## Third round — the contract carve-out narrowed to counterparty vocabulary
+
+The second round's delegate-contract carve-out (the `payload` container) was
+itself attackable: it suspended *every* claim screen for the container's
+whole sticky subtree, so the delegate shape served `approver_display_name`,
+`trial_offer` prose, a foreign `tenant_id` and `brand` from inside the
+contract with zero violations — the exact claims the bullets above say are
+always dropped. The carve-out now suspends only the counterparty vocabulary:
+contract-party words (`company`, `sender`, `merchant`, `from`, …) and the
+contract's own `offer*` fields stop claiming inside a container, while
+decision-holder/brand words, every other advertising word, and foreign tenant
+scopes keep screening and auditing at every depth — which is what makes the
+"every depth" claims above true again. Two companion fixes shipped with it:
+kind/type *values* are now read against an advertisement-only vocabulary
+(`trial_balance` / `offer_letter` / `referral_letter` are document genres,
+not declared adverts), and the unsafe-link probe folds whitespace out before
+comparing the scheme (`java\tscript:` can no longer pass). The per-test
+proofs are enumerated in the branch note
+`auto-2716-2716-govern-external-interaction-branding-and-abf1.md`.

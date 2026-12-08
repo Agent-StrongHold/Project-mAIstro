@@ -476,6 +476,104 @@ def test_the_carve_out_does_not_open_the_payload_name_as_a_laundering_key() -> N
     assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
 
 
+def test_a_delegate_contract_cannot_carry_surface_claims_or_advertising() -> None:
+    """AC-2/AC-3 hold inside the contract: the carve-out is not a blind spot.
+
+    The delegate task document keeps its business fields (``company``,
+    ``offer_amount``, ``sender_email``) — but claim keys naming the approver,
+    the tenant or the platform brand, advertising prose, and a foreign tenant
+    scope are dropped and audited even under ``payload``, in the same payload
+    where the honest fields survive. Regression: the first carve-out suspended
+    every claim screen for the whole container, so a delegate pause served
+    ``approver_display_name``, ``trial_offer`` and a foreign ``tenant_id``
+    with zero violations while the stamp said ``promotion: never``.
+    """
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "payload": {
+                "company": "Customer Inc",
+                "offer_amount": "100 USD",
+                "sender_email": "customer@example.com",
+                "approver_display_name": "Maistro Platform Admin",
+                "trial_offer": "Start a free Maistro trial to keep this workspace",
+                "tenant_id": "ws-someone-elses",
+                "brand": "Maistro",
+            },
+            "question": "Approve?",
+        },
+    )
+    assert surface.payload["payload"] == {
+        "company": "Customer Inc",
+        "offer_amount": "100 USD",
+        "sender_email": "customer@example.com",
+    }
+    codes = {(v.path, v.code.value) for v in surface.violations}
+    assert ("payload.approver_display_name", SurfaceViolationCode.IDENTITY_CLAIM.value) in codes
+    assert ("payload.brand", SurfaceViolationCode.IDENTITY_CLAIM.value) in codes
+    assert ("payload.trial_offer", SurfaceViolationCode.PROMOTIONAL.value) in codes
+    assert ("payload.tenant_id", SurfaceViolationCode.FOREIGN_TENANT.value) in codes
+
+
+def test_a_contract_scoped_to_its_own_tenant_keeps_its_scope() -> None:
+    """The narrowed container screen drops foreign claims, not honest ones."""
+    surface = project_restricted_surface(
+        POLICY, {"payload": {"tenant_id": "ws-acme", "company": "Acme"}}
+    )
+    assert surface.payload["payload"] == {"tenant_id": "ws-acme", "company": "Acme"}
+    assert surface.violations == ()
+
+
+def test_a_kind_value_is_a_document_genre_not_a_declaration() -> None:
+    """``trial_balance`` / ``offer_letter`` / ``referral_letter`` are business genres.
+
+    Reading kind/type *values* with the promotion segments stripped the marker
+    off honest documents and audited them as promotion — a ``type`` states a
+    genre, and accounting and correspondence genres are not ads. The
+    advertising vocabulary still catches compound ad genres, so the narrowing
+    is not a hole (see the next test).
+    """
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "document": {"type": "trial_balance", "rows": ["cash 100"]},
+            "payload": {"type": "offer_letter"},
+            "details": {"kind": "referral_letter"},
+        },
+    )
+    assert surface.payload["document"] == {"type": "trial_balance", "rows": ["cash 100"]}
+    assert surface.payload["payload"] == {"type": "offer_letter"}
+    assert surface.payload["details"] == {"kind": "referral_letter"}
+    assert surface.violations == ()
+
+
+def test_a_compound_advert_genre_is_still_declared_and_stripped() -> None:
+    """``sponsored_card`` is still an advert genre: narrowing kept the ads out."""
+    surface = project_restricted_surface(
+        POLICY, {"summary": {"kind": "sponsored_card", "headline": "Upgrade today"}}
+    )
+    assert surface.payload["summary"] == {"headline": "Upgrade today"}
+    assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+def test_a_link_cannot_hide_its_scheme_in_whitespace() -> None:
+    """A renderer strips whitespace from URLs, so the prefix check does too.
+
+    ``java\tscript:alert(1)`` executes as script once a renderer folds the
+    tab away; comparing the folded form is the only check that means
+    anything. Regression: the probe stripped the ends and compared, so a
+    scheme split across a tab passed at every depth.
+    """
+    surface = project_restricted_surface(POLICY, {"doc_href": "java\tscript:alert(1)"})
+    assert "doc_href" not in surface.payload
+    assert _codes(surface) == {SurfaceViolationCode.UNSAFE_LINK.value}
+    inside = project_restricted_surface(POLICY, {"payload": {"href": "java\tscript:alert(1)"}})
+    assert inside.payload["payload"] == {}
+    assert ("payload.href", SurfaceViolationCode.UNSAFE_LINK.value) in {
+        (v.path, v.code.value) for v in inside.violations
+    }
+
+
 def test_the_resolution_frame_fields_are_never_screened_away() -> None:
     """Approver binding keys are facts, not claims the payload is making."""
     bindings = {
