@@ -151,6 +151,13 @@ CORE_PUBLIC_SURFACE = [
     # provider-binding provisioning, ledger reconciliation). Pure-library
     # surface — stdlib-only imports, so the bare tier asserts the import.
     "maistro.factory",
+    # Referral paid-membership qualification (#2718, M7-B6): the deterministic
+    # evaluator folding authoritative billing events into a one-full-month
+    # qualification decision with audit evidence. Pure-library surface,
+    # stdlib-only imports, so the bare tier asserts the import. The evaluator
+    # owns no store and no execution lifecycle; its runtime consumers are the
+    # attribution (#2717) and settlement (#2723) lanes.
+    "maistro.referral",
     "maistro.governance",
     "maistro.integrations",
     "maistro.interop",

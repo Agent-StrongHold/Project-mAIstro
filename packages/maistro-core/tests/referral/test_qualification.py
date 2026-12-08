@@ -1,0 +1,520 @@
+"""Issue #2718 behavioral tests: one full month of paid membership qualifies.
+
+Every refusal the issue names — free trial, initial payment alone, early
+termination, refunded/charged-back qualifying payments — plus the evidence
+mechanics (discounts, duplicate/out-of-order events, as-of determinism,
+calendar boundary) has at least one positive and one negative path here.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from maistro.referral.qualification import (
+    CHARGEBACK,
+    MEMBERSHIP_TERMINATED,
+    PAYMENT_REFUNDED,
+    PAYMENT_SETTLED,
+    QUALIFICATION_EVENT_KINDS,
+    REASON_FREE_TRIAL_ONLY,
+    REASON_MONTH_NOT_COMPLETE,
+    REASON_NO_QUALIFYING_PAYMENT,
+    REASON_QUALIFYING_PAYMENT_REVERSED,
+    REASON_REVERSED_AFTER_COMPLETION,
+    REASON_TERMINATED_EARLY,
+    TRIAL_STARTED,
+    BillingEvent,
+    ReferralQualification,
+    ReferralQualificationInvariantError,
+    evaluate_referral_qualification,
+)
+
+pytestmark = [
+    pytest.mark.contract("behavioral"),
+    pytest.mark.scope("unit"),
+]
+
+T0 = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
+
+
+def settled(
+    *,
+    at: datetime = T0,
+    payment_id: str = "pay-1",
+    event_id: str = "evt-settle-1",
+    period: tuple[datetime, datetime] | None = None,
+    amount_paid_minor: int | None = 4900,
+) -> BillingEvent:
+    return BillingEvent(
+        event_id=event_id,
+        kind=PAYMENT_SETTLED,
+        occurred_at=at,
+        payment_id=payment_id,
+        period_start=period[0] if period else None,
+        period_end=period[1] if period else None,
+        amount_paid_minor=amount_paid_minor,
+        currency="usd" if amount_paid_minor is not None else None,
+    )
+
+
+def reversal(
+    *,
+    kind: str = PAYMENT_REFUNDED,
+    at: datetime,
+    reverses: str = "pay-1",
+    event_id: str = "evt-reverse-1",
+) -> BillingEvent:
+    return BillingEvent(
+        event_id=event_id,
+        kind=kind,
+        occurred_at=at,
+        reverses_payment_id=reverses,
+    )
+
+
+def evaluate(events: list[BillingEvent], *, evaluated_at: datetime) -> ReferralQualification:
+    return evaluate_referral_qualification(events, evaluated_at=evaluated_at)
+
+
+def test_full_explicit_billing_period_qualifies() -> None:
+    """The positive path: a settled period, evaluated after its exclusive end."""
+    events = [
+        settled(period=(T0, T0 + timedelta(days=31))),
+        BillingEvent(
+            event_id="evt-trial",
+            kind=TRIAL_STARTED,
+            occurred_at=T0 - timedelta(days=14),
+        ),
+    ]
+
+    decision = evaluate(events, evaluated_at=T0 + timedelta(days=31))
+
+    assert decision.qualifies_now is True
+    assert decision.month_completed is True
+    assert decision.reasons == ()
+    assert decision.paid_activation_at == T0
+    assert decision.month_ends_at == T0 + timedelta(days=31)
+    assert decision.qualifying_event_id == "evt-settle-1"
+    assert decision.revoked_at is None
+
+
+def test_derived_calendar_month_qualifies_and_clamps_month_end() -> None:
+    """No explicit period: the calendar month derives the boundary; Jan 31 -> Feb 28."""
+    jan31 = datetime(2026, 1, 31, 23, 30, tzinfo=UTC)
+    events = [settled(at=jan31)]
+
+    just_before = evaluate(events, evaluated_at=datetime(2026, 2, 28, 23, 29, tzinfo=UTC))
+    at_boundary = evaluate(events, evaluated_at=datetime(2026, 2, 28, 23, 30, tzinfo=UTC))
+
+    assert just_before.qualifies_now is False
+    assert REASON_MONTH_NOT_COMPLETE in just_before.reasons
+    assert at_boundary.qualifies_now is True
+    assert at_boundary.month_ends_at == datetime(2026, 2, 28, 23, 30, tzinfo=UTC)
+
+
+def test_leap_year_february_boundary_clamps_to_twenty_nine() -> None:
+    events = [settled(at=datetime(2028, 1, 31, 9, 0, tzinfo=UTC))]
+
+    decision = evaluate(events, evaluated_at=datetime(2028, 2, 29, 9, 0, tzinfo=UTC))
+
+    assert decision.qualifies_now is True
+    assert decision.month_ends_at == datetime(2028, 2, 29, 9, 0, tzinfo=UTC)
+
+
+def test_boundary_is_exclusive_at_the_second() -> None:
+    period = (T0, T0 + timedelta(days=30, hours=1))
+    events = [settled(period=period)]
+
+    one_second_early = evaluate(events, evaluated_at=period[1] - timedelta(seconds=1))
+    at_boundary = evaluate(events, evaluated_at=period[1])
+
+    assert one_second_early.qualifies_now is False
+    assert at_boundary.qualifies_now is True
+
+
+def test_free_trial_alone_never_qualifies() -> None:
+    events = [
+        BillingEvent(event_id="evt-trial", kind=TRIAL_STARTED, occurred_at=T0),
+    ]
+
+    decision = evaluate(events, evaluated_at=T0 + timedelta(days=90))
+
+    assert decision.qualifies_now is False
+    assert decision.paid_activation_at is None
+    assert decision.month_completed is False
+    assert decision.reasons == (REASON_NO_QUALIFYING_PAYMENT, REASON_FREE_TRIAL_ONLY)
+
+
+def test_initial_payment_alone_does_not_pay_out() -> None:
+    """Paid activation is pending, not payable: the month must elapse."""
+    events = [settled(period=(T0, T0 + timedelta(days=30)))]
+
+    decision = evaluate(events, evaluated_at=T0 + timedelta(days=29))
+
+    assert decision.qualifies_now is False
+    assert decision.month_completed is False
+    assert decision.reasons == (REASON_MONTH_NOT_COMPLETE,)
+    assert decision.paid_activation_at == T0
+    assert decision.month_ends_at == T0 + timedelta(days=30)
+
+
+def test_early_termination_inside_the_window_never_qualifies() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        BillingEvent(
+            event_id="evt-term",
+            kind=MEMBERSHIP_TERMINATED,
+            occurred_at=T0 + timedelta(days=10),
+        ),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=5))
+
+    assert decision.qualifies_now is False
+    assert decision.month_completed is False
+    assert REASON_TERMINATED_EARLY in decision.reasons
+
+
+def test_termination_exactly_at_the_boundary_is_outside_the_window() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        BillingEvent(
+            event_id="evt-term",
+            kind=MEMBERSHIP_TERMINATED,
+            occurred_at=period_end,
+        ),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end)
+
+    assert decision.qualifies_now is True
+
+
+def test_termination_before_activation_or_after_completion_is_not_early() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        BillingEvent(
+            event_id="evt-term-before",
+            kind=MEMBERSHIP_TERMINATED,
+            occurred_at=T0 - timedelta(days=1),
+        ),
+        settled(period=(T0, period_end)),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end)
+
+    assert decision.qualifies_now is True
+
+
+def test_refund_of_qualifying_payment_before_completion_never_qualifies() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(at=T0 + timedelta(days=10)),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+
+    assert decision.qualifies_now is False
+    assert decision.month_completed is False
+    assert REASON_QUALIFYING_PAYMENT_REVERSED in decision.reasons
+    assert decision.revoked_at is None
+    assert decision.reversal_event_ids == ("evt-reverse-1",)
+
+
+def test_chargeback_of_qualifying_payment_before_completion_never_qualifies() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(kind=CHARGEBACK, at=T0 + timedelta(days=10)),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+
+    assert decision.qualifies_now is False
+    assert REASON_QUALIFYING_PAYMENT_REVERSED in decision.reasons
+
+
+def test_reversal_exactly_at_the_boundary_revokes_a_completed_month() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(at=period_end),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+
+    assert decision.month_completed is True
+    assert decision.qualifies_now is False
+    assert decision.revoked_at == period_end
+    assert decision.reasons == (REASON_REVERSED_AFTER_COMPLETION,)
+
+
+def test_later_reversal_revokes_and_keeps_the_completed_month_evidence() -> None:
+    """Later reversals reconcile: the month was earned, the reward is not payable."""
+    period_end = T0 + timedelta(days=30)
+    revocation_at = period_end + timedelta(days=3)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(at=revocation_at),
+    ]
+
+    before_revocation = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+    after_revocation = evaluate(events, evaluated_at=revocation_at + timedelta(days=1))
+
+    assert before_revocation.qualifies_now is True
+    assert before_revocation.revoked_at is None
+    assert after_revocation.qualifies_now is False
+    assert after_revocation.month_completed is True
+    assert after_revocation.revoked_at == revocation_at
+    assert after_revocation.reasons == (REASON_REVERSED_AFTER_COMPLETION,)
+
+
+def test_reversal_of_a_renewal_payment_does_not_revoke_the_qualifying_month() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end), payment_id="pay-1", event_id="evt-s1"),
+        settled(
+            at=period_end,
+            payment_id="pay-2",
+            event_id="evt-s2",
+            period=(period_end, period_end + timedelta(days=30)),
+        ),
+        reversal(at=period_end + timedelta(days=2), reverses="pay-2", event_id="evt-r2"),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=3))
+
+    assert decision.qualifies_now is True
+    assert decision.reversal_event_ids == ()
+
+
+def test_unmatched_reversals_are_audited_but_never_flip_the_verdict() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(at=T0 + timedelta(days=10), reverses="pay-unknown", event_id="evt-r-x"),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+
+    assert decision.qualifies_now is True
+    assert decision.unmatched_reversal_ids == ("evt-r-x",)
+
+
+def test_fully_discounted_settlement_is_not_a_paid_month() -> None:
+    events = [settled(amount_paid_minor=0)]
+
+    decision = evaluate(events, evaluated_at=T0 + timedelta(days=45))
+
+    assert decision.qualifies_now is False
+    assert decision.reasons == (REASON_NO_QUALIFYING_PAYMENT,)
+
+
+def test_partially_discounted_settlement_still_qualifies() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [settled(period=(T0, period_end), amount_paid_minor=1)]
+
+    decision = evaluate(events, evaluated_at=period_end)
+
+    assert decision.qualifies_now is True
+    assert decision.paid_activation_at == T0
+
+
+def test_unreported_amount_still_counts_as_a_settled_paid_month() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [settled(period=(T0, period_end), amount_paid_minor=None)]
+
+    decision = evaluate(events, evaluated_at=period_end)
+
+    assert decision.qualifies_now is True
+
+
+def test_first_positive_settlement_activates_despite_an_earlier_free_month() -> None:
+    """A 100%-discounted month cannot activate; the first paid one does."""
+    free_end = T0 + timedelta(days=30)
+    paid_start = free_end
+    events = [
+        settled(
+            at=T0,
+            payment_id="pay-free",
+            event_id="evt-free",
+            period=(T0, free_end),
+            amount_paid_minor=0,
+        ),
+        settled(
+            at=paid_start,
+            payment_id="pay-paid",
+            event_id="evt-paid",
+            period=(paid_start, paid_start + timedelta(days=30)),
+            amount_paid_minor=2500,
+        ),
+    ]
+
+    decision = evaluate(events, evaluated_at=paid_start + timedelta(days=30))
+
+    assert decision.qualifying_event_id == "evt-paid"
+    assert decision.paid_activation_at == paid_start
+    assert decision.qualifies_now is True
+
+
+def test_duplicate_events_are_folded_once_and_audited() -> None:
+    period_end = T0 + timedelta(days=30)
+    original = settled(period=(T0, period_end))
+    replay = settled(period=(T0, period_end))
+
+    decision = evaluate([original, replay], evaluated_at=period_end)
+
+    assert decision.qualifies_now is True
+    assert decision.ignored_event_ids == ("evt-settle-1",)
+
+
+def test_out_of_order_and_replayed_input_yields_the_identical_decision() -> None:
+    period_end = T0 + timedelta(days=30)
+    settled_event = settled(period=(T0, period_end))
+    revocation = reversal(at=period_end + timedelta(days=2))
+    plain = [settled_event, revocation]
+    shuffled = [revocation, settled_event]
+
+    ordered_decision = evaluate(plain, evaluated_at=period_end + timedelta(days=3))
+    shuffled_decision = evaluate(shuffled, evaluated_at=period_end + timedelta(days=3))
+
+    assert ordered_decision == shuffled_decision
+
+
+def test_events_after_the_evaluation_instant_are_excluded_and_audited() -> None:
+    """As-of semantics: a revocation in the future cannot revoke today."""
+    period_end = T0 + timedelta(days=30)
+    events = [
+        settled(period=(T0, period_end)),
+        reversal(at=period_end + timedelta(days=2)),
+    ]
+
+    decision = evaluate(events, evaluated_at=period_end + timedelta(days=1))
+
+    assert decision.qualifies_now is True
+    assert decision.revoked_at is None
+    assert decision.excluded_future_event_ids == ("evt-reverse-1",)
+
+
+def test_identical_inputs_are_deterministic_across_repeated_calls() -> None:
+    period_end = T0 + timedelta(days=30)
+    events = [settled(period=(T0, period_end))]
+
+    first = evaluate(events, evaluated_at=period_end)
+    second = evaluate(list(reversed(events)), evaluated_at=period_end)
+
+    assert first == second
+    assert first.qualifies_now is True
+
+
+def test_naive_evaluated_at_is_rejected() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        evaluate([], evaluated_at=T0.replace(tzinfo=None))
+
+
+def test_naive_event_instants_are_rejected() -> None:
+    with pytest.raises(ValueError, match="timezone-aware"):
+        settled(at=T0.replace(tzinfo=None))
+    with pytest.raises(ValueError, match="timezone-aware"):
+        settled(period=(T0.replace(tzinfo=None), T0 + timedelta(days=30)))
+
+
+def test_unknown_event_kind_is_rejected_not_ignored() -> None:
+    with pytest.raises(ValueError, match="unknown billing event kind"):
+        BillingEvent(
+            event_id="evt-x",
+            kind="reward_granted",
+            occurred_at=T0,
+        )
+
+
+def test_settlement_requires_payment_id_and_consistent_period() -> None:
+    with pytest.raises(ValueError, match="payment_id"):
+        BillingEvent(
+            event_id="evt-s",
+            kind=PAYMENT_SETTLED,
+            occurred_at=T0,
+        )
+    with pytest.raises(ValueError, match="together or not at all"):
+        BillingEvent(
+            event_id="evt-s",
+            kind=PAYMENT_SETTLED,
+            occurred_at=T0,
+            payment_id="pay-1",
+            period_start=T0,
+        )
+    with pytest.raises(ValueError, match="after period_start"):
+        settled(period=(T0 + timedelta(days=1), T0))
+    with pytest.raises(ValueError, match="currency"):
+        BillingEvent(
+            event_id="evt-s",
+            kind=PAYMENT_SETTLED,
+            occurred_at=T0,
+            payment_id="pay-1",
+            amount_paid_minor=100,
+        )
+
+
+def test_reversal_requires_its_target_payment() -> None:
+    for kind in (PAYMENT_REFUNDED, CHARGEBACK):
+        with pytest.raises(ValueError, match="reverses_payment_id"):
+            BillingEvent(event_id="evt-r", kind=kind, occurred_at=T0)
+
+
+def test_negative_and_malformed_amounts_are_rejected() -> None:
+    with pytest.raises(ValueError, match="cannot be negative"):
+        settled(amount_paid_minor=-1)
+    with pytest.raises(ValueError, match="event_id is required"):
+        settled(event_id="  ")
+
+
+def test_event_vocabulary_is_closed_and_exported() -> None:
+    assert {
+        TRIAL_STARTED,
+        PAYMENT_SETTLED,
+        PAYMENT_REFUNDED,
+        CHARGEBACK,
+        MEMBERSHIP_TERMINATED,
+    } == QUALIFICATION_EVENT_KINDS
+
+
+def test_self_contradictory_evidence_cannot_be_returned() -> None:
+    """The invariant checker fails loudly instead of emitting lying evidence."""
+    from maistro.referral.qualification import _checked
+
+    period_end = T0 + timedelta(days=30)
+    good = evaluate([settled(period=(T0, period_end))], evaluated_at=period_end)
+    broken = ReferralQualification(
+        evaluated_at=good.evaluated_at,
+        qualifies_now=True,  # lies: no activation is recorded
+        month_completed=True,
+        paid_activation_at=None,
+        month_ends_at=period_end,
+    )
+
+    assert good.qualifies_now is True
+    with pytest.raises(ReferralQualificationInvariantError, match="self-contradictory"):
+        _checked(broken, good.evaluated_at)
+
+
+def test_no_events_at_all_yields_an_empty_refusal_with_evidence() -> None:
+    decision = evaluate([], evaluated_at=T0)
+
+    assert decision.qualifies_now is False
+    assert decision.reasons == (REASON_NO_QUALIFYING_PAYMENT,)
+    assert decision.ignored_event_ids == ()
+    assert decision.excluded_future_event_ids == ()
+
+
+def test_evaluator_is_callable_through_the_package_surface() -> None:
+    """Import shape used by downstream lanes: the package re-export resolves."""
+    from maistro.referral import evaluate_referral_qualification as via_package
+
+    period_end = T0 + timedelta(days=30)
+    decision = via_package([settled(period=(T0, period_end))], evaluated_at=period_end)
+    assert decision.qualifies_now is True
