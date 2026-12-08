@@ -46,6 +46,11 @@ Evidence the restoration was correct, not cosmetic: the driver's `ruff check .` 
 `python scripts/check-adr-index.py` → `OK: every ADR-INDEX row agrees with its ADR's front matter`.
 Merge commit `1c6d4bd4ba`.
 
+Develop then moved again mid-round (`1e8e74cefd`, issue #2717 / PR #2732 — durable referral
+attribution). It was fetched and merged a second time (`96644b48a6`), **no conflicts** — verified
+mergeable first with `git merge-tree --write-tree --name-only HEAD origin/develop`, which printed
+only the resulting tree. All gate numbers below are measured at that second merge.
+
 ## Root cause of the two real gate failures (reproduced locally, then fixed)
 
 `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` failed at the
@@ -99,6 +104,34 @@ call contradictions, so the record now answers them from the tree
 | no concrete money ledger anywhere, new packages included | `test_engine_ships_no_concrete_money_ledger` scans every `packages/*/src` + `packages/hive-conductor/backend` | passes; `grep -rn "charge_usage\|CoinLedger" …/referral …/adoption` → no hits |
 | `adoption` carries no trial economics | `grep -n "credits or limits" …/adoption/types.py` | `types.py:11` — `TrialOffer` "intentionally carries no duration, credits or limits", deferring to #2715/#2709 |
 | the execution/admission spine is still commercial-free after the merge | `pytest packages/maistro-core/tests/fitness -q --timeout=30` | 51 passed (spine roots unchanged by the merge) |
+| **`workspaces/referral_attribution` (PR #2732) holds no money state** | `grep -cE "balance\|credit\|invoice\|coin\|charge_usage"` over its seven modules | **0** in every module; `model.py` keeps opaque `customer_id`/`referrer_id`/`referral_token` + policy metadata only |
+| **…and reaches no runtime path** | `grep -rn referral` over `maistro/{graph,scheduling,runs,tasks,orchestrator}`; `grep -rln referral_attribution packages/*/src` | no spine hits; only `maistro/container.py` (wiring at `:137`, field `:321`, seam `:339`) and the package itself |
+| **…but it settled D4's open item 3 unilaterally** | `model.py:12` | `DEFAULT_REFERRAL_EXPIRY_DAYS = 30` and `FIRST_ELIGIBLE_WINS` — the record now lists #2717's placement as an **open conflict** rather than adopting it |
+
+## Fifth executed case: the new commercial surfaces stay out of the spine
+
+Because PR #2732 landed durable attribution state while the record was under review, the boundary
+suite gained a fifth case rather than a new paragraph:
+`test_execution_spine_does_not_reach_a_commercial_product_surface` asserts that no module under
+`maistro/{graph,scheduling,runs,tasks,orchestrator}` imports
+`maistro.workspaces.referral_attribution`, `maistro.referral` or `maistro.adoption`, and that each of
+those three packages still exists — so a rename cannot turn the guard into a no-op. It is marked
+`contract("boundary")` + `scope("unit")` like the rest.
+
+Non-vacuity was proved by experiment, not argument: a scratch module
+`packages/maistro-core/src/maistro/graph/_plant_check_tmp.py` containing
+`from maistro.referral.qualification import ReferralQualification` made the case fail with
+
+```
+AssertionError: the execution/admission spine reached a commercial product surface, which
+ADR-120826-2711 keeps out of every runtime path:
+{'graph/_plant_check_tmp.py': ['maistro.referral.qualification']}
+1 failed, 4 deselected
+```
+
+The scratch file was then removed (`git status` shows only this lane's intended files) and the suite
+returned `5 passed`. `docs/testing/inventory-notes/commercial-ownership-boundary-fitness.md` was
+raised from `+4` to `+5` in the same commit, and `check-suite-inventory.py` confirms the count.
 
 ## Validation battery (all executed in this worktree after the edits)
 
@@ -106,16 +139,16 @@ call contradictions, so the record now answers them from the tree
 | --- | --- | --- |
 | deps | `uv sync --locked --all-extras` | ok |
 | lint | `uv run ruff check .` | `All checks passed!` |
-| format | `uv run ruff format --check .` | `7788 files already formatted` |
-| **exact-debt-ledger step 1** | `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` | **rc=0**, `OK: 358 contract-marker gap(s), no candidate-approved expansion`, all nine ratchets OK |
+| format | `uv run ruff format --check .` | `7802 files already formatted` |
+| **exact-debt-ledger step 1** | `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` | **rc=0**, ten `OK` lines, zero `FAIL`, all nine ratchets OK, contract gaps steady at 358 |
 | **exact-debt-ledger step 2** | `uv run python scripts/check-shipped-surface-truth.py` | rc=0, `Shipped-surface truth matrix is complete.` |
-| **exact-debt-ledger step 3** | `RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | rc=0, `1201 reviewed identities -> 1201 findings` (base `82810ee54471`, candidate `1c6d4bd4baec`) — no baseline amendment was needed |
+| **exact-debt-ledger step 3** | `RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | rc=0, `1201 reviewed identities -> 1201 findings` (base `1e8e74cefdcc`, candidate `96644b48a611`) — **no baseline amendment was needed or made** |
 | **contract markers (own job)** | `uv run python scripts/check-contract-markers.py` | rc=0, `OK: every contract claim is either evidenced or recorded with a reason.` |
-| Pillar 7 | `PYTHONPATH=packages/maistro-core/src uv run pytest packages/maistro-core/tests/fitness -q --timeout=30` | 51 passed |
+| Pillar 7 | `PYTHONPATH=packages/maistro-core/src uv run pytest packages/maistro-core/tests/fitness -q --timeout=30` | 52 passed |
 | cited suite | `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py -q` | 8 passed (behavioral evidence is runnable, not just marked) |
-| new tests | `uv run pytest packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -q` | 4 passed |
-| collection health | `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 uv run pytest packages/maistro-core/tests --collect-only -q` | `20038 tests collected`, **0 errors** (was 202 errors in the dirty tree) |
-| suite inventory | `uv run python scripts/check-suite-inventory.py` (21 suites) and `--suite packages/maistro-core/tests` | `ok: 21 suite(s) match the recorded inventory`; `ok: 1 suite(s) match the recorded inventory` (39871 / 20038 node IDs) |
+| new tests | `uv run pytest packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -q` | 5 passed |
+| collection health | `REQUIRE_AUTH=false MAISTRO_DRY_RUN=1 uv run pytest packages/maistro-core/tests --collect-only -q` | `20078 tests collected`, **0 errors** (was 202 errors in the dirty tree) |
+| suite inventory | `uv run python scripts/check-suite-inventory.py` (21 suites) and `--suite packages/maistro-core/tests` | `ok: 21 suite(s) match the recorded inventory`; `ok: 1 suite(s) match the recorded inventory` with the note raised to +5 |
 | index | `uv run python scripts/check-adr-index.py` | OK |
 | status language | `uv run python scripts/check-adr-status-language.py` | `ok: 0 … no new ones, none stale` |
 | citations | `uv run python scripts/check-citation-status.py` | OK, 0 exceptions |
@@ -130,8 +163,9 @@ this lane's test file, and the merge).
 
 `uv run python scripts/check-ac-state.py --run-tests --ratchet` reports
 `design_coverage: 41.5529 falls below the floor of 46.1598`. Round 2 proved the mechanism
-("The one red gate is pre-existing, not this lane's") and this round confirms it again on the
-merged tree:
+("The one red gate is pre-existing, not this lane's") and this round confirms it again on the first
+merged tree (measured at `1c6d4bd4ba` against base `82810ee54471`; the second merge is this lane's
+docs plus its own fitness file, which cannot enter the metric):
 
 - The metric is computed only over `Accepted | Fully Specced | Implemented` ADRs. Neither
   `ADR-120826-2711` (Proposed, this lane) nor `ADR-120826-5aba` (Proposed, from develop) appears in
@@ -160,9 +194,19 @@ merged tree:
    and the new subsection are the two places to amend, and merged PR #2736 would need relocating.
 4. `cross-service` remains undeclared by design; adding it later requires a marked, runnable
    cross-repo conformance test (#2723), not a front-matter edit.
-5. Seven choices inside D4 stay open (transport of the commercial event boundary, the billing-period
+5. **The #2717 row is a recorded conflict, not a settled placement.** develop now ships a durable
+   engine-side attribution store with its own migration (`workspaces/referral_attribution`,
+   `alembic/versions/076_referral_attribution.py`, wired at `container.py:321`), and it pins D4's open
+   item 3 (30-day expiry, `first-eligible-wins`) without citing an ownership record. This lane wrote
+   the conflict into the record and executed the runtime-leakage half of it; resolving the placement
+   half is the owner's ratification decision (adopt engine-resident evidence and amend Decision 1, or
+   relocate the store to Stronghold). Nothing here pretends the record already decided it.
+6. Seven choices inside D4 stay open (transport of the commercial event boundary, the billing-period
    definition, attribution tie-break/expiry, reconciliation cadence/owner, attribution-key retention,
    #2726's read path, and #2711's native GitHub hierarchy). The last one this lane cannot touch: no
    GitHub mutations.
-6. The worktree is left clean at the round-3 commit; the salvaged wreckage lives in the job
+7. Develop moved twice while this round ran (`82810ee544` → `1e8e74cefd`). The branch now contains
+   `origin/develop` as an ancestor; a further tip advance is resolved by the merge queue, and both
+   merges here were conflict-free apart from the single `ADR-INDEX.md` row union.
+8. The worktree is left clean at the round-3 commit; the salvaged wreckage lives in the job
    directory, not in the repository.

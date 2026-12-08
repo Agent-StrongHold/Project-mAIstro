@@ -6,6 +6,9 @@ that decision are checkable from this repository alone, so they are checked here
 than left to review:
 
 1. **The graph runtime carries no commercial dependency.** No module in the execution and
+   admission spine imports a coin seam, and none imports the commercial product surfaces that
+   live elsewhere in the engine (referral attribution, qualification, trial offers).
+
    admission spine (``maistro/graph``, ``scheduling``, ``runs``, ``tasks``, ``orchestrator``)
    may import the coin-ledger seam or name ``CoinLedger`` / ``charge_usage``.
    Provider-quota *usage* reads (``maistro.quota.*``) are deliberately
@@ -56,6 +59,18 @@ _COMMERCIAL_NAMES = frozenset({"CoinLedger", "charge_usage"})
 #: where it would become business logic.
 _EXECUTION_ROOTS = ("graph", "scheduling", "runs", "tasks", "orchestrator")
 
+#: Engine-side commercial product surfaces: referral attribution state (#2717), the
+#: paid-month qualification evaluator (#2718) and the trial-offer flow (#2725). They are
+#: legal in the engine (ADR-120826-2711's ownership section says so explicitly), but they
+#: must stay out of the execution and admission spine -- a graph node that branches on
+#: attribution or a trial decision is exactly the business logic in the runtime that #2711
+#: names as the failure to prevent.
+_COMMERCIAL_PRODUCT_PACKAGES = (
+    "maistro.workspaces.referral_attribution",
+    "maistro.referral",
+    "maistro.adoption",
+)
+
 #: Production code in this repository: every library package plus the reference
 #: application, which is flat-layout and therefore not under a ``src`` directory.
 #: ``maistro-core/src`` is included on purpose — declaring the seam there is the
@@ -82,6 +97,18 @@ def _commercial_references(path: Path) -> list[str]:
         elif isinstance(node, ast.Attribute) and node.attr in _COMMERCIAL_NAMES:
             found.append(f"line {node.lineno}: uses .{node.attr}")
     return found
+
+
+def _imported_modules(path: Path) -> set[str]:
+    """Every module name this file imports, top level and nested."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    modules: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            modules.add(node.module)
+        elif isinstance(node, ast.Import):
+            modules.update(alias.name for alias in node.names)
+    return modules
 
 
 def _commercial_offenders(root: Path) -> dict[str, list[str]]:
@@ -161,6 +188,39 @@ def test_engine_ships_no_concrete_money_ledger() -> None:
         "a concrete coin-charge implementation shipped inside the engine; ADR-120826-2711 "
         "makes money state Stronghold's, reached only through the protocol seam: "
         f"{sorted(str(p.relative_to(_PACKAGES)) for p in implementations)}"
+    )
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_execution_spine_does_not_reach_a_commercial_product_surface() -> None:
+    """ADR-120826-2711 decision 3: no execution or admission path consults commercial state.
+
+    Attribution records, qualification decisions and trial offers are all durable
+    commercial-adjacent surfaces the engine may host. Reading one from the runtime would turn
+    them into business logic, which is the drift #2711 exists to prevent -- and #2732 landed
+    such a store while this record was still in review, so the line is executed, not hoped for.
+    """
+    for package in _COMMERCIAL_PRODUCT_PACKAGES:
+        # Non-vacuity: a renamed or deleted module must fail here rather than make the scan pass.
+        assert (_CORE_SRC.joinpath(*package.split(".")[1:])).is_dir(), (
+            f"commercial product surface moved or vanished: {package}"
+        )
+
+    offenders: dict[str, list[str]] = {}
+    for package in _EXECUTION_ROOTS:
+        for path in sorted((_CORE_SRC / package).rglob("*.py")):
+            reached = sorted(
+                module
+                for module in _imported_modules(path)
+                if module in _COMMERCIAL_PRODUCT_PACKAGES
+                or module.startswith(tuple(f"{name}." for name in _COMMERCIAL_PRODUCT_PACKAGES))
+            )
+            if reached:
+                offenders[str(path.relative_to(_CORE_SRC))] = reached
+    assert not offenders, (
+        "the execution/admission spine reached a commercial product surface, which "
+        f"ADR-120826-2711 keeps out of every runtime path: {offenders}"
     )
 
 

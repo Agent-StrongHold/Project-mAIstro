@@ -88,7 +88,7 @@ becomes a second money store.
 | #2714 B1 progressive conversion | Stronghold presents and grants; consent state is product state | canonical identity + consent/conversion event evidence | engine: identity and evidence; Stronghold: the offer surface |
 | #2715 B2 trial entitlements | Stronghold (grant, expiry, settlement) | canonical unit-of-work identity for server-generated idempotency keys; unchanged admission | Stronghold service, engine-side conformance only |
 | #2716 B4 tenant branding / promotion policy | Stronghold (tenant configuration surface) | engine never branches on promotional or entitlement state | Stronghold; engine carries no branding authority |
-| #2717 B5 referral attribution | Stronghold stores commercial provenance | engine emits the canonical interaction evidence; attribution keys are server-generated, never client-supplied | Stronghold store, engine evidence contract |
+| #2717 B5 referral attribution | Stronghold stores commercial provenance | engine emits the canonical interaction evidence; attribution keys are server-generated, never client-supplied | **conflict to settle at ratification** — the record says Stronghold store + engine evidence contract; develop already ships an engine-side durable store (`workspaces/referral_attribution`, PR #2732), see "M7 work already merged" below |
 | #2718 B6 paid-month qualification | Stronghold's authoritative billing events, and Stronghold's qualification/settlement record | engine may host the deterministic evaluation contract over provider events, storing nothing (`referral/qualification.py`) | Stronghold authority + engine-side evaluator contract, see "M7 work already merged" below |
 | #2723 B7 ledger settlement | Stronghold's **one** commercial ledger | `CoinLedger`-shaped contract + conformance suite; the provider-quota ledger stays distinct (#718) | Stronghold implementation, engine-side conformance suite |
 | #2725 B3 post-resolution adoption | nobody — adoption is product behavior, not money | canonical Goal/Run evidence | engine repo, no commercial import |
@@ -109,6 +109,12 @@ Pillar 7 runs as a blocking gate:
   node (`graph/nodes/rsi_quota_pace_trigger.py:45`, reading usage evidence) and the word
   "invoice" as a document-kind label (`graph/nodes/human_review_and_edit.py:38`). Reading quota
   *usage* is cost containment (ADR-085), which is exactly the line Decision 2 draws.
+- **The engine's own commercial product surfaces stay out of the spine.**
+  `maistro/workspaces/referral_attribution` (#2717), `maistro/referral` (#2718) and
+  `maistro/adoption` (#2725) are legal engine modules — they just may not be reached from runtime:
+  no module under `graph`, `scheduling`, `runs`, `tasks` or `orchestrator` imports them, and
+  `test_execution_spine_does_not_reach_a_commercial_product_surface` fails if one starts to, while
+  asserting all three packages still exist so a rename cannot void the guard.
 - **No concrete money ledger ships here.** `CoinLedger` is a `Protocol`
   (`packages/maistro-core/src/maistro/protocols/coins.py:67`), injected rather than implemented
   (`packages/maistro-core/src/maistro/agents/factory.py:600`, `packages/maistro-core/src/maistro/agents/base.py:252`);
@@ -131,8 +137,9 @@ Pillar 7 runs as a blocking gate:
 ADR-032 makes a front-matter `contracts:` entry a claim `scripts/check-contract-markers.py` checks:
 every declared kind must be marked on a runnable test in the record's `tests:` list. This record
 declares `boundary` and `behavioral` because both are evidenced here —
-`test_commercial_ownership_boundary.py` carries `@pytest.mark.contract("boundary")` on its four
-cases (the execution spine stays commercial-free, and no concrete money ledger ships in this repo),
+`test_commercial_ownership_boundary.py` carries `@pytest.mark.contract("boundary")` on its five
+cases (the execution spine reaches no coin seam and no commercial product surface, and no concrete
+money ledger ships in this repo),
 and the `tests:` list's other entry, `test_coin_ledger_conformance.py`, carries
 `@pytest.mark.contract("behavioral")` over the charge-identity rules Decision 6 rests on.
 
@@ -149,35 +156,58 @@ is the correct move, and the gate will require it.
 ### M7 work already merged, read against this record
 
 This record was drafted while sibling lanes were landing, so it is checked against what merged
-rather than written against an empty tree. Two engine modules now exist that a careless reading of
-the matrix above would call contradictions. Neither is one, and both are covered by the executed
-boundary rather than by this paragraph:
+rather than written against an empty tree. Three engine modules now exist that a careless reading of
+the matrix above would call contradictions. Two are consistent with the record; the third is a real
+placement conflict, and the record states it instead of hiding it. All three are answered by the
+executed boundary, not by this paragraph:
 
-- **`maistro/referral/qualification.py`** (issue #2718, landed as PR #2736 / develop
-  `bc781574d7`) is a **pure evaluator** over
-  provider-supplied `BillingEvent` records — its own docstring names it "an evaluator, not an
-  authority", states it "owns no store, schedules no work, mints no identity", and cites #2711 as
-  the still-open ownership decision. It contains no money vocabulary at all
-  (`grep -c "balance|credit|invoice|coin"` over the module returns 0), and it defines no
+- **`maistro/referral/qualification.py`** (issue #2718, landed as PR #2736 / develop `bc781574d7`)
+  is a **pure evaluator** over provider-supplied `BillingEvent` records — its own docstring names it
+  "an evaluator, not an authority", states it "owns no store, schedules no work, mints no identity",
+  and cites #2711 as the still-open ownership decision. It contains no money vocabulary at all
+  (`grep -cE "balance|credit|invoice|coin"` over the module returns 0), and it defines no
   `charge_usage` implementation, which `test_engine_ships_no_concrete_money_ledger` checks across
   every `packages/*/src` tree — the new package included. So Decision 1's "one commercial ledger"
   still holds: the durable qualification/settlement *record* and the billing authority stay
   Stronghold's; what is engine-side is the deterministic derivation contract over evidence, the same
   shape as the `CoinLedger` seam.
 - **`maistro/adoption`** (issue #2725, landed as PR #2735 / develop `8ac3789522`) models the
-  post-interaction receipt, the
-  explicit trial decision and consent-gated provisioning. Its `TrialOffer` "intentionally carries no
-  duration, credits or limits", deferring trial economics to #2709 and entitlements to #2715 — which
-  is exactly the matrix row for #2725 ("adoption is product behavior, not money") and Decision 3's
-  rule that a trial offer is optional and never gates the interaction.
+  post-interaction receipt, the explicit trial decision and consent-gated provisioning. Its
+  `TrialOffer` "intentionally carries no duration, credits or limits", deferring trial economics to
+  #2709 and entitlements to #2715 — which is exactly the matrix row for #2725 ("adoption is product
+  behavior, not money") and Decision 3's rule that a trial offer is optional and never gates the
+  interaction.
+- **`maistro/workspaces/referral_attribution/`** (issue #2717, landed as PR #2732 / develop
+  `1e8e74cefd`) is different in kind, and this record does not quietly adopt it. It is a **durable
+  store with its own migration** — `ReferralAttributionStore`, PG (`pg_store.py`), SQLite
+  (`sqlite_store.py`) and `alembic/versions/076_referral_attribution.py` — wired into the canonical
+  container as `referral_attribution_store` and the derived `referral_attribution` seam
+  (`maistro/container.py:321`, `:339`). Decision 1 and Decision 7 place commercial provenance and its
+  schema migrations in Stronghold, so **#2717's placement row is in open conflict with merged code**,
+  and the record says that rather than ratifying it by silence. Two things narrow the conflict, both
+  checked rather than asserted: it holds no money state
+  (`grep -cE "balance|credit|invoice|coin|charge_usage"` over all seven modules returns 0; `model.py`
+  stores opaque `customer_id`, `referrer_id`, `referral_token` plus policy metadata only, so Decision
+  5's isolation half is honored), and it reaches no execution or admission path
+  (`grep -rn referral` over `maistro/{graph,scheduling,runs,tasks,orchestrator}` → no hits; only
+  `container.py` imports it), so Decision 2's commercial-free spine still holds — and
+  `test_execution_spine_does_not_reach_a_commercial_product_surface` now fails if that changes. What
+  it *does* settle unilaterally is open item 3 below: `model.py:12` publishes
+  `DEFAULT_REFERRAL_EXPIRY_DAYS = 30` and a `first-eligible-wins` tie-break, values D4 explicitly
+  declines to guess. Ratifying this record therefore has to answer, in order: does attribution
+  provenance stay engine-resident as an evidence surface (in which case Decision 1's list is amended
+  and Stronghold consumes it), or is the store relocated to Stronghold with the engine keeping only
+  the emitted evidence plus the conformance contract? Until then the #2717 row is a recorded
+  conflict, not an accepted placement — and the module cites no governing ownership record at all
+  (`grep -rn "2711\|D4"` over its modules → no hits), which is the guessing #2711 exists to stop.
 
-Where the two do move this record, it is a clarification rather than a reversal: the #2718 row says
-Stronghold owns the **authority and the record**, and the engine is allowed to host the deterministic
-**evaluation contract** over billing evidence — because that contract is what makes Stronghold's
-record reproducible, and the alternative (each side re-deriving the qualifying month) is the duplicate
-authority this record exists to prevent. The privacy and idempotency terms (Decisions 5–6) are
-unchanged, and no merged module reads commercial state in an execution or admission path: the spine
-scan in the fitness suite still reports nothing.
+Where the first two do move this record, it is a clarification rather than a reversal: the #2718 row
+says Stronghold owns the **authority and the record**, and the engine is allowed to host the
+deterministic **evaluation contract** over billing evidence — because that contract is what makes
+Stronghold's record reproducible, and the alternative (each side re-deriving the qualifying month) is
+the duplicate authority this record exists to prevent. The privacy and idempotency terms (Decisions
+5–6) are unchanged, and no merged module reads commercial state in an execution or admission path:
+the spine scans in the fitness suite report nothing.
 
 ### Reconciliation of prior records
 
@@ -218,7 +248,9 @@ is a product/operational ruling rather than an ownership rule:
    plus Stronghold's billing period, not silently in an implementation PR.
 3. **Attribution tie-breaking and expiry policy** (#2717's own AC asks for it): the record fixes that
    the keys are server-generated and that attribution is Stronghold's, not which attribution wins a
-   collision or how long it survives.
+   collision or how long it survives. Merged code has already answered this for itself —
+   `workspaces/referral_attribution/model.py:12` publishes 30 days and `first-eligible-wins` — so
+   ratifying D4 means adopting, overriding or relocating that, not deciding it from blank paper.
 4. **Reconciliation cadence and the reconciliation owner** — Decision 4 says drift surfaces to an
    operator rather than being silenced; who that operator is, and how often, is unassigned.
 5. **Retention of attribution keys and commercial evidence** against ADR-055's PII-tier vocabulary
@@ -233,7 +265,7 @@ is a product/operational ruling rather than an ownership rule:
 ## Consequences
 
 - Delivery children can now name their intended authority instead of guessing one — once the owner accepts this record: #2715/#2723 consume Stronghold's authoritative commercial services; #2717/#2718 record against Stronghold-owned stores fed by engine-emitted evidence; #2714/#2725/#2726 build on the identity/consent boundary without dragging money into it. Before acceptance, the epic's own ordering governs: no affected child starts.
-- The engine gains a bright line that is executed, not merely asserted: `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (Pillar 7) fails on a commercial import in the execution/admission spine or on a concrete coin-charge implementation landing in this repository, and "avoid duplicate ledgers" is checkable in the same place (one money ledger, owned by Stronghold).
+- The engine gains a bright line that is executed, not merely asserted: `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (Pillar 7) fails on a commercial import in the execution/admission spine, on the spine reaching attribution/qualification/trial-offer state, or on a concrete coin-charge implementation landing in this repository, and "avoid duplicate ledgers" is checkable in the same place (one money ledger, owned by Stronghold).
 - Stronghold's ledger work (subscriptions, trials, attribution, settlement) lands in its own repo with engine-side conformance coverage, matching the ADR-100826-c0e1 precedent rather than inventing a second integration pattern.
 - Cross-repo changes now have a governing citation: implementation PRs in either repo cite this record for ownership questions, the way PRs cite ADR-100826-c0e1 for charge identity.
 
