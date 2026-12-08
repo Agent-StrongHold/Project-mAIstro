@@ -135,6 +135,13 @@ class CredentialRouting:
             provider = await base(binding)
             if isinstance(provider, Unavailable):
                 return provider
+            # An explicitly anonymous provider (``require_auth=False`` on the
+            # Binding, e.g. an internal SMTP relay) needs no credential: skip
+            # acquisition and hand the unwrapped provider through so the
+            # executor's unwrapped-branch is the one that runs. Any provider
+            # that does not declare ``require_auth`` still routes normally.
+            if getattr(provider, "require_auth", True) is False:
+                return provider
             if not isinstance(provider, CredentialConsumer):
                 return Unavailable(
                     slot=binding.capability,
