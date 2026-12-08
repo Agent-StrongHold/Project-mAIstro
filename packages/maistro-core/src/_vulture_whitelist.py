@@ -110,6 +110,12 @@ from maistro.graph.harness_targets import HarnessEvolutionProposal, HarnessTarge
 from maistro.identity import __getattr__ as identity_getattr
 from maistro.identity._crypto import ConductorSeed, DerivedKey
 from maistro.identity.principal import Principal
+from maistro.interactions.external_surface import (
+    ExternalSubmissionCall,
+    InteractionSurface,
+    SurfaceDocument,
+    ValidatedResponse,
+)
 from maistro.memory.learnings.approval import LearningApprovalGate
 from maistro.memory.learnings.gauntlet import ChainedGauntlet, IndependentTrialsGauntlet
 from maistro.memory.learnings.lifecycle import InMemoryLearningLifecycle
@@ -673,6 +679,24 @@ _VULTURE_WHITELIST = (
     RenderedComponent.sandbox_csp,  # type: ignore[misc]
     GovernedActionCall.permissions_required,  # type: ignore[misc]
     UiProjectionService.render_component,
+    # Schema-driven external interaction surfaces (M3/A7, #2720). The surface
+    # contract ships ahead of its external host: #2719 lands the scoped
+    # non-member gateway that calls `validate_response` and `resolve_submission`,
+    # and until that PR exists the consumers of these serialized projection
+    # fields are the gateway's own request handling and audit path, outside this
+    # packages/*/src scan. Same contract-first posture as the #967 governed UI
+    # entries above — the fields are the published shape a host reads, not dead
+    # vocabulary: `descriptor` is the versioned surface document, `visible_fields`
+    # and `ignored_fields` are what a host logs to show that a submission could
+    # not widen the surface, and `permissions_required`/`surface_sha256` are the
+    # governed seam's own declaration and the anchored schema digest.
+    SurfaceDocument.descriptor,  # type: ignore[misc]
+    SurfaceDocument.surface_sha256,  # type: ignore[misc]
+    InteractionSurface.is_expired,  # type: ignore[misc]
+    ValidatedResponse.visible_fields,  # type: ignore[misc]
+    ValidatedResponse.ignored_fields,  # type: ignore[misc]
+    ExternalSubmissionCall.permissions_required,  # type: ignore[misc]
+    ExternalSubmissionCall.surface_sha256,  # type: ignore[misc]
     # Extension sandbox boundary evidence (M9-G2, #970). The bounded,
     # per-identity query is the operational half of "violations are
     # attributable and visible": the M9-G4 disable/quarantine flow consumes
