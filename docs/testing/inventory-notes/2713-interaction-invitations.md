@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +29
+  packages/hive-conductor/backend/tests: +42
 ---
 
 # 2713-interaction-invitations
 
-**+29 `packages/hive-conductor/backend/tests`** — one new file,
+**+42 `packages/hive-conductor/backend/tests`** — one new file,
 `test_interaction_invitation_lifecycle.py`, covering the one-time external
 interaction invitation lifecycle (#2713, epic #2703 A4). Nothing was removed or
 renamed, so the delta is purely additive; `test_foundation.py` gained assertions
@@ -35,6 +35,13 @@ Service layer (canonical `DurableRunStore` + the invitation ledger):
   idempotent;
 - redemption and revocation survive a real `maistro.state` restart (a spent
   token stays spent, a revoked one stays revoked).
+
+A damaged-ledger tier proves the fail-closed reads: an unreadable or
+foreign-schema invitation resolves to nothing, a spend marker that cannot be read
+is never treated as "unspent", a revocation marker that cannot be read is never
+treated as "not revoked" (listing reports the invitation ended), and a spend
+marker that contradicts its invitation raises `InvitationReplayRefused` rather
+than handing out its receipt — over HTTP that refusal is a 409 naming nothing.
 
 Durable-ledger cases run against the shipped store shape rather than only the
 in-memory test store:
@@ -94,6 +101,16 @@ Checked non-vacuous against the regressions each names:
   land a marker / differing receipt ids);
 - the forwarded-link cases fail against a redemption that spends before
   comparing the recipient binding;
+- route refusals stay distinct: an unwired canonical spine is 503 on preview,
+  redeem and issue alike; a band-violating ttl or an unknown request field is 422;
+  an unknown invitation id is 404; an interaction that has moved on is 409 on
+  reissue, whose `ttl_seconds` is validated *before* the predecessor is revoked;
+- an invitation bound to an ambiguous pause (two PAUSED NodeRuns for one node) is
+  refused rather than resolved by row ordering;
+- `identities_for_user` (the reverse of the canonical OIDC resolver) skips
+  non-dict, wrong-shape, non-string and invalid-provider links instead of
+  raising, so a damaged link yields no verified identity and every redemption
+  fails closed;
 - the health-witness case fails when the durable write leaves the
   `persistence_health.writing` seam (`ok` where `write-failed` is required);
 - the foundation wiring cases fail when `configure_invitations(...)` is absent
