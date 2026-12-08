@@ -30,7 +30,7 @@ confirms the blocker is unchanged.
 - Dispatch snapshot (2026-12-08T14:41Z): all nine prerequisite issues **open**;
   no linked merged PR heads; epic #2703 open; #2724 open.
 - `scripts/check-external-interaction-certification.py` (CI's exact invocation,
-  [.github/workflows/quality.yml:2565](../../../.github/workflows/quality.yml)):
+  [.github/workflows/quality.yml:2565](../../.github/workflows/quality.yml)):
   exit 0 with verdict **BLOCKED**, admissible=False, certified=False,
   **landed=0/9 missing=A1..A9** — an honest non-closure record, which is what
   keeps the CI step green.

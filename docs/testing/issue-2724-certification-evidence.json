@@ -8,28 +8,28 @@
   "waiting_on": [
     {
       "ac": "AC1",
-      "issues": [2705, 2706, 2713, 2707, 2719, 2721],
-      "note": "BLOCKED: scripts/check-external-interaction-certification.py reports 0/9 prerequisite surfaces landed at this SHA, so AC1 has no production path to exercise. An earlier note here claimed A1 (#2705), A2 (#2706) and A4 (#2713) landed; that reading came from the pre-fix scan and was rejected as adjacent-source false positives (adoption prose, member-denial comments, account-registration invitations) — see docs/testing/inventory-notes/2724-a10-adjacent-source-regression.md and its seven regression tests. AC1 waits on the full chain A1 (#2705), A2 (#2706), A4 (#2713), A5 (#2707), A6 (#2719), A8 (#2721); all nine owning issues are open upstream."
+      "issues": [2707],
+      "note": "BLOCKED: scripts/check-external-interaction-certification.py reports 7/9 prerequisite surfaces landed at 1e26e9f12f (A6 #2719 landed upstream as develop 72285adaf16d / PR #2734, carrying A1/A2/A3/A4 contract evidence in its implementation files), so AC1's chain is missing only A5 (#2707 governed communication adapters, PR #2747 open) — no-account external access, independent branches, settlement and revocation refusal have a shipped surface (/v1/interactions/external/{view,settle}) but no durable email delivery path. History preserved: the earlier 0/9 reading correctly rejected the adoption-prose false positives (docs/testing/inventory-notes/2724-a10-adjacent-source-regression.md); the current 7/9 comes from the merged A6 gateway implementation, not that prose. Caveat: A2's federated Entra/Google OIDC half (#2706, PR #2742 open) has no independent implementation evidence beyond the A6 files — the pack must exercise the real federated path once it lands."
     },
     {
       "ac": "AC2",
-      "issues": [2705, 2706, 2712, 2719, 2720, 2721],
-      "note": "BLOCKED: the adversarial matrix has no production target at this SHA — the gate reports 0/9 prerequisite surfaces landed (the earlier 'A1 contract, A2 identity, A4 invitation lifecycle exist' reading was the same adjacent-source false positive the A10 regression suite rejects). Without A1 (#2705), A2 (#2706), A3 assurance (#2712), A6 gateway (#2719), A7 external surfaces (#2720) and A8 settlement (#2721), cross-tenant, weak-factor, payload-change, wrong-identity, scanner-GET, malicious-input and cancellation refusals cannot be executed against shipped composition with real PG."
+      "issues": [2707, 2722],
+      "note": "EXECUTABLE per the gate (A1, A2, A3, A6, A7, A8 all landed at 1e26e9f12f) but NOT yet executed: the adversarial matrix (cross-tenant, weak-factor, payload-change, wrong-identity, scanner-GET, malicious-input, cancellation) has shipped targets (/v1/interactions/external/{view,settle} plus the 72 merged A6 gateway tests) yet the criterion is unverified because no evidence pack has been run against shipped composition with real PostgreSQL — an allowed class (shipped-composition-postgres / provider-test-environment / documented-live-certification) is required, and the issue-level verdict stays BLOCKED until A5 (#2707) and A9 (#2722) land and the pack runs. The merged A6 tests use in-memory stores, which are forbidden as certification evidence."
     },
     {
       "ac": "AC3",
       "issue": 2705,
-      "note": "EXECUTABLE and green (the internal HITL substrate #48/#244/#737/#2405); the #2405 durable-admission pin extension path stays open until A1 (#2705) lands — it is absent at this SHA. Re-run at candidate e9c6376062: uv run pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q → 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed. Re-run at merged head 7e12143cc6 (origin/develop 8bd310b5b6 synced, no conflicts; #2741 external-principal conversion added `/oauth/{provider}/convert`): hitl -k subset 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed; #2405 durable HITL approval pin packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py 13 passed."
+      "note": "EXECUTABLE and green (the internal HITL substrate #48/#244/#737/#2405); the #2405 durable-admission pin extension path stays open until the full A1 canonical contract lands — the A6 slice carries contract evidence but #2705 remains open upstream. Re-run at merged head 1e26e9f12f (origin/develop 72285adaf16d = A6 #2719 gateway synced, no conflicts; adds /v1/interactions/external/{view,settle}): hitl -k subset 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed; #2405 durable HITL approval pin packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py 13 passed; merged A6 gateway tests (core interactions + server api) 72 passed. Earlier re-runs: 7e12143cc6 and e9c6376062 → identical 218/8, 858/76/4, 13."
     },
     {
       "ac": "AC4",
       "issue": 2724,
-      "note": "BLOCKED: publishing the exact candidate SHA with CI/UAT evidence requires A1 (#2705), which the gate reports absent at this SHA (0/9 landed). The gate step is wired in .github/workflows/quality.yml and this ledger records the SHA honestly, but hosted CI/UAT runs and deployed/provider certification remain UNVERIFIED from this lane."
+      "note": "EXECUTABLE per the gate (A1 chain satisfied at 1e26e9f12f) but not complete: the exact candidate SHA 1e26e9f12f67ee1eb35cfa480c921ebbc16b6bb9 is published with a locally executed gate record in docs/testing/issue-2724-validation-1e26e9f12f.md, and the gate step is wired in .github/workflows/quality.yml:2565 — but hosted CI/UAT runs and deployed/provider certification remain UNVERIFIED from this lane (no GitHub mutations permitted), and the criterion cannot reach VERIFIED until the production evidence pack executes against shipped composition with real PostgreSQL."
     },
     {
       "ac": "DOD",
-      "issues": [2705, 2706, 2707, 2712, 2713, 2719, 2720, 2721, 2722],
-      "note": "Definition of done is a merged production path with executable positive and negative tests over canonical authority. 0 of 9 prerequisite slices are merged at this SHA — the gate reports all nine absent and every owning issue (#2705, #2706, #2707, #2712, #2713, #2719, #2720, #2721, #2722) is open upstream; the earlier 'A1/A2/A4 merged' note was an adjacent-source false positive. This harness adds no scheduler, store, ticket, approval, identity or authorization authority of its own."
+      "issues": [2707, 2722],
+      "note": "Definition of done is a merged production path with executable positive and negative tests over canonical authority. 7 of 9 prerequisite surfaces are landed at 1e26e9f12f (A6 #2719 merged upstream as develop 72285adaf16d/PR #2734; A1/A2/A3/A4 contract evidence carried in its implementation files; A7/A8 ride the shipped /interactions routes) — the gate reports missing=A5,A9: A5 (#2707 governed communication adapters, PR #2747 open) and A9 (#2722 Workspace interaction management + Attention projection, PR #2738 open), both owning issues still open upstream. History preserved: the earlier 0/9 note correctly rejected the adoption-prose false positives. This harness adds no scheduler, store, ticket, approval, identity or authorization authority of its own."
     }
   ],
   "claims": {}

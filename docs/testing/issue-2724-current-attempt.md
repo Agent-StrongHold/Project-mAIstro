@@ -1,6 +1,55 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 5f9a201bc5734aa5787ac62928461174e1392930 (job da45273e20624ca59d7f1f8c527526f2)
+## Current handoff: candidate 1e26e9f12f67ee1eb35cfa480c921ebbc16b6bb9 (job 971e70e37aa64159a7d356f461deb9ee)
+
+### Frozen scope and independently executed results
+
+Only #2724 was processed. Incoming worktree was clean at the assigned head
+`f7f41b67698d9641b5cfcf1981e1ef4a54b52c43`; all earlier commits, the gate, the
+evidence ledger, the test suite and every prior handoff below are preserved.
+The prior round's BLOCKED verdict was not assumed: this round re-derived it
+after syncing the moved develop base. The assigned job directory contained no
+driver `check-*.log` files at entry; every check below was executed locally.
+
+Key change this round: the fresh dispatch snapshot (captured
+2026-12-08T15:06:52Z–15:07:05Z) shows **A6 (#2719) landed upstream** —
+`origin/develop` advanced to `72285adaf16d` (PR #2734 squash), which is why no
+A6 PR appears open. Merged into the lane as **1e26e9f12f** (ort, zero
+conflicts). The gate's blocker narrowed from `landed=0/9 missing=A1..A9` to
+**`landed=7/9 missing=A5,A9`**; `--require-admissible` still exits 1, so the
+re-admission condition remains unmet pending A5 (#2707, PR #2747 open) and
+A9 (#2722, PR #2738 open). Recorded caveat for the eventual pack: A2's
+federated-Entra/Google-OIDC half has no independent implementation evidence
+(zero oidc/entra matches in the interactions package) — its landed state rides
+on A6's files via the gate's co-occurrence policy; #2706 (PR #2742) is still
+open upstream.
+
+| Executed command (all `uv run`) | Result |
+| --- | --- |
+| `git merge origin/develop` | 1e26e9f12f, zero conflicts |
+| `python scripts/check-external-interaction-certification.py` (CI exact, quality.yml:2565) | exit 0; BLOCKED, landed=7/9 missing=A5,A9; ledger honest, `exit_ready: false` |
+| same, `--require-admissible` | exit 1 as designed (re-admission pending A5+A9) |
+| `pytest tests/test_external_interaction_certification.py -q` | 85 passed |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed (CI-obligation fixtures intact) |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | 72 passed (merged A6 upstream tests green) |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | 858 passed, 76 skipped, 4 xfailed |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q` | 218 passed, 8 skipped (AC3 preserved) |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py -q` | 13 passed (#2405 pin) |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7,820 files) |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (CI exact) | PASS 1201→1201, base 72285adaf16d |
+| `check-suite-inventory` / `check-reachability` / `check-reachability-dispositions` / `check-merge-markers` / `check-shipped-surface-truth` | all PASS (21 suites; 1591 modules/75 unreachable/28 groups; no markers; matrix complete incl. A6 rows) |
+| independent OpenAPI composition probe | 153 maistro-server paths (+4): `/v1/interactions/external/{view,settle}` shipped; 283 hive-conductor, zero interaction routes |
+
+Independent A5/A9 absence corroboration: marker-vocabulary grep over
+`packages/*/src` returns 0 files for both slices. Independent A4 substance:
+`InteractionInvite` lifecycle (ACTIVE/REVOKED/EXPIRED, `revoke()`,
+`expires_at`/`is_expired()`, hashed settlements) is real in the merged A6
+slice. Full evidence:
+[issue-2724-validation-1e26e9f12f.md](issue-2724-validation-1e26e9f12f.md).
+Next re-admission trigger: develop gains A5 and A9 (`--require-admissible`
+exit 0). No lane code changed.
+
+## Previous handoff (preserved): candidate 5f9a201bc5734aa5787ac62928461174e1392930 (job da45273e20624ca59d7f1f8c527526f2)
 
 ### Frozen scope and independently executed results
 
