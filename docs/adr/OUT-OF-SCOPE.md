@@ -39,7 +39,7 @@ Companion docs: **`ADR-INDEX.md`** (in-scope, decided) · **`DECISION-BACKLOG.md
 - Stronghold **policy-engine choice** (OPA vs Cedar vs Sentinel) (←ADR-035).
 - **Multi-region failover** (←ADR-038).
 - **Cross-tenant sharing** — compensators (←ADR-050), ontology (←ADR-036), catalog (←ADR-035), canvas assets (←ADR-041).
-- **Billing / invoicing / metering.**
+- **Billing / invoicing / metering** — subscriptions, trials, referral attribution/qualification/settlement and the one commercial ledger; the engine keeps only protocol seams and canonical identity/evidence contracts (decision record drafted: ADR-120826-2711, pending owner ratification).
 - Tenant infra — Keycloak / Vaultwarden / K8s tenant lifecycle / Entra-ID / tenant-isolation middleware / agent-pod discovery (←ADR-019).
 
 > Scope rule (ADR-019 + ADR-068): core keeps the *soft* scope axes `global→org→team→user→agent→session`;

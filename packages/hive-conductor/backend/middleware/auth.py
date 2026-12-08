@@ -49,7 +49,14 @@ _PUBLIC_PREFIXES_LOOSE = (
     "/openapi",
     "/redoc",
 )
-_OAUTH_PUBLIC_GET_RE = re.compile(r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?:start|callback)$")
+_OAUTH_PUBLIC_RE = re.compile(
+    r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?P<route>start|callback|convert)$"
+)
+# Each public OAuth route answers exactly one method. GET start/callback begin
+# and finish a login; POST convert is the explicit progressive-conversion
+# consent step (M7/B1 #2714), authenticated by the server-side conversion
+# ticket the callback issued rather than by a session the principal lacks.
+_OAUTH_PUBLIC_METHODS = {"start": "GET", "callback": "GET", "convert": "POST"}
 
 _PUBLIC_EXACT = frozenset(
     {
@@ -87,12 +94,10 @@ def _matches_public_prefix(path: str, prefix: str) -> bool:
     return path == stripped or path.startswith(stripped + "/")
 
 
-def _is_public_oauth_get(method: str, path: str) -> bool:
-    """Expose only exact GET routes for providers enabled in typed settings."""
-    if method != "GET":
-        return False
-    match = _OAUTH_PUBLIC_GET_RE.fullmatch(path)
-    if match is None:
+def _is_public_oauth_route(method: str, path: str) -> bool:
+    """Expose only exact OAuth routes for providers enabled in typed settings."""
+    match = _OAUTH_PUBLIC_RE.fullmatch(path)
+    if match is None or _OAUTH_PUBLIC_METHODS.get(match.group("route")) != method:
         return False
     provider = match.group("provider")
     if not is_valid_oauth_provider_name(provider):
@@ -170,7 +175,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         if (
             path in _PUBLIC_EXACT
-            or _is_public_oauth_get(request.method, path)
+            or _is_public_oauth_route(request.method, path)
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
