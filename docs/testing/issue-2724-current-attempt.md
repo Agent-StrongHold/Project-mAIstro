@@ -1,6 +1,103 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 3ff2d96a5d85075b1f66fc82882594178a2583be (writer job 1c29d75dd9b847df9011a27256624dc7)
+## Current handoff: candidate 1097f7f335610c4e07027fa97255bb8712354752 (job 91a92513ee07458d8a4876c57a190e85)
+
+### Why this round merged develop again and what changed
+
+The recorded re-admission trigger remains "A2's verifier wired to the interaction
+`door` *and* A9 landed upstream (`--require-admissible` exit 0 at a resolved
+candidate)". The job directory again contained no driver `check-*.log` files;
+every result below was executed by this worker at the exact merged head.
+`git fetch origin develop` shows `origin/develop` advanced by exactly one commit
+beyond the previously merged `264f637d84`: **A1 (#2705, canonical asynchronous
+interaction contract, PR #2739) merged as `1c4572cbae`**. It was merged into the
+lane as `1097f7f335` (ort, zero conflicts; 10 files, +3316/−18). Per the
+AGENTS.md quality-ledger rule the merge was checked for silent row loss:
+`git diff origin/develop HEAD -- quality/` is empty — the merged
+`vulture-baseline.json` is byte-identical to develop's, and the four rows it
+drops relative to the lane parent are `submit_hitl_answer` debt that A1
+correctly retired upstream (the new contract module now calls the method;
+merge-base→lane-parent diff on the file is empty, so no lane-only rows existed
+to lose). The evidence ledger keeps `exit_ready: false`, `claims: {}`,
+`candidate_sha: null`; no ledger, grant, gate or workflow was touched.
+
+### What the merge changed in the gate — and what it did not
+
+The CI-exact gate moved from **landed=7/9 missing=A2,A9** to **landed=8/9
+missing=A9** because A2's detector now matches the A1 contract's source marker
+(`packages/maistro-core/src/maistro/graph/durable_runs/interaction.py:203:
+external-principal`). That is honest *within the gate's documented semantics*
+(source-level contract, "no HTTP surface required" — the same class it counts
+for A1/A3/A4/A5), but it is a **contract seam, not the A2 capability**: the
+module's own docstring says `subject_ref` "is not … a federation identity … A2
+binds the identity". Independently verified at this head, unchanged from the
+previous round:
+
+- `authenticate_external_principal`
+  (`packages/hive-conductor/backend/services/oauth_login.py:583`) still has
+  **zero non-test callers** (grep over `packages/` excluding tests: definition
+  plus `test_google_external_principal.py` and `test_entra_product_wiring.py`
+  only).
+- The interaction door still authenticates a **self-asserted**
+  `X-External-Identity` header (`packages/maistro-server/src/maistro_server/
+  api/interactions.py:63`, `:357`).
+- Startup still selects `InMemoryInteractionInviteStore()`
+  (`packages/maistro-server/src/maistro_server/main.py:798`).
+- A9 (#2722, PR #2738) remains open upstream; the only `Attention` source hits
+  are the unrelated fleet_comms feature.
+
+So `--require-admissible` still exits 1 and the re-admission trigger has **not**
+fired. `BLOCKED_VECTORS` in the production-vectors test remains accurate: its
+`merged_production_path` note still holds because no wired federated identity
+and no A9 slice exist at this SHA.
+
+### Executed validation at the candidate (merge commit 1097f7f335)
+
+Every Python command used `uv run`. The real-PG run reused the lane database
+`maistro_test_2724` in the shared pgvector/pg18 instance (`maistro-test-2721-pg`,
+port 5434) — never the A8 lane's own database; the database was already migrated
+to head `076`, which still matches the tree (the merge added no alembic
+revisions: `git diff 03f1d89baf HEAD --stat -- alembic/` is empty).
+
+| Executed command | Result |
+| --- | --- |
+| `git fetch origin develop` | develop = `1c4572cbae`, exactly one new commit (A1 #2739) beyond `264f637d84` |
+| `git merge origin/develop` | `1097f7f335`, zero conflicts; `quality/vulture-baseline.json` verified identical to develop |
+| `python scripts/check-external-interaction-certification.py` (CI exact, quality.yml:2565) | exit 0; **BLOCKED, landed=8/9 missing=A9**; 1569 sources / 649 route strings inspected |
+| same, `--require-admissible` | expected exit 1 (A9 still open upstream) |
+| same, `--gate` | expected exit 1 (not CERTIFIED) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed** at the merged head |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed**, 76 skipped, 4 xfailed (up from 868: A1's 86 interaction-contract nodes included; settlement parity with the canonical store, fence routing to canonical verbs, 100%-coverage contract suite) |
+| `pytest packages/maistro-core/tests/delivery packages/maistro-core/tests/capabilities/test_credential_routing.py -q` | **140 passed** |
+| `MAISTRO_TEST_PG_DSN=postgresql://…@127.0.0.1:5434/maistro_test_2724 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **9 passed, 0 skipped on real migrated PostgreSQL 18** (duplicate settle-once, idempotent replay, conflicting-payload/forged-receipt refusal, crash-window single resolution) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **74 passed**, 5154 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7860 files) |
+| `python scripts/check-suite-inventory.py` (CI exact, no args) | PASS — 21 suites match (A1's `2705-interaction-contract.md` inventory note arrived with the merge) |
+| `check-doc-links.py` / `check-merge-markers.py` | PASS / PASS |
+| `check-reachability.py` | PASS — 1600 modules (A1's `interaction.py` reachable), 75 pre-existing unreachable unchanged |
+| `verify-monorepo-layout.sh` | PASS |
+| No-parallel-authority spot check | `settle_interaction` delegates to canonical `DurableRunStore.submit_hitl_answer` (`interaction.py:941`); no competing scheduler/store/event/authorization authority introduced |
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **PARTIALLY EXECUTED / STILL BLOCKED.** 109 in-tree vector nodes plus 9 real-PG multi-replica settlement nodes green at this exact head. Remaining gap: the invite store is still process-local (`main.py:798`), so multi-replica invite-reveal durability and true independent-branch progress stay UNVERIFIED; identity on the door is still self-asserted (A2 seam only). |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **PARTIALLY EXECUTED / STILL BLOCKED.** cross_tenant, payload_change, wrong_identity, scanner_get, malicious_input pass in-tree. weak_factor remains uncertifiable while the door accepts a self-asserted header (A2's verifier unwired — the gate's A2 "landed" is a contract-seam marker, not wired verification); cancellation still needs A8 settlement against a cancelled/timed-out NodeRun exercised end-to-end. |
+| AC3: preserve internal HITL regression | **VERIFIED at this exact SHA:** 954 durable-run tests (incl. A1's settlement-parity nodes), 74 member-HITL and 39 approval-pin/fail-closed tests passed; skips/xfails excluded from positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested candidate `1097f7f335610c4e07027fa97255bb8712354752` published above with fresh executions on real PG18. Hosted CI/UAT, deployed email and live Entra/Google provider certification UNVERIFIED (no GitHub mutations permitted from this lane). |
+| Definition of done | **BLOCKED, narrowed to A9 upstream (+ A2 wiring).** A5, A8 and now A1 are landed upstream and executed green at this candidate. The gate's sole missing surface is A9 (#2722, PR #2738 open). A2's wired verifier is still absent even though the gate counts the A1 seam. No competing authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged; evidence ledger untouched with `exit_ready: false`. |
+
+Next: re-admit only when `--require-admissible` exits 0 at a resolved candidate —
+i.e. A9 lands upstream — **and** the interaction door actually verifies external
+identities (A2's verifier wired; the gate's source-marker alone does not satisfy
+the weak_factor/wrong_identity vectors). Then execute the full shipped
+real-PG/provider positive/adversarial pack and publish exact-head CI/UAT
+evidence. Progress: checked 1, certification done 0, skipped 0, unexpected
+errors 0.
+
+## Previous handoff (preserved): candidate 3ff2d96a5d85075b1f66fc82882594178a2583be (writer job 1c29d75dd9b847df9011a27256624dc7)
 
 ### Why this round merged develop and what changed
 
