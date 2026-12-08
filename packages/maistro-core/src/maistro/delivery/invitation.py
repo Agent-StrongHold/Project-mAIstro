@@ -202,6 +202,11 @@ class ReplyIngress:
                 "address_valid": valid_email_address(reply.from_address),
                 "authority": REPLY_AUTHORITY_NONE,
                 "settled": False,
+                # The reply's own timestamp rather than the ingest time: an
+                # operator comparing when a human answered against when the
+                # invitation expired needs the inbound clock, and it is the one
+                # fact about a reply (besides its attribution) that is not PII.
+                "reply_received_at": reply.received_at,
                 "reason": "email replies are not an authorized resolution channel",
             },
         )

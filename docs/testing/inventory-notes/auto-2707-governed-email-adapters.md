@@ -1,23 +1,23 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +82
+  packages/maistro-core/tests: +94
 ---
 # auto-2707-governed-email-adapters
 
 ## What moved
 
-Five new files under `packages/maistro-core/tests/delivery/`, 82 collected node
+Five new files under `packages/maistro-core/tests/delivery/`, 94 collected node
 IDs. Nothing was removed, renamed, or edited in an existing test, so the delta is
 purely additive. `test_dispatch.py` and `test_wiring.py` are unchanged and still
 collect 14 cases between them.
 
 | file | cases | axis |
 |------|-------|------|
-| `test_email_adapter.py` | 35 | boundary, refusal, retry classification, no-raw-egress structure |
+| `test_email_adapter.py` | 46 | boundary, refusal, retry classification, no-raw-egress structure |
 | `test_email_smtp_loopback.py` | 7 | a real SMTP session against loopback |
 | `test_email_durability.py` | 9 | restart / race / replay over a durable SQLite ledger |
 | `test_invitation_replies.py` | 25 | invitation composition + the email-reply refusal |
-| `test_governed_wiring.py` | 6 | `create_container` registration + dispatch verdict handling |
+| `test_governed_wiring.py` | 7 | `create_container` registration + dispatch verdict handling |
 
 ## Why these and not more mocks
 

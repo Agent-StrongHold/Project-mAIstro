@@ -320,6 +320,134 @@ async def test_unnamed_governed_base_deliver_is_not_a_silent_success() -> None:
     assert "NotImplementedError" in (result.error or "")
 
 
+# --- the seams refuse rather than degrade -------------------------------------
+
+
+@pytest.mark.parametrize(
+    "address",
+    ["..x@example.org", "x..y@example.org", "user@.example.org", "user@example..org", "a@b"],
+)
+def test_address_validation_refuses_the_shapes_that_break_delivery(address: str) -> None:
+    from maistro.capabilities.email import valid_email_address
+
+    assert valid_email_address(address) is False
+
+
+def test_transport_and_resolver_registries_reject_anonymous_names() -> None:
+    from maistro.capabilities.email import (
+        get_email_transport,
+        get_invitation_link_resolver,
+        register_email_transport,
+        register_invitation_link_resolver,
+    )
+
+    with pytest.raises(ValueError, match="non-empty"):
+        register_email_transport("  ", RecordingTransport())
+    with pytest.raises(ValueError, match="non-empty"):
+        register_invitation_link_resolver("", StaticResolver())
+    assert get_email_transport("never-registered") is None
+    assert get_invitation_link_resolver("never-registered") is None
+
+
+async def test_governed_egress_helper_refuses_a_foreign_binding() -> None:
+    """A Binding that authorizes another capability cannot send mail."""
+
+    from maistro.capabilities.email_delivery import invoke_email_delivery
+    from maistro.capabilities.providers.email import EmailSendRequest
+
+    effects = _effects(RecordingTransport(), StaticResolver())
+    foreign = _binding().model_copy(update={"capability": "jira.search"})
+
+    with pytest.raises(ValueError, match="unexpected email capability"):
+        await invoke_email_delivery(
+            effects,
+            binding=foreign,
+            run_id="r",
+            node_run_id="n",
+            attempt_id="a",
+            effect_key="k",
+            request=EmailSendRequest(
+                delivery_id="abcdef1234567890",
+                recipient="sam@example.org",
+                subject="s",
+                body="b",
+            ),
+        )
+
+
+def test_email_request_requires_a_subject_and_a_real_address() -> None:
+    identity = DeliveryIdentity(
+        delivery_id="abcdef1234567890",
+        run_id="r",
+        node_run_id="n",
+        attempt_id="a",
+        effect_scope="int",
+    )
+    no_subject = DeliveryPayload(
+        text="Open {{invitation_link}}", metadata={"recipient": "a@b.example"}
+    )
+    with pytest.raises(ValueError, match="subject"):
+        email_request(identity=identity, target=_target(), payload=no_subject)
+
+    bad_address = DeliveryPayload(
+        text="x", metadata={"subject": "s", "recipient": "not-an-address"}
+    )
+    with pytest.raises(ValueError, match="recipient"):
+        email_request(identity=identity, target=_target(), payload=bad_address)
+
+
+# --- failure observability ----------------------------------------------------
+
+
+async def test_a_failed_delivery_logs_the_ledger_class_without_the_recipient(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """AC-2 + AC-3 in one line: the failure is announced, the mailbox is not.
+
+    A return value a caller may ignore is not observability. The warning carries
+    the ledger's own classification -- which of "provably never sent" and "cannot
+    be proven absent" an operator is looking at -- and masks the recipient, so a
+    log stream does not become a subscriber export.
+    """
+
+    transport = RecordingTransport(error=EffectNotApplied("relay unreachable"))
+    _, channel, _ = await _wired(transport, StaticResolver())
+
+    with caplog.at_level("WARNING", logger="maistro.delivery.governed"):
+        result = await channel.send(_target(), _payload())
+
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert result.status == "failed"
+    assert "retryable" in text
+    assert "attention needed True" in text
+    assert "s***@example.org" in text
+    assert "sam.rex@example.org" not in text
+
+
+async def test_an_ambiguous_delivery_is_logged_as_ambiguous(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    transport = RecordingTransport(error=RuntimeError("connection lost after DATA"))
+    _, channel, _ = await _wired(transport, StaticResolver())
+
+    with caplog.at_level("WARNING", logger="maistro.delivery.governed"):
+        await channel.send(_target(), _payload())
+
+    text = "\n".join(record.getMessage() for record in caplog.records)
+    assert "ambiguous" in text
+
+
+async def test_a_successful_delivery_logs_no_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A quiet success: the failure channel is not a per-send telemetry firehose."""
+
+    _, channel, _ = await _wired(RecordingTransport(), StaticResolver())
+
+    with caplog.at_level("WARNING", logger="maistro.delivery.governed"):
+        assert (await channel.send(_target(), _payload())).status == "sent"
+
+    assert caplog.records == []
+
+
 # --- failure classification is what makes retries safe ------------------------
 
 

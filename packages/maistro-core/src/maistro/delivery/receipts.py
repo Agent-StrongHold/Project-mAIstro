@@ -193,12 +193,6 @@ class DeliveryLedger:
         self._binding = binding
         self._channel = channel
 
-    @property
-    def channel(self) -> str:
-        """The channel name this ledger projects (used by health reporting)."""
-
-        return self._channel
-
     async def receipt(
         self,
         *,

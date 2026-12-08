@@ -48,7 +48,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.message import EmailMessage
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -455,6 +455,22 @@ def _receipt(request: EmailSendRequest, message_id: str) -> dict[str, Any]:
         "has_invitation": bool(request.invitation_ref),
         "delivered_at": datetime.now(UTC).isoformat(),
     }
+
+
+if TYPE_CHECKING:
+
+    def _vulture_email_request_contract() -> None:
+        """Keep reflection-owned Pydantic validators visible to src-only scans.
+
+        Pydantic invokes these by descriptor, so a Vulture pass over
+        ``packages/*/src`` sees no caller -- which is exactly how an unreviewed
+        address or blank-field guard could be deleted without anything noticing.
+        """
+
+        _ = EmailSendRequest._require_text
+        _ = EmailSendRequest._require_address
+
+    _ = _vulture_email_request_contract
 
 
 __all__ = [

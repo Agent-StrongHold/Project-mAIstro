@@ -272,6 +272,31 @@ async def test_a_failed_verdict_is_retried_then_reported_with_its_reason() -> No
     assert "channel said failed" in (result.error or "")
 
 
+async def test_a_failing_channel_trips_the_breaker_and_stops_retrying() -> None:
+    """The breaker stays the authority it already was for exception channels.
+
+    A channel that *reports* failure (rather than raising) used to be invisible to
+    it -- the delivery looked like a success. Now the same open-breaker drop
+    applies, so a dead relay stops being dialed max_attempts times per payload.
+    """
+
+    from maistro.agents.circuit_breaker import CircuitBreaker
+
+    channel = _VerdictChannel(status="failed")
+    breaker = CircuitBreaker(name="relay", failure_threshold=1, recovery_timeout=60.0)
+    registry = _registry_with(channel)
+    target = DeliveryTarget(channel="verdict", address="a")
+    payload = DeliveryPayload(text="t", metadata={"task_id": "breaker-1"})
+
+    first = await dispatch(registry, target, payload, breaker=breaker, max_attempts=2)
+    second = await dispatch(registry, target, payload, breaker=breaker, max_attempts=2)
+
+    assert first.status == "failed"
+    assert channel.calls == 2
+    assert second.status == "dropped"
+    assert channel.calls == 2, "an open breaker must not dial the relay again"
+
+
 async def test_a_sent_verdict_reports_the_channel_message_id() -> None:
     channel = _VerdictChannel(status="sent")
 

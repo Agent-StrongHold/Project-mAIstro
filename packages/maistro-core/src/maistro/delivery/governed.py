@@ -30,6 +30,7 @@ inheritance edge a reader could mistake for authority.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 
 from maistro.capabilities.binding import Binding
@@ -41,6 +42,8 @@ from maistro.delivery.protocols import ChannelHealth
 from maistro.delivery.receipts import DeliveryLedger, redact_error, result_from
 from maistro.delivery.types import DeliveryPayload, DeliveryResult, DeliveryTarget
 from maistro.observability.correlation import current_execution_context
+
+logger = logging.getLogger("maistro.delivery.governed")
 
 
 @dataclass(frozen=True)
@@ -152,18 +155,26 @@ class GovernedChannel:
             # The canonical guard refused to repeat an effect whose outcome is
             # not provably absent. That is the correct answer for an invitation:
             # report it, do not send a second one.
-            return _refused(
-                target, f"prior delivery outcome is unsafe to repeat: {redact_error(exc)}"
+            return await self._observe(
+                identity,
+                target,
+                _refused(
+                    target, f"prior delivery outcome is unsafe to repeat: {redact_error(exc)}"
+                ),
             )
         except Exception as exc:
-            return DeliveryResult(
-                target=target,
-                status="failed",
-                provider_message_id=None,
-                error=redact_error(f"{type(exc).__name__}: {exc}"),
-                attempts=1,
+            return await self._observe(
+                identity,
+                target,
+                DeliveryResult(
+                    target=target,
+                    status="failed",
+                    provider_message_id=None,
+                    error=redact_error(f"{type(exc).__name__}: {exc}"),
+                    attempts=1,
+                ),
             )
-        return result_from(invocation, target)
+        return await self._observe(identity, target, result_from(invocation, target))
 
     async def deliver(
         self,
@@ -203,6 +214,43 @@ class GovernedChannel:
         """Whether this channel's Binding still authorizes an effect path."""
 
         return await self.ledger.health()
+
+    async def _observe(
+        self,
+        identity: DeliveryIdentity,
+        target: DeliveryTarget,
+        outcome: DeliveryResult,
+    ) -> DeliveryResult:
+        """Log one delivery outcome the way the ledger reads it, then pass it on.
+
+        A return value alone is not observability: a caller that ignores it keeps
+        none of the evidence. The line separates the two failures an operator
+        treats differently -- a ``retryable`` effect the provider proved never
+        left, versus an ``ambiguous`` one whose email may already be in the
+        recipient's mailbox -- and names the recipient only in masked form, so a
+        log shipper cannot become a recipient export (#2707 AC-2, AC-3).
+        """
+
+        if outcome.status == "sent":
+            return outcome
+        receipt = await self.ledger.receipt(
+            delivery_id=identity.delivery_id,
+            run_id=identity.run_id,
+            node_run_id=identity.node_run_id,
+            effect_scope=identity.effect_scope,
+            recipient=target.address,
+        )
+        logger.warning(
+            "delivery %s over %s reported %s (ledger %s, attention needed %s, recipient %s): %s",
+            identity.delivery_id,
+            self.name,
+            outcome.status,
+            receipt.status,
+            receipt.needs_attention,
+            receipt.recipient_mask,
+            receipt.error or redact_error(outcome.error),
+        )
+        return outcome
 
 
 def _refused(target: DeliveryTarget, reason: str) -> DeliveryResult:
