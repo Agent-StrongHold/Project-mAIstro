@@ -1956,6 +1956,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/workspaces.py",
       "method": "PUT",
+      "route": "/{workspace_id}/branding",
+      "handler": "put_workspace_branding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "declares the Workspace's branding posture (standard/tenant-configured/white-label/transactional-only), validated server-side and answered with the effective policy; the restricted resolution surfaces read that policy (#2716)",
+      "effect_owner": "services.workspace_authority.update_presentation (workspace_presentations)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workspaces.py",
+      "method": "PUT",
       "route": "/{workspace_id}/agent",
       "handler": "put_workspace_agent_persona",
       "disposition": "domain-state",
