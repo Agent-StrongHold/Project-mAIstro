@@ -1,5 +1,97 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff 2026-12-08 (job `47e406180c6443278595e4804ea560c0`): independent re-verification at lane head, no upstream movement, verdict unchanged
+
+Only issue #2724 was processed. Starting HEAD `6f1f168f1b64da21698094bbd3f3773268a01f10`
+(clean; prior round's committed re-measurement). No develop sync was needed this round:
+`git fetch origin` then `git rev-parse origin/develop` returned the lane's already-merged
+B7 base `e748ee95ec0aec5fd649c59c42771c2e346dacf0` unchanged, and
+`git merge-base --is-ancestor origin/develop HEAD` passes — so this was **not** a
+develop-sync conflict, and no merge or conflict resolution was required. The prior round's
+supplied logs were absent from this job's directory, so every decisive check below was
+re-executed fresh at this head rather than inherited. No feature, test or authorization
+change was made; the certification ledger notes were refreshed in place.
+
+**The verdict stays BLOCKED, on the same two re-proven blockers:**
+
+1. **Prerequisite A9 (#2722) is still absent, upstream and in-tree.** The CI-exact
+   preflight at this head reports `landed=8/9 missing=A9` (report exit 0, strict
+   `--gate` exit 1 naming this exact SHA). Upstream state re-checked live, not from the
+   stale dispatch snapshot: `origin/develop` tip is still B7 `e748ee95ec`; issue #2722 is
+   still open; its implementing PR #2738 ([M3][A9]) is still open (WIP, base=develop,
+   unmerged). A9's absence was also re-confirmed by hand in source: no
+   `interactions/external` workspace-management route exists under
+   `packages/hive-conductor/backend/` and the only non-test `external_interaction` marker
+   match there is the A1 contract in `routes/hitl.py`. Building A9 in this lane would be a
+   second, competing implementation of upstream #2738 and breach A10's own
+   "no parallel authority" boundary, so the lane holds.
+2. **The reachable HTTP boundary still fails the forwarded-link and unsigned-settlement
+   negatives — re-executed at this head.** The prior round's job-local probe
+   (`/home/dev/maistro/jobs/65edc29dbeb546168d18948ebfa07882/probe-forwarded-link.py`,
+   run unchanged with the exact `pyproject.toml` pytest `pythonpath`) drove the shipped
+   `maistro_server.main.app` at `6f1f168f1b` and again got **view HTTP 200 / settle HTTP
+   201** for a forwarded-token holder supplying only `X-External-Identity`, with no OIDC
+   exchange, approval evidence or member session; its refusal assertion fails, exit 1.
+   Source positions unchanged: self-asserted identity at
+   `packages/maistro-server/src/maistro_server/api/interactions.py:353-357`, process-local
+   in-memory invites at `packages/maistro-server/src/maistro_server/main.py:798`, zero
+   production consumers of A2's `authenticate_external_principal`.
+
+### Executed validation at `6f1f168f1b64da21698094bbd3f3773268a01f10`
+
+All commands `uv run` from the worktree. Real-PG suites ran against the lane database
+`maistro_test_2721` (container `maistro-test-2721-pg`, port 5434) with PG legs required
+(`MAISTRO_TEST_PG_DSN`/`MAISTRO_TEST_DATABASE_URL` = plain asyncpg `postgresql://` DSNs,
+`MAISTRO_REQUIRE_PG_LEGS=1`) so no skip can masquerade as evidence; the conformance legs
+fail loudly on a wrong-scheme DSN rather than skipping.
+
+| Command after `uv run` | Observed result at this head |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; BLOCKED, admissible=False, missing `['A9']` |
+| same, `--gate` | exit 1: "BLOCKED at 6f1f168f1b…: landed=8/9 missing=A9" |
+| forwarded-token probe (AC1/AC2 negative) | **FAIL, exit 1**: view 200, settle 201, only `X-External-Identity` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed** |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/conformance/test_approval_store_conformance.py -q -rs` | **50 passed, 0 skipped**, real PG, legs required |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** (#2405 pin + fail-closed) |
+| `pytest packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py -q` | **66 passed** (merged A3 policy) |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `ruff check .` / `ruff format --check .` | PASS / PASS |
+| CI-exact `python scripts/check-suite-inventory.py` | ok: 21 suites match (no inventory delta: no test added or changed) |
+| `python scripts/check-doc-links.py` / `check-merge-markers.py` | PASS / PASS |
+
+Not re-run this round (inherited from the immediately preceding measurement at merge
+commit `6526e22225`, a confirmed ancestor of this head, with `origin/develop` unmoved
+since): hive-conductor `-k hitl` (89 passed), canvas publishing (28 passed), and the
+migration-head check (076 = tree 076). None is material to the verdict.
+
+### Acceptance status at this head
+
+- **AC1** (no account, independent branches, restart/replay/race, revoked/forwarded links
+  fail safely) — NOT PROVEN: the forwarded-link negative fails at the shipped HTTP
+  boundary (view 200 / settle 201, probe exit 1); restart/race vectors remain BLOCKED
+  pending a durable-store composition; the real-PG settlement replica seam is green
+  (12 of the 50 PG-leg tests) but still not composed into the HTTP routes.
+- **AC2** (cross-tenant, weak factor, payload change, wrong identity, scanner GET,
+  malicious inputs, cancellation) — NOT PROVEN: the same probe proves identity and
+  policy negatives are unenforced at the HTTP boundary; A9 absent upstream.
+- **AC3** (preserve internal HITL regression) — PROVEN at this head: durable_runs 954,
+  #2405 pin + fail-closed 39, gateway 31, assurance policy 66, approval-store
+  conformance 38 with PG legs required.
+- **AC4** (exact SHA + CI/UAT evidence) — PARTIAL: SHA `6f1f168f1b` published with the
+  fresh battery above and in the refreshed ledger; hosted CI/UAT remains UNVERIFIED from
+  this lane (no GitHub mutations permitted).
+- **Definition of done** — BLOCKED: A9 not landed upstream; the merged production path
+  the DOD requires does not exist at any reachable SHA.
+
+### What would unblock the next round
+
+- A9 (#2722, upstream PR #2738) landing in develop, then re-syncing this lane.
+- The gateway composition consuming verified federated identity (A2) and durable
+  invitation/settlement stores replacing the process-local wiring — A2/A4/A6/A8 owners'
+  composition fixes, not A10 scope.
+- Hosted CI/UAT evidence — requires lane-external infrastructure.
+
 ## Writer handoff 2026-12-08 (job `8daee849c99e4545a0b5027453481719`): supplied B7 base merged, verdict unchanged
 
 Only issue #2724 was processed. Starting HEAD `46509e23a27f766b3b02824ac6b65300f8670b70`
