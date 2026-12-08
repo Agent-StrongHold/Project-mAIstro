@@ -548,6 +548,33 @@ async def test_concurrent_answer_and_cancel_persist_exactly_one_winner() -> None
         assert persisted.graph_state.metadata["hitl_settlements"]["ask"]["outcome"] == "cancelled"
 
 
+async def test_second_answer_cannot_overwrite_committed_answer_evidence() -> None:
+    """One pause, one logical resolution (#2721).
+
+    The canonical settlement writes the continuation first and mirrors the
+    spine second. Across replicas a second answerer can read that window:
+    the pause is already consumed on the continuation while the spine still
+    reads PAUSED. The legacy no-pause compatibility path must not accept --
+    and overwrite -- the committed answer there; the reconcile sweep owns
+    the interrupted mirror.
+    """
+    record = _paused_record("committed-answer-window")
+    answered = answer_record(record, "ask", {"answer": "first"}, at=_BEFORE)
+    mixed = record.model_copy(
+        update={"graph_state": answered.graph_state, "version": answered.version}
+    )
+
+    with pytest.raises(ValueError, match="already has a durable answer"):
+        answer_record(mixed, "ask", {"answer": "second"}, at=_BEFORE)
+
+    # A legacy record with neither pause projection nor answer stays answerable.
+    legacy = _with_pause_entry(record, None)
+    assert (
+        answer_record(legacy, "ask", {"answer": "legacy"}, at=_BEFORE).hitl_answers["ask"]["answer"]
+        == "legacy"
+    )
+
+
 @pytest.mark.ac("SPEC-083026-73c1/AC-4")
 async def test_elapsed_deadline_wins_answer_timeout_cancel_race() -> None:
     store = InMemoryDurableRunStore()
