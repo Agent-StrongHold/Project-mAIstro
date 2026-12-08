@@ -3,9 +3,9 @@
 Covers the parameterized acceptance examples in SPEC-120726-a70f:
 
 - AC-1: trial activation with parameterized policy values
-- AC-2: credit exhaustion and enforcement
-- AC-3: time expiry (time-first vs credit-first)
-- AC-4: grace period
+- AC-2: credit exhaustion and enforcement (precedence over time expiry)
+- AC-3: time expiry and grace-period handling (state derivation)
+- AC-4: grace-period boundary (deactivation deferral)
 - AC-5: renewal eligibility and cooldown
 - AC-6: abuse controls (fingerprint gate)
 - AC-7: configuration validation (rejects invalid values)
@@ -72,13 +72,14 @@ def _make_trial(
 
 
 # --------------------------------------------------------------------------- #
-# AC-7: configuration validation
+# AC-7: configuration validation (SPEC-120726-a70f @AC-7)
 # --------------------------------------------------------------------------- #
 
 
 class TestTrialPolicyConfigValidation:
     """Rejects structurally invalid configurations at load time."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-7")
     def test_rejects_zero_duration(self) -> None:
         with pytest.raises(ValidationError, match="duration_days"):
             TrialPolicyConfig(
@@ -93,6 +94,7 @@ class TestTrialPolicyConfigValidation:
                 complimentary_credits=100_000,
             )
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-7")
     def test_rejects_zero_credits(self) -> None:
         with pytest.raises(ValidationError, match="complimentary_credits"):
             TrialPolicyConfig(
@@ -107,6 +109,7 @@ class TestTrialPolicyConfigValidation:
                 complimentary_credits=-100,
             )
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-7")
     def test_rejects_per_run_cap_exceeding_total(self) -> None:
         with pytest.raises(ValidationError, match="per_run_cap"):
             TrialPolicyConfig(
@@ -131,6 +134,7 @@ class TestTrialPolicyConfigValidation:
         )
         assert policy.per_run_cap is None
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-7")
     def test_rejects_zero_max_trials(self) -> None:
         with pytest.raises(ValidationError, match="max_trials_per_identity"):
             TrialPolicyConfig(
@@ -147,6 +151,7 @@ class TestTrialPolicyConfigValidation:
         )
         assert policy.restricted_model_tiers == frozenset({"free", "basic"})
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-7")
     def test_rejects_invalid_model_tiers_type(self) -> None:
         with pytest.raises(TypeError, match="restricted_model_tiers"):
             TrialPolicyConfig(
@@ -157,19 +162,21 @@ class TestTrialPolicyConfigValidation:
 
 
 # --------------------------------------------------------------------------- #
-# AC-1: trial activation
+# AC-1: trial activation (SPEC-120726-a70f @AC-1)
 # --------------------------------------------------------------------------- #
 
 
 class TestTrialActivation:
     """A trial activates with parameterized values from the policy."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-1")
     def test_activation_sets_correct_expiry(self) -> None:
         policy = default_trial_policy(duration_days=30)
         started_at = datetime(2027, 1, 1, 0, 0, tzinfo=UTC)
         expires_at = compute_expiry(started_at, policy)
         assert expires_at == datetime(2027, 1, 31, 0, 0, tzinfo=UTC)
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-1")
     def test_activation_with_one_day_duration(self) -> None:
         policy = TrialPolicyConfig(
             duration_days=1,
@@ -179,6 +186,7 @@ class TestTrialActivation:
         expires_at = compute_expiry(started_at, policy)
         assert expires_at == datetime(2027, 3, 2, 10, 0, tzinfo=UTC)
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-1")
     def test_fresh_trial_is_active_with_full_credits(self) -> None:
         trial = _make_trial(started_days_ago=0)
         assert trial.is_active
@@ -187,13 +195,14 @@ class TestTrialActivation:
 
 
 # --------------------------------------------------------------------------- #
-# AC-2: credit exhaustion
+# AC-2: credit exhaustion (SPEC-120726-a70f @AC-2)
 # --------------------------------------------------------------------------- #
 
 
 class TestCreditExhaustion:
     """A trial whose credit balance reaches zero is exhausted."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-2")
     def test_zero_credits_is_exhausted(self) -> None:
         trial = _make_trial(credits_remaining=0)
         assert is_credit_exhausted(trial)
@@ -202,12 +211,14 @@ class TestCreditExhaustion:
         trial = _make_trial(credits_remaining=1)
         assert not is_credit_exhausted(trial)
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-2")
     def test_exhausted_trial_deactivation(self) -> None:
         trial = _make_trial(credits_remaining=0)
         should_deactivate, reason = check_deactivation(trial)
         assert should_deactivate
         assert reason == "credit_exhausted"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-2")
     def test_exhaustion_takes_precedence_over_expiry(self) -> None:
         """Even if time has expired, credit exhaustion is reported first."""
         policy = default_trial_policy(duration_days=7, grace_period_days=0)
@@ -222,13 +233,14 @@ class TestCreditExhaustion:
 
 
 # --------------------------------------------------------------------------- #
-# AC-3: time expiry
+# AC-3: time expiry and grace-period handling (SPEC-120726-a70f @AC-3)
 # --------------------------------------------------------------------------- #
 
 
 class TestTimeExpiry:
     """A trial whose calendar window has ended is time-expired."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-3")
     def test_trial_expired_after_duration(self) -> None:
         policy = default_trial_policy(duration_days=14)
         trial = _make_trial(policy=policy, started_days_ago=15)
@@ -244,6 +256,7 @@ class TestTimeExpiry:
         trial = _make_trial(policy=policy, started_days_ago=14)
         assert is_time_expired(trial, now=_REF_NOW)
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-3")
     def test_expired_trial_with_credits_state(self) -> None:
         """A time-expired trial with remaining credits enters EXPIRED_WITH_CREDIT."""
         policy = default_trial_policy(duration_days=14, grace_period_days=0)
@@ -254,6 +267,7 @@ class TestTimeExpiry:
         )
         assert compute_state(trial, now=_REF_NOW) is TrialState.EXPIRED_WITH_CREDIT
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-3")
     def test_expired_trial_without_credits_state(self) -> None:
         policy = default_trial_policy(duration_days=14, grace_period_days=0)
         trial = _make_trial(
@@ -263,6 +277,7 @@ class TestTimeExpiry:
         )
         assert compute_state(trial, now=_REF_NOW) is TrialState.CREDIT_EXHAUSTED
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-4")
     def test_expired_past_grace_period_deactivates(self) -> None:
         policy = default_trial_policy(duration_days=14, grace_period_days=3)
         trial = _make_trial(
@@ -274,6 +289,8 @@ class TestTimeExpiry:
         assert should_deactivate
         assert reason == "expired"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-3")
+    @pytest.mark.ac("SPEC-120726-a70f/AC-4")
     def test_expired_within_grace_period_does_not_deactivate(self) -> None:
         policy = default_trial_policy(duration_days=14, grace_period_days=3)
         trial = _make_trial(
@@ -286,7 +303,7 @@ class TestTimeExpiry:
 
 
 # --------------------------------------------------------------------------- #
-# AC-4: lifecycle state computation
+# Lifecycle state computation (terminal states are preserved, not AC-bound)
 # --------------------------------------------------------------------------- #
 
 
@@ -315,13 +332,14 @@ class TestStateComputation:
 
 
 # --------------------------------------------------------------------------- #
-# AC-5: renewal eligibility
+# AC-5: renewal eligibility (SPEC-120726-a70f @AC-5)
 # --------------------------------------------------------------------------- #
 
 
 class TestRenewalEligibility:
     """Renewal checks max_trials, cooldown, and prior trial state."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-5")
     def test_eligible_after_cooldown(self) -> None:
         policy = default_trial_policy(
             duration_days=14,
@@ -345,6 +363,7 @@ class TestRenewalEligibility:
         assert eligible
         assert reason == "eligible"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-5")
     def test_ineligible_during_cooldown(self) -> None:
         policy = default_trial_policy(
             duration_days=14,
@@ -368,6 +387,7 @@ class TestRenewalEligibility:
         assert not eligible
         assert "cooldown" in reason
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-5")
     def test_ineligible_when_max_trials_reached(self) -> None:
         policy = default_trial_policy(max_trials_per_identity=1)
         trial = _make_trial(
@@ -380,6 +400,7 @@ class TestRenewalEligibility:
         assert not eligible
         assert reason == "max_trials_reached"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-5")
     def test_ineligible_when_prior_still_active(self) -> None:
         policy = default_trial_policy(
             duration_days=30,
@@ -392,6 +413,7 @@ class TestRenewalEligibility:
         assert not eligible
         assert reason == "prior_trial_still_active"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-5")
     def test_eligible_after_expired_trial_no_deactivation(self) -> None:
         """A trial that expired naturally (no explicit deactivation) uses expires_at."""
         policy = default_trial_policy(
@@ -411,19 +433,21 @@ class TestRenewalEligibility:
 
 
 # --------------------------------------------------------------------------- #
-# AC-6: abuse controls
+# AC-6: abuse controls (SPEC-120726-a70f @AC-6)
 # --------------------------------------------------------------------------- #
 
 
 class TestAbuseControls:
     """Fingerprint-based abuse gate enforcement."""
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-6")
     def test_gate_disabled_returns_non_abusive(self) -> None:
         policy = default_trial_policy(enforce_fingerprint=False)
         is_abusive, reason = check_fingerprint_abuse(policy, fingerprint_activations=100)
         assert not is_abusive
         assert reason == "fingerprint_enforcement_disabled"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-6")
     def test_within_limits_is_not_abusive(self) -> None:
         policy = default_trial_policy(
             enforce_fingerprint=True,
@@ -433,6 +457,7 @@ class TestAbuseControls:
         assert not is_abusive
         assert reason == "within_limits"
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-6")
     def test_at_limit_is_abusive(self) -> None:
         policy = default_trial_policy(
             enforce_fingerprint=True,
@@ -443,6 +468,7 @@ class TestAbuseControls:
         assert is_abusive
         assert "fingerprint_limit_reached" in reason
 
+    @pytest.mark.ac("SPEC-120726-a70f/AC-6")
     def test_above_limit_is_abusive(self) -> None:
         policy = default_trial_policy(
             enforce_fingerprint=True,
