@@ -32,9 +32,34 @@ class Action:
 
 @dataclass(frozen=True)
 class PolicyVerdict:
+    """One policy decision plus the approval authority it requires.
+
+    ``decision`` says *what* happens to the call. The approval fields say what a
+    human decision must *prove* before the same call may proceed (#2712), so the
+    assurance floor travels with the verdict that demanded the approval instead
+    of being re-declared (and therefore widened or narrowed) by whoever later
+    settles it:
+
+    - ``required_assurance`` — the minimum :class:`~maistro.capabilities.
+      authority.Assurance` class the resolution must evidence. Empty means no
+      step-up floor is required beyond a named, distinct principal; a
+      non-empty value must name a known level or the effect is refused.
+    - ``approval_window_seconds`` — how long a settled decision may authorize
+      the effect. Omitted uses the canonical default window.
+    - ``require_distinct_approver`` — separation of duties: the principal
+      executing the effect may not also be the principal who approved it.
+
+    All three are recorded on the durable approval at admission, so the
+    reviewer sees the promise policy made and the resume path enforces exactly
+    that promise.
+    """
+
     decision: Decision
     reason: str = ""
     rule: str = ""
+    required_assurance: str = ""
+    approval_window_seconds: int | None = None
+    require_distinct_approver: bool = False
 
     @property
     def allowed(self) -> bool:

@@ -6,16 +6,20 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
 from maistro.capabilities.approval_store import (
+    APPROVAL_DECISION_WINDOW,
+    MAX_APPROVAL_DECISION_WINDOW,
     ApprovalStatus,
     ApprovalStore,
     DurableApproval,
+    approval_policy_violation,
     approval_request_digest,
     redact_approval_value,
 )
+from maistro.capabilities.authority import parse_assurance
 from maistro.capabilities.binding import Binding, ResolvedBinding
 from maistro.capabilities.expected_effect import ExpectedEffectEvidence
 from maistro.capabilities.invocation import (
@@ -324,6 +328,7 @@ class GovernedInvocationExecutionService:
                 request=request,
                 verdict=verdict,
                 policy_event=policy_event,
+                actor_id=actor_id,
                 existing=existing_approval,
             )
 
@@ -436,6 +441,7 @@ class GovernedInvocationExecutionService:
         request: Any,
         verdict: PolicyVerdict,
         policy_event: EventEnvelope,
+        actor_id: str,
         existing: DurableApproval | None = None,
     ) -> EventEnvelope:
         if self._approvals is None:
@@ -444,6 +450,7 @@ class GovernedInvocationExecutionService:
             )
 
         request_digest = approval_request_digest(request)
+        required_assurance, expires_at = self._assurance_terms(verdict)
         if existing is None:
             existing = await self._approvals.find_effect(
                 run_id=run_id,
@@ -456,6 +463,7 @@ class GovernedInvocationExecutionService:
             return await self._handle_existing_approval(
                 approval=existing,
                 request_digest=request_digest,
+                required_assurance=required_assurance,
                 binding=binding,
                 run_id=run_id,
                 node_run_id=node_run_id,
@@ -465,6 +473,7 @@ class GovernedInvocationExecutionService:
                 request=request,
                 verdict=verdict,
                 policy_event=policy_event,
+                actor_id=actor_id,
             )
 
         approval_request = ApprovalRequest(
@@ -474,6 +483,10 @@ class GovernedInvocationExecutionService:
                 "effect_key": effect_key,
                 "request_digest": request_digest,
                 "request": redact_approval_value(request),
+                # What the decision must prove, recorded with the ask so the
+                # reviewer sees the same floor the server will enforce (#2712).
+                "required_assurance": required_assurance,
+                "require_distinct_approver": verdict.require_distinct_approver,
             },
             tier="policy",
             requester=node_run_id,
@@ -491,6 +504,9 @@ class GovernedInvocationExecutionService:
                 effect_key=effect_key,
                 effect_scope=effect_scope or node_run_id,
                 request_digest=request_digest,
+                required_assurance=required_assurance,
+                require_distinct_approver=verdict.require_distinct_approver,
+                expires_at=expires_at,
             )
         )
         await self._emit_approval_required(
@@ -505,11 +521,40 @@ class GovernedInvocationExecutionService:
             verdict.reason or "capability invocation requires approval",
         )
 
+    @staticmethod
+    def _assurance_terms(verdict: PolicyVerdict) -> tuple[str, datetime]:
+        """Resolve a verdict's assurance demands into durable record terms.
+
+        The floor is copied from the verdict that demanded the approval, never
+        from the request or the caller: a model-populated ``assurance`` field in
+        an effect payload cannot lower it, and a policy that names a level nobody
+        can rank (``"email"``, ``"reply"``) fails closed here rather than parking
+        a request no answer could ever satisfy (#2712 AC-1/AC-3).
+
+        The window is the verdict's, clamped to the canonical ceiling: a policy
+        may shorten a decision's life, never make it immortal.
+        """
+
+        declared = verdict.required_assurance.strip().lower()
+        if declared and parse_assurance(declared) is None:
+            raise InvocationDenied(
+                f"policy requires unknown assurance level {verdict.required_assurance!r} "
+                f"(rule {verdict.rule!r})"
+            )
+        window = APPROVAL_DECISION_WINDOW
+        if verdict.approval_window_seconds is not None:
+            window = min(
+                timedelta(seconds=max(verdict.approval_window_seconds, 0)),
+                MAX_APPROVAL_DECISION_WINDOW,
+            )
+        return declared, datetime.now(UTC) + window
+
     async def _handle_existing_approval(
         self,
         *,
         approval: DurableApproval,
         request_digest: str,
+        required_assurance: str,
         binding: Binding,
         run_id: str,
         node_run_id: str,
@@ -519,12 +564,27 @@ class GovernedInvocationExecutionService:
         request: Any,
         verdict: PolicyVerdict,
         policy_event: EventEnvelope,
+        actor_id: str,
     ) -> EventEnvelope:
-        """Resume a matching approval or preserve its pending/denied decision."""
-        if approval.request_digest != request_digest:
-            raise InvocationDenied(
-                f"approval {approval.request.request_id!r} does not match the current request"
-            )
+        """Resume a matching approval or preserve its pending/denied decision.
+
+        The canonical assurance gate runs before anything resumes
+        (:func:`maistro.capabilities.approval_store.approval_policy_violation`):
+        revocation, the exact request digest, the decision window, separation of
+        duties, and the policy's assurance floor verified against the durable
+        record rather than a label the caller supplied. A refusal is a denial and
+        not a re-park: an approval that cannot authorize this effect must not
+        quietly mint a second request for the same logical effect.
+        """
+
+        violation = approval_policy_violation(
+            approval,
+            request_digest=request_digest,
+            invoking_actor=actor_id,
+            required_assurance=required_assurance,
+        )
+        if violation is not None:
+            raise InvocationDenied(f"approval {approval.request.request_id!r} {violation}")
         if approval.status is ApprovalStatus.APPROVED:
             return await self._resume_approved_effect(
                 binding=binding,
@@ -606,6 +666,12 @@ class GovernedInvocationExecutionService:
                     "actor": approval.actor,
                     "binding_id": binding.binding_id,
                     "effect_key": effect_key,
+                    # Which floor the decision had to clear, and the level it
+                    # actually carried: an audit reader must be able to tell a
+                    # step-up approval from an unproven one (#2712).
+                    "required_assurance": approval.required_assurance,
+                    "assurance": approval.assurance,
+                    "evidence_id": approval.evidence_id,
                 },
             )
         )
@@ -638,6 +704,10 @@ class GovernedInvocationExecutionService:
                     "effect_key": approval.effect_key,
                     "reason": verdict.reason,
                     "rule": verdict.rule,
+                    # The ask carries its own floor, so a reviewer (and the
+                    # invitation lane that renders it) can state what a decision
+                    # must prove instead of guessing (#2712).
+                    "required_assurance": approval.required_assurance,
                 },
             )
         )
