@@ -237,6 +237,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-113026-c5ef | v1 | Implemented | 2026-11-30 | 2026-11-30 | — | maistro-server's OIDC session-cookie surface carries the header-based CSRF defense. |
 | ADR-120226-b0d9 | v1 | Proposed | 2026-12-02 | — | — | An execution record is refused by shape, not by name: closing SPEC R12's residue. |
 | ADR-120326-b51e | v1 | Accepted | 2026-12-03 | 2026-12-03 | — | Project-first Workspace composition — canonical Projects are the primary surface, modules are capabilities, and no second UI authority exists. |
+| ADR-120826-5aba | v1 | Proposed | 2026-12-07 | — | — | Referral reward amount and unit economics — one full paid month of referrer's plan, credit-not-cash, settled after qualification, reversed on chargeback; exposure = referrer's settled payment for the vesting period minus referred customer's actual settled revenue, worst case one referrer-month, with a paid-duration cap that prices only months the referrer actually paid for (#2709). |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
