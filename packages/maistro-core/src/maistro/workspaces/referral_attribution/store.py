@@ -18,14 +18,6 @@ class AttributionNotFound(KeyError):
         super().__init__(attribution_id)
 
 
-class CustomerAlreadyAttributedError(ValueError):
-    """The customer already has an eligible attribution."""
-
-    def __init__(self, customer_id: str) -> None:
-        super().__init__(f"customer {customer_id!r} already has an eligible attribution")
-        self.customer_id = customer_id
-
-
 @runtime_checkable
 class ReferralAttributionStore(Protocol):
     """Durable, tenant-scoped referral attribution records.

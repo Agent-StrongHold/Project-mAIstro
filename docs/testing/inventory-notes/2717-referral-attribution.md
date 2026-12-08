@@ -1,10 +1,15 @@
 ---
 inventory-delta:
-  package: maistro-core
-  suite: tests/workspaces/referral_attribution/test_referral_attribution.py
-  delta: +1 new test module, 8 async acceptance cases for #2717
-  head: auto-2717-2717-record-durable-privacy-safe-referral
+  packages/maistro-core/tests: +11
 ---
+
+<!-- Suite identity per scripts/check-suite-inventory.py RECIPES: all 11 new
+     tests collect under `packages/maistro-core/tests` (9 async acceptance
+cases in test_referral_attribution.py + 2 sqlite durability cases in
+test_sqlite_referral_attribution.py; verified with `pytest --collect-only -q`).
+Package, suite files and branch are recorded here in prose rather than in the
+machine-read delta block, which the gate parses strictly as
+`<suite>: <±count>`. -->
 
 # Issue #2717 — Durable privacy-safe referral attribution
 
@@ -17,6 +22,9 @@ both SQLite and PostgreSQL.
 ## New tests
 
 `packages/maistro-core/tests/workspaces/referral_attribution/test_referral_attribution.py`
+(9 cases) and
+`packages/maistro-core/tests/workspaces/referral_attribution/test_sqlite_referral_attribution.py`
+(2 cases) — 11 collected node IDs total.
 
 1. `test_one_eligible_attribution_per_customer` — repeated acquisition returns the same attributed row.
 2. `test_no_self_referral` — service raises `SelfReferralError` when referrer equals customer owner.
