@@ -68,9 +68,12 @@ progression:
   are invoice credits equal to one full paid month of the referrer's plan,
   reversed on post-vesting chargeback (D2).
 
-No referral, tier, or lifetime-progression logic exists anywhere in the tree
-today. This record decides the policy before implementation exists, so B7
-(#2723) never has to guess.
+Referral reward *qualification* now exists in the tree
+(`maistro.referral.qualification`, B6 #2718): it folds billing events into a
+qualification decision and holds no balance, no earned counter and no tier.
+No tier, lifetime-progression, or earned-counter logic exists anywhere in the
+tree today. This record decides the policy before that implementation exists,
+so B7 (#2723) never has to guess.
 
 ## Decision
 
