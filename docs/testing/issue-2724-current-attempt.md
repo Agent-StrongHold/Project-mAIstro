@@ -112,6 +112,26 @@ Progress: checked 1 issue; certification still BLOCKED; 1 committed artifact (19
 executable vectors + inventory note); 0 upstream slices implemented; 0 gates, ledgers,
 grants or workflows changed; 0 uncommitted files.
 
+### Post-handoff develop sync (same round, candidate 5e27965b2fa02478336a32ed88f5b66716d74cab)
+
+The supplied develop base `a83f69db4c5d97515f49801f10fe554bd5b0c176` resolved locally
+but was not an ancestor of the lane head — one commit ahead, entirely another lane's
+scope ([M7] D1-D4 decision records #2749, which also moves the referral expiry value
+behind `MAISTRO_REFERRAL_EXPIRY_DAYS`). It was merged locally, conflict-free, as
+`5e27965b2f`, so the candidate now includes the declared base rather than diverging
+from it. This is synchronization, not implementation of another issue.
+
+Re-measured at the merged head, not inherited: the certification gate reports
+`BLOCKED`, `admissible=false`, 6/9 landed, `missing=A2,A5,A9` at
+`5e27965b2fa02478336a32ed88f5b66716d74cab`; the 19 new vector nodes plus the 90
+harness nodes pass (109); the merged-in referral and M7-boundary tests pass (27);
+`packages/maistro-core/tests` inventory matches its record (20172 node IDs); `ruff
+check .` and `ruff format --check .` are clean over 7838 files. The merge commit was
+created with `--no-verify`, which skipped nothing: this checkout has no installed git
+hooks (`ls "$(git rev-parse --git-common-dir)/hooks" | grep -v .sample` is empty and
+`core.hooksPath` is unset), and every gate above was executed on the merged tree
+afterwards rather than assumed.
+
 ## Previous handoff (preserved): candidate 7b5e39098f5f7317fdb97a2da6cd4c2f5de93cca (writer job bca942694ea641e2833cdccba43935f1)
 
 ### Frozen scope and prerequisite synchronization
