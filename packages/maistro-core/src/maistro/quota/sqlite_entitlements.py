@@ -100,6 +100,32 @@ _GRANT_SELECT = ", ".join(_GRANT_COLUMNS)
 _GRANT_INSERT = ", ".join(_GRANT_COLUMNS[:11])
 
 
+# Static SQL statements only — every user value travels as a bound parameter,
+# so no statement is assembled from runtime data (bandit B608 hygiene).
+_SELECT_GRANT_BY_ALLOCATION = (
+    f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE allocation_key = ?"
+)
+_SELECT_TRIAL_GRANTS = (
+    f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE subject_id = ? AND kind = 'trial'"
+)
+_INSERT_GRANT = (
+    f"INSERT INTO entitlement_grants ({_GRANT_INSERT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+_SELECT_GRANTS_BY_SUBJECT = (
+    f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE subject_id = ? ORDER BY starts_at"
+)
+_SELECT_OVERDUE_GRANTS = (
+    f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE state = 'allocated' AND expires_at <= ?"
+)
+
+
+def _select_grants_by_ids(count: int) -> str:
+    """SELECT for exactly ``count`` grant ids; only generated '?' placeholders."""
+
+    marks = ", ".join("?" for _ in range(count))
+    return f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE grant_id IN ({marks}) ORDER BY starts_at"
+
+
 def _json(value: object) -> str:
     """Canonical compact JSON, one spelling per stored definition."""
     return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False)
@@ -291,7 +317,7 @@ class SqliteEntitlementStore:
         def allocate(conn: sqlite3.Connection) -> GrantReceipt:
             """Serialize the whole decision under the write lock."""
             existing = conn.execute(
-                f"SELECT {_GRANT_SELECT} FROM entitlement_grants WHERE allocation_key = ?",
+                _SELECT_GRANT_BY_ALLOCATION,
                 (allocation_key,),
             ).fetchone()
             if existing is not None:
@@ -314,8 +340,7 @@ class SqliteEntitlementStore:
                 # not collapse: distinct ratified campaigns each grant once
                 # under their own allocation key.
                 prior = conn.execute(
-                    f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                    "WHERE subject_id = ? AND kind = 'trial'",
+                    _SELECT_TRIAL_GRANTS,
                     (subject_id,),
                 ).fetchone()
                 if prior is not None:
@@ -338,8 +363,7 @@ class SqliteEntitlementStore:
                 source_decision=policy.source_decision,
             )
             conn.execute(
-                f"INSERT INTO entitlement_grants ({_GRANT_INSERT}) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                _INSERT_GRANT,
                 (
                     grant.grant_id,
                     grant.subject_id,
@@ -378,8 +402,7 @@ class SqliteEntitlementStore:
             now = int(self._clock())
             rows = _grant_rows(
                 conn.execute(
-                    f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                    "WHERE subject_id = ? ORDER BY starts_at",
+                    _SELECT_GRANTS_BY_SUBJECT,
                     (subject_id,),
                 )
             )
@@ -407,8 +430,7 @@ class SqliteEntitlementStore:
             now = int(self._clock())
             overdue = _grant_rows(
                 conn.execute(
-                    f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                    "WHERE state = 'allocated' AND expires_at <= ?",
+                    _SELECT_OVERDUE_GRANTS,
                     (now,),
                 )
             )
@@ -438,12 +460,15 @@ class SqliteEntitlementStore:
         def upgrade(conn: sqlite3.Connection) -> tuple[EntitlementGrant, ...]:
             """Stamp the paid plan onto exactly the still-allocated grants."""
             now = int(self._clock())
-            before = conn.execute(
-                "SELECT grant_id FROM entitlement_grants WHERE subject_id = ? "
-                "AND state = 'allocated'",
-                (subject_id,),
-            ).fetchall()
-            if not before:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT grant_id FROM entitlement_grants WHERE subject_id = ? "
+                    "AND state = 'allocated'",
+                    (subject_id,),
+                ).fetchall()
+            ]
+            if not ids:
                 return ()
             conn.execute(
                 "UPDATE entitlement_grants SET state = 'superseded', "
@@ -454,9 +479,8 @@ class SqliteEntitlementStore:
             return tuple(
                 _grant_rows(
                     conn.execute(
-                        f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                        "WHERE subject_id = ? AND state = 'superseded' AND decided_at = ?",
-                        (subject_id, now),
+                        _select_grants_by_ids(len(ids)),
+                        ids,
                     )
                 )
             )
@@ -475,12 +499,15 @@ class SqliteEntitlementStore:
         def cancel(conn: sqlite3.Connection) -> tuple[EntitlementGrant, ...]:
             """Cancel every non-cancelled grant the subject holds."""
             now = int(self._clock())
-            before = conn.execute(
-                "SELECT grant_id FROM entitlement_grants WHERE subject_id = ? "
-                "AND state != 'cancelled'",
-                (subject_id,),
-            ).fetchall()
-            if not before:
+            ids = [
+                row[0]
+                for row in conn.execute(
+                    "SELECT grant_id FROM entitlement_grants WHERE subject_id = ? "
+                    "AND state != 'cancelled'",
+                    (subject_id,),
+                ).fetchall()
+            ]
+            if not ids:
                 return ()
             conn.execute(
                 "UPDATE entitlement_grants SET state = 'cancelled', superseded_by = '', "
@@ -490,9 +517,8 @@ class SqliteEntitlementStore:
             return tuple(
                 _grant_rows(
                     conn.execute(
-                        f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                        "WHERE subject_id = ? AND state = 'cancelled' AND decided_at = ?",
-                        (subject_id, now),
+                        _select_grants_by_ids(len(ids)),
+                        ids,
                     )
                 )
             )
@@ -511,8 +537,7 @@ class SqliteEntitlementStore:
             """Return the subject's rows verbatim, earliest window first."""
             rows = _grant_rows(
                 conn.execute(
-                    f"SELECT {_GRANT_SELECT} FROM entitlement_grants "
-                    "WHERE subject_id = ? ORDER BY starts_at",
+                    _SELECT_GRANTS_BY_SUBJECT,
                     (subject_id,),
                 )
             )
