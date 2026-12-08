@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests/policy: +38
+  packages/maistro-core/tests: +38
 ---
 # Trial policy configuration and acceptance examples (+38)
 
@@ -10,6 +10,12 @@ credits, and temporary entitlements. The decision is recorded in
 parameterized acceptance examples against the `TrialPolicyConfig` type.
 
 ## What moved and why
+
+The delta lands on `packages/maistro-core/tests` — that is the gated suite
+(the only entry in `check-suite-inventory.py`'s `RECIPES` covering this
+tree), and pytest collects `tests/policy/` recursively beneath it. A
+`packages/maistro-core/tests/policy` key names no collection recipe, so a
+delta recorded against it is ungated (the gate rejects it outright).
 
 The 38 tests in `packages/maistro-core/tests/policy/test_trial_policy.py`
 cover seven acceptance criteria from `SPEC-120726-a70f`:

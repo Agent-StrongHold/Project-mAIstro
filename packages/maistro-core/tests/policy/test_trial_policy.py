@@ -32,6 +32,10 @@ from maistro.policy.trial import (
     is_time_expired,
 )
 
+# ADR-032 contract axis: this suite is the behavioral evidence the ADR's and
+# SPEC's `contracts: [behavioral]` declarations cite (check-contract-markers).
+pytestmark = pytest.mark.contract("behavioral")
+
 # --------------------------------------------------------------------------- #
 # Helpers
 # --------------------------------------------------------------------------- #
