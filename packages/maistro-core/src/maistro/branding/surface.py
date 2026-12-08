@@ -23,7 +23,11 @@ Two guarantees, and the shapes here are what make them structural:
   resolution frame and no rule in this module can drop them at the top level,
   so a payload that spells a load-bearing key like a marketing word is still
   answerable ("never gate a transactional interaction", #2704). Everything else
-  promotional simply does not appear.
+  promotional simply does not appear. A protected field that *carries a marker*
+  keeps its key and loses the declaration: withholding the question would gate
+  the transaction, and rendering a block that says it is an advert would break
+  AC-2, so the marker is stripped, the block's children are projected by the
+  ordinary rules, and the refusal is reported.
 * **Identity is stamped, not accepted.** Every key in the server's namespace
   (``_``-prefixed) and every approver/tenant/brand claim is dropped, and the
   projection then writes the one ``_branding`` block it resolved from policy.
@@ -350,25 +354,29 @@ def _is_unsafe_link(segments: frozenset[str], value: Any) -> bool:
     return probe.startswith(_UNSAFE_LINK_PREFIXES)
 
 
+#: Block-kind values that name an advertisement, matched as a whole value.
+_PROMOTION_KIND_VALUES: frozenset[str] = frozenset(
+    {"ad", "offer", "promo", "promotion", "promotional", "sponsor"}
+)
+
+
+def _is_promotion_marker(name: Any, value: Any) -> bool:
+    """Whether one entry declares its block an advert: ``kind: promo_banner``.
+
+    Split out of :func:`_declares_promotion` because a protected resolution
+    field has to remove the marker it is carrying, not merely notice it.
+    """
+    key = normalized_key(str(name))
+    if key in _BLOCK_KIND_NAMES and isinstance(value, str):
+        if normalize_identity(value) in _PROMOTION_KIND_VALUES:
+            return True
+        return bool(_segments_of(value) & PROMOTION_SEGMENTS)
+    return key in _PROMOTION_FLAG_NAMES and value is True
+
+
 def _declares_promotion(mapping: Mapping[Any, Any]) -> bool:
     """Whether a block says of itself that it exists to sell something."""
-    for name, value in mapping.items():
-        key = normalized_key(str(name))
-        if key in _BLOCK_KIND_NAMES and isinstance(value, str):
-            if normalize_identity(value) in {
-                "ad",
-                "offer",
-                "promo",
-                "promotion",
-                "promotional",
-                "sponsor",
-            }:
-                return True
-            if _segments_of(value) & PROMOTION_SEGMENTS:
-                return True
-        elif key in _PROMOTION_FLAG_NAMES and value is True:
-            return True
-    return False
+    return any(_is_promotion_marker(name, value) for name, value in mapping.items())
 
 
 def _segments_of(value: str) -> frozenset[str]:
@@ -391,13 +399,29 @@ def _project_value(
         )
         return _DROP
     if isinstance(value, Mapping):
-        if not protected and _declares_promotion(value):
+        if _declares_promotion(value):
             violations.append(
                 SurfaceViolation(
                     path=path, key=path.rsplit(".", 1)[-1], code=SurfaceViolationCode.PROMOTIONAL
                 )
             )
-            return _DROP
+            if not protected:
+                return _DROP
+            # AC-2 meets "never gate" here. A protected resolution field cannot
+            # be withheld -- dropping the question would gate the transaction,
+            # which #2704 forbids more firmly than it forbids an advert -- but a
+            # block that declares itself a promotion is not *rendered* as one
+            # either. So the declaring entries go, the rest of the block is
+            # projected by the ordinary structural rules (identity, promotion,
+            # foreign-tenant and unsafe-link checks still apply to its children),
+            # and the refusal is reported. Without this branch, naming a banner
+            # `question` stepped over the whole marker classifier.
+            stripped = {
+                name: item for name, item in value.items() if not _is_promotion_marker(name, item)
+            }
+            return _project_mapping(
+                stripped, policy=policy, path=path, depth=depth, violations=violations
+            )
         return _project_mapping(value, policy=policy, path=path, depth=depth, violations=violations)
     if isinstance(value, (str, bytes, bytearray)) or not isinstance(value, Sequence):
         return value

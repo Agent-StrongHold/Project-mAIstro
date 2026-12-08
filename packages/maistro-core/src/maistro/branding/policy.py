@@ -405,22 +405,33 @@ def resolve_tenant_branding_policy(
 
     display_name = canonical_name
     is_alias = False
+    logo_url = None
     if parsed.display_name is not None:
-        normalized = normalize_identity(parsed.display_name)
+        # The *cleaned* text is what the surface prints. ``visible_text`` removes
+        # the format characters a name can hide content behind (zero-width
+        # spaces, bidi overrides), and a reserved-identity comparison made
+        # against the raw string would not be a comparison against what a person
+        # actually reads. AC-3 is about the rendered claim.
+        alias = clean_display_name(parsed.display_name)
+        normalized = normalize_identity(alias)
         if normalized in RESERVED_IDENTITIES:
             raise BrandingPolicyError(
                 f"display_name {parsed.display_name!r} claims a reserved platform identity"
             )
         if normalized == normalize_identity(PLATFORM_DISPLAY_NAME):
             raise BrandingPolicyError("display_name may not rename the platform")
-        display_name = parsed.display_name
+        display_name = alias
         is_alias = True
+    if parsed.logo_url is not None:
+        # Same rule as the alias: the validated form is the stored form, so the
+        # string a renderer receives is the string the checks read.
+        logo_url = safe_logo_url(parsed.logo_url)
 
     return TenantBrandingPolicy(
         tenant_id=canonical,
         tenant_display_name=display_name,
         mode=parsed.mode,
-        logo_url=parsed.logo_url,
+        logo_url=logo_url,
         adoption_offers_allowed=(
             parsed.mode in _OFFER_MODES and parsed.adoption_offers_enabled is not False
         ),

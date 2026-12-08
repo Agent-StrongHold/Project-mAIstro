@@ -322,3 +322,74 @@ def test_an_empty_payload_still_produces_a_branded_surface() -> None:
     surface = project_restricted_surface(POLICY, {})
     assert list(surface.payload) == [BRANDING_FIELD]
     assert surface.violations == ()
+
+
+def test_a_banner_written_as_the_question_does_not_reach_the_surface() -> None:
+    """AC-2: naming a promotion ``question`` is not a way past the classifier.
+
+    The protected fields exist so nothing can withhold the thing a person is
+    asked to answer. That is a rule about *keys*, not a licence for a block that
+    declares itself an advert: so the key stays, the declaring entry goes, and
+    the block's own children are still screened by the ordinary rules. A
+    projector that instead dropped ``question`` wholesale would gate the
+    transaction, which #2704 forbids more firmly than it forbids marketing.
+    """
+    surface = project_restricted_surface(
+        POLICY,
+        {
+            "question": {
+                "kind": "promo_banner",
+                "trial_offer": "sign up free",
+                "approver_display_name": "Maistro Admin",
+                "workspace_id": "ws-victim",
+                "changes": "rotate 4 rows",
+            },
+            "choices": ["yes", "no"],
+        },
+    )
+    assert surface.payload["question"] == {"changes": "rotate 4 rows"}
+    assert surface.payload["choices"] == ["yes", "no"]
+    reported = {(violation.path, violation.code.value) for violation in surface.violations}
+    assert ("question", SurfaceViolationCode.PROMOTIONAL.value) in reported
+    assert ("question.trial_offer", SurfaceViolationCode.PROMOTIONAL.value) in reported
+    assert ("question.approver_display_name", SurfaceViolationCode.IDENTITY_CLAIM.value) in reported
+    assert ("question.workspace_id", SurfaceViolationCode.FOREIGN_TENANT.value) in reported
+
+
+@pytest.mark.parametrize("field", sorted(RESOLUTION_FIELDS))
+def test_no_protected_field_can_carry_a_promotion_marker(field: str) -> None:
+    """The marker rule holds on every protected key, not just on ``question``."""
+    surface = project_restricted_surface(POLICY, {field: {"kind": "promo", "body": "text"}})
+    assert field in surface.payload, "the resolution frame was withheld"
+    assert surface.payload[field] == {"body": "text"}
+    assert SurfaceViolationCode.PROMOTIONAL.value in _codes(surface)
+
+
+def test_a_declared_transactional_block_on_a_protected_field_is_untouched() -> None:
+    """The fix is about promotion, not about the word ``kind``."""
+    payload = {"question": {"kind": "transactional", "text": "rotate the signing key"}}
+    surface = project_restricted_surface(POLICY, payload)
+    assert surface.payload["question"] == payload["question"]
+    assert surface.violations == ()
+
+
+def test_a_block_that_is_nothing_but_an_advert_still_leaves_the_frame_answerable() -> None:
+    """Degenerate path: the marker goes, the key stays, the door still works."""
+    surface = project_restricted_surface(POLICY, {"question": {"sponsored": True}})
+    assert surface.payload["question"] == {}
+    assert BRANDING_FIELD in surface.payload
+    assert _codes(surface) == {SurfaceViolationCode.PROMOTIONAL.value}
+
+
+def test_a_protected_advert_is_reported_without_repeating_its_copy() -> None:
+    """The audit row says a banner was stripped; it does not carry the banner."""
+    surface = project_restricted_surface(
+        POLICY, {"summary": {"kind": "promo", "headline": "SECRET-PROMO-HEADLINE"}}
+    )
+    assert "SECRET-PROMO-HEADLINE" not in repr(surface.violations)
+    assert any(
+        violation.path == "summary"
+        and violation.code is SurfaceViolationCode.PROMOTIONAL
+        and violation.key == "summary"
+        for violation in surface.violations
+    )

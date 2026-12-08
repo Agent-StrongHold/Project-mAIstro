@@ -279,3 +279,45 @@ def test_normalize_identity_folds_every_respelling_of_one_name() -> None:
     assert normalize_identity("mAIstro") == normalize_identity("MAISTRO\u2122")
     assert normalize_identity("\uff2d\uff41\uff49\uff53\uff54\uff52\uff4f") == "maistro"
     assert normalize_identity(" Acme-Studio ") == "acmestudio"
+
+
+def test_a_configured_alias_is_stored_as_the_text_the_surface_prints() -> None:
+    """AC-3: the printed name is the validated name, not the bytes it arrived in.
+
+    ``visible_text`` exists because format characters are how a display name
+    looks like one thing while rendering as another: a zero-width space and a
+    right-to-left override between two letters let the reader's bidi algorithm
+    decide what the tenant is called. The contract compares the cleaned text and
+    keeps the cleaned text, so what a person reads is what was reviewed.
+    """
+    policy = _resolve(BrandingMode.WHITE_LABEL, display_name=" Acme\u200b\u202eDesign\u200b Co. ")
+    assert policy.tenant_display_name == "AcmeDesign Co."
+    assert policy.display_name_is_alias is True
+    assert all(char not in policy.tenant_display_name for char in "\u200b\u202e")
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    ["\u200bmaistro", "MAIS\u200bTRO", "maistro\u202e "],
+)
+def test_an_alias_hiding_a_reserved_name_in_invisible_characters_is_refused(hidden: str) -> None:
+    """The reserved check reads the rendered text, not the bytes it arrived in."""
+    with pytest.raises(BrandingPolicyError, match="reserved platform identity"):
+        _resolve(BrandingMode.WHITE_LABEL, display_name=hidden)
+
+
+def test_an_alias_of_nothing_printable_is_refused_rather_than_printed() -> None:
+    """Degenerate alias: whitespace and format characters are not a brand."""
+    with pytest.raises(BrandingPolicyError, match="must not be blank"):
+        _resolve(BrandingMode.WHITE_LABEL, display_name="\u200b \u200b ")
+
+
+def test_a_stored_logo_url_is_kept_in_the_form_that_was_checked() -> None:
+    """The scheme check and the stored string are the same string (#2716).
+
+    ``safe_logo_url`` trims before it parses, so a padded URL passes the check.
+    Storing the untrimmed original handed the decision about that padding to
+    whatever renderer read the field, instead of to the contract that approved it.
+    """
+    policy = _resolve(BrandingMode.TENANT_CONFIGURED, logo_url="  https://cdn.acme.test/l.png  ")
+    assert policy.logo_url == "https://cdn.acme.test/l.png"

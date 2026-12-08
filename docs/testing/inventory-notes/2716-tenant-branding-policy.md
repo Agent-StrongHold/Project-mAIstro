@@ -1,7 +1,7 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +80
-  packages/hive-conductor/backend/tests: +31
+  packages/maistro-core/tests: +118
+  packages/hive-conductor/backend/tests: +33
 ---
 
 # #2716 — tenant branding and promotion policy tests
@@ -16,7 +16,7 @@ promotion", "cannot misrepresent"), so a test that only checks the happy path
 would pass while the prohibition was being stepped over.
 
 - `packages/maistro-core/tests/branding/test_tenant_branding_policy.py`
-  (**+48**): the mode matrix (standard, tenant-configured, white-label,
+  (**+54**): the mode matrix (standard, tenant-configured, white-label,
   transactional-only), and the two rules that hold across all four.
   `test_the_reviewed_restricted_surface_promotion_set_is_empty` pins AC-2 at its
   source rather than only its effect: the derivation in
@@ -33,7 +33,7 @@ would pass while the prohibition was being stepped over.
   logo URLs, keeps the resolved policy frozen, and resolves two tenants from
   their own canonical names with no bleed.
 - `packages/maistro-core/tests/branding/test_restricted_surface_projection.py`
-  (**+32**): the projector itself. Promotion is refused by key *and* by a block
+  (**+64**): the projector itself. Promotion is refused by key *and* by a block
   declaring itself promotional (`{"kind": "promo_banner"}`, `{"sponsored": true}`),
   at every depth, in every mode. The degenerate paths are asserted deliberately:
   a wholly promotional payload still yields a surface (`test_a_wholly_promotional_payload_still_resolves`),
@@ -49,7 +49,7 @@ would pass while the prohibition was being stepped over.
   value absent (`test_violations_are_reported_by_path_and_not_by_value`), so the
   scrubbed copy cannot reappear in a log a different audience reads.
 - `packages/hive-conductor/backend/tests/test_tenant_branding_policy.py`
-  (**+31**): the same contract over the real HTTP app, plus the
+  (**+33**): the same contract over the real HTTP app, plus the
   service-level fail-closed paths no route can reach.
   `PUT`/`GET /v1/workspaces/{id}/branding` answers with the *effective* policy
   (so `promotion_on_restricted_surface` is `false` in the API for every mode,
@@ -66,6 +66,54 @@ would pass while the prohibition was being stepped over.
   `test_a_scrubbed_surface_is_still_answerable` posts the real answer after the
   projection and asserts the pause settles, which is the AC-2 half that a
   renderer-only test cannot show: stripping the advert must not break the door.
+
+## Second round — two acceptance gaps the first review found by probe
+
+Both were reachable through a node-authored HITL pause, so both got a served
+assertion as well as a unit one. Neither is a scanner finding: each was
+reproduced against the shipping tree before it was changed.
+
+1. **A promotion named after the resolution frame reached the surface intact
+   (AC-2).** `RESOLUTION_FIELDS` protects `question`, `details`, `summary`, …
+   from being *dropped*, and the same `protected` flag also skipped the block
+   marker rule — so
+   `{"question": {"kind": "promo_banner", "headline": "…", "url": "…"}}`
+   was projected verbatim with **zero** violations, while the identical block
+   under any other key was dropped. The projector now separates the two rules:
+   the key still cannot be withheld (never gate, #2704), but the declaring
+   entries are stripped, the block's own children go through the ordinary
+   promotion/identity/foreign-tenant/link rules, and the refusal is reported.
+   - `test_a_banner_written_as_the_question_does_not_reach_the_surface`,
+     `test_no_protected_field_can_carry_a_promotion_marker` (parametrized over
+     **all 28** `RESOLUTION_FIELDS`, so the guarantee is not `question`-only),
+     `test_a_block_that_is_nothing_but_an_advert_still_leaves_the_frame_answerable`,
+     `test_a_protected_advert_is_reported_without_repeating_its_copy`.
+   - The negative of the same rule, so the fix cannot decay into prose editing:
+     `test_a_declared_transactional_block_on_a_protected_field_is_untouched`
+     asserts `{"kind": "transactional", …}` still arrives with **no** violation.
+   - Served half: `test_a_banner_written_as_the_question_is_scrubbed_at_the_door`
+     (`/v1/hitl/pending` drops the marker and the `trial_offer` child, keeps the
+     `changes` content, audits `("question", "promotional")`, and the same pause
+     is then answered successfully through `POST /v1/hitl/…/answer`).
+2. **A configured alias was printed as stored bytes, not as the checked text
+   (AC-3).** `clean_display_name()` and `safe_logo_url()` both return the value
+   the contract approved, and `resolve_tenant_branding_policy` discarded those
+   returns: an alias of `" Acme\u200b\u202eDesign\u200b Co. "` — zero-width space
+   plus a right-to-left override, exactly the mechanism `visible_text()`
+   documents — went to the surface unchanged, so the tenant name a person read
+   was not the string the reserved-identity check had compared. The resolved
+   policy now carries the cleaned alias and the validated logo URL.
+   - `test_a_configured_alias_is_stored_as_the_text_the_surface_prints`,
+     `test_an_alias_hiding_a_reserved_name_in_invisible_characters_is_refused`
+     (×3), `test_an_alias_of_nothing_printable_is_refused_rather_than_printed`,
+     `test_a_stored_logo_url_is_kept_in_the_form_that_was_checked`.
+   - Served half: `test_an_alias_with_invisible_characters_is_served_as_readable_text`
+     — `PUT /v1/workspaces/{id}/branding`, `GET` the same door, and read the
+     `_branding` block off `/v1/hitl/pending`; all three say `AcmeDesign Co.`
+
+Net test change this round: `packages/maistro-core/tests` +38 (6 policy, 32
+projection) and `packages/hive-conductor/backend/tests` +2, for the +118/+33
+totals recorded above.
 
 ## Modified test (no count effect)
 

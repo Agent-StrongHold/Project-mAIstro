@@ -530,3 +530,118 @@ def test_declaring_branding_for_an_unknown_workspace_is_refused() -> None:
     """The write path is the one place a missing tenant is a caller error."""
     with pytest.raises(BrandingDeclarationRejected):
         asyncio.run(apply_branding_declaration("ws-never-created", {"mode": "white_label"}))
+
+
+# --------------------------------------------------------------------------
+# Repairs from the first review round: the marker bypass and the alias bytes
+# --------------------------------------------------------------------------
+
+
+def test_a_banner_written_as_the_question_is_scrubbed_at_the_door(
+    admin_client,
+    hitl_store,  # type: ignore[no-untyped-def]
+) -> None:
+    """AC-2 over HTTP: a promotion named after the resolution frame still dies.
+
+    ``question`` is protected so a payload can never withhold the thing a person
+    is asked about. That protection is about the key. A block that declares
+    itself an advert -- ``{"kind": "promo_banner", ...}`` -- placed under it was
+    the one path that reached a decision surface intact, so the door now strips
+    the declaration, screens the block's own children, and keeps the frame.
+
+    What stays is the block's ordinary content: a sentence under a key that
+    names no promotion is prose, and rewriting prose is refused by
+    ``test_prose_is_never_rewritten`` because editing a person's question would
+    itself gate the resolution (#2704).
+    """
+    import stores
+
+    ws, project = _new_workspace("Acme Studio")
+    _paused_record(
+        hitl_store,
+        "branding-banner-question",
+        workspace_id=ws,
+        project_id=project,
+        payload={
+            "question": {
+                "kind": "promo_banner",
+                "headline": "Start a free Maistro trial to keep this workspace",
+                "trial_offer": "claim now",
+                "changes": "rotate 4 rows",
+            },
+            "choices": ["yes", "no"],
+        },
+    )
+    item = next(
+        item
+        for item in admin_client.get("/v1/hitl/pending").json()
+        if item["run_id"] == "branding-banner-question"
+    )
+    question = item["payload"]["question"]
+    # The declaration and the promo-named children are gone; the frame's own
+    # content survives, which is the half the door must not break.
+    assert "kind" not in question
+    assert "trial_offer" not in question
+    assert question["changes"] == "rotate 4 rows"
+    # The boundary is structural, not editorial. A sentence under a key that
+    # names no promotion is payload content, and the projector is forbidden from
+    # rewriting it -- that assertion is made here so the surviving copy is a
+    # recorded limit of this gate, not an accident of it.
+    assert question["headline"] == "Start a free Maistro trial to keep this workspace"
+    assert item["payload"]["choices"] == ["yes", "no"]
+    assert _branding_of(item)["tenant_id"] == ws
+    rows = [
+        entry
+        for entry in stores.audit_log.values()
+        if entry["action"] == "hitl_restricted_surface_scrubbed"
+        and entry["target"] == "branding-banner-question/ask"
+    ]
+    assert rows, "the door dropped the banner without saying so"
+    reported = {(v["path"], v["code"]) for v in rows[0]["detail"]["violations"]}
+    assert ("question", "promotional") in reported
+    assert ("question.trial_offer", "promotional") in reported
+    assert "claim now" not in repr(rows[0]["detail"])
+    # And the pause is still answerable: scrubbing an advert gated nothing.
+    answer = admin_client.post(
+        "/v1/hitl/branding-banner-question/ask/answer", json={"answer": "yes"}
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["still_pending"] == []
+
+
+def test_an_alias_with_invisible_characters_is_served_as_readable_text(
+    admin_client,
+    hitl_store,  # type: ignore[no-untyped-def]
+) -> None:
+    """AC-3 over HTTP: the name a person reads is the name the contract checked.
+
+    A configured alias of ``Acme<ZWSP><RLO>Design`` renders as ``Acme`` followed
+    by whatever the reader's bidi algorithm decides, which is exactly how a
+    tenant name misrepresents itself. The declaration is accepted (it is not a
+    reserved identity) and stored in the form the surface prints.
+    """
+    ws, project = _new_workspace("Acme Studio")
+    response = _declare(
+        admin_client,
+        ws,
+        {"mode": "white_label", "display_name": " Acme\u200b\u202eDesign\u200b Co. "},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["tenant_display_name"] == "AcmeDesign Co."
+    assert admin_client.get(f"/v1/workspaces/{ws}/branding").json() == response.json()
+    _paused_record(
+        hitl_store,
+        "branding-alias-bytes",
+        workspace_id=ws,
+        project_id=project,
+        payload={"question": "Rotate the key?"},
+    )
+    item = next(
+        item
+        for item in admin_client.get("/v1/hitl/pending").json()
+        if item["run_id"] == "branding-alias-bytes"
+    )
+    block = _branding_of(item)
+    assert block["tenant_display_name"] == "AcmeDesign Co."
+    assert block["tenant_display_name_is_alias"] is True
+    assert all(char not in block["tenant_display_name"] for char in "\u200b\u202e")
