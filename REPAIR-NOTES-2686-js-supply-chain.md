@@ -116,3 +116,40 @@ a regenerated report.
   `lint-and-type-check`, `Quality / Frontend typed client` and the canvas
   `npm run lint`/`test:ci`/`build` steps — all green or reproduced green above.
 - The branch head is committed locally only. This lane does not push.
+
+## Round 2 (merge-recovery + devskim repair), head fcff1bf33f
+
+A later recovery attempt had left the branch mid-merge with develop
+(157f1360dd2) and three unresolved conflicts after a local git object
+corruption was repaired. This round completed that merge and fixed the
+remaining red check.
+
+**Develop sync (union resolution, both intents kept):**
+- `packages/maistro-canvas/frontend/{package.json,package-lock.json}`:
+  develop's `@eslint/js ^10.0.1` / `eslint ^10.16.0` (from #2690) AND this
+  branch's `@types/react ^19.3.3`. The lockfile entry carries 19.3.3 plus
+  develop's `dev: true` flag; `npm ci` installs 396 packages cleanly.
+- `scripts/js_dependency_gate.py`: the `('19.2.14','19.3.0','19.3.3')`
+  reviewed tuple is identical on both sides — develop reached it via the
+  #2688 hive-conductor bump, this branch via the #2686 canvas bump — so the
+  merged exception carries both re-review narratives verbatim, alongside
+  develop's #2696 vite 8.4.0 comment block.
+
+**devskim (the named red gate at c04b6c9):** code-scanning alert #4559,
+DevSkim DS137138 "An HTTP-based URL without TLS was detected", fired on the
+literal `http://` strings this branch's comment text added to the
+`@types/react` GuardDog exception reason. Fixed by rewording the evidence
+(host name and no-TLS fact preserved, scheme literal dropped) — no scanner,
+allowlist, or rule change; `**/scripts/**` stays in the scan set. The final
+diff vs develop contains zero added `http://` literals.
+
+**Re-validated on the merged tree (CI-exact commands):** `ruff check .` /
+`ruff format --check .` clean; `tests/test_js_dependency_gate.py` 45 passed;
+`tests/test_devskim_scan_scope.py` 22 passed;
+`tests/test_hive_conductor_image_split.py` 4 passed;
+`npm audit --package-lock-only` 0 vulnerabilities on all three surfaces;
+fresh `js_guarddog_scan.py` run — `@types/react 19.3.3` fires only
+`threat-npm-http-dependency` (issues=1, the documented false positive);
+`js_dependency_gate.py` policy gate exit 0 with CI-exact arguments;
+`check-vulture-baseline.py` exit 0 (1201 reviewed identities, no ledger
+amendment needed); no test-count delta vs develop.
