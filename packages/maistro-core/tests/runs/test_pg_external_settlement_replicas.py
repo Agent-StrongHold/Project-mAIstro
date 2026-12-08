@@ -41,13 +41,19 @@ from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     HitlAuthorization,
     recover_queued_graph_runs,
+    resume_due_graph_runs,
     run_durable_graph,
 )
 from maistro.graph.durable_runs import canonical_store as canonical_store_module
 from maistro.graph.durable_runs.hitl import HitlDeadlineElapsed
 from maistro.graph.durable_runs.pg_continuation import PgGraphContinuationStore
 from maistro.graph.nodes import BaseNode, NodeContext
-from maistro.graph.nodes.base import PAUSE_AWAITING_HARNESS, now_utc, pause_until
+from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_HARNESS,
+    now_utc,
+    pause_until,
+    resumed_pause,
+)
 from maistro.projects.pg_scope_store import PgProjectScopeStore
 from maistro.runs.model import RunStatus
 from maistro.runs.pg_store import PgRunStore
@@ -108,6 +114,28 @@ class _Ask(BaseNode[_In, _Out]):
             resume_at=_DEADLINE,
             metadata={"question": "Ship it?", "timeout_seconds": 1},
         )
+
+
+class _RedispatchWait(BaseNode[_In, _Out]):
+    """Parks WAITING; a timer re-entry re-dispatches with a fresh receipt.
+
+    Models a changed external request: the first dispatch persists receipt
+    ``h-1``; re-entering the node (its poll timer elapsed) issues a new
+    dispatch and persists receipt ``h-2`` in its place. A completion bound to
+    the superseded receipt must no longer settle the pause.
+    """
+
+    kind: ClassVar[str] = "test.pg_external_settle.redispatch"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _Out:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        if isinstance(answers, Mapping) and answers.get(ctx.node_id):
+            return _Out(text="answered")
+        handle = "h-2" if resumed_pause(ctx) else "h-1"
+        pause_until(PAUSE_AWAITING_HARNESS, resume_at=now_utc(), metadata={"handle_id": handle})
 
 
 @dataclass
@@ -429,3 +457,86 @@ async def test_second_answer_in_the_mirror_crash_window_cannot_overwrite(
     completed = await b.durable().get(run_id)
     assert completed is not None and completed.run.status is RunStatus.COMPLETED
     assert completed.hitl_answers["ask"]["answer"] == "first"
+
+
+async def test_request_change_invalidates_stale_external_approval(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    """AC5: a changed request (new dispatch receipt) refuses the stale approval.
+
+    The node first parks receipt ``h-1``. Its poll timer re-enters it and it
+    re-dispatches, persisting receipt ``h-2`` in place of ``h-1``. A completion
+    bound to the superseded ``h-1`` receipt is refused without touching the
+    pause; only the current request's ``h-2`` completion settles.
+    """
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _RedispatchWait(), "work")
+    v1 = await a.durable().get(run_id)
+    assert v1 is not None and v1.run.status is RunStatus.WAITING
+    assert v1.graph_state.metadata["pauses"]["work"]["metadata"]["handle_id"] == "h-1"
+
+    # Timer re-entry re-dispatches: the persisted receipt becomes h-2.
+    assert (
+        await resume_due_graph_runs(
+            store=a.durable(),
+            run_store=a.run_store,
+            node_resolver_factory=lambda _run: lambda _nid, _g: _RedispatchWait(),
+            eligible=lambda _run: True,
+        )
+        == 1
+    )
+    v2 = await a.durable().get(run_id)
+    assert v2 is not None and v2.run.status is RunStatus.WAITING
+    assert v2.graph_state.metadata["pauses"]["work"]["metadata"]["handle_id"] == "h-2"
+
+    # The stale v1 approval cannot settle the changed request, on any replica.
+    with pytest.raises(ValueError, match="receipt does not match"):
+        await b.durable().submit_external_result(
+            run_id, "work", {"status": "completed", "handle_id": "h-1", "result": "stale"}
+        )
+    unchanged = await b.durable().get(run_id)
+    assert unchanged is not None
+    assert unchanged.version == v2.version
+    assert unchanged.hitl_answers == {}
+    assert unchanged.run.status is RunStatus.WAITING
+
+    # The current request's completion settles and continues exactly once.
+    settled = await b.durable().submit_external_result(
+        run_id, "work", {"status": "completed", "handle_id": "h-2", "result": "fresh"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+    assert await _resume_queued(b, _RedispatchWait()) == 1
+    completed = await b.durable().get(run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["work"]["result"] == "fresh"
+
+
+async def test_forged_receipt_refused_on_peer_replica(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    """AC5 negative at the multi-replica seam: a forged receipt cannot settle.
+
+    A completion whose receipt does not match the persisted dispatch is
+    refused on a peer replica that never saw the park; the pause, version and
+    answer evidence are untouched. The matching receipt then settles.
+    """
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _ExternalWait(), "work")
+    parked = await a.durable().get(run_id)
+    assert parked is not None and parked.run.status is RunStatus.WAITING
+
+    with pytest.raises(ValueError, match="receipt does not match"):
+        await b.durable().submit_external_result(
+            run_id, "work", {"status": "completed", "handle_id": "h-forged", "result": "x"}
+        )
+    unchanged = await b.durable().get(run_id)
+    assert unchanged is not None
+    assert unchanged.version == parked.version
+    assert unchanged.hitl_answers == {}
+    assert unchanged.run.status is RunStatus.WAITING
+
+    settled = await b.durable().submit_external_result(
+        run_id, "work", {"status": "completed", "handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+    assert settled.hitl_answers["work"]["result"] == "done"
