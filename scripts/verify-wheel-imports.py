@@ -102,6 +102,11 @@ CORE_PUBLIC_SURFACE = [
     # Stdlib-only, so the bare tier asserts it imports without any extra.
     "maistro.fleet_comms",
     "maistro.graph",
+    # External interaction gateway (#2719, M3-A6): the scoped non-member access
+    # surface. Pydantic + stdlib only, so a bare install imports it and the
+    # enumeration ratchet's core-surface check sees it covered here rather than
+    # as a gap.
+    "maistro.interactions",
     "maistro.http",
     "maistro.memory",
     "maistro.ontology",
