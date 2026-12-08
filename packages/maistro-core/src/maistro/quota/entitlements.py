@@ -165,9 +165,7 @@ class EntitlementGrant:
         terminal overrides: a sweeper that never ran cannot keep an expired
         grant alive, and a superseded or cancelled grant never revives.
         """
-        if self.state in {"cancelled"}:
-            return False
-        if self.state == "superseded":
+        if self.state in {"cancelled", "expired", "superseded"}:
             return False
         return self.starts_at <= now < self.expires_at
 

@@ -552,6 +552,11 @@ def _grant_refusal(grant: EntitlementGrant, now: int) -> str:
         return f"entitlement {grant.grant_id} cancelled"
     if grant.state == "superseded":
         return f"entitlement {grant.grant_id} superseded by {grant.superseded_by or 'paid plan'}"
+    # ``expired`` is a terminal override in ``live_at``: name it even when the
+    # clock sits back inside the original window, so the audit trail never
+    # reports a sweeper-decided grant as merely "no live entitlement".
+    if grant.state == "expired":
+        return f"entitlement {grant.grant_id} expired at {grant.expires_at}"
     if grant.state == "allocated" and grant.expires_at <= now:
         return f"entitlement {grant.grant_id} expired at {grant.expires_at}"
     return "no live entitlement"

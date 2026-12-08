@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +38
+  packages/maistro-core/tests: +41
 ---
 
 # Trial & promotional entitlement policies (#2715)
@@ -12,10 +12,10 @@ left to the owner-ratified decision (#2708), which this change does not guess.
 
 ## What moved
 
-`packages/maistro-core/tests` gains 38 node IDs, all in
+`packages/maistro-core/tests` gains 41 node IDs, all in
 `packages/maistro-core/tests/quota/`:
 
-- `test_entitlements.py` (+33): one test per acceptance-criterion face —
+- `test_entitlements.py` (+36): one test per acceptance-criterion face —
   retry/collapse idempotency for trials, per-key idempotency for promotional
   campaigns, read-time expiry that does not depend on the sweeper,
   authorization re-derived from immutable timestamps (expired, superseded,
@@ -26,6 +26,13 @@ left to the owner-ratified decision (#2708), which this change does not guess.
   forged underneath its identity), policy read-back, and the seam that
   materializes a grant's elevated limits as canonical `QuotaBudget` rows the
   existing `SqliteInvocationQuota` store accepts and identity-checks.
+  The count above includes three post-review regression tests: the expiry
+  rewind now lands **inside** the original window (a rewind before
+  `starts_at` cannot distinguish the terminal `expired` state from the
+  timestamp check), `live_at` denies a sweeper-decided `expired` grant
+  mid-window alongside the other terminal states, and the upgrade/cancellation
+  readbacks attribute leaves by captured grant IDs, not by a `decided_at`
+  stamp two same-second transitions share.
 - `test_sqlite_entitlements_concurrency.py` (+3): the concurrent-signup race
   on one shared SQLite file — two live store instances in one event loop,
   six subjects in parallel, and a two-OS-process signup race (spawn context,
