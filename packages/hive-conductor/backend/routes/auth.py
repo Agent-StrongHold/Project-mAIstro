@@ -900,9 +900,17 @@ async def convert_external_principal(
             },
             severity="warning",
         )
-        if failure.reason in ("username_allocation_failed", "workspace_creation_failed", "link_conflict"):
-            raise HTTPException(status_code=409, detail=f"Conversion failed: {failure.reason}") from failure
-        raise HTTPException(status_code=400, detail=f"Conversion failed: {failure.reason}") from failure
+        if failure.reason in (
+            "username_allocation_failed",
+            "workspace_creation_failed",
+            "link_conflict",
+        ):
+            raise HTTPException(
+                status_code=409, detail=f"Conversion failed: {failure.reason}"
+            ) from failure
+        raise HTTPException(
+            status_code=400, detail=f"Conversion failed: {failure.reason}"
+        ) from failure
     except Exception:
         log_audit(
             "auth.external.convert.failed",
