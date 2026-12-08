@@ -143,13 +143,24 @@ def _imported_modules(path: Path, package_root: Path) -> list[tuple[int, str]]:
         if isinstance(node, ast.Import):
             found.extend((node.lineno, alias.name) for alias in node.names)
         elif isinstance(node, ast.ImportFrom):
-            if node.level == 0:
-                if node.module:
-                    found.append((node.lineno, node.module))
-            else:
-                resolved = _resolve_relative(path, package_root, node.level, node.module)
-                if resolved is not None:
-                    found.append((node.lineno, resolved))
+            module = (
+                node.module
+                if node.level == 0
+                else _resolve_relative(path, package_root, node.level, node.module)
+            )
+            if module is not None:
+                found.append((node.lineno, module))
+                # ``from maistro import referral`` depends on maistro.referral,
+                # not just maistro. Judge the original name, never its alias.
+                # Star imports expose no named child; the parent is still checked.
+                # Members of an explicitly allowed module keep its exemption;
+                # this does not exempt directly imported descendant modules.
+                if module not in _ALLOWED_MODULES:
+                    found.extend(
+                        (node.lineno, f"{module}.{alias.name}")
+                        for alias in node.names
+                        if alias.name != "*"
+                    )
     return found
 
 
@@ -281,3 +292,39 @@ def test_fitness_detector_catches_a_planted_commercial_import(tmp_path: Path) ->
     assert not _is_commercial("maistro.integrations.coinswarm")
     assert not _is_commercial("maistro.quota.usage_log")
     assert not _is_commercial("maistro.runs.lifecycle")
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+@pytest.mark.parametrize(
+    ("importer", "source", "expected"),
+    [
+        ("engine.py", "from maistro import referral as ref", "maistro.referral"),
+        (
+            "engine.py",
+            "from maistro.protocols import coins as ledger",
+            "maistro.protocols.coins",
+        ),
+        ("engine.py", "from .. import adoption", "maistro.adoption"),
+        ("engine.py", "from ..protocols import coins", "maistro.protocols.coins"),
+        ("nodes/engine.py", "from ... import referral", "maistro.referral"),
+        ("__init__.py", "from .. import referral", "maistro.referral"),
+    ],
+)
+def test_fitness_detector_checks_from_import_children(
+    tmp_path: Path, importer: str, source: str, expected: str
+) -> None:
+    """Parent-module syntax and aliases cannot hide a commercial dependency."""
+    root = tmp_path / "src"
+    graph = root / "maistro" / "graph"
+    path = graph / importer
+    path.parent.mkdir(parents=True)
+    path.write_text(source + "\n", encoding="utf-8")
+    (graph / "innocent.py").write_text(
+        "from maistro.quota import usage_log\n"
+        "from maistro.governance import promotion\n"
+        "from ..integrations import coinswarm\n",
+        encoding="utf-8",
+    )
+
+    assert _violations(graph, root) == [f"{importer}:1 imports {expected}"]
