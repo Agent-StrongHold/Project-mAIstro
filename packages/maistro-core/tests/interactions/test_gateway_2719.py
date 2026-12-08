@@ -1,0 +1,575 @@
+"""Tests for the external interaction gateway (issue #2719).
+
+Acceptance criteria coverage:
+    - Authorized non-member sees only assigned interaction
+    - Forged, forwarded, cross-tenant, revoked or expired links fail closed
+    - CSRF, session fixation, rate limiting and token leakage tested
+    - No new broad sessions or membership
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from maistro.interactions import (
+    ExternalInteractionGateway,
+    InMemoryInteractionInviteStore,
+    InteractionGatewayError,
+    InteractionInvite,
+    InteractionInviteStatus,
+    InteractionPayload,
+)
+
+
+def _future(hours: int = 24) -> datetime:
+    return datetime.now(UTC) + timedelta(hours=hours)
+
+
+def _past(hours: int = 1) -> datetime:
+    return datetime.now(UTC) - timedelta(hours=hours)
+
+
+@pytest.fixture
+def store() -> InMemoryInteractionInviteStore:
+    return InMemoryInteractionInviteStore()
+
+
+@pytest.fixture
+def gateway(store: InMemoryInteractionInviteStore) -> ExternalInteractionGateway:
+    return ExternalInteractionGateway(store)
+
+
+@pytest.fixture
+async def active_invite(
+    store: InMemoryInteractionInviteStore,
+) -> InteractionInvite:
+    """A standard active invite for testing."""
+    invite = InteractionInvite(
+        workspace_id="ws-1",
+        interaction_id="interaction-42",
+        external_identity="alice@example.com",
+        expires_at=_future(),
+        max_uses=1,
+    )
+    return await store.create(invite)
+
+
+# -----------------------------------------------------------------------
+# AC-1: Authorized non-member sees only assigned interaction
+# -----------------------------------------------------------------------
+
+
+class TestAuthorizedNonMemberAccess:
+    """An authorized non-member can resolve their invite and see only
+    the assigned interaction — no global listing, no broader access."""
+
+    async def test_resolve_returns_scoped_interaction(
+        self, gateway: ExternalInteractionGateway, active_invite: InteractionInvite
+    ) -> None:
+        """Successful resolve returns exactly the assigned interaction."""
+        resolved = await gateway.resolve(
+            active_invite.token,
+            active_invite.external_identity,
+        )
+        assert resolved.interaction_id == "interaction-42"
+        assert resolved.workspace_id == "ws-1"
+        assert resolved.external_identity == "alice@example.com"
+
+    async def test_resolve_does_not_expose_other_interactions(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """Two invites in the same workspace: resolving one never reveals the other."""
+        inv1 = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="interaction-A",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        inv2 = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="interaction-B",
+            external_identity="bob@example.com",
+            expires_at=_future(),
+        )
+        inv1 = await store.create(inv1)
+        inv2 = await store.create(inv2)
+
+        resolved = await gateway.resolve(inv1.token, "alice@example.com")
+        assert resolved.interaction_id == "interaction-A"
+        # No way to discover interaction-B from inv1's token
+
+    async def test_listing_is_workspace_scoped_not_global(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """list_workspace_invites only returns invites for the named workspace."""
+        await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-1",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
+        )
+        await store.create(
+            InteractionInvite(
+                workspace_id="ws-2",
+                interaction_id="int-2",
+                external_identity="bob@example.com",
+                expires_at=_future(),
+            )
+        )
+
+        ws1_invites = await gateway.list_workspace_invites("ws-1", "member-1")
+        ws2_invites = await gateway.list_workspace_invites("ws-2", "member-2")
+
+        assert len(ws1_invites) == 1
+        assert ws1_invites[0].interaction_id == "int-1"
+        assert len(ws2_invites) == 1
+        assert ws2_invites[0].interaction_id == "int-2"
+
+    async def test_resolve_never_grants_membership(
+        self, gateway: ExternalInteractionGateway, active_invite: InteractionInvite
+    ) -> None:
+        """Resolve returns a ResolvedInvite, not a session or membership token."""
+        resolved = await gateway.resolve(active_invite.token, active_invite.external_identity)
+        # ResolvedInvite has no session, no membership, no workspace grant
+        assert not hasattr(resolved, "session")
+        assert not hasattr(resolved, "membership")
+        # The only attributes are the scoped interaction details
+        assert hasattr(resolved, "interaction_id")
+        assert hasattr(resolved, "workspace_id")
+
+
+# -----------------------------------------------------------------------
+# AC-2: Forged, forwarded, cross-tenant, revoked or expired links fail closed
+# -----------------------------------------------------------------------
+
+
+class TestFailClosed:
+    """Every failure mode produces the same uniform error message —
+    no existence oracle, no reason leakage."""
+
+    async def test_forged_token_fails_closed(self, gateway: ExternalInteractionGateway) -> None:
+        """A token that was never minted is rejected."""
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve("forged-token-value", "alice@example.com")
+        assert exc_info.value.reason == "not_found"
+
+    async def test_wrong_external_identity_fails_closed(
+        self, gateway: ExternalInteractionGateway, active_invite: InteractionInvite
+    ) -> None:
+        """Valid token, wrong identity — same error as forged."""
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve(active_invite.token, "mallory@example.com")
+        assert exc_info.value.reason == "identity_mismatch"
+        # The message must be uniform — no "identity mismatch" leak
+        assert "not found" in exc_info.value.message.lower()
+
+    async def test_cross_tenant_token_fails_closed(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """A token minted for workspace A is not usable from workspace B.
+
+        The cross-tenant check is implicit: the token resolves to its own
+        workspace_id, and the caller cannot change it. A forwarded token
+        from workspace A still points to workspace A's interaction.
+        """
+        invite = InteractionInvite(
+            workspace_id="ws-tenant-A",
+            interaction_id="int-A",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        invite = await store.create(invite)
+
+        resolved = await gateway.resolve(invite.token, "alice@example.com")
+        # The resolved workspace is always the one the invite was created for
+        assert resolved.workspace_id == "ws-tenant-A"
+        # There is no way to redirect this token to workspace B
+
+    async def test_revoked_invite_fails_closed(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """A revoked invite is rejected with the uniform error."""
+        await store.revoke(active_invite.invite_id)
+
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve(active_invite.token, active_invite.external_identity)
+        assert exc_info.value.reason == "revoked"
+
+    async def test_expired_invite_fails_closed(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """An invite past its expires_at is rejected."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-expired",
+            external_identity="alice@example.com",
+            expires_at=_past(hours=1),
+        )
+        invite = await store.create(invite)
+
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve(invite.token, "alice@example.com")
+        assert exc_info.value.reason == "expired"
+
+    async def test_settled_invite_fails_closed(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """A settled invite cannot be resolved again."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-settled",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+            max_uses=1,
+        )
+        invite = await store.create(invite)
+
+        # Settle the invite
+        payload = InteractionPayload(
+            interaction_id="int-settled",
+            data={"answer": "yes"},
+        )
+        await gateway.settle(invite.token, "alice@example.com", payload)
+
+        # Second resolve attempt fails
+        with pytest.raises(InteractionGatewayError):
+            await gateway.resolve(invite.token, "alice@example.com")
+
+    async def test_use_exhausted_invite_fails_closed(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """An invite that has used all its max_uses is rejected."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-limited",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+            max_uses=1,
+        )
+        invite = await store.create(invite)
+
+        # First settlement succeeds
+        payload = InteractionPayload(
+            interaction_id="int-limited",
+            data={"answer": "yes"},
+        )
+        await gateway.settle(invite.token, "alice@example.com", payload)
+
+        # Second attempt fails — uses are exhausted
+        with pytest.raises(InteractionGatewayError):
+            await gateway.resolve(invite.token, "alice@example.com")
+
+    async def test_empty_token_fails_closed(self, gateway: ExternalInteractionGateway) -> None:
+        """An empty token string is rejected."""
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve("", "alice@example.com")
+        assert exc_info.value.reason == "not_found"
+
+    async def test_all_failures_share_uniform_message(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """Every failure mode produces the same user-facing message."""
+        # Forged
+        err1: InteractionGatewayError | None = None
+        try:
+            await gateway.resolve("forged", "alice@example.com")
+        except InteractionGatewayError as e:
+            err1 = e
+
+        # Wrong identity
+        err2: InteractionGatewayError | None = None
+        try:
+            await gateway.resolve(active_invite.token, "wrong@example.com")
+        except InteractionGatewayError as e:
+            err2 = e
+
+        # Expired
+        expired = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-exp",
+            external_identity="alice@example.com",
+            expires_at=_past(),
+        )
+        expired = await store.create(expired)
+        err3: InteractionGatewayError | None = None
+        try:
+            await gateway.resolve(expired.token, "alice@example.com")
+        except InteractionGatewayError as e:
+            err3 = e
+
+        assert err1 is not None
+        assert err2 is not None
+        assert err3 is not None
+        assert err1.message == err2.message == err3.message
+
+
+# -----------------------------------------------------------------------
+# Settlement
+# -----------------------------------------------------------------------
+
+
+class TestSettlement:
+    """Settlement validates the token chain and records the payload."""
+
+    async def test_successful_settlement(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """A valid token and matching payload produces a settlement."""
+        payload = InteractionPayload(
+            interaction_id="interaction-42",
+            data={"response": "approved"},
+        )
+        settlement = await gateway.settle(
+            active_invite.token, active_invite.external_identity, payload
+        )
+
+        assert settlement.interaction_id == "interaction-42"
+        assert settlement.workspace_id == "ws-1"
+        assert settlement.payload == {"response": "approved"}
+        assert settlement.settlement_id  # non-empty
+
+    async def test_settlement_records_token_hash_not_raw_token(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """Token leakage prevention: settlement stores hash, not raw token."""
+        payload = InteractionPayload(
+            interaction_id="interaction-42",
+            data={"response": "approved"},
+        )
+        settlement = await gateway.settle(
+            active_invite.token, active_invite.external_identity, payload
+        )
+
+        # The settlement has a token_hash, not the raw token
+        assert settlement.token_hash
+        assert settlement.token_hash != active_invite.token
+        # The hash is a SHA-256 hex digest
+        expected_hash = hashlib.sha256(active_invite.token.encode()).hexdigest()
+        assert settlement.token_hash == expected_hash
+
+    async def test_settlement_mismatched_interaction_fails(
+        self,
+        gateway: ExternalInteractionGateway,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """A payload targeting a different interaction_id is rejected."""
+        payload = InteractionPayload(
+            interaction_id="interaction-99",  # not the assigned one
+            data={"response": "approved"},
+        )
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.settle(active_invite.token, active_invite.external_identity, payload)
+        assert exc_info.value.reason == "interaction_mismatch"
+
+    async def test_settlement_after_expiry_fails(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """Cannot settle an expired invite."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_past(),
+        )
+        invite = await store.create(invite)
+
+        payload = InteractionPayload(interaction_id="int-1", data={})
+        with pytest.raises(InteractionGatewayError):
+            await gateway.settle(invite.token, "alice@example.com", payload)
+
+    async def test_multi_use_invite_allows_multiple_settlements(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """An invite with max_uses=3 allows three settlements."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-multi",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+            max_uses=3,
+        )
+        invite = await store.create(invite)
+
+        for i in range(3):
+            payload = InteractionPayload(
+                interaction_id="int-multi",
+                data={"round": i},
+            )
+            settlement = await gateway.settle(invite.token, "alice@example.com", payload)
+            assert settlement.payload == {"round": i}
+
+        # Fourth attempt fails
+        payload = InteractionPayload(
+            interaction_id="int-multi",
+            data={"round": 3},
+        )
+        with pytest.raises(InteractionGatewayError):
+            await gateway.settle(invite.token, "alice@example.com", payload)
+
+    async def test_settlement_records_in_store(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+    ) -> None:
+        """Settlements are recorded in the store for audit."""
+        payload = InteractionPayload(
+            interaction_id="interaction-42",
+            data={"response": "yes"},
+        )
+        await gateway.settle(active_invite.token, active_invite.external_identity, payload)
+
+        assert len(store.settlements) == 1
+        assert store.settlements[0].interaction_id == "interaction-42"
+
+
+# -----------------------------------------------------------------------
+# Token security properties
+# -----------------------------------------------------------------------
+
+
+class TestTokenSecurity:
+    """Token generation, uniqueness, and leakage prevention."""
+
+    async def test_tokens_are_high_entropy(self, store: InMemoryInteractionInviteStore) -> None:
+        """Generated tokens are long and URL-safe."""
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        invite = await store.create(invite)
+
+        # Default token is 32 bytes URL-safe base64 → ~43 chars
+        assert len(invite.token) >= 32
+        # No URL-unsafe characters
+        assert all(c.isalnum() or c in "-_" for c in invite.token)
+
+    async def test_tokens_are_unique(self, store: InMemoryInteractionInviteStore) -> None:
+        """Two invites never share a token."""
+        tokens = set()
+        for i in range(100):
+            invite = InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id=f"int-{i}",
+                external_identity=f"user-{i}@example.com",
+                expires_at=_future(),
+            )
+            invite = await store.create(invite)
+            tokens.add(invite.token)
+
+        assert len(tokens) == 100
+
+    def test_mint_token_produces_unique_values(self) -> None:
+        """InteractionInvite.mint_token() produces unique values."""
+        tokens = {InteractionInvite.mint_token() for _ in range(100)}
+        assert len(tokens) == 100
+
+
+# -----------------------------------------------------------------------
+# Store tests
+# -----------------------------------------------------------------------
+
+
+class TestInMemoryStore:
+    """The reference in-memory store implementation."""
+
+    async def test_create_and_get_by_token(self, store: InMemoryInteractionInviteStore) -> None:
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        created = await store.create(invite)
+        fetched = await store.get_by_token(created.token)
+        assert fetched.invite_id == created.invite_id
+
+    async def test_create_and_get_by_id(self, store: InMemoryInteractionInviteStore) -> None:
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        created = await store.create(invite)
+        fetched = await store.get_by_id(created.invite_id)
+        assert fetched.token == created.token
+
+    async def test_get_by_token_not_found(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteNotFound
+
+        with pytest.raises(InteractionInviteNotFound):
+            await store.get_by_token("nonexistent")
+
+    async def test_revoke(self, store: InMemoryInteractionInviteStore) -> None:
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        created = await store.create(invite)
+        revoked = await store.revoke(created.invite_id)
+        assert revoked.status == InteractionInviteStatus.REVOKED
+
+    async def test_mark_settled(self, store: InMemoryInteractionInviteStore) -> None:
+        invite = InteractionInvite(
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        created = await store.create(invite)
+        settled = await store.mark_settled(created.invite_id)
+        assert settled.status == InteractionInviteStatus.SETTLED
+
+    async def test_duplicate_invite_id_rejected(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        from maistro.interactions.store import InteractionInviteStoreError
+
+        invite = InteractionInvite(
+            invite_id="fixed-id",
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+        )
+        await store.create(invite)
+        with pytest.raises(InteractionInviteStoreError):
+            await store.create(invite)

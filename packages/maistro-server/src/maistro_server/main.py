@@ -57,6 +57,7 @@ from maistro_server.api import (
     chat_completions,
     extensions,
     health,
+    interactions,
     metrics,
     models,
     runs,
@@ -775,6 +776,15 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # External interaction gateway: scoped non-member access (#2719).
+    from maistro.interactions import (
+        ExternalInteractionGateway,
+        InMemoryInteractionInviteStore,
+    )
+
+    interactions.configure_gateway(
+        ExternalInteractionGateway(InMemoryInteractionInviteStore())
+    )
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
@@ -879,6 +889,8 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        # External interaction gateway cleanup (#2719)
+        interactions.configure_gateway(None)
 
         # Imported here, not at module scope: the sandbox MCP server is the
         # one import in this module's graph that pulls the optional fastmcp
@@ -1085,6 +1097,9 @@ app.include_router(models.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
+# External interaction gateway: scoped non-member access (#2719).
+# Member routes (workspace-scoped) and external routes (token-gated).
+app.include_router(interactions.router, prefix=API_V1_PREFIX)
 
 # API v2 — canvas ability boundary (ADR-045 / SPEC-070226-8239 Phase 1).
 # The router carries its own /v2/canvas prefix (ADR-042 mount). Deployments

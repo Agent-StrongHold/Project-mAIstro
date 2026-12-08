@@ -1,0 +1,173 @@
+"""Invite storage: protocol and in-memory reference implementation.
+
+The protocol is intentionally narrow: create, look up by token, look up by
+id, revoke, and record a use. Persistence backends (Postgres, SQLite) are
+expected to implement this protocol; the in-memory store is the reference
+implementation for tests and single-process deployments.
+
+Tokens are indexed by their raw value for O(1) lookup. The store does not
+hash tokens before indexing; token hashing is done at the gateway layer
+when recording settlements for audit.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from typing import Protocol, runtime_checkable
+
+from maistro.interactions.model import (
+    InteractionInvite,
+    InteractionInviteStatus,
+    InteractionSettlement,
+)
+
+
+class InteractionInviteNotFound(KeyError):
+    """No invite with the given identity exists."""
+
+
+class InteractionInviteStoreError(RuntimeError):
+    """Store-level failure that is not a not-found."""
+
+
+@runtime_checkable
+class InteractionInviteStore(Protocol):
+    """The contract every invite store implements.
+
+    Lookups are by **exact** token or id. There is no cross-tenant listing,
+    no search by external identity alone, and no global enumeration.
+    """
+
+    async def create(self, invite: InteractionInvite) -> InteractionInvite:
+        """Persist a new invite. Raises if the invite_id already exists."""
+        ...
+
+    async def get_by_token(self, token: str) -> InteractionInvite:
+        """Look up an invite by its opaque token.
+
+        Raises InteractionInviteNotFound if no active or settled invite
+        carries this token. A revoked or expired invite still resolves (so
+        the gateway can return the correct fail-closed reason) but is not
+        usable for settlement.
+        """
+        ...
+
+    async def get_by_id(self, invite_id: str) -> InteractionInvite:
+        """Look up an invite by its id.
+
+        Raises InteractionInviteNotFound if no invite has this id.
+        """
+        ...
+
+    async def revoke(self, invite_id: str) -> InteractionInvite:
+        """Mark an invite as REVOKED. Idempotent.
+
+        Returns the updated invite. Raises InteractionInviteNotFound if
+        no invite has this id.
+        """
+        ...
+
+    async def record_use(self, invite_id: str) -> InteractionInvite:
+        """Increment ``uses`` by one. Returns the updated invite.
+
+        Called by the gateway after a successful settlement. The gateway
+        is responsible for checking ``uses < max_uses`` before calling.
+        """
+        ...
+
+    async def mark_settled(self, invite_id: str) -> InteractionInvite:
+        """Transition an invite to SETTLED.
+
+        The token is no longer usable for resolution or settlement after
+        this call. Idempotent. Returns the updated invite.
+        """
+        ...
+
+    async def record_settlement(self, settlement: InteractionSettlement) -> None:
+        """Append a settlement record for audit."""
+        ...
+
+    async def list_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
+        """Return invites belonging to one workspace.
+
+        This is the only listing primitive and it is workspace-scoped;
+        there is no global listing across workspaces.
+        """
+        ...
+
+
+class InMemoryInteractionInviteStore:
+    """Reference in-memory implementation.
+
+    State is process-local and does not survive restarts. Suitable for
+    tests and single-process deployments where durability is not required.
+    """
+
+    def __init__(self) -> None:
+        self._invites: dict[str, InteractionInvite] = {}
+        self._by_token: dict[str, str] = {}  # token -> invite_id
+        self._settlements: list[InteractionSettlement] = []
+
+    async def create(self, invite: InteractionInvite) -> InteractionInvite:
+        if invite.invite_id in self._invites:
+            raise InteractionInviteStoreError(f"invite {invite.invite_id!r} already exists")
+        if invite.token in self._by_token:
+            raise InteractionInviteStoreError("invite token collision")
+        self._invites[invite.invite_id] = invite
+        self._by_token[invite.token] = invite.invite_id
+        return invite
+
+    async def get_by_token(self, token: str) -> InteractionInvite:
+        invite_id = self._by_token.get(token)
+        if invite_id is None:
+            raise InteractionInviteNotFound(token)
+        return self._invites[invite_id]
+
+    async def get_by_id(self, invite_id: str) -> InteractionInvite:
+        invite = self._invites.get(invite_id)
+        if invite is None:
+            raise InteractionInviteNotFound(invite_id)
+        return invite
+
+    async def revoke(self, invite_id: str) -> InteractionInvite:
+        invite = self._invites.get(invite_id)
+        if invite is None:
+            raise InteractionInviteNotFound(invite_id)
+        updated = invite.model_copy(update={"status": InteractionInviteStatus.REVOKED})
+        self._invites[invite_id] = updated
+        return updated
+
+    async def record_use(self, invite_id: str) -> InteractionInvite:
+        invite = self._invites.get(invite_id)
+        if invite is None:
+            raise InteractionInviteNotFound(invite_id)
+        updated = invite.model_copy(update={"uses": invite.uses + 1})
+        self._invites[invite_id] = updated
+        return updated
+
+    async def mark_settled(self, invite_id: str) -> InteractionInvite:
+        invite = self._invites.get(invite_id)
+        if invite is None:
+            raise InteractionInviteNotFound(invite_id)
+        updated = invite.model_copy(update={"status": InteractionInviteStatus.SETTLED})
+        self._invites[invite_id] = updated
+        return updated
+
+    async def record_settlement(self, settlement: InteractionSettlement) -> None:
+        self._settlements.append(settlement)
+
+    async def list_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
+        return [inv for inv in self._invites.values() if inv.workspace_id == workspace_id]
+
+    @property
+    def settlements(self) -> Sequence[InteractionSettlement]:
+        """Read-only access to recorded settlements (for tests)."""
+        return list(self._settlements)
+
+
+__all__ = [
+    "InMemoryInteractionInviteStore",
+    "InteractionInviteNotFound",
+    "InteractionInviteStore",
+    "InteractionInviteStoreError",
+]
