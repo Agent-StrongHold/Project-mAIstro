@@ -155,6 +155,16 @@
     {
       "source": "packages/hive-conductor/backend/routes/auth.py",
       "method": "POST",
+      "route": "/oauth/{provider}/convert",
+      "handler": "convert_external_principal",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "explicit progressive conversion (M7/B1 #2714): consents, through a server-held single-use ticket the unlinked callback issued, to a role=user account for the verified identity; admitted by the durable registration policy",
+      "effect_owner": "pending-conversion ticket store + username claim registry + durable identity-link store + default Workspace authority + hive session/user stores + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/auth.py",
+      "method": "POST",
       "route": "/oauth/{provider}/link/start",
       "handler": "oauth_link_start",
       "disposition": "domain-state",
@@ -2234,6 +2244,46 @@
       "effect_owner": "maistro.runs.store.RunStore.claim_run_by_effect (idempotent canonical Run admission)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "GET",
+      "route": "/receipts/{receipt_token}",
+      "handler": "get_receipt",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "always-accessible success receipt (#2725): derives the settlement receipt from the registered evidence, answers identically before and after any trial decision; 503 when adoption is not configured, 404 for unknown receipt tokens",
+      "effect_owner": "in-memory settlement index (read-only)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "GET",
+      "route": "/receipts/{receipt_token}/offer",
+      "handler": "get_offer",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "optional trial opt-in (#2725): returns the trial offer derived from the settlement evidence and tenant-resolved promotion mode; 204 with no body when promotion is off, so the restricted surface contains no promotion payload; 503 when unconfigured, 404 for unknown tokens",
+      "effect_owner": "in-memory settlement index (read-only)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "POST",
+      "route": "/receipts/{receipt_token}/decision",
+      "handler": "post_decision",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "explicit trial decision (#2725): records the participant's accept or decline with acknowledged consent and verified identity reuse through the account-provisioner port (#2714); refuses without consent (422), without provisioner when accepting (503), or on conflict (409); emits privacy-safe conversion events",
+      "effect_owner": "trial decision store + conversion event sink + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "POST",
+      "route": "/settlements",
+      "handler": "register_settlement",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "canonical settlement registration (#2725, #2721 seam): registers a confirmed settlement and its tenant-resolved promotion mode, returning the receipt capability token; guarded by adoption_settlement_secret (shared-secret webhook precedent), 503 when unconfigured, 401 on secret mismatch, 409 on unsettled evidence",
+      "effect_owner": "in-memory settlement index + receipt token derivation"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "DELETE",
       "route": "/designs/{design_id}",
@@ -2892,6 +2942,36 @@
       "production_enabled": true,
       "reason": "admin strike recovery over Container.strike_recovery (#2315): removes N (count>=1, default all) recorded strikes; 403 without the admin role, Sentinel-authorizes the actor, refuses self-service, 503 unless wired",
       "effect_owner": "strike tracker records + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "POST",
+      "route": "/workspaces/{workspace_id}/invites",
+      "handler": "create_invite",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: mints one scoped non-member invite (interaction id + external identity + expiry + use budget) and returns its opaque token once; the canonical Workspace membership check runs first, so a non-member gets the same 404 an unknown Workspace gets",
+      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.issue_invite"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "DELETE",
+      "route": "/workspaces/{workspace_id}/invites/{invite_id}",
+      "handler": "revoke_invite",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: revokes one invite so its token stops resolving; membership is checked canonically and the gateway binds the id to this workspace, so another tenant's id is answered as unknown rather than as a refusal that proves it exists",
+      "effect_owner": "maistro.interactions invite store via ExternalInteractionGateway.revoke_invite"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/interactions.py",
+      "method": "POST",
+      "route": "/interactions/external/settle",
+      "handler": "external_settle",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2719: the only external write on the non-member surface. Requires the X-External-Request header, re-resolves the token through the gateway's full validation chain, derives the interaction id from the invite rather than the body, and records a use plus a settlement carrying the token's digest and never the token",
+      "effect_owner": "maistro.interactions invite use counts + settlement records via ExternalInteractionGateway.settle"
     }
   ],
   "frontend_surfaces": [

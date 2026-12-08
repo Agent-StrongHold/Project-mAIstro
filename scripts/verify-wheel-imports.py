@@ -50,6 +50,12 @@ from pathlib import Path
 CORE_PUBLIC_SURFACE = [
     "maistro",
     "maistro.a2a",
+    # Post-settlement adoption surface (#2725): receipt, optional trial opt-in,
+    # explicit decision and privacy-safe conversion events. Pure-library domain
+    # module composed by maistro-server's adoption API; no process entry point
+    # in this repository drives it directly until a downstream product wires
+    # the canonical settlement path (#2721 seam).
+    "maistro.adoption",
     "maistro.agents",
     "maistro.agents.intents",
     # ADR-076 API-wide HTTP version negotiation (shared by maistro-server and
@@ -96,6 +102,11 @@ CORE_PUBLIC_SURFACE = [
     # Stdlib-only, so the bare tier asserts it imports without any extra.
     "maistro.fleet_comms",
     "maistro.graph",
+    # External interaction gateway (#2719, M3-A6): the scoped non-member access
+    # surface. Pydantic + stdlib only, so a bare install imports it and the
+    # enumeration ratchet's core-surface check sees it covered here rather than
+    # as a gap.
+    "maistro.interactions",
     "maistro.http",
     "maistro.memory",
     "maistro.ontology",
@@ -151,6 +162,13 @@ CORE_PUBLIC_SURFACE = [
     # provider-binding provisioning, ledger reconciliation). Pure-library
     # surface — stdlib-only imports, so the bare tier asserts the import.
     "maistro.factory",
+    # Referral paid-membership qualification (#2718, M7-B6): the deterministic
+    # evaluator folding authoritative billing events into a one-full-month
+    # qualification decision with audit evidence. Pure-library surface,
+    # stdlib-only imports, so the bare tier asserts the import. The evaluator
+    # owns no store and no execution lifecycle; its runtime consumers are the
+    # attribution (#2717) and settlement (#2723) lanes.
+    "maistro.referral",
     "maistro.governance",
     "maistro.integrations",
     "maistro.interop",

@@ -52,11 +52,13 @@ from maistro_server.abandoned_attempt_recovery import (
 )
 from maistro_server.api import (
     a2a,
+    adoption,
     canvas,
     catalog,
     chat_completions,
     extensions,
     health,
+    interactions,
     metrics,
     models,
     runs,
@@ -775,6 +777,25 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # External interaction gateway: scoped non-member access (#2719).
+    #
+    # The store here is the reference in-memory implementation, and that is the
+    # scope #2719 was cut to: its acceptance criteria are the reveal/settlement
+    # boundary (scoping, fail-closed refusals, CSRF/rate-limit/token-leakage
+    # defenses, no new session or membership), while durable invite and
+    # settlement state across restart and replicas belongs to the canonical
+    # settlement slice (#2721, epic #2703 slice 5) with the multi-replica proof
+    # in #2724 (slice 7). Until that store lands, an outstanding invite token
+    # lives only in this process: a restart or a second replica answers it with
+    # the same uniform 404 a forgery gets, so the failure is fail-closed rather
+    # than permissive. `InteractionInviteStore` is the seam a PostgreSQL
+    # implementation plugs into without touching a single route.
+    from maistro.interactions import (
+        ExternalInteractionGateway,
+        InMemoryInteractionInviteStore,
+    )
+
+    interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
@@ -879,6 +900,8 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        # External interaction gateway cleanup (#2719)
+        interactions.configure_gateway(None)
 
         # Imported here, not at module scope: the sandbox MCP server is the
         # one import in this module's graph that pulls the optional fastmcp
@@ -967,6 +990,19 @@ app.add_middleware(
         # mutating calls. Untrusted origins still fail the allow_origins check
         # above, so preflighting this header grants nobody a bypass.
         CSRF_HEADER_NAME,
+        # The external interaction surface (#2719): a non-member's only
+        # credentials are the invite token in the query string plus these two
+        # headers, and the settle route *refuses* without `X-External-Request`.
+        # Leaving either out of the allow-list makes every browser client dead
+        # on arrival — a preflight carrying a disallowed header is a 400
+        # "Disallowed CORS headers" that never reaches the handler, so the
+        # external party cannot even view its assigned interaction. Naming the
+        # constants rather than repeating literals keeps the allow-list bound to
+        # the header the routes actually parse; pinned by
+        # TestCorsBoundary::test_external_headers_are_on_the_cors_allow_list and
+        # the live preflight in test_a_browsers_settle_preflight_is_answered.
+        interactions.EXTERNAL_IDENTITY_HEADER,
+        interactions.EXTERNAL_CSRF_HEADER,
     ],
     # Response headers a browser client may actually read. Without this the
     # header is sent and then hidden: `response.headers` in browser JS only
@@ -1069,11 +1105,16 @@ app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
 app.include_router(strikes.router, prefix=API_V1_PREFIX)
 # Keep the admin handlers reachable for static analysis: include_router alone
-# does not count as a use of the decorated callables (#2315).
+# does not count as a use of the decorated callables (#2315). Same for the
+# adoption surface's handlers (#2725).
 _ = (
     strikes.unlock_strikes,
     strikes.enable_strikes,
     strikes.remove_strikes,
+    adoption.register_settlement,
+    adoption.get_receipt,
+    adoption.get_offer,
+    adoption.post_decision,
 )
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
@@ -1085,6 +1126,15 @@ app.include_router(models.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
+# External interaction gateway: scoped non-member access (#2719).
+# Member routes (workspace-scoped) and external routes (token-gated).
+app.include_router(interactions.router, prefix=API_V1_PREFIX)
+
+# Post-settlement adoption surface (#2725): receipt + optional trial opt-in
+# for external participants, authenticated by receipt-token capability (no
+# Workspace principal exists for the participant and none is granted here).
+# Unconfigured deployments fail closed with 503 on every adoption route.
+app.include_router(adoption.router, prefix=API_V1_PREFIX)
 
 # API v2 — canvas ability boundary (ADR-045 / SPEC-070226-8239 Phase 1).
 # The router carries its own /v2/canvas prefix (ADR-042 mount). Deployments
