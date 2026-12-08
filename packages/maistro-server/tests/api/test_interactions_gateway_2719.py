@@ -21,7 +21,9 @@ from maistro.interactions import (
     ExternalInteractionGateway,
     InMemoryInteractionInviteStore,
     InteractionInvite,
+    InteractionInviteStatus,
 )
+from maistro.workspaces import InMemoryWorkspaceStore
 from maistro_server.api.interactions import (
     EXTERNAL_CSRF_HEADER,
     configure_gateway,
@@ -343,3 +345,434 @@ class TestGatewayNotConfigured:
             headers={"X-External-Identity": "any"},
         )
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+# -----------------------------------------------------------------------
+# The member half: where the token is minted, and where it can be closed
+#
+# The external routes above never issue a token — they only consume one.
+# create/list/revoke are the only paths that put an invite credential into
+# the world and the only paths that take it back, so "authorized non-member
+# sees only the assigned interaction" and "revoked links fail closed" both
+# depend on them being exercised, not just present.
+# -----------------------------------------------------------------------
+
+
+class TestMemberRoutes:
+    """/v1/workspaces/{ws}/invites — canonical Workspace membership, never a session."""
+
+    @pytest.fixture
+    def member(self, gateway: ExternalInteractionGateway) -> tuple[TestClient, dict[str, str]]:
+        """The router with the canonical Workspace store and three principals."""
+        import asyncio
+
+        from maistro_server.api import interactions as interactions_api
+        from maistro_server.api import workspace_access
+        from maistro_server.api.auth import verify_api_key
+        from maistro_server.api.principal import Principal
+
+        app = FastAPI()
+        app.include_router(interactions_api.router, prefix="/v1")
+        workspace_store = InMemoryWorkspaceStore()
+        configure_gateway(gateway)
+        workspace_access.configure_workspace_store(workspace_store)
+
+        current: dict[str, Principal] = {}
+
+        def _resolve() -> Principal:
+            return current["principal"]
+
+        app.dependency_overrides[verify_api_key] = _resolve
+        client = TestClient(app)
+
+        def _workspace(name: str, owner: str) -> str:
+            return asyncio.run(
+                workspace_store.create(creator_user_id=owner, name=name)
+            ).workspace_id
+
+        def _as(user_id: str) -> None:
+            current["principal"] = Principal(user_id=user_id, roles=frozenset({"user"}))
+
+        try:
+            ws_a = _workspace("Alpha", "alice")
+            ws_b = _workspace("Beta", "bob")
+            _as("alice")
+            yield client, {"ws_a": ws_a, "ws_b": ws_b, "as": lambda uid: _as(uid)}
+        finally:
+            client.close()
+            app.dependency_overrides.clear()
+            workspace_access.configure_workspace_store(None)
+            configure_gateway(None)
+
+    def _create(self, client: TestClient, ws: str, interaction_id: str, expires_at: str) -> dict:
+        response = client.post(
+            f"/v1/workspaces/{ws}/invites",
+            json={
+                "interaction_id": interaction_id,
+                "external_identity": "ext@example.com",
+                "expires_at": expires_at,
+            },
+        )
+        assert response.status_code == 201, response.text
+        return response.json()
+
+    def test_create_returns_the_token_once_and_listing_never_repeats_it(
+        self, member: tuple[TestClient, dict]
+    ) -> None:
+        """AC-3 token leakage: minted once to the member, absent from every read."""
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-1", "2099-01-01T00:00:00Z")
+        token = created["token"]
+        assert token and created["status"] == "active"
+
+        listed = client.get(f"/v1/workspaces/{ids['ws_a']}/invites")
+        assert listed.status_code == 200
+        assert [row["invite_id"] for row in listed.json()] == [created["invite_id"]]
+        assert "token" not in listed.json()[0]
+        assert token not in listed.text
+
+        # The minted credential works, and only for its own interaction.
+        viewed = client.get(
+            "/v1/interactions/external/view",
+            params={"token": token},
+            headers={"X-External-Identity": "ext@example.com"},
+        )
+        assert viewed.status_code == 200
+        assert viewed.json()["interaction_id"] == "int-1"
+
+    def test_no_session_or_cookie_is_minted_anywhere_on_this_surface(
+        self, member: tuple[TestClient, dict]
+    ) -> None:
+        """AC-4 "no new broad sessions", proven on the response, not the object.
+
+        ``ResolvedInvite`` carrying no session field is necessary but not
+        sufficient: the leak that would matter is a ``Set-Cookie`` handing the
+        browser an ambient credential the server then trusts, because that is
+        what makes a fixed or planted value usable. Session fixation has no
+        purchase while no response on the invite surface sets state.
+        """
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-cookie", "2099-01-01T00:00:00Z")
+
+        for response in (
+            client.get(
+                "/v1/interactions/external/view",
+                params={"token": created["token"]},
+                headers={"X-External-Identity": "ext@example.com"},
+            ),
+            client.post(
+                "/v1/interactions/external/settle",
+                params={"token": created["token"]},
+                json={"data": {"ok": True}},
+                headers={"X-External-Identity": "ext@example.com", EXTERNAL_CSRF_HEADER: "1"},
+            ),
+            client.get(f"/v1/workspaces/{ids['ws_a']}/invites"),
+        ):
+            assert response.status_code in (200, 201)
+            assert "set-cookie" not in response.headers
+
+    def test_naive_expiry_from_json_does_not_become_a_500(
+        self, member: tuple[TestClient, dict]
+    ) -> None:
+        """The HTTP shape of the ``expires_at`` comparison crash.
+
+        ``2099-01-01T00:00:00`` is valid ISO 8601 and pydantic hands it back
+        naive; the expiry gate compares it against an aware ``now``, so the
+        first external view raised ``TypeError`` and answered 500. A 500 is
+        worse than a refusal here: it is loud, it is not the uniform 404, and
+        it confirms the token is real.
+        """
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-naive", "2099-01-01T00:00:00")
+
+        viewed = client.get(
+            "/v1/interactions/external/view",
+            params={"token": created["token"]},
+            headers={"X-External-Identity": "ext@example.com"},
+        )
+        assert viewed.status_code == 200
+        assert viewed.json()["interaction_id"] == "int-naive"
+
+    def test_lapsed_invite_is_listed_as_expired_not_active(
+        self, member: tuple[TestClient, dict], gateway: ExternalInteractionGateway
+    ) -> None:
+        """The member's audit view cannot advertise an invite that is closed.
+
+        Nothing sweeps ``status``, so every read derives it from the same
+        ``expires_at`` rule the gateway refuses on. The stored row stays
+        ACTIVE — ``test_effective_status_reports_expiry_without_rewriting_the_row``
+        pins that — so this is a projection, not a second authority.
+        """
+        import asyncio
+
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-late", "2000-01-01T00:00:00Z")
+        assert created["status"] == "expired"
+        stored = asyncio.run(gateway._store.get_by_id(created["invite_id"]))
+        assert stored.status is InteractionInviteStatus.ACTIVE
+
+        listed = client.get(f"/v1/workspaces/{ids['ws_a']}/invites")
+        row = next(r for r in listed.json() if r["invite_id"] == created["invite_id"])
+        assert row["status"] == "expired"
+
+    def test_revoke_closes_the_token(self, member: tuple[TestClient, dict]) -> None:
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-rev", "2099-01-01T00:00:00Z")
+
+        revoked = client.delete(f"/v1/workspaces/{ids['ws_a']}/invites/{created['invite_id']}")
+        assert revoked.status_code == 204
+
+        viewed = client.get(
+            "/v1/interactions/external/view",
+            params={"token": created["token"]},
+            headers={"X-External-Identity": "ext@example.com"},
+        )
+        assert viewed.status_code == 404
+
+    def test_cross_workspace_revoke_is_answered_as_unknown(
+        self, member: tuple[TestClient, dict]
+    ) -> None:
+        """AC-2 cross-tenant, on the one route that takes an invite id as input.
+
+        Bob may administer Beta. Presenting Alpha's invite id under /workspaces/
+        {beta}/ must not revoke it and must not say the id exists: 403 would
+        confirm it, so the guard answers exactly as an unknown id does.
+        """
+        client, ids = member
+        created = self._create(client, ids["ws_a"], "int-a", "2099-01-01T00:00:00Z")
+
+        client.get(f"/v1/workspaces/{ids['ws_b']}/invites")  # sanity: bob owns Beta
+        ids["as"]("bob")
+        stolen = client.delete(f"/v1/workspaces/{ids['ws_b']}/invites/{created['invite_id']}")
+        assert stolen.status_code == 404
+        assert stolen.json()["detail"] == "Invite not found"
+
+        ids["as"]("alice")
+        still_open = client.get(
+            "/v1/interactions/external/view",
+            params={"token": created["token"]},
+            headers={"X-External-Identity": "ext@example.com"},
+        )
+        assert still_open.status_code == 200
+
+    def test_non_member_cannot_mint_or_enumerate(self, member: tuple[TestClient, dict]) -> None:
+        """The member boundary is the canonical Workspace one, not a token."""
+        client, ids = member
+        ids["as"]("carol")
+        minted = client.post(
+            f"/v1/workspaces/{ids['ws_a']}/invites",
+            json={
+                "interaction_id": "int-nope",
+                "external_identity": "ext@example.com",
+                "expires_at": "2099-01-01T00:00:00Z",
+            },
+        )
+        assert minted.status_code == 404
+        listed = client.get(f"/v1/workspaces/{ids['ws_a']}/invites")
+        assert listed.status_code == 404
+        assert listed.json()["detail"] == "Workspace not found"
+
+
+# -----------------------------------------------------------------------
+# AC-3: rate limiting, on the door that has no other credential
+# -----------------------------------------------------------------------
+
+
+class TestExternalRateLimiting:
+    """The external routes carry the canonical limit.
+
+    ``test_rate_limit.py`` proves the middleware works; that is not this claim.
+    The external surface is the only place on this server where an anonymous
+    caller supplies its own credential, so it is the one worth pinning: a
+    forged-token spray must be stopped by the shared limiter on the way to the
+    gateway rather than after it.
+    """
+
+    def test_forged_token_spray_is_throttled_before_the_gateway(
+        self, gateway: ExternalInteractionGateway, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from maistro.config.settings import get_settings
+        from maistro_server.api.rate_limit import RateLimitMiddleware
+
+        monkeypatch.setenv("RATE_LIMIT_PER_MINUTE", "2")
+        monkeypatch.setenv("RATE_LIMIT_BURST", "0")
+        get_settings.cache_clear()
+        app = FastAPI()
+        app.include_router(router, prefix="/v1")
+        app.add_middleware(RateLimitMiddleware)
+        configure_gateway(gateway)
+        try:
+            client = TestClient(app)
+            codes = [
+                client.get(
+                    "/v1/interactions/external/view",
+                    params={"token": f"forged-{i}"},
+                    headers={"X-External-Identity": "spray@example.com"},
+                ).status_code
+                for i in range(6)
+            ]
+            assert 429 in codes, f"spray was never throttled: {codes}"
+            # Throttling must not have replaced the uniform refusal: the
+            # requests that got through answered 404, as any forgery does.
+            assert codes[0] == 404
+        finally:
+            configure_gateway(None)
+            get_settings.cache_clear()
+
+
+# -----------------------------------------------------------------------
+# The convention that keeps live handlers out of the dead-code ledger
+# -----------------------------------------------------------------------
+
+
+def test_all_covers_every_route_handler() -> None:
+    """Every ``@router`` handler is declared in the module's ``__all__``.
+
+    FastAPI registers handlers from the decorators, which static import
+    scanning cannot see. ``__all__`` is this repository's existing answer
+    (a2a.py, catalog.py, user_model.py all state it) and it is what keeps a
+    live route handler from re-entering the ``fastapi-route-handler`` Vulture
+    ledger as unbanked debt a candidate cannot authorize. Declaring the drift
+    here makes the failure message actionable instead of a ratchet red.
+    """
+    import ast
+    from pathlib import Path
+
+    import maistro_server.api.interactions as interactions_api
+
+    source = Path(str(interactions_api.__file__)).read_text(encoding="utf-8")
+    handlers = {
+        node.name
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(
+            isinstance(dec, ast.Call)
+            and isinstance(dec.func, ast.Attribute)
+            and isinstance(dec.func.value, ast.Name)
+            and dec.func.value.id == "router"
+            for dec in node.decorator_list
+        )
+    }
+    missing = sorted(handlers - set(interactions_api.__all__))
+    assert not missing, (
+        f"route handlers missing from interactions.py __all__: {missing}. Declare "
+        "them there rather than re-entering the fastapi-route-handler Vulture "
+        "ledger as unbanked debt."
+    )
+
+
+# -----------------------------------------------------------------------
+# The routes are actually callable, and actually document their headers
+# -----------------------------------------------------------------------
+
+
+class TestRouteRegistration:
+    """Shape checks on the mounted router, independent of any store.
+
+    A handler can be registered, listed by ``app.routes``, and still be
+    uncallable — so the assertions belong on the generated schema rather than
+    on a response this suite would have to authenticate to reach.
+    """
+
+    @pytest.fixture
+    def schema(self) -> dict:
+        app = FastAPI()
+        app.include_router(router, prefix="/v1")
+        return app.openapi()
+
+    def test_member_routes_take_the_canonical_auth_dependency(self, schema: dict) -> None:
+        """``Depends(RequireAuth)`` makes an endpoint uncallable for everyone.
+
+        ``RequireAuth`` is *already* an ``Annotated`` alias carrying
+        ``Depends(verify_api_key)``. Wrapping it in ``Depends`` again hands
+        FastAPI an alias to introspect as a callable, and the route starts
+        demanding ``args`` and ``kwargs`` as required query parameters:
+        authentication never runs, the workspace store is never consulted, and
+        the endpoint stays mounted while refusing every real call with 422.
+        This is the shape that bug leaves behind.
+        """
+        for operation in ("post", "get"):
+            params = {
+                (p["name"], p["in"])
+                for p in schema["paths"]["/v1/workspaces/{workspace_id}/invites"][operation].get(
+                    "parameters", []
+                )
+            }
+            assert ("args", "query") not in params, f"{operation} introspected the alias"
+            assert ("kwargs", "query") not in params, f"{operation} introspected the alias"
+            assert ("workspace_id", "path") in params
+
+    def test_settle_documents_the_header_it_enforces(self, schema: dict) -> None:
+        """The CSRF contract is declared, not just enforced.
+
+        A custom header the code reads off ``request.headers`` without
+        declaring is invisible to the client that has to send it — and a
+        declared parameter nobody reads is the mirror defect. Both halves of
+        that pair are pinned: this asserts the schema names the header, and
+        ``test_settle_without_csrf_header_returns_403`` asserts the code acts
+        on it.
+        """
+        params = {
+            (p["name"].lower(), p["in"])
+            for p in schema["paths"]["/v1/interactions/external/settle"]["post"].get(
+                "parameters", []
+            )
+        }
+        assert ("x-external-request", "header") in params
+        assert ("x-external-identity", "header") in params
+
+    def test_external_view_declares_no_session_surface(self, schema: dict) -> None:
+        """No cookie parameter, so no ambient credential to fix or plant.
+
+        The external view authenticates with a query token and one identity
+        header. Anything else in its parameter list — a cookie, an
+        authorization scheme — would mean the gateway had grown a session,
+        which AC-4 forbids.
+        """
+        get = schema["paths"]["/v1/interactions/external/view"]["get"]
+        params = {(p["name"].lower(), p["in"]) for p in get.get("parameters", [])}
+        assert params == {("token", "query"), ("x-external-identity", "header")}
+        assert not get.get("security"), "external view acquired an auth scheme"
+
+
+class TestSettlementAuditTrail:
+    """The settlement record is auditable without becoming a token store.
+
+    ``InteractionSettlement.token_hash`` exists so a settlement can be tied
+    back to its credential after the credential is gone. That only holds if
+    every copy the server makes carries the digest, which includes the log
+    line: a settlement audit that reproduced the query-string token would move
+    the credential out of the request and into every shipper the deployment
+    runs, and out of the reach of the hash-only rule.
+    """
+
+    def test_settlement_audit_log_names_hash_not_token(
+        self,
+        client: TestClient,
+        store: InMemoryInteractionInviteStore,
+        active_invite: InteractionInvite,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        import logging
+
+        with caplog.at_level(logging.INFO, logger="maistro_server.api.interactions"):
+            response = client.post(
+                "/v1/interactions/external/settle",
+                params={"token": active_invite.token},
+                json={"data": {"approved": True}},
+                headers={
+                    "X-External-Identity": "external@example.com",
+                    EXTERNAL_CSRF_HEADER: "1",
+                },
+            )
+        assert response.status_code == 201
+
+        settlement_lines = [
+            r.getMessage() for r in caplog.records if "interaction settled" in r.getMessage()
+        ]
+        assert settlement_lines, "a settlement produced no audit record"
+        recorded = settlement_lines[0]
+        # The digest is there, so the row is correlatable...
+        assert store.settlements[0].token_hash in recorded
+        # ...and the credential is not, so it is not a copy of it.
+        assert active_invite.token not in recorded

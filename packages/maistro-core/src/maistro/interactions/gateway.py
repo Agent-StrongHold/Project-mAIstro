@@ -7,7 +7,9 @@ accepting a payload.
 
 Security properties enforced here:
     * Forged tokens → not found (fail closed, no existence oracle).
-    * Forwarded / cross-tenant tokens → workspace_id mismatch rejected.
+    * Forwarded / cross-tenant tokens → a token only ever names its own
+      workspace, and ``revoke_invite`` refuses an id bound elsewhere with the
+      same answer an unknown id gets.
     * Revoked or expired tokens → rejected with specific reason.
     * Use-exhausted tokens → rejected.
     * External identity mismatch → rejected without revealing the
@@ -213,18 +215,49 @@ class ExternalInteractionGateway:
         await self._store.record_settlement(settlement)
         return settlement
 
+    async def issue_invite(self, invite: InteractionInvite) -> InteractionInvite:
+        """Persist a member-minted invite.
+
+        Membership is the caller's boundary (``require_workspace_membership``);
+        this mints nothing and authorizes nothing. It exists so the HTTP layer
+        does not reach through ``gateway._store`` into the gateway's private
+        state, which would make "the gateway is the single authority for
+        non-member access" true for reads and false for writes.
+        """
+        return await self._store.create(invite)
+
+    async def revoke_invite(self, invite_id: str, workspace_id: str) -> InteractionInvite:
+        """Revoke one of this workspace's invites.
+
+        An id belonging to a different workspace is answered exactly like an
+        unknown id, so the refusal never becomes an existence oracle for ids
+        the caller cannot touch. Keeping the workspace binding here rather than
+        in the route means every caller inherits it instead of remembering it.
+        """
+        try:
+            invite = await self._store.get_by_id(invite_id)
+        except InteractionInviteNotFound:
+            raise InteractionGatewayError("not_found", "Invite not found") from None
+        if invite.workspace_id != workspace_id:
+            raise InteractionGatewayError("not_found", "Invite not found")
+        return await self._store.revoke(invite_id)
+
     async def list_workspace_invites(
         self,
         workspace_id: str,
-        requester_user_id: str,
     ) -> list[InteractionInvite]:
-        """List invites for a workspace (member-only operation).
+        """List invites for one workspace.
 
-        This is the only listing primitive and it is workspace-scoped.
-        The caller must verify membership before calling this method;
-        the gateway does not duplicate the workspace access check.
+        This is the only listing primitive and it is workspace-scoped; there
+        is no global listing. It takes no requester argument on purpose: the
+        canonical Workspace membership boundary
+        (``maistro_server.api.workspace_access.require_workspace_membership``)
+        owns "may this principal see this workspace", and a parameter that
+        looked like an authorization input but was discarded would read as
+        enforcement while doing nothing. Callers must pass membership through
+        that boundary before calling this.
         """
-        invites = await self._store.list_for_workspace(workspace_id)
+        invites = await self._store.list_invites_for_workspace(workspace_id)
         return list(invites)
 
 

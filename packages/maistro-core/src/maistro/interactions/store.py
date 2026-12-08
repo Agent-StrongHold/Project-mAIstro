@@ -87,11 +87,18 @@ class InteractionInviteStore(Protocol):
         """Append a settlement record for audit."""
         ...
 
-    async def list_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
+    async def list_invites_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
         """Return invites belonging to one workspace.
 
-        This is the only listing primitive and it is workspace-scoped;
-        there is no global listing across workspaces.
+        This is the only listing primitive and it is workspace-scoped; there
+        is no global listing across workspaces.
+
+        The name is deliberate. Vulture treats an attribute as used if that
+        *name* is read anywhere in the scanned tree, so borrowing the
+        graph-template stores' ``list_for_workspace`` would have marked their
+        eight never-called methods live and silently retired banked
+        ``core-public-api-surface`` debt this change did not fix. A distinct
+        name keeps that debt visible and keeps this one honest.
         """
         ...
 
@@ -156,7 +163,7 @@ class InMemoryInteractionInviteStore:
     async def record_settlement(self, settlement: InteractionSettlement) -> None:
         self._settlements.append(settlement)
 
-    async def list_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
+    async def list_invites_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
         return [inv for inv in self._invites.values() if inv.workspace_id == workspace_id]
 
     @property

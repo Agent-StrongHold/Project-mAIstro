@@ -126,8 +126,8 @@ class TestAuthorizedNonMemberAccess:
             )
         )
 
-        ws1_invites = await gateway.list_workspace_invites("ws-1", "member-1")
-        ws2_invites = await gateway.list_workspace_invites("ws-2", "member-2")
+        ws1_invites = await gateway.list_workspace_invites("ws-1")
+        ws2_invites = await gateway.list_workspace_invites("ws-2")
 
         assert len(ws1_invites) == 1
         assert ws1_invites[0].interaction_id == "int-1"
@@ -172,29 +172,114 @@ class TestFailClosed:
         # The message must be uniform — no "identity mismatch" leak
         assert "not found" in exc_info.value.message.lower()
 
-    async def test_cross_tenant_token_fails_closed(
+    async def test_forwarded_token_cannot_reach_another_tenants_interaction(
         self,
         gateway: ExternalInteractionGateway,
         store: InMemoryInteractionInviteStore,
     ) -> None:
-        """A token minted for workspace A is not usable from workspace B.
+        """A token names its own tenant, and cannot be pointed at another's.
 
-        The cross-tenant check is implicit: the token resolves to its own
-        workspace_id, and the caller cannot change it. A forwarded token
-        from workspace A still points to workspace A's interaction.
+        Forwarding is the attack this covers: the credential is real, so the
+        refusal cannot come from an unknown-token path. Two things have to hold.
+        The resolve result is bound to workspace A whatever the caller claims,
+        and a payload naming workspace B's interaction is refused — so a
+        forged-body settle never reads or writes across the boundary.
         """
-        invite = InteractionInvite(
-            workspace_id="ws-tenant-A",
-            interaction_id="int-A",
-            external_identity="alice@example.com",
-            expires_at=_future(),
+        await store.create(
+            InteractionInvite(
+                workspace_id="ws-tenant-A",
+                interaction_id="int-A",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
         )
-        invite = await store.create(invite)
+        b_invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-tenant-B",
+                interaction_id="int-B",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
+        )
 
-        resolved = await gateway.resolve(invite.token, "alice@example.com")
-        # The resolved workspace is always the one the invite was created for
-        assert resolved.workspace_id == "ws-tenant-A"
-        # There is no way to redirect this token to workspace B
+        resolved = await gateway.resolve(b_invite.token, "alice@example.com")
+        assert resolved.workspace_id == "ws-tenant-B"
+        assert resolved.interaction_id == "int-B"
+
+        # Same credential, someone else's interaction: refused, and the token
+        # is not consumed on the way.
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.settle(
+                b_invite.token,
+                "alice@example.com",
+                InteractionPayload(interaction_id="int-A", data={"stolen": True}),
+            )
+        assert exc_info.value.reason == "interaction_mismatch"
+        after = await store.get_by_id(b_invite.invite_id)
+        assert after.uses == 0
+
+    async def test_cross_tenant_revoke_is_answered_as_unknown(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """Revoking by id is tenant-bound, and says nothing about existence.
+
+        The invite id is short and enumerable, so this is the one place a
+        caller can name someone else's invite directly. The answer must be
+        indistinguishable from a typo.
+        """
+        created = await store.create(
+            InteractionInvite(
+                workspace_id="ws-tenant-A",
+                interaction_id="int-A",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
+        )
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.revoke_invite(created.invite_id, "ws-tenant-B")
+        assert exc_info.value.reason == "not_found"
+
+        # Tenant B's refusal did not close tenant A's credential...
+        assert (await gateway.resolve(created.token, "alice@example.com")).workspace_id == (
+            "ws-tenant-A"
+        )
+        # ...while the owning tenant's does.
+        await gateway.revoke_invite(created.invite_id, "ws-tenant-A")
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve(created.token, "alice@example.com")
+        assert exc_info.value.reason == "revoked"
+
+    async def test_foreign_invite_id_is_indistinguishable_from_an_absent_one(
+        self,
+        gateway: ExternalInteractionGateway,
+        store: InMemoryInteractionInviteStore,
+    ) -> None:
+        """The no-oracle rule holds on ids too, not only on tokens.
+
+        The two refusals have to be the same object-level answer. If a
+        real-but-foreign id ever distinguished itself, invite ids — eight hex
+        characters, enumerable — would become a probe for which workspaces hold
+        which invites.
+        """
+        real = await store.create(
+            InteractionInvite(
+                workspace_id="ws-owner",
+                interaction_id="int-owner",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            )
+        )
+
+        async def _refusal(invite_id: str) -> tuple[str, str]:
+            try:
+                await gateway.revoke_invite(invite_id, "ws-outsider")
+            except InteractionGatewayError as exc:
+                return exc.reason, exc.message
+            raise AssertionError(f"revoking {invite_id!r} from an outsider succeeded")
+
+        assert await _refusal(real.invite_id) == await _refusal("ffffffff")
 
     async def test_revoked_invite_fails_closed(
         self,
@@ -573,3 +658,147 @@ class TestInMemoryStore:
         await store.create(invite)
         with pytest.raises(InteractionInviteStoreError):
             await store.create(invite)
+
+
+# -----------------------------------------------------------------------
+# Expiry is derived, and it is derived on every input shape the HTTP
+# layer can hand the model
+# -----------------------------------------------------------------------
+
+
+class TestDerivedExpiry:
+    """``expires_at`` arrives from JSON, where a no-offset timestamp is valid
+    input. A comparison that only works on aware datetimes turns one such
+    value into a server error on every later access to that invite — which
+    is neither fail-closed nor uniform, and is an existence oracle (a 500
+    where a forged token gets a 404). These pin the normalization instead of
+    trusting the caller to send offsets.
+    """
+
+    async def test_naive_future_expiry_resolves(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        """An offset-free ``expires_at`` in the future is usable, not a 500."""
+        naive_future = datetime.fromisoformat("2099-01-01T00:00:00")
+        assert naive_future.tzinfo is None
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-naive",
+                external_identity="alice@example.com",
+                expires_at=naive_future,
+            )
+        )
+        # The stored value is aware, so nothing downstream has to remember.
+        assert invite.expires_at.tzinfo is not None
+
+        gateway = ExternalInteractionGateway(store)
+        resolved = await gateway.resolve(invite.token, "alice@example.com")
+        assert resolved.interaction_id == "int-naive"
+
+    async def test_naive_past_expiry_fails_closed(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        """A naive past deadline refuses with the uniform error, not a TypeError."""
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-naive-past",
+                external_identity="alice@example.com",
+                expires_at=datetime.fromisoformat("2000-01-01T00:00:00"),
+            )
+        )
+        gateway = ExternalInteractionGateway(store)
+        with pytest.raises(InteractionGatewayError) as exc_info:
+            await gateway.resolve(invite.token, "alice@example.com")
+        assert exc_info.value.reason == "expired"
+        assert "not found" in exc_info.value.message.lower()
+
+    async def test_created_at_is_also_normalized(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        """The other caller-suppliable timestamp gets the same treatment."""
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-created",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+                created_at=datetime.fromisoformat("2020-01-01T00:00:00"),
+            )
+        )
+        assert invite.created_at.tzinfo is not None
+
+    async def test_effective_status_reports_expiry_without_rewriting_the_row(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        """EXPIRED is a derived view, so no sweeper is needed for it to be true.
+
+        The stored row stays ACTIVE (nothing here is a cron), but every reader
+        sees the closed state the gateway is already enforcing.
+        """
+        invite = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-derive",
+                external_identity="alice@example.com",
+                expires_at=_past(hours=1),
+            )
+        )
+        assert invite.status is InteractionInviteStatus.ACTIVE
+        assert invite.effective_status() is InteractionInviteStatus.EXPIRED
+        assert invite.effective_status(now=_past(hours=2)) is InteractionInviteStatus.ACTIVE
+
+    async def test_effective_status_never_resurrects_a_closed_invite(
+        self, store: InMemoryInteractionInviteStore
+    ) -> None:
+        """Revocation and settlement outrank a timestamp, in either direction."""
+        revoked = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-revoked",
+                external_identity="alice@example.com",
+                expires_at=_past(hours=1),
+                status=InteractionInviteStatus.REVOKED,
+            )
+        )
+        settled = await store.create(
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id="int-settled-status",
+                external_identity="alice@example.com",
+                expires_at=_past(hours=1),
+                status=InteractionInviteStatus.SETTLED,
+            )
+        )
+        assert revoked.effective_status() is InteractionInviteStatus.REVOKED
+        assert settled.effective_status() is InteractionInviteStatus.SETTLED
+
+
+# -----------------------------------------------------------------------
+# The documented token generator is the one that runs
+# -----------------------------------------------------------------------
+
+
+class TestTokenMintingPath:
+    async def test_model_default_uses_mint_token(self) -> None:
+        """``mint_token`` is the default factory, not a parallel second path.
+
+        Two independent generators for the only non-member credential is how a
+        weaker one survives: the field default and the documented helper must
+        be the same call, so changing the entropy changes every token.
+        """
+        minted = [InteractionInvite.mint_token() for _ in range(25)]
+        defaults = [
+            InteractionInvite(
+                workspace_id="ws-1",
+                interaction_id=f"int-{i}",
+                external_identity="alice@example.com",
+                expires_at=_future(),
+            ).token
+            for i in range(25)
+        ]
+        # Same shape (32 bytes, URL-safe), and no collision across either set.
+        assert {len(t) for t in minted} == {len(t) for t in defaults}
+        assert len(set(minted) | set(defaults)) == 50
+        assert all(c.isalnum() or c in "-_" for t in defaults for c in t)
