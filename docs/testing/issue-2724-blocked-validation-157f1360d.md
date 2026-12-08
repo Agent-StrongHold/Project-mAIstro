@@ -84,3 +84,85 @@ restatement of the round above:
 - Verdict unchanged: **BLOCKED** — AC1/AC2/AC4 remain UNVERIFIED by construction
   (the surface they certify does not exist at this SHA); AC3 remains green.
   No code changes in this round; this addendum is the only edit.
+
+## Re-verification round 3 (2026-12-08, job d602a930e3ec42209a26701a5195e41f)
+
+Third independent re-check, executed rather than restated. Prior rounds' claims were
+re-derived from scratch; one of them was stale and is corrected below.
+
+### Candidate and base
+
+- Head `94ec8e45daa0b4fb1ac51d0ffc51a8921a960bac`, worktree clean (`git status --short`
+  empty) before this round; the two branch commits above are docs-only.
+- `git fetch origin develop` executed this round: `origin/develop` =
+  `f45bb9266a952374c94c91d83113657f8f17d528`; merge-base with the branch is still
+  `157f1360dd`. The only develop commit beyond the merge-base is #2727
+  (`docs/planning/epic-2704-slices.{json,md}`); `git diff 157f1360dd..origin/develop
+  -- packages/` is empty. **Zero A1–A9 production code has reached develop.**
+
+### Dependency state (dispatch captured 2026-12-08T06:58Z + live fetch)
+
+- All nine dependencies remain **open**: #2705, #2706, #2707, #2712, #2713, #2719,
+  #2720, #2721, #2722.
+- **Correction to rounds 1–2** ("no open PR implements any of them"): draft WIP PRs
+  now exist for five of the nine — #2739 (A1), #2740 (A3), #2737 (A4), #2734 (A6),
+  #2738 (A9) — all `draft: true`, `merged_at: null`, based on `develop`. No PR yet for
+  A2/A5/A7/A8 (A2 has branch `auto-2706-…` only). `git branch -r --merged
+  origin/develop` lists none of the `auto-27xx` sibling branches, so nothing is
+  merged. The conclusion is unchanged; only the "no PR" wording was stale.
+
+### Surface survey (wider scope than rounds 1–2, which globbed `packages/*/src` only)
+
+Re-run over the whole `packages/` tree (hive-conductor `backend/`, both frontends;
+  tests and `node_modules` excluded), still **no** A1–A9 surface:
+
+- `external_interaction|/interactions/` → 0 hits; `webauthn|fido` → 0 hits;
+  `external_principal|nonmember|non_member` → 0 hits; step-up/assurance
+  (`step_up|auth_time|acr_values|assurance_policy`) → 0 hits.
+- Email delivery adapters (`smtplib|aiosmtplib|sendgrid|postmark|mailgun`) → 0 hits
+  in code (only `maistro-design`'s bundled Resend *design-system* catalog entry).
+- Two adjacent-but-distinct features that the narrower glob missed, recorded so the
+  next round does not re-discover them as false positives:
+  1. `packages/hive-conductor/backend/services/registration_policy.py` — admin-issued
+     single-use **account-registration** invitation (#313); `redeem_invitation(token,
+     username=…)` *creates an account*. That is the account-holder path A10 must not
+     use ("no account required").
+  2. `packages/maistro-canvas/frontend/src/main.jsx` `/api/handoff/redeem` — one-time
+     code that hands a *tab session* to a browser; not a non-member interaction.
+- Member OIDC login remains the only Entra/Google path (`maistro/auth/entra.py`,
+  `auth/oauth.py`, ADR-059).
+
+### AC3 — internal HITL regression (expanded)
+
+Executed at head `94ec8e45da`:
+
+- All 10 `test_*hitl*.py` files (core `capabilities/`, `graph/nodes/`,
+  `graph/durable_runs/` incl. `test_frontier_hitl.py` and `test_hitl_settlement.py`
+  that earlier rounds omitted, plus the 4 conductor files) → **234 passed, 5 skipped**.
+- All 101 test files referencing `hitl|human_in_the_loop|wait_for_human|HITLNode|
+  wait_hitl` across core, server and conductor → **2605 passed, 244 skipped, 4 xfailed**
+  (139 s). AC3 is green on a materially wider net than rounds 1–2 reported.
+
+### Tree health at head
+
+- `uv run ruff check .` → All checks passed.
+- `uv run ruff format --check .` → 7767 files already formatted.
+- `uv run python scripts/check-merge-markers.py` → ok.
+
+### Verdict and re-admission precondition
+
+**BLOCKED**, unchanged. AC1/AC2/AC4 are UNVERIFIED by construction at this SHA: the
+"merged production path" the issue certifies does not exist on develop or on this
+branch, and A10's own definition of done forbids building it here ("no parallel
+authority or M1 scope expansion"). AC3 is green.
+
+Re-dispatching this lane before the dependencies merge will reproduce this record.
+A10 should be re-admitted only when, on `origin/develop`:
+
+1. #2739, #2740, #2737, #2734, #2738 **and** the not-yet-opened A2/A5/A7/A8 PRs are
+   merged (i.e. `git merge-base --is-ancestor <each PR head> origin/develop`
+   succeeds), and
+2. `rg 'external_interaction|/interactions/' packages/maistro-server/src` returns
+   route registrations, so the shipped composition can be exercised with real PG.
+
+No code changes in this round; this addendum is the only edit.
