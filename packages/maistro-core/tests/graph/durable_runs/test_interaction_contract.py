@@ -890,14 +890,26 @@ async def test_settlement_gated_fence_resolution_routes_to_canonical_verbs() -> 
         )
 
     # The canonical rule the routing refusal protects: an unsettled fence
-    # answer is persisted for audit while the pause stays live.
+    # answer is persisted for audit while the pause stays live. Both writes
+    # stamp an explicit instant before the pause's own deadline (the parity
+    # test's ``at=_T0`` idiom), so the settlement clock is pinned to the
+    # fixture instead of drifting with the runner's wall clock past it.
     audited = await store.submit_hitl_answer(
-        "run-fence", "gate", {"decision": "redirect"}, authorization=_AUTHORIZATION
+        "run-fence",
+        "gate",
+        {"decision": "redirect"},
+        authorization=_AUTHORIZATION,
+        at=_T0,
     )
     assert audited.status is RunStatus.PAUSED
 
     settled = await redirect_fence(
-        store, "run-fence", "gate", target="brief", authorization=_AUTHORIZATION
+        store,
+        "run-fence",
+        "gate",
+        target="brief",
+        authorization=_AUTHORIZATION,
+        at=_T0,
     )
     assert settled.status is RunStatus.QUEUED
     with pytest.raises(InteractionStateError, match="no durable human pause"):

@@ -68,3 +68,12 @@ Coverage by issue acceptance criterion (#2705):
   restart while the sibling stays live and the resumed run completes, and the
   canonical expiry tick settles the re-derived interaction and refuses any
   later read of it.
+
+## Repair note (determinism, same SHA lineage)
+
+`test_settlement_gated_fence_resolution_routes_to_canonical_verbs` built its
+fixture against the module's fixed `_T0`/`_DEADLINE` instants but left its two
+store writes (`submit_hitl_answer`, `redirect_fence`) on the wall-clock
+default, so every run past `_DEADLINE` raised `HitlDeadlineElapsed`. Both
+writes now stamp `at=_T0` (the parity test's idiom), pinning the settlement
+clock to the fixture. Test count unchanged (still +82; suite-inventory green).
