@@ -445,6 +445,42 @@ async def test_id_token_wrong_issuer_raises() -> None:
         await _exchange_with_id_token(idp, client, make_id_token(iss="https://evil.example.com"))
 
 
+async def test_id_token_issuer_alias_admitted_through_real_jwks_delegate() -> None:
+    """``extra_issuers`` admits a documented alternate ``iss`` spelling in the
+    cryptographic path (PyJWT issuer check + claim check), not around it."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(extra_issuers=("idp.example.com",)))
+    state, nonce, _ = await start_flow(client)
+    idp.valid_codes["c"] = {
+        "access_token": "at",
+        "token_type": "Bearer",
+        "id_token": make_id_token(iss="idp.example.com", nonce=nonce),
+    }
+    exchange = await client.exchange_code("test", "c", state, REDIRECT_URI)
+    assert exchange.identity.sub == "sub-123"
+    assert exchange.identity.provider == "test"
+
+
+async def test_id_token_issuer_alias_not_configured_is_still_rejected() -> None:
+    """Without ``extra_issuers`` the alternate spelling fails closed — the
+    default behavior is unchanged for every existing provider."""
+    idp = FakeIdP()
+    client = make_client(idp)
+    with pytest.raises(OAuthTokenValidationError, match="Invalid issuer"):
+        await _exchange_with_id_token(idp, client, make_id_token(iss="idp.example.com"))
+
+
+async def test_id_token_issuer_outside_admitted_set_is_rejected() -> None:
+    """Extra issuers widen admission to exactly issuer + aliases; anything
+    else — including a near-miss of an alias — is still refused, in the
+    cryptographic verification itself."""
+    idp = FakeIdP()
+    client = make_client(idp, config=provider_config(extra_issuers=("idp.example.com",)))
+    for forged in ("https://evil.example.com", "idp.example.com.evil.com", "oidp.example.com"):
+        with pytest.raises(OAuthTokenValidationError, match="Invalid issuer"):
+            await _exchange_with_id_token(idp, client, make_id_token(iss=forged))
+
+
 async def test_id_token_wrong_audience_raises() -> None:
     idp = FakeIdP()
     client = make_client(idp)

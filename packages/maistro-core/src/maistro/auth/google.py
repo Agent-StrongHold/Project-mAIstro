@@ -106,7 +106,14 @@ def build_google_provider_config(
         token_url=_DEFAULT_TOKEN_URL,
         client_id=client,
         jwks_url=_DEFAULT_JWKS_URL,
+        # ``issuer`` is the canonical form identities normalize to;
+        # ``extra_issuers`` admits Google's documented bare-host spelling so a
+        # real token signed with it passes generic issuer validation (PyJWT and
+        # the claim checks both admit exactly issuer + extra_issuers) and is
+        # then canonicalized by GoogleIdentityKey.from_claims below. Anything
+        # else still fails closed.
         issuer=_DEFAULT_ISSUER,
+        extra_issuers=tuple(i for i in GOOGLE_ISSUERS if i != _DEFAULT_ISSUER),
         userinfo_url=_DEFAULT_USERINFO_URL,
         scopes=scopes,
         require_id_token=True,

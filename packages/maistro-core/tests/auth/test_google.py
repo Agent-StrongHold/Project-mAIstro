@@ -10,6 +10,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from maistro.auth.google import (
+    GOOGLE_ISSUERS,
     GoogleIdentityKey,
     GoogleIdTokenVerifier,
     build_google_provider_config,
@@ -115,6 +116,16 @@ def test_build_google_provider_config_refuses_blank_client() -> None:
         build_google_provider_config(client_id="   ")
 
 
+def test_build_google_provider_config_admits_documented_issuer_forms() -> None:
+    """The config admits exactly Google's two documented issuer spellings:
+    ``issuer`` is the canonical HTTPS form, ``extra_issuers`` the bare-host
+    form — verified, then canonicalized — and nothing else."""
+    config = build_google_provider_config(client_id=CLIENT)
+    assert config.issuer == ISSUER
+    assert config.extra_issuers == ("accounts.google.com",)
+    assert sorted((*config.extra_issuers, config.issuer)) == sorted(GOOGLE_ISSUERS)
+
+
 def test_build_google_provider_config_refuses_scopes_without_openid() -> None:
     with pytest.raises(ValueError, match="scopes must include openid"):
         build_google_provider_config(client_id=CLIENT, scopes=("email", "profile"))
@@ -128,6 +139,40 @@ def test_canonical_google_issuer_rejects_non_admitted(issuer: str) -> None:
 
 def test_canonical_google_issuer_accepts_short_form() -> None:
     assert canonical_google_issuer("accounts.google.com") == ISSUER
+
+
+def test_canonical_google_issuer_rejects_non_string() -> None:
+    """Claims come from untrusted provider JSON; the public normalizer fails
+    closed on a non-string ``iss`` rather than misinterpreting it."""
+    with pytest.raises(OAuthTokenValidationError, match="no valid iss claim"):
+        canonical_google_issuer(123)
+
+
+def test_build_google_provider_config_accepts_allowed_hosted_domain() -> None:
+    """A valid (optionally padded, case-varied) bare domain passes builder
+    validation; admission itself is enforced at verification time."""
+    config = build_google_provider_config(client_id=CLIENT, allowed_hosted_domain=" Corp.Example ")
+    assert config.issuer == ISSUER
+    assert config.extra_issuers == ("accounts.google.com",)
+
+
+@pytest.mark.parametrize(
+    "bad_hd",
+    ["", "   ", "a b", "a/b", "a@b"],
+    ids=["empty", "blank", "space", "slash", "at_sign"],
+)
+def test_build_google_provider_config_refuses_invalid_allowed_hosted_domain(
+    bad_hd: str,
+) -> None:
+    with pytest.raises(ValueError, match="must be a bare domain"):
+        build_google_provider_config(client_id=CLIENT, allowed_hosted_domain=bad_hd)
+
+
+def test_google_verifier_refuses_blank_allowed_hosted_domain() -> None:
+    """A whitespace-only hosted domain is not a constraint — refuse it instead
+    of silently treating it as unconstrained admission."""
+    with pytest.raises(ValueError, match="must not be blank"):
+        GoogleIdTokenVerifier(allowed_hosted_domain="   ")
 
 
 @pytest.mark.asyncio
@@ -269,6 +314,26 @@ async def test_real_jwks_delegate_verifies_signature_and_normalizes_iss_sub() ->
 
 
 @pytest.mark.asyncio
+async def test_real_jwks_delegate_admits_short_issuer_form_and_canonicalizes() -> None:
+    """Google signs real id_tokens under both documented issuer spellings. The
+    token carrying the bare-host form must pass the production cryptographic
+    path — PyJWT issuer admission and claim checks — and normalize to the
+    canonical HTTPS issuer in the durable iss|sub key (Codex review, PR #2742)."""
+    config = build_google_provider_config(client_id=CLIENT)
+    verifier = GoogleIdTokenVerifier(delegate=JWKSIdTokenVerifier())
+    async with _jwks_client() as http:
+        claims = await verifier.verify(
+            _signed("n-short", iss="accounts.google.com"), config, http, "n-short"
+        )
+    assert claims["iss"] == ISSUER  # canonicalized after verification
+    assert claims["sub"] == f"{ISSUER}|{SUB}"
+    # The durable key for one Google account is identical under both spellings.
+    async with _jwks_client() as http:
+        long_form = await verifier.verify(_signed("n-long"), config, http, "n-long")
+    assert long_form["sub"] == claims["sub"]
+
+
+@pytest.mark.asyncio
 async def test_real_jwks_delegate_enforces_hosted_domain_after_crypto() -> None:
     config = build_google_provider_config(client_id=CLIENT)
     verifier = GoogleIdTokenVerifier(
@@ -289,8 +354,19 @@ async def test_real_jwks_delegate_enforces_hosted_domain_after_crypto() -> None:
         lambda: _signed("n", exp=int(time.time()) - 10),  # expired
         lambda: _signed("other-nonce"),  # nonce mismatch
         lambda: _signed("n", key=_FOREIGN_KEY),  # signature by a foreign key
+        lambda: _signed("n", iss="accounts.google.com.evil.com"),  # issuer suffix forgery
+        lambda: _signed("n", iss="http://accounts.google.com"),  # issuer scheme downgrade
+        lambda: _signed("n", iss="evil.accounts.google.com"),  # issuer prefix forgery
     ],
-    ids=["wrong_audience", "expired", "nonce_mismatch", "foreign_signature"],
+    ids=[
+        "wrong_audience",
+        "expired",
+        "nonce_mismatch",
+        "foreign_signature",
+        "issuer_suffix_forgery",
+        "issuer_scheme_downgrade",
+        "issuer_prefix_forgery",
+    ],
 )
 async def test_real_jwks_delegate_fails_closed(token_factory: Any) -> None:
     config = build_google_provider_config(client_id=CLIENT)

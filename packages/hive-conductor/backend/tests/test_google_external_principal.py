@@ -33,6 +33,8 @@ from services.oauth_login import (
     OAuthLoginService,
 )
 
+from maistro.auth.oauth import OAuthError
+
 _ISSUER = "https://accounts.google.com"
 _AUTHZ = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN = "https://oauth2.googleapis.com/token"
@@ -69,11 +71,16 @@ def _jwks() -> dict[str, object]:
 
 
 def _id_token(
-    nonce: str, *, sub: str = "sub-1", email: str = "person@example.com", hd: str | None = None
+    nonce: str,
+    *,
+    sub: str = "sub-1",
+    email: str = "person@example.com",
+    hd: str | None = None,
+    iss: str = _ISSUER,
 ) -> str:
     now = int(time.time())
     claims: dict[str, Any] = {
-        "iss": _ISSUER,
+        "iss": iss,
         "aud": _CLIENT_ID,
         "sub": sub,
         "exp": now + 300,
@@ -567,3 +574,145 @@ def test_google_external_principal_links_and_authenticates_with_consistent_iss_s
     assert result.subject == principal.subject
     assert result.user.id == "user-link"
     assert "changed@example.com" not in result.subject
+
+
+def test_external_principal_admits_short_google_issuer_form(google_service) -> None:
+    """Google signs real id_tokens under both documented issuer spellings. A
+    token carrying the bare-host ``iss`` must authenticate end-to-end through
+    the production path and produce the SAME durable iss|sub key as the
+    canonical HTTPS form (Codex review, PR #2742)."""
+    svc, fake = google_service
+    users_before = set(stores.users.keys())
+    links_before = dict(stores.oauth_identity_links.items())
+
+    state, nonce = _start(svc)
+    fake.codes["code-short"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce, sub="short-iss-sub", iss="accounts.google.com"),
+        "token_type": "Bearer",
+    }
+    principal = _external(svc, "google", "code-short", state)
+
+    assert principal.provider == "google"
+    # Canonicalized: the durable key is identical to the canonical spelling's.
+    assert principal.subject == f"{_ISSUER}|short-iss-sub"
+    # Still interaction-scoped only: no account, no identity link.
+    assert set(stores.users.keys()) == users_before
+    assert dict(stores.oauth_identity_links.items()) == links_before
+
+
+@pytest.mark.parametrize(
+    "forged_iss",
+    [
+        "https://evil.example.com",
+        "http://accounts.google.com",
+        "accounts.google.com.evil.com",
+        "evil.accounts.google.com",
+    ],
+    ids=["other_host", "scheme_downgrade", "suffix_forgery", "prefix_forgery"],
+)
+def test_external_principal_rejects_forged_issuer_forms(google_service, forged_iss: str) -> None:
+    """Only Google's two documented issuer spellings are admitted; every other
+    ``iss`` fails closed in the cryptographic verification path, with no side
+    effects."""
+    svc, fake = google_service
+    users_before = set(stores.users.keys())
+    links_before = dict(stores.oauth_identity_links.items())
+
+    state, nonce = _start(svc)
+    fake.codes["code-forged"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce, sub="forged-sub", iss=forged_iss),
+        "token_type": "Bearer",
+    }
+    with pytest.raises(OAuthLoginDenied) as exc:
+        _external(svc, "google", "code-forged", state)
+    assert exc.value.stage == "token_validation"
+    assert set(stores.users.keys()) == users_before
+    assert dict(stores.oauth_identity_links.items()) == links_before
+
+
+def test_partial_provider_endpoints_fail_closed_at_configuration() -> None:
+    """Defense in depth: a provider whose endpoints were not derived and are
+    not fully explicit is refused at configuration time with
+    ``stage=configuration`` — even if settings validation were bypassed
+    (``model_construct``), the service never builds a half-configured client."""
+    broken = OAuthProviderSettings.model_construct(
+        client_id="broken-client",
+        authorization_url="https://idp.example.test/authorize",
+        token_url=None,
+        jwks_url=None,
+        issuer=None,
+    )
+    with pytest.raises(OAuthLoginDenied) as exc:
+        OAuthLoginService._core_provider("broken", broken)
+    assert exc.value.stage == "configuration"
+    assert exc.value.reason == "missing"
+
+
+def test_unresolvable_client_secret_fails_closed(google_service) -> None:
+    """A vault key that resolves to nothing must deny the exchange with
+    ``secret_unavailable`` — never fall back to an unauthenticated client."""
+    fake = FakeGoogle()
+    provider_doc = _provider_document(hd=None)
+    provider_doc["client_secret_vault_key"] = "MAISTRO_TEST_UNRESOLVABLE_KEY"
+    settings = Settings(
+        _env_file=None,
+        oauth_providers={"google": provider_doc},
+        oauth_public_origin=_ORIGIN,
+        oauth_success_path="/oauth/complete",
+    )
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
+    try:
+        svc = OAuthLoginService(settings, http=http, link_store=HiveIdentityLinkStore())
+        state, nonce = _start(svc)
+        fake.codes["code-secret"] = {
+            "access_token": "at",
+            "id_token": _id_token(nonce, sub="s-secret"),
+            "token_type": "Bearer",
+        }
+        with pytest.raises(OAuthLoginDenied) as exc:
+            _external(svc, "google", "code-secret", state)
+        assert exc.value.stage == "configuration"
+        assert exc.value.reason == "secret_unavailable"
+        # nothing was created or linked by the denied exchange
+        assert len(stores.oauth_identity_links.items()) == 0
+    finally:
+        asyncio.run(http.aclose())
+
+
+@pytest.mark.parametrize(
+    "raised",
+    [
+        OAuthError("generic provider failure"),
+        RuntimeError("unexpected internal error"),
+    ],
+    ids=["oauth_error", "unexpected_error"],
+)
+def test_exchange_failures_map_to_provider_rejected_without_side_effects(
+    google_service, monkeypatch, raised: Exception
+) -> None:
+    """The catch-all mappings in ``authenticate_external_principal`` must turn
+    any provider-stage failure — the generic OAuthError or an unexpected
+    exception — into a fail-closed OAuthLoginDenied, creating no account and no
+    identity link."""
+    svc, fake = google_service
+    state, nonce = _start(svc)
+    fake.codes["code-boom"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce, sub="s-boom"),
+        "token_type": "Bearer",
+    }
+
+    async def explode(*args: object, **kwargs: object) -> object:
+        raise raised
+
+    monkeypatch.setattr(svc._client, "exchange_code", explode)
+    users_before = set(stores.users.keys())
+    links_before = dict(stores.oauth_identity_links.items())
+    with pytest.raises(OAuthLoginDenied) as exc:
+        _external(svc, "google", "code-boom", state)
+    assert exc.value.stage == "provider"
+    assert exc.value.reason == "provider_rejected"
+    assert set(stores.users.keys()) == users_before
+    assert dict(stores.oauth_identity_links.items()) == links_before
