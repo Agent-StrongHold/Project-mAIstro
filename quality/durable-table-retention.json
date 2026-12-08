@@ -1672,6 +1672,19 @@
       "deletion_path": null,
       "issue": "#37",
       "notes": "One row per historical Project whose Workspace id nothing canonical owned, copied here with its full payload and the reason it was held out before removal from the live tree (alembic 072, the approved non-destructive orphan disposition of #37). This is provenance evidence, not live scope: nothing references a quarantined Workspace id again, and create_root refuses the id via the tombstone. Rows are never auto-deleted \u2014 an operator may quarantine further leftover rows by hand and VALIDATE CONSTRAINT per the migration's runbook; a bounded purge decision has no owner today. SQLite carries no legacy orphan population (its schema is store-created), so the table is PostgreSQL-only."
+    },
+    {
+      "table": "referral_attribution",
+      "backends": [
+        "postgres",
+        "sqlite"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/workspaces/referral_attribution/sqlite_store.py",
+      "data_class": "audit",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#2717",
+      "notes": "One row per customer with referral provenance; the unique index on (tenant_id, customer_id) enforces exactly one eligible attribution. Created by alembic 076 on PostgreSQL and by SqliteReferralAttributionStore.ensure_schema on SQLite. Stores only opaque identifiers (customer_id, referrer_id, referral_token) and policy metadata; no PII. Kept as durable evidence for downstream settlement (#2723); no purge path exists today."
     }
   ]
 }
