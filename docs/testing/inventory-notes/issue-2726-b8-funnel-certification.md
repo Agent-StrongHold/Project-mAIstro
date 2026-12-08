@@ -1,21 +1,23 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +21
+  packages/maistro-core/tests: +24
   packages/maistro-server/tests: +2
 ---
 # issue-2726-b8-funnel-certification
 
 Issue #2726 ([M7][B8] "Certify adoption funnel and paid-retention referral
-economics"), round 8, after merging develop base
-`e074944abdf61d1b35f9e06e6a7af175a481f63f` (B3 #2735, B6 #2736, D2 #2731)
-into the certification branch.
+economics"), round 9, on the certification branch that merged develop base
+`e074944abdf61d1b35f9e06e6a7af175a481f63f` (B3 #2735, B6 #2736, D2 #2731) at
+`0f4aee8cf3`. The assigned base has since moved to
+`82810ee544714f723aafcc5f7f49704e8867a49b` — one frontend dev-dependency bump
+ahead of `e074944a`, with nothing in it reaching these suites.
 
 ## What moved
 
 Two new test modules; no test removed or renamed.
 
 - `packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py`
-  (+21 node IDs) — the certification itself, executed against the merged
+  (+24 node IDs) — the certification itself, executed against the merged
   production path for the first time. It composes the trial-offer flow
   (`maistro.adoption`, B3) with the full-month qualification evaluator
   (`maistro.referral`, B6) along one fixed funnel timeline and asserts,
@@ -32,20 +34,34 @@ Two new test modules; no test removed or renamed.
   provider's settled amount, with the D2 discount rules (AC5, 4 cases); and
   the graph runtime's transitive import closure, run in a fresh
   interpreter, loads no commercial module (AC5).
-  - 19 pass. 2 are `xfail(strict=True)` because the criteria they name
-    **fail against the merged path today**; both were reproduced with
+  - 20 pass. 4 are `xfail(strict=True)` because the criteria they name
+    **fail against the merged path today**; all were reproduced with
     `--runxfail` before being marked:
     - AC2 concurrent acceptance: `TrialOfferService.decide` reads the store
       (`maistro/adoption/service.py:361`), provisions (`:482`) and only then
       saves (`:389`) with no claim in between, so 8 concurrent accepts of
       one settlement call the provisioner 8 times and emit 8
       `trial_accepted` events although the record converges on one identity.
+    - AC2 two workers over one durable `CanonicalEventDecisionStore`
+      (`test_ac2_two_workers_sharing_the_durable_record_authority_provision_once`):
+      2 accounts, 2 `trial_accepted` facts. This is the evidence that the gap
+      is a missing pre-provision claim rather than a missing process-local
+      lock — the durable record authority is already shared in the test.
+    - AC2 provision-then-crash replay
+      (`test_ac2_retry_after_a_lost_provision_response_creates_no_second_account`):
+      a worker that dies after provisioning leaves no durable record, so the
+      replayed acceptance provisions a second isolated Workspace.
     - AC3 mid-cycle cancellation: ADR-120826-5aba lines 171-173 say a
       mid-month cancellation without refund "still counts ... The
       qualification stands"; the merged evaluator refuses with
       `terminated_before_month_completed`
       (`maistro/referral/qualification.py:580`), pinned by
       `tests/referral/test_qualification.py:168`.
+    - Passing positive control
+      (`test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed`):
+      concurrent appends of one settlement converge on exactly one canonical
+      event, so the record half of AC2 holds and the loser's account is named
+      as the concrete orphan.
 - `packages/maistro-server/tests/api/test_adoption_b8_certification.py`
   (+2) — the production HTTP path: register -> receipt -> offer -> accept
   through the real router, then the evaluator's verdict across the funnel
@@ -65,12 +81,14 @@ migration, the B2 #2715 migration, D1/D3/D4).
 
 ## Evidence
 
-- `uv run pytest packages/maistro-core/tests/fitness -q` — **75 passed,
-  3 xfailed** (57 node IDs before this round: 56 passed + 1 xfailed).
+- `uv run pytest packages/maistro-core/tests/fitness -q` — **76 passed,
+  5 xfailed** (before round 9: 75 passed, 3 xfailed).
 - `uv run pytest packages/maistro-server/tests/api/test_adoption_b8_certification.py
   packages/maistro-server/tests/api/test_adoption_api.py -q` — 18 passed.
-- The two xfails fail for the stated reasons under `--runxfail`
-  (`assert 8 == 1`; `('terminated_before_month_completed',)`).
+- The four xfails fail for their stated reasons under `--runxfail`:
+  `assert 8 == 1`; `(['ws-personal-a-1'], ['ws-personal-b-1'], ['offer_shown',
+  'trial_accepted', 'trial_accepted'])`; `(['ws-personal-crashed-1'],
+  ['ws-personal-retry-1'], ...)`; `('terminated_before_month_completed',)`.
 - `uv run ruff check .` and `uv run ruff format --check .` — clean.
 - `uv run python scripts/check-suite-inventory.py` — matches with this
-  note's `+21` / `+2`.
+  note's `+24` / `+2`.

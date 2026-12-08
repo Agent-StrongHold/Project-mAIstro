@@ -1,8 +1,8 @@
 ---
 status: partial — two acceptance criteria fail against the merged path; see findings
-candidate: 0f4aee8cf3 (merge of develop e074944abdf61d1b35f9e06e6a7af175a481f63f into 46ef4e1354)
+candidate: e4403366d3 + this change (branch tip after round 8; develop base 82810ee544714f723aafcc5f7f49704e8867a49b)
 issue: 2726
-round: 8
+round: 9
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -14,6 +14,19 @@ flow (B3, #2725 → PR #2735), the full-month qualification evaluator (B6,
 #2718 → PR #2736) and the owner-ratified D2 economics (ADR-120826-5aba,
 #2709 → PR #2731). This round merged that base and executed the
 certification against it instead of re-recording a stale blocker.
+
+Round 9 kept that verdict and deepened AC2. The criterion is "no duplicates
+under concurrent **or replayed** events", and round 8 had only shown the
+single-process concurrent case. Re-running everything at this branch tip
+confirmed the two prior reproductions still fail, and added two more: the
+durable path duplicates across workers even when they share the canonical
+event store, and a replay after a lost provision response creates a second
+account. That matters for the verdict because it removes the cheap fix from
+the table: the defect is a missing pre-provision claim, not a missing lock,
+so it cannot be closed inside B8 without inventing the very settlement
+authority #2723 owns. The assigned develop base also moved from `e074944a` to
+`82810ee5` (one frontend dev-dependency bump); nothing in it reaches these
+suites, so no merge was needed.
 
 Executable evidence lives in:
 
@@ -27,10 +40,10 @@ Executable evidence lives in:
 
 ## Acceptance criteria
 
-| # | Criterion | Status at `0f4aee8cf3` | Executable evidence | Unreachable part |
+| # | Criterion | Status at this branch tip | Executable evidence | Unreachable part |
 |---|---|---|---|---|
 | 1 | Production E2E proves no reward before full paid month | **PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723) |
-| 2 | No duplicates under concurrent or replayed events | **FAIL (concurrent) / PASS (replayed)** | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`). Concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` — `xfail(strict=True)`, fails today with `assert 8 == 1` | Durable exactly-once settlement (#2723) |
+| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 reproductions) / PASS (in-process replay, replayed billing events) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one durable store), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Durable exactly-once settlement / pre-provision claim (#2723); the merged HTTP surface wires the process-local store |
 | 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (refunds, chargebacks) / FAIL (early cancellation) / UNVERIFIED (self-referral)** | `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)`; `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow` (structural: neither merged record carries an identity field) | Self-referral is the attribution lane's decision (#2717, unmerged) |
 | 4 | Tenant opt-out respected | **PASS at the enforcement seam** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
 | 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PASS** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate | — |
@@ -69,9 +82,9 @@ above:
   referrer's plan (ADR "Exposure accounting"). Not computable in-engine by
   design; recorded here so #2723 implements it from settled charges.
 
-## Findings (both reproduced with `--runxfail`)
+## Findings (all reproduced with `--runxfail`)
 
-### F1 — AC2: concurrent acceptance provisions N times and over-counts the funnel
+### F1 — AC2: acceptance provisions more than once, and the funnel over-counts
 
 `packages/maistro-core/src/maistro/adoption/service.py`
 
@@ -81,16 +94,34 @@ above:
 - `:389` `recorded = await self._decisions.save_decision(decision)`
 - `:393` emits `ConversionStage.TRIAL_ACCEPTED` for every caller
 
-There is no claim between the read (`:361`) and the provision (`:482`).
-Eight concurrent `decide(..., ACCEPTED)` calls on one settlement, with a
-provisioner that yields as real I/O does: `decision_id` converges to one
-value (the store is idempotent) **but** the provisioner is called 8 times
-(8 isolated personal workspaces, 7 orphaned) and 8 `trial_accepted`
-conversion events are emitted. The funnel B8 exists to measure over-counts
-acceptance 8×, and the "at most once" claim does not hold under
-interleaving. Owner: #2725 (B3). A process-local lock would only hide the
-multi-process case; the durable fix is to claim the decision identity before
-provisioning. Not changed here — B8 certifies, it does not repair B3.
+There is no claim between the read (`:361`) and the provision (`:482`). Three
+executed reproductions:
+
+| Reproduction | Executed result |
+|---|---|
+| 8 concurrent `decide(..., ACCEPTED)` on one settlement, one service (in-process) | 1 `decision_id`, 1 recorded workspace, **8 provisioner calls, 8 `trial_accepted` events** |
+| 2 workers, each its own `TrialOfferService`, sharing ONE `CanonicalEventDecisionStore` over one canonical `EventStore` | 1 durable decision, **2 accounts (`ws-personal-a-1`, `ws-personal-b-1`) and `['offer_shown', 'trial_accepted', 'trial_accepted']`** — the loser's isolated personal Workspace is named by no record |
+| Worker provisions, then dies before the append; participant retries (durable store) | `get_decision` is still `None`, so the retry runs the gate again: **2 accounts (`ws-personal-crashed-1`, `ws-personal-retry-1`)** |
+
+Consequences that matter to B8 specifically: the conversion funnel the issue
+exists to measure counts one acceptance as many, and every duplicate creates an
+isolated personal Workspace (#2714) that no adoption record names — an account
+no ledger row, receipt or decision refers to.
+
+**Round 9 established the shape of the fix by ruling alternatives out.** The
+durable record authority already works: `CanonicalEventDecisionStore` converges
+concurrent appends of one settlement onto exactly one canonical event
+(`test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed`,
+passing). A process-local lock cannot close the gap either — the second
+reproduction already shares the durable store across services — and the merged
+HTTP surface wires the process-local `InMemoryTrialDecisionStore` at
+`packages/maistro-server/src/maistro_server/api/adoption.py:148`, so it cannot
+reach duplicate-freedom across workers at all. What is missing is a claim taken
+*before* the provision call (or a provisioner contract that is idempotent per
+`settlement_id` in #2714). That is #2723's exactly-once settlement authority and
+#2725's flow, not a B8 change: **B8 certifies, it does not repair B1/B3/B7**,
+and inventing a claim store here would be the parallel authority the DoD
+forbids. Not changed here.
 
 ### F2 — AC3: mid-cycle cancellation — ADR and evaluator disagree
 
@@ -125,15 +156,15 @@ ADR-120826-5aba claims #2709) and on the noun `referral`. It lists exactly
 the eight real gaps: B4 #2716, B5 #2717, B7 #2723 and its migration, the
 B2 #2715 migration, D1 #2708, D3 #2710, D4 #2711.
 
-## Commands run (all at `0f4aee8cf3` + this change)
+## Commands run (all at this branch tip, round 9)
 
-- `uv run pytest packages/maistro-core/tests/fitness -q` → 75 passed, 3 xfailed
-- `uv run pytest packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py --runxfail -k "concurrent_acceptances or mid_cycle"` → 2 failed (the two findings above)
-- `uv run pytest packages/maistro-core/tests/fitness/test_m7_certification_readiness.py --runxfail` → 1 failed (8 gaps listed), 1 passed
+- `uv run pytest packages/maistro-core/tests/fitness -q` → 76 passed, 5 xfailed
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py --runxfail -q` → 4 failed (the four findings), 20 passed
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_certification_readiness.py --runxfail -q` → 1 failed (8 gaps listed), 1 passed
 - `uv run pytest packages/maistro-server/tests/api/test_adoption_b8_certification.py packages/maistro-server/tests/api/test_adoption_api.py -q` → 18 passed
 - `uv run pytest packages/maistro-core/tests/referral packages/maistro-core/tests/adoption -q` → 89 passed
 - `uv run ruff check .` / `uv run ruff format --check .` → clean
-- `uv run python scripts/check-suite-inventory.py` → ok: 21 suite(s) match
+- `uv run python scripts/check-suite-inventory.py` → ok: suites match with `+24` / `+2`
 - `uv run python scripts/check-contract-markers.py` → OK
 - `uv run python scripts/check-reachability.py` → exit 0
 
@@ -141,6 +172,12 @@ B2 #2715 migration, D1 #2708, D3 #2710, D4 #2711.
 
 B8 is **partially certified**: AC1 and AC5 pass end to end, AC4 passes at
 the enforcement seam, AC3 passes for refunds and chargebacks, AC2 passes for
-replays. Two criteria fail against the merged path (F1, F2) and three parts
-remain unreachable until #2716, #2717 and #2723 merge. No parallel
-authority, store, scheduler or M1 scope was introduced.
+in-process replays and for replayed/reordered billing events. AC2 **fails**
+under concurrency and under a provision-then-crash replay (F1, now with three
+reproductions on both the in-process and the durable path), and AC3's
+early-cancellation clause is unresolved between the `Proposed`
+ADR-120826-5aba and the merged evaluator (F2). Three parts remain unreachable
+until #2716, #2717 and #2723 merge. No parallel authority, store, scheduler or
+M1 scope was introduced: the certification composes the merged modules and
+names the two owner decisions (#2725/#2723 claim, ADR ratification) that must
+land before this criterion can be signed off.
