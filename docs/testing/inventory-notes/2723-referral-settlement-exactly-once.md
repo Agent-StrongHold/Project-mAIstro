@@ -1,13 +1,13 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +23
+  packages/hive-conductor/backend/tests: +26
 ---
-# 2723 Referral credit settlement exactly-once ledger (+23)
+# 2723 Referral credit settlement exactly-once ledger (+26)
 
 Issue #2723 (M7/B7) adds an authoritative commercial referral ledger that
 settles referral credits exactly once per (referrer, conversion_event_id)
 pair, distinct from the provider quota panel (LiteLLM spend) and outside
-the core graph runtime. The 23 test cases cover the five acceptance
+the core graph runtime. The 26 test cases cover the five acceptance
 criteria:
 
 - **AC1 (exactly-once)**: single settlement, duplicate replay returns
@@ -31,10 +31,10 @@ criteria:
   endpoint, reverse 404 for nonexistent, balance endpoint, empty
   balance, settlements list (7 cases — these are functional route tests
   that also exercise the service layer through the TestClient).
+- **Attribution**: idempotent recording on conversion_event_id, and
+  separate events create separate attributions (2 cases).
 
-The remaining 3 cases cover attribution recording (idempotent on
-conversion_event_id, separate events create separate records),
-bringing the file total to 23 test functions. A conftest fixture
+Total: 26 test functions. A conftest fixture
 (``_isolate_referral_ledger``) resets the process-local settlement
 store between tests, matching the existing hive-conductor pattern
 for domain-store isolation.
