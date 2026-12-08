@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +12
+  packages/maistro-core/tests: +18
 ---
 # 2721-external-settlement-replicas
 
@@ -168,28 +168,11 @@ real durable executor (`run_durable_graph` /
   (`answered+computed`) — the completed branch's committed result survives
   the park and reaches the join.
 
-Known residual (pre-existing, out of scope for the settlement seam): a
-*retryable* failure mixed with a pause in one frontier (`_fold_failures`,
-`authoritative_fold.py`) re-queues the retry without parking the paused
-sibling — the paused node's pause entry is lost from the resulting durable
-state. End states (probed):
-
-- Without fan-in: the run gets stuck (`active_node_ids=()`, `pauses={}`)
-  after retries exhaust; terminalization raises `ValueError('cannot
-  terminalize a Graph Run while logical frontier work is owed')` at
-  `executor.py` because the deferred frontier still reports work owed from
-  the lost paused sibling's routed successors.
-- With fan-in: the exhausted-failure path terminalizes the Run (FAILED)
-  and the fan-in/join nodes are CANCELLED; the paused sibling has no pause
-  entry and is not visibly settled.
-
-A retry requires an explicit node retries policy (`max_attempts > 1`,
-gated by `_visit_budget` at `executor.py:596`); no shipped policy sets
-this, so the corner is policy-gated. Recorded here so the work is not
-lost. Scoped out as before: typed external-interaction response + signed
-assurance (slices 1-2, #2705/#2706/#2712 open); atomic-settlement
-posture remains the ADR-082826-d9f5 continuation-first + spine-mirror +
-reconcile-backstop design.
+Known residual (pre-existing at this round, **closed by repair round 4**
+below): a *retryable* failure mixed with a pause in one frontier
+(`_fold_failures`, `authoritative_fold.py`) re-queued the retry without
+parking the paused sibling — the paused node's pause entry was lost from
+the resulting durable state. End states (probed):
 
 Validation (live migrated PostgreSQL, dedicated pgvector/pg18 container,
 alembic head 075):
@@ -206,7 +189,7 @@ alembic head 075):
   packages/maistro-core/src` — Success (882 files); vulture gate exit 0
   (1201 identities, no ledger amendment needed).
 
-## Repair round 3 (known-residual end-state documentation)
+## Repair round 3 (known-residual end-state documentation, SUPERSEDED)
 
 Documentation-only repair addressing the prior verifier finding that the
 known residual's end state was omitted. No production or test code changed.
@@ -229,3 +212,140 @@ container, alembic head 075):
 - `scripts/check-vulture-baseline.py` — 1201 identities, exit 0.
 - `scripts/check-suite-inventory.py` — 21 suite(s) match, 39879 unique.
 - `scripts/check-backlog-consistency.py` — OK.
+
+### Correction (repair round 4)
+
+Three claims in the round-3 section above did not reproduce and are superseded
+by the probed record in the round-4 section. They are kept here, marked, rather
+than deleted because they are the audit trail for why the corner was reopened:
+
+- "With fan-in: the exhausted-failure path terminalizes the Run (FAILED) and
+  the fan-in/join nodes are CANCELLED" — **wrong**. The join is not cancelled;
+  it is committed **COMPLETED with the parked branch's output absent** (probed:
+  `{'text': '+retried-ok'}`), and no shape cancelled it.
+- Fan-in presence is **not** the discriminator between the two end states: in
+  both shapes the walk raised `ValueError: cannot terminalize a Graph Run while
+  logical frontier work is owed` (`executor.py:1341`) and the last persisted
+  record was `run.status=running`, `active_node_ids=()`, `pauses={}` with the
+  parked NodeRun left open (`waiting`) — a stranded Run, not a terminal one.
+- "**no shipped policy sets this**" (`max_attempts > 1`) — **false**.
+  `packages/maistro-core/src/maistro/orchestrator/master.py:379` and
+  `:440` ship `policies={"max_attempts": self._max_attempts,
+  "continue_on_failure": True}` (`_max_attempts = min(max_retries + 1,
+  MAX_NODE_VISITS)`, 3 by default), and
+  `packages/maistro-design/src/maistro_design/creative_graph.py:229` ships
+  `policies={"max_attempts": 3}`. The corner was policy- and graph-gated, not
+  unreachable: `max_attempts` and pause behavior are both graph-authored inputs
+  to the one fold, so any registered graph can mix them (the two shipped
+  templates above contain no pausing node kind today).
+
+## Repair round 4 (close the mixed retry+pause residual)
+
+Production change — one fold, no new authority:
+
+- `packages/maistro-core/src/maistro/graph/durable_runs/authoritative_fold.py`
+  — `_fold_failures` (line 433) now receives the frontier's `paused` members
+  (line 597) and does two things with them: includes them in
+  `_partition_ready_targets`' live roots (line 477) so a fan-in fed by a parked
+  predecessor stays deferred instead of running on partial evidence, and
+  commits the fold through the existing `_commit_parked_frontier` (lines
+  480-488) instead of `_checkpoint_advancement`, which pops `pause`/`pauses`.
+  Retries therefore defer behind the parked interaction exactly as routed
+  successors already did: one durable `TraversalCommit` whose resulting
+  frontier is the parked frontier, `deferred_frontier` carrying the retry.
+  The exhausted-failure branch is untouched — the canonical all-or-nothing
+  retry rule (#573) still terminalizes the Run.
+
+`test_mixed_frontier_independence.py` (+5, all five verified to fail against
+the pre-fix fold and against two single-half mutations):
+
+- `test_retryable_failure_beside_external_pause_keeps_the_pause_settleable` —
+  the run parks WAITING with the pause entry durable, the failed visit kept as
+  evidence, the retry deferred; settlement then continues it to COMPLETED with
+  the retried branch executed exactly once.
+- `test_retry_success_beside_pause_fanin_joins_once_with_both_outputs` — no
+  join NodeRun exists while one predecessor parks and the other owes a retry;
+  after settlement the join runs once with both real outputs.
+- `test_completed_and_retryable_siblings_both_survive_a_parked_member` — the
+  full three-way fold: the independent sibling's acceptance is the parking
+  commit's source, the pause survives, the retry defers, and nothing re-runs.
+- `test_retry_fold_defers_a_fanin_whose_other_predecessor_is_parked` — pins the
+  partition-roots half: without the parked member in the live roots the fan-in
+  is scheduled with its output absent.
+- `test_exhausted_retry_beside_pause_fails_the_run_only_after_settlement` — the
+  boundary: an exhausted budget still fails the Run, but only after the
+  interaction settled (the parked branch's NodeRun COMPLETED with its accepted
+  outcome).
+
+`test_pg_external_settlement_replicas.py` (+1) —
+`test_sibling_retry_keeps_the_parked_pause_durable_across_replicas`: the same
+fold on the real PG canonical store, read back on a peer replica that never saw
+the write — pause entry, `deferred_frontier`, and the parking
+`TraversalCommit` are durable rows; the peer settles the interaction, its own
+`recover_queued_graph_runs` sweep runs the deferred retry once and completes the
+Run (one accepted outcome, no leftover `pauses`/`deferred_frontier`). This is
+also the "no worker held waiting" leg for the mixed shape: the walk that parked
+returned control, and a different process finished the Run. It fails pre-fix
+with `ValueError: cannot terminalize a Graph Run while logical frontier work is
+owed` (`executor.py:1341`).
+
+Remaining residual (probed, deliberately not changed): when the failure is
+*already exhausted* in the fold that would park (budget spent in the same
+frontier), `_fold_failures` still routes to `_mark_failed` — the canonical
+all-or-nothing retry rule — and end state is `run=failed` with the parked
+sibling's NodeRun settled `cancelled` ("cancelled because its Run
+terminalized as failed") and `pauses={}`; a later delivery is refused
+(`is not parked for an external result`). Nothing is left open or stranded
+there. What is *not* done is cancelling the outstanding external request
+itself: that belongs to the typed external-interaction response contract of
+slices 1-2 (#2705/#2706/#2712, open), and inventing a second settlement path
+here would be exactly the parallel authority this issue forbids.
+
+Follow-up hazard recorded, deliberately not changed in this round: a second,
+never-called `_fold_failures` still sits at
+`packages/maistro-core/src/maistro/graph/durable_runs/executor.py:664` with the
+pre-fix shape (it re-queues failures through `_checkpoint_next_frontier`, which
+pops `pause`/`pauses`). Nothing imports it — `fold_authoritative_frontier` is the
+single logical boundary and `attempt_executor.py:671` is its only caller — so the
+defect above never lived there, but a second spelling of the retry fold is the
+divergence hazard `first_exhausted_failure`'s own docstring names (#44). Vulture
+cannot see it because the *name* is used by the live function in the sibling
+module. Deleting it is a one-line-risk cleanup for a dedicated pass, not a
+settlement-seam repair, so it is left here as evidence rather than bundled.
+
+Negative/mutation evidence (`/tmp/neg2721`, pytest plugins that patch
+`authoritative_fold._fold_failures` at configure time):
+
+- pre-fix fold (both halves reverted): the 5 in-memory tests and the PG test
+  fail; the other 8 PG replica tests still pass.
+- park-branch absent (`_checkpoint_advancement` kept): the same 5 fail.
+- partition-roots half absent: `test_retry_fold_defers_a_fanin_...` fails.
+
+Re-verified (not assumed) that the earlier rounds' guard proofs still hold at
+this SHA, with `/tmp/neg2721` plugins neutralizing each guard in turn:
+
+- `stores._require_external_receipt` no-op'd (stores.py:406) — exactly the 2
+  AC5 tests fail (`test_request_change_invalidates_stale_external_approval`,
+  `test_forged_receipt_refused_on_peer_replica`); the other 7 pass.
+- The `stores._answerable_moment` duplicate-answer refusal removed
+  (stores.py:222) — exactly the 2 one-logical-resolution regressions fail
+  (`test_second_answer_in_the_mirror_crash_window_cannot_overwrite`,
+  `test_second_answer_cannot_overwrite_committed_answer_evidence`); the other
+  92 pass.
+
+Validation (live migrated PostgreSQL `maistro_test_2721`, pgvector/pg18
+container, alembic head 075):
+
+- `pytest packages/maistro-core/tests/graph/durable_runs/test_mixed_frontier_independence.py` — 8 passed.
+- `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py` (PG DSN set) — 9 passed, 0 skipped.
+- `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/runs` (PG DSN set) — 3062 passed, 4 skipped, 4 xfailed.
+- `pytest packages/maistro-core/tests/graph` (PG DSN set) — 2668 passed, 1 skipped, 4 xfailed.
+- `pytest packages/maistro-core/tests/persistence/test_schedule_winner_crash.py packages/maistro-core/tests/graph/nodes` (PG DSN set) — 808 passed.
+- `pytest packages/maistro-design/tests packages/hive-conductor/backend/tests/test_hitl_door.py` (PG DSN set) — 800 passed, 1 skipped.
+- `pytest packages/maistro-core/tests/fitness packages/maistro-core/tests/extensions packages/maistro-core/tests/capabilities packages/maistro-core/tests/builders` — 2486 passed, 6 skipped, 1 xfailed (the other suites that call the durable executor).
+- `pytest packages/hive-conductor/backend/tests` — 5110 passed, 39 skipped. `pytest tests/` — 7221 passed, 130 skipped, plus one **environmental** failure: `test_every_quality_json_state_surface_is_classified_once` reports `unclassified quality state: quality/ac-state.json`, a gitignored file `scripts/check-ac-state.py` generates on every run (`discover_quality_json` rglobs the filesystem, not git). Hiding that file makes the test pass and it is restored byte-identical; the file predates this change and CI generates it in the separate `quality-ac-state` job.
+- Determinism: `test_pg_external_settlement_replicas.py` run 3x consecutively (PG DSN set) — 9 passed each time.
+- `ruff check` / `ruff format --check` on the touched paths — clean.
+- `mypy --strict packages/maistro-core/src/maistro/graph` — Success (89 files). The repo-wide run reports one unrelated `import-not-found` for `maistro_bootstrap.cli` (`packages/maistro-core/src/maistro/cli/_install.py:20`) because this worktree's venv has no `--extra bootstrap`; `--all-extras` is what CI installs.
+- `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` — exit 0, 1201 reviewed identities → 1201 findings, no ledger amendment.
+- `scripts/check-suite-inventory.py` — recorded delta bumped to +18 for `packages/maistro-core/tests` (6 net-new node IDs this round: 5 in `test_mixed_frontier_independence.py`, 1 in `test_pg_external_settlement_replicas.py`; 39885 unique, all suites ok).

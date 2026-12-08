@@ -13,7 +13,10 @@ acceptance asks for proofs a single-process suite cannot give:
   from committed rows alone by a replica that shares nothing with the writer;
 - answer/cancel/timeout races across replicas persist exactly one winner;
 - a second human answer arriving in the continuation-committed /
-  spine-mirror-lost window cannot overwrite the committed answer evidence.
+  spine-mirror-lost window cannot overwrite the committed answer evidence;
+- a sibling's retryable failure cannot destroy a parked interaction: the park
+  is durable in PostgreSQL (readable on a peer replica that never saw it), the
+  peer settles it, and the deferred retry runs after settlement.
 
 Each replica owns an independent pool, ``PgRunStore`` and
 ``PgGraphContinuationStore`` over the same database — the restarted-process
@@ -36,7 +39,7 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel
 
-from maistro.graph import Graph, Node
+from maistro.graph import Edge, Graph, Node
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     HitlAuthorization,
@@ -136,6 +139,63 @@ class _RedispatchWait(BaseNode[_In, _Out]):
             return _Out(text="answered")
         handle = "h-2" if resumed_pause(ctx) else "h-1"
         pause_until(PAUSE_AWAITING_HARNESS, resume_at=now_utc(), metadata={"handle_id": handle})
+
+
+class _Start(BaseNode[_In, _Out]):
+    """Entry node whose only job is to fan the frontier out."""
+
+    kind: ClassVar[str] = "test.pg_external_settle.start"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _Out:
+        del inputs, ctx
+        return _Out(text="started")
+
+
+class _Flaky(BaseNode[_In, _Out]):
+    """Fails the first ``failures`` visits with a retryable error, then succeeds."""
+
+    kind: ClassVar[str] = "test.pg_external_settle.flaky"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    def __init__(self, failures: int = 1) -> None:
+        self.remaining = failures
+        self.calls = 0
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _Out:
+        del inputs, ctx
+        self.calls += 1
+        if self.remaining > 0:
+            self.remaining -= 1
+            raise ValueError("transient failure")
+        return _Out(text="retried-ok")
+
+
+def _mixed_nodes(flaky: _Flaky) -> dict[str, BaseNode[Any, Any]]:
+    """start fans out to {flaky (retry budget 2), work (external park)}."""
+    return {"start": _Start(), "flaky": flaky, "work": _ExternalWait()}
+
+
+def _mixed_graph(project_id: str) -> Graph:
+    return Graph(
+        workspace_id=_WORKSPACE,
+        project_id=project_id,
+        name="mixed retry and park",
+        nodes=[
+            Node(node_id="start", node_type=_Start.kind),
+            Node(node_id="flaky", node_type=_Flaky.kind, policies={"max_attempts": 2}),
+            Node(node_id="work", node_type=_ExternalWait.kind),
+        ],
+        edges=[
+            Edge(edge_id="s-f", from_node="start", to_node="flaky"),
+            Edge(edge_id="s-w", from_node="start", to_node="work", metadata={"parallel": True}),
+        ],
+        metadata={"entry_node": "start"},
+    )
 
 
 @dataclass
@@ -540,3 +600,87 @@ async def test_forged_receipt_refused_on_peer_replica(
     )
     assert settled.run.status is RunStatus.QUEUED
     assert settled.hitl_answers["work"]["result"] == "done"
+
+
+async def test_sibling_retry_keeps_the_parked_pause_durable_across_replicas(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    """AC3 + AC1 on PostgreSQL: a retryable sibling cannot destroy a parked interaction.
+
+    One frontier holds a node with a retry budget that fails transiently and a
+    sibling that parks on an external interaction. The fold that re-queues the
+    retry used to discard the parked sibling: the pause entry vanished from the
+    durable record, the walk died terminalizing (``cannot terminalize a Graph
+    Run while logical frontier work is owed``) with the Run stranded RUNNING,
+    and ``submit_external_result`` was refused forever (``is not parked for an
+    external result``) — the interaction could never settle on any replica.
+
+    Repaired, the park is durable *state*: a peer replica that never saw the
+    write reads the pause plus the deferred retry, settles the interaction, and
+    its own recovery sweep runs the deferred retry once and completes the Run.
+    That is also the "no worker held waiting" leg: the walk that parked returns
+    control, and a different process finishes the Run.
+    """
+    a, b, project_id = replicas
+    flaky = _Flaky(failures=1)
+    nodes = _mixed_nodes(flaky)
+    graph = _mixed_graph(project_id)
+    admitted = await a.run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    parked = await run_durable_graph(
+        graph,
+        store=a.durable(),
+        run_store=a.run_store,
+        run_id=admitted.run_id,
+        node_resolver=lambda node_id, _graph: nodes[node_id],
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    assert parked.run.status is RunStatus.WAITING
+
+    # Read back on the peer's independent connections: the parked frontier is
+    # one durable record — pause entry, deferred retry, and the commit whose
+    # resulting frontier is the parked one.
+    peer = await b.durable().get(admitted.run_id)
+    assert peer is not None
+    assert peer.run.status is RunStatus.WAITING
+    assert peer.graph_state.active_node_ids == ("work",)
+    assert peer.graph_state.metadata["pauses"]["work"]["metadata"]["handle_id"] == "h-1"
+    assert tuple(peer.graph_state.metadata["deferred_frontier"]) == ("flaky",)
+    assert peer.traversal_commits[-1].resulting_frontier == ("work",)
+    flaky_rows = [n for n in peer.node_runs if n.node_id == "flaky"]
+    assert [n.status for n in flaky_rows] == [RunStatus.FAILED]
+
+    # The peer settles the interaction, then its own sweep finishes the Run:
+    # the deferred retry runs exactly once and nothing is left owed.
+    settled = await b.durable().submit_external_result(
+        admitted.run_id,
+        "work",
+        {"status": "completed", "handle_id": "h-1", "result": "done"},
+    )
+    assert settled.run.status is RunStatus.QUEUED
+    assert (
+        await recover_queued_graph_runs(
+            store=b.durable(),
+            run_store=b.run_store,
+            node_resolver_factory=lambda _run: lambda node_id, _graph: nodes[node_id],
+            eligible=lambda run: run.run_id == admitted.run_id,
+        )
+        == 1
+    )
+
+    completed = await b.durable().get(admitted.run_id)
+    assert completed is not None
+    assert completed.run.status is RunStatus.COMPLETED
+    assert [n.status for n in completed.node_runs if n.node_id == "flaky"] == [
+        RunStatus.FAILED,
+        RunStatus.COMPLETED,
+    ]
+    assert flaky.calls == 2
+    work_runs = [n for n in completed.node_runs if n.node_id == "work"]
+    assert len(work_runs) == 1
+    assert work_runs[0].status is RunStatus.COMPLETED
+    assert work_runs[0].accepted_outcome is not None
+    assert completed.hitl_answers["work"]["result"] == "done"
+    assert "deferred_frontier" not in completed.graph_state.metadata
+    assert "pauses" not in completed.graph_state.metadata

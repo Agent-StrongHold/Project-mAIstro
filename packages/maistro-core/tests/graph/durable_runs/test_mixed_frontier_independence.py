@@ -22,7 +22,8 @@ subset in the same durable checkpoint that parks the paused members — one
 TraversalCommit whose resulting frontier is the parked frontier, with routed
 successors deferred until the pause settles. These tests prove the three legs
 of the criterion end to end on the real durable executor
-(``run_durable_graph`` / ``submit_external_result`` / ``resume_durable_graph``):
+(``run_durable_graph`` / ``store.submit_external_result`` /
+``resume_durable_graph``):
 
 - the completing branch is durably COMPLETED with an accepted outcome and its
   own TraversalCommit while the run parks WAITING (the former strict-xfail
@@ -31,6 +32,28 @@ of the criterion end to end on the real durable executor
   once — no second settlement of the already-committed sibling;
 - a fan-in fed by both branches defers while one branch parks and executes
   once, with both branches' outputs, after the pause settles.
+
+The same contract holds when a sibling *fails retryably* instead of completing
+(``_fold_failures``): the retries defer behind the parked interaction exactly
+as routed successors do, so the pause entry stays durable and settleable.
+Pre-fix that fold dropped the parked sibling; probed at the pre-fix commit
+(``failures=1``, ``max_attempts=2``):
+
+- ``run_durable_graph`` raised ``ValueError: cannot terminalize a Graph Run
+  while logical frontier work is owed`` (``executor.py:1341``);
+- the last persisted record was ``run.status=running`` with
+  ``active_node_ids=()`` and ``pauses={}`` — the Run stranded, the pause gone;
+- the ``wait`` NodeRun stayed open (``waiting``) forever, and a late
+  ``submit_external_result`` was refused with ``is not parked for an external
+  result``;
+- with a fan-in, the join had already been committed COMPLETED on partial
+  evidence — ``{'text': '+retried-ok'}``, i.e. the parked branch's output
+  absent (both outputs absent in the shape where nothing else completed).
+
+The remaining tests below pin the repaired behavior (pause durable, retries
+deferred, fan-in waiting), the independently-completed leg of the same fold,
+the exhausted-retry boundary, and — in ``test_pg_external_settlement_replicas
+.py`` — that the repaired park survives a real PostgreSQL replica switch.
 """
 
 from __future__ import annotations
@@ -39,7 +62,8 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel
 
-from maistro.graph.definitions import Graph
+from maistro.graph import Edge
+from maistro.graph.definitions import Graph, Node
 from maistro.graph.durable_runs import (
     InMemoryDurableRunStore,
     RunStatus,
@@ -275,3 +299,416 @@ async def test_mixed_frontier_fanin_defers_until_pause_settles() -> None:
     assert join_run.result == {"text": "answered+computed"}
     assert join_run.accepted_outcome is not None
     assert join_run.accepted_outcome.result == {"text": "answered+computed"}
+
+
+class _FlakyOut(BaseModel):
+    flaky: str = "retried-ok"
+
+
+class _FlakyJoinIn(BaseModel):
+    wait: str = ""
+    flaky: str = ""
+
+
+class _FlakyJoin(BaseNode[_FlakyJoinIn, _Out]):
+    kind: ClassVar[str] = "test.mixed_frontier.flaky_join"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _FlakyJoinIn
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _FlakyJoinIn, ctx: NodeContext) -> _Out:
+        return _Out(text=f"{inputs.wait}+{inputs.flaky}")
+
+
+class _Flaky(BaseNode[_In, _FlakyOut]):
+    """Fails the first ``failures`` visits with a retryable error, then succeeds."""
+
+    kind: ClassVar[str] = "test.mixed_frontier.flaky"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _FlakyOut
+
+    def __init__(self, failures: int) -> None:
+        self.remaining = failures
+        self.calls = 0
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _FlakyOut:
+        del inputs, ctx
+        self.calls += 1
+        if self.remaining > 0:
+            self.remaining -= 1
+            raise ValueError("transient failure")
+        return _FlakyOut()
+
+
+def _flaky_mixed_graph(*, with_join: bool = False) -> Graph:
+    """start fans out to {flaky (retry budget 2), wait (external pause)} [+ join]."""
+    nodes = [
+        Node(node_id="start", node_type=_Compute.kind),
+        Node(node_id="flaky", node_type=_Flaky.kind, policies={"max_attempts": 2}),
+        Node(node_id="wait", node_type=_ExternalWait.kind),
+    ]
+    edges = [
+        Edge(edge_id="s-f", from_node="start", to_node="flaky"),
+        Edge(
+            edge_id="s-w",
+            from_node="start",
+            to_node="wait",
+            metadata={"parallel": True},
+        ),
+    ]
+    if with_join:
+        nodes.append(Node(node_id="join", node_type=_FlakyJoin.kind))
+        edges.extend(
+            [
+                Edge(edge_id="f-j", from_node="flaky", to_node="join"),
+                Edge(edge_id="w-j", from_node="wait", to_node="join"),
+            ]
+        )
+    return Graph(
+        graph_id="flaky-mixed-frontier",
+        workspace_id="test-workspace",
+        project_id="test-project",
+        name="flaky-mixed-frontier",
+        nodes=nodes,
+        edges=edges,
+        metadata={"entry_node": "start"},
+    )
+
+
+def _flaky_resolver(nodes: dict[str, BaseNode[Any, Any]]):
+    return lambda node_id, _graph: nodes[node_id]
+
+
+async def test_retryable_failure_beside_external_pause_keeps_the_pause_settleable() -> None:
+    """A sibling's transient failure must not destroy a parked interaction.
+
+    Pre-fix, ``_fold_failures`` dropped the paused sibling: the pause entry
+    vanished from the durable state, terminalization raised ``cannot
+    terminalize a Graph Run while logical frontier work is owed`` with the Run
+    persisted as running, and ``submit_external_result`` was refused forever
+    ("is not parked for an external result") — the interaction could never
+    settle. Now the retries defer behind the park exactly as routed successors
+    do: the run parks WAITING with the pause entry durable, the deferred retry
+    executes after settlement, and the run completes.
+    """
+    flaky = _Flaky(failures=1)
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "flaky": flaky,
+        "wait": _ExternalWait(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _flaky_mixed_graph(),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    # The park survives the retryable failure: pause entry durable, run
+    # WAITING on the paused member only, failed visit recorded as evidence.
+    assert record.run.status is RunStatus.WAITING
+    assert record.graph_state.active_node_ids == ("wait",)
+    pause = record.graph_state.metadata["pauses"]["wait"]
+    assert pause["metadata"]["handle_id"] == "h-1"
+    flaky_failed = [n for n in record.node_runs if n.node_id == "flaky"]
+    assert [n.status for n in flaky_failed] == [RunStatus.FAILED]
+    assert flaky.calls == 1
+    # The frontier shrink is authoritative: one commit whose resulting frontier
+    # is the parked frontier, chained through the advancing commit.
+    commits = record.traversal_commits
+    assert commits[-1].resulting_frontier == ("wait",)
+    assert commits[-1].prior_commit_id == commits[0].traversal_commit_id
+    assert commits[-1].resulting_frontier == record.graph_state.active_node_ids
+
+    settled = await store.submit_external_result(
+        record.run_id, "wait", {"handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    flaky_runs = [n for n in resumed.node_runs if n.node_id == "flaky"]
+    assert [n.status for n in flaky_runs] == [RunStatus.FAILED, RunStatus.COMPLETED]
+    assert flaky.calls == 2  # the deferred retry executed exactly once
+    assert "deferred_frontier" not in resumed.graph_state.metadata
+
+
+async def test_retry_success_beside_pause_fanin_joins_once_with_both_outputs() -> None:
+    """The fan-in join waits for the paused branch and joins once, with both outputs.
+
+    Pre-fix the join was committed COMPLETED during the stranded walk with the
+    parked branch's output absent (probed: ``{'text': '+retried-ok'}``), and
+    the walk then crashed terminalizing — corrupt durable evidence. Now the
+    join is deferred until the pause settles and the retry succeeds, and it
+    runs exactly once with both branches' real outputs.
+    """
+    flaky = _Flaky(failures=1)
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "flaky": flaky,
+        "wait": _ExternalWait(),
+        "join": _FlakyJoin(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _flaky_mixed_graph(with_join=True),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    assert record.run.status is RunStatus.WAITING
+    assert record.graph_state.metadata["pauses"]["wait"]["metadata"]["handle_id"] == "h-1"
+    # No join NodeRun exists while one predecessor is parked and the other owes
+    # a retry: the join must not execute against partial inputs.
+    assert "join" not in _by_node(record)
+
+    settled = await store.submit_external_result(
+        record.run_id, "wait", {"handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    join_runs = [n for n in resumed.node_runs if n.node_id == "join"]
+    assert len(join_runs) == 1
+    assert join_runs[0].result == {"text": "answered+retried-ok"}
+    assert join_runs[0].accepted_outcome is not None
+    assert flaky.calls == 2
+    assert "deferred_frontier" not in resumed.graph_state.metadata
+    assert "deferred_fanins" not in resumed.graph_state.metadata
+
+
+async def test_exhausted_retry_beside_pause_fails_the_run_only_after_settlement() -> None:
+    """An exhausted retry budget still fails the Run — after the park settles.
+
+    The canonical all-or-nothing retry rule is unchanged: when the deferred
+    retry exhausts its budget the Run fails. The boundary is *when*: pre-fix
+    the run failed immediately and destroyed the parked sibling; now the
+    interaction settles first (its pause stayed settleable), and only the
+    second failure terminalizes the Run. Deterministic: no join exists in this
+    shape, and every open NodeRun settles with the Run.
+    """
+    flaky = _Flaky(failures=2)  # budget 2, both visits fail
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "flaky": flaky,
+        "wait": _ExternalWait(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _flaky_mixed_graph(),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    # First failure is retryable: the run parks with the pause intact.
+    assert record.run.status is RunStatus.WAITING
+    assert record.graph_state.metadata["pauses"]["wait"]["metadata"]["handle_id"] == "h-1"
+    assert flaky.calls == 1
+
+    settled = await store.submit_external_result(
+        record.run_id, "wait", {"handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.FAILED
+    assert flaky.calls == 2
+    flaky_runs = [n for n in resumed.node_runs if n.node_id == "flaky"]
+    assert [n.status for n in flaky_runs] == [RunStatus.FAILED, RunStatus.FAILED]
+    wait_run = next(n for n in resumed.node_runs if n.node_id == "wait")
+    assert wait_run.status is RunStatus.COMPLETED
+    assert wait_run.accepted_outcome is not None
+    assert "join" not in _by_node(resumed)
+
+
+def _tri_graph() -> Graph:
+    """start fans out to {ok (completes), flaky (retry budget 2), wait (parks)}."""
+    return Graph(
+        graph_id="flaky-mixed-frontier-tri",
+        workspace_id="test-workspace",
+        project_id="test-project",
+        name="flaky-mixed-frontier-tri",
+        nodes=[
+            Node(node_id="start", node_type=_Compute.kind),
+            Node(node_id="ok", node_type=_Compute.kind),
+            Node(node_id="flaky", node_type=_Flaky.kind, policies={"max_attempts": 2}),
+            Node(node_id="wait", node_type=_ExternalWait.kind),
+        ],
+        edges=[
+            Edge(edge_id="s-o", from_node="start", to_node="ok", metadata={"parallel": True}),
+            Edge(edge_id="s-f", from_node="start", to_node="flaky", metadata={"parallel": True}),
+            Edge(edge_id="s-w", from_node="start", to_node="wait", metadata={"parallel": True}),
+        ],
+        metadata={"entry_node": "start"},
+    )
+
+
+async def test_completed_and_retryable_siblings_both_survive_a_parked_member() -> None:
+    """The full three-way mixed frontier: acceptance, retry and park in one fold.
+
+    ``_fold_failures`` is the fold that decides all three dispositions at once.
+    Each must survive the others: the independent sibling keeps its durable
+    acceptance (AC3), the parked interaction keeps its pause entry (AC1), and
+    the retry is deferred rather than dropped — and the retry must not be
+    executed while the sibling is still awaiting an external answer.
+    """
+    flaky = _Flaky(failures=1)
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "ok": _Compute(),
+        "flaky": flaky,
+        "wait": _ExternalWait(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _tri_graph(),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    assert record.run.status is RunStatus.WAITING
+    assert record.graph_state.active_node_ids == ("wait",)
+    assert record.graph_state.metadata["pauses"]["wait"]["metadata"]["handle_id"] == "h-1"
+    assert tuple(record.graph_state.metadata["deferred_frontier"]) == ("flaky",)
+    ok_runs = [n for n in record.node_runs if n.node_id == "ok"]
+    assert [n.status for n in ok_runs] == [RunStatus.COMPLETED]
+    assert ok_runs[0].accepted_outcome is not None
+    assert [n.status for n in record.node_runs if n.node_id == "flaky"] == [RunStatus.FAILED]
+    # The independent sibling's acceptance is committed in the parking commit.
+    parked = record.traversal_commits[-1]
+    assert parked.ordered_source_node_run_ids == (ok_runs[0].node_run_id,)
+    assert parked.resulting_frontier == record.graph_state.active_node_ids
+
+    settled = await store.submit_external_result(
+        record.run_id, "wait", {"handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    assert [n for n in resumed.node_runs if n.node_id == "ok"] == ok_runs  # accepted once
+    assert [n.status for n in resumed.node_runs if n.node_id == "flaky"] == [
+        RunStatus.FAILED,
+        RunStatus.COMPLETED,
+    ]
+    assert flaky.calls == 2
+    assert "deferred_frontier" not in resumed.graph_state.metadata
+
+
+class _TriJoinIn(BaseModel):
+    # Fan-in inputs merge by output field name: ``ok`` runs the compute node,
+    # so its output arrives under ``compute``.
+    compute: str = ""
+    wait: str = ""
+
+
+class _TriJoin(BaseNode[_TriJoinIn, _Out]):
+    """Fan-in fed by the independently completing branch and the parked branch."""
+
+    kind: ClassVar[str] = "test.mixed_frontier.tri_join"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _TriJoinIn
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _TriJoinIn, ctx: NodeContext) -> _Out:
+        return _Out(text=f"{inputs.compute}+{inputs.wait}")
+
+
+def _fanin_tri_graph() -> Graph:
+    """start fans out to {ok, flaky(retry budget 2), wait(parks)}; ok+wait fan in to join."""
+    return Graph(
+        graph_id="flaky-mixed-fanin",
+        workspace_id="test-workspace",
+        project_id="test-project",
+        name="flaky-mixed-fanin",
+        nodes=[
+            Node(node_id="start", node_type=_Compute.kind),
+            Node(node_id="ok", node_type=_Compute.kind),
+            Node(node_id="flaky", node_type=_Flaky.kind, policies={"max_attempts": 2}),
+            Node(node_id="wait", node_type=_ExternalWait.kind),
+            Node(node_id="join", node_type=_TriJoin.kind),
+        ],
+        edges=[
+            Edge(edge_id="s-o", from_node="start", to_node="ok", metadata={"parallel": True}),
+            Edge(edge_id="s-f", from_node="start", to_node="flaky", metadata={"parallel": True}),
+            Edge(edge_id="s-w", from_node="start", to_node="wait", metadata={"parallel": True}),
+            Edge(edge_id="o-j", from_node="ok", to_node="join"),
+            Edge(edge_id="w-j", from_node="wait", to_node="join"),
+        ],
+        metadata={"entry_node": "start"},
+    )
+
+
+async def test_retry_fold_defers_a_fanin_whose_other_predecessor_is_parked() -> None:
+    """The fan-in partition must treat a parked sibling as live owed work.
+
+    ``ok`` completes and routes ``join``; ``flaky`` fails retryably; ``wait``
+    parks. ``join`` also reads ``wait``, so routing it from the completed
+    branch alone must not make it executable: it is deferred until the pause
+    settles, then runs once with both predecessors' real outputs — the
+    independently completed branch's output included. Without the
+    parked member in the partition's live roots, ``join`` is scheduled with
+    ``wait``'s output absent — the same corrupt-join family the fold's
+    lost-park bug produced.
+    """
+    flaky = _Flaky(failures=1)
+    nodes: dict[str, BaseNode[Any, Any]] = {
+        "start": _Compute(),
+        "ok": _Compute(),
+        "flaky": flaky,
+        "wait": _ExternalWait(),
+        "join": _TriJoin(),
+    }
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        _fanin_tri_graph(),
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+        actor_principal_id="test-actor",
+    )
+
+    assert record.run.status is RunStatus.WAITING
+    assert "join" not in _by_node(record)
+    assert tuple(record.graph_state.metadata["deferred_fanins"]) == ("join",)
+    assert tuple(record.graph_state.metadata["deferred_frontier"]) == ("flaky",)
+    assert record.graph_state.metadata["pauses"]["wait"]["metadata"]["handle_id"] == "h-1"
+
+    settled = await store.submit_external_result(
+        record.run_id, "wait", {"handle_id": "h-1", "result": "done"}
+    )
+    assert settled.run.status is RunStatus.QUEUED
+
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=_flaky_resolver(nodes),
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    join_runs = [n for n in resumed.node_runs if n.node_id == "join"]
+    assert len(join_runs) == 1
+    assert join_runs[0].result == {"text": "computed+answered"}
+    assert flaky.calls == 2
+    assert "deferred_frontier" not in resumed.graph_state.metadata
+    assert "deferred_fanins" not in resumed.graph_state.metadata

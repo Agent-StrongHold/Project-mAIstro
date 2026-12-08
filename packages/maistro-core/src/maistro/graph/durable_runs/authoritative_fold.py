@@ -439,6 +439,7 @@ async def _fold_failures(
     prior_state: GraphExecutionState,
     store: DurableRunStore,
     escalated_ids: tuple[str, ...] = (),
+    paused: tuple[traversal._FrontierItem, ...] = (),
 ) -> DurableRunRecord:
     """Retry failed visits without discarding completed sibling advancement.
 
@@ -447,6 +448,14 @@ async def _fold_failures(
     contracts before this fold, so a retryable failure elsewhere cannot
     advance an unsupervised sibling. ``escalated_ids`` carries supervision's
     re-queued visits into the same frontier as the retries.
+
+    A sibling that parked on an external interaction in the same frontier
+    survives the retry (#2721 AC3): the retries (and any routed successors)
+    defer behind the parked interaction exactly as routed successors defer
+    behind a completed sibling's park, so the pause entry stays durable and
+    the interaction remains settleable. An exhausted failure still fails the
+    whole Run — the canonical all-or-nothing retry rule — settling the parked
+    sibling's NodeRun cancelled with everything else open.
     """
     exhausted = traversal.first_exhausted_failure(prior_state, failures)
     if exhausted is not None:
@@ -465,9 +474,19 @@ async def _fold_failures(
         graph,
         candidates,
         decisions,
-        failures,
+        (*failures, *paused),
     )
     record = traversal._with_deferred_fanins(record, blocked_fanins)
+    if paused:
+        return await _commit_parked_frontier(
+            record,
+            prior_state,
+            completed,
+            paused,
+            ready,
+            decisions,
+            store=store,
+        )
     return await _checkpoint_advancement(
         record,
         prior_state,
@@ -575,6 +594,7 @@ async def fold_authoritative_frontier(
             prior_state=prior_state,
             store=store,
             escalated_ids=escalated_ids,
+            paused=paused,
         )
 
     halt_reason = traversal._blackboard_halt_reason(record)
