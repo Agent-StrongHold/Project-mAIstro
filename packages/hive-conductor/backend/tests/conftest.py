@@ -410,6 +410,21 @@ def _isolate_vault_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     )
 
 
+@pytest.fixture(autouse=True)
+def _isolate_referral_ledger():
+    """Give each test a fresh referral settlement ledger (#2723).
+
+    The referral ledger is process-local authoritative state: settlements,
+    reversals, and attributions. A test that settles a credit must not leave
+    records that change another test's balance assertions.
+    """
+    from services import referral_ledger
+
+    referral_ledger.reset_ledger()
+    yield
+    referral_ledger.reset_ledger()
+
+
 @pytest.fixture
 def canonical_graph_spine(monkeypatch: pytest.MonkeyPatch):
     """Explicit canonical in-memory owners for hermetic Graph execution tests.
