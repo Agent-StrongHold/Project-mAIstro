@@ -297,6 +297,31 @@ class TestCompositionOutranksNaming:
 class TestAdjacentProductionSources:
     """Real adjacent source must not masquerade as the absent external path."""
 
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "packages/maistro-core/src/maistro/interactions/__init__.py",
+            "packages/maistro-core/src/maistro/interactions/gateway.py",
+            "packages/maistro-core/src/maistro/interactions/model.py",
+            "packages/maistro-server/src/maistro_server/api/interactions.py",
+            "packages/maistro-server/src/maistro_server/main.py",
+        ],
+    )
+    def test_non_member_gateway_is_not_federated_identity_evidence(self, model, path):
+        # These are the five actual A2 citations at 361c12e9e4. The HTTP
+        # gateway passes X-External-Identity to a string comparison; neither
+        # that binding nor prose saying "non-member" verifies an IdP identity.
+        source = _source(model, path, (ROOT / path).read_text(encoding="utf-8"))
+        assert model.contract_landed((source,))
+        report = report_for(model, files=(source,))
+        finding = next(f for f in report.findings if f.key == "A2")
+        assert finding.state == "absent"
+        assert finding.source_evidence == ()
+        for criterion in report.criteria:
+            if criterion.id in {"AC1", "AC2", "DOD"}:
+                assert criterion.status == "BLOCKED"
+                assert "A2 (#2706) is not landed" in criterion.reason
+
     @pytest.mark.parametrize("name", ["__init__.py", "service.py", "types.py"])
     def test_optional_adoption_is_not_the_canonical_interaction_contract(self, model, name):
         path = f"packages/maistro-core/src/maistro/adoption/{name}"

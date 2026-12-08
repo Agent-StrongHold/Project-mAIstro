@@ -250,8 +250,10 @@ PREREQUISITES: tuple[Prerequisite, ...] = (
             r"external[\s_-]?principal",
             r"ExternalPrincipal\b",
             r"(?:entra|google)[\s_-]?(?:oidc|id[_ -]?token)[\s_-]*[:=]",
-            r"non[\s_-]?member",
         ),
+        # A6's token gateway calls itself "non-member" but accepts an identity
+        # string from a request header. That describes access scope, not A2's
+        # federated identity verification; it must not unlock AC1/AC2.
         note="Federated verification without provisioning; the no-account half of AC1.",
     ),
     Prerequisite(
