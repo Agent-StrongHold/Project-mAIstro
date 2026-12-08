@@ -1,0 +1,250 @@
+{
+ "vitest": {
+  "errors": {},
+  "issues": 17,
+  "package": "vitest",
+  "package_version": "5.1.1",
+  "path": "<redacted: guarddog ephemeral download dir>/vitest",
+  "results": {
+   "bundled_binary": null,
+   "capability-filesystem-browser": {},
+   "capability-filesystem-delete": [
+    {
+     "code": "\tasync removeSnapshotFile(filepath) {\n\t\tif (existsSync(filepath)) await promises.unlink(filepath);\n\t}\n}",
+     "location": "package/dist/chunks/node.B9mkVmLH.js:34",
+     "match": ".unlink(",
+     "message": "Detects file/directory deletion capabilities"
+    }
+   ],
+   "capability-filesystem-read": [
+    {
+     "code": "\t  ) {\n\t    const chunk = this.read(this._readableState.length);\n\n\t    websocket._receiver.write(chunk);",
+     "location": "package/dist/chunks/cli-api.D6E8EtSi.js:4324",
+     "match": ".read(",
+     "message": "Detects filesystem read capabilities"
+    }
+   ],
+   "capability-filesystem-write-executable": {},
+   "capability-network-download": [
+    {
+     "code": "\t\t\t\t\tconst otelCarrier = traces?.getContextCarrier();\n\t\t\t\t\tconst result = await trackFetchTime(rpc().fetch(id, importer, environment(), options, otelCarrier));\n\t\t\t\t\tif (\"cached\" in result) {\n\t\t\t\t\t\tconst { code, sourceMap } = spli...",
+     "location": "package/dist/chunks/index.C7Nn66Gy.js:917",
+     "match": "fetch(",
+     "message": "Detects downloading files from network"
+    }
+   ],
+   "capability-network-lolbas": {},
+   "capability-network-outbound": [
+    {
+     "code": "\tresolveModule: (specifier: string, referencer: string) => Promise<VMModule>;\n\tresolve(specifier: string, parent: string): string;\n\tprivate getModuleInformation;\n\tprivate resolveModuleInformation;",
+     "location": "package/dist/module-evaluator.d.ts:121",
+     "match": "resolve(",
+     "message": "Detects network request capabilities (HTTP, sockets, etc.)"
+    }
+   ],
+   "capability-process-hooks": {},
+   "capability-process-schedule": [
+    {
+     "code": "\t        constructor() {\n\t            this.timers = [];\n\t        }",
+     "location": "package/dist/chunks/index.DNcttN5a.js:4457",
+     "match": ".timer",
+     "message": "Detects ability to create scheduled tasks (cron, at, schtasks)"
+    }
+   ],
+   "capability-process-spawn": [
+    {
+     "code": "    skipWhiteSpace.lastIndex = start;\n    start += skipWhiteSpace.exec(this.input)[0].length;\n    var match = literal.exec(this.input.slice(start));\n    if (!match) { return false }",
+     "location": "package/dist/chunks/acorn.C1kjbUFw.js:670",
+     "match": "exec(t",
+     "message": "Detects process execution and spawning"
+    }
+   ],
+   "capability-runtime-clipboard": {},
+   "deceptive_author": null,
+   "direct_url_dependency": null,
+   "metadata_mismatch": null,
+   "potentially_compromised_email_domain": null,
+   "provenance_regression": null,
+   "risky_new_dependency": null,
+   "threat-filesystem-autostart": {},
+   "threat-filesystem-destruction": {},
+   "threat-filesystem-read": [
+    {
+     "code": "\treturn [\n\t\t\".env\",\n\t\t\".env.local\",\n\t\t`.env.${mode}`,",
+     "location": "package/dist/chunks/cli-api.D6E8EtSi.js:5767",
+     "match": "\".env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\t\t\".env\",\n\t\t\".env.local\",\n\t\t`.env.${mode}`,\n\t\t`.env.${mode}.local`",
+     "location": "package/dist/chunks/cli-api.D6E8EtSi.js:5768",
+     "match": "\".env.local\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "\tif (viteConfig.define) {\n\t\tdelete viteConfig.define[\"process.env\"];\n\t\tdelete viteConfig.define.process;\n\t\tdelete viteConfig.define.global;",
+     "location": "package/dist/chunks/index.ER9afepi.js:2032",
+     "match": "\"process.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "const VITE_DEFAULT_FS_DENY = [\n\t\".env\",\n\t\".env.*\",\n\t\"*.{crt,pem,key,p12,pfx,cer,der}\",",
+     "location": "package/dist/chunks/index.ER9afepi.js:2075",
+     "match": "\".env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    },
+    {
+     "code": "const DROPPED_DEFINE_KEYS = [\n\t\"process.env\",\n\t\"process\",\n\t\"global\"",
+     "location": "package/dist/chunks/index.ER9afepi.js:7339",
+     "match": "\"process.env\"",
+     "message": "Detects access to sensitive files (credentials, configs, keys)"
+    }
+   ],
+   "threat-network-dns-exfil": {},
+   "threat-network-exfil-messenger": {},
+   "threat-network-exfil-sysinfo": {},
+   "threat-network-exfiltration": {},
+   "threat-network-outbound-shady-links": {},
+   "threat-network-reverse-shell": {},
+   "threat-npm-dependency-confusion": {},
+   "threat-npm-http-dependency": {},
+   "threat-npm-preinstall-script": {},
+   "threat-process-cryptomining": {},
+   "threat-process-download-exec": {},
+   "threat-process-hooks": {},
+   "threat-process-injection-dll": {},
+   "threat-process-memory": {},
+   "threat-process-powershell-encoded": {},
+   "threat-process-spawn-silent": {},
+   "threat-process-sysinfo": {},
+   "threat-runtime-dynamic-loader": {},
+   "threat-runtime-enumeration": {},
+   "threat-runtime-environment-read": {},
+   "threat-runtime-keylogging": {},
+   "threat-runtime-obfuscation": {},
+   "threat-runtime-obfuscation-api": {},
+   "threat-runtime-obfuscation-base64exec": {},
+   "threat-runtime-obfuscation-chr": {},
+   "threat-runtime-obfuscation-dynamic-eval": {},
+   "threat-runtime-obfuscation-general": {},
+   "threat-runtime-obfuscation-hidden-code": {},
+   "threat-runtime-obfuscation-import-exec": {},
+   "threat-runtime-obfuscation-js-mangling": {},
+   "threat-runtime-obfuscation-log-suppress": {},
+   "threat-runtime-obfuscation-pyarmor": {},
+   "threat-runtime-obfuscation-steganography": {},
+   "threat-runtime-obfuscation-unicode": {},
+   "threat-runtime-screencapture": {},
+   "threat-runtime-self-propagation": {},
+   "threat-runtime-system-info": {},
+   "threat-setup-import-aliasing": {},
+   "threat-setup-network-in-install": {},
+   "threat-setup-suspicious-imports": {},
+   "typosquatting": null,
+   "unclaimed_maintainer_email_domain": null
+  },
+  "risk_score": {
+   "findings_count": 11,
+   "label": "low",
+   "score": 4.9,
+   "score_breakdown": {
+    "chain_component": 0.08,
+    "dominant_sophistication": "low",
+    "dominant_specificity": "low",
+    "has_source_code_risks": true,
+    "max_severity": 3,
+    "num_stages": 1,
+    "severity_component": 0.3,
+    "sophistication_component": 0.06,
+    "specificity_component": 0.09
+   }
+  },
+  "risks": [
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/chunks/cli-api.D6E8EtSi.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "high",
+    "threat_code": "\treturn [\n\t\t\".env\",\n\t\t\".env.local\",\n\t\t`.env.${mode}`,",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/chunks/cli-api.D6E8EtSi.js:5767",
+    "threat_match": "\".env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/chunks/cli-api.D6E8EtSi.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "high",
+    "threat_code": "\t\t\".env\",\n\t\t\".env.local\",\n\t\t`.env.${mode}`,\n\t\t`.env.${mode}.local`",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/chunks/cli-api.D6E8EtSi.js:5768",
+    "threat_match": "\".env.local\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/chunks/index.ER9afepi.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "\tif (viteConfig.define) {\n\t\tdelete viteConfig.define[\"process.env\"];\n\t\tdelete viteConfig.define.process;\n\t\tdelete viteConfig.define.global;",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/chunks/index.ER9afepi.js:2032",
+    "threat_match": "\"process.env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/chunks/index.ER9afepi.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "const VITE_DEFAULT_FS_DENY = [\n\t\".env\",\n\t\".env.*\",\n\t\"*.{crt,pem,key,p12,pfx,cer,der}\",",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/chunks/index.ER9afepi.js:2075",
+    "threat_match": "\".env\"",
+    "threat_rule": "threat-filesystem-read"
+   },
+   {
+    "capability_identifies": "capability.filesystem.read",
+    "capability_rule": "capability-filesystem-read",
+    "category": "filesystem",
+    "file_path": "package/dist/chunks/index.ER9afepi.js",
+    "mitre_tactics": [
+     "credential-access"
+    ],
+    "name": "risk.filesystem.read",
+    "severity": "medium",
+    "threat_code": "const DROPPED_DEFINE_KEYS = [\n\t\"process.env\",\n\t\"process\",\n\t\"global\"",
+    "threat_description": "Detects access to sensitive files (credentials, configs, keys)",
+    "threat_identifies": "threat.filesystem.read",
+    "threat_location": "package/dist/chunks/index.ER9afepi.js:7339",
+    "threat_match": "\"process.env\"",
+    "threat_rule": "threat-filesystem-read"
+   }
+  ]
+ }
+}
