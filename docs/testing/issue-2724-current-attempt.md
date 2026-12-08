@@ -1,6 +1,123 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 1097f7f335610c4e07027fa97255bb8712354752 (job 91a92513ee07458d8a4876c57a190e85)
+## Current handoff: candidate 0a12950c56bc2a4e005e3df0098191067bc8154e (job e1da64f81bb442dcac172a2fcec194aa)
+
+### Bounded certification increment, not another prerequisite implementation
+
+Frozen scope: #2724 only; entry HEAD
+`e4cd1395dd0155da31379b9269b525f5b535fce6`, clean worktree. The supplied develop
+base `1c4572cbaee32eb55461632ce95da738f7bf7472` is already an ancestor, with no
+merge conflict to resolve. No remote re-enumeration, fetch, merge or GitHub
+mutation was needed. All previous work is preserved below. The job directory
+contained no driver `check-*.log` files at entry; the logs referenced here are
+worker-executed, not inherited verification claims.
+
+The repeated blocked attempts left a genuine, independently solvable evidence
+gap: A1's typed external-human contract and A8's PostgreSQL canonical settlement
+had tests separately, but no real-PG test composed the typed request with a
+response arriving after cancellation/timeout. This round adds **three nodes**
+to `packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`:
+
+- `test_external_human_contract_cannot_revive_settled_work_on_peer[answered]`:
+  derive a request for an external human from a real waiting NodeRun; the same
+  typed resolution queues and completes live work exactly once on a peer.
+- `[cancelled]` and `[timed_out]`: retain that previously valid request, settle
+  canonically, then open an independent pool/store replica. A stale response
+  must raise the canonical `not paused on HITL` refusal without changing the
+  entire durable record or resuming work. Original Attempts survive unchanged;
+  logical terminal outcomes do not fabricate physical execution evidence.
+
+**Anti-vacuity check:** a job-local pytest plugin replaced the terminal refusal
+with a successful no-op return (no source files mutated). Both terminal cases
+failed with `DID NOT RAISE`; the successful-answer control still passed
+(**2 failed, 1 passed**). Unmutated suite: **12 passed, zero skipped**, including
+all nine existing multi-replica/crash/race nodes. These tests supply the existing
+fixture's operator authorization; **they do not prove external identity or
+assurance policy**. They are library-seam certification evidence, not a claim
+that the HTTP gateway now resumes canonical work.
+
+The three stale `BLOCKED_VECTORS` descriptions for branch progress,
+cancellation and merged production wiring now distinguish merged A1/A5/A8
+library seams from absent end-to-end wiring. No vector was promoted to covered,
+no certification claim was added, and no production code, gate, workflow,
+quality ledger or grant changed. The required inventory delta is
+`inventory-notes/2724-a10-pg-terminal-contract.md` (+3 core nodes).
+
+### Independently observed production blockers
+
+- `authenticate_external_principal` has no production consumer: search over
+  `packages/` finds its definition/return annotations at
+  `packages/hive-conductor/backend/services/oauth_login.py:583-628` and two
+  provider test files only. The interaction door still takes
+  `X-External-Identity` directly from `Header()` and passes it to the gateway
+  (`packages/maistro-server/src/maistro_server/api/interactions.py:351-425`).
+  The shipped-app vector tests confirm matching claims can reveal/settle
+  without a provider session. Thus wrong-header refusal is not verified
+  recipient binding or resistance to a forwarded link with a forged claim.
+- Startup still wires `InMemoryInteractionInviteStore` at
+  `packages/maistro-server/src/maistro_server/main.py:798`. These shipped-app
+  HTTP tests use that same composition with lifespan disabled; they are not
+  deployed-system, real-provider or durable-invitation evidence.
+- The CI-exact preflight reports **BLOCKED, 8/9, missing=A9**. Its A2 marker
+  is A1's `ExternalHumanRecipient` docstring (`interaction.py:203`), not a
+  wired OIDC verification call. Source-marker counts do not prove acceptance.
+  Both strict modes exit 1; the re-admission trigger has not fired.
+
+### Executed validation
+
+All Python commands used `uv run`; command timeouts were 1200–1800 seconds.
+Logs live under `/home/dev/maistro/jobs/e1da64f81bb442dcac172a2fcec194aa/`.
+The complete focused battery was rerun after the test commit at candidate
+`0a12950c56bc2a4e005e3df0098191067bc8154e`; only this handoff Markdown was
+pending during that rerun. The subsequent handoff commit changes no executable
+code, tests, configuration or acceptance claims.
+PostgreSQL runs used this lane's existing `maistro_test_2724` database on the
+confirmed pgvector/pg18 container `maistro-test-2721-pg`, port 5434, never
+another lane's database. Database and tree migration heads both read `076`.
+No credentials are recorded here.
+
+| Command after `uv run` | Result / log |
+| --- | --- |
+| `sync --locked --extra dev` | PASS |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs` with `MAISTRO_TEST_PG_DSN` | **12 passed, zero skipped**, `check-pg-terminal-final.log` |
+| New nodes with job-local terminal-acceptance mutant | **2 failed, 1 passed** as required, `check-pg-terminal-mutation.log` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | **109 passed**, `check-certification-tests.log` |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | **954 passed**, 76 skipped, 4 xfailed, `check-durable-regression.log` |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | **80 passed**, `check-interaction-regression.log` |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | **31 passed**, `check-gateway-regression.log` |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | **74 passed**, 5154 deselected, `check-member-hitl.log` |
+| `pytest packages/hive-conductor/backend/tests/test_google_external_principal.py packages/hive-conductor/backend/tests/test_entra_oauth_wiring.py packages/hive-conductor/backend/tests/test_entra_product_wiring.py -x -q` | **83 passed**; mocked providers, not live certification, `check-provider-wiring.log` |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7861 files), `check-lint.log`, `check-format.log` |
+| `python scripts/check-suite-inventory.py` (CI exact, no args) | PASS — 21 suites, `check-inventory.log` |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` | PASS / PASS, `check-links.log`, `check-markers.log` |
+| `python scripts/check-test-duplicates.py` | PASS — zero byte-identical groups, `check-test-duplicates.log` |
+| `python scripts/check-external-interaction-certification.py` / `--require-admissible` / `--gate` | report exit 0 **BLOCKED**; strict exits **1 / 1**, `check-certification-{report,require-admissible,gate}.log` |
+
+### AC-by-AC disposition
+
+| Frozen criterion | Evidence and remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **PARTIAL / BLOCKED.** 109 certification nodes and 12 real-PG settlement nodes execute successfully. Provider service tests are mocked; invitation durability, verified-recipient binding and shipped end-to-end independent-branch progress remain **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **PARTIAL / BLOCKED.** Existing HTTP refusal vectors pass; new real-PG typed-contract tests prove cancellation/timeout refusal at the canonical library seam. Weak-factor enforcement, exact-payload signing and HTTP-to-canonical cancellation remain **UNVERIFIED**, not certified by a raw identity-header comparison or a body-retargeting refusal. |
+| AC3: preserve internal HITL regression | **VERIFIED for executed regression coverage:** 954 durable-run, 74 member-HITL and 80 interaction/approval-pin/fail-closed nodes pass. Skips, xfails and deselections are excluded from positive evidence. |
+| AC4: publish exact SHA and CI/UAT evidence | Candidate **`0a12950c56bc2a4e005e3df0098191067bc8154e`**, local commands/logs above. Hosted CI/UAT, deployed email, live Entra/Google verification and UI/signing lifecycle remain **UNVERIFIED**; no remote execution or fabricated evidence. |
+| Definition of done | **BLOCKED.** Executable positive/negative coverage improved, but production composition is incomplete. `Goal -> Graph -> Run -> NodeRun -> Attempt` and the existing authorization path are unchanged. No claim of merged-production certification. |
+
+Read accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72,
+090726-9a4e and 120326-b51e in full. ADR-059 (including its A2 amendment)
+and new ADR-120826-b7f4 remain **Proposed**. Reconciliation: A1's typed audience
+is not identity/authorization evidence; operator-supplied authorization here
+cannot replace provider verification or the accepted canonical settlement rule.
+Slice 7 grants A10 no feature scope, so this lane does not implement the missing
+upstream identity, invitation or Workspace-management paths.
+
+Next: re-admit at a resolved candidate only after strict admissibility **and**
+actual verified-principal/durable-invitation/HTTP-to-canonical wiring are
+available, then run shipped real-PG/provider positive/adversarial lifecycle and
+publish exact-head CI/UAT evidence. Progress: checked 1, certification done 0,
+skipped 0, unexpected errors 0; independently useful test increment committed.
+
+## Previous handoff (preserved): candidate 1097f7f335610c4e07027fa97255bb8712354752 (job 91a92513ee07458d8a4876c57a190e85)
 
 ### Why this round merged develop again and what changed
 
