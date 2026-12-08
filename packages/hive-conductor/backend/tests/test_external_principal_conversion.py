@@ -2,21 +2,19 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 import stores
 from config import OAuthProviderSettings, Settings, get_settings
-from fastapi import HTTPException, Request
+from fastapi import Request
 from fastapi.testclient import TestClient
 from main import app
 from models.schemas import HiveAccount
-from services.oauth_login import OAuthLoginService, OAuthLoginDenied
+from services.oauth_login import OAuthLoginDenied, OAuthLoginResult, OAuthLoginService
 
-from maistro.auth.oauth import OAuthExchange, OAuthIdentity, OAuthToken
+from maistro.auth.oauth import OAuthIdentity
 
 _PROVIDER = "test"
 _PROVIDER_BASE = "https://idp.example.test"
@@ -146,7 +144,7 @@ class TestConvertExternalPrincipal:
 
         # Verify identity link was created
         found = False
-        for key, record in stores.oauth_identity_links.items():
+        for _key, record in stores.oauth_identity_links.items():
             if isinstance(record, dict) and record.get("subject") == _SUBJECT:
                 assert record["local_user_id"] == result.user.id
                 found = True
@@ -266,7 +264,6 @@ class TestConvertEndpoint:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """POST /v1/auth/oauth/{provider}/convert creates account and issues session."""
-        from services.oauth_login import get_oauth_login_service
 
         async def mock_convert(self, *, provider: str, subject: str, identity: OAuthIdentity):
             user = HiveAccount(
@@ -327,7 +324,6 @@ class TestConvertEndpoint:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Conversion endpoint returns appropriate error on failure."""
-        from services.oauth_login import get_oauth_login_service
 
         async def mock_convert(self, *, provider: str, subject: str, identity: OAuthIdentity):
             raise OAuthLoginDenied(
@@ -352,7 +348,6 @@ class TestConvertEndpoint:
 
     def test_convert_endpoint_throttles_attempts(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Conversion endpoint throttles excessive attempts."""
-        from services.oauth_login import get_oauth_login_service
         from maistro.security.auth_throttle import AuthThrottle
 
         async def mock_convert(self, *, provider: str, subject: str, identity: OAuthIdentity):
@@ -392,7 +387,6 @@ class TestOAuthCallbackReturnsSubjectForUnlinkedIdentity:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Failed OAuth callback for unlinked identity includes subject in response."""
-        from services.oauth_login import get_oauth_login_service
 
         async def mock_authenticate(
             self, *, provider: str, code: str, state: str, browser_state: str | None
@@ -423,7 +417,6 @@ class TestOAuthCallbackReturnsSubjectForUnlinkedIdentity:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Other OAuth failures don't include subject in response."""
-        from services.oauth_login import get_oauth_login_service
 
         async def mock_authenticate(
             self, *, provider: str, code: str, state: str, browser_state: str | None
