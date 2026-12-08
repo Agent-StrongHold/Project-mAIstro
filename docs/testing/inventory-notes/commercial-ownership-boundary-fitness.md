@@ -23,6 +23,13 @@ Nothing parametrizes these over backends, so the delta is exactly four node IDs.
 is already wired: `quality.yml` Pillar 7 runs `pytest packages/maistro-core/tests/fitness`
 with `--timeout=30`, and the whole directory passes in ~17s locally (51 cases).
 
+Each case also carries `@pytest.mark.contract("boundary")` plus `@pytest.mark.scope("unit")`, so
+ADR-032's cross-check has real evidence behind ADR-120826-2711's `contracts:` declaration
+(`scripts/check-contract-markers.py` fails a declared kind no listed test marks). Markers add no
+node IDs: the delta stays +4. The record deliberately declares `boundary` and `behavioral` only —
+`behavioral` from the already-marked `test_coin_ledger_conformance.py`, and **not** `cross-service`,
+because no runnable engine-side test exercises the cross-repo edge (Stronghold's suite does).
+
 Out of scope: these are engine-side boundary checks only. Stronghold's commercial ledger,
 trial grants, attribution and settlement live in the sibling repo, so the money-side terms
 of ADR-120826-2711 (sole source of truth, reversal reconciliation, billing-event

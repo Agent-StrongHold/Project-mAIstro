@@ -21,7 +21,7 @@ blocks: []
 blocked-by: []
 contracts:
   - boundary
-  - cross-service
+  - behavioral
 tests:
   - packages/maistro-core/tests/agents/test_coin_ledger_conformance.py
   - packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py
@@ -89,7 +89,7 @@ becomes a second money store.
 | #2715 B2 trial entitlements | Stronghold (grant, expiry, settlement) | canonical unit-of-work identity for server-generated idempotency keys; unchanged admission | Stronghold service, engine-side conformance only |
 | #2716 B4 tenant branding / promotion policy | Stronghold (tenant configuration surface) | engine never branches on promotional or entitlement state | Stronghold; engine carries no branding authority |
 | #2717 B5 referral attribution | Stronghold stores commercial provenance | engine emits the canonical interaction evidence; attribution keys are server-generated, never client-supplied | Stronghold store, engine evidence contract |
-| #2718 B6 paid-month qualification | Stronghold's authoritative billing events | engine does not derive qualification and never reads it in an execution path | Stronghold |
+| #2718 B6 paid-month qualification | Stronghold's authoritative billing events, and Stronghold's qualification/settlement record | engine may host the deterministic evaluation contract over provider events, storing nothing (`referral/qualification.py`) | Stronghold authority + engine-side evaluator contract, see "M7 work already merged" below |
 | #2723 B7 ledger settlement | Stronghold's **one** commercial ledger | `CoinLedger`-shaped contract + conformance suite; the provider-quota ledger stays distinct (#718) | Stronghold implementation, engine-side conformance suite |
 | #2725 B3 post-resolution adoption | nobody — adoption is product behavior, not money | canonical Goal/Run evidence | engine repo, no commercial import |
 | #2726 B8 funnel and certification | Stronghold owns the money facts of the funnel | engine supplies privacy-safe evidence references, not transcripts | both: Stronghold reporting source, engine instrumentation |
@@ -125,6 +125,59 @@ Pillar 7 runs as a blocking gate:
   `quota/recorder.py:75` (`CanonicalInvocationUsageRecorder`, #718) and bucketed by
   `quota/billing.py:1`, whose "billing cycle" is a time bucket for provider spend — not money state.
   Decision 4's "distinct surface" is a naming clarification over code that is already distinct.
+
+### Contract kinds declared, and why `cross-service` is not one of them
+
+ADR-032 makes a front-matter `contracts:` entry a claim `scripts/check-contract-markers.py` checks:
+every declared kind must be marked on a runnable test in the record's `tests:` list. This record
+declares `boundary` and `behavioral` because both are evidenced here —
+`test_commercial_ownership_boundary.py` carries `@pytest.mark.contract("boundary")` on its four
+cases (the execution spine stays commercial-free, and no concrete money ledger ships in this repo),
+and the `tests:` list's other entry, `test_coin_ledger_conformance.py`, carries
+`@pytest.mark.contract("behavioral")` over the charge-identity rules Decision 6 rests on.
+
+`cross-service` is deliberately **not** declared, even though the decision's subject is a
+service-to-service split. Per ADR-032, `cross-service` means a consumer-driven contract test —
+A2A or published-MCP edge, provider CI running against consumer contracts. No such test exists in
+this repository for the commercial seam: the engine's side is the protocol declaration plus
+adapter conformance, and the provider half (Stronghold's billing/trial/attribution/settlement
+counters) is exercised in the sibling repo's own suite. Claiming the kind here would be exactly the
+unevidenced marker ADR-032 exists to refuse. When a cross-repo conformance suite for commercial
+events lands — #2723 is the issue that would carry it — adding `cross-service` plus its marked test
+is the correct move, and the gate will require it.
+
+### M7 work already merged, read against this record
+
+This record was drafted while sibling lanes were landing, so it is checked against what merged
+rather than written against an empty tree. Two engine modules now exist that a careless reading of
+the matrix above would call contradictions. Neither is one, and both are covered by the executed
+boundary rather than by this paragraph:
+
+- **`maistro/referral/qualification.py`** (issue #2718, landed as PR #2736 / develop
+  `bc781574d7`) is a **pure evaluator** over
+  provider-supplied `BillingEvent` records — its own docstring names it "an evaluator, not an
+  authority", states it "owns no store, schedules no work, mints no identity", and cites #2711 as
+  the still-open ownership decision. It contains no money vocabulary at all
+  (`grep -c "balance|credit|invoice|coin"` over the module returns 0), and it defines no
+  `charge_usage` implementation, which `test_engine_ships_no_concrete_money_ledger` checks across
+  every `packages/*/src` tree — the new package included. So Decision 1's "one commercial ledger"
+  still holds: the durable qualification/settlement *record* and the billing authority stay
+  Stronghold's; what is engine-side is the deterministic derivation contract over evidence, the same
+  shape as the `CoinLedger` seam.
+- **`maistro/adoption`** (issue #2725, landed as PR #2735 / develop `8ac3789522`) models the
+  post-interaction receipt, the
+  explicit trial decision and consent-gated provisioning. Its `TrialOffer` "intentionally carries no
+  duration, credits or limits", deferring trial economics to #2709 and entitlements to #2715 — which
+  is exactly the matrix row for #2725 ("adoption is product behavior, not money") and Decision 3's
+  rule that a trial offer is optional and never gates the interaction.
+
+Where the two do move this record, it is a clarification rather than a reversal: the #2718 row says
+Stronghold owns the **authority and the record**, and the engine is allowed to host the deterministic
+**evaluation contract** over billing evidence — because that contract is what makes Stronghold's
+record reproducible, and the alternative (each side re-deriving the qualifying month) is the duplicate
+authority this record exists to prevent. The privacy and idempotency terms (Decisions 5–6) are
+unchanged, and no merged module reads commercial state in an execution or admission path: the spine
+scan in the fitness suite still reports nothing.
 
 ### Reconciliation of prior records
 

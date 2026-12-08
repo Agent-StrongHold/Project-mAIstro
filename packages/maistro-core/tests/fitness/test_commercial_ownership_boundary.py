@@ -25,12 +25,19 @@ of silently passing it.
 
 ``quality.yml`` Pillar 7 runs this directory as a blocking gate
 (``uv run pytest packages/maistro-core/tests/fitness``).
+
+The tests carry ``@pytest.mark.contract("boundary")`` so ADR-032's cross-check is real:
+``scripts/check-contract-markers.py`` requires every kind the record declares in
+``contracts:`` to be marked on a test in its ``tests:`` list, and these four are the
+record's boundary evidence.
 """
 
 from __future__ import annotations
 
 import ast
 from pathlib import Path
+
+import pytest
 
 _PACKAGES = Path(__file__).resolve().parents[4] / "packages"
 _CORE_SRC = _PACKAGES / "maistro-core" / "src" / "maistro"
@@ -115,6 +122,8 @@ def _coin_protocol_declarations(roots: list[Path]) -> list[Path]:
     return found
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_graph_runtime_imports_no_commercial_surface() -> None:
     """ADR-120826-2711 decision 2: no coin seam in graph execution or admission."""
     for package in _EXECUTION_ROOTS:
@@ -132,6 +141,8 @@ def test_graph_runtime_imports_no_commercial_surface() -> None:
     assert (_GRAPH / "executor.py").is_file(), "graph executor is not where the record says it is"
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_engine_ships_no_concrete_money_ledger() -> None:
     """ADR-120826-2711 decision 1: one commercial ledger, and it is not this repo's."""
     assert _COIN_PROTOCOL.is_file(), f"coin-ledger seam moved: {_COIN_PROTOCOL}"
@@ -153,6 +164,8 @@ def test_engine_ships_no_concrete_money_ledger() -> None:
     )
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_commercial_detector_catches_a_planted_graph_import(tmp_path: Path) -> None:
     """The graph scan fails on the regression it names, rather than being decorative."""
     (tmp_path / "trial_gate.py").write_text(
@@ -179,6 +192,8 @@ def test_commercial_detector_catches_a_planted_graph_import(tmp_path: Path) -> N
     assert any("charge_usage" in ref for ref in offenders["trial_gate.py"])
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
 def test_money_ledger_detector_catches_a_planted_implementation(tmp_path: Path) -> None:
     """A second ledger appearing in this repo is caught, not tolerated."""
     (tmp_path / "in_process_coin_ledger.py").write_text(
