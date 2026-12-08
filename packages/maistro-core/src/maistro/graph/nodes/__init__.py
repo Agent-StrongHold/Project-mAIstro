@@ -33,6 +33,7 @@ from .base import (
     ReplaySemantics,
     now_utc,
     pause_until,
+    register_pause_reason,
 )
 from .capability_effect import invoke_capability_effect
 
@@ -296,4 +297,5 @@ __all__ = [
     "now_utc",
     "pause_until",
     "register_node",
+    "register_pause_reason",
 ]
