@@ -156,3 +156,14 @@ class IdentityLinkStore(Protocol):
 - Multi-tenant / `org_id` identity mapping.
 - Group→permission mapping from IdP claims (deferred; permissions remain locally assigned).
 - Issuing audit-log session VCs (follow-up after ADR-024 implementation).
+
+## Amendment context (#2706, proposed, not shipped authority)
+
+For M3 external-interaction flows, OIDC verification may identify a **non-member
+external principal** without creating a Hive account, Workspace membership,
+admin, or normal member session. The verified identity key is provider-stable:
+Entra uses immutable `(tid, oid)`; Google uses immutable `(iss, sub)`. Email is
+mutable contact metadata and MUST NOT be used as identity key or recipient
+binding. Unknown verified identities receive only interaction-scoped access
+decisions bound to that stable key; account linking remains an explicit
+authenticated action.
