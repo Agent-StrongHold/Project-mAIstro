@@ -169,15 +169,27 @@ real durable executor (`run_durable_graph` /
   the park and reaches the join.
 
 Known residual (pre-existing, out of scope for the settlement seam): a
-*retryable* failure mixed with a pause in one frontier (`_fold_failures`)
-re-queues the retry without parking the paused sibling; the exhausted
-failure path terminalizes the Run and settles the paused sibling visibly
-(probed: run FAILED, wait CANCELLED). A retry requires an explicit node
-retries policy (`_visit_budget`), so the corner is policy-gated; recorded
-here so the work is not lost. Scoped out as before: typed external-interaction
-response + signed assurance (slices 1-2, #2705/#2706/#2712 open);
-atomic-settlement posture remains the ADR-082826-d9f5 continuation-first +
-spine-mirror + reconcile-backstop design.
+*retryable* failure mixed with a pause in one frontier (`_fold_failures`,
+`authoritative_fold.py`) re-queues the retry without parking the paused
+sibling — the paused node's pause entry is lost from the resulting durable
+state. End states (probed):
+
+- Without fan-in: the run gets stuck (`active_node_ids=()`, `pauses={}`)
+  after retries exhaust; terminalization raises `ValueError('cannot
+  terminalize a Graph Run while logical frontier work is owed')` at
+  `executor.py` because the deferred frontier still reports work owed from
+  the lost paused sibling's routed successors.
+- With fan-in: the exhausted-failure path terminalizes the Run (FAILED)
+  and the fan-in/join nodes are CANCELLED; the paused sibling has no pause
+  entry and is not visibly settled.
+
+A retry requires an explicit node retries policy (`max_attempts > 1`,
+gated by `_visit_budget` at `executor.py:596`); no shipped policy sets
+this, so the corner is policy-gated. Recorded here so the work is not
+lost. Scoped out as before: typed external-interaction response + signed
+assurance (slices 1-2, #2705/#2706/#2712 open); atomic-settlement
+posture remains the ADR-082826-d9f5 continuation-first + spine-mirror +
+reconcile-backstop design.
 
 Validation (live migrated PostgreSQL, dedicated pgvector/pg18 container,
 alembic head 075):
@@ -193,3 +205,27 @@ alembic head 075):
 - `ruff check .` / `ruff format --check .` — clean; `mypy --strict
   packages/maistro-core/src` — Success (882 files); vulture gate exit 0
   (1201 identities, no ledger amendment needed).
+
+## Repair round 3 (known-residual end-state documentation)
+
+Documentation-only repair addressing the prior verifier finding that the
+known residual's end state was omitted. No production or test code changed.
+
+The known residual section above now documents both probed end states
+(with-fan-in and without-fan-in) for the retryable-failure-mixed-with-pause
+corner case in `_fold_failures`, with exact file:line references to the
+`ValueError('cannot terminalize …')` at `executor.py:1341` and the
+`_visit_budget` gate at `executor.py:596`.
+
+Validation (live migrated PostgreSQL `maistro_test_2721`, pgvector/pg18
+container, alembic head 075):
+
+- `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py` — 8 passed.
+- `pytest packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py test_mixed_frontier_independence.py` — 88 passed.
+- `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/persistence/test_schedule_winner_crash.py` — 942 passed, 4 xfailed.
+- `pytest packages/maistro-core/tests/runs` — 2118 passed, 4 skipped.
+- `pytest packages/hive-conductor/backend/tests/test_hitl_door.py` — 28 passed.
+- `ruff check .` / `ruff format --check .` — clean.
+- `scripts/check-vulture-baseline.py` — 1201 identities, exit 0.
+- `scripts/check-suite-inventory.py` — 21 suite(s) match, 39879 unique.
+- `scripts/check-backlog-consistency.py` — OK.
