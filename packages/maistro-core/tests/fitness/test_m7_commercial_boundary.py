@@ -1,0 +1,372 @@
+"""Architecture fitness: the graph runtime may not know what a trial or a reward is.
+
+Epic #2704's closing criterion — "no commercial dependencies in graph runtime;
+deploy external interaction capability independently" — and the D4 commercial
+ownership record `ADR-120826-9a71` turn that sentence into a boundary this file
+executes. Two halves, both structural:
+
+1. **The graph layer names no commercial surface.** `maistro.graph` (the
+   canonical `Goal -> Graph -> Run -> NodeRun -> Attempt` runtime) must not
+   import or reference the coin ledger protocol, and must not mint trial,
+   referral, reward, subscription or entitlement identities of its own.
+   Charging is the agent/ledger seam's job (`ADR-100826-c0e1`: the billable unit
+   is the canonical Run, and `Agent._record_outcome` hands the ledger its
+   idempotency key); graph nodes schedule work, they do not price it.
+2. **No slice may bank a value that only an owner decision may set.** Trial
+   terms, credit amounts and reward amounts are the open parameters of
+   #2708/#2709/#2710/#2711. Production code that binds one to a literal has
+   guessed on the owner's behalf, which is exactly what the epic forbids.
+
+Why a token list and not a keyword scan. The graph runtime is already dense with
+words that read as commercial but are execution vocabulary, and they were found
+by AST-probing the shipped tree rather than assumed: ``settle_hitl_record``,
+``HitlSettlementError`` and ``TERMINAL_SETTLE_QUIET_PERIOD``
+(`graph/durable_runs/canonical_store.py`) settle *Runs*; ``WorkspaceMembershipCheck``
+settles *tenancy*; ``PromotionScope`` / ``to_promotion_candidate``
+(`graph/editing.py`) promote *learnings*; ``PlanOutput`` plans *work*. A keyword
+scanner would fire on all of them, so the ratchet would be disabled inside a
+week and the constraint would be prose again. The commercial tokens below were
+each checked to have zero occurrences in `maistro/graph/**` at the time of
+writing, and `test_execution_vocabulary_is_not_commercial` pins that separation
+against a planted graph module written in the honest execution voice.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+_REPO_ROOT = Path(__file__).resolve().parents[4]
+_PACKAGES = _REPO_ROOT / "packages"
+_GRAPH_SRC = _PACKAGES / "maistro-core" / "src" / "maistro" / "graph"
+
+#: Modules that are, or would be, a commercial charge/entitlement surface.
+#: ``maistro.protocols.coins`` exists today (the #827 coin-ledger protocol); the
+#: rest are the names an M7 implementation slice would naturally reach for, and
+#: `ADR-120826-9a71` says the state behind them lives in Stronghold, so nothing
+#: in this repo may import them from the execution runtime even after they exist.
+_COMMERCIAL_MODULES: frozenset[str] = frozenset(
+    {
+        "maistro.protocols.coins",
+        "maistro.billing",
+        "maistro.commercial",
+        "maistro.entitlements",
+        "maistro.referrals",
+        "maistro.trials",
+    }
+)
+
+#: Whole-word identifier tokens that denote the commercial surface. Deliberately
+#: excludes the execution words enumerated in the module docstring.
+_COMMERCIAL_TOKENS: frozenset[str] = frozenset(
+    {
+        "charge",
+        "chargeback",
+        "coin",
+        "coins",
+        "billing",
+        "coupon",
+        "credit",
+        "credits",
+        "currency",
+        "entitlement",
+        "entitlements",
+        "invoice",
+        "paid",
+        "pricing",
+        "promo",
+        "referral",
+        "referrals",
+        "reward",
+        "rewards",
+        "subscription",
+        "subscriptions",
+        "trial",
+        "trials",
+    }
+)
+
+_WORD_SPLIT = re.compile(r"[_\-\.]+")
+_CAMEL_WORDS = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z][a-z]*|[a-z]+|\d+")
+
+
+def _iter_python_files(root: Path) -> list[Path]:
+    return [p for p in sorted(root.rglob("*.py")) if "__pycache__" not in p.parts]
+
+
+def _tokens(name: str) -> set[str]:
+    """Commercial-word tokens carried by an identifier, in lower case."""
+    lowered = name.lower()
+    words = set(_WORD_SPLIT.split(lowered))
+    words |= {w.lower() for w in _CAMEL_WORDS.findall(name) if not w.isdigit()}
+    return {w for w in words if w}
+
+
+def _declared_names(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, name) for every identifier the module *declares or references*.
+
+    Docstrings and comments are excluded by construction: only AST nodes carry
+    names here, so prose about the commercial ledger cannot trip the ratchet —
+    and cannot hide behind it either, because an import or attribute access is
+    always a node.
+    """
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            found.append((node.lineno, node.name))
+        elif isinstance(node, ast.Name):
+            found.append((node.lineno, node.id))
+        elif isinstance(node, ast.Attribute):
+            found.append((node.lineno, node.attr))
+        elif isinstance(node, ast.arg) or (isinstance(node, ast.keyword) and node.arg):
+            found.append((node.lineno, node.arg))
+        elif isinstance(node, ast.alias):
+            found.append((node.lineno, node.asname or node.name))
+    return found
+
+
+def _imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
+    """(line, dotted module) for every import statement in ``tree``.
+
+    ``from maistro.protocols import coins`` is reported as
+    ``maistro.protocols.coins`` because that spelling reaches the same module at
+    runtime; leaving it out would make the ratchet skippable by reformatting one
+    line.
+    """
+    imported: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.append((node.lineno, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            for alias in node.names:
+                imported.append((node.lineno, f"{module}.{alias.name}" if module else alias.name))
+            if module:
+                imported.append((node.lineno, module))
+    return imported
+
+
+def _commercial_violations(path: Path) -> list[str]:
+    """Commercial imports or commercial identifiers ``path`` introduces."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    findings: list[str] = []
+    for lineno, module in _imported_modules(tree):
+        for commercial in sorted(_COMMERCIAL_MODULES):
+            if module == commercial or module.startswith(f"{commercial}."):
+                findings.append(f"{path.name}:{lineno}: imports commercial module {module}")
+                break
+    for lineno, name in _declared_names(tree):
+        hit = sorted(_tokens(name) & _COMMERCIAL_TOKENS)
+        if hit:
+            findings.append(f"{path.name}:{lineno}: names commercial concept {name!r} ({hit[0]})")
+    return findings
+
+
+def _production_roots() -> list[Path]:
+    """Every shipped Python root: library ``src`` trees plus the reference app.
+
+    Tests, generated and vendored trees are excluded — the ratchet governs
+    production behavior, and a test that names a referral to *refute* it must
+    stay possible.
+    """
+    roots: list[Path] = []
+    for package in sorted(_PACKAGES.iterdir()):
+        if not package.is_dir():
+            continue
+        for candidate in (package / "src", package / "backend"):
+            if candidate.is_dir():
+                roots.append(candidate)
+    return roots
+
+
+def _iter_production_files() -> list[Path]:
+    skip = {"__pycache__", "node_modules", "third_party", ".venv", "migrations", "alembic", "tests"}
+    files: list[Path] = []
+    for root in _production_roots():
+        for path in root.rglob("*.py"):
+            if skip & set(path.parts):
+                continue
+            files.append(path)
+    return sorted(files)
+
+
+#: Names that may only exist as owner-ratified policy values, never as a value
+#: bound in code. Deliberately narrow: ``GAUNTLET_TRIAL_PURPOSE``
+#: (memory/learnings/gauntlet.py) is a learning-gauntlet marker, not a trial
+#: term, and ``TIER_*`` names memory weights — both must keep compiling.
+_DECISION_GATED_NAME = re.compile(
+    r"(?:^|_)(?:"
+    r"TRIAL_(?:DAYS|TERM|DURATION|PERIOD|CREDITS|LIMITS?|ALLOWANCE)"
+    r"|COMPLIMENTARY_\w*"
+    r"|FREE_(?:CREDITS|COINS|TRIAL)\w*"
+    r"|(?:REFERRAL|REWARD|CREDIT|PROMO|TRIAL)_(?:AMOUNT|VALUE|CREDITS|COINS|CAP|CEILING)"
+    r"|QUALIFYING_(?:PAID_)?(?:MONTHS|PERIOD)"
+    r")(?:$|_)"
+)
+
+#: A trial/referral *sentence* carrying a number: "14-day free trial",
+#: "$25 referral credit". Branding copy is a decision, not a constant.
+_DECISION_GATED_PHRASE = re.compile(
+    r"(?i)(?:\b(?:trial|referral|reward)\b.{0,40}\d+\s*[-/]?\s*(?:day|days|credit|coins|usd|\$))"
+    r"|(?:\d+\s*[-/]?\s*(?:day|days|credit|coins)s?.{0,40}\b(?:trial|referral|reward)\b)"
+)
+
+
+def _gated_value_violations(path: Path) -> list[str]:
+    """Decision-gated constants bound to literals in ``path``."""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    findings: list[str] = []
+    for node in ast.walk(tree):
+        targets: list[str] = []
+        if isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            value = node.value
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            targets = [node.target.id]
+            value = node.value
+        else:
+            continue
+        if not isinstance(value, ast.Constant):
+            # A config/env read is the *required* shape (ADR-120826-9a72): this
+            # ratchet bans banked values, not parameter names.
+            continue
+        for name in targets:
+            if _DECISION_GATED_NAME.search(name.upper()):
+                findings.append(f"{path.name}:{node.lineno}: binds owner-set {name} to a literal")
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and _DECISION_GATED_PHRASE.search(node.value)
+        ):
+            findings.append(
+                f"{path.name}:{node.lineno}: hard-codes a trial/reward figure in {node.value[:60]!r}"
+            )
+    return findings
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_graph_runtime_exists() -> None:
+    """The guarded surface is really there, so the ratchet cannot pass vacuously."""
+    assert _GRAPH_SRC.is_dir(), f"expected graph runtime source at {_GRAPH_SRC}"
+    assert len(_iter_python_files(_GRAPH_SRC)) > 40, "graph runtime unexpectedly small; scope drift"
+    assert _production_roots(), "no production source roots discovered"
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_graph_runtime_has_no_commercial_dependency() -> None:
+    """`ADR-120826-9a71` / epic #2704: no commercial dependency in graph runtime."""
+    violations = [v for py in _iter_python_files(_GRAPH_SRC) for v in _commercial_violations(py)]
+    assert not violations, "maistro.graph must carry no commercial surface:\n" + "\n".join(
+        sorted(violations)
+    )
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_no_decision_gated_commercial_values_are_banked_in_production() -> None:
+    """Slice 1 gate: no trial duration, credit amount or reward amount in shipped code.
+
+    The value behind every finding here belongs to an owner decision record
+    (#2708/#2709/#2710/#2711). Until that record is ratified the code must read
+    it from configuration at the D4 boundary, which this check permits.
+    """
+    files = _iter_production_files()
+    assert len(files) > 500, f"production scan looks too small ({len(files)} files): scope drift"
+    violations = [v for path in files for v in _gated_value_violations(path)]
+    assert not violations, (
+        "owner-decided commercial values must not be banked in code:\n"
+        + "\n".join(sorted(violations))
+    )
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_fitness_detector_catches_a_planted_commercial_dependency(tmp_path: Path) -> None:
+    """The detector fails on the regression it names, in each spelling it must see."""
+    planted = tmp_path / "graph"
+    planted.mkdir()
+    (planted / "module_import.py").write_text(
+        "from maistro.protocols.coins import CoinLedger\n\n"
+        "def wire(ledger: CoinLedger) -> None:  # coin ledger inside a graph node\n"
+        "    ledger.charge_usage(charge_key='run-1')\n",
+        encoding="utf-8",
+    )
+    (planted / "attribute_import.py").write_text(
+        "from maistro.protocols import coins\n\n"
+        "def total(c: coins.CoinLedger) -> int:\n"
+        "    return 0\n",
+        encoding="utf-8",
+    )
+    (planted / "minted_state.py").write_text(
+        "class ReferralAttribution:\n"
+        "    def __init__(self, referral_id: str, reward_amount: int) -> None:\n"
+        "        self.trial_days = 14\n"
+        "        self.referral_id = referral_id\n",
+        encoding="utf-8",
+    )
+    findings = [v for py in sorted(planted.rglob("*.py")) for v in _commercial_violations(py)]
+    assert any("imports commercial module maistro.protocols.coins" in v for v in findings), findings
+    assert any("names commercial concept 'ReferralAttribution'" in v for v in findings), findings
+    assert any("names commercial concept 'reward_amount'" in v for v in findings), findings
+    assert any("names commercial concept 'trial_days'" in v for v in findings), findings
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_execution_vocabulary_is_not_commercial(tmp_path: Path) -> None:
+    """Honest graph code must not trip the ratchet — otherwise the gate is prose.
+
+    Every identifier here exists in the shipped graph runtime under a different
+    meaning (Run settlement, Workspace membership, learning promotion, plan
+    nodes), and the module docstring is deliberately full of commercial words to
+    prove prose is not scanned.
+    """
+    planted = tmp_path / "graph"
+    planted.mkdir()
+    (planted / "innocent.py").write_text(
+        '"""Settle the Run, promote a learning, and bill nothing.\n\n'
+        "A referral, trial or reward must never be introduced here; this docstring\n"
+        'names them on purpose to prove prose is not a finding.\n"""\n'
+        "from maistro.graph.durable_runs import canonical_store\n\n"
+        "class WorkspaceMembershipCheck:\n"
+        "    pass\n\n"
+        "class PlanOutput:\n"
+        "    pass\n\n"
+        "def to_promotion_candidate(node_run, plan: PlanOutput) -> object:\n"
+        "    return canonical_store.settle_hitl_record(node_run)\n",
+        encoding="utf-8",
+    )
+    findings = _commercial_violations(planted / "innocent.py")
+    assert not findings, f"false positives on execution vocabulary: {findings}"
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("unit")
+def test_gated_value_detector_separates_literals_from_configuration(
+    tmp_path: Path,
+) -> None:
+    """A banked literal fails; the same name read from config is the required shape."""
+    offender = tmp_path / "offender.py"
+    offender.write_text(
+        'TRIAL_DAYS: int = 14\nREFERRAL_REWARD_CREDITS = 2500\nCOPY = "14-day free trial"\n',
+        encoding="utf-8",
+    )
+    configured = tmp_path / "configured.py"
+    configured.write_text(
+        "from maistro.config import settings\n\n"
+        "TRIAL_DAYS: int = settings.trial_days\n"
+        "GAUNTLET_TRIAL_PURPOSE = 'learning-gauntlet-trial'\n"
+        "TIER_WEIGHTS = {'core': 0.4, 'episodic': 0.3}\n"
+        "HYPOTHESIS = 'a trial of three candidates, unrelated to billing'\n",
+        encoding="utf-8",
+    )
+    findings = _gated_value_violations(offender)
+    assert len(findings) == 3, findings
+    assert _gated_value_violations(configured) == [], _gated_value_violations(configured)
