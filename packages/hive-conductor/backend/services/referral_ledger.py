@@ -43,7 +43,9 @@ Invariants
 4. **One reward per referred customer.** A ``referee_id`` claim is taken with
    the same insert-once primitive before the settlement is written, so a
    second referrer (or a second qualifying event) cannot earn from the same
-   customer; a replay of the original attribution reuses its own claim.
+   customer; a replay of the original attribution reuses its own claim. The
+   claim is taken only after the reward policy has resolved a payable
+   credit, so a failed resolution records nothing (invariant 6).
 5. **Self-referral refused.** ``referrer_id == referee_id`` raises before any
    store is touched (ADR-120826-5aba).
 6. **No banked amount.** The credit is resolved by the configured reward
@@ -53,6 +55,10 @@ Invariants
    ``(settlement_id, reversal_event_id)``: a replayed refund webhook returns
    the original receipt, and a *different* reversal event against an already
    reversed settlement is refused — no second correction identity (AC2).
+   The already-reversed decision is a durable insert-once pointer keyed by
+   ``settlement_id``, not a scan of cached reversal rows, so two store
+   instances over one backend (a second worker warm-booted after the first
+   reversal) cannot each append a correction and double-debit the balance.
 """
 
 from __future__ import annotations
@@ -88,6 +94,11 @@ reversals: JsonStore = register_json_store(JsonStore("referral_reversals"))
 
 #: referee_id -> charge_key (one reward per referred customer)
 _referee_claims: JsonStore = register_json_store(JsonStore("referral_referee_claims"))
+
+#: settlement_id -> reversal_key (one correction identity per settlement)
+_settlement_reversal: JsonStore = register_json_store(
+    JsonStore("referral_settlement_reversal_pointers")
+)
 
 #: Per-key asyncio locks; they only avoid redundant reward-policy reads. The
 #: exactly-once guarantee is the store's insert-once decision (invariant 3).
@@ -253,15 +264,10 @@ async def settle_referral_credit(
         if existing is not None:
             return existing, False
 
-        # One reward per referred customer: take the claim insert-once. A
-        # replay of this attribution finds its own claim; anybody else's is
-        # a second reward for the same customer and is refused.
-        claimed = _referee_claims.put_if_absent(referee_id, key)
-        if not claimed:
-            winner = _referee_claims.get(referee_id)
-            if winner != key:
-                raise AlreadyRewardedError(referee_id, str(winner))
-
+        # Resolve the reward policy BEFORE any durable state is claimed: an
+        # unconfigured policy or a forfeited reward must record nothing
+        # (invariant 6) — a claim written here would outlive the failure and
+        # permanently block the referred customer's reward.
         if policy is None:
             raise RewardPolicyUnconfiguredError(
                 "no reward policy configured: referral credit amount cannot be resolved"
@@ -272,6 +278,15 @@ async def settle_referral_credit(
                 f"reward policy resolved no credit for referrer {referrer_id} "
                 f"({credit_minor} {currency}); reward forfeited"
             )
+
+        # One reward per referred customer: take the claim insert-once. A
+        # replay of this attribution finds its own claim; anybody else's is
+        # a second reward for the same customer and is refused.
+        claimed = _referee_claims.put_if_absent(referee_id, key)
+        if not claimed:
+            winner = _referee_claims.get(referee_id)
+            if winner != key:
+                raise AlreadyRewardedError(referee_id, str(winner))
 
         record = SettlementRecord(
             charge_key=key,
@@ -335,6 +350,11 @@ async def reverse_settlement(
         if existing_doc is not None:
             return ReversalRecord.model_validate(existing_doc), False
 
+        # A cached scan also catches a legacy pre-pointer reversal that is
+        # already visible locally, but it is NOT the decision: cache-only
+        # ``values()`` is blind to rows another store instance wrote, so two
+        # workers over one backend could each pass it. The decision is the
+        # insert-once pointer below, which the durable backend adjudicates.
         prior = [
             ReversalRecord.model_validate(doc)
             for doc in reversals.values()
@@ -342,6 +362,18 @@ async def reverse_settlement(
         ]
         if prior:
             raise DuplicateReversalError(settlement_id, prior[0].reversal_key)
+
+        # One correction identity per settlement, claimed insert-once before
+        # the receipt is written. A replay of the winning reversal event —
+        # including one that crashed between pointer and receipt — finds its
+        # own pointer and finishes writing the receipt; a different reversal
+        # event is refused even when this cache has never seen the first
+        # reversal (invariant 7, AC2).
+        took = _settlement_reversal.put_if_absent(settlement_id, key)
+        if not took:
+            winner = _settlement_reversal.get(settlement_id)
+            if winner != key:
+                raise DuplicateReversalError(settlement_id, str(winner))
 
         record = ReversalRecord(
             reversal_key=key,
@@ -456,7 +488,7 @@ def get_reversals_for_referrer(referrer_id: str) -> list[ReversalRecord]:
 
 def reset_ledger() -> None:
     """Clear the in-process caches. Test-only; never call in production."""
-    for store in (settlements, reversals, _referee_claims):
+    for store in (settlements, reversals, _referee_claims, _settlement_reversal):
         for key in list(store.keys()):
             store.pop(key)
     _settle_locks.clear()

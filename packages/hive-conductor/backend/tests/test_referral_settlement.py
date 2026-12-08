@@ -122,6 +122,7 @@ def _bind_stores(monkeypatch: pytest.MonkeyPatch, backend: Any, *, reload: bool)
         ("settlements", "referral_settlements"),
         ("reversals", "referral_reversals"),
         ("_referee_claims", "referral_referee_claims"),
+        ("_settlement_reversal", "referral_settlement_reversal_pointers"),
     ):
         store = JsonStore(name, persisted=backend)
         if reload:
@@ -368,6 +369,28 @@ class TestRewardPolicy:
         assert len(referral_ledger.settlements) == 0
 
     @pytest.mark.asyncio
+    async def test_policy_failure_records_no_claim_so_a_corrected_attribution_can_win(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: the durable referee claim used to precede the policy
+        check, so an operator retrying with the policy wired (or a corrected
+        attribution) found the customer permanently blocked with zero
+        settlements — the docstring promised nothing is recorded."""
+        backend = _FakePersisted()
+        _bind_stores(monkeypatch, backend, reload=True)
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", None)
+        with pytest.raises(referral_ledger.RewardPolicyUnconfiguredError):
+            await _settle()
+        assert len(referral_ledger._referee_claims) == 0
+        assert backend.rows == {}
+
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy())
+        rec, inserted = await _settle(referrer_id="carol")
+        assert inserted is True
+        assert rec.referrer_id == "carol"
+        assert referral_ledger.get_settlements_for_referrer("carol") != []
+
+    @pytest.mark.asyncio
     async def test_zero_credit_is_a_forfeiture_not_a_settlement(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -375,6 +398,24 @@ class TestRewardPolicy:
         with pytest.raises(referral_ledger.RewardNotPayableError, match="forfeited"):
             await _settle()
         assert len(referral_ledger.settlements) == 0
+        assert len(referral_ledger._referee_claims) == 0
+
+    @pytest.mark.asyncio
+    async def test_zero_credit_forfeiture_records_no_claim(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression: a forfeited (zero-credit) resolution used to leave the
+        durable referee claim behind, blocking any later reward for that
+        customer."""
+        backend = _FakePersisted()
+        _bind_stores(monkeypatch, backend, reload=True)
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy(minor=0))
+        with pytest.raises(referral_ledger.RewardNotPayableError):
+            await _settle()
+        assert backend.rows == {}
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy())
+        _rec, inserted = await _settle()
+        assert inserted is True
 
     @pytest.mark.asyncio
     async def test_amount_comes_from_the_policy_not_from_code(
@@ -515,6 +556,84 @@ class TestReversalReconciliation:
                 settlement_id=rec.settlement_id, reversal_event_id="cb-2", reason="chargeback"
             )
         assert len(referral_ledger.reversals) == 1
+
+    @pytest.mark.asyncio
+    async def test_second_reversal_event_is_refused_across_a_warm_boot(
+        self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
+    ) -> None:
+        """Regression: the already-reversed decision used to scan cache-only
+        ``reversals.values()``. A second store instance warm-booted over the
+        same durable backend after the settlement but before the first
+        reversal saw neither row, passed the scan, and appended a second
+        correction — two durable debits, one settlement, a negative balance."""
+        backend = _FakePersisted()
+        _bind_stores(monkeypatch, backend, reload=True)
+        rec, _ = await _settle()
+
+        attrs = (
+            "settlements",
+            "reversals",
+            "_referee_claims",
+            "_settlement_reversal",
+        )
+        stores_a = tuple(getattr(referral_ledger, attr) for attr in attrs)
+
+        # Worker B warm-boots now: it reads the settlement but no reversal.
+        _bind_stores(monkeypatch, backend, reload=True)
+        stores_b = tuple(getattr(referral_ledger, attr) for attr in attrs)
+        assert len(referral_ledger.reversals) == 0
+
+        # Worker A reverses with cb-1; only A's cache and the backend know.
+        for attr, store in zip(attrs, stores_a, strict=True):
+            monkeypatch.setattr(referral_ledger, attr, store)
+        _rev, inserted = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+        )
+        assert inserted is True
+
+        # Worker B, whose cache predates that receipt, answers a different
+        # event: the durable pointer must refuse it, not double-reverse.
+        for attr, store in zip(attrs, stores_b, strict=True):
+            monkeypatch.setattr(referral_ledger, attr, store)
+        with pytest.raises(referral_ledger.DuplicateReversalError):
+            await referral_ledger.reverse_settlement(
+                settlement_id=rec.settlement_id, reversal_event_id="cb-2", reason="chargeback"
+            )
+
+        # Exactly one durable debit; a cold boot reconciles the balance to zero.
+        _bind_stores(monkeypatch, backend, reload=True)
+        rows = [key for (store, key) in backend.rows if store == "referral_reversals"]
+        assert len(rows) == 1
+        bal = referral_ledger.get_balance("alice")
+        assert (bal.total_settled_minor, bal.total_reversed_minor, bal.net_minor) == (
+            1250,
+            1250,
+            0,
+        )
+
+    @pytest.mark.asyncio
+    async def test_same_event_replay_completes_a_receipt_interrupted_before_write(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        """A crash between the pointer claim and the receipt write leaves the
+        correction identity taken but no receipt row; a replay of the same
+        reversal event must finish the receipt, and a different event stays
+        refused — the pointer decides the identity, not the receipt row."""
+        rec, _ = await _settle()
+        key = referral_ledger.reversal_key_for(rec.settlement_id, "cb-1")
+        assert referral_ledger._settlement_reversal.put_if_absent(rec.settlement_id, key)
+        assert len(referral_ledger.reversals) == 0  # crashed before the receipt
+
+        rev, inserted = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+        )
+        assert inserted is True
+        assert rev.reversal_key == key
+        assert len(referral_ledger.reversals) == 1
+        with pytest.raises(referral_ledger.DuplicateReversalError):
+            await referral_ledger.reverse_settlement(
+                settlement_id=rec.settlement_id, reversal_event_id="cb-2", reason="chargeback"
+            )
 
     @pytest.mark.asyncio
     async def test_unknown_settlement_raises(self) -> None:

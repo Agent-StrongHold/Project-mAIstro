@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +54
+  packages/hive-conductor/backend/tests: +58
 ---
-# 2723 Referral credit settlement exactly-once ledger (+54)
+# 2723 Referral credit settlement exactly-once ledger (+58)
 
 Issue #2723 (M7/B7) lands the engine-side settlement adapter for referral
 rewards: it consumes the B6 qualification contract
@@ -69,3 +69,34 @@ lock removed, restart replay minted a second reward, the "immutable" record
 was mutable, a flat reward amount was banked against the ratified D2 record,
 and the balance GETs were a cross-principal read. Each is closed by a case
 above and reproduced against the previous head before the rewrite.
+
+Repair round (head ce1effaf01): the independent review reproduced two
+durability violations, both closed here with a reproduction-first regression
+case each (+4 cases):
+
+- **Claim preceded the policy check**: `settle_referral_credit` took the
+  durable referee claim before resolving the reward policy, so an
+  unconfigured policy (the documented 503 path) or a zero-credit forfeiture
+  left a claim row that survived restarts and permanently blocked the
+  customer's reward — the corrected attribution was answered
+  `AlreadyRewardedError` with zero settlements ever recorded, contradicting
+  the docstring's "nothing is recorded" and invariant 6. The policy now
+  resolves before any durable state is claimed;
+  `test_policy_failure_records_no_claim_so_a_corrected_attribution_can_win`
+  and `test_zero_credit_forfeiture_records_no_claim` assert the backend is
+  empty after the failure and the corrected attribution settles.
+- **Cache-only already-reversed scan**: `reverse_settlement` decided
+  "already reversed" by scanning cache-only `reversals.values()`. A second
+  store instance warm-booted over one durable backend after the settlement
+  but before the first reversal saw neither row, passed the scan, and
+  appended a second correction (cb-1 + cb-2): two durable reversal rows,
+  `get_balance().net_minor == -1250` — contradicting invariant 7 and AC2
+  reconciliation. The decision is now a durable insert-once pointer keyed
+  by `settlement_id` (`referral_settlement_reversal_pointers`), which the
+  backend's conflict decision adjudicates across instances;
+  `test_second_reversal_event_is_refused_across_a_warm_boot` reproduces the
+  stale-cache double reversal and asserts one durable debit and a zero net
+  after a cold boot, and
+  `test_same_event_replay_completes_a_receipt_interrupted_before_write`
+  pins the crash-recovery path (pointer taken, receipt missing: the same
+  event finishes the receipt, a different event stays refused).
