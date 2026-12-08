@@ -1,4 +1,116 @@
-# Issue #2724 — repaired preflight, production certification still BLOCKED
+# Issue #2724 — production certification still BLOCKED
+
+## Current handoff: candidate cf912aa4b668a1ab83be918a21983f7169e93f38
+
+### Scope and decision
+
+Writer job `41593decbe424c5ab0b4d6e361f515dc` independently checked the frozen
+#2724 dispatch at the candidate above, against supplied base
+`1e8e74cefdccf5459adc4d85d4a4c2ec5a9ca664`. Both refs resolve locally. Initial
+worktree was clean; all prior implementation, tests, inventory notes and evidence
+are preserved. The supplied previous result reported **BLOCKED**, not a develop
+merge conflict. No remote fetch, integration, GitHub mutation or ledger edit was
+performed. This handoff changes only this document; no tests were added, so no
+inventory delta is needed.
+
+The job directory contained no driver `check-*.log` files at entry. The logs
+listed below were produced by this worker, not inherited verification. Repeated
+attempts were blocked on unavailable production prerequisites, not a defect that
+can be repaired by restarting A10 or implementing A1–A9 inside its exit gate.
+The slice plan explicitly gives A10 **no new feature scope**
+([slice 7](../planning/epic-2703-slices.md#slice-7--external-interaction-certification-p2)).
+No actual scoped code defect was established this round; no scanner, tests or
+gates were weakened to manufacture readiness.
+
+### Reachable production behavior checked independently
+
+- `uv run python scripts/check-external-interaction-certification.py --json`
+  reports **BLOCKED**, `admissible=false`, `certified=false`, 0 landed / 0 partial /
+  9 absent, at the exact candidate above. It inspected 1548 non-test sources and
+  640 combined composition/inventory route strings, with no import limitations.
+  These are preflight observations, **not** nine behavioral proofs of absence.
+- A separate import/OpenAPI observation, without using the gate's detectors,
+  resolved **149** maistro-server and **282** Hive paths. The exposed neighboring
+  surfaces are member HITL, registration invitations and normal OAuth login.
+  `packages/hive-conductor/backend/main.py:403-408` mounts those routers;
+  `services/hitl_authorization.py:125-128` requires Workspace membership;
+  `services/oauth_login.py:343-353` resolves/provisions a local user, and
+  `routes/auth.py:818` issues the normal session. They do not supply the required
+  no-account external-human path. Registration's `invitation_token` belongs to
+  `RegisterBody` (`routes/auth.py:177-185`), not an interaction invitation.
+- The initial broad observation asserted that no path contained `interaction`,
+  `/external` or `/ext/`; it **failed** on
+  `/v1/projects/webhooks/external-build`. Source inspection at
+  `packages/hive-conductor/backend/routes/projects.py:204-257` classified this
+  as a bearer-authenticated build-status callback updating deployment/project
+  rows, not an external-human reveal/answer route. The second observation keeps
+  that path visible with its classification instead of silently filtering it.
+  Both logs are retained. This was an overbroad diagnostic assertion, not a
+  production regression or a reason to change the certification scanner.
+- `routes/hitl.py:111-128` still obtains the canonical graph store and refuses
+  a missing spine. Internal tests exercise this existing member door and
+  durable settlement seams. Their compatibility/in-memory/SQLite fixtures
+  and skipped PG variants do **not** prove a deployed external lifecycle.
+
+The gate's default exit 0 means only that the empty closure claims remain honest.
+Both `--require-admissible` and `--gate` actually exited **1**. Absence of a target
+is a blocker, never a passing security-negative test.
+
+### Executed validation at the candidate
+
+Every Python/tool command used `uv run`; execution timeout was 1800 seconds.
+Logs reside in `/home/dev/maistro/jobs/41593decbe424c5ab0b4d6e361f515dc/`.
+
+| Command after `uv run` | Observed result | Local log |
+| --- | --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; BLOCKED, 0/9 landed | `check-certification-report.log` |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | expected exit 1 | `check-certification-require-admissible.log` |
+| `python scripts/check-external-interaction-certification.py --gate` | expected exit 1 | `check-certification-gate.log` |
+| Independent app imports/OpenAPI observation | initial broad assertion exit 1; classified observation exit 0, as explained above | `check-production-composition.log`, `check-production-composition-classified.log`; script `probe-production.py` |
+| `pytest tests/test_external_interaction_certification.py -x -q` | 85 passed | `check-preflight-tests.log` |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -x -q` | 139 passed | `check-ci-wiring-tests.log` |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 858 passed, 76 skipped, 4 xfailed | `check-durable-runs.log` |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 74 passed, 5075 deselected | `check-hitl-door.log` |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | 39 passed | `check-approval-pin.log` |
+| `ruff check .` | PASS | `check-lint.log` |
+| `ruff format --check .` | PASS, 7793 files | `check-format.log` |
+| `python scripts/check-suite-inventory.py --suite tests/` | PASS, 7437 nodes, no duplicate evidence | `check-inventory.log` |
+| `python scripts/check-merge-markers.py` | PASS | `check-markers.log` |
+| `python scripts/check-doc-links.py` | PASS | `check-links.log` |
+
+### Acceptance disposition and re-admission boundary
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account required; independent branches progress; restart/replay/race; revoked/forwarded links fail safely | **UNVERIFIED / BLOCKED.** Production observation and strict preflight refusal above show no external-human target to exercise. No real-PG/provider positive lifecycle or invitation negatives executed. |
+| AC2: cross-tenant, weak factor, changed payload, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED.** No external gateway/UI/settlement target. Passing internal HITL negatives and synthetic preflight tests are not external security certification. |
+| AC3: preserve internal HITL regression | **VERIFIED for the executed internal regressions:** durable-run, member HITL, #2405 durable-admission pin and fail-closed verdict tests passed as above. Skips/xfails are excluded from positive evidence. No execution/auth implementation changed. |
+| AC4: publish exact SHA and CI/UAT evidence | Exact locally tested SHA published above; **UNVERIFIED** for hosted CI/UAT, deployed email and Entra/Google provider certification. Local logs are not hosted checks or UAT. |
+| Definition of done: merged production path, AC-by-AC positive/negative tests at candidate SHA, canonical authority, no M1 expansion | **BLOCKED.** No external production lifecycle available to certify. No scheduler, Run/Goal store, event, approval or authorization authority added by this documentation handoff. |
+
+Read accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e and
+120326-b51e in full. They preserve `Goal -> Graph -> Run -> NodeRun -> Attempt`,
+one serialized answer/timeout/cancel owner, exact-effect approval evidence and
+presentation-only UI composition. ADR-059 was also inspected: its actual file is
+`ADR-059-oauth2-user-authentication.md` and its front matter is **Proposed**,
+not Accepted; it is context, not authority overriding the accepted records.
+The inferred filename `ADR-059-federated-authentication.md` was not found and
+was skipped before locating the actual file.
+
+**Next:** re-admit A10 only once the A1–A9 production composition is available
+at a resolved candidate, then execute the complete positive/adversarial matrix
+through real PostgreSQL and both provider environments (or documented live
+certification), and attach exact-head CI/UAT evidence. Do not dispatch another
+unchanged-head retry expecting a different certification result. No database or
+provider run was fabricated to cover missing wiring.
+
+Progress: checked 1 issue; certification done 0; skipped 0 issues; one diagnostic
+assertion failure classified, no unresolved validation errors; next action is
+upstream prerequisite composition, not a broader A10 implementation.
+
+---
+
+## Historical repair round (preserved)
 
 ## Frozen scope and salvage
 
