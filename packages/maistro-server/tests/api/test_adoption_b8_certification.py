@@ -164,6 +164,70 @@ def test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month(
     assert client.get(f"/v1/adoption/receipts/{token}").json() == receipt.json()
 
 
+@pytest.mark.scope("integration")
+@pytest.mark.contract("behavioral")
+@pytest.mark.parametrize(
+    "fresh_worker",
+    [
+        pytest.param(False, id="same-worker"),
+        pytest.param(
+            True,
+            id="fresh-worker",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=AssertionError,
+                reason=(
+                    "AC2 HTTP replay: api/adoption.py wires process-local decision storage. "
+                    "After the same settlement is registered on a fresh worker, replaying "
+                    "the same acceptance provisions twice and emits two trial_accepted "
+                    "facts despite one deterministic decision_id. Durable composition "
+                    "belongs to #2725/#2714; exactly-once settlement remains #2723. "
+                    "Remove this marker when the default HTTP wiring converges."
+                ),
+            ),
+        ),
+    ],
+)
+def test_ac2_http_acceptance_replay_counts_one_conversion_across_workers(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, fresh_worker: bool
+) -> None:
+    """Exercise default HTTP stores, not a test-injected durable decision adapter.
+
+    A new pair of module-global stores models another worker's isolated state;
+    this is not an actual process restart or a persistent-backend recovery test.
+    The settlement producer registers the same evidence on that worker before
+    the participant replays the acceptance capability. Only the provisioner
+    port is replaced; the service and logging sink are production dependencies.
+    """
+    provisioner = FakeProvisioner()
+    app.dependency_overrides[adoption.get_account_provisioner] = lambda: provisioner
+    token = _register(client, "stl-b8-worker-replay", "opt_in")
+    url = f"/v1/adoption/receipts/{token}/decision"
+
+    with capture_logs() as logs:
+        accepted = client.post(url, json=_accept_body())
+        assert accepted.status_code == 200, accepted.text
+        local_replay = client.post(url, json=_accept_body())
+        assert local_replay.status_code == 200, local_replay.text
+        assert local_replay.json() == accepted.json()
+        assert provisioner.calls == 1
+
+        if fresh_worker:
+            monkeypatch.setattr(adoption, "_settlements", adoption.InMemorySettlementIndex())
+            monkeypatch.setattr(adoption, "_decisions", adoption.InMemoryTrialDecisionStore())
+            assert _register(client, "stl-b8-worker-replay", "opt_in") == token
+
+        replayed = client.post(url, json=_accept_body())
+        assert replayed.status_code == 200, replayed.text
+        assert (
+            replayed.json()["decision"]["decision_id"] == accepted.json()["decision"]["decision_id"]
+        )
+
+    facts = [entry for entry in logs if entry.get("event") == "adoption.conversion"]
+    assert (provisioner.calls, [fact["stage"] for fact in facts]) == (1, ["trial_accepted"])
+    assert replayed.json() == accepted.json()
+
+
 @pytest.mark.scope("e2e")
 @pytest.mark.contract("behavioral")
 def test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance(

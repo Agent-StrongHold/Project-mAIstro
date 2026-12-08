@@ -1,8 +1,8 @@
 ---
-status: blocked — production E2E and realized economics unverified; duplicate provisioning reproduced
-candidate: be07d69c0bf7fa1a9fcfccce9e3d30b3855e4feb
+status: blocked — production E2E and realized economics unverified; duplicate provisioning and HTTP worker replay reproduced
+candidate: 3dd3584ff3a8aac64903265ef0d0a1ef2fbb454c
 issue: 2726
-round: 15
+round: 22
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -26,6 +26,41 @@ with no conversion facts before the repair and pass afterward, covering opt-in,
 opt-out and sequential decision replay. They do not claim concurrency or
 billing-to-credit coverage. The round-by-round history below is preserved as
 an audit trail, not current integration approval.
+
+## Round 22 — default HTTP worker replay exposes duplicate reporting
+
+Production code is unchanged from candidate
+`3dd3584ff3a8aac64903265ef0d0a1ef2fbb454c` (base `264f637d84`). The
+previous round's blocker was not a develop conflict: no sync/re-pin was needed.
+This round adds the deployment-composition half missing from the HTTP AC2
+coverage, rather than repeating a readiness-reference edit.
+
+`test_ac2_http_acceptance_replay_counts_one_conversion_across_workers`
+drives the real router, service and logging sink, overriding only the
+provisioner port. Its **same-worker** control passes: two acceptance replays
+return the exact original decision and produce one call / one conversion
+fact. Its **fresh-worker** parameter selects fresh instances of the default
+HTTP stores and registers the same settlement on that worker. Replaying the
+same capability and acceptance still has the same deterministic decision id,
+but produces **2 provisioner calls and 2 `trial_accepted` facts**. Before the
+strict xfail was added, the new cases executed as **1 failed, 1 passed**.
+The fresh-worker parameter alone is strict-xfailed; it is additional
+executable failure evidence, not acceptance or a waived production defect.
+
+This is an isolated-worker **object-state simulation**, not a subprocess
+restart or persistent-backend recovery test. The fake provisioner returns a
+fixed Workspace id; the test proves repeated calls/counts, not two persisted
+accounts or duplicate credits. It demonstrates the default process-local
+HTTP wiring gap separately from the three core pre-provision claim
+reproductions. Repair remains with the existing provisioning/decision and
+settlement authorities; this lane introduces no competing store or claim.
+
+Re-executed core adoption/referral plus five fitness suites: **140 passed,
+5 xfailed**. Server adoption suites: **21 passed, 1 xfailed**. The prior
+production-E2E, tenant-policy and realized-economics boundaries still apply.
+Full commands, unmasked failure evidence and inventory delta (+2 server
+parametrizations) are in
+[`inventory-notes/issue-2726-http-worker-replay.md`](inventory-notes/issue-2726-http-worker-replay.md).
 
 ## Round 14 — acceptance re-executed, evidence overclaims corrected
 
@@ -191,7 +226,7 @@ Executable evidence lives in:
 | # | Criterion | Status at this branch tip | Executable evidence | Unreachable part |
 |---|---|---|---|---|
 | 1 | Production E2E proves no reward before full paid month | **UNVERIFIED E2E; evaluator/component checks PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723); per ADR-120826-2711 the settlement itself is Stronghold-owned, so the engine-side E2E ends at the record/evaluator seam by design |
-| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 provisioning reproductions) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Provisioning-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one canonical adapter backed by `InMemoryEventStore`), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Adoption/provisioner side-effect idempotency and, separately, referral ledger settlement (#2723); the merged HTTP surface wires the process-local store |
+| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 core provisioning reproductions + 1 HTTP worker-state replay) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Provisioning-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one canonical adapter backed by `InMemoryEventStore`), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail`. Default HTTP worker-state replay: `test_ac2_http_acceptance_replay_counts_one_conversion_across_workers[fresh-worker]` (2 provision calls / 2 conversion facts, strict xfail; same-worker control passes) | Adoption/provisioner side-effect idempotency and, separately, referral ledger settlement (#2723); the merged HTTP surface wires the process-local store |
 | 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (attribution self-referral and evaluator reversals); cancellation policy UNRESOLVED; ledger reversals UNVERIFIED** | Refunds/chargebacks: `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); self-referral (round 10, executable against the merged #2717 production authority): `test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority` (`SelfReferralError` raised, nothing written, on the in-memory reference and the durable SQLite twin; replayed self-referral also refused; legitimate provenance untouched) plus the structural guard `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow`; early cancellation: `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)` | Early cancellation needs the owner to reconcile ADR-120826-5aba with B6 (ADR is Proposed) |
 | 4 | Tenant opt-out respected | **UNVERIFIED tenant-policy E2E; enforcement seam PASS** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
 | 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PARTIAL: structural PASS; realized cost UNVERIFIED** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate; from round 15 also `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (D4's executed engine-side ownership detectors: no `CoinLedger` import or concrete `charge_usage` in the execution/admission spine, planted-regression controls) | Realized referral cost and authoritative credit/debit ledger integration (#2723); the formulas below are Proposed policy, not measured production costs |
