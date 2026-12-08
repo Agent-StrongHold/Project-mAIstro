@@ -106,6 +106,7 @@ No ledger/grant file was touched.
 | fitness (Pillar 7) | `pytest packages/maistro-core/tests/fitness -q --timeout=30` | 51 passed (47 before this lane) |
 | registry test suites | `pytest tests/tools/registry tests/tools/test_lint_lifecycle.py packages/maistro-registry/tests tests/test_check_adr_index.py tests/test_check_ac_state.py -q` | 364 passed |
 | suite inventory | `python scripts/check-suite-inventory.py --suite packages/maistro-core/tests` | ok, 19949 node IDs match baseline + recorded deltas |
+| suite inventory, unscoped | `python scripts/check-suite-inventory.py` | **environment-limited**: fails to collect `packages/maistro-ext-harness/tests` (`ModuleNotFoundError: No module named 'maistro_ext_harness'`) and `extensions/reference-gallery/.../gallery-renderer-pack` (`No module named 'gallery_renderer_pack'`) — packages absent from this worktree's venv, untouched by this lane |
 | cited suite | `pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py -q` | 8 passed |
 
 ## The one red gate is pre-existing, not this lane's
@@ -139,7 +140,7 @@ Residual risk: if CI's `design_coverage` on develop is genuinely 41.55 rather th
 `acceptance-state ratchet + mandate` job is red for every PR and this lane inherits that. Read
 the CI log before touching this lane's code; the fix belongs to whoever owns the stale note.
 
-## Status and what remains
+## Why this record stays Proposed
 
 The record stays **Proposed** on purpose: epic #2704 says "Decisions must be ratified before
 affected implementation, not guessed by the Fleet", and ratification is the owner's act, so
@@ -147,3 +148,20 @@ issue #2711's definition of done ("owner-ratified … unresolved choices remain 
 completed by an implementation lane. Round 1's reasoning is unchanged and still correct; an
 `Accepted` record with no implementing spec would additionally move `adrs_without_implementing_spec`
 and `design_coverage`, which this lane may not grant or bank.
+
+## Residual risks
+
+1. The `design_coverage` floor above: if CI's develop measurement really is 41.55 rather than
+   46.16, the `acceptance-state ratchet + mandate` job is red for every PR and this lane inherits
+   it. Read the CI log before touching this lane's code.
+2. The record stays **Proposed**, so #2711 cannot close from this lane; AC 1's ratification half is
+   an owner act (epic #2704: "Decisions must be ratified before affected implementation, not
+   guessed by the Fleet"). The record now carries the exact procedure and the open list.
+3. The seven open items are deliberate non-decisions. If the owner reads them as shirking rather
+   than scope, item 2 (billing-period boundary) and item 3 (attribution tie-break/expiry) are the
+   ones that could reasonably be pulled into D4 instead of #2709/#2717.
+4. `check-suite-inventory.py` unscoped cannot run here (two suites' packages are not installed in
+   this worktree's venv), so only the touched suite was verified against the recorded inventory.
+5. This branch is 2 commits behind `origin/develop` (#2727, #2729 planning docs). They were read,
+   not merged: the incoming block was a provider rate limit, not a develop-sync conflict, and the
+   merge queue can take the trivial union (their paths are disjoint from this lane's).
