@@ -19,7 +19,7 @@
     {
       "ac": "AC3",
       "issue": 2705,
-      "note": "EXECUTABLE and green (the internal HITL substrate #48/#244/#737/#2405); the #2405 durable-admission pin extension path stays open until A1 (#2705) lands — it is absent at this SHA. Re-run at candidate e9c6376062: uv run pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q → 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed."
+      "note": "EXECUTABLE and green (the internal HITL substrate #48/#244/#737/#2405); the #2405 durable-admission pin extension path stays open until A1 (#2705) lands — it is absent at this SHA. Re-run at candidate e9c6376062: uv run pytest packages/maistro-core/tests/graph/durable_runs packages/hive-conductor/backend/tests -k hitl -q → 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed. Re-run at merged head 7e12143cc6 (origin/develop 8bd310b5b6 synced, no conflicts; #2741 external-principal conversion added `/oauth/{provider}/convert`): hitl -k subset 218 passed, 8 skipped; full durable_runs suite 858 passed, 76 skipped, 4 xfailed; #2405 durable HITL approval pin packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py 13 passed."
     },
     {
       "ac": "AC4",
