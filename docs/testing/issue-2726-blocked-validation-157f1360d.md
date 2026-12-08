@@ -1,5 +1,94 @@
 # Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics) — BLOCKED validation record
 
+## Current bounded review — job `764301f90ae24efda1858875738a691c`
+
+- Frozen scope: issue **#2726 only**, at candidate
+  `c3ec444f1d7991d739c91bcaf8a08e03798df799`; supplied comparison base
+  `b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`. Evidence source:
+  `dispatch-context.json`, captured `2026-12-08T07:31:51.778797+00:00` in this job's directory.
+  Dependency descriptions are context, not additional implementation assignments. No live GitHub
+  queries or develop refresh are part of this review.
+- File scope: this validation record only. Architecture and adjacent production/tests will be
+  inspected read-only; no commercial authority, speculative economics, or mock-only E2E will be
+  introduced. No tests added, so no test-inventory delta is owed.
+- Salvage: initial `git log --oneline -20` and `git diff --stat` found prior committed validation
+  records and **no uncommitted work**. The supplied prior result reports BLOCKED on absent
+  production dependencies, not a develop-sync conflict. Repeated retries cannot supply those
+  dependencies. This round will verify the concrete blocker once, preserve all history, and stop.
+- Driver-log check: the initial job-directory listing contains **no `check-*.log` files**. Prior
+  check claims are not accepted as current evidence; focused checks will be executed locally.
+- Ambiguity: earlier sections mix historical SHA-specific observations with later edits. Treat
+  them as historical only; this section supersedes them for this candidate. In particular, the
+  existing merged `docs/planning/epic-2704-slices.md` is not absent, and the old suggested
+  "30-day" E2E boundary is not ratified policy: the billing-period boundary remains a decision
+  dependency and must not be guessed by B8.
+
+### Executed evidence at `c3ec444f1d7991d739c91bcaf8a08e03798df799`
+
+**BLOCKED.** The local production target is still absent; passing substrate tests below do not
+certify commercial behavior. This is not a scanner failure to repair by inventing product code.
+
+- Read `AGENTS.md`, Accepted ADR-081226-a66b (canonical Run/NodeRun/Attempt),
+  ADR-100826-c0e1 (Run charge identity; provider quota is separate), and ADR-120326-b51e
+  (canonical Workspace/Project composition). Read `maistro/protocols/coins.py` and its adjacent
+  `test_coin_ledger_conformance.py`. That protocol exposes **usage charging**, not referral
+  qualification/payout. The test adapter is in-memory, not a deployed commercial ledger.
+- Reconciliation: `docs/planning/epic-2704-slices.md:302` defines B8 as certification of Slices
+  2–6, not implementation of its dependencies. Its decision-before-delivery invariant forbids
+  guessed policy. B8 will not reinterpret the Run-scoped usage-charge protocol as referral
+  authority or introduce a competing store/scheduler to fill the gap.
+- Executed a Python `pathlib`/regex survey over **1,395 production source files** (`.py`, `.ts`,
+  `.tsx`, `.sql`) in `packages/*/src` plus `packages/hive-conductor/backend`, excluding `tests`,
+  `node_modules`, `__pycache__`. Each of `referral`, `ref_code`, `reward_eligib`,
+  `qualifying_payment`, `settle_referral`, `trial_entitlement`, `paid_activation`, `opt_out`,
+  `full_month` returned **0 files**. All **81** `alembic/versions/*.py` files returned **0 hits**
+  for `referral|trial|reward` (case-insensitive). This corroborates absence in this candidate,
+  not a claim about unmerged branches or sibling repositories.
+- Inspected route-registration lines in `packages/maistro-server/src/maistro_server/main.py`
+  (`1061–1103`) and `packages/hive-conductor/backend/main.py` (`399–505`), including optional
+  feature registration. Neither composes an adoption/trial/referral router. Combined with the
+  production-source survey, there is no local full-funnel path to exercise. A deployed external
+  commercial ledger and cross-repo conformance remain **UNVERIFIED**; no production E2E ran.
+- Graph import-name scan over `packages/maistro-core/src/maistro/graph/**/*.py` using
+  `(import|from).*(coin|ledger|settle|referral|payment|billing|trial)` found only
+  `durable_runs/stores.py:24` importing `settle_open_node_run` from canonical Run lifecycle, plus
+  two prose matches (`canonical_store.py:605`, `agent_delegate_remote.py:989`). These are not
+  commercial imports. This limited structural observation is not certification of the missing
+  integrated path or transitive dependencies.
+
+| Acceptance criterion | Current executed evidence / remaining gap |
+| --- | --- |
+| Production E2E proves no reward before full paid month | **UNVERIFIED**: source/migration/route survey finds no qualification or reward path to drive. No initial-payment or full-month E2E is claimed. |
+| No duplicates under concurrent or replayed events | **UNVERIFIED**: no referral settlement endpoint/adapter in this candidate. Existing usage-charge conformance tests do not prove production referral uniqueness. |
+| Self-referral, refunds, chargebacks and early cancellation tested | **UNVERIFIED**: absent attribution/qualification/reversal path; no meaningful negative referral test can execute here. |
+| Tenant opt-out respected | **UNVERIFIED**: no integrated tenant commercial-promotion boundary to exercise; registration-policy tests are not promotion-policy evidence. |
+| Record exact evidence and economics, no graph-runtime commercial dependency | Candidate and commands recorded here; import-name scan found no commercial graph imports. **UNVERIFIED overall**: no realized referral transactions/cost report, ratified reward economics, privacy-safe funnel report, or authoritative commercial-ledger integration in this candidate. |
+
+### Validation outcomes (run locally, not inherited)
+
+All commands ran in the assigned worktree, with 1,200-second timeouts for validation batches:
+
+| Command | Outcome |
+| --- | --- |
+| `uv run ruff check .` | PASS: all checks passed |
+| `uv run ruff format --check .` | PASS: 7,768 files already formatted |
+| `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py packages/maistro-core/tests/auth/test_oauth.py packages/hive-conductor/backend/tests/test_registration_policy.py -x -q` | PASS: 110 passed in 14.75s; pytest-asyncio fixture-loop deprecation and anyio `CallSpec2` warning only |
+| `uv run python scripts/check-suite-inventory.py` | PASS: 21 suites match; 39,759 unique identities, no duplicate evidence |
+| `git diff --check` | PASS |
+
+No tests, inventory baselines, grant/quality ledgers, production files, or runtime authorities were
+changed. The sole changed file is this record. No GitHub mutations or live re-enumerations occurred.
+Prior rounds' dependency/PR states are historical, not fresh claims in this review.
+
+Checkpoint: **checked 1, done 0, skipped 0, errors 0; blocked 1**. Next: dispatch B8 only against
+a candidate containing the integrated B1–B7 path and ratified D1–D4 contracts (including the
+billing-period boundary, authoritative owner, economics and reversal policy). Then add meaningful
+production-path positive/adversarial E2E and its required inventory note; execute privacy-safe
+funnel/economics and cross-repo ledger conformance checks. Do not certify from these 110 substrate
+tests or redispatch solely because this evidence note changed.
+
+## Historical rounds (preserved; not current verification)
+
 - Candidate SHA: merge commit of `f45bb9266a952374c94c91d83113657f8f17d528` (develop) into
   `8f6f50da701bda770652059fe0609d641d2c98b1` (round 3 head); round 4 — rounds 1–3 recorded the same
   verdict at `157f1360dd` / `45ab1d174a` / `fb6e0603bf` / `8f6f50da70`.
