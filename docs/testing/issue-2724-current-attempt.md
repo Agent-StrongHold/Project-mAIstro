@@ -1,6 +1,81 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 0a12950c56bc2a4e005e3df0098191067bc8154e (job e1da64f81bb442dcac172a2fcec194aa)
+## Verification round: independently re-verified BLOCKED at entry head 680a46b45589ba14bbe19efffdcaaa86ec4943de (job e4e1f7db4c8c4826a450475479695ece)
+
+Frozen scope: #2724 only; entry HEAD `680a46b45589ba14bbe19efffdcaaa86ec4943de`,
+clean worktree, develop base `6d9d7e314c799d101b3258adb93bd2f62e10e261` confirmed
+an ancestor (`git merge-base --is-ancestor` — no sync conflict). The prior job
+(`40ee0379aac445cfb165b4c9ce6477d4`) died on a provider 429 before doing any work;
+the job directory for this round contained no driver `check-*.log` files, so every
+claim below was re-executed by this round rather than trusted. This round is
+verification and evidence repair only: no production code, test, gate, workflow or
+quality-ledger grant changed.
+
+### Re-executed evidence (all fresh at this head)
+
+- CI-exact gate `uv run python scripts/check-external-interaction-certification.py`:
+  exit 0, `#2724 BLOCKED at 680a46b45589ba14bbe19efffdcaaa86ec4943de: landed=8/9
+  missing=A9`; `--require-admissible` and `--gate` both exit 1. A9 (#2722) has no
+  shipped route and no source implementation at this SHA.
+- Certification packs: `pytest tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py -q` → **109 passed**.
+- Real PostgreSQL (`MAISTRO_TEST_PG_DSN` → this lane's `maistro_test_2724` on the
+  existing container `maistro-test-2721-pg`, port 5434; DB and tree migration heads
+  both read `076`): `pytest packages/maistro-core/tests/runs/
+  test_pg_external_settlement_replicas.py -q -rs` → **12 passed, zero skipped**.
+- **Anti-vacuity re-check.** A job-local pytest plugin (`PYTHONPATH=/tmp/mutant2724
+  -p mutant_plugin`, no source file mutated) replaced the durable terminal refusal
+  `stores._answerable_moment` with a clock-only no-op. The `[cancelled]` and
+  `[timed_out]` nodes then failed at the `pytest.raises(... "not paused on HITL")`
+  assertion (line 482) and the `[answered]` positive control still passed —
+  **2 failed, 1 passed**, exactly as the previous round recorded. The terminal
+  nodes are not vacuous.
+- Regression battery re-run with identical outcomes to the previous round:
+  durable_runs **954 passed, 76 skipped, 4 xfailed**; interactions + #2405 pin +
+  fail-closed **80 passed**; server gateway `test_interactions_gateway_2719.py`
+  **31 passed**; hive-conductor `-k hitl` **74 passed, 5154 deselected**;
+  provider wiring files **83 passed** (mocked providers, not live certification).
+- `ruff check .` and `ruff format --check .` PASS; `scripts/check-suite-inventory.py`
+  (CI exact) PASS (21 suites); `check-doc-links.py`, `check-merge-markers.py`,
+  `check-test-duplicates.py` all PASS.
+
+### Blockers re-confirmed against source (not inherited claims)
+
+- `authenticate_external_principal` still has zero production consumers:
+  defined at `packages/hive-conductor/backend/services/oauth_login.py:583`, referenced
+  only by `test_google_external_principal.py` and `test_entra_product_wiring.py`.
+- Startup still wires the in-memory invite store at
+  `packages/maistro-server/src/maistro_server/main.py:798`
+  (`ExternalInteractionGateway(InMemoryInteractionInviteStore())`).
+- The gateway still authenticates a self-asserted `X-External-Identity` header
+  (`packages/maistro-server/src/maistro_server/api/interactions.py:63`,
+  `:96`).
+
+### Evidence repair performed
+
+The shipped ledger
+`docs/testing/issue-2724-certification-evidence.json` still led every
+`waiting_on` note with the stale 6/9 `missing=A2,A5,A9` measurement at
+fe6e8e84fb (lane head f67ad76542), which fresh reachable behavior at this head
+contradicts (8/9, missing=A9 only). Each of the five notes now leads with the
+re-measured state at `680a46b45589ba14bbe19efffdcaaa86ec4943de` and preserves the
+earlier measurements as history; `exit_ready` stays `false`, `candidate_sha` stays
+`null`, `claims` stays `{}`, and the gate plus the shipped-ledger honesty test were
+re-run green after the edit. `docs/testing/` and inventory notes are otherwise
+unchanged — this round adds no tests, so no inventory delta is required.
+
+### Disposition
+
+All acceptance criteria remain in the previous round's state: AC1/AC2 EXECUTABLE
+but not run against a production-admissible composition, AC3 green on the internal
+HITL regression, AC4 publishes exact SHAs with local evidence only (hosted CI/UAT
+remains UNVERIFIED — no GitHub mutations permitted), DOD BLOCKED on A9. The lane
+holds no feature scope (epic slice 7), so the missing A9 path, verified-principal
+consumption and durable invitation store remain upstream work; re-admit only when
+they land. Progress this round: checked 1, certification done 0, skipped 0,
+unexpected errors 0; stale evidence repaired and committed.
+
+## Previous handoff (preserved): candidate 0a12950c56bc2a4e005e3df0098191067bc8154e (job e1da64f81bb442dcac172a2fcec194aa)
 
 ### Bounded certification increment, not another prerequisite implementation
 
