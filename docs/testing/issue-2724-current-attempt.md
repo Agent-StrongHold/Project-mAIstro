@@ -1,6 +1,137 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Verification round: develop deb46ae383 synced, re-measured BLOCKED 8/9 missing=A9 at merged head dc5257a0155998b63ad2e344a4c79697cb007d74 (job d8fedf81b3b24f5b8bd774eaa75c4f9e)
+## Verification round: independent re-measurement BLOCKED 8/9 missing=A9 at entry head 1e5e025a24536eab84ac1a2d5f509483394d2828 (job d2b809e017c6430cabfc401a9c3447a1)
+
+Frozen scope: #2724 only; entry HEAD
+`1e5e025a24536eab84ac1a2d5f509483394d2828`, clean worktree, develop base
+`deb46ae3833402400d3e99ac5d1ffe19e41738ce` confirmed an ancestor
+(`git merge-base --is-ancestor` — no sync conflict this round; `git fetch
+origin` shows `origin/develop` still at `deb46ae383`, so nothing new to
+merge). The previous block to resolve was this lane's own BLOCKED verdict,
+not a sync conflict: the prescribed resolution is a fresh independent
+re-measurement, and it confirms the sole blocker is upstream — A9 (#2722
+Workspace interaction management + Attention projection) is still open with
+PR #2738 open in the dispatch snapshot, zero non-test source matches for its
+markers in this tree, and no new upstream commit to absorb. Epic slice 7
+(`docs/planning/epic-2703-slices.md`) gives this lane no feature scope, so
+implementing A9 here would be the parallel authority the definition of done
+forbids. The job directory again contained no driver `check-*.log` files, so
+every claim below was re-executed here; nothing was inherited. This round
+changes no production code and adds no tests: re-measurement + evidence
+re-led only.
+
+### Independent re-verification of this round (job 209dcba60fae44e98a3a67615af3b8a0)
+
+The staged round above was left uncommitted (its result artifact shows the
+writer process ended on a provider error before committing). Every claim in
+it was therefore re-executed end-to-end before committing, at the same head
+`1e5e025a24536eab84ac1a2d5f509483394d2828`; the driver again supplied no
+`check-*.log` files, so nothing was inherited:
+
+- Ancestry re-checked: `git merge-base --is-ancestor deb46ae383 HEAD` OK;
+  `git fetch origin` then `git rev-parse origin/develop` → `deb46ae383`
+  (only new remote ref: a `gh-readonly-queue/develop/pr-2728-*` merge-queue
+  branch; nothing to absorb).
+- Gate re-run: report exit 0 (`#2724 BLOCKED at 1e5e025a24536eab8…
+  landed=8/9 missing=A9`, surfaces 8/0/1, admissible=False certified=False);
+  `--require-admissible` exit 1; `--gate` exit 1.
+- Source blockers re-read verbatim: in-memory
+  `ExternalInteractionGateway(InMemoryInteractionInviteStore())` at
+  `packages/maistro-server/src/maistro_server/main.py:798`; A2's
+  `authenticate_external_principal` has zero non-test consumers (only its
+  declaration at
+  `packages/hive-conductor/backend/services/oauth_login.py:583`); the
+  self-asserted `X-External-Identity` header at
+  `packages/maistro-server/src/maistro_server/api/interactions.py:63` and
+  `:353`-`:357`.
+- A9 marker grep re-run: only match `scripts/external_interaction_certification.py:349`
+  (the gate's own table); gate docstring line 25 confirms the lane must not
+  be re-run until the prerequisite PRs land; epic slice 7
+  (`docs/planning/epic-2703-slices.md:334`) confirms "No new feature scope".
+- Battery re-run, identical counts: certification packs **109 passed**;
+  real-PG settlement replicas **12 passed, zero skipped** (DB
+  `alembic_version` = `076` = tree `076_referral_attribution.py`);
+  durable_runs **954 passed, 76 skipped, 4 xfailed**; interactions +
+  #2405 pin + fail-closed **80 passed**; gateway **31 passed**;
+  hive-conductor `-k hitl` **89 passed, 5154 deselected**; provider wiring
+  **83 passed**.
+- Gates re-run: `ruff check .` all checks passed; `ruff format --check .`
+  7870 files already formatted; `python scripts/check-suite-inventory.py`
+  (CI's exact no-arg invocation, `.github/workflows/ci.yml:787`) → ok, 21
+  suites match — no tests added, so no inventory delta is required.
+- Dispatch snapshot re-read: issue #2724 open with the four ACs and the
+  merged-production-path definition of done; #2722 (A9) still `open`.
+
+### Re-executed evidence, all fresh at head 1e5e025a24536eab84ac1a2d5f509483394d2828
+
+- CI-exact gate `uv run python scripts/check-external-interaction-certification.py`:
+  report exit 0, `#2724 BLOCKED at
+  1e5e025a24536eab84ac1a2d5f509483394d2828: landed=8/9 missing=A9`;
+  `--require-admissible` and `--gate` both exit 1. Surfaces: 8 landed,
+  0 partial, 1 absent (A9 `*none*`).
+- A9 marker absence re-checked by hand: `grep -rniE
+  "interaction[_ -]?(module|attention|projection)|(WorkspaceInteraction|InteractionManagement)"
+  over `packages/*/src`, `packages/hive-conductor/backend`, `scripts` — the
+  only match is the gate's own marker table
+  (`scripts/external_interaction_certification.py:349`).
+- Certification packs `pytest tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py -q` → **109
+  passed**; re-run again after the ledger edit (shipped-ledger honesty pack).
+- Real PostgreSQL (`MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@
+  127.0.0.1:5434/maistro_test_2724` on container `maistro-test-2721-pg`;
+  DB `alembic_version` reads `076`, tree head `alembic/versions/
+  076_referral_attribution.py`): `pytest
+  packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py
+  -q` → **12 passed, zero skipped**.
+- Regression battery: durable_runs **954 passed, 76 skipped, 4 xfailed**;
+  interactions + #2405 pin + fail-closed **80 passed**; server gateway
+  `test_interactions_gateway_2719.py` **31 passed**; hive-conductor `-k hitl`
+  **89 passed, 5154 deselected**; provider wiring files **83 passed**
+  (mocked providers, not live certification).
+- `ruff check .` and `ruff format --check .` PASS (7870 files);
+  `python scripts/check-suite-inventory.py` with CI's exact invocation
+  (no args) PASS — 21 suites match the recorded inventory.
+
+### Blockers re-confirmed against source at this head (not inherited claims)
+
+- `authenticate_external_principal` still has zero production consumers:
+  the only non-test occurrence in the tree is its own declaration at
+  `packages/hive-conductor/backend/services/oauth_login.py:583`.
+- Startup still wires the in-memory invite store at
+  `packages/maistro-server/src/maistro_server/main.py:798`
+  (`ExternalInteractionGateway(InMemoryInteractionInviteStore())`).
+- The gateway still authenticates a self-asserted `X-External-Identity`
+  header (`packages/maistro-server/src/maistro_server/api/interactions.py:63`,
+  `:353`–`:357` `x_external_identity: Annotated[str, Header()]`).
+
+### Evidence repair performed
+
+`docs/testing/issue-2724-certification-evidence.json` led every `waiting_on`
+note with the dc5257a0155 measurement, which this round supersedes as the
+published candidate head. Each of the five notes now leads with the fresh
+re-measurement at `1e5e025a24536eab84ac1a2d5f509483394d2828` (job
+`d2b809e017c6430cabfc401a9c3447a1`) and preserves the earlier measurements
+as history; `exit_ready` stays `false`, `candidate_sha` stays `null`,
+`claims` stay `{}`. The gate and the shipped-ledger honesty pack were re-run
+green after the edit. No tests added, so no inventory delta is required; the
+CI-exact inventory check passes unchanged.
+
+### Disposition
+
+Unchanged from the previous round and re-proven at this head: AC1/AC2
+EXECUTABLE with no production-admissible composition to execute against;
+AC3 green on the internal HITL regression; AC4 publishes exact SHAs with
+local evidence only (hosted CI/UAT UNVERIFIED — no GitHub mutations
+permitted); DOD BLOCKED on A9 (#2722, upstream PR #2738 open). The gate
+module's own contract says it plainly: when the target does not exist at
+this SHA, "the lane must not be re-run until the prerequisite PRs land"
+(`scripts/external_interaction_certification.py`, module docstring). The
+resolver should dispatch #2722's lane (or merge upstream #2738) before
+admitting another A10 round. Progress this round: checked 1 (full
+independent re-measurement), certification done 0, skipped 0, unexpected
+errors 0; ledger evidence re-led and committed.
+
+## Previous round (preserved): develop deb46ae383 synced, re-measured BLOCKED 8/9 missing=A9 at merged head dc5257a0155998b63ad2e344a4c79697cb007d74 (job d8fedf81b3b24f5b8bd774eaa75c4f9e)
 
 Frozen scope: #2724 only; entry HEAD
 `c1a4af94b7f241906207683c3cec411d9cd221ca`, clean worktree. The declared develop
