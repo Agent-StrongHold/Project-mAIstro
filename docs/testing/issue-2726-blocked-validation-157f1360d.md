@@ -293,3 +293,34 @@ candidate head.
 Verdict remains **BLOCKED**: the certification target (B1–B7 merged production path plus ratified
 D1–D4 economics) still does not exist at this SHA. One new PR appeared (#2741 for B1) but is WIP
 and unmerged; all other dependencies are unchanged.
+
+## Round-5 re-verification (2026-12-08, at `5f8cf526fb`)
+
+Re-executed, not inherited. The prior attempt (job `102d1d099237463a85510b68ba7b0ef0`) died on a
+provider error (403: `Flint has been retired`) without producing any artifact — the fifth consecutive
+no-artifact cycle. This round commits a focused evidence refresh to break the cycle.
+
+- `git fetch origin && git rev-parse origin/develop` → `b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`
+  — **unchanged since round 4**. No new merges to develop; no dependency has landed.
+- Branch head at `5f8cf526fb` (same as round 4), clean working tree, no uncommitted work to salvage.
+- Tree survey re-run: `grep -ril "referral\|ref_code\|reward_eligib\|qualifying_payment\|
+  settle_referral\|trial_entitlement\|paid_activation\|full_month" packages/*/src
+  packages/hive-conductor/backend` → **0 files** for every term.
+- `alembic/versions/` at repo root (not `packages/hive-conductor/backend/alembic/versions/`):
+  `grep -ril 'referral\|trial\|reward' alembic/versions/` → **0 files**.
+- Graph-runtime purity re-assertion: `grep -rnE '(import|from).*(coin|ledger|settle|referral|
+  payment|billing|trial)' --include='*.py' packages/maistro-core/src/maistro/graph/` → only
+  `durable_runs/stores.py:24` (`settle_open_node_run` — canonical NodeRun lifecycle, not commercial)
+  and two prose matches (`canonical_store.py:605`, `agent_delegate_remote.py:989`). **No commercial
+  import in the graph runtime.**
+
+| Command | Outcome |
+| --- | --- |
+| `uv run ruff check .` | **All checks passed!** |
+| `uv run ruff format --check .` | **7768 files already formatted** |
+| `uv run python scripts/check-suite-inventory.py` | **ok: 21 suite(s) match the recorded inventory**; 39,759 unique identities, 0 duplicates |
+
+Verdict remains **BLOCKED**: develop has not moved since round 4, no dependency PR has merged,
+and the certification target still does not exist in this tree. This round's contribution is a
+committed evidence refresh (not another uncommitted no-artifact exit). The unblock contract from
+round 2 stands: D1–D4 ratification + B1–B7 merge into develop must precede B8 certification.
