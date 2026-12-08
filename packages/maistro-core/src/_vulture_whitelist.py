@@ -104,7 +104,10 @@ from maistro.goals.reconciliation.store import (
     SqliteGoalStore,
 )
 from maistro.governance.promotion import PromotionContract, PromotionLedger
+from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
 from maistro.graph.durable_runs.execution_store import DurableRunExecutionStore
+from maistro.graph.durable_runs.protocol import DurableRunStore
+from maistro.graph.durable_runs.stores import InMemoryDurableRunStore, SqliteDurableRunStore
 from maistro.graph.editing import GraphEditor, InMemoryGraphVersionStore
 from maistro.graph.harness_targets import HarnessEvolutionProposal, HarnessTargetKind
 from maistro.identity import __getattr__ as identity_getattr
@@ -846,4 +849,15 @@ _VULTURE_WHITELIST = (
     # nothing under `packages/*/src` calls it yet; the acceptance suite
     # exercises it through `create_container`.
     Container.referral_attribution,
+    # Canonical HITL reassignment (#2722 A9): one reviewer-binding rebind per
+    # store port. The production caller is the Hive backend's HITL management
+    # door (packages/hive-conductor/backend/routes/hitl.py), which this
+    # packages/*/src scan does not walk — the same scan-surface provenance as
+    # SKILL_SECURITY_SCAN_VERSION above — and the durable acceptance suite
+    # (packages/maistro-core/tests/graph/durable_runs/test_hitl_reassign.py)
+    # exercises each port directly. Whitelist the identity, not a stub.
+    DurableRunStore.reassign_hitl,
+    InMemoryDurableRunStore.reassign_hitl,
+    SqliteDurableRunStore.reassign_hitl,
+    CanonicalDurableRunStore.reassign_hitl,
 )

@@ -65,7 +65,6 @@ export async function listInteractions(
   const path = interactionsPath(workspaceId);
   const query = projectId ? `?project_id=${encodeURIComponent(projectId)}` : "";
   const response = await fetch(`${path}${query}`, {
-    method: "GET",
     credentials: "same-origin",
   });
   if (!response.ok) {
@@ -91,13 +90,18 @@ export async function remindInteraction(
     `/v1/workspaces/${encodeURIComponent(workspaceId)}` +
     `/interactions/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/remind`;
   // Bare `fetch` + literal path: shipped-surface-truth discovers mutating
-  // browser calls by scanning fetch sites, not apiPost helpers.
-  const response = await fetch(path, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "same-origin",
-    body: "{}",
-  });
+  // browser calls by scanning fetch sites, not apiPost helpers. The route
+  // literal stays inside the call so the discovered identity names the
+  // remind door instead of aliasing a sibling `path` binding.
+  const response = await fetch(
+    `/v1/workspaces/${encodeURIComponent(workspaceId)}/interactions/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/remind`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: "{}",
+    },
+  );
   if (!response.ok) {
     let detail = response.statusText;
     try {

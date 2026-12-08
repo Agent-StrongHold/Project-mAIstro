@@ -26,8 +26,8 @@ import {
   remindInteraction,
   reassignInteraction,
   splitInteractionId,
-  type InteractionRecipient,
 } from "../lib/interactions";
+import type { InteractionRecipient } from "../lib/interactions";
 
 function classVariant(name: string): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
   if (name === "time_sensitive" || name === "severity") return "danger";
