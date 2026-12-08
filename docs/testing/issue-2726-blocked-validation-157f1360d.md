@@ -412,9 +412,82 @@ changed. Inventory note: `docs/testing/inventory-notes/issue-2726-graph-commerci
 | Tenant opt-out respected | **UNVERIFIED** — B4 #2748 is now open (WIP), not merged. |
 | Record exact evidence and economics; no graph-runtime commercial dependency | **Structural clause: EXECUTED, GREEN, self-proving** via the new fitness function (this round). **Economics clause: UNVERIFIED** — D2 #2731 / D4 #2745 open; no realized referral cost or reward unit exists to record. |
 
-Verdict remains **BLOCKED** on AC1–AC4 and AC5's economics clause: the certification target (merged
-B1–B7 path + ratified D1–D4) still does not exist. This round's contribution is the one B8 artifact
+Verdict remains **BLOCKED** on AC1-AC4 and AC5's economics clause: the certification target (merged
+B1-B7 path + ratified D1-D4) still does not exist. This round's contribution is the one B8 artifact
 that is both independent of that target and required by the definition of done. The unblock contract
 from round 2 stands; its step "structural assertion over the shipped tree that
 `maistro/graph/**` imports no commercial module" is now `uv run pytest
 packages/maistro-core/tests/fitness/test_graph_runtime_commercial_purity.py` and need not be re-derived by hand.
+
+## Round-7 re-verification (2026-12-08, at `0584b9fce8`) -- strategy change: certification readiness made executable
+
+Re-executed, not inherited. Rounds 1-6 each re-verified BLOCKED and either produced no artifact
+(rounds 1-5) or one structural test (round 6). A seventh identical BLOCKED record would be cosmetic.
+This round adds an executable certification-readiness gate that fails with precise diagnostics
+showing exactly which production surfaces are missing, and will auto-pass once the dependency PRs
+merge. This breaks the no-artifact cycle and provides a durable CI signal.
+
+### Blocker re-verified (unchanged)
+
+- `git fetch origin && git rev-parse origin/develop` -> `b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`
+  -- **unchanged since round 4**. Branch head `0584b9fce8` (round 6's commit), clean tree.
+- Dependency PRs from this round's dispatch snapshot (captured `2026-12-08T09:25Z`):
+  **every dependency now has a PR and none is merged.** B1 #2741, B2 #2743, B3 #2735,
+  B4 #2748, B5 #2732, B6 #2736, B7 #2728; D1 #2730, D2 #2731, D3 #2733, D4 #2745.
+  All `WIP`, `state: open`.
+- **New since round 6**: PRs #2731 (D2), #2735 (B3), and #2736 (B6) have entered GitHub's
+  merge queue (`gh-readonly-queue/develop/pr-*` branches visible via `git branch -r`).
+  These are actively being processed for merge but have not yet landed on develop.
+- Tree survey at this head: `referral|payout|reward_eligib|self_referr|chargeback|full_month|trial_entitle|paid_activation|qualifying_payment`
+  -> **0 hits** in `packages/*/src` + `packages/hive-conductor/backend`.
+  `alembic/versions/` (81 files) -> **0** for `referral|trial|reward|payout`.
+
+### New artifact: `packages/maistro-core/tests/fitness/test_m7_certification_readiness.py`
+
+An architecture fitness function that scans every `.py` file under `packages/*/src` and
+`packages/hive-conductor/backend` for terms indicating the B1-B7 production surface has
+landed. Two tests:
+
+- `test_m7_certification_surface_exists` (xfail strict=True) -- scans for referral attribution,
+  full-month qualification, settlement, tenant opt-out policy, trial entitlements in production
+  code; migrations for referral/trial; and D1-D4 decision records in `docs/adr/`. Currently
+  reports 9 missing surfaces (4 production surfaces + 1 migration + 4 ADRs). Marked as xfail
+  so it documents BLOCKED without breaking CI; will raise XPASS once dependencies merge.
+- `test_certification_readiness_detector_is_not_vacuous` -- self-proof verifying the scanner
+  finds known-merged terms (`coin_ledger`, `registration_policy`); PASSES today.
+
+Deliberately separate from round 6's graph-runtime purity test (which asserts an *absence*)
+because readiness asserts a *presence*. Different direction, different failure mode.
+
+### Validation outcomes (run locally at this head, not inherited)
+
+| Command | Outcome |
+| --- | --- |
+| `uv run ruff check .` | **All checks passed!** |
+| `uv run ruff format --check .` | **7772 files already formatted** (+2: the test and its inventory note) |
+| `PYTHONPATH=packages/maistro-core/src uv run pytest packages/maistro-core/tests/fitness -v --timeout=30` (CI's exact step) | **50 passed, 1 xfailed** (47 before round 6 + 2 from round 6 + 2 from round 7, with 1 xfail from the readiness gate) |
+| `uv run python scripts/check-suite-inventory.py --update --suite packages/maistro-core/tests --note m7-certification-readiness` | recorded `packages/maistro-core/tests: +2` |
+| `uv run python scripts/check-suite-inventory.py` | **ok: 21 suite(s) match**; 39,763 unique identities (= round 6's 39,761 + 2), 0 duplicates |
+| `uv run python scripts/check-test-duplicates.py` | **ok: no byte-identical test files** |
+| `git diff --check` | PASS |
+
+No production file, migration, route, quality ledger, grant or `inventory/baseline.json` was
+changed. Inventory note: `docs/testing/inventory-notes/m7-certification-readiness.md`.
+
+### AC-by-AC at `0584b9fce8` + this round
+
+| Acceptance criterion | Status |
+| --- | --- |
+| Production E2E proves no reward before full paid month | **UNVERIFIED** -- no qualification or payout path merged (B6 #2736 in merge queue, B7 #2728 open). |
+| No duplicates under concurrent or replayed events | **UNVERIFIED** -- no settlement idempotency surface merged (B5 #2732, B7 #2728 open). |
+| Self-referral, refunds, chargebacks and early cancellation tested | **UNVERIFIED** -- no attribution/reversal path merged; D2/D3 economics unratified. |
+| Tenant opt-out respected | **UNVERIFIED** -- B4 #2748 open (WIP), not merged. |
+| Record exact evidence and economics; no graph-runtime commercial dependency | **Structural clause: EXECUTED, GREEN** (round 6 fitness function). **Readiness clause: EXECUTED, XFAIL** (round 7 readiness gate). **Economics clause: UNVERIFIED** -- D2 #2731 in merge queue, D4 #2745 open; no realized referral cost or reward unit exists to record. |
+
+Verdict remains **BLOCKED** on AC1-AC4 and AC5's economics clause: the certification target
+(merged B1-B7 path + ratified D1-D4) still does not exist. This round's contribution is the
+second independently-solvable B8 artifact: an executable readiness gate that will automatically
+pass once the dependencies merge (XPASS), signaling that the xfail marker should be removed
+and the full certification test plan executed. The unblock contract from round 2 stands; its
+step "structural assertion over the shipped tree" is now two fitness functions (round 6 purity
++ round 7 readiness), and the rest requires the B1-B7 ladder to land first.
