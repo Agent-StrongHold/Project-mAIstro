@@ -511,10 +511,12 @@ def _assert_losslessly_migrated() -> None:
     # that as `072`, #37's tombstone/Project-FK fences renumber past that
     # landed revision as `073`, the canonical-Envelope -> durable-log
     # projection (#2506) appends past that as `074` — additive only (an
-    # `event_log` column and two projection tables) — and the stream
+    # `event_log` column and two projection tables) — the stream
     # watermark its projector reads appends past that as `075` (equally
-    # additive), so neither touches the ownership rows asserted above.
-    assert _versions() == {"075"}
+    # additive), and the referral attribution ledger (#2717) appends past
+    # that as `076` — its own table, no ownership column touched — so none
+    # of them touches the ownership rows asserted above.
+    assert _versions() == {"076"}
 
 
 class TestMixedDataMigratesLosslessly:
