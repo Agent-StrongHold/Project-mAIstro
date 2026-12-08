@@ -42,6 +42,24 @@ history:
 
 # ADR-120826-5aba: Referral reward amount and unit economics
 
+<!--
+The #2723 amendment to the front matter above (declaring `behavioral`
+alongside its marker tests) is exactly the shaped amendment the
+acceptance-state decision mandate governs: a normative rewrite of a standing
+decision record. The behavioral contract itself is measured — the two suites
+named in `tests:` carry the `pytest.mark.contract("behavioral")` marker
+`check-contract-markers.py` enforces — but that is a contract-marker rung,
+not an AC-criterion rung: this record still declares no criteria, and none
+are proven at the `reachable` rung that mandate demands. The economics
+decision it records is likewise still `Proposed` (ratification is an owner
+act that has not happened for any of the D1–D4 records, per the #2704 gate
+map). So the amendment is declared deliberately unproven rather than
+claimed — and while the disposition stands, this record cannot claim
+`status: Implemented` or tick a criterion it cannot prove:
+-->
+
+<!-- ac-state: decision-unproven ADR-120826-5aba - the behavioral contract amendment is marker-proven, but the record stays Proposed, declares no AC criteria, and none are proven at the reachable rung; while this disposition stands the record cannot claim Implemented or tick an unproven criterion (#2709, #2704) -->
+
 Implements owner decision from #2704 (D2). Ratification prerequisite for
 implementation issues #2717 (B5 attribution), #2718 (B6 qualification), and
 #2723 (B7 settlement). Depends on the coin-ledger billing-identity contract
