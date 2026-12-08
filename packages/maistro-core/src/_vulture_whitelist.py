@@ -110,6 +110,12 @@ from maistro.graph.harness_targets import HarnessEvolutionProposal, HarnessTarge
 from maistro.identity import __getattr__ as identity_getattr
 from maistro.identity._crypto import ConductorSeed, DerivedKey
 from maistro.identity.principal import Principal
+from maistro.interactions.external_surface import (
+    ExternalSubmissionCall,
+    InteractionSurface,
+    SurfaceDocument,
+    ValidatedResponse,
+)
 from maistro.memory.learnings.approval import LearningApprovalGate
 from maistro.memory.learnings.gauntlet import ChainedGauntlet, IndependentTrialsGauntlet
 from maistro.memory.learnings.lifecycle import InMemoryLearningLifecycle
@@ -126,6 +132,18 @@ from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
 from maistro.projects.rubric_store import RubricStore
 from maistro.protocols.memory import AuditLog
+from maistro.quota.entitlements import (
+    ElevatedLimit,
+    EntitlementDecision,
+    EntitlementEvidenceConflict,
+    EntitlementGrant,
+    EntitlementKind,
+    EntitlementPolicy,
+    EntitlementState,
+    GrantReceipt,
+    budgets_for_grant,
+)
+from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
 from maistro.runs import AdmissionAssessment  # published surface, not the submodule
 from maistro.runs.model import EvalJudge, EvalMethod, RunEvalScore
 from maistro.runs.pg_store import PgRunStore
@@ -675,6 +693,26 @@ _VULTURE_WHITELIST = (
     RenderedComponent.sandbox_csp,  # type: ignore[misc]
     GovernedActionCall.permissions_required,  # type: ignore[misc]
     UiProjectionService.render_component,
+    # Schema-driven external interaction surfaces (M3/A7, #2720). The surface
+    # contract ships ahead of its external host: #2719 lands the scoped
+    # non-member gateway that calls `validate_response` and `resolve_submission`,
+    # and until that PR exists the consumers of these serialized projection
+    # fields are the gateway's own request handling and audit path, outside this
+    # packages/*/src scan. Same contract-first posture as the #967 governed UI
+    # entries above — the fields are the published shape a host reads, not dead
+    # vocabulary: `descriptor` is the versioned surface document, `visible_fields`
+    # and `ignored_fields` are what a host logs to show that a submission could
+    # not widen the surface, and `permissions_required`/`surface_sha256` are the
+    # governed seam's own declaration and the anchored schema digest.
+    SurfaceDocument.descriptor,  # type: ignore[misc]
+    SurfaceDocument.surface_sha256,  # type: ignore[misc]
+    # `is_expired` is a real method on the class rather than a declared field, so
+    # this reference type-checks: no ignore belongs here.
+    InteractionSurface.is_expired,
+    ValidatedResponse.visible_fields,  # type: ignore[misc]
+    ValidatedResponse.ignored_fields,  # type: ignore[misc]
+    ExternalSubmissionCall.permissions_required,  # type: ignore[misc]
+    ExternalSubmissionCall.surface_sha256,  # type: ignore[misc]
     # Extension sandbox boundary evidence (M9-G2, #970). The bounded,
     # per-identity query is the operational half of "violations are
     # attributable and visible": the M9-G4 disable/quarantine flow consumes
@@ -820,6 +858,50 @@ _VULTURE_WHITELIST = (
     SelfEditGate.check_skill_activation,
     SelfEditGate.check_persona,
     UserConfirmation.confirmed_at,
+    # --- Trial & promotional entitlements (#2715) --------------------------
+    # The allocation/authorization surface is the production path the
+    # importing product (Stronghold signup/conversion) and the behavioral
+    # suite (packages/maistro-core/tests/quota/) consume; no scanned src call
+    # site exists yet, the same ship-contract-first posture as the M9 pack
+    # registry rows above. `register_policy` installs a ratified
+    # parameterization; `allocate`/`authorize`/`expire_due` are the
+    # idempotent allocation, independent authorization and bookkeeping
+    # expiry; `apply_paid_upgrade`/`apply_cancellation` are the lifecycle
+    # transitions the acceptance criteria name; `grants_for` is the audit
+    # read. `policy` is the ratified-parameterization read-back.
+    SqliteEntitlementStore.ensure_schema,
+    SqliteEntitlementStore.register_policy,
+    SqliteEntitlementStore.policy,
+    SqliteEntitlementStore.allocate,
+    SqliteEntitlementStore.authorize,
+    SqliteEntitlementStore.expire_due,
+    SqliteEntitlementStore.apply_paid_upgrade,
+    SqliteEntitlementStore.apply_cancellation,
+    SqliteEntitlementStore.grants_for,
+    budgets_for_grant,
+    # The state/kind vocabularies are serialized verbatim into the grants
+    # table and read back by audit tooling outside this scan (same posture
+    # as the schema-enum-member rows above); the top-of-file imports are the
+    # scanner-visible name references.
+    EntitlementState,
+    EntitlementKind,
+    # Evidence conflict and receipts are the contract's error/receipt face;
+    # the behavioral suite asserts them by name.
+    EntitlementEvidenceConflict,
+    GrantReceipt.created,  # type: ignore[misc]
+    EntitlementDecision.allowed,
+    EntitlementDecision.credits_microchips,
+    EntitlementDecision.reason,
+    EntitlementDecision.evaluated_at,  # type: ignore[misc]
+    EntitlementGrant.live_at,
+    EntitlementGrant.decided_at,
+    EntitlementGrant.superseded_by,
+    EntitlementPolicy.term_seconds,  # type: ignore[misc]
+    EntitlementPolicy.credits_microchips,  # type: ignore[misc]
+    EntitlementPolicy.elevated_limits,
+    EntitlementPolicy.source_decision,
+    ElevatedLimit.unit,  # type: ignore[misc]
+    ElevatedLimit.limit,  # type: ignore[misc]
     # Durable privacy-safe referral attribution (M7-B5, #2717). The service
     # is the acceptance authority for turning interaction provenance into
     # one eligible attribution; its in-tree consumers today are the
