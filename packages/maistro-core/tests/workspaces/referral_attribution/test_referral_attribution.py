@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -205,6 +206,73 @@ def test_unknown_tie_breaker_is_refused_at_policy_construction() -> None:
     """
     with pytest.raises(ValueError, match="unsupported tie_breaker"):
         AttributionPolicy(tie_breaker="last-wins")
+
+
+def _reload_model_with(monkeypatch: pytest.MonkeyPatch, value: str | None) -> object:
+    """Reload the attribution model under a patched ``MAISTRO_REFERRAL_EXPIRY_DAYS``.
+
+    The expiry window is read from configuration at import time — the same
+    shape ``MAISTRO_MAX_PROJECTS_PER_USER`` uses — so the value under a given
+    configuration is only observable by re-executing the module. ``None``
+    unsets the variable (the unconfigured deployment).
+    """
+    import maistro.workspaces.referral_attribution.model as model_module
+
+    if value is None:
+        monkeypatch.delenv("MAISTRO_REFERRAL_EXPIRY_DAYS", raising=False)
+    else:
+        monkeypatch.setenv("MAISTRO_REFERRAL_EXPIRY_DAYS", value)
+    return importlib.reload(model_module)
+
+
+def test_default_expiry_window_is_read_from_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The provenance expiry window is an owner-set reward term (#2709/#2711),
+    so production must not bank it as a literal (the M7 commercial boundary
+    fitness gate enforces this repo-wide). The shipped shape reads it from
+    ``MAISTRO_REFERRAL_EXPIRY_DAYS``; this pins that a configured deployment
+    actually observes its configured window, both on the module constant and
+    on the default policy the service falls back to.
+    """
+    reloaded = _reload_model_with(monkeypatch, "45")
+    try:
+        assert reloaded.DEFAULT_REFERRAL_EXPIRY_DAYS == 45
+        policy = reloaded.AttributionPolicy()
+        assert policy.expiry_days == 45
+        window = policy.expiry_for(datetime(2026, 6, 1, tzinfo=UTC))
+        assert window == datetime(2026, 7, 16, tzinfo=UTC)
+    finally:
+        importlib.reload(reloaded)
+
+
+def test_unconfigured_expiry_window_keeps_the_shipped_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deployment that sets nothing keeps the window #2717 shipped, so the
+    configuration seam cannot silently change behavior for existing tenants.
+    """
+    reloaded = _reload_model_with(monkeypatch, None)
+    try:
+        assert reloaded.DEFAULT_REFERRAL_EXPIRY_DAYS == 30
+        assert reloaded.AttributionPolicy().expiry_days == 30
+    finally:
+        importlib.reload(reloaded)
+
+
+def test_malformed_expiry_configuration_fails_loudly(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Degenerate path: a non-integer window must not be re-guessed into some
+    plausible default — a silent guess is exactly the "decided on the owner's
+    behalf" failure the commercial boundary exists to prevent. Configuration
+    errors surface at startup instead.
+    """
+    import maistro.workspaces.referral_attribution.model as model_module
+
+    monkeypatch.setenv("MAISTRO_REFERRAL_EXPIRY_DAYS", "forty")
+    try:
+        with pytest.raises(ValueError, match="forty"):
+            importlib.reload(model_module)
+    finally:
+        monkeypatch.delenv("MAISTRO_REFERRAL_EXPIRY_DAYS", raising=False)
+        importlib.reload(model_module)
 
 
 @pytest.mark.asyncio
