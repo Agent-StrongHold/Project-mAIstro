@@ -97,3 +97,27 @@ Gherkin-bound and is deliberately unmarked.
 
 Residual: owner ratification of the `Proposed` records stays a human step, as
 the documents themselves state.
+
+## Addendum — origin/develop re-sync (final head dfb55fb4875)
+
+`origin/develop` had advanced 2 commits past the first merge (82810ee →
+1e8e74ce WIP #2732 + eba7d05afd WIP #2733, referral attribution/tiers). Merged
+`origin/develop` (eba7d05afd) and resolved its single conflict:
+`packages/maistro-core/src/_vulture_whitelist.py` kept BOTH sides' entries
+(#2708 trial-policy identities + develop's referral-attribution identities);
+parses clean, zero conflict markers. Committed as dfb55fb4875. Branch is now
+0 behind / 6 ahead of origin/develop.
+
+Re-validation on dfb55fb4875 (all exit 0): alembic upgrade head (through new
+076 referral-attribution migration); `check-ac-state.py --run-tests --ratchet
+--mandate` with BOTH base semantics — recorded PR base 1e8e74ce (7 criteria
+added, 0 unproven) and current develop head eba7d05 (same verdict) — ratchet
+folded at eba7d05, counters exactly on bound; vulture (CI args) 1201 → 1201;
+ruff check/format clean (7,805 files); contract markers OK; full suite
+inventory 21 suites match; mypy --strict 896 files OK; ADR-INDEX/doc-links OK;
+targeted suites 170 passed / 8 skipped (policy + referral_attribution +
+adoption + referral); reachability 1,585 modules / 75 unreachable (unchanged,
+banked). Ledger merge audited for the known silent-row-loss hazard:
+`quality/shipped-surface-truth.json` at HEAD carries 289 rows — a superset of
+round-2's 285 and develop's 289; `git diff --numstat origin/develop HEAD --
+quality/` is empty; no `quality/*.json` rows lost in either merge.
