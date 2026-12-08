@@ -59,12 +59,13 @@ def _paused_record(
     reviewer_id: str | None = None,
     deadline: datetime | None = None,
     extra_pause_metadata: dict[str, Any] | None = None,
+    node_type: str = "human.ask_question",
 ) -> Any:
     graph = Graph(
         workspace_id=workspace_id,
         project_id=project_id,
         name="interaction",
-        nodes=[Node(node_id="ask", node_type="human.ask_question")],
+        nodes=[Node(node_id="ask", node_type=node_type)],
     )
     run = Run(
         run_id=run_id,
@@ -293,6 +294,95 @@ async def test_reminder_refuses_settled_and_foreign_interactions(
         params={"project_id": project},
     )
     assert after.status_code == 404
+
+
+async def test_remind_refuses_a_run_living_in_another_workspace(
+    canonical_store, seed, admin_client
+) -> None:
+    """The path Workspace scopes the write, not just membership.
+
+    A Run living in Workspace B is not remindable through Workspace A's
+    door — even for a member of A (or an admin of both): the reminder must
+    refuse with the same 404 as a missing target and write no evidence row,
+    so the door cannot become a cross-Workspace existence oracle.
+    """
+    from services.interactions import reminder_store, reminders_of
+    from services.workspace_authority import set_member
+
+    ws_a, project_a = await seed("inter-xws-a")
+    ws_b, _project_b = await seed("inter-xws-b")
+    foreign_path = f"/v1/workspaces/{ws_a}/interactions/inter-xws-b/ask/remind"
+
+    # Admin of both Workspaces: the path still names the wrong Workspace.
+    assert admin_client.post(foreign_path).status_code == 404
+    assert admin_client.post(foreign_path, params={"project_id": project_a}).status_code == 404
+
+    # A member of Workspace A only — the exact fail-open shape: membership
+    # and Project authorization pass, but the Run is not A's to remind.
+    outsider = _client_for("xws-outsider")
+    try:
+        await set_member(ws_a, user_id="xws-outsider", role="editor")
+        assert outsider.post(foreign_path).status_code == 404
+        assert outsider.post(foreign_path, params={"project_id": project_a}).status_code == 404
+    finally:
+        _drop_user("xws-outsider")
+
+    # No evidence row was minted under either Workspace's key.
+    assert reminders_of(ws_a, "inter-xws-b", "ask") is None
+    assert reminders_of(ws_b, "inter-xws-b", "ask") is None
+    assert [key for key, _row in reminder_store.items() if "inter-xws-b" in str(key)] == []
+
+    # Positive control: the owning Workspace's door still reminds (the fix
+    # is a scope check, not a blanket refusal).
+    own = admin_client.post(f"/v1/workspaces/{ws_b}/interactions/inter-xws-b/ask/remind")
+    assert own.status_code == 200, own.text
+    assert own.json()["generation"] == 1
+
+
+async def test_audit_kept_malformed_answer_stays_pending_without_duplicate_projection(
+    canonical_store, seed, admin_client
+) -> None:
+    """A kept-for-audit submission is not a resolution.
+
+    The store persists a malformed verdict submission on the still-live
+    pause (200, Run stays PAUSED). The projection must show that
+    interaction exactly once — pending — not also as answered with
+    inflated counts; only a consuming answer moves it to answered.
+    """
+    ws, project = await seed("inter-malformed", node_type="human.approve_draft")
+    interaction_id = "inter-malformed/ask"
+
+    blank = admin_client.post("/v1/hitl/inter-malformed/ask/answer", json={"verdict": "   "})
+    assert blank.status_code == 200, blank.text
+    assert blank.json()["run_status"] == "paused"
+
+    # The submission is durable audit evidence on the live pause...
+    record = await canonical_store.get("inter-malformed")
+    assert record is not None and record.run.status is RunStatus.PAUSED
+    assert record.hitl_answers["ask"]["verdict"] == "   "
+
+    # ...but the interaction is listed once, as pending, with honest counts.
+    body = admin_client.get(
+        f"/v1/workspaces/{ws}/interactions", params={"project_id": project}
+    ).json()
+    matching = [item for item in body["items"] if item["interaction_id"] == interaction_id]
+    assert len(matching) == 1
+    assert matching[0]["status"] == "pending"
+    assert body["counts_by_status"] == {"pending": 1}
+    assert body["pending_count"] == 1
+
+    # A consuming verdict settles it: exactly one answered item, no pending.
+    settled = admin_client.post("/v1/hitl/inter-malformed/ask/answer", json={"verdict": "approve"})
+    assert settled.status_code == 200, settled.text
+    resolved = admin_client.get(
+        f"/v1/workspaces/{ws}/interactions", params={"project_id": project}
+    ).json()
+    matching = [item for item in resolved["items"] if item["interaction_id"] == interaction_id]
+    assert len(matching) == 1
+    assert matching[0]["status"] == "answered"
+    assert matching[0]["answer"]["verdict"] == "approve"
+    assert resolved["counts_by_status"] == {"answered": 1}
+    assert resolved["pending_count"] == 0
 
 
 async def test_reassignment_revokes_the_stale_reviewer_binding(

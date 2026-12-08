@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +9
-  packages/hive-conductor/backend/tests: +17
+  packages/hive-conductor/backend/tests: +19
 ---
 
 # 2722 — interaction management through Workspace modules and Attention
@@ -30,9 +30,9 @@ canonical `reassign_hitl` seam:
   canonical pending predicate still names the node afterwards, and a foreign
   Workspace authorization is refused before any write.
 
-## packages/hive-conductor/backend/tests: +17
+## packages/hive-conductor/backend/tests: +19
 
-`tests/test_interactions.py` (8) — the project-scoped interaction projection,
+`tests/test_interactions.py` (10) — the project-scoped interaction projection,
 the idempotent reminder evidence, and stale-binding revocation, driven over
 HTTP against the app's own durable store with both store accessors bound to
 one store (the shared-state property):
@@ -45,6 +45,14 @@ one store (the shared-state property):
   collapsed occurrences) and genuinely new outside it;
 - reminders refuse settled/foreign targets by re-reading canonical state
   (404, no existence oracle);
+- reminders refuse a Run living in another Workspace even for a member of
+  the path Workspace (404, no evidence row written under either Workspace's
+  key; the owning Workspace's door still reminds — repair regression for the
+  cross-Workspace fail-open found in verification);
+- an audit-kept malformed verdict submission (200, pause persists) is
+  projected exactly once as pending — never also as answered with inflated
+  counts — and only a consuming verdict moves it to answered (repair
+  regression for the duplicate projection found in verification);
 - reassignment revokes the stale reviewer in the same durable write (previous
   reviewer refused at the answer door, new reviewer admitted and settling);
 - reassignment requires management authority (`hitl.cancel`), refuses blank

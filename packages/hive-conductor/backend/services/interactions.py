@@ -282,21 +282,32 @@ def _answered_item(
 
 
 def _resolved_interactions(records: list[Any], workspace_id: str) -> list[dict[str, Any]]:
-    """Project answered/cancelled/timed-out interactions from recent records."""
+    """Project answered/cancelled/timed-out interactions from recent records.
+
+    A node with a live human pause is pending, never resolved: the store
+    keeps malformed verdict submissions (and plain fence answers) as audit
+    evidence *on the still-live pause*, so answer evidence alone does not
+    mean the interaction settled. The canonical pending predicate decides,
+    exactly as it does for the pending half of the page — one interaction
+    per pause, listed once.
+    """
     items: list[dict[str, Any]] = []
     for record in records:
         if record.run.workspace_id != workspace_id:
             continue
+        live_nodes = {pending.node_id for pending in _pending_items(record)}
         metadata = record.graph_state.metadata
         settlements = metadata.get("hitl_settlements")
         if isinstance(settlements, Mapping):
             for node_id, settlement in settlements.items():
-                if isinstance(settlement, Mapping):
+                if isinstance(settlement, Mapping) and str(node_id) not in live_nodes:
                     items.append(
                         _settled_item(record, str(node_id), dict(thaw_json_value(settlement)))
                     )
         answers = record.hitl_answers
         for node_id, answer in answers.items():
+            if str(node_id) in live_nodes:
+                continue
             own_pause = answer.get("_pause")
             if isinstance(own_pause, Mapping) and own_pause.get("kind") == "hitl":
                 items.append(_answered_item(record, str(node_id), dict(thaw_json_value(answer))))
@@ -363,19 +374,23 @@ async def list_interactions(
 
 
 async def _pending_interaction_or_none(
-    store: Any, run_id: str, node_id: str
+    store: Any, run_id: str, node_id: str, *, workspace_id: str
 ) -> tuple[DurableRunRecord, PendingHumanWork] | None:
     """The live human pause named by the request, or None for anything else.
 
     Re-reads canonical state at reminder time: an interaction that settled
     between the caller's view and this write has no pending work to remind
-    about, and a foreign run id simply names nothing.
+    about, and a foreign run id — including a Run living in another
+    Workspace — simply names nothing. The path Workspace scopes the write;
+    membership alone never reaches across it.
     """
     try:
         record = await store.get(run_id)
     except Exception:
         return None
     if record is None or record.run.status is not RunStatus.PAUSED:
+        return None
+    if record.run.workspace_id != workspace_id:
         return None
     for pending in _pending_items(record):
         if pending.node_id == node_id:
@@ -408,7 +423,7 @@ async def record_reminder(
     except CanonicalGraphUnavailable as exc:
         raise RuntimeError("canonical execution spine is required for reminders") from exc
 
-    found = await _pending_interaction_or_none(store, run_id, node_id)
+    found = await _pending_interaction_or_none(store, run_id, node_id, workspace_id=workspace_id)
     if found is None:
         raise LookupError(f"no pending interaction {run_id}/{node_id}")
     record_run, _pending = found
