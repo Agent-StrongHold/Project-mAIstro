@@ -1,0 +1,431 @@
+"""PG multi-replica external-interaction settlement (#2721).
+
+The external-result and HITL settlement seams write the Graph continuation
+first and mirror the canonical spine second, under a *process-local* lock.
+On PostgreSQL two replicas share neither the lock nor a transaction, so the
+acceptance asks for proofs a single-process suite cannot give:
+
+- duplicate delivery of the same completion from two replicas settles the
+  pause exactly once and the Run continues exactly once;
+- an at-least-once redelivery on a peer replica replays idempotently, and a
+  conflicting payload is refused without touching the accepted result;
+- a crash between the continuation write and the spine mirror is repaired
+  from committed rows alone by a replica that shares nothing with the writer;
+- answer/cancel/timeout races across replicas persist exactly one winner;
+- a second human answer arriving in the continuation-committed /
+  spine-mirror-lost window cannot overwrite the committed answer evidence.
+
+Each replica owns an independent pool, ``PgRunStore`` and
+``PgGraphContinuationStore`` over the same database — the restarted-process
+shape of ``test_pg_spine_crash_windows.py``, applied to the settlement seams.
+The duplicate races are made deterministic with an ``asyncio.Barrier`` in
+front of both replicas' continuation writes: both reads provably happen
+before either write, so the version guard is exercised, not dodged.
+
+Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any, ClassVar
+
+import pytest
+from pydantic import BaseModel
+
+from maistro.graph import Graph, Node
+from maistro.graph.durable_runs import (
+    CanonicalDurableRunStore,
+    HitlAuthorization,
+    recover_queued_graph_runs,
+    run_durable_graph,
+)
+from maistro.graph.durable_runs import canonical_store as canonical_store_module
+from maistro.graph.durable_runs.hitl import HitlDeadlineElapsed
+from maistro.graph.durable_runs.pg_continuation import PgGraphContinuationStore
+from maistro.graph.nodes import BaseNode, NodeContext
+from maistro.graph.nodes.base import PAUSE_AWAITING_HARNESS, now_utc, pause_until
+from maistro.projects.pg_scope_store import PgProjectScopeStore
+from maistro.runs.model import RunStatus
+from maistro.runs.pg_store import PgRunStore
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing.postgres import postgres_dsn, provision_workspace
+
+pytestmark = [pytest.mark.contract("behavioral")]
+
+_WORKSPACE = "ws-pg-external-settle"
+_DEADLINE = datetime(2030, 1, 1, tzinfo=UTC)
+_BEFORE = _DEADLINE - timedelta(days=1)
+_AFTER = _DEADLINE + timedelta(days=1)
+
+
+class _ProcessKilled(BaseException):
+    """Not an `Exception`, so no executor boundary can absorb the crash."""
+
+
+class _In(BaseModel):
+    pass
+
+
+class _Out(BaseModel):
+    text: str = "done"
+
+
+class _ExternalWait(BaseNode[_In, _Out]):
+    """Parks WAITING on a system-owned pause; consumes the delivered result."""
+
+    kind: ClassVar[str] = "test.pg_external_settle.external_wait"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _Out:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        if isinstance(answers, Mapping) and answers.get(ctx.node_id):
+            return _Out(text="answered")
+        # Immediately due, so the resumed visit re-enters this body instead of
+        # replaying the parked Attempt until its poll timer elapses.
+        pause_until(PAUSE_AWAITING_HARNESS, resume_at=now_utc(), metadata={"handle_id": "h-1"})
+
+
+class _Ask(BaseNode[_In, _Out]):
+    """Parks PAUSED on a human pause; completes once the answer is recorded."""
+
+    kind: ClassVar[str] = "test.pg_external_settle.ask"
+    kind_category: ClassVar = "hitl"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _Out
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _Out:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        if isinstance(answers, Mapping) and answers.get(ctx.node_id):
+            return _Out(text="answered")
+        pause_until(
+            "awaiting_human_answer",
+            resume_at=_DEADLINE,
+            metadata={"question": "Ship it?", "timeout_seconds": 1},
+        )
+
+
+@dataclass
+class _Replica:
+    """One process's view of the same durable authorities."""
+
+    pool: Any
+    run_store: PgRunStore
+    continuations: PgGraphContinuationStore
+
+    def durable(self) -> CanonicalDurableRunStore:
+        return CanonicalDurableRunStore(self.run_store, self.continuations)
+
+
+async def _fresh_replica() -> _Replica:
+    asyncpg = pytest.importorskip("asyncpg")
+    from maistro.persistence import _register_json_codecs
+
+    dsn = postgres_dsn()
+    assert dsn, "caller must skip when no PostgreSQL is configured"
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=4, init=_register_json_codecs)
+    return _Replica(
+        pool,
+        PgRunStore(pool, project_store=PgProjectScopeStore(pool)),
+        PgGraphContinuationStore(pool),
+    )
+
+
+@pytest.fixture
+async def replicas(pg_pool: Any) -> AsyncIterator[tuple[_Replica, _Replica, str]]:
+    if pg_pool is None:
+        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    await provision_workspace(pg_pool, _WORKSPACE)
+    projects = PgProjectScopeStore(pg_pool)
+    root = await projects.create_root(_WORKSPACE)
+    project = await projects.create(
+        workspace_id=_WORKSPACE, parent_project_id=root.project_id, name="External settlement"
+    )
+    a = await _fresh_replica()
+    b = await _fresh_replica()
+    try:
+        yield a, b, project.project_id
+    finally:
+        await a.pool.close()
+        await b.pool.close()
+
+
+async def _allow_membership(_principal: str, _workspace_id: str) -> bool:
+    return True
+
+
+def _authorization() -> HitlAuthorization:
+    return HitlAuthorization(
+        effective_principal="test-hitl-operator",
+        workspace_ids=frozenset({_WORKSPACE}),
+        membership_check=_allow_membership,
+    )
+
+
+def _graph(project_id: str, node: BaseNode[Any, Any], node_id: str) -> Graph:
+    return Graph(
+        workspace_id=_WORKSPACE,
+        project_id=project_id,
+        name="external settlement",
+        nodes=[Node(node_id=node_id, node_type=node.kind, policies={"max_attempts": 1})],
+    )
+
+
+async def _park(replica: _Replica, project_id: str, node: BaseNode[Any, Any], node_id: str) -> str:
+    graph = _graph(project_id, node, node_id)
+    admitted = await replica.run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    parked = await run_durable_graph(
+        graph,
+        store=replica.durable(),
+        run_store=replica.run_store,
+        run_id=admitted.run_id,
+        node_resolver=lambda _node_id, _graph: node,
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+    return parked.run_id
+
+
+def _synchronize_writes(a: _Replica, b: _Replica) -> Callable[[], None]:
+    """Force both replicas to read the parked state before either writes.
+
+    Each settlement reads the record, mutates it, then calls
+    ``continuations.update``. Holding both updates at a barrier guarantees
+    both reads happened before either write: the exact duplicate-delivery
+    interleaving, deterministically, without sleeps. The returned callable
+    restores the real writes; the race is one-shot, and later checkpoint
+    writes (the recovery walker's) must not wait on a spent barrier.
+    """
+    barrier = asyncio.Barrier(2)
+    originals: list[tuple[_Replica, Any]] = []
+    for replica in (a, b):
+        real_update = replica.continuations.update
+        originals.append((replica, real_update))
+
+        async def synced_update(continuation: Any, _real: Any = real_update) -> Any:
+            await asyncio.wait_for(barrier.wait(), timeout=30)
+            return await _real(continuation)
+
+        replica.continuations.update = synced_update  # type: ignore[method-assign]
+
+    def restore() -> None:
+        for replica, real_update in originals:
+            replica.continuations.update = real_update  # type: ignore[method-assign]
+
+    return restore
+
+
+async def _resume_queued(replica: _Replica, node: BaseNode[Any, Any]) -> int:
+    return await recover_queued_graph_runs(
+        store=replica.durable(),
+        run_store=replica.run_store,
+        node_resolver_factory=lambda _run: lambda _node_id, _graph: node,
+        eligible=lambda _run: True,
+    )
+
+
+async def test_duplicate_external_delivery_settles_once_and_continues(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _ExternalWait(), "work")
+    parked = await a.durable().get(run_id)
+    assert parked is not None and parked.run.status is RunStatus.WAITING
+    receipt = {"status": "completed", "handle_id": "h-1", "result": "done"}
+
+    restore = _synchronize_writes(a, b)
+    outcomes = await asyncio.gather(
+        a.durable().submit_external_result(run_id, "work", dict(receipt)),
+        b.durable().submit_external_result(run_id, "work", dict(receipt)),
+        return_exceptions=True,
+    )
+    restore()
+
+    # Both replicas read the same parked version; the continuation's version
+    # guard admits exactly one writer and refuses the other.
+    winners = [o for o in outcomes if not isinstance(o, BaseException)]
+    losers = [o for o in outcomes if isinstance(o, BaseException)]
+    assert len(winners) == 1 and len(losers) == 1
+    assert isinstance(losers[0], ValueError) and "version regression" in str(losers[0])
+    assert winners[0].run.status is RunStatus.QUEUED
+
+    # One logical resolution: exactly one version advance, one answer.
+    settled = await b.durable().get(run_id)
+    assert settled is not None
+    assert settled.version == parked.version + 1
+    assert settled.hitl_answers["work"]["result"] == "done"
+
+    # One continuation: the queued tick finishes the Run exactly once.
+    assert await _resume_queued(b, _ExternalWait()) == 1
+    completed = await b.durable().get(run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert await _resume_queued(b, _ExternalWait()) == 0
+
+
+async def test_redelivery_on_a_peer_replica_replays_and_conflicts_refuse(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _ExternalWait(), "work")
+    receipt = {"status": "completed", "handle_id": "h-1", "result": "done"}
+    delivered = await a.durable().submit_external_result(run_id, "work", receipt)
+    assert delivered.run.status is RunStatus.QUEUED
+
+    # The peer never saw the write; an at-least-once redelivery of the same
+    # receipt replays as a no-op against the committed evidence.
+    replayed = await b.durable().submit_external_result(run_id, "work", dict(receipt))
+    assert replayed.version == delivered.version
+    assert replayed.hitl_answers == delivered.hitl_answers
+
+    conflicting = {**receipt, "result": "different"}
+    with pytest.raises(ValueError, match="different result"):
+        await b.durable().submit_external_result(run_id, "work", conflicting)
+    unchanged = await b.durable().get(run_id)
+    assert unchanged == delivered
+
+    assert await _resume_queued(b, _ExternalWait()) == 1
+    completed = await b.durable().get(run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["work"]["result"] == "done"
+
+
+async def test_external_result_mirror_crash_is_reconciled_and_continues(
+    replicas: tuple[_Replica, _Replica, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _ExternalWait(), "work")
+    receipt = {"status": "completed", "handle_id": "h-1", "result": "done"}
+
+    async def crashing_mirror(record: Any, *, run_store: Any) -> None:
+        raise _ProcessKilled
+
+    monkeypatch.setattr(canonical_store_module, "mirror_lifecycle", crashing_mirror)
+    with pytest.raises(_ProcessKilled):
+        await a.durable().submit_external_result(run_id, "work", receipt)
+    monkeypatch.undo()
+
+    # Exactly the window, read on the peer's independent connections: the
+    # answer is committed on the continuation, the spine never heard of it.
+    stranded = await b.run_store.get_run(run_id)
+    assert stranded is not None and stranded.status is RunStatus.WAITING
+    residue = await b.continuations.get(run_id)
+    assert residue is not None and residue.status is RunStatus.QUEUED
+
+    # The reconcile sweep rebuilds the lost mirror from committed evidence.
+    assert await b.durable().reconcile_persistence() == 1
+    repaired = await b.run_store.get_run(run_id)
+    assert repaired is not None and repaired.status is RunStatus.QUEUED
+    assert await b.durable().reconcile_persistence() == 0
+
+    assert await _resume_queued(b, _ExternalWait()) == 1
+    completed = await b.durable().get(run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["work"]["result"] == "done"
+
+
+async def test_answer_and_cancel_race_across_replicas_has_one_winner(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _Ask(), "ask")
+    parked = await a.durable().get(run_id)
+    assert parked is not None and parked.run.status is RunStatus.PAUSED
+
+    restore = _synchronize_writes(a, b)
+    outcomes = await asyncio.gather(
+        a.durable().submit_hitl_answer(
+            run_id, "ask", {"answer": "yes"}, at=_BEFORE, authorization=_authorization()
+        ),
+        b.durable().cancel_hitl(run_id, "ask", at=_BEFORE, authorization=_authorization()),
+        return_exceptions=True,
+    )
+    restore()
+    winners = [o for o in outcomes if not isinstance(o, BaseException)]
+    losers = [o for o in outcomes if isinstance(o, BaseException)]
+    assert len(winners) == 1 and len(losers) == 1
+    assert isinstance(losers[0], ValueError) and "version regression" in str(losers[0])
+
+    persisted = await b.durable().get(run_id)
+    assert persisted is not None
+    assert persisted.version == parked.version + 1
+    if persisted.run.status is RunStatus.QUEUED:
+        assert persisted.hitl_answers["ask"]["answer"] == "yes"
+        assert "hitl_settlements" not in persisted.graph_state.metadata
+        assert await _resume_queued(b, _Ask()) == 1
+        completed = await b.durable().get(run_id)
+        assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    else:
+        assert persisted.run.status is RunStatus.CANCELLED
+        assert persisted.hitl_answers == {}
+        evidence = persisted.graph_state.metadata["hitl_settlements"]["ask"]
+        assert evidence["outcome"] == "cancelled"
+        assert await _resume_queued(b, _Ask()) == 0
+
+
+async def test_elapsed_deadline_wins_answer_and_timeout_race_across_replicas(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _Ask(), "ask")
+
+    outcomes = await asyncio.gather(
+        a.durable().submit_hitl_answer(
+            run_id, "ask", {"answer": "late"}, at=_AFTER, authorization=_authorization()
+        ),
+        b.durable().timeout_hitl(run_id, "ask", at=_AFTER, authorization=_authorization()),
+        return_exceptions=True,
+    )
+    # The late answer is refused by the durable deadline before any write;
+    # the timeout settles deterministically regardless of interleaving.
+    assert isinstance(outcomes[0], HitlDeadlineElapsed)
+    assert not isinstance(outcomes[1], BaseException)
+    persisted = await b.durable().get(run_id)
+    assert persisted is not None and persisted.run.status is RunStatus.TIMED_OUT
+    assert persisted.hitl_answers == {}
+    evidence = persisted.graph_state.metadata["hitl_settlements"]["ask"]
+    assert evidence["outcome"] == "timed_out"
+    assert await _resume_queued(b, _Ask()) == 0
+
+
+async def test_second_answer_in_the_mirror_crash_window_cannot_overwrite(
+    replicas: tuple[_Replica, _Replica, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression for the one-logical-resolution guard (#2721).
+
+    The first answer committed on the continuation; the spine mirror died
+    with the writer. A second replica answering the still-PAUSED spine must
+    be refused -- before the guard it overwrote the committed answer, giving
+    one pause two logical resolutions. The reconcile sweep, not a second
+    answer, is the repair for the interrupted mirror.
+    """
+    a, b, project_id = replicas
+    run_id = await _park(a, project_id, _Ask(), "ask")
+
+    async def crashing_mirror(record: Any, *, run_store: Any) -> None:
+        raise _ProcessKilled
+
+    monkeypatch.setattr(canonical_store_module, "mirror_lifecycle", crashing_mirror)
+    with pytest.raises(_ProcessKilled):
+        await a.durable().submit_hitl_answer(
+            run_id, "ask", {"answer": "first"}, at=_BEFORE, authorization=_authorization()
+        )
+    monkeypatch.undo()
+
+    stranded = await b.run_store.get_run(run_id)
+    assert stranded is not None and stranded.status is RunStatus.PAUSED
+    with pytest.raises(ValueError, match="already has a durable answer"):
+        await b.durable().submit_hitl_answer(
+            run_id, "ask", {"answer": "second"}, at=_BEFORE, authorization=_authorization()
+        )
+
+    assert await b.durable().reconcile_persistence() == 1
+    assert await _resume_queued(b, _Ask()) == 1
+    completed = await b.durable().get(run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["ask"]["answer"] == "first"
