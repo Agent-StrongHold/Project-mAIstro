@@ -22,6 +22,12 @@ import {
 import { useWorkspaces } from "../context/WorkspaceContext";
 import { useAuthorizedAction } from "../components/Elevation";
 import { Card, EmptyState, Hex, LoadingSpinner, PageHeader } from "../components/shared";
+import {
+  remindInteraction,
+  reassignInteraction,
+  splitInteractionId,
+  type InteractionRecipient,
+} from "../lib/interactions";
 
 function classVariant(name: string): "ok" | "danger" | "warn" | "muted" | "accent" | "" {
   if (name === "time_sensitive" || name === "severity") return "danger";
@@ -34,6 +40,15 @@ function topologyProposalOf(item: AttentionItem): Record<string, unknown> | null
   const raw = item.evidence?.topology_proposal;
   if (!raw || typeof raw !== "object") return null;
   return raw as Record<string, unknown>;
+}
+
+function recipientBindingOf(evidence: Record<string, unknown>): InteractionRecipient | null {
+  const raw = evidence.recipient;
+  if (!raw || typeof raw !== "object") return null;
+  const binding = raw as Record<string, unknown>;
+  const reviewer = typeof binding.reviewer_id === "string" ? binding.reviewer_id : "";
+  if (!reviewer) return null;
+  return binding as unknown as InteractionRecipient;
 }
 
 
@@ -128,6 +143,9 @@ function AttentionRow({
   const [error, setError] = useState<string | null>(null);
   const [applyOutcome, setApplyOutcome] = useState<string | null>(null);
   const [applyDetail, setApplyDetail] = useState<string | null>(null);
+  // Interaction management (#2722): idempotent reminder + reviewer reassign.
+  const [reassignTo, setReassignTo] = useState("");
+  const [reminderNote, setReminderNote] = useState<string | null>(null);
   // Both the HITL answer door and the optimizer proposal doors are dags.write
   // protected ops (#336): a 403 must route through the canonical elevation
   // affordance instead of dying as an unreachable denial.
@@ -141,6 +159,7 @@ function AttentionRow({
     pausedReason === "awaiting_role_delegate";
   const isOptimizer = item.source_kind === "optimizer_proposal";
   const isMessage = item.source_kind === "agent_message";
+  const recipient = recipientBindingOf(item.evidence ?? {});
   const topology = isOptimizer ? topologyProposalOf(item) : null;
   const topologyImprovement =
     typeof topology?.expected_improvement === "string" ? topology.expected_improvement : "";
@@ -180,6 +199,45 @@ function AttentionRow({
       onAnswered();
     } catch (e) {
       setError(e instanceof ApiError ? e.message : "Couldn't update Attention preference.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Interaction management (#2722): the reminder door is idempotent server-
+  // side, so a double-click collapses into one logical reminder; reassignment
+  // rides the canonical HITL reassign door and the store revokes the stale
+  // binding in the same write.
+  const interactionIds = item.source_kind === "hitl_node_run" ? splitInteractionId(item.source_id) : null;
+
+  const remind = async () => {
+    if (!mutationsEnabled || !interactionIds || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await authorizedAction("dags.write", () =>
+        remindInteraction(workspaceId, interactionIds.runId, interactionIds.nodeId),
+      );
+      setReminderNote("Reminder requested (repeated requests stay one reminder)");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't request reminder.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reassign = async () => {
+    if (!mutationsEnabled || !interactionIds || !reassignTo.trim() || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await authorizedAction("dags.write", () =>
+        reassignInteraction(interactionIds.runId, interactionIds.nodeId, reassignTo.trim()),
+      );
+      setReassignTo("");
+      onAnswered();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't reassign interaction.");
     } finally {
       setBusy(false);
     }
@@ -342,6 +400,58 @@ function AttentionRow({
           style={{ display: "grid", gap: 6, marginTop: 4 }}
           data-testid={`attention-answer-${item.rank}`}
         >
+          {interactionIds ? (
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                gap: 8,
+                alignItems: "center",
+                fontSize: 12,
+                color: "var(--pencil)",
+                fontFamily: "var(--mono)",
+              }}
+              data-testid={`attention-interaction-${item.rank}`}
+            >
+              {recipient ? (
+                <span>
+                  Reviewer: {recipient.reviewer_id}
+                  {recipient.reviewer_reassigned_from
+                    ? ` (reassigned from ${recipient.reviewer_reassigned_from})`
+                    : ""}
+                </span>
+              ) : null}
+              {typeof item.evidence?.delivery_status === "string" ? (
+                <span>Delivery: {item.evidence.delivery_status}</span>
+              ) : null}
+              <button
+                type="button"
+                disabled={!canMutate}
+                data-testid="attention-interaction-remind"
+                onClick={() => void remind()}
+              >
+                {busy ? "Working…" : "Remind"}
+              </button>
+              <input
+                type="text"
+                value={reassignTo}
+                onChange={(e) => setReassignTo(e.target.value)}
+                disabled={!canMutate}
+                placeholder="Reassign to principal id"
+                aria-label={`Reassign ${item.source_id} to`}
+                style={{ maxWidth: 220 }}
+              />
+              <button
+                type="button"
+                disabled={!canMutate || !reassignTo.trim()}
+                data-testid="attention-interaction-reassign"
+                onClick={() => void reassign()}
+              >
+                Reassign
+              </button>
+              {reminderNote ? <span>{reminderNote}</span> : null}
+            </div>
+          ) : null}
           {!mutationsEnabled ? (
             <span style={{ fontSize: 12, color: "var(--pencil)" }} data-testid="attention-stale-workspace">
               Workspace changed — answer controls disabled until Attention reloads.

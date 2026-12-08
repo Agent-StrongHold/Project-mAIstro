@@ -60,6 +60,7 @@ from .stores import (
     answer_record,
     external_result_record,
     park_record,
+    reassign_hitl_record,
     redirect_record,
     settle_hitl_record,
 )
@@ -1441,6 +1442,30 @@ class CanonicalDurableRunStore:
                 node_id,
                 decided_by=authorization.effective_principal,
                 note=note,
+                at=at,
+            ),
+            workspace_id=workspace_id,
+            authorization=authorization,
+        )
+
+    async def reassign_hitl(
+        self,
+        run_id: str,
+        node_id: str,
+        *,
+        reviewer_id: str,
+        authorization: HitlAuthorization,
+        at: datetime | None = None,
+        workspace_id: str | None = None,
+    ) -> DurableRunRecord:
+        """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        return await self._mutate_hitl(
+            run_id,
+            lambda current: reassign_hitl_record(
+                current,
+                node_id,
+                reviewer_id=reviewer_id,
+                decided_by=authorization.effective_principal,
                 at=at,
             ),
             workspace_id=workspace_id,

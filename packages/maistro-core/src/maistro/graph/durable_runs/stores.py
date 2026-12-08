@@ -715,6 +715,84 @@ def park_record(
     return _replace_record(record, graph_state=graph_state, version=record.version + 1)
 
 
+REVIEWER_BINDING_KEY = "reviewer_id"
+#: Monotonic generation of the pause's reviewer binding. Anything minted for
+#: the previous generation — a direct reviewer binding today, an invitation
+#: link or delivery address once the external-interaction contract (#2703 A1-A8)
+#: lands — must treat a higher epoch as evidence that its own access was
+#: revoked by reassignment.
+REVIEWER_BINDING_EPOCH_KEY = "reviewer_binding_epoch"
+REVIEWER_REASSIGNED_FROM_KEY = "reviewer_reassigned_from"
+REVIEWER_ASSIGNED_BY_KEY = "reviewer_assigned_by"
+REVIEWER_ASSIGNED_AT_KEY = "reviewer_assigned_at"
+
+
+def _reviewer_binding(pause_metadata: Mapping[str, Any]) -> str | None:
+    """The reviewer the pause is currently bound to, or None when unbound."""
+    raw = pause_metadata.get(REVIEWER_BINDING_KEY)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
+def reassign_hitl_record(
+    record: DurableRunRecord,
+    node_id: str,
+    *,
+    reviewer_id: str,
+    decided_by: str,
+    at: datetime | None = None,
+) -> DurableRunRecord:
+    """Rebind one live human pause to a new reviewer; nothing else moves.
+
+    Reassignment is an interaction-management act (#2722) over the canonical
+    pause state: it rewrites *who may answer* and revokes what the previous
+    binding could reach, while the pause, its deadline, the frontier, and the
+    Run's execution state stay exactly as they were. The durable answer door
+    already enforces the pause's ``reviewer_id`` metadata, so rebinding it
+    here is the one canonical way a stale reviewer loses authority — there is
+    no second revocation path to race it.
+
+    Refusals are the answerable rule itself (not paused, off the frontier,
+    non-HITL pause, elapsed deadline) plus a blank or unchanged reviewer.
+    A deadline that has not elapsed stays authoritative: reassignment neither
+    extends it nor defuses the expiry tick.
+    """
+    if not isinstance(reviewer_id, str) or not reviewer_id.strip():
+        raise ValueError("reassignment requires a non-blank reviewer_id")
+    moment = _answerable_moment(record, node_id, at)
+    pauses = dict(record.graph_state.metadata.get("pauses", {}))
+    pause = pauses.get(node_id)
+    if not isinstance(pause, Mapping):
+        # Same posture as the answer door: a record without a pause projection
+        # is legacy execution state this management seam must not invent.
+        raise ValueError(f"run {record.run_id!r} node {node_id!r} has no durable pause to rebind")
+    pause_metadata = pause.get("metadata")
+    pause_metadata = dict(pause_metadata) if isinstance(pause_metadata, Mapping) else {}
+    previous = _reviewer_binding(pause_metadata)
+    candidate = reviewer_id.strip()
+    if previous == candidate:
+        raise ValueError(
+            f"run {record.run_id!r} node {node_id!r} is already bound to reviewer {candidate!r}; "
+            "a reassignment reassigns nothing"
+        )
+    epoch = pause_metadata.get(REVIEWER_BINDING_EPOCH_KEY)
+    next_epoch = int(epoch) + 1 if isinstance(epoch, int) and epoch >= 1 else 1
+    pause_metadata[REVIEWER_BINDING_KEY] = candidate
+    pause_metadata[REVIEWER_BINDING_EPOCH_KEY] = next_epoch
+    pause_metadata[REVIEWER_ASSIGNED_BY_KEY] = decided_by
+    pause_metadata[REVIEWER_ASSIGNED_AT_KEY] = moment.isoformat()
+    if previous is not None:
+        pause_metadata[REVIEWER_REASSIGNED_FROM_KEY] = previous
+    else:
+        pause_metadata.pop(REVIEWER_REASSIGNED_FROM_KEY, None)
+    pauses[node_id] = {**pause, "metadata": pause_metadata}
+    metadata = dict(record.graph_state.metadata)
+    metadata["pauses"] = pauses
+    graph_state = _replace_state(record.graph_state, metadata=metadata)
+    return _replace_record(record, graph_state=graph_state, version=record.version + 1)
+
+
 def redirect_record(
     record: DurableRunRecord,
     node_id: str,
@@ -1069,6 +1147,30 @@ class InMemoryDurableRunStore:
             run_id,
             lambda current: park_record(
                 current, node_id, decided_by=authorization.effective_principal, note=note, at=at
+            ),
+            authorization=authorization,
+            workspace_id=workspace_id,
+        )
+
+    async def reassign_hitl(
+        self,
+        run_id: str,
+        node_id: str,
+        *,
+        reviewer_id: str,
+        authorization: HitlAuthorization,
+        at: datetime | None = None,
+        workspace_id: str | None = None,
+    ) -> DurableRunRecord:
+        """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        return await self._mutate_authorized_hitl(
+            run_id,
+            lambda current: reassign_hitl_record(
+                current,
+                node_id,
+                reviewer_id=reviewer_id,
+                decided_by=authorization.effective_principal,
+                at=at,
             ),
             authorization=authorization,
             workspace_id=workspace_id,
@@ -1484,6 +1586,30 @@ class SqliteDurableRunStore:
                 node_id,
                 decided_by=authorization.effective_principal,
                 note=note,
+                at=at,
+            ),
+            authorization=authorization,
+            workspace_id=workspace_id,
+        )
+
+    async def reassign_hitl(
+        self,
+        run_id: str,
+        node_id: str,
+        *,
+        reviewer_id: str,
+        authorization: HitlAuthorization,
+        at: datetime | None = None,
+        workspace_id: str | None = None,
+    ) -> DurableRunRecord:
+        """Rebind a live human pause to a new reviewer; stale binding revoked."""
+        return await self._mutate_authorized_hitl(
+            run_id,
+            lambda current: reassign_hitl_record(
+                current,
+                node_id,
+                reviewer_id=reviewer_id,
+                decided_by=authorization.effective_principal,
                 at=at,
             ),
             authorization=authorization,

@@ -105,6 +105,21 @@ class HumanAnswer(BaseModel):
     expected_approval_request_id: str | None = None
 
 
+class HumanReassignment(BaseModel):
+    """Rebind one pending interaction to a new reviewer (#2722 A9).
+
+    The reviewer is a principal id, not an address: the pause's binding is
+    what the durable answer door enforces. Delivery addressing for external
+    recipients is derived canonical evidence, never supplied here, so a
+    caller cannot teach the host to egress anywhere through a reassignment.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    reviewer_id: str = Field(min_length=1, max_length=256)
+    note: str | None = Field(default=None, max_length=512)
+
+
 def _store() -> Any:
     """The canonical graph store holding pending human work.
 
@@ -699,6 +714,67 @@ async def expire_human_work(request: Request, limit: int = 100) -> dict[str, Any
     if run_ids:
         log_audit("hitl_expire", _session_principal(request), detail={"run_ids": run_ids})
     return {"expired": len(run_ids), "run_ids": run_ids}
+
+
+@router.post("/{run_id}/{node_id}/reassign")
+async def reassign_human_work(
+    run_id: str, node_id: str, body: HumanReassignment, request: Request
+) -> dict[str, Any]:
+    """Rebind one pending interaction to a new reviewer (#2722 A9).
+
+    The store is the only revocation authority: the rebinding replaces the
+    pause's ``reviewer_id`` in the same durable write, so the previous
+    reviewer's access is stale the moment this returns — the answer door
+    reads the same canonical metadata and refuses them. The intended-reviewer
+    gate is deliberately not applied here: reassignment exists to move the
+    binding away from whoever holds it (an unavailable reviewer cannot be a
+    precondition for removing their binding), so the caller needs the same
+    Project mutation authority a cancellation takes, and the store revalidates
+    live membership inside the write.
+    """
+    reviewer_id = body.reviewer_id.strip()
+    if not reviewer_id:
+        raise HTTPException(status_code=422, detail="reviewer_id must not be blank")
+    store = _store()
+    record = await _authorized_record(request, run_id)
+    await _require_project_access(
+        request,
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        permission=HITL_CANCEL,
+    )
+    if not any(item.node_id == node_id for item in _pending_items(record)):
+        # Reassignment manages a live wait; a settled or non-human node has no
+        # binding to move, and a missing/foreign Run shares this door's one
+        # 404 answer, so 409 names only the settled/machine-pause case.
+        raise HTTPException(status_code=409, detail="node is not awaiting a human answer")
+
+    try:
+        updated = await store.reassign_hitl(
+            run_id,
+            node_id,
+            reviewer_id=reviewer_id,
+            authorization=_hitl_authorization(request, {record.run.workspace_id}),
+            workspace_id=record.run.workspace_id,
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="run not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    log_audit(
+        "hitl_reassign",
+        _session_principal(request),
+        target=run_id,
+        detail={"node_id": node_id, "note": (body.note or None)},
+    )
+    return {
+        "run_id": run_id,
+        "node_id": node_id,
+        "reviewer_id": reviewer_id,
+        "run_status": updated.run.status.value,
+        "still_pending": [item.node_id for item in _pending_items(updated)],
+    }
 
 
 @router.post("/{run_id}/{node_id}/cancel")
