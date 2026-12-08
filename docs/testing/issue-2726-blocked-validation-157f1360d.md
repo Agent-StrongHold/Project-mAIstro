@@ -1,10 +1,12 @@
 # Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics) — BLOCKED validation record
 
-- Candidate SHA: `45ab1d174af14ea53b23386c1cf96dff92defa1f` (this lane's head)
-- Develop base: `157f1360dd2ea5e87f355ffbc5860223e2914f6e` — re-fetched 2026-12-08, `origin/develop`
-  is still exactly `157f1360dd`, so this branch is already up to date with develop (no sync conflict,
-  no merge needed).
-- Date: 2026-12-08 (round 2; round 1 recorded the same verdict at `157f1360dd`)
+- Candidate SHA: `fb6e0603bf37e54b76ebbf018cca33b0dd572496` (this lane's head; round 3 — rounds 1–2
+  recorded the same verdict at `157f1360dd` / `45ab1d174a`)
+- Develop base: `157f1360dd2ea5e87f355ffbc5860223e2914f6e` — re-fetched 2026-12-08 (round 3),
+  `origin/develop` is still exactly `157f1360dd`, so this branch is already up to date with develop
+  (no sync conflict, no merge needed; the previous round's BLOCKED was **not** a develop-sync
+  conflict).
+- Date: 2026-12-08 (round 3)
 - Verdict: **BLOCKED — the certification target does not exist in the merged tree at this SHA**
 - Lane: `auto-2726-2726-certify-adoption-funnel-and-paid-retention` (no code changes; this note is the
   only artifact. No test added ⇒ no `inventory-delta` owed; `scripts/check-suite-inventory.py` is
@@ -29,8 +31,9 @@ unchanged and is now backed by re-executed evidence.
    `maistro-progress` lifecycle markers (jobs `e942a4a7` started→blocked at `157f1360dd`; jobs
    `f01a192f` and `22b8dc88` started at `45ab1d174a`), no substantive guidance — and
    `linked_pr_heads: {}`, i.e. **still no PR for B8 itself**. But the sibling ladder is no longer
-   empty: six M7 PRs are now open (table below). B8 is still blocked because **none of them is
-   merged** and **B1/B2/B4/B6 have no PR at all**.
+   empty: seven M7 PRs are now open (table below; round 3 adds draft **#2736** for B6). B8 is still
+   blocked because **none of them is merged** — `origin/develop` has not moved past `157f1360dd` —
+   and **B1 (#2714), B2 (#2715), B4 (#2716) and D4 (#2711) still have no PR at all**.
 
 ## Why blocked (re-verified, not inherited)
 
@@ -50,7 +53,7 @@ the owner decision records **#2708 (D1), #2709 (D2), #2710 (D3), #2711 (D4)**.
 | B2 trial/promo entitlements (#2715) | open | **none** | **no** | no entitlement enforcement |
 | B4 tenant branding/promotion policy (#2716) | open | **none** | **no** | tenant opt-out surface absent |
 | B5 referral attribution (#2717) | open | #2732 (draft, `maistro/workspaces/referral_attribution/*`, migration `076_referral_attribution.py`) | **no** | no attribution records |
-| B6 full-month qualification (#2718) | open | **none** | **no** | no qualification rule |
+| B6 full-month qualification (#2718) | open | #2736 (draft, opened after round 2) | **no** | no qualification rule |
 | B7 exactly-once settlement (#2723) | open | #2728 (`backend/services/referral_ledger.py`, `routes/referrals.py`, `models/referral.py`) | **no** | no settlement path |
 | B3 post-interaction trial offer (#2725) | open | #2735 (`maistro/adoption/*`, `maistro_server/api/adoption.py`) | **no** | no promotion surface |
 
@@ -66,8 +69,11 @@ Tree survey at this head (independently re-run, not inherited):
   only hit is this note**.
 - `alembic/versions/` → **81 files**, **0** mentioning `referral`, `trial` or `reward`. (The
   referral migration, `076_referral_attribution.py`, exists only on PR #2732's branch.)
-- The 4 `promotion_policy` hits are `packages/hive-conductor/backend/services/optimizer{,_candidates}.py`
-  — canonical *candidate/version* promotion (#116/#2501 graph-node promotion), not trial promotion.
+- Round-3 precision fix: the literal token `promotion_policy` appears **nowhere** in the source tree
+  (the round-2 phrasing "the 4 `promotion_policy` hits" over-claimed). The optimizer files
+  (`packages/hive-conductor/backend/services/optimizer{,_candidates}.py`) do contain `promotion`
+  (24× in `optimizer.py`), and every usage is canonical *candidate/version* promotion (#116/#2501
+  graph-node promotion), not trial promotion. Conclusion unchanged, wording corrected.
 - `packages/maistro-core/src/maistro/extensions/attribution.py` is M9-I1 extension-provenance
   attribution (extension identity → effect). Different concern, no payout semantics.
 - `docs/planning/epic-2704-slices.{md,json}` is **absent at this SHA** (confirmed with
@@ -112,8 +118,8 @@ implements referral economics.
 1. Ratify the decision records: merge #2730 (D1), #2731 (D2), #2733 (D3), and open+merge a D4 PR for
    #2711 (commercial ownership → which ledger is authoritative). Until D2 merges, "realized referral
    cost / reward eligibility" has no defined unit and cannot be recorded.
-2. Merge the implementation ladder into develop: #2735 (B3), #2732 (B5), #2728 (B7), and new PRs for
-   B1 (#2714), B2 (#2715), B4 (#2716), B6 (#2718).
+2. Merge the implementation ladder into develop: #2735 (B3), #2732 (B5), #2728 (B7), #2736 (B6), and
+   new PRs for B1 (#2714), B2 (#2715), B4 (#2716).
 3. Re-dispatch B8 against the resulting SHA `X`. Then, and only then, execute and record:
    - Positive E2E on a production-shaped deployment (compose Postgres + the merged referral routes):
      interaction → resolution → trial offer → paid activation → 30-day qualifying month → single
@@ -127,3 +133,36 @@ implements referral economics.
      imports no commercial/settlement module (inherited from B7's check, re-run at candidate SHA).
    - Privacy-safe reporting test: funnel metrics carry no protected interaction payload.
    - AC-by-AC table with the exact candidate SHA and CI run ids, in this file's successor note.
+
+## Round-3 re-verification (2026-12-08, at `fb6e0603bf`)
+
+Re-executed, not inherited. This job's driver produced **no `check-*.log` files** in the job
+directory, so every check below was run locally at the candidate head.
+
+- `git fetch origin develop && git rev-parse origin/develop` → `157f1360dd…` — unchanged; branch
+  already contains it (`git log` shows `fb6e0603bf → 45ab1d174a → 157f1360dd`). No sync conflict.
+- PR states from the round-3 dispatch snapshot (captured `2026-12-08T06:11Z`, postdating the last
+  BLOCKED marker at `05:54Z`): #2728 (B7), #2730 (D1, draft), #2731 (D2), #2732 (B5), #2733 (D3),
+  #2735 (B3), #2736 (B6, draft) all `state: open`, `base: develop`, none merged; B1/B2/B4/D4 still
+  PR-less. Authoritative merge check: develop tip itself has not moved.
+- Tree survey re-run at this head: `referral`, `ref_code`, `referral_code`, `reward_eligib`,
+  `qualifying_payment`, `settle_referral`, `trial_entitlement`, `paid_activation`, `opt_out`,
+  `full_month` → **0 files** each under `packages/*/src` + `packages/hive-conductor/backend`
+  (py/ts/tsx); repo-wide `.py/.ts/.tsx/.sql/.md` sweep for `referral` → **the only hit is this
+  note**. `alembic/versions/` → **81 files, 0** mentioning `referral`/`trial`/`reward`.
+- Structural graph-purity re-assertion (B7 owns the invariant; B8 observes it over the merged tree):
+  `grep -rnE '(import|from).*(coin|ledger|settle|referral|payment|billing|trial)' --include='*.py'
+  packages/maistro-core/src/maistro/graph/` → only a docstring (`private ledger`) and
+  `settle_open_node_run` / "settled" NodeRun-lifecycle calls in `durable_runs/` — canonical
+  execution-model settlement, **no commercial import**.
+- `uv run ruff check .` → **All checks passed!**
+- `uv run ruff format --check .` → **7767 files already formatted**
+- `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py
+  packages/maistro-core/tests/auth/test_oauth.py
+  packages/hive-conductor/backend/tests/test_registration_policy.py -q` → **110 passed** in 12.12s
+  (8 #827 + 45 #491 + 57 #313), single benign `CallSpec2` deprecation warning.
+- `uv run python scripts/check-suite-inventory.py` → **ok: 21 suite(s) match the recorded
+  inventory** — this branch adds no tests, so no `inventory-delta` note is owed.
+
+Verdict remains **BLOCKED**: the certification target (B1–B7 merged production path plus ratified
+D1–D4 economics) still does not exist at this SHA, and nothing has merged since round 2.
