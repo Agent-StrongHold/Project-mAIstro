@@ -1,6 +1,69 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 3ca5c09347530c863dbab5b77d4c8a64526439fe (job 5471e1ee6cfd403b8136341934d1ad2b)
+## Current handoff: candidate fe6e8e84fb53e6bdc41d96c6e191bb8441353773 (job 00356c1a3b6c4d5ab98d5a318efdc304)
+
+### Scope, sync and fresh verification
+
+Only #2724 was processed. The worktree entered clean at the assigned head
+`52a82ac66f76d04efa2d54a34b60d70b5dcc2008`; every prior commit, repair, test and
+handoff below is preserved. The supplied job directory contained no driver
+`check-*.log` files at entry; every result in this section was executed fresh by
+this worker at the exact candidates named.
+
+The previous BLOCKED was **not** a develop sync conflict: the assigned job's
+dispatch snapshot (captured 2026-12-08T15:54Z–16:09Z) shows all nine
+prerequisite issues still `state=open`, including the three the corrected
+gate reports missing — A2 (#2706, PR #2742), A5 (#2707, PR #2747) and
+A9 (#2722, PR #2738). A merge-queue branch for PR #2742 appeared on fetch
+(`gh-readonly-queue/develop/pr-2742-…`) but A2 is not merged into develop.
+
+What *was* resolvable this round: `origin/develop` advanced by exactly one
+commit — `1b989adf31feb4e4420a410d6edbe161f629254b` (#2745, M7 D4
+commercial-ownership decision record), which is precisely this lane's declared
+develop base and was not yet incorporated. It was merged cleanly (ort, zero
+conflicts) as **`fe6e8e84fb53e6bdc41d96c6e191bb8441353773`**. The delta is a
+docs-only Proposed ADR (`ADR-120826-2711`) with its boundary evidence, plus the
+D4 lane's fitness tests and inventory note; it touches no external-interaction
+surface, so the prerequisite blocker is unchanged — as the fresh gate run at
+the merged head confirms.
+
+### Executed validation at the merged candidate
+
+| Command (all `uv run`) | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` (before merge, at 52a82ac66f) | exit 0; BLOCKED, admissible=false, landed=6/9 missing=A2,A5,A9 |
+| `git merge origin/develop` | `fe6e8e84fb`, zero conflicts |
+| same gate, `--json` (at fe6e8e84fb) | exit 0; **BLOCKED, landed=6/9 missing=A2,A5,A9**, sha recorded above |
+| same gate, `--require-admissible` | expected exit 1: `#2724 BLOCKED at fe6e8e84fb…: landed=6/9 missing=A2,A5,A9` |
+| `pytest tests/test_external_interaction_certification.py -q` | 90 passed |
+| `pytest packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py -q` (merged D4 tests) | 5 passed |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | 858 passed, 76 skipped, 4 xfailed (skips/xfails excluded from positive evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | 74 passed, 5100 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | 39 passed |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7,827 files) |
+| `check-suite-inventory.py --suite tests/` / `check-doc-links.py` / `check-merge-markers.py` | PASS / PASS / PASS (merged files keep inventory consistent) |
+
+No tests were added or removed by this round, so no new inventory note is
+needed; the D4 fitness tests arrived with their own inventory note from that
+lane. No ledger, grant or workflow edit was made.
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED / BLOCKED** at `fe6e8e84fb`: prerequisites A2/A5/A9 still unlanded; the prior round's real-app diagnostic (self-asserted identity, unsigned settlement accepted, pending state lost on store recreation) remains the latest reachable-behavior evidence. No real-PG/provider multi-replica lifecycle executed. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED**: A2 federated identity (PR #2742 in upstream merge queue, not merged), A5 governed delivery and A9 contextual management remain open upstream; the adversarial matrix cannot be executed against shipped composition. |
+| AC3: preserve internal HITL regression | **VERIFIED at the merged candidate:** 858 durable-run, 74 member-HITL and 39 approval-pin/fail-closed tests passed, plus 139 CI-wiring tests; skips/xfails/deselections excluded from positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested SHA `fe6e8e84fb53e6bdc41d96c6e191bb8441353773` published above with fresh executions. Hosted CI/UAT, deployed email and Entra/Google provider certification **UNVERIFIED** (no GitHub mutations permitted from this lane). |
+| Definition of done | **BLOCKED.** Prerequisite production composition incomplete; this round adds only the declared-base merge and this documentation. No competing scheduler, store, event, settlement or authorization authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged. |
+
+Next: re-admit only when A2, A5 and A9 land upstream (gate `--require-admissible`
+exit 0 at a resolved candidate), then execute the shipped real-PG/provider
+positive/adversarial pack and publish exact-head CI/UAT evidence. An
+unchanged-prerequisite retry cannot alter this result.
+
+## Previous handoff (preserved): candidate 3ca5c09347530c863dbab5b77d4c8a64526439fe (job 5471e1ee6cfd403b8136341934d1ad2b)
 
 ### Scope, salvage and actual repair
 
