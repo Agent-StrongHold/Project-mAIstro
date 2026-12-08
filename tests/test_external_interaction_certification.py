@@ -1,0 +1,1102 @@
+"""Tests for the #2724 (A10) external-interaction certification preflight.
+
+A10 certifies a production path that slices A1-A9 must land first, and four
+verification rounds on this lane each re-derived that blocker by hand
+(``docs/testing/issue-2724-blocked-validation-157f1360d.md``). These tests pin the
+reproducible version of that judgment. The properties that matter, and that broke
+in earlier rounds of *this* harness's own development, are:
+
+* absence is reported as a blocker, never as a passing negative test;
+* shipped composition outranks identifier spelling, and code without a route is
+  only ``partial``;
+* the adjacent-but-distinct surfaces the repo already ruled out — the
+  account-registration invitation (#313) and the member-scoped ``/v1/hitl/*``
+  door (#244/#1110) — can never be counted as A1-A9 evidence;
+* route evidence alone never says ``CERTIFIED``; executed evidence does.
+
+Everything here is synthetic except the final class of tests, which runs the real
+scanner over this repository and asserts structural invariants that stay true
+whether or not the prerequisite PRs have landed.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.util
+import io
+import json
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "scripts"
+MODEL_PATH = SCRIPTS / "external_interaction_certification.py"
+CLI_PATH = SCRIPTS / "check-external-interaction-certification.py"
+LEDGER_PATH = ROOT / "docs" / "testing" / "issue-2724-certification-evidence.json"
+
+#: Routes this repository actually ships today (member HITL door, registration
+#: invitations, OAuth login). They are the false-positive corpus: none of them is
+#: an external interaction surface.
+INTERNAL_ONLY_ROUTES = (
+    "/v1/hitl/pending",
+    "/v1/hitl/{run_id}/{node_id}",
+    "/v1/hitl/{run_id}/{node_id}/answer",
+    "/v1/auth/registration/invitations",
+    "/v1/auth/oauth/{provider}/callback",
+)
+
+
+def _load(name: str, path: Path) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture(scope="module")
+def model() -> ModuleType:
+    return _load("external_interaction_certification", MODEL_PATH)
+
+
+@pytest.fixture(scope="module")
+def cli() -> ModuleType:
+    return _load("check_external_interaction_certification", CLI_PATH)
+
+
+@pytest.fixture
+def fake_cli(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    """The CLI with every evidence source stubbed out.
+
+    Unit tests of the report path must not import the product apps: the
+    composition probe is exercised on its parsing rules instead, and the real
+    repository is inspected by ``TestRealRepository`` through the unstubbed
+    ``cli`` fixture.
+    """
+    monkeypatch.setattr(cli, "resolve_composition", lambda _root=(): ((), []))
+    monkeypatch.setattr(cli, "inventory_routes", lambda _root=(): ((), []))
+    monkeypatch.setattr(cli, "scan_sources", lambda _root=(): ())
+    return cli
+
+
+def _source(model: ModuleType, path: str, body: str) -> object:
+    return model.SourceFile(path=path, text=body)
+
+
+def _contract_file(model: ModuleType, path: str, marker: str) -> object:
+    """A file that implements ``marker`` against the A1 interaction contract."""
+    body = f"EXTERNAL_INTERACTION_CONTRACT = 'external_interaction'\n# {marker}\n"
+    return _source(model, path, body)
+
+
+def landed_corpus(model: ModuleType) -> tuple[tuple[str, ...], tuple[object, ...]]:
+    """The route set and source files an A1-A9-complete implementation produces."""
+    routes = (
+        "/v1/interactions/{token}",
+        "/v1/interactions/{token}/invitation",
+        "/v1/interactions/{token}/respond",
+    )
+    files = (
+        _contract_file(
+            model,
+            "packages/maistro-core/src/maistro/graph/nodes/interaction.py",
+            "class InteractionKind",
+        ),
+        _contract_file(
+            model,
+            "packages/maistro-core/src/maistro/auth/external_principal.py",
+            "ExternalPrincipal",
+        ),
+        _contract_file(
+            model, "packages/maistro-core/src/maistro/security/assurance.py", "assurance_policy"
+        ),
+        _contract_file(
+            model, "packages/maistro-core/src/maistro/interactions/tokens.py", "interaction_token"
+        ),
+        _contract_file(
+            model, "packages/maistro-core/src/maistro/communications/email_outbox.py", "aiosmtplib"
+        ),
+        _contract_file(
+            model,
+            "packages/maistro-server/src/maistro_server/api/interactions.py",
+            "interaction_gateway",
+        ),
+        _contract_file(
+            model, "packages/maistro-server/frontend/src/InteractionForm.tsx", "InteractionForm"
+        ),
+        _contract_file(
+            model,
+            "packages/maistro-core/src/maistro/interactions/settlement.py",
+            "interaction_settlement",
+        ),
+        _contract_file(
+            model,
+            "packages/hive-conductor/backend/services/interaction_module.py",
+            "WorkspaceInteraction",
+        ),
+    )
+    return routes, files
+
+
+def report_for(model: ModuleType, *, routes=(), files=(), evidence=None, limitations=()):
+    return model.build_report(
+        sha="0" * 40,
+        routes=tuple(routes),
+        files=tuple(files),
+        evidence=evidence,
+        limitations=tuple(limitations),
+    )
+
+
+class TestPrerequisiteTable:
+    """The table is the single place A1-A9 detection is encoded; keep it honest."""
+
+    def test_names_the_nine_dependencies_of_the_issue(self, model):
+        assert {prereq.key for prereq in model.PREREQUISITES} == {
+            f"A{index}" for index in range(1, 10)
+        }
+        assert {prereq.issue for prereq in model.PREREQUISITES} == {
+            2705,
+            2706,
+            2707,
+            2712,
+            2713,
+            2719,
+            2720,
+            2721,
+            2722,
+        }
+
+    def test_every_prerequisite_declares_a_detector_and_criteria(self, model):
+        criteria = {criterion.id for criterion in model.ACCEPTANCE_CRITERIA}
+        for prereq in model.PREREQUISITES:
+            assert prereq.source_markers or prereq.route_markers, prereq.key
+            assert set(prereq.criteria) <= criteria, prereq.key
+            assert prereq.title and prereq.note, prereq.key
+
+    def test_every_criterion_names_known_prerequisites(self, model):
+        known = {prereq.key for prereq in model.PREREQUISITES}
+        for criterion in model.ACCEPTANCE_CRITERIA:
+            assert set(criterion.requires) <= known, criterion.id
+
+    def test_rejects_duplicate_keys_and_issue_numbers(self, model):
+        prereq = model.PREREQUISITES[0]
+        with pytest.raises(ValueError, match="duplicate"):
+            model.build_report(sha="x", routes=(), files=(), prerequisites=(prereq, prereq))
+
+    def test_rejects_a_prerequisite_with_no_detector(self, model):
+        silent = model.Prerequisite(
+            key="A9", issue=9999, title="silent", criteria=("AC1",), source_markers=()
+        )
+        with pytest.raises(ValueError, match="no detector"):
+            model.build_report(sha="x", routes=(), files=(), prerequisites=(silent,))
+
+    def test_rejects_evidence_for_an_unknown_criterion(self, model):
+        with pytest.raises(KeyError, match="AC9"):
+            report_for(model, evidence={"AC9": ["ran something"]})
+
+
+class TestEmptyTreeIsBlocked:
+    """The current SHA's real condition, stated as a property rather than a grep."""
+
+    def test_verdict_is_blocked_and_nothing_is_verified(self, model):
+        report = report_for(model)
+        assert report.verdict == "BLOCKED"
+        assert not report.admissible and not report.certified
+        assert {finding.state for finding in report.findings} == {"absent"}
+        assert all(criterion.status != "VERIFIED" for criterion in report.criteria)
+
+    def test_internal_routes_alone_are_not_external_surface(self, model):
+        routes, files = landed_corpus(model)
+        external = set(routes)
+        for finding in report_for(model, routes=INTERNAL_ONLY_ROUTES, files=files).findings:
+            assert finding.route_evidence == () or finding.key not in {
+                "A4",
+                "A6",
+                "A7",
+                "A8",
+            }  # The same corpus with the real routes lands the HTTP slices; that contrast
+        # is what proves INTERNAL_ONLY_ROUTES was refused for a reason.
+        landed = {f.key: f.state for f in report_for(model, routes=routes, files=files).findings}
+        assert external and landed["A6"] == "landed"
+
+    def test_registration_invitation_is_not_interaction_evidence(self, model):
+        """#313's account-registration invitation must never land A4 (#2713)."""
+        lookalike = _source(
+            model,
+            "packages/hive-conductor/backend/services/registration_policy.py",
+            "external_interaction token redemption: redeem_invitation(token)\n",
+        )
+        findings = {f.key: f for f in report_for(model, files=(lookalike,)).findings}
+        assert findings["A4"].source_evidence == ()
+        assert findings["A4"].state == "absent"
+
+    def test_a_route_never_becomes_evidence_by_being_named_in_a_source_path(self, model):
+        """A file named ``routes/interactions.py`` is not a shipped route."""
+        files = (
+            _source(
+                model,
+                "packages/maistro-server/src/maistro_server/routes/interactions.py",
+                "router = APIRouter()\n",
+            ),
+        )
+        findings = {f.key: f for f in report_for(model, routes=(), files=files).findings}
+        assert findings["A6"].state == "absent"
+        assert findings["A6"].route_evidence == ()
+
+
+class TestCompositionOutranksNaming:
+    """The lane's own correction: reachability comes from composition, not spelling."""
+
+    def test_shipped_interaction_route_lands_a_slice_without_markers(self, model):
+        routes, _files = landed_corpus(model)
+        findings = {
+            finding.key: finding for finding in report_for(model, routes=routes, files=()).findings
+        }
+        assert findings["A6"].state == "landed"
+        assert "/v1/interactions/{token}" in findings["A6"].route_evidence
+        assert findings["A6"].source_evidence == ()
+
+    def test_contractless_markers_do_not_land_downstream_slices(self, model):
+        """Slice vocabulary without A1's contract is a second contract, not progress."""
+        files = (
+            _source(
+                model,
+                "packages/maistro-core/src/maistro/auth/principals.py",
+                "class ExternalPrincipal:  # no interaction contract referenced\n    pass\n",
+            ),
+        )
+        findings = {finding.key: finding for finding in report_for(model, files=files).findings}
+        assert findings["A2"].state == "absent"
+        assert "#2705" in findings["A2"].reason
+
+    def test_code_without_a_shipped_route_is_partial(self, model):
+        routes, files = landed_corpus(model)
+        gateway_only = (
+            *[file for file in files if "api/interactions.py" in file.path],
+            _contract_file(model, "packages/maistro-core/src/maistro/graph/gateway.py", "x"),
+        )
+        findings = {
+            finding.key: finding
+            for finding in report_for(
+                model,
+                routes=("/v1/hitl/pending",),
+                files=gateway_only,
+            ).findings
+        }
+        assert findings["A6"].state == "partial"
+        assert "no shipped route" in findings["A6"].reason
+        assert routes  # the landed corpus is what this variant withheld
+
+
+class TestEvidenceDecidesCertification:
+    def test_admissible_is_not_certified(self, model):
+        routes, files = landed_corpus(model)
+        report = report_for(model, routes=routes, files=files)
+        assert report.admissible and report.verdict == "ADMISSIBLE"
+        assert not report.certified
+        assert {criterion.status for criterion in report.criteria} == {"EXECUTABLE"}
+
+    def test_executed_evidence_certifies_every_criterion(self, model):
+        routes, files = landed_corpus(model)
+        evidence = {
+            criterion.id: (f"uv run pytest {criterion.id.lower()}_certification -q",)
+            for criterion in model.ACCEPTANCE_CRITERIA
+        }
+        report = report_for(model, routes=routes, files=files, evidence=evidence)
+        assert report.certified and report.verdict == "CERTIFIED"
+        for criterion in report.criteria:
+            assert criterion.evidence and criterion.status == "VERIFIED"
+
+    def test_partial_evidence_leaves_the_other_criteria_blocked(self, model):
+        report = report_for(model, evidence={"AC3": ("234 passed, 5 skipped",)})
+        statuses = {criterion.id: criterion.status for criterion in report.criteria}
+        assert statuses["AC3"] == "VERIFIED"
+        assert statuses["AC1"] == "BLOCKED"
+        assert not report.certified
+
+    def test_criterion_status_vocabulary_is_closed(self, model):
+        routes, files = landed_corpus(model)
+        for report in (
+            report_for(model),
+            report_for(model, routes=routes, files=files),
+            report_for(model, routes=routes, files=files, evidence={"AC1": ("x",)}),
+        ):
+            for criterion in report.criteria:
+                assert criterion.status in model.CRITERION_STATUSES
+
+
+class TestReportShape:
+    def test_report_is_deterministic(self, model):
+        routes, files = landed_corpus(model)
+        first = report_for(model, routes=routes, files=files).to_json()
+        second = report_for(model, routes=sorted(routes, reverse=True), files=files).to_json()
+        assert first == second
+
+    def test_json_payload_keys_are_stable(self, model):
+        payload = report_for(model).to_dict()
+        assert set(payload) == {
+            "issue",
+            "epic",
+            "sha",
+            "verdict",
+            "admissible",
+            "certified",
+            "counts",
+            "missing",
+            "prerequisites",
+            "criteria",
+            "limitations",
+            "generated_by",
+        }
+        assert payload["issue"] == model.ISSUE
+        assert payload["counts"]["absent"] == len(model.PREREQUISITES)
+
+    def test_every_evidence_string_traces_to_supplied_input(self, model):
+        """No finding may cite evidence that was not in the corpus it was given."""
+        routes, files = landed_corpus(model)
+        paths = {file.path for file in files}
+        for finding in report_for(model, routes=routes, files=files).findings:
+            assert set(finding.route_evidence) <= set(routes)
+            for citation in finding.source_evidence:
+                assert citation.split(":")[0] in paths
+
+    def test_markdown_names_every_slice_and_criterion(self, model):
+        text = model.render_markdown(report_for(model))
+        for prereq in model.PREREQUISITES:
+            assert f"| {prereq.key} | #{prereq.issue} |" in text
+        for criterion in model.ACCEPTANCE_CRITERIA:
+            assert f"| {criterion.id} |" in text
+        assert "**BLOCKED**" in text
+
+    def test_summary_line_names_sha_and_missing_slices(self, model):
+        summary = model.summarize(report_for(model))
+        assert "#2724 BLOCKED" in summary
+        assert "missing=A1,A2,A3,A4,A5,A6,A7,A8,A9" in summary
+
+
+class TestLedgerContract:
+    """The closure claim (the #2557 ledger shape) is validated, never trusted."""
+
+    def _waiting(self, model, **overrides):
+        rows = [
+            {"ac": criterion.id, "issues": [2705], "note": "prerequisite not landed"}
+            for criterion in model.ACCEPTANCE_CRITERIA
+        ]
+        payload = {
+            "schema_version": model.LEDGER_SCHEMA_VERSION,
+            "issue": model.ISSUE,
+            "epic": model.EPIC_ISSUE,
+            "exit_ready": False,
+            "candidate_sha": None,
+            "waiting_on": rows,
+            "claims": {},
+        }
+        payload.update(overrides)
+        return payload
+
+    def test_loaded_ledger_keeps_the_claim_state(self, model):
+        ledger = model.load_ledger(self._waiting(model))
+        assert ledger.exit_ready is False
+        assert ledger.issue == model.ISSUE and ledger.epic == model.EPIC_ISSUE
+        assert len(ledger.waiting_on) == len(model.ACCEPTANCE_CRITERIA)
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("schema_version", 99),
+            ("issue", 1),
+            ("exit_ready", "yes"),
+            ("waiting_on", ["AC1"]),
+            ("claims", ["AC1"]),
+            ("candidate_sha", 7),
+        ],
+    )
+    def test_malformed_ledger_is_refused_not_interpreted(self, model, field, value):
+        broken = self._waiting(model)
+        broken[field] = value
+        with pytest.raises(ValueError):
+            model.load_ledger(broken)
+
+    def test_honest_blocked_ledger_raises_no_problems(self, model):
+        ledger = model.load_ledger(self._waiting(model))
+        problems = model.verify_ledger(
+            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+        )
+        assert problems == []
+
+    def test_silent_blocker_is_a_problem(self, model):
+        ledger = model.load_ledger(self._waiting(model, waiting_on=[]))
+        problems = model.verify_ledger(
+            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+        )
+        assert any("requires a waiting_on row" in problem for problem in problems)
+
+    def test_claims_cannot_hide_behind_exit_ready_false(self, model):
+        claim = {"AC1": {"evidence_class": "shipped-composition-postgres", "sha": "a" * 40}}
+        ledger = model.load_ledger(self._waiting(model, claims=claim))
+        problems = model.verify_ledger(
+            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+        )
+        assert any("must not carry claims" in problem for problem in problems)
+
+    def test_ready_without_claims_names_every_criterion(self, model):
+        routes, files = landed_corpus(model)
+        ledger = model.load_ledger(self._waiting(model, exit_ready=True, candidate_sha="a" * 40))
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _path: False,
+            read=lambda _path: "",
+        )
+        assert {problem.split(":")[0] for problem in problems} >= {
+            criterion.id for criterion in model.ACCEPTANCE_CRITERIA
+        }
+
+    def test_mock_only_evidence_never_certifies(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = {
+            criterion.id: {
+                "evidence_class": "in-memory-store",
+                "sha": sha,
+                "command": "uv run pytest -q",
+            }
+            for criterion in model.ACCEPTANCE_CRITERIA
+        }
+        ledger = model.load_ledger(
+            self._waiting(model, exit_ready=True, candidate_sha=sha, claims=claims)
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _path: True,
+            read=lambda _path: "",
+        )
+        assert any("cannot certify a production lifecycle" in problem for problem in problems)
+
+    def test_vectors_must_point_at_an_existing_test(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = _complete_claims(model, sha)
+        claims["AC2"]["covers"]["cross_tenant"] = "tests/no_such_file.py::test_absent"
+        ledger = model.load_ledger(
+            self._waiting(model, exit_ready=True, candidate_sha=sha, claims=claims)
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda path: path != "tests/no_such_file.py",
+            read=lambda _path: "def unrelated():\n    return 1\n",
+        )
+        assert any("cross_tenant" in problem for problem in problems)
+
+    def test_claim_sha_must_be_the_candidate_sha(self, model):
+        routes, files = landed_corpus(model)
+        claims = _complete_claims(model, "b" * 40)
+        ledger = model.load_ledger(
+            self._waiting(model, exit_ready=True, candidate_sha="a" * 40, claims=claims)
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _path: True,
+            read=lambda _path: "def test_vector():\n    assert True\n",
+        )
+        assert any("is not the candidate" in problem for problem in problems)
+
+    def test_complete_claims_certify_and_clear_the_problems(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        ledger = model.load_ledger(
+            self._waiting(
+                model,
+                exit_ready=True,
+                candidate_sha=sha,
+                claims=_complete_claims(model, sha),
+                waiting_on=[],
+            )
+        )
+        report = report_for(
+            model,
+            routes=routes,
+            files=files,
+            evidence=model.evidence_from_ledger(ledger),
+        )
+        assert report.certified and report.verdict == "CERTIFIED"
+        problems = model.verify_ledger(
+            ledger,
+            report,
+            exists=lambda _path: True,
+            read=lambda _path: "def test_vector():\n    assert True\n",
+        )
+        assert problems == []
+
+    def test_every_criterion_declares_vectors_to_cover(self, model):
+        assert set(model.REQUIRED_COVERAGE) == {
+            criterion.id for criterion in model.ACCEPTANCE_CRITERIA
+        }
+        for vectors in model.REQUIRED_COVERAGE.values():
+            assert vectors and len(vectors) == len(set(vectors))
+
+    def test_worn_out_ledger_rows_are_each_named(self, model):
+        """Every way a waiting_on row can stop meaning anything is refused."""
+        rows = [{"ac": "AC9"}, {"ac": "AC1", "note": ""}, {"ac": "AC2", "note": " waits "}]
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": 1,
+                "exit_ready": False,
+                "waiting_on": rows,
+            }
+        )
+        problems = model.verify_ledger(
+            ledger, report_for(model), exists=lambda _p: False, read=lambda _p: ""
+        )
+        joined = "\n".join(problems)
+        assert f"ledger must name #{model.ISSUE}" in joined
+        assert "unknown criterion 'AC9'" in joined
+        assert "AC1] must say why it waits" in joined
+        assert "AC2] must name the owning prerequisite issue" in joined
+        assert "waiting_on omits unverified criterion" in joined
+
+    def test_claim_without_a_command_is_refused(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = _complete_claims(model, sha)
+        del claims["AC1"]["command"]
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": model.EPIC_ISSUE,
+                "exit_ready": True,
+                "candidate_sha": sha,
+                "waiting_on": [],
+                "claims": claims,
+            }
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+        )
+        assert any("must record the command" in problem for problem in problems)
+
+    def test_covers_must_be_an_object(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = _complete_claims(model, sha)
+        claims["AC3"]["covers"] = ["not", "a", "mapping"]
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": model.EPIC_ISSUE,
+                "exit_ready": True,
+                "candidate_sha": sha,
+                "waiting_on": [],
+                "claims": claims,
+            }
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+        )
+        assert any("map every required vector" in problem for problem in problems)
+
+    def test_ready_ledger_without_a_real_sha_is_refused(self, model):
+        routes, files = landed_corpus(model)
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": model.EPIC_ISSUE,
+                "exit_ready": True,
+                "candidate_sha": "not-a-sha",
+                "waiting_on": [],
+                "claims": _complete_claims(model, "not-a-sha"),
+            }
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+        )
+        joined = "\n".join(problems)
+        assert "needs a hex candidate_sha" in joined
+        assert "needs the exact tested sha" in joined
+
+    def test_unrecognised_evidence_class_is_refused(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = _complete_claims(model, sha)
+        claims["AC1"]["evidence_class"] = "vibes"
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": model.EPIC_ISSUE,
+                "exit_ready": True,
+                "candidate_sha": sha,
+                "waiting_on": [],
+                "claims": claims,
+            }
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+        )
+        assert any("is not one of" in problem for problem in problems)
+
+    def test_a_missing_vector_names_the_vector(self, model):
+        routes, files = landed_corpus(model)
+        sha = "a" * 40
+        claims = _complete_claims(model, sha)
+        del claims["AC2"]["covers"]["cross_tenant"]
+        ledger = model.load_ledger(
+            {
+                "schema_version": model.LEDGER_SCHEMA_VERSION,
+                "issue": model.ISSUE,
+                "epic": model.EPIC_ISSUE,
+                "exit_ready": True,
+                "candidate_sha": sha,
+                "waiting_on": [],
+                "claims": claims,
+            }
+        )
+        problems = model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+        )
+        assert any("cross_tenant" in problem and "names no test" in problem for problem in problems)
+
+
+_READY_LEDGER = {
+    "schema_version": 1,
+    "issue": 2724,
+    "epic": 2703,
+    "exit_ready": True,
+    "candidate_sha": "a" * 40,
+    "waiting_on": [],
+}
+
+
+def _complete_claims(model: ModuleType, sha: str) -> dict:
+    """A claim per criterion covering every vector the issue names."""
+    return {
+        criterion.id: {
+            "evidence_class": "shipped-composition-postgres",
+            "sha": sha,
+            "command": f"uv run pytest -q #{criterion.id}",
+            "covers": {
+                vector: f"tests/test_certification_{criterion.id.lower()}.py::test_vector"
+                for vector in model.REQUIRED_COVERAGE[criterion.id]
+            },
+        }
+        for criterion in model.ACCEPTANCE_CRITERIA
+    }
+
+
+class TestCli:
+    def test_report_mode_exits_zero_even_when_blocked(self, fake_cli, capsys):
+        args = ["--no-composition", "--no-ledger", "--sha", "abc123"]
+        assert fake_cli.main(args, repo_root=Path("/nowhere")) == 0
+        printed = capsys.readouterr().out
+        assert "Verdict: **BLOCKED**" in printed
+
+    def test_require_admissible_exits_one_while_blocked(self, fake_cli):
+        assert fake_cli.main(["--require-admissible"], repo_root=Path("/nowhere")) == 1
+
+    def test_gate_exits_one_until_certified(self, fake_cli):
+        assert fake_cli.main(["--gate"], repo_root=Path("/nowhere")) == 1
+
+    def test_json_mode_and_output_file_agree(self, fake_cli, tmp_path, capsys):
+        target = tmp_path / "report.json"
+        assert fake_cli.main(["--json", "--output", str(target)], repo_root=Path("/nowhere")) == 0
+        printed = json.loads(capsys.readouterr().out)
+        assert printed == json.loads(target.read_text(encoding="utf-8"))
+        assert printed["verdict"] == "BLOCKED"
+
+    def test_evidence_promotes_a_criterion_in_the_report(self, fake_cli, capsys):
+        code = fake_cli.main(
+            ["--json", "--evidence", "AC3=234 passed, 5 skipped"],
+            repo_root=Path("/nowhere"),
+        )
+        payload = json.loads(capsys.readouterr().out)
+        assert code == 0
+        statuses = {item["id"]: item["status"] for item in payload["criteria"]}
+        assert statuses["AC3"] == "VERIFIED"
+
+    def test_evidence_file_is_accepted_and_validated(self, fake_cli, tmp_path, capsys):
+        path = tmp_path / "evidence.json"
+        path.write_text(json.dumps({"AC1": ["certification run 200 passed"]}), encoding="utf-8")
+        assert (
+            fake_cli.main(["--json", "--evidence-file", str(path)], repo_root=Path("/nowhere")) == 0
+        )
+        payload = json.loads(capsys.readouterr().out)
+        assert next(item for item in payload["criteria"] if item["id"] == "AC1")["evidence"] == [
+            "certification run 200 passed"
+        ]
+
+    def test_unknown_evidence_criterion_is_refused(self, fake_cli):
+        with pytest.raises(SystemExit, match="unknown criterion"):
+            fake_cli.main(["--evidence", "AC7=nothing"], repo_root=Path("/nowhere"))
+
+    def test_evidence_file_must_be_an_object(self, fake_cli, tmp_path):
+        path = tmp_path / "evidence.json"
+        path.write_text("[1, 2]", encoding="utf-8")
+        with pytest.raises(SystemExit, match="must hold an object"):
+            fake_cli.main(["--evidence-file", str(path)], repo_root=Path("/nowhere"))
+
+    def test_limitations_record_what_was_not_proved(self, fake_cli, capsys):
+        assert fake_cli.main(["--json", "--no-composition"], repo_root=Path("/nowhere")) == 0
+        payload = json.loads(capsys.readouterr().out)
+        joined = " ".join(payload["limitations"])
+        assert "--no-composition" in joined
+        assert "not a deployed-system" in joined
+
+
+class TestCompositionProbeParsing:
+    """The subprocess contract: a half-broken probe degrades to a limitation."""
+
+    @pytest.mark.parametrize(
+        ("stdout", "expected"),
+        [
+            ('{"maistro-server": {"paths": ["/v1/x"]}}', ("maistro-server",)),
+            ('{"hive-conductor": {"error": "ModuleNotFoundError: no app"}}', ()),
+        ],
+    )
+    def test_probe_payload_is_read_per_app(self, cli, stdout, expected):
+        completed = subprocess.CompletedProcess(
+            args=["python", "-c", "probe"],
+            returncode=0,
+            stdout="@@MAISTRO@@\n" + stdout + "\n",
+            stderr="",
+        )
+        payload = cli._probe_payload(completed)
+        assert payload is not None and set(payload) >= set(expected)
+
+    def test_probe_output_without_marker_is_not_guessed(self, cli):
+        completed = subprocess.CompletedProcess(
+            args=["python"], returncode=0, stdout="some log noise\n", stderr=""
+        )
+        assert cli._probe_payload(completed) is None
+
+    def test_probe_malformed_json_is_not_guessed(self, cli):
+        completed = subprocess.CompletedProcess(
+            args=["python"], returncode=0, stdout="@@MAISTRO@@\n{not json\n", stderr=""
+        )
+        assert cli._probe_payload(completed) is None
+
+
+class TestEndToEndAgainstAFabricatedProduct:
+    """The harness must flip to ADMISSIBLE when a real composition ships the path.
+
+    Without this, ``BLOCKED`` could be an artifact of the harness rather than of the
+    repository. The fabricated app is assembled by an actual FastAPI router and read
+    through the same subprocess composition probe the real repository uses, so the
+    positive branch of the verdict is executed, not asserted.
+    """
+
+    PYPROJECT = '[tool.pytest.ini_options]\npythonpath = ["app"]\n'
+
+    APP_WITH_GATEWAY = """
+from fastapi import APIRouter, FastAPI
+
+app = FastAPI()
+router = APIRouter(prefix="/v1/interactions")
+
+
+@router.get("/{token}")
+async def read_interaction(token: str) -> dict:
+    return {"token": token}
+
+
+@router.get("/{token}/invitation")
+async def redeem_invitation(token: str) -> dict:
+    return {"token": token}
+
+
+@router.post("/{token}/respond")
+async def respond(token: str) -> dict:
+    return {"settled": True}
+
+
+app.include_router(router)
+"""
+
+    APP_WITHOUT_GATEWAY = "from fastapi import FastAPI\n\napp = FastAPI()\n"
+
+    SOURCE = '''
+"""external_interaction contract consumers for the fabricated product."""
+
+from maistro.graph import InteractionKind, external_interaction  # noqa: F401
+
+EXTERNAL_PRINCIPAL = "external_principal"
+ASSURANCE_POLICY = "assurance_policy"
+INVITATION = "interaction_token redemption"
+EMAIL_OUTBOX = "aiosmtplib"
+GATEWAY = "interaction_gateway"
+SURFACE = "InteractionForm"
+SETTLEMENT = "interaction_settlement"
+MODULE = "WorkspaceInteraction"
+'''
+
+    def _fabricate(self, tmp_path: Path, app_source: str) -> Path:
+        (tmp_path / "app").mkdir(parents=True, exist_ok=True)
+        (tmp_path / "app" / "main.py").write_text(app_source, encoding="utf-8")
+        (tmp_path / "pyproject.toml").write_text(self.PYPROJECT, encoding="utf-8")
+        source_dir = tmp_path / "packages" / "fake" / "src" / "fake"
+        source_dir.mkdir(parents=True, exist_ok=True)
+        (source_dir / "interactions.py").write_text(self.SOURCE, encoding="utf-8")
+        return tmp_path
+
+    def _payload(self, cli: ModuleType, repo: Path, argv: list[str]) -> tuple[int, dict]:
+        buffer = io.StringIO()
+        with contextlib.redirect_stdout(buffer):
+            code = cli.main(["--json", *argv], repo_root=repo)
+        return code, json.loads(buffer.getvalue())
+
+    def test_shipped_gateway_makes_the_candidate_admissible(self, cli, tmp_path, capsys):
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        code, payload = self._payload(cli, repo, [])
+        assert code == 0
+        assert payload["verdict"] == "ADMISSIBLE", payload["prerequisites"]
+        findings = {item["key"]: item for item in payload["prerequisites"]}
+        assert all(findings[key]["state"] == "landed" for key in ("A4", "A6", "A7", "A8"))
+        assert "/v1/interactions/{token}/respond" in findings["A8"]["route_evidence"]
+        assert all(
+            item["status"] == "EXECUTABLE" and not item["evidence"] for item in payload["criteria"]
+        )
+        del capsys
+
+    def test_landing_never_self_certifies(self, cli, tmp_path):
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        assert self._payload(cli, repo, ["--require-admissible"])[0] == 0
+        assert self._payload(cli, repo, ["--gate"])[0] == 1
+
+    def test_code_without_a_shipped_route_stays_inadmissible(self, cli, tmp_path):
+        repo = self._fabricate(tmp_path, self.APP_WITHOUT_GATEWAY)
+        code, payload = self._payload(cli, repo, [])
+        assert code == 0
+        assert payload["verdict"] == "BLOCKED"
+        findings = {item["key"]: item for item in payload["prerequisites"]}
+        assert {findings[key]["state"] for key in ("A6", "A7", "A8")} == {"partial"}
+        assert findings["A1"]["state"] == "landed"
+        assert self._payload(cli, repo, ["--require-admissible"])[0] == 1
+
+
+class TestLedgerGateRuns:
+    """The wired CI behaviour: honest silence, dishonest claim refused."""
+
+    def _write(self, tmp_path: Path, payload: dict) -> Path:
+        path = tmp_path / "ledger.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def _claims(self, model: ModuleType) -> dict:
+        """Claims whose vectors point at a real test in this very file."""
+        node = (
+            "tests/test_external_interaction_certification.py"
+            "::test_report_mode_exits_zero_even_when_blocked"
+        )
+        return {
+            criterion.id: {
+                "evidence_class": "shipped-composition-postgres",
+                "sha": "a" * 40,
+                "command": "uv run pytest tests/test_external_interaction_certification.py -q",
+                "covers": dict.fromkeys(model.REQUIRED_COVERAGE[criterion.id], node),
+            }
+            for criterion in model.ACCEPTANCE_CRITERIA
+        }
+
+    def test_missing_ledger_is_reported_not_swallowed(self, fake_cli, tmp_path, capsys):
+        code = fake_cli.main(
+            ["--no-composition", "--ledger", str(tmp_path / "absent.json")],
+            repo_root=Path("/nowhere"),
+        )
+        assert code == 1
+        assert "certification ledger absent" in capsys.readouterr().err
+
+    def test_unusable_ledger_is_reported(self, fake_cli, tmp_path, capsys):
+        path = tmp_path / "ledger.json"
+        path.write_text("{not json", encoding="utf-8")
+        code = fake_cli.main(
+            ["--no-composition", "--ledger", str(path)], repo_root=Path("/nowhere")
+        )
+        assert code == 1
+        assert "is unusable" in capsys.readouterr().err
+
+    def test_honest_blocked_ledger_passes_ci(self, fake_cli):
+        # The state this repository is in: exit 0, verdict BLOCKED, no claim made.
+        assert fake_cli.main(["--no-composition"], repo_root=Path("/nowhere")) == 0
+
+    def test_dishonest_ready_ledger_fails_closed(self, fake_cli, tmp_path, capsys):
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims={}))
+        code = fake_cli.main(
+            ["--no-composition", "--ledger", str(path)], repo_root=Path("/nowhere")
+        )
+        assert code == 1
+        err = capsys.readouterr().err
+        assert "needs a claim for" in err
+
+    def test_complete_claim_certifies_the_candidate(
+        self, fake_cli, model, tmp_path, monkeypatch, capsys
+    ):
+        """A real claim over a landed composition is the only path to exit 0."""
+        routes, files = landed_corpus(model)
+        monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
+        monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._claims(model)))
+        assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 0
+        assert json.loads(capsys.readouterr().out)["verdict"] == "CERTIFIED"
+
+    def test_ready_ledger_over_an_unreachable_path_fails(
+        self, fake_cli, model, tmp_path, monkeypatch
+    ):
+        """Claims cannot certify a surface the composition does not reach."""
+        _routes, files = landed_corpus(model)
+        monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
+        payload = dict(_READY_LEDGER, claims=self._claims(model))
+        path = self._write(tmp_path, payload)
+        assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 1
+
+
+class TestEvidenceSourceFailures:
+    """Each evidence source degrades to a limitation, never to a silent absence."""
+
+    def test_composition_without_pyproject_is_a_limitation(self, cli, tmp_path):
+        routes, limitations = cli.resolve_composition(tmp_path)
+        assert routes == ()
+        assert any("pythonpath" in note for note in limitations)
+
+    def test_unparseable_composition_output_is_a_limitation(self, cli, monkeypatch):
+        def fake_run(*_args, **_kwargs):
+            return subprocess.CompletedProcess(
+                args=["python"], returncode=1, stdout="", stderr="boom"
+            )
+
+        monkeypatch.setattr(cli.subprocess, "run", fake_run)
+        routes, limitations = cli.resolve_composition(ROOT)
+        assert routes == ()
+        assert any("no parseable result" in note for note in limitations)
+
+    def test_probe_failure_without_output_is_not_guessed(self, cli):
+        completed = subprocess.CompletedProcess(args=["python"], returncode=1, stdout="", stderr="")
+        assert cli._probe_payload(completed) is None
+
+    def test_broken_surface_root_is_a_limitation(self, cli, tmp_path, monkeypatch):
+        (tmp_path / "quality").mkdir()
+        (tmp_path / "quality" / "shipped-surface-truth.json").write_text(
+            json.dumps({"schema_version": 2, "backend_roots": ["nope"], "backend_surfaces": []}),
+            encoding="utf-8",
+        )
+        routes, limitations = cli.inventory_routes(tmp_path)
+        assert routes == ()
+        assert any("static surface discovery failed" in note for note in limitations)
+
+    def test_missing_matrix_is_a_limitation(self, cli, tmp_path):
+        routes, limitations = cli.inventory_routes(tmp_path)
+        assert routes == ()
+        assert any("matrix missing" in note for note in limitations)
+
+    def test_scanner_skips_non_source_and_test_trees(self, cli, tmp_path):
+        keep = tmp_path / "packages" / "p" / "src" / "p" / "m.py"
+        keep.parent.mkdir(parents=True)
+        keep.write_text("external_interaction = 1\n", encoding="utf-8")
+        (tmp_path / "packages" / "p" / "src" / "p" / "note.md").write_text("x", encoding="utf-8")
+        ignored = tmp_path / "packages" / "p" / "src" / "p" / "tests" / "t.py"
+        ignored.parent.mkdir(parents=True)
+        ignored.write_text("external_interaction = 2", encoding="utf-8")
+        found = cli.scan_sources(tmp_path)
+        assert [item.path for item in found] == ["packages/p/src/p/m.py"]
+
+    def test_scanner_returns_nothing_without_packages(self, cli, tmp_path):
+        assert cli.scan_sources(tmp_path) == ()
+
+
+class TestRealRepository:
+    """The scanner against this checkout: invariants that survive A1-A9 landing."""
+
+    def test_scanner_finds_first_party_source_only(self, cli):
+        files = cli.scan_sources(ROOT)
+        assert files, "the monorepo must yield shipped source to scan"
+        assert all(not file.path.split("/")[1].endswith("tests") for file in files)
+        for file in files:
+            assert file.path.startswith("packages/")
+            assert "/tests/" not in f"/{file.path}"
+            assert not any(part in cli.EXCLUDED_DIR_NAMES for part in Path(file.path).parts)
+
+    def test_inventory_routes_are_all_route_strings(self, cli):
+        routes, limitations = cli.inventory_routes(ROOT)
+        assert routes, "the shipped-surface inventory must yield routes to inspect"
+        assert all(route.startswith("/") or route == "" for route in routes), routes[:5]
+        assert all("packages/" not in route for route in routes)
+        for limitation in limitations:  # pragma: no cover - only present when discovery broke
+            pytest.fail(f"inventory discovery reported: {limitation}")
+
+    def test_real_report_evidence_is_traceable_and_self_consistent(self, cli, model):
+        routes, _ = cli.inventory_routes(ROOT)
+        files = cli.scan_sources(ROOT)
+        report = model.build_report(sha="real", routes=routes, files=files)
+        assert report.verdict in {"BLOCKED", "ADMISSIBLE", "CERTIFIED"}
+        assert report.admissible == (report.counts()["landed"] == len(report.findings))
+        assert report.missing == tuple(
+            finding.key for finding in report.findings if finding.state != "landed"
+        )
+        for finding in report.findings:
+            assert set(finding.route_evidence) <= set(routes)
+
+    def test_the_gate_is_executed_by_ci_not_only_by_agents(self, cli):
+        """Unwired tooling is unreachable debt, so the wiring is part of the change.
+
+        ``scripts/check-reachability.py`` roots tooling at the workflow steps that
+        execute it; a gate no workflow names is code that nothing runs.
+        """
+        named = [
+            path.relative_to(ROOT).as_posix()
+            for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+            if CLI_PATH.name in path.read_text(encoding="utf-8", errors="replace")
+        ]
+        assert named, f"{CLI_PATH.name} is not executed by any workflow"
+
+    def test_shipped_ledger_matches_the_shipped_tree(self, cli, model):
+        """The repo's own claim is honest: blocked, declared per criterion, no claims."""
+        ledger = model.load_ledger(json.loads(LEDGER_PATH.read_text(encoding="utf-8")))
+        routes, _ = cli.inventory_routes(ROOT)
+        report = model.build_report(
+            sha="real",
+            routes=routes,
+            files=cli.scan_sources(ROOT),
+            evidence=model.evidence_from_ledger(ledger),
+        )
+        assert ledger.exit_ready is False
+        assert ledger.candidate_sha == ""
+        assert ledger.claims == {}
+        assert not report.certified
+        assert ledger.waiting_on, "a blocker must be stated per criterion"
+        for row in ledger.waiting_on:
+            assert str(row.get("note", "")).strip()
+            assert row.get("issue") or row.get("issues")
+        problems = model.verify_ledger(
+            ledger,
+            report,
+            exists=lambda relative: (ROOT / relative).is_file(),
+            read=lambda relative: (ROOT / relative).read_text(encoding="utf-8", errors="replace"),
+        )
+        assert problems == []

@@ -289,3 +289,102 @@ this lane's scope. Re-admission needs an exact candidate with a reachable
 external production path and a real-PG/provider certification environment;
 route reachability must be resolved from composition, not inferred solely from
 particular symbol spellings or historical draft-PR IDs.
+
+## Round 5 — the blocker became a gate (job 336a99a697624f3d9fbbba1b993cc507)
+
+Different strategy, same finding. Rounds 1-4 each re-derived the blocker by hand
+and none of it was reproducible, so this round *shipped the check* instead of
+re-asserting the prose, then ran it.
+
+### First, the develop sync that the previous rounds were missing
+
+`git fetch origin develop` → `origin/develop` = `b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`
+(this lane's declared develop base) was **not** an ancestor of the branch: rounds 1-4
+all ran from `157f1360dd`. Merged conflict-free at `8e31f4554e`. The absorbed commits
+add `docs/planning/epic-2703-slices.{md,json}` only — `git diff 157f1360dd..origin/develop
+-- packages/` is empty, so **zero A1-A9 production code has reached develop**. The
+slice plan's own state section agrees: "No external-interaction code exists … All ten
+children are open with no landed production wiring", and slice 7 (A10) "Depends on:
+slices 1-6 (all nine implementation children)".
+
+### Executed, reproducible certification preflight
+
+New: `scripts/external_interaction_certification.py` (evidence model),
+`scripts/check-external-interaction-certification.py` (runner) and
+`docs/testing/issue-2724-certification-evidence.json` (closure claim, in the shape
+#2557 landed for the M3-E exit gate — filed under `docs/testing/` rather than
+`quality/` so this lane registers no new debt ledger, registry row or grant), wired as
+one appended step of `quality.yml`'s `quality-convergence` job so it is a reachability
+root instead of new unreachable debt (`check-reachability.py` now exits 0;
+`check-wiring-reads`, `check-convergence-matrix` and `check-reachability-dispositions`
+unchanged).
+
+`uv run python scripts/check-external-interaction-certification.py --json` at this
+commit, exit 0:
+
+- verdict **BLOCKED**, 0/9 prerequisites landed, all nine `absent`
+  (`A1 #2705, A2 #2706, A3 #2712, A4 #2713, A5 #2707, A6 #2719, A7 #2720, A8 #2721,
+  A9 #2722`);
+- criteria: AC1 `BLOCKED`, AC2 `BLOCKED`, AC3 `EXECUTABLE`, AC4 `BLOCKED`,
+  DoD `BLOCKED`;
+- inspected: 416 OpenAPI paths resolved from the assembled composition of both apps
+  (632 route strings in total including the shipped-surface inventory, 1541 non-test
+  source files), **zero** matching the `/interactions` namespace. The composition
+  resolved without error, so this is not round 4's degraded-path caveat;
+- the ledger honestly says `exit_ready: false` with one `waiting_on` row per
+  criterion, so the CI step passes while nothing is claimed. Flipping it is a claim
+  the gate verifies against the tree (exact SHA, allowed evidence class, an existing
+  test node behind every adversarial vector), and mock-only / in-memory-store /
+  skipped / isolated-component evidence can never certify it.
+
+Why this is stronger than rounds 1-4: it reads the **assembled composition**, not
+symbol spellings, so it cannot be fooled by a renamed helper — and it is refuted by
+evidence, not by argument: `tests/test_external_interaction_certification.py`
+assembles a real FastAPI router exposing `/v1/interactions/{token}/respond` in a
+temp repo, runs the same probe, and asserts the verdict flips to `ADMISSIBLE`
+while `--gate` still fails it. If the harness were merely hardwired to say
+BLOCKED, that test would fail.
+
+### Validation executed this round
+
+- `uv run pytest tests/test_external_interaction_certification.py -q` → **78 passed**
+  (new file; delta recorded in
+  [`inventory-notes/2724-a10-certification-preflight.md`](inventory-notes/2724-a10-certification-preflight.md)).
+- `uv run pytest tests/test_ci_quality_split.py tests/test_check_workflow_inventory.py
+  tests/test_check_gates_ran.py tests/test_check_required_checks.py
+  tests/test_check_reachability.py tests/test_coverage_execution_topology.py
+  tests/test_ci_ruff_ownership.py tests/test_branch_policy.py -q` → **all passed**
+  (the appended workflow step and its obligation digest are consistent).
+- AC3 internal HITL regression, ten files (core `capabilities/`, `graph/nodes/`,
+  `graph/durable_runs/` + the four conductor files) → **234 passed, 5 skipped**.
+- `uv run ruff check .` → all checks passed. `uv run ruff format --check .` → clean.
+- `check-suite-inventory.py` (39837 node IDs, 21 suites ok), `check-test-duplicates.py`,
+  `check-doc-links.py`, `check-merge-markers.py`, `check-compliance.py`,
+  `check-reachability.py`, `check-wiring-reads.py`, `check-security-inventory.py`,
+  `check-contract-markers.py`, `check-lifecycle-provenance.py`,
+  `check-public-routes.py`, `check-route-permissions.py`, `check-radon-baseline.py`,
+  `check-promotion-surface.py`, `check_direct_effects.py` → all exit 0.
+- Diff-coverage of both new scripts: 97% (floors 90% lines / 80% branch arcs).
+
+### AC-by-AC status at this candidate
+
+| Criterion | Result | Executed evidence |
+| --- | --- | --- |
+| AC1 no account / branch progress / restart-replay-race / revoked-forwarded links | **UNVERIFIED — BLOCKED** | `check-external-interaction-certification.py --json`: A1/A2/A4/A5/A6/A8 absent; no `/interactions` path in 416 composed routes |
+| AC2 cross-tenant / weak factor / payload change / wrong identity / scanner GET / malicious inputs / cancellation | **UNVERIFIED — BLOCKED** | same run: A1/A2/A3/A6/A7/A8 absent; the vectors are now enumerated as `REQUIRED_COVERAGE`, so a future claim must name a real test per vector |
+| AC3 preserve internal HITL regression | **VERIFIED (internal path only)** | 234 passed, 5 skipped; report says `EXECUTABLE` and the ledger row explains it waits on A1 not regressing the #2405 pin |
+| AC4 publish exact SHA + CI/UAT evidence | **PARTIAL** | exact SHA and every command above are recorded; CI/UAT for the external lifecycle is **UNVERIFIED** — there is no path to run, and no CI/UAT artifact was produced |
+| DoD merged production path, executable ±tests, canonical authority | **UNVERIFIED — BLOCKED** | nine `absent` prerequisites; the harness adds no scheduler, store, ticket, approval, identity or authorization authority, and decides nothing |
+
+### Verdict
+
+**BLOCKED**, now enforced rather than restated. Nothing in A1-A9 has landed, so AC1,
+AC2, AC4 and the DoD cannot be executed at any SHA reachable from this branch. The
+lane's remaining value was the reproducible gate, and it exists and runs in CI.
+
+Re-admission needs no prose round: `uv run python
+scripts/check-external-interaction-certification.py --require-admissible` exits 0 the
+moment the nine surfaces resolve in the shipped composition, and
+`--gate` stays red until someone records real evidence. If a future candidate lands a
+slice under names this table does not know, the report will say `absent` with its
+reason and the fix is to widen that one table — not to tick the ledger.

@@ -279,6 +279,10 @@
         {
           "name": "M3-E conformance exit gate (#2557; closure claims verified against the tree)",
           "sha256": "1792c597238b9cfc422f828b79d7e29032da13d413d47ace3783f1ff4db4b992"
+        },
+        {
+          "name": "A10 external-interaction certification gate (#2724; closure claims verified against the tree)",
+          "sha256": "b8a77759b80cbe52d34c55715af2bb0e991c232a3cfa371a250996314c71cea5"
         }
       ]
     },

@@ -2551,6 +2551,18 @@ jobs:
       # authorization rule could never approve in the same branch.
       - name: M3-E conformance exit gate (#2557; closure claims verified against the tree)
         run: uv run python scripts/check-m3e-conformance-exit.py
+      # The A10 external-interaction certification gate (#2724), same shape as the
+      # gate above: while quality/external-interaction-certification-evidence.json
+      # honestly records exit_ready=false the step passes and prints which of the
+      # nine epic #2703 prerequisite surfaces the shipped composition still does not
+      # reach; `exit_ready: true` is a closure claim that is then verified against
+      # this tree — exact candidate SHA, allowed evidence class, and an existing test
+      # node behind every adversarial vector the issue names. Naming the script here
+      # is also what keeps it a root of the reachability import graph instead of new
+      # unreachable debt the two-merge authorization rule could not approve in the
+      # same branch.
+      - name: A10 external-interaction certification gate (#2724; closure claims verified against the tree)
+        run: uv run python scripts/check-external-interaction-certification.py
 
   quality-dispositions:
     name: Quality / Reachability dispositions
