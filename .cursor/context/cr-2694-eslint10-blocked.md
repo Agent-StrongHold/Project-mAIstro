@@ -91,3 +91,37 @@ installs or builds the hive-conductor frontend from this lockfile:
 
 Until then, close this PR upstream with `@dependabot ignore this major
 version` (eslint, packages/hive-conductor/frontend).
+
+## Update (2026-12-08, repair round 3): branch synced, residual red is CI-external
+
+At head `b40bb84f9b7` the hosted CI run (48122324517) showed every gate
+**success** except two, and neither is reachable from this branch's diff:
+
+- `coverage (registry + extension suites)` (job 147675971124) failed after
+  **17 seconds** (18:02:43 → 18:03:00Z) with `##[error]fetch failed` — a
+  network-step death during checkout/setup, long before the first of its
+  three pytest legs could start. The branch diff at that head was this note
+  only; no change of ours is in that job's measured set.
+- `Coverage gate (publish-set floor + diff coverage)` (job 147701242291)
+  failed solely as the downstream consequence: its fail-closed dependency
+  evaluator (`scripts/check_ci_job_results.py`) emitted
+  `coverage-registry-ext: dependency did not succeed`.
+
+Local proof on this branch (repair round 3):
+
+- The producer job's three legs were executed with CI-exact arguments
+  (`.github/workflows/quality.yml`, `coverage-registry-ext`): registry leg
+  366 passed, ext-harness leg 273 passed, ext-sdk leg 147 passed — all exit 0.
+- `scripts/check_ci_job_results.py` was exercised both ways: a synthetic
+  needs-set with `coverage-registry-ext: failure` reproduces the exact CI
+  error line; the identical set with all `success` prints
+  `All 7 required dependency jobs succeeded` and exits 0. The gate is
+  correct and passes whenever its producers succeed.
+- Branch merged `origin/develop` (`1c4572cbae`) with no conflicts; the
+  branch's unique diff remains this note only, and
+  `packages/hive-conductor/frontend/package.json` + lockfile are identical
+  to develop (`"eslint": "^9.39.5"`).
+
+The residual red is a transient runner/network failure, not a defect in
+this branch; a re-run of the coverage producer on an updated head is the
+correct resolution.
