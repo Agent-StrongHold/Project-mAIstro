@@ -1,9 +1,8 @@
 ---
-status: partial — AC2 still fails on the settlement side; see findings
-candidate: round-11 tip (this docs commit on the merge of develop
-  eba7d05afdc5572684f22e8c0644359661a337fa at e348b81ef7)
+status: blocked — production E2E and realized economics unverified; duplicate provisioning reproduced
+candidate: 9413ad480e898ae2f4ce3553fe784c8f9159ceae
 issue: 2726
-round: 11
+round: 14
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -27,6 +26,34 @@ with no conversion facts before the repair and pass afterward, covering opt-in,
 opt-out and sequential decision replay. They do not claim concurrency or
 billing-to-credit coverage. The round-by-round history below is preserved as
 an audit trail, not current integration approval.
+
+## Round 14 — acceptance re-executed, evidence overclaims corrected
+
+The supplied base `72285adaf16d230060cc051ed5dc47f997366c24` was merged
+locally at candidate `9413ad480e898ae2f4ce3553fe784c8f9159ceae`, without
+conflicts. Its external interaction gateway does not complete the missing
+billing-to-credit production path. No remote state was refreshed and no
+inference about current PR readiness is made here.
+
+The scoped core battery reports **200 passed, 8 skipped, 5 xfailed**; the
+two server adoption suites report **20 passed**. Unmasking expected failures
+with `--runxfail` reports **5 failed, 25 passed**: three duplicate-provisioning
+reproductions (F1), the cancellation-policy disagreement (F2), and the
+readiness gate. A green default run is therefore **not acceptance**.
+The table below and concluding verdict now reflect these boundaries rather
+than repeating the historical AC1/AC5 end-to-end PASS overclaims.
+
+Production call-site inspection still finds the qualification function only
+at its definition and package re-export, not a billing consumer. The HTTP
+certification test supplies its own billing history and a fake provisioner;
+`get_account_provisioner()` defaults to `None` in production. Promotion mode
+is supplied at registration, not read from tenant policy. D2 and D3 both
+have `status: Proposed`; an issue link detected by the readiness test proves
+record presence, **not ratification**. Neither owner policy nor the canonical
+execution/ledger authorities are changed by this evidence repair.
+
+Exact commands, source locations and unchanged inventory are recorded in
+[`inventory-notes/issue-2726-b8-round14-acceptance-boundaries.md`](inventory-notes/issue-2726-b8-round14-acceptance-boundaries.md).
 
 ## Round 11 — develop eba7d05afd merged; readiness false negative repaired
 
@@ -114,16 +141,18 @@ Executable evidence lives in:
 
 | # | Criterion | Status at this branch tip | Executable evidence | Unreachable part |
 |---|---|---|---|---|
-| 1 | Production E2E proves no reward before full paid month | **PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723) |
-| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 settlement reproductions) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Settlement-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one durable store), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Durable exactly-once settlement / pre-provision claim (#2723); the merged HTTP surface wires the process-local store |
-| 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (self-referral, refunds, chargebacks) / FAIL (early cancellation)** | Refunds/chargebacks: `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); self-referral (round 10, executable against the merged #2717 production authority): `test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority` (`SelfReferralError` raised, nothing written, on the in-memory reference and the durable SQLite twin; replayed self-referral also refused; legitimate provenance untouched) plus the structural guard `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow`; early cancellation: `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)` | Early cancellation needs the owner to reconcile ADR-120826-5aba with B6 (ADR is Proposed) |
-| 4 | Tenant opt-out respected | **PASS at the enforcement seam** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
-| 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PASS** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate | — |
+| 1 | Production E2E proves no reward before full paid month | **UNVERIFIED E2E; evaluator/component checks PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723) |
+| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 provisioning reproductions) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Provisioning-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one canonical adapter backed by `InMemoryEventStore`), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Adoption/provisioner side-effect idempotency and, separately, referral ledger settlement (#2723); the merged HTTP surface wires the process-local store |
+| 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (attribution self-referral and evaluator reversals); cancellation policy UNRESOLVED; ledger reversals UNVERIFIED** | Refunds/chargebacks: `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); self-referral (round 10, executable against the merged #2717 production authority): `test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority` (`SelfReferralError` raised, nothing written, on the in-memory reference and the durable SQLite twin; replayed self-referral also refused; legitimate provenance untouched) plus the structural guard `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow`; early cancellation: `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)` | Early cancellation needs the owner to reconcile ADR-120826-5aba with B6 (ADR is Proposed) |
+| 4 | Tenant opt-out respected | **UNVERIFIED tenant-policy E2E; enforcement seam PASS** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
+| 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PARTIAL: structural PASS; realized cost UNVERIFIED** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate | Realized referral cost and authoritative credit/debit ledger integration (#2723); the formulas below are Proposed policy, not measured production costs |
 
-## Exact economics recorded (ADR-120826-5aba, D2)
+## Economics boundary (Proposed ADR-120826-5aba, D2)
 
-What the engine exhibits, read from the merged path and pinned by the tests
-above:
+No realized credit amount or net exposure is measured by these tests. The
+policy below is recorded separately from tested eligibility; the ADR's
+front matter remains `Proposed`, not `Accepted`. What the component tests
+exhibit and what the proposed commercial policy would require:
 
 - **Reward unit**: one full paid month of the *referrer's* plan, priced from
   the amount actually settled for the vesting period. **No engine code
@@ -156,6 +185,11 @@ above:
 
 ## Findings (all reproduced with `--runxfail`)
 
+The canonical-event adapter reproductions below use `InMemoryEventStore`.
+They test the production adapter and record identity, not persistent-backend
+crash recovery. The lost-response case simulates provision-before-record
+failure; actual process restart durability is not certified.
+
 ### F1 — AC2: acceptance provisions more than once, and the funnel over-counts
 
 `packages/maistro-core/src/maistro/adoption/service.py`
@@ -185,15 +219,15 @@ durable record authority already works: `CanonicalEventDecisionStore` converges
 concurrent appends of one settlement onto exactly one canonical event
 (`test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed`,
 passing). A process-local lock cannot close the gap either — the second
-reproduction already shares the durable store across services — and the merged
+reproduction already shares the canonical record adapter across services — and the merged
 HTTP surface wires the process-local `InMemoryTrialDecisionStore` at
 `packages/maistro-server/src/maistro_server/api/adoption.py:148`, so it cannot
-reach duplicate-freedom across workers at all. What is missing is a claim taken
-*before* the provision call (or a provisioner contract that is idempotent per
-`settlement_id` in #2714). That is #2723's exactly-once settlement authority and
-#2725's flow, not a B8 change: **B8 certifies, it does not repair B1/B3/B7**,
-and inventing a claim store here would be the parallel authority the DoD
-forbids. Not changed here.
+reach duplicate-freedom across workers at all. The executed defect is a missing
+side-effect idempotency guarantee across the adoption/provisioner composition.
+These tests do not prove that #2723's referral-credit settlement will repair
+account provisioning; they are distinct side effects. The existing owners
+must establish that guarantee without inventing a second authority here:
+**B8 certifies, it does not repair B1/B3/B7**. Not changed here.
 
 ### F2 — AC3: mid-cycle cancellation — ADR and evaluator disagree
 
@@ -288,17 +322,18 @@ D1 #2708, D3 #2710, D4 #2711. The xfail reason was corrected to name them.
 
 ## Verdict
 
-B8 is **partially certified**: AC1 and AC5 pass end to end, AC4 passes at
-the enforcement seam, AC3 passes for self-referral (executable against the
-merged #2717 authority since round 10), for refunds and for chargebacks, and
-AC2 passes for in-process replays, for replayed/reordered billing events and
-on the attribution authority. AC2 **fails**
-under concurrency and under a provision-then-crash replay (F1, now with three
-reproductions on both the in-process and the durable path), and AC3's
-early-cancellation clause is unresolved between the `Proposed`
-ADR-120826-5aba and the merged evaluator (F2). Two production parts remain
-unreachable until #2716 and #2723 merge, plus the ADR ratification. No
-parallel authority, store, scheduler or
-M1 scope was introduced: the certification composes the merged modules and
-names the two owner decisions (#2725/#2723 claim, ADR ratification) that must
-land before this criterion can be signed off.
+**BLOCKED at candidate `9413ad480e898ae2f4ce3553fe784c8f9159ceae`.**
+AC1 proves evaluator eligibility boundaries, not production reward settlement.
+AC2 reproduces duplicate provisioning under concurrency and a lost-response
+replay; record convergence is not side-effect exactly-once delivery. AC3
+proves attribution self-referral rejection and evaluator refund/chargeback
+handling, not ledger reversal, while early cancellation remains a Proposed
+policy disagreement. AC4 proves enforcement of a supplied `off` mode, not
+tenant-policy resolution. AC5 proves graph-runtime commercial import purity
+and records policy formulas, but realized referral cost is **UNVERIFIED**.
+
+The missing commercial consumer/settlement and tenant-policy wiring must be
+certified on their actual production path; an issue-link/name scanner or a
+passing component test cannot substitute for that evidence. No competing
+store, event authority, scheduler, authorization path or M1 scope was added.
+This is an evidence handoff, not integration approval.
