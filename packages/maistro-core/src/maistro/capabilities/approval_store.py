@@ -361,7 +361,8 @@ def approval_policy_violation(
 
     There is no permissive branch: an unknown level, a missing signature, a
     malformed floor or an unverifiable claim each returns a reason, so weak and
-    unknown claims fail closed by construction (#2712 AC-3). The check is
+    unknown claims fail closed by construction (#2712 AC-3).
+
     Only a settled approval is judged past the digest: a pending row still has
     a decision ahead of it, and refusing it here would make a wait permanent
     rather than unanswered.

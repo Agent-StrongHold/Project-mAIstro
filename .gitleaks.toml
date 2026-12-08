@@ -194,3 +194,22 @@ commits = ["7e00a4aa818427813399b24160c7bd4676aa362b"]
 paths = [
   '''packages/hive-conductor/backend/tests/test_dag_failure_public_projection\.py$'''
 ]
+
+[[allowlists]]
+# PR #2740's interaction-assurance suite (#2712) passes the pinned approval
+# signing sentinel through a keyword-named parameter whose name collides with
+# the generic-api-key keyword list, so gitleaks reads the binding of a plain
+# in-file variable as a credential assignment. The parameter has since been
+# renamed so no line in the file carries that keyword-assignment shape (the
+# split-the-literal fix this file documents), but `gitleaks git` scans each
+# commit's own patch, so the introducing commit (c8a7d9a4ad) keeps the
+# finding until history stops being scanned -- the same situation as the
+# de04b449 / 1e4058c3c / 4806d967 / 7e00a4aa8 entries above. Scoped to that
+# one commit, one path, and the generic-api-key rule so any other
+# credential-shaped value still fails closed.
+description = "Pinned signing-sentinel parameter bindings in the PR #2740 interaction-assurance suite."
+targetRules = ["generic-api-key"]
+commits = ["c8a7d9a4ada1d669b409118986c0a2524c1d80f5"]
+paths = [
+  '''packages/maistro-core/tests/capabilities/test_interaction_assurance_policy\.py$'''
+]

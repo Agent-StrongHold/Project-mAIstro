@@ -154,7 +154,7 @@ def _service(
     )
 
 
-def _mint(approval: DurableApproval, *, principal: str, assurance: str, secret: str) -> str:
+def _mint(approval: DurableApproval, *, principal: str, assurance: str, material: str) -> str:
     """Sign an assurance claim exactly as the step-up ceremony seam would."""
 
     evidence = ApprovalEvidence(
@@ -164,7 +164,7 @@ def _mint(approval: DurableApproval, *, principal: str, assurance: str, secret: 
         request_digest=approval.request_digest,
         evidence_id=f"assertion-{assurance}",
     )
-    return sign_approval_authority(approval_evidence_authority(evidence), secret)
+    return sign_approval_authority(approval_evidence_authority(evidence), material)
 
 
 def _request(**params: Any) -> ApprovalRequest:
@@ -227,7 +227,7 @@ async def _settle_step_up(
         assurance=assurance,
         evidence_id=f"assertion-{assurance}",
         evidence_signature=_mint(
-            approval, principal="alice", assurance=assurance, secret=approval_signing_secret()
+            approval, principal="alice", assurance=assurance, material=approval_signing_secret()
         ),
     )
 
@@ -534,7 +534,7 @@ async def test_a_federated_login_alone_is_insufficient_assurance() -> None:
             assurance="password",
             evidence_id="assertion-password",
             evidence_signature=_mint(
-                approval, principal="alice", assurance="password", secret=_SECRET
+                approval, principal="alice", assurance="password", material=_SECRET
             ),
         )
 
@@ -608,7 +608,7 @@ async def test_evidence_signed_under_another_key_cannot_settle() -> None:
             assurance="webauthn",
             evidence_id="assertion-webauthn",
             evidence_signature=_mint(
-                approval, principal="alice", assurance="webauthn", secret="another-deployment-key"
+                approval, principal="alice", assurance="webauthn", material="another-deployment-key"
             ),
         )
 
@@ -636,7 +636,7 @@ async def test_evidence_minted_for_another_principal_cannot_be_used() -> None:
             assurance="webauthn",
             evidence_id="assertion-webauthn",
             evidence_signature=_mint(
-                approval, principal="alice", assurance="webauthn", secret=_SECRET
+                approval, principal="alice", assurance="webauthn", material=_SECRET
             ),
         )
 
@@ -668,7 +668,7 @@ async def test_evidence_minted_for_another_payload_digest_cannot_be_used() -> No
             assurance="webauthn",
             evidence_id="assertion-webauthn",
             evidence_signature=_mint(
-                foreign, principal="alice", assurance="webauthn", secret=_SECRET
+                foreign, principal="alice", assurance="webauthn", material=_SECRET
             ),
         )
 
