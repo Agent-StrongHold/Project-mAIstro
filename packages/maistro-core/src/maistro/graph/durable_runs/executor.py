@@ -502,15 +502,20 @@ def _timer_resume_at(result: NodeResult) -> datetime | None:
     return result.resume_at
 
 
-async def _checkpoint_paused_frontier(
+def _paused_frontier_state(
     record: DurableRunRecord,
     paused: tuple[_FrontierItem, ...],
     next_ids: tuple[str, ...],
     decisions: tuple[GraphEdgeDecision, ...],
-    *,
-    store: DurableRunStore,
-) -> DurableRunRecord:
-    """Persist paused siblings together with successors deferred until resume."""
+) -> tuple[GraphExecutionState, Run, datetime | None]:
+    """Build the parked-frontier record parts: paused members active, rest deferred.
+
+    The parked state keeps only the paused members in ``active_node_ids``,
+    persists their pause entries, and defers routed successors (plus any
+    previously deferred work) until the pause settles. Run and wakeup are
+    returned alongside so the advancing and pausing folds share one parked
+    state contract.
+    """
     metadata = dict(record.graph_state.metadata)
     metadata.pop(RECOVERY_CLAIM_UNTIL_KEY, None)
     pause_entries = {item.node_id: _pause_entry(item.result) for item in paused}
@@ -538,6 +543,19 @@ async def _checkpoint_paused_frontier(
         RunStatus.PAUSED if human else RunStatus.WAITING,
     )
     resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
+    return state, run, resume_at
+
+
+async def _checkpoint_paused_frontier(
+    record: DurableRunRecord,
+    paused: tuple[_FrontierItem, ...],
+    next_ids: tuple[str, ...],
+    decisions: tuple[GraphEdgeDecision, ...],
+    *,
+    store: DurableRunStore,
+) -> DurableRunRecord:
+    """Persist paused siblings together with successors deferred until resume."""
+    state, run, resume_at = _paused_frontier_state(record, paused, next_ids, decisions)
     return await _checkpoint(
         record,
         store=store,

@@ -244,6 +244,21 @@ def _answerable_moment(
     # pause is never answerable through the human-decision seam.
     if isinstance(pause, Mapping) and pause.get("kind") != "hitl":
         raise ValueError(f"run {record.run_id!r} node {node_id!r} is not awaiting human input")
+    # One pause, one logical resolution (#2721). The canonical settlement
+    # writes the continuation first and mirrors the spine second; across
+    # replicas a second answerer can read that window with the pause already
+    # consumed but the spine still PAUSED. Without a pause entry the legacy
+    # compatibility path below would accept -- and overwrite -- the committed
+    # answer. An answer already persisted for this node with no pause left is
+    # settled evidence, not a legacy record: refuse it and let the reconcile
+    # sweep repair the interrupted mirror. A malformed submission keeps its
+    # pause, so a corrected answer still settles; a re-paused later visit
+    # writes a fresh pause entry and is answerable again.
+    if not isinstance(pause, Mapping) and node_id in record.hitl_answers:
+        raise ValueError(
+            f"run {record.run_id!r} node {node_id!r} already has a durable answer; "
+            "the pause is settled"
+        )
     moment = settlement_time(at)
     deadline = hitl_deadline(record, node_id, require_pause=False)
     if deadline is not None and deadline <= moment:

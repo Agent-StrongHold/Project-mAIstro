@@ -3356,6 +3356,17 @@ async def create_container(
             provider_registry=provider_registry,
         )
 
+        # --- Governed communication adapters (#2707) -----------------------------
+        # An operator-declared ``communication.email`` Binding becomes a real
+        # Channel on the process delivery registry, so an external-interaction
+        # invitation leaves through the same Binding/Invocation authority every
+        # other capability effect uses -- and through no other path. With no such
+        # Binding nothing is registered: the gateway keeps its log default rather
+        # than opening a relay beside the effect boundary.
+        from maistro.delivery.wiring import register_governed_channels
+
+        register_governed_channels(capability_effects, capability_bindings)
+
         # One active model Binding per container, composed over the container's
         # own governed effect context. Compatibility callers may derive a scoped
         # copy, but they register it in this same BindingStore before the
