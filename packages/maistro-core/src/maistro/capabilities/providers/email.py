@@ -213,53 +213,26 @@ async def resolve_email_provider(binding: Binding) -> ResolvedCapabilityProvider
     mid-flight connection error.
     """
 
-    if binding.provider_name and binding.provider_name != EMAIL_PROVIDER_NAME:
-        return _unavailable(
-            binding, f"Binding pins unsupported email provider {binding.provider_name!r}"
-        )
     config = binding.config
-    host = _config_string(config, "smtp_host") or _config_string(config, "host")
-    if not host:
-        return _unavailable(binding, "email Binding config requires smtp_host")
+    transport, link_resolver, surface_error = _surfaces(config)
+    error = (
+        _pin_error(binding)
+        or _relay_error(config)
+        or _identity_error(config)
+        or _delivery_policy_error(config)
+        or surface_error
+    )
+    if error:
+        return _unavailable(binding, error)
     security = _config_string(config, "security", "starttls").lower()
-    if security not in _SECURITY_MODES:
-        return _unavailable(
-            binding, f"email Binding config security must be one of {sorted(_SECURITY_MODES)}"
-        )
-    from_address = _config_string(config, "from_address") or _config_string(config, "sender")
-    if not valid_email_address(from_address):
-        return _unavailable(binding, "email Binding config requires a valid from_address")
     allow_insecure = config.get("allow_insecure") is True
-    if security == "none" and not allow_insecure:
-        return _unavailable(
-            binding,
-            "email Binding refuses security='none' unless allow_insecure is set explicitly",
-        )
-    port = _config_int(config, "smtp_port", 465 if security == "tls" else 587)
-    if not 0 < port < 65536:
-        return _unavailable(binding, "email Binding smtp_port must be a valid TCP port")
-    timeout_s = float(_config_int(config, "timeout_s", 15))
-    if timeout_s <= 0:
-        return _unavailable(binding, "email Binding timeout_s must be positive")
-    transport, transport_error = _named_surface(
-        _config_string(config, "transport"), get_email_transport, "transport"
-    )
-    if transport_error:
-        return _unavailable(binding, transport_error)
-    link_resolver, resolver_error = _named_surface(
-        _config_string(config, "link_resolver"),
-        get_invitation_link_resolver,
-        "invitation link resolver",
-    )
-    if resolver_error:
-        return _unavailable(binding, resolver_error)
     return EmailProvider(
-        host=host,
-        port=port,
+        host=_config_string(config, "smtp_host") or _config_string(config, "host"),
+        port=_config_int(config, "smtp_port", 465 if security == "tls" else 587),
         security=security,
         username=_config_string(config, "username"),
-        from_address=from_address,
-        timeout_s=timeout_s,
+        from_address=_config_string(config, "from_address") or _config_string(config, "sender"),
+        timeout_s=float(_config_int(config, "timeout_s", 15)),
         require_auth=config.get("require_auth", True) is not False,
         allow_insecure=allow_insecure,
         recipient_domains=_config_domains(config, "recipient_domains"),
@@ -284,6 +257,69 @@ def _named_surface(raw: str, lookup: Any, kind: str) -> tuple[Any | None, str]:
     if found is None:
         return None, f"email {kind} {raw!r} is not registered in this process"
     return found, ""
+
+
+def _pin_error(binding: Binding) -> str:
+    """Why this Binding pins a provider this resolver does not ship, or ""."""
+
+    if binding.provider_name and binding.provider_name != EMAIL_PROVIDER_NAME:
+        return f"Binding pins unsupported email provider {binding.provider_name!r}"
+    return ""
+
+
+def _relay_error(config: dict[str, Any]) -> str:
+    """Why the declared relay coordinates cannot carry a message, or ""."""
+
+    host = _config_string(config, "smtp_host") or _config_string(config, "host")
+    if not host:
+        return "email Binding config requires smtp_host"
+    security = _config_string(config, "security", "starttls").lower()
+    if security not in _SECURITY_MODES:
+        return f"email Binding config security must be one of {sorted(_SECURITY_MODES)}"
+    return ""
+
+
+def _identity_error(config: dict[str, Any]) -> str:
+    """Why the declared sender identity is unusable, or ""."""
+
+    from_address = _config_string(config, "from_address") or _config_string(config, "sender")
+    if not valid_email_address(from_address):
+        return "email Binding config requires a valid from_address"
+    return ""
+
+
+def _delivery_policy_error(config: dict[str, Any]) -> str:
+    """Why the declared delivery policy (plaintext, port, timeout) is refused, or ""."""
+
+    security = _config_string(config, "security", "starttls").lower()
+    if security == "none" and config.get("allow_insecure") is not True:
+        return "email Binding refuses security='none' unless allow_insecure is set explicitly"
+    port = _config_int(config, "smtp_port", 465 if security == "tls" else 587)
+    if not 0 < port < 65536:
+        return "email Binding smtp_port must be a valid TCP port"
+    if float(_config_int(config, "timeout_s", 15)) <= 0:
+        return "email Binding timeout_s must be positive"
+    return ""
+
+
+def _surfaces(
+    config: dict[str, Any],
+) -> tuple[EmailTransport | None, InvitationLinkResolver | None, str]:
+    """Resolve the Binding-named transport and link resolver, or the first error."""
+
+    transport, transport_error = _named_surface(
+        _config_string(config, "transport"), get_email_transport, "transport"
+    )
+    if transport_error:
+        return None, None, transport_error
+    link_resolver, resolver_error = _named_surface(
+        _config_string(config, "link_resolver"),
+        get_invitation_link_resolver,
+        "invitation link resolver",
+    )
+    if resolver_error:
+        return None, None, resolver_error
+    return transport, link_resolver, ""
 
 
 def _unavailable(binding: Binding, reason: str) -> Unavailable:

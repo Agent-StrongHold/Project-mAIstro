@@ -131,6 +131,18 @@ def stable_delivery_id(
     return digest[:_DELIVERY_ID_LENGTH]
 
 
+def _dotted_label(value: str) -> bool:
+    """Whether ``value`` is a bare/double-dot shape no DNS label may have."""
+
+    return ".." in value or value.startswith(".") or value.endswith(".")
+
+
+def _routable_domain(domain: str) -> bool:
+    """Whether ``domain`` has at least one dot and no bare/double-dot shape."""
+
+    return "." in domain and not _dotted_label(domain)
+
+
 def valid_email_address(value: str) -> bool:
     """Structurally valid single address, and nothing that can forge headers.
 
@@ -147,11 +159,9 @@ def valid_email_address(value: str) -> bool:
     if not _ADDRESS_RE.match(value):
         return False
     local, _, domain = value.rpartition("@")
-    if not local or local.startswith(".") or local.endswith("."):
+    if not local or _dotted_label(local) or _dotted_label(domain):
         return False
-    if ".." in local or ".." in domain:
-        return False
-    return "." in domain and not domain.startswith(".") and not domain.endswith(".")
+    return _routable_domain(domain)
 
 
 def is_address_allowed(recipient: str, allowed_domains: tuple[str, ...]) -> bool:

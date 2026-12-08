@@ -58,6 +58,17 @@ async def _backoff(attempt: int, max_attempts: int) -> None:
         await asyncio.sleep(jittered_backoff(attempt))
 
 
+def _record_outcome(breaker: CircuitBreaker | None, result: DeliveryResult) -> None:
+    """Feed one channel verdict to the breaker: success only for a real send."""
+
+    if breaker is None:
+        return
+    if result.status == "sent":
+        breaker.record_success()
+    else:
+        breaker.record_failure()
+
+
 async def dispatch(
     registry: ChannelRegistry,
     target: DeliveryTarget,
@@ -82,11 +93,7 @@ async def dispatch(
                 breaker.record_failure()
             await _backoff(attempt, max_attempts)
             continue
-        if breaker is not None:
-            if result.status == "sent":
-                breaker.record_success()
-            else:
-                breaker.record_failure()
+        _record_outcome(breaker, result)
         if result.status == "sent":
             return DeliveryResult(
                 target=target,

@@ -41,7 +41,7 @@ from maistro.capabilities.invocation import Invocation, UnsafeEffectRetry
 from maistro.delivery.protocols import ChannelHealth
 from maistro.delivery.receipts import DeliveryLedger, redact_error, result_from
 from maistro.delivery.types import DeliveryPayload, DeliveryResult, DeliveryTarget
-from maistro.observability.correlation import current_execution_context
+from maistro.observability.correlation import ExecutionContext, current_execution_context
 
 logger = logging.getLogger("maistro.delivery.governed")
 
@@ -69,6 +69,14 @@ class DeliveryIdentity:
 _DELIVERY_NODE_ID = "communication.delivery"
 
 
+def _from_context(
+    metadata: dict[str, str], context: ExecutionContext, key: str, fallback: str
+) -> str:
+    """One delivery field: explicit payload metadata overrides the ambient context."""
+
+    return metadata.get(key) or fallback
+
+
 def delivery_identity(target: DeliveryTarget, payload: DeliveryPayload) -> DeliveryIdentity | None:
     """Derive the stable identity for one send, or ``None`` when there is none.
 
@@ -82,21 +90,21 @@ def delivery_identity(target: DeliveryTarget, payload: DeliveryPayload) -> Deliv
 
     metadata = payload.metadata
     context = current_execution_context()
-    interaction_id = (metadata.get("interaction_id") or "").strip()
-    delivery_id = (metadata.get("delivery_id") or "").strip()
+    interaction_id = _from_context(metadata, context, "interaction_id", "").strip()
+    delivery_id = _from_context(metadata, context, "delivery_id", "").strip()
     if not delivery_id:
         if not interaction_id:
             return None
         delivery_id = stable_delivery_id(
-            workspace_id=metadata.get("workspace_id") or context.workspace_id,
+            workspace_id=_from_context(metadata, context, "workspace_id", context.workspace_id),
             interaction_id=interaction_id,
             channel=target.channel,
-            recipient=metadata.get("recipient") or target.address,
-            revision=metadata.get("revision") or "1",
+            recipient=_from_context(metadata, context, "recipient", target.address),
+            revision=_from_context(metadata, context, "revision", "1"),
         )
-    run_id = metadata.get("run_id") or context.run_id
-    node_run_id = metadata.get("node_run_id") or context.node_run_id
-    attempt_id = metadata.get("attempt_id") or context.attempt_id
+    run_id = _from_context(metadata, context, "run_id", context.run_id)
+    node_run_id = _from_context(metadata, context, "node_run_id", context.node_run_id)
+    attempt_id = _from_context(metadata, context, "attempt_id", context.attempt_id)
     if not node_run_id:
         # The Invocation ledger requires a physical node-run identity. Naming
         # the delivery itself is honest: this send is not nested under a Graph
