@@ -1,6 +1,76 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate c173e33f333779b829a8571b73d0c699cbca7986 (job 96248d6dc9954d3588daeff5eae491d8)
+## Current handoff: candidate 6cf9a3303db1bcfa1a786f6b5b58eabb77c64c7f (job 79b5221e0fcf4c1198392cc50eb9745e)
+
+### Scope and decision
+
+This writer round synced the lane onto its declared develop base and re-ran the
+full validation battery. The previous round ended **BLOCKED** because all nine
+prerequisite slices (A1–A9: #2705, #2706, #2707, #2712, #2713, #2719, #2720,
+#2721, #2722) were still open; the dispatch snapshot captured at
+2026-12-08T13:06Z shows every one of them still `state=open`, so the block is
+prerequisite absence, **not** a develop sync conflict. What *was* resolvable this
+round: the branch had not yet merged its declared base `1e8e74cefdccf5459adc4d85d4a4c2ec5a9ca664`
+(origin/develop head, referral-attribution #2732). That merge was performed
+cleanly (merge commit `6cf9a3303d`, candidate SHA for this round); it touches
+`maistro.workspaces.referral_attribution` only, with no overlap with the A10
+certification surfaces. No GitHub mutation or evidence-ledger edit was made.
+
+The job directory contained **no** driver `check-*.log` files at entry. Every
+result below was executed by this worker at the exact merged head; earlier
+claims were not assumed true. Logs: `/tmp/2724-logs-79b5221e/`. This handoff
+adds no tests, so no inventory delta is needed.
+
+### Executed validation at the candidate (merge commit 6cf9a3303d)
+
+| Command (all `uv run`) | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict **BLOCKED**, `admissible=false`, `certified=false`, `absent=9 / landed=0 / partial=0` |
+| same, `--require-admissible` | expected exit 1 (fail-closed; 0/9 landed) |
+| `pytest tests/test_external_interaction_certification.py -q` | **85 passed** |
+| `pytest packages/maistro-core/tests/workspaces/referral_attribution -q` | **31 passed, 8 skipped** (merged develop code behaves at this candidate) |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **858 passed, 76 skipped, 4 xfailed** (skips/xfails excluded from positive evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **74 passed, 5075 deselected** |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** |
+| `ruff check .` | PASS |
+| `ruff format --check .` | PASS (7806 files) |
+
+### Independent production-composition observation (scanner not trusted)
+
+- Direct grep over `packages/hive-conductor/backend/routes/` and
+  `packages/maistro-server/src/` for `external[-_ ]?(interaction|principal)`,
+  `interaction[-_ ]?(gateway|invitation)` and `/interactions` returned **0
+  matches** at this SHA: the A1–A9 composition is genuinely absent, so the
+  scanner's 0/9 reflects reality.
+- `packages/hive-conductor/backend/main.py:399-441` mounts only member surfaces
+  (auth, credentials, install, providers, chat, hitl, tasks, schedules, skills,
+  agents, program, projects, work-items, backlog, workspaces, attention,
+  discovery, home, project-widgets, composition) — no external-interaction route.
+- `packages/hive-conductor/backend/services/hitl_authorization.py:63-75` is
+  workspace-membership-scoped (`HitlAuthorizationDenied` otherwise): the existing
+  HITL door is member-scoped, not the required no-account external gateway.
+- `docs/testing/issue-2724-certification-evidence.json` still records
+  `exit_ready: false` with empty claims; it was not edited (no-ledger-edits rule).
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account required; independent branches; restart/replay/race; revoked/forwarded links | **UNVERIFIED / BLOCKED** — no external-human target exists at this SHA (independently observed above); no real-PG/provider positive lifecycle or invitation negatives runnable. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED / BLOCKED** — same absent target; internal HITL negatives are not external security certification. |
+| AC3: preserve internal HITL regression | **VERIFIED for the executed internal regressions** at this SHA: 858 durable-run, 74 member-HITL, 39 approval-pin/fail-closed-verdict and 31 referral-attribution tests passed; skips excluded. No execution/auth implementation changed. |
+| AC4: publish exact SHA and CI/UAT evidence | Exact locally tested merge-commit SHA `6cf9a3303db1bcfa1a786f6b5b58eabb77c64c7f` published above; **UNVERIFIED** for hosted CI/UAT and deployed email/Entra/Google provider certification. |
+| Definition of done | **BLOCKED** — no prerequisite production composition to certify; this round added a develop sync and this document only; no scheduler, Run/Goal store, event, approval or authorization authority. |
+
+**Re-admission boundary unchanged:** re-admit A10 only once the A1–A9
+production composition is available at a resolved candidate, then execute the
+existing deterministic gate (`scripts/check-external-interaction-certification.py
+--require-admissible`) plus the real-PG/provider packs. Nothing in this round
+weakens that boundary.
+
+---
+
+## Previous handoff (preserved): candidate c173e33f333779b829a8571b73d0c699cbca7986 (job 96248d6dc9954d3588daeff5eae491d8)
 
 ### Scope and decision
 
