@@ -239,6 +239,7 @@ Turing / deferred-to-vN) and **`DECISION-BACKLOG.md`** (in-scope but not yet dec
 | ADR-120326-b51e | v1 | Accepted | 2026-12-03 | 2026-12-03 | — | Project-first Workspace composition — canonical Projects are the primary surface, modules are capabilities, and no second UI authority exists. |
 | ADR-120826-5aba | v1 | Proposed | 2026-12-07 | — | — | Referral reward amount and unit economics — one full paid month of referrer's plan, credit-not-cash, settled after qualification, reversed on chargeback; exposure = referrer's settled payment for the vesting period minus referred customer's actual settled revenue, worst case one referrer-month, with a paid-duration cap that prices only months the referrer actually paid for (#2709). |
 | ADR-120826-b7f4 | v1 | Proposed | 2026-12-08 | — | — | One asynchronous interaction contract over canonical durable pauses; the pause tables stay the single classification authority. |
+| ADR-120826-d3e5 | v1 | Proposed | 2026-12-08 | — | — | Referral credits spend but never tier — lifetime capability tiers advance on net settled paid spend only. |
 *Turing-specific ADRs (autonoetic self-model) are tracked as a separate set — see `OUT-OF-SCOPE.md`
 §Turing and `DECISION-BACKLOG.md` §Turing. ADR-061 (maistro-design-package) and ADR-100 (its
 bundled/cataloged design systems) land via a separate in-flight branch.*
