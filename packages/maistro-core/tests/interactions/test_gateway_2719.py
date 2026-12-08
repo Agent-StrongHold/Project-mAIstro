@@ -621,6 +621,30 @@ class TestInMemoryStore:
         with pytest.raises(InteractionInviteNotFound):
             await store.get_by_token("nonexistent")
 
+    async def test_get_by_id_not_found(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteNotFound
+
+        with pytest.raises(InteractionInviteNotFound):
+            await store.get_by_id("nonexistent")
+
+    async def test_revoke_not_found(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteNotFound
+
+        with pytest.raises(InteractionInviteNotFound):
+            await store.revoke("nonexistent")
+
+    async def test_record_use_not_found(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteNotFound
+
+        with pytest.raises(InteractionInviteNotFound):
+            await store.record_use("nonexistent")
+
+    async def test_mark_settled_not_found(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteNotFound
+
+        with pytest.raises(InteractionInviteNotFound):
+            await store.mark_settled("nonexistent")
+
     async def test_revoke(self, store: InMemoryInteractionInviteStore) -> None:
         invite = InteractionInvite(
             workspace_id="ws-1",
@@ -658,6 +682,29 @@ class TestInMemoryStore:
         await store.create(invite)
         with pytest.raises(InteractionInviteStoreError):
             await store.create(invite)
+
+    async def test_duplicate_token_rejected(self, store: InMemoryInteractionInviteStore) -> None:
+        from maistro.interactions.store import InteractionInviteStoreError
+
+        invite1 = InteractionInvite(
+            invite_id="id-1",
+            workspace_id="ws-1",
+            interaction_id="int-1",
+            external_identity="alice@example.com",
+            expires_at=_future(),
+            token="same-token",
+        )
+        await store.create(invite1)
+        invite2 = InteractionInvite(
+            invite_id="id-2",
+            workspace_id="ws-2",
+            interaction_id="int-2",
+            external_identity="bob@example.com",
+            expires_at=_future(),
+            token="same-token",
+        )
+        with pytest.raises(InteractionInviteStoreError):
+            await store.create(invite2)
 
 
 # -----------------------------------------------------------------------

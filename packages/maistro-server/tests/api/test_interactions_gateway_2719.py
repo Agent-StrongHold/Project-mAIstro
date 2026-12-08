@@ -26,6 +26,7 @@ from maistro.interactions import (
 from maistro.workspaces import InMemoryWorkspaceStore
 from maistro_server.api.interactions import (
     EXTERNAL_CSRF_HEADER,
+    EXTERNAL_IDENTITY_HEADER,
     configure_gateway,
     router,
 )
@@ -776,3 +777,74 @@ class TestSettlementAuditTrail:
         assert store.settlements[0].token_hash in recorded
         # ...and the credential is not, so it is not a copy of it.
         assert active_invite.token not in recorded
+
+
+# -----------------------------------------------------------------------
+# The CORS boundary: the external surface must be reachable from a browser
+# -----------------------------------------------------------------------
+
+
+class TestCorsBoundary:
+    """The external headers must survive preflight on the production app.
+
+    Every other test in this file mounts the router on a bare app, with no
+    middleware — which is exactly the configuration that cannot see a CORS
+    omission. The external party in #2719 is a browser: its only credentials
+    are the token in the query string plus these two headers, and the settle
+    route refuses without ``X-External-Request``. A header missing from the
+    production allow-list turns the preflight into a 400 "Disallowed CORS
+    headers" that never reaches the handler, so the surface would be mounted,
+    tested green, and unreachable. Same seam
+    ``test_the_idempotency_key_header_is_allowed_cross_origin`` guards for the
+    task-submission contract (#1176).
+    """
+
+    @staticmethod
+    def _cors_middleware():
+        from maistro_server.main import app
+
+        cors = [m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
+        assert cors, "the app no longer installs CORSMiddleware"
+        return app, cors[0]
+
+    def test_external_headers_are_on_the_cors_allow_list(self) -> None:
+        _, cors = self._cors_middleware()
+        allow_headers = set(cors.kwargs["allow_headers"])
+        assert EXTERNAL_IDENTITY_HEADER in allow_headers
+        assert EXTERNAL_CSRF_HEADER in allow_headers
+
+    def test_a_browsers_settle_preflight_is_answered(self) -> None:
+        """The claim is the response, not the list the app was handed.
+
+        An allow-list entry that the middleware never reaches — a wildcard
+        swallowed by a narrower rule, a header name that drifted from the one
+        the route parses — reads identical here and fails in the browser. So
+        this drives the real middleware stack with the real preflight a
+        cross-origin client sends, and asks what it got back.
+        """
+        from fastapi.testclient import TestClient
+
+        app, cors = self._cors_middleware()
+        origins = cors.kwargs["allow_origins"]
+        assert origins, "no trusted origin configured, so the preflight proves nothing"
+
+        # No context manager: entering it would run the runtime lifespan and
+        # start the task queue, neither of which a preflight touches.
+        client = TestClient(app)
+        response = client.options(
+            "/v1/interactions/external/settle",
+            headers={
+                "Origin": origins[0],
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": (
+                    f"{EXTERNAL_IDENTITY_HEADER.lower()}, {EXTERNAL_CSRF_HEADER.lower()}"
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        allowed = {
+            h.strip().lower()
+            for h in response.headers.get("access-control-allow-headers", "").split(",")
+        }
+        assert EXTERNAL_IDENTITY_HEADER.lower() in allowed
+        assert EXTERNAL_CSRF_HEADER.lower() in allowed
