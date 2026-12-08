@@ -141,13 +141,16 @@ def _declared_names(tree: ast.AST) -> list[tuple[int, str]]:
     return found
 
 
-def _imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
+def _imported_modules(tree: ast.AST, package: tuple[str, ...]) -> list[tuple[int, str]]:
     """(line, dotted module) for every import statement in ``tree``.
 
     ``from maistro.protocols import coins`` is reported as
     ``maistro.protocols.coins`` because that spelling reaches the same module at
     runtime; leaving it out would make the ratchet skippable by reformatting one
-    line.
+    line. Relative imports (``from ..protocols.coins import ...``) are resolved
+    against ``package`` — the dotted path of the package containing the scanned
+    file — so they reach the same absolute name; ``ast.ImportFrom.level`` alone
+    would leave ``protocols.coins`` unrecognised.
     """
     imported: list[tuple[int, str]] = []
     for node in ast.walk(tree):
@@ -155,7 +158,8 @@ def _imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
             for alias in node.names:
                 imported.append((node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
-            module = node.module or ""
+            base = package[: max(len(package) - (node.level - 1), 0)] if node.level else ()
+            module = ".".join([*base, *(node.module.split(".") if node.module else [])])
             for alias in node.names:
                 imported.append((node.lineno, f"{module}.{alias.name}" if module else alias.name))
             if module:
@@ -163,11 +167,27 @@ def _imported_modules(tree: ast.AST) -> list[tuple[int, str]]:
     return imported
 
 
-def _commercial_violations(path: Path) -> list[str]:
+def _package_of(path: Path, package_root: Path | None = None) -> tuple[str, ...]:
+    """Dotted-package parts of ``path``'s containing package.
+
+    Resolved against the production ``src`` roots by default; tests planting a
+    synthetic package pass ``package_root`` explicitly.
+    """
+    roots = [package_root] if package_root is not None else _production_roots()
+    for root in roots:
+        try:
+            rel = path.resolve().parent.relative_to(root.resolve())
+        except ValueError:
+            continue
+        return rel.parts
+    return ()
+
+
+def _commercial_violations(path: Path, package_root: Path | None = None) -> list[str]:
     """Commercial imports or commercial identifiers ``path`` introduces."""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     findings: list[str] = []
-    for lineno, module in _imported_modules(tree):
+    for lineno, module in _imported_modules(tree, _package_of(path, package_root)):
         for commercial in sorted(_COMMERCIAL_MODULES):
             if module == commercial or module.startswith(f"{commercial}."):
                 findings.append(f"{path.name}:{lineno}: imports commercial module {module}")
@@ -256,10 +276,17 @@ def _gated_value_violations(path: Path) -> list[str]:
     for node in ast.walk(tree):
         targets: list[str] = []
         if isinstance(node, ast.Assign):
-            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+            # Cover both plain names and attribute assignments
+            # (``self.trial_days = 14``): a class-based policy implementation
+            # banks the same owner-set value either way.
+            targets = [
+                t.id if isinstance(t, ast.Name) else t.attr
+                for t in node.targets
+                if isinstance(t, (ast.Name, ast.Attribute))
+            ]
             value = node.value
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            targets = [node.target.id]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, (ast.Name, ast.Attribute)):
+            targets = [node.target.id if isinstance(node.target, ast.Name) else node.target.attr]
             value = node.value
         else:
             continue
@@ -351,12 +378,21 @@ def test_no_decision_gated_commercial_values_are_banked_in_production() -> None:
 @pytest.mark.scope("unit")
 def test_fitness_detector_catches_a_planted_commercial_dependency(tmp_path: Path) -> None:
     """The detector fails on the regression it names, in each spelling it must see."""
-    planted = tmp_path / "graph"
-    planted.mkdir()
+    planted = tmp_path / "maistro" / "graph"
+    planted.mkdir(parents=True)
     (planted / "module_import.py").write_text(
         "from maistro.protocols.coins import CoinLedger\n\n"
         "def wire(ledger: CoinLedger) -> None:  # coin ledger inside a graph node\n"
         "    ledger.charge_usage(charge_key='run-1')\n",
+        encoding="utf-8",
+    )
+    # Deliberately free of commercial-token identifiers: a node that only
+    # *annotates* with the coin protocol reaches it at runtime, so import
+    # resolution — not the token scan — is what must catch this spelling.
+    (planted / "relative_import.py").write_text(
+        "from ..protocols.coins import CoinLedger as Ledger\n\n"
+        "def wire(ledger: Ledger) -> int:  # aliased relative import of the coin ledger\n"
+        "    return 0\n",
         encoding="utf-8",
     )
     (planted / "attribute_import.py").write_text(
@@ -372,7 +408,9 @@ def test_fitness_detector_catches_a_planted_commercial_dependency(tmp_path: Path
         "        self.referral_id = referral_id\n",
         encoding="utf-8",
     )
-    findings = [v for py in sorted(planted.rglob("*.py")) for v in _commercial_violations(py)]
+    findings = [
+        v for py in sorted(planted.rglob("*.py")) for v in _commercial_violations(py, tmp_path)
+    ]
     assert any("imports commercial module maistro.protocols.coins" in v for v in findings), findings
     assert any("names commercial concept 'ReferralAttribution'" in v for v in findings), findings
     assert any("names commercial concept 'reward_amount'" in v for v in findings), findings
@@ -419,6 +457,13 @@ def test_gated_value_detector_separates_literals_from_configuration(
         "TRIAL_DAYS: int = 14\n"
         "FREE_TRIAL_DAYS: int = 14\n"
         "REFERRAL_REWARD_CREDITS = 2500\n"
+        "class PolicyImpl:\n"
+        "    def __init__(self) -> None:\n"
+        "        self.trial_days = 14\n"
+        "        self.referral_reward_credits: int = 2500\n"
+        "        # Provider-quota rate plan (#718) on an attribute target: still\n"
+        "        # infrastructure spend, never customer-facing commercial state.\n"
+        "        self.free_model_rpm = 20\n"
         'COPY = "14-day free trial"\n',
         encoding="utf-8",
     )
@@ -444,5 +489,5 @@ def test_gated_value_detector_separates_literals_from_configuration(
         encoding="utf-8",
     )
     findings = _gated_value_violations(offender)
-    assert len(findings) == 4, findings
+    assert len(findings) == 6, findings
     assert _gated_value_violations(configured) == [], _gated_value_violations(configured)
