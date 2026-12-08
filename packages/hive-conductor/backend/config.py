@@ -111,10 +111,14 @@ class OAuthProviderSettings(BaseModel):
     """Validated non-secret configuration for one OIDC login provider.
 
     A provider either names its four endpoint URLs explicitly (the generic
-    OIDC contract) or names exactly one ``entra_tenant_id`` and derives every
-    endpoint from Microsoft's tenant-specific v2 endpoints. Mixing the two
-    would let a drifted URL quietly disagree with the tenant the verifier
-    admits, so the combination is refused rather than resolved.
+    OIDC contract), names exactly one ``entra_tenant_id`` and derives every
+    endpoint from Microsoft's tenant-specific v2 endpoints, or marks itself as
+    Google (``google_provider`` / ``google_allowed_hosted_domain``) and derives
+    every endpoint from Google's canonical OIDC endpoints. Mixing a derived
+    form with explicit URLs would let a drifted URL quietly disagree with the
+    identity the verifier admits, so the combination is refused rather than
+    resolved. The Google specialization is selected by these flags only, never
+    by the provider's name.
     """
 
     # SECURITY-REVIEW: Environment JSON is an external deserialization
@@ -136,6 +140,13 @@ class OAuthProviderSettings(BaseModel):
     # every other multi-tenant alias are non-UUID strings and are rejected
     # here, before any token is accepted (#491 tenant admission).
     entra_tenant_id: str | None = None
+    # Optional Google Workspace hosted-domain admission (bare domain, e.g. example.com).
+    # When set, the verified Google id_token must carry a matching `hd` claim.
+    google_allowed_hosted_domain: str | None = Field(default=None, max_length=255)
+    # Explicitly mark this provider as Google OIDC (canonical endpoints derived).
+    # Required when using the Google specialization without a hosted-domain constraint.
+    # The provider's name never selects the specialization.
+    google_provider: bool = False
 
     @field_validator("authorization_url", "token_url", "jwks_url", "issuer", "userinfo_url")
     @classmethod
@@ -179,20 +190,40 @@ class OAuthProviderSettings(BaseModel):
                 "aliases such as 'common' or 'organizations' are not admitted"
             ) from exc
 
+    @field_validator("google_allowed_hosted_domain")
+    @classmethod
+    def validate_google_allowed_hosted_domain(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        hd = value.strip().lower()
+        if not hd or " " in hd or "/" in hd or "@" in hd or "." not in hd:
+            raise ValueError("google_allowed_hosted_domain must be a bare domain")
+        return hd
+
     @model_validator(mode="after")
     def endpoints_are_explicit_or_entra_derived(self) -> OAuthProviderSettings:
         explicit = (self.authorization_url, self.token_url, self.jwks_url, self.issuer)
+        google = self.google_provider or self.google_allowed_hosted_domain is not None
         if self.entra_tenant_id is not None:
-            if any(url is not None for url in explicit):
+            if google:
+                raise ValueError("Google provider options are not valid for Entra providers")
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
                 raise ValueError(
                     "entra_tenant_id derives all endpoints; do not also set "
-                    "authorization_url, token_url, jwks_url, or issuer"
+                    "authorization_url, token_url, jwks_url, issuer, or userinfo_url"
+                )
+            return self
+        if google:
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
+                raise ValueError(
+                    "Google provider uses canonical Google endpoints; "
+                    "do not also set authorization_url, token_url, jwks_url, issuer, or userinfo_url"
                 )
             return self
         if any(url is None for url in explicit):
             raise ValueError(
                 "authorization_url, token_url, jwks_url, and issuer are required "
-                "unless entra_tenant_id derives them"
+                "unless entra_tenant_id, google_provider, or google_allowed_hosted_domain derives them"
             )
         return self
 
