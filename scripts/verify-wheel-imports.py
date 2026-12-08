@@ -71,6 +71,11 @@ CORE_PUBLIC_SURFACE = [
     # surface. Published library surface for downstream products; no process
     # entry point in this repository imports it until the recorded cutover.
     "maistro.backlog",
+    # Tenant branding and promotion policy for outward-facing surfaces (#2716):
+    # the mode matrix and the restricted-surface projection the Conductor's HITL
+    # door and Attention render through. Pure-library surface on pydantic +
+    # stdlib, so the bare (no-extras) tier imports it.
+    "maistro.branding",
     "maistro.builders",
     "maistro.capabilities",
     "maistro.classifier",

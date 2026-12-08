@@ -31,8 +31,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import stores
-from routes.hitl import PendingHumanWork, _pending_items
+from routes.hitl import PendingHumanWork, disclose_pending_items
 
+from maistro.branding import TenantBrandingPolicy
 from maistro.graph.durable_runs import (
     MAX_PENDING_SCAN_RECORDS,
     HitlAuthorization,
@@ -177,8 +178,13 @@ async def _paused_records(
         limit=MAX_PENDING_SCAN_RECORDS,
     )
     found: list[tuple[Any, PendingHumanWork]] = []
+    # Attention discloses the pause payload (`_human_item` carries it as
+    # evidence), so it is a restricted surface too and goes through the same
+    # projection as `/v1/hitl/pending` -- one seam, one policy, no second
+    # rendering path that a promotion could take (#2716).
+    policies: dict[str, TenantBrandingPolicy] = {}
     for record in scan.records:
-        for item in _pending_items(record):
+        for item in await disclose_pending_items(record, policies=policies, principal=user_id):
             found.append((record, item))
     return found, not scan.exhausted, False
 

@@ -8,6 +8,7 @@ from models.schemas import Agent
 from models.workspace import Workspace, WorkspaceMember, WorkspacePresentation
 from services import workspace_authority
 
+from maistro.branding.policy import TenantBrandingDeclaration
 from maistro.workspaces.model import WorkspaceMembership
 from maistro.workspaces.model import WorkspaceRole as CanonicalWorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore
@@ -323,6 +324,12 @@ def test_presentation_fields_never_restate_canonical_identity() -> None:
     projection's ``workspace_id`` is a reference to that identity, not its
     owner. If a projection field ever restated one of those facts, a stale
     projection would have something authoritative-looking to override with.
+
+    #2716 adds ``branding``, and holds it to the same rule instead of exempting
+    it: the declaration owns no workspace, name, or membership, and its alias
+    is honoured only after this record's canonical Workspace has been read --
+    ``services.tenant_branding`` resolves the policy from the canonical
+    identity, never the other way round.
     """
     assert set(WorkspacePresentation.model_fields) == {
         "workspace_id",
@@ -331,10 +338,14 @@ def test_presentation_fields_never_restate_canonical_identity() -> None:
         "tool_bindings",
         "theme_id",
         "voice_tone_override",
+        "branding",
         "active",
         "updated_at",
     }
     assert not {"name", "members", "created_at"} & set(WorkspacePresentation.model_fields)
+    branding_fields = set(TenantBrandingDeclaration.model_fields)
+    assert branding_fields == {"mode", "display_name", "logo_url", "adoption_offers_enabled"}
+    assert not {"workspace_id", "name", "tenant_id", "user_id"} & branding_fields
 
 
 @pytest.mark.asyncio
