@@ -15,8 +15,13 @@ related:
 supersedes: []
 blocks: []
 blocked-by: []
-contracts:
-  - behavioral
+# ADR-032's cross-check (`scripts/check-contract-markers.py`) requires every
+# declared contract kind to be proven by a `pytest.mark.contract` test named in
+# `tests:`. This is a Proposed owner decision: no engine code computes a referral
+# reward yet (#2717/#2718/#2723 are open), so there is no behaviour to mark and no
+# kind is claimed here. The accepting revision declares `behavioral` together with
+# the settlement tests that prove it — see "Contract evidence boundary" below.
+contracts: []
 tests: []
 layer: Governance
 owners:
@@ -63,8 +68,10 @@ records that contract so implementation issues can point at it.
 ### Reward amount: one full paid month of the referrer's current plan
 
 The reward equals **one billing period** (one calendar month) of the
-referrer's active paid subscription at the time the reward vests. The unit
-is the same unit the referrer is already paying in — if the referrer is on a
+referrer's active paid subscription at the time the reward vests, **priced from
+the amount actually settled for that period** — see the paid-duration cap under
+"Discount and cancellation handling". The unit is the same unit the referrer is
+already paying in — if the referrer is on a
 monthly plan, the reward is one month's credit on that plan; if on an annual
 plan, the reward is one twelfth of the annual price (one month's pro-rata
 share), credited as billing credit, not cash.
@@ -92,25 +99,30 @@ on both ends.
 ### Worked unit economics across eligible plans
 
 For every paid plan tier the product offers, the reward cost and the
-referrer's effective discount are:
+referrer's effective discount are. `P` is always the amount **actually settled**
+for the period after every discount — never a list price:
 
-| Referrer plan | Monthly price (P) | Reward amount | Reward as % of next invoice | Margin impact |
+| Referrer plan | Settled payment for the period (P) | Reward amount | Reward as % of next invoice | Margin impact |
 |---|---|---|---|---|
 | Tier 1 (entry paid) | P₁ | P₁ | 100% of one month | Full-month cost absorbed |
 | Tier 2 (mid) | P₂ | P₂ | 100% of one month | Full-month cost absorbed |
 | Tier 3 (top) | P₃ | P₃ | 100% of one month | Full-month cost absorbed |
 | Annual (any tier) | P_annual/12 | P_annual/12 | 100% of one pro-rata month | Full-month cost absorbed |
+| Tier changed mid-period | blended settled spend | pro-rated by paid duration per tier | ≤100% of one month | Bounded by what the referrer actually paid |
 
-**Margin ceiling.** The maximum reward cost is bounded by the highest-tier
-plan's monthly price. The referred customer's qualifying month has already
-generated at least one full month of paid revenue (at whatever tier they
-chose), so the **net cost of the reward to the operator is at most one
-month of the referred customer's plan minus one month of the referrer's
-plan**. When the referred customer's plan is the same or higher tier than
-the referrer's, the reward is fully covered by the new revenue it triggered.
-When the referrer is on a higher tier than the referred customer, the
-operator absorbs the difference — bounded by the highest plan tier minus the
-lowest plan tier, one month.
+**Exposure accounting.** The gross reward cost is the referrer's
+**effective** monthly price (see discount rules below) and is capped by the
+highest-tier plan's monthly price. Because qualification is based on
+**duration and settlement, not price**, the referred customer's qualifying
+payment may be heavily discounted (down to any positive amount), so the
+central claim in an earlier draft — that net exposure is bounded by the
+plan-spread — does **not** hold. The correct accounting is per-event:
+**net exposure = referrer's effective monthly price − referred customer's
+actually settled qualifying revenue**. In the worst case (top-tier
+referrer, referred customer qualifying on a near-zero discounted payment)
+the operator absorbs up to one month of the referrer's plan; there is no
+tighter structural bound. Implementations (#2723) must compute exposure
+from actual settled revenue, not from list-price tier arithmetic.
 
 **No compounding.** A referrer who refers N qualifying customers earns N
 separate one-month credits, applied sequentially to future invoices. Credits
@@ -137,6 +149,10 @@ consumed, remaining credits expire with the subscription.
   receives a credit equal to 50% of list price (their actual next-month
   charge), not the full list price. This prevents the reward from exceeding
   the referrer's real spend and creating a net-negative invoice.
+- The credit is priced from the **settled charge** for the billing period that
+  closes at vesting, read from the canonical commercial ledger
+  (ADR-100826-c0e1) — not from a plan-tier label resolved against a price list.
+  A tier the referrer never paid for cannot be credited.
 
 **Cancellation and refund of the referred customer's qualifying payment:**
 
@@ -159,10 +175,30 @@ consumed, remaining credits expire with the subscription.
 **Mid-cycle plan changes by the referrer:**
 
 - If the referrer changes plan tier between the referral attribution and
-  the reward vesting, the reward is calculated at the referrer's plan
-  **at vesting time**, not at attribution time. This prevents a referrer
-  from temporarily upgrading to capture a larger credit and immediately
-  downgrading.
+  the reward vesting, the reward is priced on the referrer's plan **at vesting
+  time**, not at attribution time — **and it is capped by what the referrer
+  actually paid for that period.**
+- **Paid-duration requirement.** A full-month credit at a tier requires a full
+  month of paid membership *at that tier*. When the tier changed during the
+  period, the credit is the pro-rated sum of the durations actually paid at each
+  tier, computed from settled charges rather than from the tier held at the
+  instant of vesting. A referrer who upgrades for the last three days of a
+  period earns three days of the higher-tier price, not a month of it.
+- Pricing at vesting alone does **not** prevent a temporary upgrade — an
+  earlier draft of this section claimed it did, and that claim was wrong (PR
+  #2731 review). The paid-duration cap is what closes the case: upgrading
+  immediately before vesting and downgrading immediately after can no longer
+  yield more credit than the upgrade cost the referrer. What remains available
+  to a gaming referrer is the interest-free float on a partial month they paid
+  for, which is bounded by their own spend and is not an operator loss.
+- The cap is evaluated **once, at vesting**. A later downgrade does not
+  retroactively shrink a credit already issued (see the reversal summary below);
+  it changes the price of *future* rewards. Reversal of a referred customer's
+  qualifying payment still debits the full credited amount, whatever tier the
+  referrer now holds.
+- This refines the **price** applied to the owner-fixed unit; it does not change
+  the unit, which remains one full paid month and is not open for re-derivation
+  (#2709 body).
 
 ### Refund and chargeback treatment summary
 
@@ -170,7 +206,7 @@ consumed, remaining credits expire with the subscription.
 |---|---|---|
 | Referred customer payment refunded | Qualification voided; no reward | Reward reversed; debit on referrer's next invoice |
 | Referred customer chargeback | Qualification voided; no reward | Reward reversed; debit on referrer's next invoice |
-| Referrer plan downgrade | N/A (reward computed at vesting) | Future rewards use new lower tier; existing credits unchanged |
+| Referrer plan downgrade | Credit priced at vesting and capped by paid duration at each tier | Future rewards use the new lower tier; credits already issued are not clawed back |
 | Referrer subscription lapses | N/A | Unused credits expire; reversed debits become operator loss |
 
 ### Linkage to implementation issues
@@ -181,7 +217,7 @@ This decision is consumed by three downstream implementation issues:
 |---|---|---|
 | #2717 (B5 referral attribution) | Records durable referrer↔referred link | Self-referral prohibition; one-reward-per-customer dedup; server-controlled attribution key |
 | #2718 (B6 full paid month qualification) | Determines when a referral qualifies | Qualification = one full paid month, not initial charge; discount/refund rules above; billing-period boundary = calendar month |
-| #2723 (B7 ledger settlement) | Issues the reward credit and handles reversals | Reward amount = referrer's effective monthly price; credit-not-cash; post-vesting reversal debit; credit expiry on lapse; canonical ledger (ADR-100826-c0e1) as settlement authority |
+| #2723 (B7 ledger settlement) | Issues the reward credit and handles reversals | Reward amount = referrer's settled payment for the vesting period, pro-rated by paid duration per tier (paid-duration cap); credit-not-cash; post-vesting reversal debit; credit expiry on lapse; canonical ledger (ADR-100826-c0e1) as settlement authority |
 
 **Canonical ledger integration.** The coin-ledger protocol (ADR-100826-c0e1)
 provides the charge identity model: the referral reward settlement
@@ -197,7 +233,31 @@ implements the billing integration (invoice credit application, chargeback
 detection, ledger persistence). No engine code computes a dollar amount;
 the engine emits a "qualified referral event" with attribution and plan
 tier references, and Stronghold's billing path resolves the credit amount
-from the referrer's current subscription record.
+from the referrer's settled charges for the vesting period.
+
+### Contract evidence boundary
+
+This record **declares no `contracts:` kind in its front matter**, and that is
+deliberate rather than an omission. ADR-032's cross-check — enforced by
+`scripts/check-contract-markers.py`, which fails on any *new* unevidenced claim
+— reads a declared kind as "a test in `tests:` carries
+`pytest.mark.contract(<kind>)`". No engine code computes a referral reward yet,
+so no such test can exist, and naming a kind here would be exactly the claim
+without a measurement behind it that ADR-031 exists to remove.
+
+The behavioral contract this ADR settles — accrual conditions, the
+paid-duration cap, dedup identity, and reversal semantics — is proven when the
+implementation lands, and the accepting revision declares `behavioral` in the
+same change as the tests that carry the marker:
+
+| Kind | Test evidence expected | Lands with |
+|---|---|---|
+| behavioral | reward accrues only on a settled, non-reversed full paid month; one credit per distinct referred customer (idempotent `charge_key`); self-referral refused | #2717, #2718 |
+| behavioral | credit priced from settled charges, pro-rated by paid duration at each tier; post-vesting chargeback debits the credited amount; credits expire on lapse | #2723 |
+| cross-service | engine→Stronghold "qualified referral event" consumer-driven contract over the ledger identity fields (`charge_key`, `request_id`) | #2723 + Stronghold billing path |
+
+Until then the downstream issues implement against the **text** of this ADR, and
+the front matter says honestly that it is not yet backed by a marked test.
 
 ## Consequences
 
@@ -205,8 +265,13 @@ from the referrer's current subscription record.
 
 - Owner decision is durable and linkable before implementation begins;
   fleet cannot guess the reward policy.
-- Margin exposure is bounded: worst case is one month of the highest-tier
-  plan minus one month of the lowest-tier plan, per qualifying referral.
+- Margin exposure is bounded: worst case is one month of the referrer's
+  effective plan price per qualifying referral (gross reward cost, before
+  netting the referred customer's settled revenue), and the credit can never
+  exceed the referrer's own settled spend for the vesting period.
+- Temporary tier-changes cannot manufacture credit: the paid-duration cap
+  prices a month the referrer actually paid for, so the residual gaming margin
+  is float on their own spend rather than operator loss.
 - Reversal semantics are explicit, so #2723 can implement chargeback
   handling without re-deriving the policy.
 - Credit-not-cash eliminates payout liability and regulatory complexity.
@@ -215,7 +280,14 @@ from the referrer's current subscription record.
 
 - Referrer on a higher plan than the referred customer creates a net
   negative reward cost. This is accepted as acquisition cost, bounded by
-  the plan spread.
+  one month of the referrer's effective plan price; because the referred
+  customer may qualify via a discounted payment, net exposure can approach
+  the full referrer monthly price and is computed from actual settled
+  revenue, not the plan spread.
+- The paid-duration cap makes settlement a **read** over the referrer's charge
+  history rather than a lookup of their current tier, so #2723 must resolve
+  settled charges and pro-rate per tier-change. That is real complexity, paid
+  for with a bound the arithmetic can actually support.
 - Credits expire on subscription lapse. A referrer who referred multiple
   customers and then cancels loses unused credits. This is intentional —
   the reward is a retention incentive, not a deferred payment — but it
