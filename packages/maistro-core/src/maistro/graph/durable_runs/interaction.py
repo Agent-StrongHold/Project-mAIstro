@@ -24,11 +24,14 @@ execution state — it is deliberately not a second one:
   these typed fields; they do not get a second contract.
 
 Extension seam: a node kind that pauses with a *new* answer-gated pause
-reason first registers that reason in ``nodes.base``'s pause tables (the
-existing classification seam), then binds it to an interaction kind and
-resolution schema here via :func:`register_callback_reason`. Derivation
-refuses an unregistered reason, so an extension interaction cannot silently
-masquerade as a canonical one.
+reason first classifies it with
+:func:`maistro.graph.nodes.base.register_pause_reason` (the one table the
+durable executor reads when it decides PAUSED versus WAITING), then binds it
+to an interaction kind and resolution schema here via
+:func:`register_callback_reason`. Derivation refuses an unregistered reason,
+so an extension interaction cannot silently masquerade as a canonical one, and
+binding refuses a reason the runtime would not park as a human pause, so the
+seam cannot describe an interaction no settlement path can answer.
 """
 
 from __future__ import annotations
@@ -36,18 +39,18 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal, NoReturn
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 
 from maistro.graph.nodes.base import (
+    HUMAN_PAUSE_REASONS,
     PAUSE_AWAITING_HUMAN_ANSWER,
     PAUSE_AWAITING_HUMAN_APPROVAL,
     PAUSE_AWAITING_HUMAN_DECISION,
     PAUSE_AWAITING_HUMAN_REVIEW,
     PAUSE_AWAITING_REMOTE_DELEGATION,
     PAUSE_AWAITING_ROLE_DELEGATE,
-    PAUSE_REASON_OWNERS,
     PAUSE_RESUME_CONDITIONS,
     RESUME_ON_ANSWER,
 )
@@ -82,9 +85,11 @@ __all__ = [
     "InteractionSettlementRoutingError",
     "InteractionStateError",
     "InternalHumanRecipient",
+    "assurance_floor_at_least",
     "canonical_resolution_for_kind",
     "declare_interaction",
     "interaction_request_from_pause",
+    "parse_interaction_recipient",
     "pause_metadata",
     "pause_reason_for_kind",
     "register_callback_reason",
@@ -454,6 +459,112 @@ _REGISTERED_CALLBACK_REASONS: dict[str, tuple[InteractionKind, InteractionResolu
 #: ``resume_at`` on resume; ``_pause`` is the store's server-authored stamp.
 _RESERVED_PAUSE_PAYLOAD_KEYS = frozenset({"paused_reason", "resume_at", "_pause"})
 
+#: The server-authored receipt a governed capability approval carries on its
+#: pause (#1898 / #1192). Its presence makes the pause an ApprovalStore
+#: settlement, not a plain answer: the shipped door resolves the durable
+#: approval *before* ``submit_hitl_answer`` so a still-PAUSED Run never starts
+#: governed work from a missing decision (#55).
+_APPROVAL_RECEIPT_KEY = "approval_request_id"
+
+_PAYLOAD_FROZEN = (
+    "an interaction payload is frozen once declared; settle the interaction "
+    "instead of editing what it asked for"
+)
+
+
+class _FrozenPayload(dict[str, Any]):
+    """A JSON mapping whose declared shape cannot be edited afterwards.
+
+    ``InteractionRequest`` is a frozen model, and a frozen model holding a
+    plain ``dict`` is frozen in the one place nobody can break it: assignment.
+    Whoever declared the interaction keeps the object, so a payload that can be
+    edited after declaration is a resolution schema validating one shape while
+    the pause carries another — and the payload *is* the question a person is
+    being asked. Reads are unchanged (``payload["answer"]``, ``.get``,
+    iteration, equality with a plain dict, JSON serialization); writes refuse.
+    """
+
+    __slots__ = ()
+
+    def __setitem__(self, key: str, value: Any) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def __delitem__(self, key: str) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def update(self, *args: Any, **kwargs: Any) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def setdefault(self, key: str, default: Any = None) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def pop(self, *args: Any) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def popitem(self) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+    def clear(self) -> NoReturn:
+        raise TypeError(_PAYLOAD_FROZEN)
+
+
+class _FrozenSequence(tuple[Any, ...]):
+    """A JSON sequence that refuses mutation but still equals the list it came from.
+
+    Tuples alone would make ``request.payload == {"edits": [...]}`` false, which
+    would turn an integrity guard into a surprising comparison. ``__eq__`` is
+    mirrored onto sequences so equality keeps the JSON meaning; ``__hash__``
+    stays the tuple's, since the contents are themselves frozen.
+    """
+
+    __slots__ = ()
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, (list, tuple)):
+            return len(self) == len(other) and all(
+                mine == theirs for mine, theirs in zip(self, other, strict=True)
+            )
+        return NotImplemented
+
+    def __ne__(self, other: object) -> bool:
+        result = self.__eq__(other)
+        return result if result is not NotImplemented else not result
+
+    __hash__ = tuple.__hash__
+
+
+def _freeze_json(value: Any) -> Any:
+    """Deep-copy a payload into write-refusing JSON containers.
+
+    The deep *copy* matters as much as the refusal: the durable pause's mapping
+    reaches this module straight from the record, and a view onto it would let a
+    caller edit the persisted record through the object that only describes it.
+    """
+    if isinstance(value, Mapping):
+        return _FrozenPayload((str(key), _freeze_json(item)) for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return _FrozenSequence(_freeze_json(item) for item in value)
+    return value
+
+
+def _thaw_json(value: Any) -> Any:
+    """Plain JSON containers for a payload value leaving the contract."""
+    if isinstance(value, Mapping):
+        return {str(key): _thaw_json(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_thaw_json(item) for item in value]
+    return value
+
+
+def _thaw_payload(payload: Mapping[str, Any]) -> dict[str, Any]:
+    """The frozen payload as the plain dict a node hands to ``pause_until``."""
+    return {str(key): _thaw_json(value) for key, value in payload.items()}
+
+
+def _bound_reason_for_kind(kind: InteractionKind) -> str | None:
+    """The pause reason already bound to a kind, canonical or registered."""
+    return _PAUSE_REASON_FOR_KIND.get(kind)
+
 
 def register_callback_reason(
     reason: str,
@@ -463,14 +574,16 @@ def register_callback_reason(
 ) -> None:
     """Bind an extension's answer-gated pause reason to a callback interaction.
 
-    The seam is intentionally narrow. A reason must already be classified in
-    ``nodes.base``'s pause tables as *human-owned* (so the durable pause is
-    kind ``hitl`` and the Run parks PAUSED, which is the only state
-    ``submit_hitl_answer`` can settle) and *answer-gated* (a poll pause
-    re-enters on its timer; pretending it takes resolutions would let a
-    late submission appear to settle a poll). Canonical reasons refuse
-    shadowing, human kinds refuse registration, and a duplicate registration
-    is a composition bug rather than an update.
+    The seam is intentionally narrow, and both of its halves are read from the
+    authority the executor itself consults. A reason must be classified in
+    ``nodes.base`` (``register_pause_reason`` is that seam) as *human-owned*, so
+    the durable pause is kind ``hitl`` and the Run parks PAUSED — the only state
+    ``submit_hitl_answer`` can settle — and *answer-gated*, because a poll pause
+    re-enters on its timer and pretending it takes resolutions would let a late
+    submission appear to settle a poll. Canonical reasons refuse shadowing, human
+    kinds refuse registration, a kind already bound to another reason refuses a
+    second binding, and a duplicate registration is a composition bug rather than
+    an update.
 
     This registry maps derivation only — it grants no lifecycle authority
     and touches no store.
@@ -487,10 +600,15 @@ def register_callback_reason(
         raise InteractionSchemaError(
             f"pause reason {reason!r} is canonical and cannot be re-registered"
         )
-    if PAUSE_REASON_OWNERS.get(reason) != "human":
+    # Read through the derived view, not the raw table, because that view *is*
+    # what the durable executor's human-pause test reads. Binding a reason it
+    # does not contain would describe an interaction for a pause the runtime
+    # parks WAITING, which no settlement path can answer.
+    if reason not in HUMAN_PAUSE_REASONS:
         raise InteractionSchemaError(
             f"pause reason {reason!r} is not classified human-owned in nodes.base; "
-            "register it in the pause tables first so the durable pause is a human pause"
+            "classify it with maistro.graph.nodes.base.register_pause_reason first, or "
+            "the durable pause is a system wait rather than an interaction"
         )
     if PAUSE_RESUME_CONDITIONS.get(reason) != RESUME_ON_ANSWER:
         raise InteractionSchemaError(
@@ -502,9 +620,16 @@ def register_callback_reason(
             "extension callbacks settle through the plain answer path; a "
             "settlement-gated resolution has no canonical settlement verb"
         )
+    bound = _bound_reason_for_kind(kind)
+    if bound is not None and bound != reason:
+        raise InteractionSchemaError(
+            f"interaction kind {kind.value!r} is already bound to pause reason {bound!r}; "
+            f"binding {reason!r} as well would silently re-point every reader asking "
+            "what reason a kind pauses for"
+        )
     _REGISTERED_CALLBACK_REASONS[reason] = (kind, resolution)
     _INTERACTION_KIND_FOR_REASON[reason] = kind
-    _PAUSE_REASON_FOR_KIND[kind] = reason
+    _PAUSE_REASON_FOR_KIND.setdefault(kind, reason)
 
 
 def pause_reason_for_kind(kind: InteractionKind) -> str:
@@ -527,7 +652,7 @@ def pause_metadata(request: InteractionRequest) -> dict[str, Any]:
     keys cannot appear here — the request validator refuses them at
     construction, and the model is frozen thereafter.
     """
-    return dict(request.payload)
+    return _thaw_payload(request.payload)
 
 
 class InteractionContinuation(BaseModel):
@@ -626,6 +751,11 @@ class InteractionRequest(BaseModel):
     def _validate_contract(self) -> InteractionRequest:
         self._require_payloadable_deadline(self.deadline, self.payload)
         self._require_settlementable_addressing(self)
+        # Last, so a valid declaration is frozen before anything can hold a
+        # reference to it. The payload *is* the question a person is asked, and
+        # a resolution schema validated against an editable payload describes a
+        # different interaction than the one that gets answered.
+        object.__setattr__(self, "payload", _freeze_json(self.payload))
         return self
 
 
@@ -750,6 +880,22 @@ def interaction_request_from_pause(
     )
 
 
+def _governed_approval_receipt(request: InteractionRequest) -> str | None:
+    """The ApprovalStore receipt a declared approval carries, if any.
+
+    This mirrors the shipped door's own test — an ``awaiting_human_approval``
+    pause stamped with a non-blank server-authored ``approval_request_id``
+    (#1192, #1898) — so the contract refuses exactly the pauses whose canonical
+    settlement is *resolve the approval, then submit the answer*. The approval
+    store is composed by the product, not by durable Graph state, so resolving
+    one from here would mean the contract owning a second approval authority.
+    """
+    if request.kind is not InteractionKind.APPROVAL:
+        return None
+    value = request.payload.get(_APPROVAL_RECEIPT_KEY)
+    return value if isinstance(value, str) and value.strip() else None
+
+
 async def settle_interaction(
     store: DurableRunStore,
     request: InteractionRequest,
@@ -771,7 +917,10 @@ async def settle_interaction(
     Fence decisions (:class:`InteractionKind.DECISION`) refuse here and
     settle through the canonical fence verbs instead; routing one through
     the plain answer path would only persist an audit row while the pause
-    stayed live.
+    stayed live. So do governed capability approvals: the canonical settlement
+    is ``ApprovalStore.resolve`` first and ``submit_hitl_answer`` second, and a
+    contract that skipped the resolve would queue a Run whose governed effect has
+    no approval decision (#55, #1192).
     """
     require_hitl_authorization(authorization)
     if request.resolution.settlement_gated:
@@ -779,6 +928,14 @@ async def settle_interaction(
             f"interaction {request.interaction_id!r} is settlement-gated "
             f"({request.kind.value!r}); settle through the canonical fence verbs, "
             "not the plain answer path"
+        )
+    receipt = _governed_approval_receipt(request)
+    if receipt is not None:
+        raise InteractionSettlementRoutingError(
+            f"interaction {request.interaction_id!r} is a governed capability approval "
+            f"(approval_request_id {receipt!r}); resolve that approval through the "
+            "canonical ApprovalStore path before submitting the answer — settling here "
+            "would queue the Run with no approval decision"
         )
     request.resolution.validate_resolution(resolution)
     return await store.submit_hitl_answer(

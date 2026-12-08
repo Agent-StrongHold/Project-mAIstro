@@ -31,11 +31,13 @@ from .base import (
 
 T = TypeVar("T")
 
-#: Top-level continuation keys the pause contract owns. ``BaseNode.run``
-#: expands pause metadata *after* ``paused_reason``, so a carried value under
-#: any of these could overwrite the canonical human reason or the replay
-#: identity and park the Run on the wrong waker. They are rejected, never
-#: silently shadowed or stripped.
+#: Top-level continuation keys the pause contract owns. ``BaseNode.run`` stamps
+#: ``paused_reason`` last so a carried value cannot displace it, and this
+#: adapter stamps ``approval_request_id``, ``effect_key`` and ``request_digest``
+#: last for the same reason -- but a carried key here is still rejected rather
+#: than shadowed, because silently dropping a caller's own identity claim is how
+#: a pause ends up parked on the wrong waker or replayed against the wrong
+#: request while looking correct.
 _RESERVED_CONTINUATION_KEYS = frozenset(
     {
         "paused_reason",

@@ -1,15 +1,17 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +71
+  packages/maistro-core/tests: +82
 ---
 # Inventory note — #2705 canonical asynchronous interaction contract
 
-Seventy-one node IDs added to `packages/maistro-core/tests`, all in one new
+Eighty-two node IDs added to `packages/maistro-core/tests`, all in one new
 file, `tests/graph/durable_runs/test_interaction_contract.py`; no test
-removed or renamed. The production surface is a new module,
+removed or renamed. The production surface is the new module
 `src/maistro/graph/durable_runs/interaction.py` (the typed interaction
 contract over canonical durable HITL pauses), exported through
-`durable_runs/__init__.py`; no existing test moved.
+`durable_runs/__init__.py`, plus the pause-classification seam it depends on in
+`src/maistro/graph/nodes/base.py` (`register_pause_reason`, and the two derived
+reason views becoming live reads of the tables). No existing test moved.
 
 Coverage by issue acceptance criterion (#2705):
 
@@ -19,7 +21,16 @@ Coverage by issue acceptance criterion (#2705):
   remote-delegation pause, and a registered system-callback seam bound
   through `register_callback_reason` with its refusal rules (canonical
   shadowing, human kinds, unclassified reasons, poll pauses, duplicates,
-  settlement-gated schemas).
+  settlement-gated schemas, rebinding a kind that already has a reason).
+  The seam is also *executed*, not only derived:
+  `test_extension_callback_seam_round_trips_through_the_real_executor`
+  classifies a reason, binds it, pauses a real node through
+  `run_durable_graph`, checks the durable record says `hitl` and the Run
+  parked PAUSED, then settles through the contract and resumes to
+  `COMPLETED`; two companions prove an unclassified reason and a
+  system-owned-but-answer-gated one park `WAITING` and are refused, and that a
+  node cannot relabel its own pause from carried metadata
+  (`test_the_runtime_owns_the_pause_classification`).
 - **Existing human node kinds round-trip** — the four plain kinds run
   through the real durable executor (pause → typed request → typed
   resolution → canonical settlement → resume → typed node output); the
@@ -30,12 +41,22 @@ Coverage by issue acceptance criterion (#2705):
   identifiers), resolution-level refusals (missing keys, unknown verdicts,
   non-mapping payloads), and derivation-level refusals (unclassified
   reasons, machine-wait pauses, consumed pauses, cross-Workspace
-  recipients, naive durable deadlines).
+  recipients, naive durable deadlines). A declared payload is frozen in depth
+  (`test_a_declared_payload_is_frozen_in_depth`): reads keep the plain JSON
+  meaning and equality, writes refuse at every nesting level, and the copy is
+  independent of the mapping it was built from.
 - **No second lifecycle or store authority** — byte-identical records from
   settling through the contract vs. the canonical store on both the
   in-memory and SQLite backends, plus a structural check that the contract
   module exports no store or status vocabulary and its kinds/audiences are
-  disjoint from `RunStatus`.
+  disjoint from `RunStatus`. That structural check now reads the *shipped*
+  surface: it parses the module for every public name it declares and requires
+  `__all__` and the package re-export to agree, and it requires the only
+  `store.<verb>` the module touches to be `submit_hitl_answer`. The bypass it
+  guards is also tested positively: a governed capability approval produced by
+  the real `invoke_capability_effect` adapter refuses the plain answer path and
+  leaves the pause live, so the shipped resolve-then-answer ordering (#55,
+  #1192) cannot be stepped around through the contract.
 - **Branch independence and timeout/cancel** — a real two-branch fan-out
   answered one branch at a time until the Run queued and completed;
   canonical timeout via `expire_hitl_pauses` with the late resolution

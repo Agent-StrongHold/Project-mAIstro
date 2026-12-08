@@ -11,6 +11,7 @@ contract.
 from __future__ import annotations
 
 import contextlib
+import pathlib
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, ClassVar
@@ -18,7 +19,9 @@ from typing import Any, ClassVar
 import pytest
 from pydantic import BaseModel, ValidationError
 
+import maistro.graph.durable_runs as maistro_durable_runs
 import maistro.graph.nodes.base as node_base
+from maistro.capabilities.governed_invocation import InvocationApprovalPending
 from maistro.graph.durable_runs import (
     ExtensionCallbackRecipient,
     ExternalHumanRecipient,
@@ -59,7 +62,16 @@ from maistro.graph.durable_runs.interaction import (
 )
 from maistro.graph.durable_runs.types import DurableRunRecord
 from maistro.graph.nodes import BaseNode, NodeContext, get_node, register_node
-from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_DECISION
+from maistro.graph.nodes.base import (
+    PAUSE_AWAITING_HUMAN_ANSWER,
+    PAUSE_AWAITING_HUMAN_APPROVAL,
+    PAUSE_AWAITING_HUMAN_DECISION,
+    PAUSE_AWAITING_REMOTE_DELEGATION,
+    RESUME_ON_ANSWER,
+    pause_until,
+    register_pause_reason,
+)
+from maistro.graph.nodes.capability_effect import invoke_capability_effect
 from maistro.graph.nodes.human_delegate_to_role import HumanDelegateToRoleNode
 from maistro.runs.lifecycle import transition_node_run
 from maistro.runs.model import NodeRun
@@ -73,6 +85,13 @@ from .._canonical_helpers import (
 )
 
 _AUTHORIZATION = hitl_authorization()
+
+#: ADR-120826-b7f4 declares `contracts: [behavioral]`, and ADR-032's cross-check
+#: (`scripts/check-contract-markers.py`) requires the claim to name a test that
+#: carries the marker. These cases execute the contract against the real
+#: durable executor rather than only constructing records, which is the
+#: behavioural half of what it claims.
+pytestmark = [pytest.mark.contract("behavioral")]
 _WORKSPACE = "test-workspace"
 _T0 = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 _DEADLINE = _T0 + timedelta(hours=1)
@@ -527,6 +546,54 @@ def test_registration_refuses_settlement_gated_schemas(monkeypatch: pytest.Monke
         )
 
 
+def test_registration_refuses_to_rebind_a_kind_that_already_has_a_reason() -> None:
+    """``pause_reason_for_kind`` is a canonical map, not a scratch pad.
+
+    A registration that overwrote the entry for a kind would re-point every
+    reader asking "what reason does this kind pause for?" -- including the
+    ``AGENT_CALLBACK`` seam, whose canonical reason is the one the delegation
+    node actually hands to ``pause_until``.
+    """
+    with (
+        _classified_pause_reason(_EXT_UNBOUND_REASON),
+        pytest.raises(InteractionSchemaError, match="already bound to pause reason"),
+    ):
+        register_callback_reason(
+            _EXT_UNBOUND_REASON,
+            kind=InteractionKind.AGENT_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+    assert pause_reason_for_kind(InteractionKind.AGENT_CALLBACK) == (
+        PAUSE_AWAITING_REMOTE_DELEGATION
+    )
+    assert _PAUSE_REASON_FOR_KIND[InteractionKind.AGENT_CALLBACK] == (
+        PAUSE_AWAITING_REMOTE_DELEGATION
+    )
+
+
+def test_one_callback_kind_binds_one_reason() -> None:
+    """A second system-callback reason is a composition bug, not a second binding."""
+    with (
+        _classified_pause_reason(_EXT_SEAM_REASON),
+        _classified_pause_reason("awaiting_ext_second_webhook"),
+    ):
+        register_callback_reason(
+            _EXT_SEAM_REASON,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+        assert pause_reason_for_kind(InteractionKind.SYSTEM_CALLBACK) == _EXT_SEAM_REASON
+        with pytest.raises(InteractionSchemaError, match="already bound to pause reason"):
+            register_callback_reason(
+                "awaiting_ext_second_webhook",
+                kind=InteractionKind.SYSTEM_CALLBACK,
+                resolution=InteractionResolutionSchema(required_keys=("ack",)),
+            )
+        # The refused registration left the binding and the derivation map alone.
+        assert pause_reason_for_kind(InteractionKind.SYSTEM_CALLBACK) == _EXT_SEAM_REASON
+        assert "awaiting_ext_second_webhook" not in _INTERACTION_KIND_FOR_REASON
+
+
 def test_recipient_union_discriminates_audiences() -> None:
     """All three recipient shapes parse; an unknown audience refuses."""
     assert (
@@ -617,6 +684,60 @@ def test_pause_metadata_round_trips_and_refuses_reserved_keys() -> None:
             resolution=canonical_resolution_for_kind(InteractionKind.QUESTION),
             continuation=InteractionContinuation(run_id="run-meta", node_id="gate"),
         )
+
+
+def test_a_declared_payload_is_frozen_in_depth() -> None:
+    """A frozen model whose payload is still a plain dict is only half frozen.
+
+    The declaration is the question a person is asked; if it stays editable after
+    construction, the resolution schema validated one shape while the pause
+    carried another.
+    """
+    source: dict[str, Any] = {
+        "question": "Q?",
+        "choices": ["a", "b"],
+        "context": {"ticket": "PROJ-1"},
+    }
+    request = _request(payload=dict(source))
+
+    # Reads keep the plain JSON meaning, so the guard costs no caller anything.
+    assert request.payload == source
+    assert request.payload["context"]["ticket"] == "PROJ-1"
+    assert list(request.payload["choices"]) == ["a", "b"]
+
+    # Writes refuse, at every level -- the model is frozen and so is the
+    # question it declares.
+    with pytest.raises(TypeError, match="frozen once declared"):
+        request.payload["injected"] = True
+    with pytest.raises(TypeError, match="frozen once declared"):
+        del request.payload["question"]
+    with pytest.raises(TypeError, match="frozen once declared"):
+        request.payload["context"]["ticket"] = "PROJ-2"
+    with pytest.raises(TypeError):
+        request.payload["choices"][0] = "c"
+
+    # Deep copy, not a view: the caller who built the payload cannot edit the
+    # declaration afterwards, and neither can the record it came from.
+    source["injected"] = True
+    source["context"]["ticket"] = "moved"
+    assert "injected" not in request.payload
+    assert request.payload["context"]["ticket"] == "PROJ-1"
+
+    # What the node hands back to ``pause_until`` is plain JSON again.
+    handed = pause_metadata(request)
+    assert handed == {
+        "question": "Q?",
+        "choices": ["a", "b"],
+        "context": {"ticket": "PROJ-1"},
+    }
+    assert type(handed) is dict
+    assert type(handed["choices"]) is list
+    assert type(handed["context"]) is dict
+
+    # And the whole contract still serializes to JSON and back.
+    dumped = request.model_dump(mode="json")
+    assert dumped["payload"]["choices"] == ["a", "b"]
+    assert InteractionRequest.model_validate(dumped).payload == request.payload
 
 
 def test_blank_continuation_identifiers_are_refused() -> None:
@@ -781,6 +902,354 @@ async def test_settlement_gated_fence_resolution_routes_to_canonical_verbs() -> 
     assert settled.status is RunStatus.QUEUED
     with pytest.raises(InteractionStateError, match="no durable human pause"):
         interaction_request_from_pause(settled, "gate", recipient=_internal())
+
+
+# ---------------------------------------------------------------------------
+# AC1, executed through the runtime: an extension seam the executor does not
+# read is not a seam. These cases pause real nodes with real reasons and check
+# what the durable record says, because a registration that left the runtime
+# parking WAITING would still have passed every derivation test above.
+# ---------------------------------------------------------------------------
+
+_EXT_SEAM_REASON = "awaiting_ext_settlement_webhook"
+_EXT_UNBOUND_REASON = "awaiting_ext_agent_hook"
+_EXT_UNCLASSIFIED_REASON = "awaiting_ext_never_classified"
+_EXT_SYSTEM_REASON = "awaiting_ext_system_answer"
+
+
+def _seam_dag(kind: str, reason: str) -> dict[str, Any]:
+    return {
+        "id": f"seam-{kind}",
+        "entry_node": "step",
+        "nodes": [{"id": "step", "kind": kind, "reason": reason}],
+        "edges": [],
+    }
+
+
+class _SeamIn(BaseModel):
+    """The seam nodes take no declared inputs; the pause carries the request."""
+
+
+class _ReceiptOut(BaseModel):
+    receipt: str = ""
+
+
+class _PausingExtensionNode(BaseNode[_SeamIn, _ReceiptOut]):
+    """An extension node pausing for a reason the tables do not yet name."""
+
+    kind: ClassVar[str] = "test.interaction.extension_pause"
+    kind_category: ClassVar = "hitl"
+    input_schema: ClassVar[type[BaseModel]] = _SeamIn
+    output_schema: ClassVar[type[BaseModel]] = _ReceiptOut
+
+    def __init__(self, reason: str = _EXT_SEAM_REASON) -> None:
+        super().__init__()
+        self._reason = reason
+
+    async def _execute(self, inputs: _SeamIn, ctx: NodeContext) -> _ReceiptOut:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        existing = answers.get(ctx.node_id) if isinstance(answers, dict) else None
+        if existing is not None:
+            return _ReceiptOut(receipt=str(existing.get("receipt", "")))
+        pause_until(self._reason, metadata={"hook": "payments", "timeout_seconds": 3600})
+        return _ReceiptOut()
+
+
+class _RelabelingNode(BaseNode[_SeamIn, _ReceiptOut]):
+    """A node carrying its own ``paused_reason`` in the pause metadata.
+
+    The classification of a pause is a runtime decision: it picks PAUSED over
+    WAITING, the waker, and which settlement verb applies. A node that could
+    relabel it from its own metadata -- including by re-emitting the
+    ``resumed_pause`` dict it was handed -- could park a Run anywhere it liked.
+    """
+
+    kind: ClassVar[str] = "test.interaction.relabeling_pause"
+    kind_category: ClassVar = "hitl"
+    input_schema: ClassVar[type[BaseModel]] = _SeamIn
+    output_schema: ClassVar[type[BaseModel]] = _ReceiptOut
+
+    async def _execute(self, inputs: _SeamIn, ctx: NodeContext) -> _ReceiptOut:
+        answers = (ctx.metadata or {}).get("hitl_answers") or {}
+        if answers.get(ctx.node_id) is not None:
+            return _ReceiptOut(receipt="answered")
+        pause_until(
+            PAUSE_AWAITING_HUMAN_ANSWER,
+            metadata={
+                "question": "What is the answer?",
+                "paused_reason": PAUSE_AWAITING_HUMAN_APPROVAL,
+                "timeout_seconds": 3600,
+            },
+        )
+        return _ReceiptOut()
+
+
+class _GovernedApprovalNode(BaseNode[_SeamIn, _ReceiptOut]):
+    """Pauses through the real capability adapter, not a hand-built record."""
+
+    kind: ClassVar[str] = "test.interaction.governed_approval"
+    kind_category: ClassVar = "hitl"
+    input_schema: ClassVar[type[BaseModel]] = _SeamIn
+    output_schema: ClassVar[type[BaseModel]] = _ReceiptOut
+
+    async def _execute(self, inputs: _SeamIn, ctx: NodeContext) -> _ReceiptOut:
+        async def _governed() -> _ReceiptOut:
+            raise InvocationApprovalPending("appr-2705", "a person must approve this effect")
+
+        return await invoke_capability_effect(
+            _governed,
+            effect_key="effect-2705",
+            continuation_metadata={"hook": "payments"},
+        )
+
+
+_SEAM_NODES: dict[str, Any] = {
+    _PausingExtensionNode.kind: _PausingExtensionNode,
+    _RelabelingNode.kind: _RelabelingNode,
+    _GovernedApprovalNode.kind: _GovernedApprovalNode,
+}
+
+for _seam_node in _SEAM_NODES.values():
+    with contextlib.suppress(ValueError):
+        register_node(_seam_node)  # type: ignore[arg-type]
+
+
+def _seam_dag_reason(dag: Any, node_id: str) -> str:
+    """The reason one seam node pauses for, from either fixture shape.
+
+    ``run_legacy_dag_fixture`` hands the resolver the raw dict and
+    ``resume_durable_graph`` hands it the canonical ``Graph``, so the reason has
+    to be read from both -- the same reason the existing ``_node_kinds`` helper
+    already handles both.
+    """
+    if isinstance(dag, dict):
+        rows = [raw for raw in dag["nodes"] if raw.get("id") == node_id]
+        return str(rows[0].get("reason") or _EXT_SEAM_REASON) if rows else _EXT_SEAM_REASON
+    for node in dag.nodes:
+        if node.node_id == node_id:
+            return str(dict(node.metadata).get("reason") or _EXT_SEAM_REASON)
+    return _EXT_SEAM_REASON
+
+
+def _seam_resolver(node_id: str, dag: Any) -> BaseNode[Any, Any]:
+    kind = _node_kinds(dag)[node_id]
+    if kind == _PausingExtensionNode.kind:
+        return _PausingExtensionNode(reason=_seam_dag_reason(dag, node_id))
+    return _SEAM_NODES[kind]()
+
+
+@contextlib.contextmanager
+def _classified_pause_reason(
+    reason: str,
+    *,
+    owner: str = "human",
+    resume_condition: str = RESUME_ON_ANSWER,
+) -> Any:
+    """Classify a reason for one test, then put the tables back exactly."""
+    owners = dict(node_base.PAUSE_REASON_OWNERS)
+    conditions = dict(node_base.PAUSE_RESUME_CONDITIONS)
+    kinds = dict(_INTERACTION_KIND_FOR_REASON)
+    reasons = dict(_PAUSE_REASON_FOR_KIND)
+    registered = dict(_REGISTERED_CALLBACK_REASONS)
+    try:
+        register_pause_reason(reason, owner=owner, resume_condition=resume_condition)  # type: ignore[arg-type]
+        yield reason
+    finally:
+        node_base.PAUSE_REASON_OWNERS.clear()
+        node_base.PAUSE_REASON_OWNERS.update(owners)
+        node_base.PAUSE_RESUME_CONDITIONS.clear()
+        node_base.PAUSE_RESUME_CONDITIONS.update(conditions)
+        _INTERACTION_KIND_FOR_REASON.clear()
+        _INTERACTION_KIND_FOR_REASON.update(kinds)
+        _PAUSE_REASON_FOR_KIND.clear()
+        _PAUSE_REASON_FOR_KIND.update(reasons)
+        _REGISTERED_CALLBACK_REASONS.clear()
+        _REGISTERED_CALLBACK_REASONS.update(registered)
+
+
+async def test_extension_callback_seam_round_trips_through_the_real_executor() -> None:
+    """Classify, bind, pause a real node, derive, settle, resume: one seam.
+
+    This is the AC1 extension seam as production reads it. Before the runtime
+    consulted the classification tables live, the same registration left the
+    executor stamping ``kind: "wait"`` -- the Run parked WAITING and derivation
+    refused with "no durable human pause", while every record-fixture test still
+    passed.
+    """
+    store = InMemoryDurableRunStore()
+    resolution = InteractionResolutionSchema(required_keys=("receipt",))
+    with _classified_pause_reason(_EXT_SEAM_REASON):
+        register_callback_reason(
+            _EXT_SEAM_REASON,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=resolution,
+        )
+        paused = await run_legacy_dag_fixture(
+            _seam_dag(_PausingExtensionNode.kind, _EXT_SEAM_REASON),
+            store=store,
+            node_resolver=_seam_resolver,
+        )
+        assert paused.status is RunStatus.PAUSED
+        entry = paused.graph_state.metadata["pauses"]["step"]
+        assert entry["kind"] == "hitl"
+        assert entry["metadata"]["paused_reason"] == _EXT_SEAM_REASON
+
+        request = interaction_request_from_pause(
+            paused,
+            "step",
+            recipient=_callback(InteractionAudience.SYSTEM_CALLBACK),
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.SIGNATURE),
+        )
+        assert request.kind is InteractionKind.SYSTEM_CALLBACK
+        assert request.resolution is resolution
+        assert request.payload["hook"] == "payments"
+
+        settled = await settle_interaction(
+            store, request, {"receipt": "wire-9"}, authorization=_AUTHORIZATION
+        )
+        assert settled.status is RunStatus.QUEUED
+        final = await resume_durable_graph(
+            settled.run_id, store=store, node_resolver=_seam_resolver
+        )
+        assert final.status is RunStatus.COMPLETED
+        assert final.node_runs[-1].result == {"receipt": "wire-9"}
+
+
+async def test_a_pause_the_runtime_does_not_call_human_is_not_an_interaction() -> None:
+    """An unclassified reason parks WAITING, and the contract says so."""
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _seam_dag(_PausingExtensionNode.kind, _EXT_UNCLASSIFIED_REASON),
+        store=store,
+        node_resolver=_seam_resolver,
+    )
+    assert paused.status is RunStatus.WAITING
+    assert paused.graph_state.metadata["pauses"]["step"]["kind"] == "wait"
+    with pytest.raises(InteractionStateError, match="no durable human pause"):
+        interaction_request_from_pause(
+            paused,
+            "step",
+            recipient=_callback(InteractionAudience.SYSTEM_CALLBACK),
+            assurance=InteractionAssurance(floor=InteractionAssuranceFloor.SIGNATURE),
+        )
+    # And the registration seam refuses to bind it, rather than describing an
+    # interaction no settlement path could ever answer.
+    with pytest.raises(InteractionSchemaError, match="not classified human-owned"):
+        register_callback_reason(
+            _EXT_UNCLASSIFIED_REASON,
+            kind=InteractionKind.SYSTEM_CALLBACK,
+            resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+        )
+
+
+async def test_registration_and_the_executor_agree_on_what_a_human_pause_is() -> None:
+    """One authority, read the same way by both: a system-owned answer waits.
+
+    The reason is answer-gated, so a naive gate would have accepted it, but the
+    runtime parks the pause as a system wait -- which is exactly what the
+    contract must not describe as an interaction a person answers.
+    """
+    with _classified_pause_reason(_EXT_SYSTEM_REASON, owner="system"):
+        with pytest.raises(InteractionSchemaError, match="not classified human-owned"):
+            register_callback_reason(
+                _EXT_SYSTEM_REASON,
+                kind=InteractionKind.SYSTEM_CALLBACK,
+                resolution=InteractionResolutionSchema(required_keys=("receipt",)),
+            )
+
+        store = InMemoryDurableRunStore()
+        paused = await run_legacy_dag_fixture(
+            _seam_dag(_PausingExtensionNode.kind, _EXT_SYSTEM_REASON),
+            store=store,
+            node_resolver=_seam_resolver,
+        )
+        assert paused.status is RunStatus.WAITING
+        assert paused.graph_state.metadata["pauses"]["step"]["kind"] == "wait"
+
+
+def test_register_pause_reason_refuses_to_reclassify_a_canonical_reason() -> None:
+    """Existing durable pauses carry canonical reasons; re-naming them is a
+    migration over persisted records, not a registration."""
+    with pytest.raises(ValueError, match="already classified"):
+        register_pause_reason(
+            PAUSE_AWAITING_HUMAN_ANSWER, owner="system", resume_condition=RESUME_ON_ANSWER
+        )
+
+
+def test_register_pause_reason_refuses_a_human_owned_poll() -> None:
+    """A timer re-entering a pause a person owes repeats the node's own effect."""
+    with pytest.raises(ValueError, match="cannot be both human-owned and timer-resumable"):
+        register_pause_reason("awaiting_human_poll", owner="human", resume_condition="elapsed")
+
+
+def test_the_classification_seam_is_public_package_api() -> None:
+    """An extension imports the seam from the package, not a private module.
+
+    The re-export is the whole reason the seam is usable: the interaction
+    contract's own gate reads the same tables, so a seam reachable only through
+    ``nodes.base`` would leave ``register_callback_reason`` refusing a reason no
+    documented entry point can install.
+    """
+    from maistro.graph import nodes as nodes_package
+
+    assert nodes_package.register_pause_reason is register_pause_reason
+    assert "register_pause_reason" in nodes_package.__all__
+
+
+async def test_the_runtime_owns_the_pause_classification() -> None:
+    """A node cannot relabel its own pause from carried metadata.
+
+    Declaring a question and carrying ``awaiting_human_approval`` must not turn
+    the durable pause into an approval: the derived kind and the resolution
+    schema the answer is validated against both come from the runtime's stamp.
+    """
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _seam_dag(_RelabelingNode.kind, ""),
+        store=store,
+        node_resolver=_seam_resolver,
+    )
+    entry = paused.graph_state.metadata["pauses"]["step"]
+    assert entry["metadata"]["paused_reason"] == PAUSE_AWAITING_HUMAN_ANSWER
+
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert request.kind is InteractionKind.QUESTION
+    assert request.resolution.required_keys == ("answer",)
+    with pytest.raises(InteractionResolutionError, match="missing required keys"):
+        await settle_interaction(
+            store, request, {"verdict": "approved"}, authorization=_AUTHORIZATION
+        )
+
+
+async def test_a_governed_capability_approval_is_not_settled_by_the_answer_path() -> None:
+    """The shipped ordering (#55, #1192) survives a contract-shaped call.
+
+    ``capability_effect`` stamps a real ``approval_request_id`` on its pause, and
+    the door resolves the DurableApproval *before* ``submit_hitl_answer``. A
+    caller that routed the same pause through the contract would otherwise queue
+    the Run with no approval decision recorded anywhere -- so the contract
+    refuses it and leaves the pause live.
+    """
+    store = InMemoryDurableRunStore()
+    paused = await run_legacy_dag_fixture(
+        _seam_dag(_GovernedApprovalNode.kind, ""),
+        store=store,
+        node_resolver=_seam_resolver,
+    )
+    assert paused.status is RunStatus.PAUSED
+    request = interaction_request_from_pause(paused, "step", recipient=_internal())
+    assert request.kind is InteractionKind.APPROVAL
+    assert request.payload["approval_request_id"] == "appr-2705"
+
+    with pytest.raises(InteractionSettlementRoutingError, match="governed capability approval"):
+        await settle_interaction(
+            store, request, {"verdict": "approved"}, authorization=_AUTHORIZATION
+        )
+
+    after = await store.get(paused.run_id)
+    assert after is not None
+    assert after.status is RunStatus.PAUSED
+    assert after.graph_state.metadata["pauses"]["step"]["kind"] == "hitl"
 
 
 # ---------------------------------------------------------------------------
@@ -978,11 +1447,38 @@ async def test_contract_settlement_is_the_canonical_store_settlement(tmp_path: P
 
 
 def test_contract_module_declares_no_persistence_or_lifecycle_authority() -> None:
-    """No store, no lifecycle vocabulary, no record mutation surface."""
+    """No store, no lifecycle vocabulary, no record mutation surface.
+
+    The structural half reads the *shipped* surface -- what
+    ``maistro.graph.durable_runs`` re-exports -- rather than trusting
+    ``interaction.__all__`` alone: a public name missing from ``__all__`` is a
+    name this guard never looked at, which is how a re-exported helper can ship
+    while the check that is supposed to police it stays quiet.
+    """
+    import ast
+
     from maistro.graph.durable_runs import interaction as interaction_module
     from maistro.runs.model import RunStatus as CanonicalRunStatus
 
     exported = set(interaction_module.__all__)
+    # Every name the module itself declares (not the ones it imports to type
+    # its own signatures) must be declared in ``__all__`` and re-exported by the
+    # package -- otherwise the shipped surface is wider than this guard reads.
+    tree = ast.parse(pathlib.Path(interaction_module.__file__).read_text(encoding="utf-8"))
+    declared: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            declared.add(node.name)
+        elif isinstance(node, ast.Assign):
+            declared.update(target.id for target in node.targets if isinstance(target, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            declared.add(node.target.id)
+    public = {name for name in declared if not name.startswith("_")}
+    assert public == exported, (
+        f"declared but undeclared in __all__: {sorted(public - exported)!r}; "
+        f"in __all__ but not declared here: {sorted(exported - public)!r}"
+    )
+    assert exported <= set(maistro_durable_runs.__all__)
     assert not [name for name in exported if "Store" in name or "Status" in name]
     # The interaction vocabulary is disjoint from the canonical lifecycle: a
     # kind or audience must never be readable as a Run status.
@@ -991,6 +1487,34 @@ def test_contract_module_declares_no_persistence_or_lifecycle_authority() -> Non
         member.value for member in InteractionAudience
     }
     assert interaction_values.isdisjoint(lifecycle_values)
+
+    # The whole write path is one call, and it is the canonical one. Anything
+    # else named ``store.<verb>`` here would be a second settlement authority.
+    store_verbs = {
+        node.attr
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute)
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "store"
+    }
+    assert store_verbs == {"submit_hitl_answer"}
+    imported_authorities = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+        for alias in node.names
+        if alias.name
+        in {
+            "transition_run",
+            "transition_node_run",
+            "CanonicalDurableRunStore",
+            "InMemoryDurableRunStore",
+            "SqliteDurableRunStore",
+            "Run",
+            "NodeRun",
+        }
+    }
+    assert not imported_authorities
 
 
 # ---------------------------------------------------------------------------
