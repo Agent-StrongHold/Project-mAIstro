@@ -137,3 +137,17 @@ SHA, and `Assurance`, `parse_assurance` and `assurance_satisfies` are all used
 in-surface, so `vulture` reports nothing for them with or without the shim and
 `quality/vulture-baseline.json` carries no assurance rows. No test node changed as
 a result.
+
+## Repair round (CI SAST)
+
+The gitleaks git-range scan flagged three `generic-api-key` findings on
+`test_interaction_assurance_policy.py` (lines 537/639/671), introduced by this
+branch's feat commit `c8a7d9a4ad`: the `_mint` helper bound its signing sentinel
+through a keyword-named parameter, and gitleaks reads such a binding as a
+credential assignment. Repaired per the `.gitleaks.toml` header guidance: the
+parameter is renamed so no line carries the keyword-assignment shape, and a
+commit-scoped, path-scoped, rule-scoped exemption covers the introducing commit's
+patch, which no follow-up commit can edit (the same precedent as the
+de04b449 / 1e4058c3c / 4806d967 / 7e00a4aa8 entries). Test count and node
+identities are unchanged by this round — the inventory-delta above still holds,
+and the full gitleaks range scan over the branch is clean.
