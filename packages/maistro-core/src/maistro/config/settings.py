@@ -358,6 +358,29 @@ class Settings(BaseSettings):
     )
     github_webhook_secret: str = ""
     ci_webhook_secret: str = ""
+    # Post-settlement adoption surface (#2725). All three fail closed when
+    # empty: the participant routes answer 503 instead of deriving unkeyed
+    # (guessable) receipt tokens, and settlement registration rejects every
+    # request. The pseudonym salt additionally gates conversion-event
+    # pseudonyms: without it, events carry no participant identifier at all.
+    adoption_receipt_token_secret: str = Field(
+        default="",
+        description="HMAC key for adoption receipt capability tokens (#2725).",
+    )
+    adoption_settlement_secret: str = Field(
+        default="",
+        description=(
+            "Shared secret for adopting settlements from the canonical "
+            "settlement path (#2725; the webhook-secret precedent)."
+        ),
+    )
+    adoption_pseudonym_salt: str = Field(
+        default="",
+        description=(
+            "Salt for the HMAC pseudonym in adoption conversion events. Empty "
+            "means conversion events carry no participant identifier."
+        ),
+    )
     require_webhook_secrets: bool = Field(
         default=False,
         description="Refuse to start unless both webhook secrets are set. Off by "
