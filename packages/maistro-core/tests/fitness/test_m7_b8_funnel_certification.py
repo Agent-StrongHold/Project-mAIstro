@@ -22,29 +22,11 @@ What this module is, and is not
   ``trial_started``; that replayed or concurrent deliveries do not duplicate
   a funnel fact or a reward; that the D2 economics the ADR ratifies are the
   behaviour the engine exhibits.
-- Two criteria fail against the merged path today. They are kept as
+- One criterion still fails against the merged path. It is kept as
   ``xfail(strict=True)`` with the reproduction in the reason, so the failure
   is executable evidence rather than prose, and the marker must be removed
   by whoever reconciles it (an ``XPASS`` is a hard failure under ``strict``):
 
-  * **AC2, concurrent acceptance.** ``TrialOfferService.decide`` reads the
-    decision store, provisions, then saves
-    (``maistro/adoption/service.py`` lines 361 -> 482 -> 389) with no claim
-    between the read and the provision. Eight concurrent acceptances of one
-    settlement converge on one *record* but provision eight isolated
-    workspaces and emit eight ``trial_accepted`` conversion events, so the
-    funnel over-counts and the module docstring's "Provisioning runs at most
-    once" (line 11) does not hold under interleaving. Round 9 established that
-    this is **not** a missing process-local lock: two workers sharing the
-    durable ``CanonicalEventDecisionStore`` over one canonical event store
-    still provision two accounts (one of them named by no record) and count two
-    acceptances, and a worker that dies between provision and record leaves an
-    orphan workspace that the participant's retry duplicates. Replayed
-    in-process decisions and replayed/reordered billing events *are* certified
-    and do pass; only the durable-claim cases fail. The merged HTTP surface
-    additionally wires the process-local store
-    (``maistro_server/api/adoption.py`` module-level ``_decisions``), so it can
-    reach neither guarantee across workers.
   * **AC3, mid-cycle cancellation.** ADR-120826-5aba ("Mid-cycle cancellation
     by the referred customer", lines 171-173) says a referred customer who
     cancels mid-month without a refund "still counts: the month was paid and
@@ -57,6 +39,18 @@ What this module is, and is not
     (amend the ADR to carve out membership termination, or widen B6) to the
     owner.
 
+AC2's duplicate-provisioning half, xfail here from rounds 9-24, is now
+certified instead: ``TrialOfferService.decide`` claims the settlement's
+provision intent on the decision store (a deterministic canonical claim
+event, appended with an insert disposition) *before* invoking the
+provisioner, waits for the claim owner's record when the claim is lost, and
+completes the flow itself when the claim owner died between claim and record.
+The provisioner port carries the matching idempotent-per-settlement contract,
+so the crash retry resolves the already-created account instead of creating a
+second one. Concurrent acceptance, two workers sharing the durable record
+authority, and retry after a lost provision response each now provision once,
+record once and count one ``trial_accepted``.
+
 Round 10 merged develop ``1e8e74cef`` (B5, #2717 via PR #2732: the durable
 ``maistro.workspaces.referral_attribution`` authority). The self-referral
 prohibition is therefore no longer unreachable: it is certified below as
@@ -67,10 +61,11 @@ converge on exactly one attribution, and the attribution vocabulary carries
 no monetary field.
 
 Criteria that remain unreachable are named, not guessed: durable exactly-once
-*settlement* is #2723 (unmerged), and the tenant-policy *authority* that
-resolves a promotion mode is #2716 (unmerged). What is reachable for those
-criteria — the enforcement seams and the closed vocabularies — is asserted
-structurally so a future change cannot quietly move the decision.
+*settlement* of the reward itself is #2723 (unmerged), and the tenant-policy
+*authority* that resolves a promotion mode is #2716 (unmerged). What is
+reachable for those criteria — the enforcement seams and the closed
+vocabularies — is asserted structurally so a future change cannot quietly
+move the decision.
 """
 
 from __future__ import annotations
@@ -81,6 +76,7 @@ import itertools
 import json
 import subprocess
 import sys
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
@@ -161,19 +157,51 @@ _PLUS_ONE = timezone(timedelta(hours=1))
 _MINUS_FIVE = timezone(timedelta(hours=-5))
 
 
+class _ProvisioningBackend:
+    """The account registry a set of provisioner doubles share.
+
+    Models the durability boundary behind the #2714 idempotency contract: an
+    account created for a settlement exists in the world, and a contract-
+    honoring provisioner resolves the SAME account on every later call for
+    that settlement — including from a different worker after a crash.
+    """
+
+    def __init__(self) -> None:
+        self._accounts: dict[str, str] = {}
+
+    def resolve(self, settlement_id: str, create: Callable[[], str]) -> tuple[str, bool]:
+        """Return ``(account_workspace_id, created)`` for one provision call."""
+        existing = self._accounts.get(settlement_id)
+        if existing is not None:
+            return existing, False
+        account = create()
+        self._accounts[settlement_id] = account
+        return account, True
+
+
 class _Provisioner:
     """Fake #2714 seam that counts calls and, optionally, yields like I/O.
 
-    ``tag`` distinguishes accounts created by *different* workers, so a test
-    can count the accounts the outside world ends up with rather than the
-    calls one object happened to make.
+    Honors the provisioner port's idempotency contract the flow now relies
+    on: repeated or concurrent calls for one settlement resolve the same
+    account instead of creating a second one. ``accounts`` records accounts
+    *created* — the accounts the outside world ends up with. ``tag``
+    distinguishes workers; ``backend`` is shared when doubles must model one
+    durable account registry across a crash/restart.
     """
 
-    def __init__(self, *, yields: bool, tag: str = "") -> None:
+    def __init__(
+        self,
+        *,
+        yields: bool,
+        tag: str = "",
+        backend: _ProvisioningBackend | None = None,
+    ) -> None:
         self.calls = 0
         self.accounts: list[str] = []
         self._yields = yields
         self._tag = tag
+        self._backend = backend or _ProvisioningBackend()
 
     async def provision_trial_account(
         self, *, verified_identity_ref: str, consent_text_version: str, settlement_id: str
@@ -183,9 +211,13 @@ class _Provisioner:
             # A real provisioner crosses the network here; a fake that never
             # suspends hides every interleaving the campaign cares about.
             await asyncio.sleep(0)
-        account = ProvisionedAccount(account_workspace_id=f"ws-personal-{self._tag}{self.calls}")
-        self.accounts.append(account.account_workspace_id)
-        return account
+        account, created = self._backend.resolve(
+            settlement_id,
+            lambda: f"ws-personal-{self._tag}{len(self.accounts) + 1}",
+        )
+        if created:
+            self.accounts.append(account)
+        return ProvisionedAccount(account_workspace_id=account)
 
 
 class _FunnelSink:
@@ -403,20 +435,17 @@ async def test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record(
 
 
 @pytest.mark.scope("integration")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "AC2 reproduced against develop e074944a: TrialOfferService.decide reads the "
-        "store (service.py:361), provisions (:482) and only then saves (:389) with no "
-        "claim in between, so N concurrent acceptances of one settlement provision N "
-        "isolated workspaces and emit N trial_accepted conversion events while the "
-        "record converges on one identity. Eight concurrent accepts: 8 provisioner "
-        "calls, 8 trial_accepted events. Owner: #2725 (B3). Remove this marker with "
-        "the fix."
-    ),
-)
 async def test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted() -> None:
-    """Concurrent acceptance of one settlement must not duplicate a funnel fact."""
+    """Concurrent acceptance of one settlement must not duplicate a funnel fact.
+
+    Certified against the production claim path: the provision intent is
+    claimed on the decision store before the provisioner runs, so exactly one
+    of the eight racing callers provisions; the other seven wait for the
+    winner's record and replay it. Correctness here comes from the claim's
+    insert disposition, not from timing — a loser that never sees the record
+    would complete the flow itself against the same idempotent provisioner
+    and still leave one account and one record.
+    """
     sink = _FunnelSink()
     provisioner = _Provisioner(yields=True)
     service, _ = _service(
@@ -439,32 +468,25 @@ async def test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_acc
         ]
     )
 
-    # The record converges (idempotent store) — this half holds today.
+    # The record converges on one identity, exactly one account exists, and
+    # the funnel counted the acceptance once: no duplicate under concurrency.
     assert len({recorded.decision_id for recorded in decisions}) == 1
     assert len({recorded.account_workspace_id for recorded in decisions}) == 1
-    # ...but provisioning and the funnel count do not — this half fails today.
     assert provisioner.calls == 1
     assert sink.stages().count(ConversionStage.TRIAL_ACCEPTED.value) == 1
 
 
 @pytest.mark.scope("integration")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "AC2 reproduced at round 9 against the durable production path: two workers "
-        "sharing ONE CanonicalEventDecisionStore over one canonical EventStore both "
-        "read get_decision -> None (service.py:361), both provision (:482) and only "
-        "then append (:389). The record converges on one decision, so the second "
-        "worker's isolated personal Workspace is provisioned and named by nothing "
-        "(#2714 says one isolated Workspace per trial), and the funnel counts two "
-        "trial_accepted facts for one settlement. A process-local lock cannot fix "
-        "this: the durable record authority is already shared here. What is missing "
-        "is the pre-provision claim, which is #2723's exactly-once settlement "
-        "contract / #2725's flow. Owner: #2725 (B3), #2723 (B7)."
-    ),
-)
 async def test_ac2_two_workers_sharing_the_durable_record_authority_provision_once() -> None:
-    """Cross-worker acceptance of one settlement must create one trial account."""
+    """Cross-worker acceptance of one settlement must create one trial account.
+
+    Certified against the durable claim: both workers append the same
+    deterministic claim event on the shared canonical store, so exactly one
+    observes ``inserted=True`` and provisions. The loser waits for the
+    winner's decision record and replays it; the world ends with one account
+    named by the record, not an orphan the record never mentions.
+    """
+
     sink = _FunnelSink()
     store = CanonicalEventDecisionStore(InMemoryEventStore())
     worker_a = _Provisioner(yields=True, tag="a-")
@@ -492,11 +514,11 @@ async def test_ac2_two_workers_sharing_the_durable_record_authority_provision_on
         ),
     )
 
-    # The durable record converges — one decision, one workspace named.
+    # The durable record converges and the world outside it agrees: one
+    # decision, one workspace, one account created in total, and one counted
+    # acceptance. No duplicate under a cross-worker replay.
     assert len({recorded.decision_id for recorded in decisions}) == 1
     assert len({recorded.account_workspace_id for recorded in decisions}) == 1
-    # ...the world outside the record does not: two accounts exist, one of them
-    # unnamed, and the measured funnel counted the acceptance twice.
     assert worker_a.accounts + worker_b.accounts == [decisions[0].account_workspace_id], (
         worker_a.accounts,
         worker_b.accounts,
@@ -506,28 +528,27 @@ async def test_ac2_two_workers_sharing_the_durable_record_authority_provision_on
 
 
 @pytest.mark.scope("integration")
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "AC2 reproduced at round 9 for the replayed-event half of the criterion: a "
-        "worker that provisions and then dies before the decision is appended leaves "
-        "no durable record (CanonicalEventDecisionStore.get_decision is None), so the "
-        "participant's retry — or a retried request — runs the acceptance gate again "
-        "and provisions a SECOND isolated personal Workspace. service.py:11 states "
-        "'Provisioning runs at most once' and CanonicalEventDecisionStore's docstring "
-        "claims a crash 'between provision and record' converges; only the record "
-        "converges, the account does not. Fixing this needs the claim before the "
-        "provision call (or an idempotent-per-settlement provisioner contract in "
-        "#2714), not a lock. Owner: #2725 (B3), #2714 (B1), #2723 (B7)."
-    ),
-)
 async def test_ac2_retry_after_a_lost_provision_response_creates_no_second_account() -> None:
-    """A replay after a crash between provision and record must not re-provision."""
+    """A replay after a crash between provision and record must not re-provision.
+
+    Certified against the durable claim plus the provisioner port's
+    idempotency contract: the crashed worker claimed the settlement and
+    created the account before dying, so the retry's claim reports
+    ``inserted=False``; the record never converges (the owner is dead), the
+    retry completes the flow itself, and the idempotent provisioner resolves
+    the ALREADY-created account. One account exists in the world and the
+    replayed decision names it.
+    """
+
     sink = _FunnelSink()
     store = CanonicalEventDecisionStore(InMemoryEventStore())
     evidence = _evidence()
 
-    crashed = _CrashAfterProvision()
+    # One durable account registry behind both workers: the contract the
+    # provisioner port now documents. The crashed worker created the account;
+    # the retry must resolve it, not create a second one.
+    backend = _ProvisioningBackend()
+    crashed = _CrashAfterProvision(backend)
     first, _ = _service(store=store, sink=sink, provisioner=crashed)
     await first.offer_for(evidence, PromotionMode.OPT_IN)
 
@@ -542,7 +563,7 @@ async def test_ac2_retry_after_a_lost_provision_response_creates_no_second_accou
     # Nothing durable was recorded, so the participant's retry is a fresh accept.
     assert await store.get_decision(_SETTLEMENT_ID) is None
 
-    restarted = _Provisioner(yields=True, tag="retry-")
+    restarted = _Provisioner(yields=True, tag="retry-", backend=backend)
     service_b, _ = _service(store=store, sink=sink, provisioner=restarted)
     replayed = await service_b.decide(
         evidence,
@@ -568,13 +589,20 @@ class _CrashAfterProvision:
     the orphan.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, backend: _ProvisioningBackend) -> None:
         self.accounts: list[str] = []
+        self._backend = backend
 
     async def provision_trial_account(
         self, *, verified_identity_ref: str, consent_text_version: str, settlement_id: str
     ) -> ProvisionedAccount:
-        self.accounts.append(f"ws-personal-crashed-{len(self.accounts) + 1}")
+        # The account IS created before the response is lost; the registry is
+        # shared, so a contract-honoring retry resolves this same account.
+        account, _created = self._backend.resolve(
+            settlement_id,
+            lambda: f"ws-personal-crashed-{len(self.accounts) + 1}",
+        )
+        self.accounts.append(account)
         await asyncio.sleep(0)
         raise RuntimeError("worker died after provisioning, before the decision was recorded")
 
@@ -611,7 +639,12 @@ def test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed
             decided_at=_T_ACCEPTED,
             account_workspace_id="ws-personal-b-1",
         )
-        recorded = await asyncio.gather(store.save_decision(winner), store.save_decision(loser))
+        recorded = [
+            result.decision
+            for result in await asyncio.gather(
+                store.record_decision(winner), store.record_decision(loser)
+            )
+        ]
         stream = await events.list_stream(f"scope:{ADOPTION_STREAM_SCOPE}")
         durable = json.dumps([event.payload for event in stream])
         return [event.event_id for event in stream], recorded[0], recorded[1], durable

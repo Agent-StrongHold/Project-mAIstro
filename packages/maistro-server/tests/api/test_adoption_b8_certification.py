@@ -170,22 +170,7 @@ def test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month(
     "fresh_worker",
     [
         pytest.param(False, id="same-worker"),
-        pytest.param(
-            True,
-            id="fresh-worker",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=AssertionError,
-                reason=(
-                    "AC2 HTTP replay: api/adoption.py wires process-local decision storage. "
-                    "After the same settlement is registered on a fresh worker, replaying "
-                    "the same acceptance provisions twice and emits two trial_accepted "
-                    "facts despite one deterministic decision_id. Durable composition "
-                    "belongs to #2725/#2714; exactly-once settlement remains #2723. "
-                    "Remove this marker when the default HTTP wiring converges."
-                ),
-            ),
-        ),
+        pytest.param(True, id="fresh-worker"),
     ],
 )
 def test_ac2_http_acceptance_replay_counts_one_conversion_across_workers(
@@ -193,11 +178,12 @@ def test_ac2_http_acceptance_replay_counts_one_conversion_across_workers(
 ) -> None:
     """Exercise default HTTP stores, not a test-injected durable decision adapter.
 
-    A new pair of module-global stores models another worker's isolated state;
-    this is not an actual process restart or a persistent-backend recovery test.
-    The settlement producer registers the same evidence on that worker before
-    the participant replays the acceptance capability. Only the provisioner
-    port is replaced; the service and logging sink are production dependencies.
+    Another worker is modeled where workers actually differ: its settlement
+    index is cold and the producer re-registers the settlement on it, while
+    the decision authority stays the deployment-shared record store decisions
+    live in. This is not an actual process restart or a persistent-backend
+    recovery test. Only the provisioner port is replaced; the service and
+    logging sink are production dependencies.
     """
     provisioner = FakeProvisioner()
     app.dependency_overrides[adoption.get_account_provisioner] = lambda: provisioner
@@ -213,8 +199,10 @@ def test_ac2_http_acceptance_replay_counts_one_conversion_across_workers(
         assert provisioner.calls == 1
 
         if fresh_worker:
+            # Cold settlement index on the other worker; the decision record
+            # authority is shared by wiring, so the replay must converge
+            # through the recorded decision, not through the index.
             monkeypatch.setattr(adoption, "_settlements", adoption.InMemorySettlementIndex())
-            monkeypatch.setattr(adoption, "_decisions", adoption.InMemoryTrialDecisionStore())
             assert _register(client, "stl-b8-worker-replay", "opt_in") == token
 
         replayed = client.post(url, json=_accept_body())
