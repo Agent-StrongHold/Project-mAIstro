@@ -1494,6 +1494,26 @@
       "effect_owner": "vault store"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/referrals.py",
+      "method": "POST",
+      "route": "/settle",
+      "handler": "settle_credit",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "appends an exactly-once referral credit settlement to the authoritative commercial ledger (#2723); concurrent retries and replayed billing events with the same (referrer_id, conversion_event_id) collapse to the original settlement record; requires billing.write",
+      "effect_owner": "services.referral_ledger settlements + reversals log (distinct from the provider quota panel, AC4)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/referrals.py",
+      "method": "POST",
+      "route": "/reverse",
+      "handler": "reverse_credit",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "appends a refund/chargeback reversal record that debits the derived balance without mutating the original settlement row (append-only reconciliation, #2723 AC2); already-reversed settlements answer 409; requires billing.write",
+      "effect_owner": "services.referral_ledger reversals log"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/rsi.py",
       "method": "POST",
       "route": "/runs",

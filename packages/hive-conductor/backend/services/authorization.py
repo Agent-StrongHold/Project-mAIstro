@@ -81,6 +81,13 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
         # webhook is carved out in required_permission — it authenticates via
         # EXTERNAL_BUILD_CALLBACK_TOKEN, not projects.write.
         "/v1/projects": "projects.write",
+        # Referral credit settlement (#2723) is the authoritative commercial
+        # ledger: POST /settle mints a reward and POST /reverse debits another
+        # principal's settled balance. Callers assert billing facts (paid
+        # conversion, refund/chargeback) the ledger trusts, so only a trusted
+        # billing operator may drive either mutation; the balance and
+        # settlement-history GETs stay authenticated-only reads.
+        "/v1/referrals": "billing.write",
     },
     "PUT": {
         "/v1/settings": "config.write",

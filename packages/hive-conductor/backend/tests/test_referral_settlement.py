@@ -384,10 +384,18 @@ class TestCrossRepoConformance:
 
 
 class TestReferralRoutes:
-    """HTTP endpoints for the referral settlement API."""
+    """HTTP endpoints for the referral settlement API.
 
-    def test_settle_endpoint(self, authed_client) -> None:
-        r = authed_client.post(
+    Settlement and reversal are the authoritative commercial mutations, so
+    they carry the ``billing.write`` scope (``PROTECTED_OPS``): positive-path
+    tests drive them as the admin/billing operator (``admin_client``) and
+    ``tests/test_scope_coverage.py`` proves a zero-permission daily account
+    is refused. The balance and settlement-history GETs are
+    authenticated-only reads, exercised with ``authed_client``.
+    """
+
+    def test_settle_endpoint(self, admin_client) -> None:
+        r = admin_client.post(
             "/v1/referrals/settle",
             json={
                 "referrer_id": "alice",
@@ -402,22 +410,22 @@ class TestReferralRoutes:
         assert body["credit_amount"] > 0
         assert body["is_duplicate"] is False
 
-    def test_settle_idempotent_via_route(self, authed_client) -> None:
+    def test_settle_idempotent_via_route(self, admin_client) -> None:
         payload = {
             "referrer_id": "alice",
             "referee_id": "bob",
             "conversion_event_id": "evt-route-dup",
             "conversion_tier": "full_month_paid",
         }
-        r1 = authed_client.post("/v1/referrals/settle", json=payload)
-        r2 = authed_client.post("/v1/referrals/settle", json=payload)
+        r1 = admin_client.post("/v1/referrals/settle", json=payload)
+        r2 = admin_client.post("/v1/referrals/settle", json=payload)
         assert r1.status_code == 200
         assert r2.status_code == 200
         assert r1.json()["settlement_id"] == r2.json()["settlement_id"]
         assert r2.json()["is_duplicate"] is True
 
-    def test_reverse_endpoint(self, authed_client) -> None:
-        settle_r = authed_client.post(
+    def test_reverse_endpoint(self, admin_client) -> None:
+        settle_r = admin_client.post(
             "/v1/referrals/settle",
             json={
                 "referrer_id": "alice",
@@ -428,7 +436,7 @@ class TestReferralRoutes:
         )
         settlement_id = settle_r.json()["settlement_id"]
 
-        rev_r = authed_client.post(
+        rev_r = admin_client.post(
             "/v1/referrals/reverse",
             json={
                 "settlement_id": settlement_id,
@@ -438,8 +446,8 @@ class TestReferralRoutes:
         assert rev_r.status_code == 200
         assert rev_r.json()["reason"] == "refund"
 
-    def test_reverse_nonexistent_returns_404(self, authed_client) -> None:
-        r = authed_client.post(
+    def test_reverse_nonexistent_returns_404(self, admin_client) -> None:
+        r = admin_client.post(
             "/v1/referrals/reverse",
             json={
                 "settlement_id": "does-not-exist",
@@ -448,10 +456,10 @@ class TestReferralRoutes:
         )
         assert r.status_code == 404
 
-    def test_balance_endpoint(self, authed_client) -> None:
-        # Settle two credits first.
+    def test_balance_endpoint(self, authed_client, admin_client) -> None:
+        # Settle two credits first (billing operator writes the ledger).
         for i in range(2):
-            authed_client.post(
+            admin_client.post(
                 "/v1/referrals/settle",
                 json={
                     "referrer_id": "bal-user",
@@ -474,8 +482,8 @@ class TestReferralRoutes:
         assert body["net_balance"] == 0.0
         assert body["settled_count"] == 0
 
-    def test_settlements_list_endpoint(self, authed_client) -> None:
-        authed_client.post(
+    def test_settlements_list_endpoint(self, authed_client, admin_client) -> None:
+        admin_client.post(
             "/v1/referrals/settle",
             json={
                 "referrer_id": "list-user",
