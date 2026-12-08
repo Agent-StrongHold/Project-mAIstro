@@ -28,7 +28,7 @@ import json
 import runpy
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 import yaml
@@ -417,37 +417,58 @@ class TestGuardDogExceptionsBindToScanEvidence:
     could tell whether the versions a row lists are versions the rule fires on.
     Now the review that extends a tuple ships with the report it was read out
     of: ``tests/fixtures/guarddog/`` holds verbatim GuardDog 3.2.0 reports (the
-    ephemeral download path redacted) for both vite versions this bump moved
-    between, and these node IDs replay the gate over them offline.
+    ephemeral download path redacted) for each recorded version, and these node
+    IDs replay the gate over them offline.
 
-    * the recorded 8.4.0 scan, replayed at the version the real lockfile now
+    #2692 is the same failure in the same ledger — vitest 5.1.1 -> 5.1.2 in
+    ``packages/maistro-canvas/frontend`` went red on the
+    ``("vitest", "threat-filesystem-read")`` row — so its 5.1.1/5.1.2 pair joins
+    the table and these checks run per recorded package, not for vite alone.
+
+    * the recorded newest scan, replayed at the version the real lockfile now
       resolves, produces no finding (CI's exact failing check, made local);
     * every threat rule that fired on a recorded version is approved by a row
       listing that version, and for the bumped version the approval set equals
       the fired set — a bump may not be papered over by widening rows whose
       rule never fired (``threat-runtime-environment-read`` and
-      ``risky_new_dependency`` do not fire on 8.4.0, so they must not list it);
+      ``risky_new_dependency`` do not fire on vite 8.4.0, and no second rule
+      fires on vitest 5.1.2, so neither row may list it);
     * the bumped version fires no threat rule the reviewed version did not, at
       the same hit counts, so a ``versions`` extension acknowledges the same
       heuristic shape rather than new behavior;
+    * the table and the committed reports agree in both directions, so evidence
+      cannot be dropped while the assertions keep passing;
+    * the binding bites: replaying the recorded scan against a ledger without
+      the bumped version yields CI's finding, proving these node IDs are red
+      against the regression they name;
     * no row may name a package no tracked surface installs (ledger rot).
     """
 
     #: Versions with a committed GuardDog report: what the tree resolved before
-    #: #2696 and what it resolves now.
-    VITE_RECORDED = ("8.3.8", "8.4.0")
+    #: the bump and what it resolves now (oldest first).
+    RECORDED: ClassVar[dict[str, tuple[str, ...]]] = {
+        "vite": ("8.3.8", "8.4.0"),  # #2696, packages/hive-conductor/frontend
+        "vitest": ("5.1.1", "5.1.2"),  # #2692, packages/maistro-canvas/frontend
+    }
 
-    def _scan(self, version: str) -> dict[str, Any]:
+    #: Surface whose lockfile resolves the recorded package's newest version.
+    RECORDED_SURFACE: ClassVar[dict[str, str]] = {
+        "vite": "packages/hive-conductor/frontend",
+        "vitest": "packages/maistro-canvas/frontend",
+    }
+
+    def _scan(self, package: str, version: str) -> dict[str, Any]:
         """The merged per-surface report shape CI hands the gate, one package."""
         report = json.loads(
-            (GUARDDOG_FIXTURES / f"vite-{version}.json").read_text(encoding="utf-8")
+            (GUARDDOG_FIXTURES / f"{package}-{version}.json").read_text(encoding="utf-8")
         )
-        scan = report["vite"]
+        assert set(report) == {package}, f"{package}-{version}.json is not a {package!r} report"
+        scan = report[package]
         assert scan["package_version"] == version, "the fixture does not match its file name"
         assert not scan.get("errors"), f"the recorded {version} scan is unusable"
         return scan
 
-    def _fired_threat_hits(self, version: str) -> dict[str, int]:
+    def _fired_threat_hits(self, package: str, version: str) -> dict[str, int]:
         """threat-* rules that fired in the recorded report, with hit counts.
 
         ``capability-*`` rules are descriptive (the gate never fails on them),
@@ -455,61 +476,118 @@ class TestGuardDogExceptionsBindToScanEvidence:
         """
         return {
             rule: len(hits)
-            for rule, hits in self._scan(version)["results"].items()
+            for rule, hits in self._scan(package, version)["results"].items()
             if rule.startswith("threat-") and hits
         }
 
-    def _approved_rules(self, gate: Any, version: str) -> set[str]:
+    def _approved_rules(self, gate: Any, package: str, version: str) -> set[str]:
         return {
             rule
-            for (package, rule), exception in gate.GUARDDOG_EXCEPTIONS.items()
-            if package == "vite" and version in exception.versions
+            for (pkg, rule), exception in gate.GUARDDOG_EXCEPTIONS.items()
+            if pkg == package and version in exception.versions
         }
 
     def test_recorded_bump_replays_clean_through_the_gate(self, gate: Any) -> None:
         """Re-run CI's failing check in-process against the committed scan."""
-        surface = "packages/hive-conductor/frontend"
-        lock = json.loads((ROOT / surface / "package-lock.json").read_text(encoding="utf-8"))
-        locked = gate._locked_versions(lock).get("vite", set())
-        assert locked == {"8.4.0"}, (
-            f"{surface} resolves vite {sorted(locked)}: the committed GuardDog "
-            "evidence no longer describes the lockfile this test pins"
-        )
-        findings = gate.check_guarddog_report(
-            surface, {"vite": self._scan("8.4.0")}, {"vite": locked}
-        )
-        assert findings == []
+        for package, versions in self.RECORDED.items():
+            surface = self.RECORDED_SURFACE[package]
+            current = versions[-1]
+            lock = json.loads((ROOT / surface / "package-lock.json").read_text(encoding="utf-8"))
+            locked = gate._locked_versions(lock).get(package, set())
+            assert locked == {current}, (
+                f"{surface} resolves {package} {sorted(locked)}: the committed GuardDog "
+                "evidence no longer describes the lockfile this test pins"
+            )
+            findings = gate.check_guarddog_report(
+                surface, {package: self._scan(package, current)}, {package: locked}
+            )
+            assert findings == [], f"{package}@{current}: {findings}"
 
     def test_every_recorded_firing_is_approved_by_a_row_listing_that_version(
         self, gate: Any
     ) -> None:
-        for version in self.VITE_RECORDED:
-            fired = set(self._fired_threat_hits(version))
-            assert fired, f"the recorded {version} report fired no threat rule at all"
-            unapproved = fired - self._approved_rules(gate, version)
-            assert not unapproved, (
-                f"vite@{version} fires {sorted(unapproved)} with no GuardDog "
-                "exception listing that version — the same finding CI reports"
-            )
+        for package, versions in self.RECORDED.items():
+            for version in versions:
+                fired = set(self._fired_threat_hits(package, version))
+                assert fired, f"the recorded {package}@{version} report fired no threat rule at all"
+                unapproved = fired - self._approved_rules(gate, package, version)
+                assert not unapproved, (
+                    f"{package}@{version} fires {sorted(unapproved)} with no GuardDog "
+                    "exception listing that version — the same finding CI reports"
+                )
 
     def test_bump_widens_no_row_without_evidence(self, gate: Any) -> None:
         """For the version under review, approval and evidence must be equal."""
-        fired = set(self._fired_threat_hits("8.4.0"))
-        approved = self._approved_rules(gate, "8.4.0")
-        assert approved == fired, (
-            f"GUARDDOG_EXCEPTIONS lists 8.4.0 for {sorted(approved - fired)}, which the "
-            f"recorded scan does not fire, and omits {sorted(fired - approved)}, which it does"
-        )
+        for package, versions in self.RECORDED.items():
+            current = versions[-1]
+            fired = set(self._fired_threat_hits(package, current))
+            approved = self._approved_rules(gate, package, current)
+            assert approved == fired, (
+                f"GUARDDOG_EXCEPTIONS lists {current} for {sorted(approved - fired)}, which "
+                f"the recorded {package}@{current} scan does not fire, and omits "
+                f"{sorted(fired - approved)}, which it does"
+            )
 
     def test_bump_adds_no_new_threat_shape(self) -> None:
         """The reviewed shape is unchanged: same rules, same hit counts."""
-        before = self._fired_threat_hits("8.3.8")
-        after = self._fired_threat_hits("8.4.0")
-        assert after == before, (
-            "vite@8.4.0 does not fire the same threat rules with the same hit "
-            f"counts as the reviewed 8.3.8: {before} != {after} — a changed shape "
-            "is a new finding needing its own rationale, not a version append"
+        for package, versions in self.RECORDED.items():
+            assert len(versions) == 2, f"{package}: expected one reviewed/one bumped version"
+            before, after = versions[0], versions[-1]
+            fired_before = self._fired_threat_hits(package, before)
+            fired_after = self._fired_threat_hits(package, after)
+            assert fired_after == fired_before, (
+                f"{package}@{after} does not fire the same threat rules with the same hit "
+                f"counts as the reviewed {before}: {fired_before} != {fired_after} — a changed "
+                "shape is a new finding needing its own rationale, not a version append"
+            )
+
+    def test_table_and_committed_reports_agree(self) -> None:
+        """Evidence cannot be dropped or orphaned: the table and the files match.
+
+        Without this, deleting ``vitest-5.1.2.json`` while leaving the table
+        entry would make every assertion above loop over a missing file — or,
+        worse if the table were trimmed too, silently exercise nothing.
+        """
+        on_disk: dict[str, set[str]] = {}
+        for path in sorted(GUARDDOG_FIXTURES.glob("*.json")):
+            package, version = path.stem.rsplit("-", 1)
+            on_disk.setdefault(package, set()).add(version)
+            assert self._scan(package, version)["package"] == package
+        expected = {package: set(versions) for package, versions in self.RECORDED.items()}
+        assert on_disk == expected, (
+            f"tests/fixtures/guarddog/ holds {on_disk} but the evidence table records "
+            f"{expected}: every version appended to a GUARDDOG_EXCEPTIONS row ships its "
+            "scan, and no committed scan goes unclaimed"
         )
+
+    def test_version_append_without_evidence_is_a_finding(
+        self, gate: Any, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The binding bites: this is #2692's red gate, reproduced from the ledger.
+
+        Replaying the committed vitest@5.1.2 scan against the row as it stood
+        before the repair (no ``5.1.2``) must produce CI's exact finding, so a
+        passing suite here means the append was measured and not guessed.
+        """
+        key = ("vitest", "threat-filesystem-read")
+        reviewed = gate.GUARDDOG_EXCEPTIONS[key]
+        monkeypatch.setitem(
+            gate.GUARDDOG_EXCEPTIONS,
+            key,
+            gate.Exception(
+                reason=reviewed.reason,
+                expires=reviewed.expires,
+                versions=tuple(v for v in reviewed.versions if v != "5.1.2"),
+            ),
+        )
+        findings = gate.check_guarddog_report(
+            self.RECORDED_SURFACE["vitest"],
+            {"vitest": self._scan("vitest", "5.1.2")},
+            {"vitest": {"5.1.2"}},
+        )
+        assert len(findings) == 1, findings
+        assert "a new version is a new finding" in findings[0], findings[0]
+        assert "'5.1.2'" in findings[0], findings[0]
 
     def test_no_row_names_a_package_no_surface_installs(self, gate: Any) -> None:
         installed: set[str] = set()

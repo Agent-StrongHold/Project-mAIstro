@@ -275,7 +275,11 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "normalization — not on new behavior. 5.1.2 re-reviewed (#2692 patch "
             "bump): GuardDog 3.2.0 scans of 5.1.1 and 5.1.2 fire the identical "
             "five literals with a byte-identical match set and no new rules — "
-            "the same deny-list/define-normalization shape, not new behavior."
+            "the same deny-list/define-normalization shape, not new behavior. "
+            "Both reports are committed as "
+            "tests/fixtures/guarddog/vitest-5.1.1.json and vitest-5.1.2.json, "
+            "and TestGuardDogExceptionsBindToScanEvidence replays the gate over "
+            "them offline."
         ),
         expires="2027-11-04",
         versions=("5.0.5", "5.1.0", "5.1.1", "5.1.2"),
