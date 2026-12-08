@@ -1,8 +1,8 @@
 ---
 status: blocked — production E2E and realized economics unverified; duplicate provisioning reproduced
-candidate: 9413ad480e898ae2f4ce3553fe784c8f9159ceae
+candidate: be07d69c0bf7fa1a9fcfccce9e3d30b3855e4feb
 issue: 2726
-round: 14
+round: 15
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -54,6 +54,55 @@ execution/ledger authorities are changed by this evidence repair.
 
 Exact commands, source locations and unchanged inventory are recorded in
 [`inventory-notes/issue-2726-b8-round14-acceptance-boundaries.md`](inventory-notes/issue-2726-b8-round14-acceptance-boundaries.md).
+
+## Round 15 — develop 1b989adf31 (D4 #2745) merged; readiness gate re-pinned
+
+The prior attempt died on a provider token-limit error after committing its
+evidence; the worktree was clean at `37167c3da1` and every round-14 result
+was re-executed here, not inherited. The assigned develop base `1b989adf31`
+adds one commit: ADR-120826-2711 (D4, #2711 via PR #2745, **Proposed** —
+commercial ownership between mAIstro and Stronghold) plus its executed
+boundary gate `test_commercial_ownership_boundary.py`. Merged at
+`be07d69c0b`, no conflicts; `git diff --numstat 1b989adf31 HEAD -- quality/`
+empty; `uv.lock` and `pyproject.toml` untouched by the merge.
+
+D4 changes the ownership story of the open gaps, not their existence:
+commercial money movement — referral qualification/settlement, the single
+commercial ledger, reversal reconciliation — is assigned to **Stronghold**,
+while this engine keeps canonical Run identity, the `CoinLedger` protocol
+seam and a graph runtime with zero commercial dependencies. The executed
+detectors behind that record (no `CoinLedger` import or concrete
+`charge_usage` in the execution/admission spine, with planted-regression
+controls) join this lane's `test_graph_runtime_commercial_purity.py` as a
+second executable half of AC5's structural clause. The engine-side record
+still cannot certify money movement it does not own: AC1 production E2E,
+AC2 exactly-once side effects, AC3 ledger reversal, AC4 tenant-policy
+resolution and AC5 realized cost remain UNVERIFIED/FAIL exactly as recorded
+in round 14, and all round-14 production anchors were re-confirmed at this
+candidate (`qualification.py:614` still has no consumer;
+`adoption/service.py:361→482` still has no pre-provision claim;
+`qualification.py:580-582` still forces `month_completed=False` on early
+termination; `api/adoption.py:164-172` still defaults the provisioner to
+`None`).
+
+The merge again exposed the round-11 repair class in the readiness gate: the
+D4 record claims its issue as `- Issue: #2711 (D4), epic #2704`
+(`docs/adr/ADR-120826-2711-commercial-ownership-between-maistro-and-stronghold.md:281`),
+and the claim reader accepted only a line-final annotation, so the merged
+record was silently reported missing. Repair (test-side only): the reader
+now accepts text after the annotation; the detector control pins the D4 hit
+and keeps `- Implementation:` mentions (#2716) as non-claims. The gate stays
+`xfail(strict=True)`, now naming the accurate four gaps: the B7 #2723
+settlement surface, the B4 #2716 tenant authority, the B2 #2715
+trial/entitlement migration and D1 #2708 (B5's attribution migration
+`076_referral_attribution.py` already satisfies the migration scanner).
+
+Re-executed at this candidate: core battery **205 passed, 8 skipped,
+5 xfailed** (+5 = D4's boundary tests), server adoption suites **20
+passed**, `--runxfail` **5 failed, 25 passed** (the same three AC2
+reproductions, the AC3 cancellation divergence and the readiness gate).
+Ruff and all executed check scripts pass (see the round-15 inventory note).
+**Verdict stays BLOCKED** — D4 is record-and-seam evidence, not settlement.
 
 ## Round 11 — develop eba7d05afd merged; readiness false negative repaired
 
@@ -141,11 +190,11 @@ Executable evidence lives in:
 
 | # | Criterion | Status at this branch tip | Executable evidence | Unreachable part |
 |---|---|---|---|---|
-| 1 | Production E2E proves no reward before full paid month | **UNVERIFIED E2E; evaluator/component checks PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723) |
+| 1 | Production E2E proves no reward before full paid month | **UNVERIFIED E2E; evaluator/component checks PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723); per ADR-120826-2711 the settlement itself is Stronghold-owned, so the engine-side E2E ends at the record/evaluator seam by design |
 | 2 | No duplicates under concurrent or replayed events | **FAIL** (3 provisioning reproductions) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Provisioning-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one canonical adapter backed by `InMemoryEventStore`), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Adoption/provisioner side-effect idempotency and, separately, referral ledger settlement (#2723); the merged HTTP surface wires the process-local store |
 | 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (attribution self-referral and evaluator reversals); cancellation policy UNRESOLVED; ledger reversals UNVERIFIED** | Refunds/chargebacks: `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); self-referral (round 10, executable against the merged #2717 production authority): `test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority` (`SelfReferralError` raised, nothing written, on the in-memory reference and the durable SQLite twin; replayed self-referral also refused; legitimate provenance untouched) plus the structural guard `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow`; early cancellation: `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)` | Early cancellation needs the owner to reconcile ADR-120826-5aba with B6 (ADR is Proposed) |
 | 4 | Tenant opt-out respected | **UNVERIFIED tenant-policy E2E; enforcement seam PASS** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
-| 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PARTIAL: structural PASS; realized cost UNVERIFIED** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate | Realized referral cost and authoritative credit/debit ledger integration (#2723); the formulas below are Proposed policy, not measured production costs |
+| 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PARTIAL: structural PASS; realized cost UNVERIFIED** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate; from round 15 also `packages/maistro-core/tests/fitness/test_commercial_ownership_boundary.py` (D4's executed engine-side ownership detectors: no `CoinLedger` import or concrete `charge_usage` in the execution/admission spine, planted-regression controls) | Realized referral cost and authoritative credit/debit ledger integration (#2723); the formulas below are Proposed policy, not measured production costs |
 
 ## Economics boundary (Proposed ADR-120826-5aba, D2)
 
@@ -268,6 +317,18 @@ remaining real gaps: the B7 #2723 settlement surface, the B4 #2716 tenant
 authority, the B2 #2715 trial migration, and the unratified decision records
 D1 #2708, D3 #2710, D4 #2711. The xfail reason was corrected to name them.
 
+At round 15, with the D4 record (ADR-120826-2711) landed, its trailing-
+annotated link line (`- Issue: #2711 (D4), epic #2704`) was dropped by the
+line-final annotation match, reproducing the round-11 false negative for a
+new input shape. The reader now accepts text after the annotation and the
+control test pins the new hit (`ADR-120826-2711-commercial-ownership-
+between-maistro-and-stronghold.md`) plus a fresh mention-is-not-a-claim
+negative (#2716 appears only on D4's `- Implementation:` line). The gate
+lists exactly the four remaining real gaps: the B7 #2723 settlement
+surface, the B4 #2716 tenant authority, the B2 #2715 trial/entitlement
+migration, and D1 #2708. The xfail reason was re-pinned to
+them at develop `1b989adf31`.
+
 ## Commands run (all at this branch tip, round 9)
 
 - `uv run pytest packages/maistro-core/tests/fitness -q` → 76 passed, 5 xfailed
@@ -322,7 +383,7 @@ D1 #2708, D3 #2710, D4 #2711. The xfail reason was corrected to name them.
 
 ## Verdict
 
-**BLOCKED at candidate `9413ad480e898ae2f4ce3553fe784c8f9159ceae`.**
+**BLOCKED at candidate `be07d69c0bf7fa1a9fcfccce9e3d30b3855e4feb`.**
 AC1 proves evaluator eligibility boundaries, not production reward settlement.
 AC2 reproduces duplicate provisioning under concurrency and a lost-response
 replay; record convergence is not side-effect exactly-once delivery. AC3
@@ -330,7 +391,12 @@ proves attribution self-referral rejection and evaluator refund/chargeback
 handling, not ledger reversal, while early cancellation remains a Proposed
 policy disagreement. AC4 proves enforcement of a supplied `off` mode, not
 tenant-policy resolution. AC5 proves graph-runtime commercial import purity
-and records policy formulas, but realized referral cost is **UNVERIFIED**.
+(now under both this lane's gate and D4's executed ownership detectors) and
+records policy formulas, but realized referral cost is **UNVERIFIED**. Per
+ADR-120826-2711 (Proposed), the money movement behind AC1/AC3/AC5's
+unreachable halves is Stronghold-owned, so full certification additionally
+depends on cross-repo settlement evidence that no engine-side test can
+produce.
 
 The missing commercial consumer/settlement and tenant-policy wiring must be
 certified on their actual production path; an issue-link/name scanner or a

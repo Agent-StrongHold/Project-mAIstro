@@ -17,20 +17,27 @@ Issue #2726 acceptance criteria
    dependency (structural clause tested in
    ``test_graph_runtime_commercial_purity.py``).
 
-State at develop ``8bd310b5b6`` (round 13)
--------------------------------------------
+State at develop ``1b989adf31`` (round 15, D4 #2745 merged)
+-----------------------------------------------------------
 Landed and now certified by behavior: the trial-offer flow (B3, #2725),
 the full-month qualification evaluator (B6, #2718), the owner-ratified D2
 economics (ADR-120826-5aba, #2709), the durable referral attribution
 authority (B5, #2717) and the external-principal conversion flow (B1,
 #2714, PR #2741). The D3 decision record (ADR-120826-d3e5, #2710) is
 merged as Proposed pending owner ratification; like D2, its presence is
-detected by its ``Issue:`` link line. Still absent from the tree, and the
-only reason this gate still fails: the tenant promotion-policy authority
-(B4, #2716), the settlement ledger and its migration (B7, #2723), the
-trial/entitlement migration (B2, #2715), and decision records D1 (#2708)
-and D4 (#2711). B1's landing did not move any gap: the exactly-once
-settlement claim AC2 needs is B7's, not B1's.
+detected by its ``Issue:`` link line. The D4 record (ADR-120826-2711,
+#2745) has now landed, also as Proposed: its link line carries a trailing
+epic back-reference (``- Issue: #2711 (D4), epic #2704``), so the claim
+reader accepts text after the annotation instead of silently dropping a
+landed decision (the round-11 lesson, applied to D4). Still absent from
+the tree, and the only reason this gate still fails: the tenant
+promotion-policy authority (B4, #2716), the settlement ledger and its
+migration (B7, #2723), the trial/entitlement migration (B2, #2715), and
+decision record D1 (#2708). B1's landing did not move any gap: the
+exactly-once settlement claim AC2 needs is B7's, not B1's. Per
+ADR-120826-2711, commercial settlement itself is Stronghold-owned, so the
+engine-side gate can only ever detect the record and the seam, not certify
+the money movement.
 
 How "ratified" is read
 ----------------------
@@ -104,10 +111,11 @@ def _adrs_linking_issue(issue: int) -> list[str]:
     """ADR filenames whose ``## Links`` section declares ``Issue: #<issue>``.
 
     The claim may carry a parenthetical annotation (ADR-120826-d3e5 writes
-    ``- Issue: #2710 (D3)``); an annotated claim is still a claim. A longer
-    issue number (``#27100``) is not a claim for ``#2710``.
+    ``- Issue: #2710 (D3)``) and text after it (ADR-120826-2711 writes
+    ``- Issue: #2711 (D4), epic #2704``); an annotated claim is still a
+    claim. A longer issue number (``#27100``) is not a claim for ``#2710``.
     """
-    pattern = re.compile(rf"^- Issue: #{issue}(?:\s+\([^)]*\))?\s*$", re.MULTILINE)
+    pattern = re.compile(rf"^- Issue: #{issue}(?:\s+\([^)]*\))?(?:[,\s].*)?$", re.MULTILINE)
     hits: list[str] = []
     if not _ADR_DIR.is_dir():
         return hits
@@ -241,11 +249,12 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop 8bd310b5b6 -- B3 (#2725), "
-        "B6 (#2718), D2 (#2709), B5 (#2717, PR #2732), the D3 record (#2710, "
-        "ADR-120826-d3e5, Proposed) and B1 (#2714, PR #2741) are merged, but "
-        "B4 (#2716), B7 (#2723), the B2 migration (#2715) and D1/D4 "
-        "(#2708/#2711) are not. Remove this xfail marker once they land."
+        "Issue #2726 B8 certification is INCOMPLETE at develop 1b989adf31 -- "
+        "B3 (#2725), B6 (#2718), D2 (#2709), B5 (#2717, PR #2732), the D3 "
+        "record (#2710, ADR-120826-d3e5, Proposed), B1 (#2714, PR #2741) and "
+        "the D4 record (#2711, ADR-120826-2711, Proposed, PR #2745) have "
+        "landed, but B4 (#2716), B7 (#2723), the B2 migration (#2715) and D1 "
+        "(#2708) have not. Remove this xfail marker once they land."
     ),
     strict=True,
 )
@@ -253,7 +262,7 @@ def test_m7_certification_surface_exists() -> None:
     """The merged tree contains every production surface B8 certification needs.
 
     This test is ``xfail(strict=True)``: it fails while B4/B7, the B2
-    migration and D1/D4 are unmerged (documenting the exact gaps), and raises
+    migration and D1 are unmerged (documenting the exact gaps), and raises
     ``XPASS`` once they land (signaling that this marker should be removed).
     """
     missing = _missing_surfaces()
@@ -263,7 +272,7 @@ def test_m7_certification_surface_exists() -> None:
         "surfaces are missing from the merged tree:\n\n"
         + "\n".join(f"  - {m}" for m in missing)
         + "\n\nUnblock contract: merge B4 (#2716), B7 (#2723) and the B2 "
-        "migration (#2715), and ratify D1/D4 (#2708/#2711) into develop, "
+        "migration (#2715), and ratify D1 (#2708) into develop, "
         "then re-run this gate."
     )
 
@@ -301,13 +310,15 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     referral_hits = _files_containing(prod_files, ["referral_attribution"])
     assert isinstance(referral_hits, dict)
 
-    # The issue-link reader finds the known-ratified D2 record (#2709) by the
-    # way ADRs claim ownership, and a phrase that only D2's *Out of scope*
-    # section mentions (D4, #2711) does not count as a ratified decision.
+    # The claim reader now finds all three landed Proposed/ratified records by
+    # their link lines: D2 (#2709), D3 (#2710) and D4 (#2711), whose line ends
+    # with the trailing back-reference ``epic #2704``.
     assert _adrs_linking_issue(2709) == [
         "ADR-120826-5aba-referral-reward-amount-and-unit-economics.md"
     ]
-    assert _adrs_linking_issue(2711) == []
+    assert _adrs_linking_issue(2711) == [
+        "ADR-120826-2711-commercial-ownership-between-maistro-and-stronghold.md"
+    ]
     assert _adrs_linking_issue(999_999) == []
 
     # The merged D3 record (develop eba7d05afd) annotates its link line as
@@ -318,3 +329,6 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     ]
     # Prefix collisions must not count: #2710 is not #27100.
     assert _adrs_linking_issue(271) == []
+    # A mention is still not a claim: D4's record lists #2716 only on its
+    # ``- Implementation:`` line, and B4 (#2716) has no decision record yet.
+    assert _adrs_linking_issue(2716) == []
