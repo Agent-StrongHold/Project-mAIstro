@@ -134,6 +134,9 @@ from maistro.workspaces.campaigns.wiring import (
     wire_campaign_store,
     wire_in_memory_campaign_store,
 )
+from maistro.workspaces.referral_attribution.service import ReferralAttributionService
+from maistro.workspaces.referral_attribution.store import ReferralAttributionStore
+from maistro.workspaces.referral_attribution.wiring import wire_referral_attribution_store
 from maistro.workspaces.store import WorkspaceStore
 from maistro.workspaces.wiring import (
     DEFAULT_WORKSPACE_OWNER,
@@ -309,6 +312,13 @@ class Container:
     #: it lives in the `goal_reader` seam below, over the canonical Workspace
     #: authorization path (#1150).
     goal_store: GoalStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Durable referral provenance/attribution records (#2717, M7-B5), on the
+    #: deployment's selected backend. Raw store on purpose: the acceptance
+    #: rules (one attribution per customer, no self-referral, expiry) live in
+    #: `ReferralAttributionService`, reached through the `referral_attribution`
+    #: seam below — or constructed directly by a consumer that publishes its
+    #: own tenant policy over this same store.
+    referral_attribution_store: ReferralAttributionStore = None  # type: ignore[assignment]  # wired in create_container
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -324,6 +334,21 @@ class Container:
         """
 
         return ScopedGoalStore(self.goal_store, self.workspace_store)
+
+    @property
+    def referral_attribution(self) -> ReferralAttributionService:
+        """The referral acceptance authority over `referral_attribution_store`.
+
+        Derived rather than stored, the same way `goal_reader` is over
+        `goal_store`: it wraps a store this Container already wires with the
+        policy version this build publishes, so "did this referral become one
+        eligible attribution" has a single answer instead of one per caller
+        (#2717). A caller that publishes a different tenant policy constructs
+        `ReferralAttributionService` over the same store with that policy —
+        the store, not the service, is the durable thing here.
+        """
+
+        return ReferralAttributionService(self.referral_attribution_store)
 
     #: Durable log-as-context for repeated autonomous work (#301, M4-H): the
     #: append-only per-Workspace observation log and the disposable working
@@ -3059,6 +3084,13 @@ async def create_container(
         # #804 activation seam) so committed changes reach the reconciliation
         # control plane; the admitter below keeps the raw authority on purpose.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
+        # Referral attribution rides the same backend decision (#2717, M7-B5):
+        # a PostgreSQL pool selects the durable PgReferralAttributionStore,
+        # creating the migration-076 table at wiring when the chain has not
+        # run yet; SQLite selects its twin; no database selects memory with a
+        # warning, because referral provenance that dies with the process is
+        # not the durable attribution the M7 epic asks for.
+        referral_attribution_store = await wire_referral_attribution_store(db_pool, pg_pool=pg_pool)
         working_log = await _wire_working_memory_backend(db_pool, pg_pool=pg_pool)
         node_template_store = await wire_node_template_store(db_pool, pg_pool=pg_pool)
         # Same backend the spine just chose (#1176): claims beside the Runs they
@@ -3504,6 +3536,7 @@ async def create_container(
             backlog_history_store=backlog_history_store,
             campaign_store=campaign_store,
             goal_store=goal_store,
+            referral_attribution_store=referral_attribution_store,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
