@@ -210,6 +210,10 @@ EXPECTED_TABLES = frozenset(
         # Durable per-event identities that make `record_usage` retries and
         # crash-ambiguous commits harmless (#1204).
         "quota_usage_events",
+        # Eligible referral provenance/attribution, one row per customer
+        # (076, #2717): opaque tenant-scoped identifiers and policy metadata
+        # only — the protected customer payload stays in its own store.
+        "referral_attribution",
         # Schedule definitions and their fire cursors (016). Durable so that a
         # cursor survives a restart and two scheduler replicas share one rather
         # than each keeping a private copy (#231).
