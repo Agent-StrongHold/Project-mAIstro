@@ -124,7 +124,7 @@ async def test_link_start_sets_state_and_link_marker_but_no_user_id_cookie(monke
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="hybrid"),
+        lambda: SimpleNamespace(human_auth_mode="hybrid", oauth_providers={"entra": {}}),
     )
     monkeypatch.setattr(auth, "get_oauth_login_service", lambda: Service())
 
@@ -161,7 +161,7 @@ async def test_link_callback_uses_current_session_and_does_not_issue_new_hive_se
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="hybrid"),
+        lambda: SimpleNamespace(human_auth_mode="hybrid", oauth_providers={"entra": {}}),
     )
     monkeypatch.setattr(
         auth,
@@ -201,7 +201,7 @@ async def test_link_callback_without_current_session_fails_instead_of_linking(mo
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="hybrid"),
+        lambda: SimpleNamespace(human_auth_mode="hybrid", oauth_providers={"entra": {}}),
     )
     monkeypatch.setattr(auth, "get_current_user", lambda _session: None)
     monkeypatch.setattr(auth, "get_oauth_login_service", lambda: Service())
