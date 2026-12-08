@@ -1504,6 +1504,26 @@
       "effect_owner": "vault store"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/referrals.py",
+      "method": "POST",
+      "route": "/settle",
+      "handler": "settle_credit",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "appends an exactly-once referral credit settlement (#2723): qualification is re-derived from the posted authoritative billing events (B6 contract), the charge_key is server-generated from (referrer, referee, qualifying event) so client-influenced ids cannot suppress or duplicate a settlement, a concurrent or post-restart replay returns the original receipt (JsonStore insert-once), and the amount comes from the configured reward policy port (no banked value); requires billing.write",
+      "effect_owner": "services.referral_ledger referral_settlements/referral_reversals/referral_referee_claims JsonStores (distinct from the provider quota panel, AC4); the referee claim is taken only after the reward policy resolves a payable credit, so a failed resolution records nothing"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/referrals.py",
+      "method": "POST",
+      "route": "/reverse",
+      "handler": "reverse_credit",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity) \u2014 the already-reversed decision is a durable insert-once pointer keyed by settlement_id, so a second worker whose cache predates the first reversal cannot append a second correction; requires billing.write",
+      "effect_owner": "services.referral_ledger reversals log + referral_settlement_reversal_pointers insert-once pointer (distinct from the provider quota panel, AC4)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/rsi.py",
       "method": "POST",
       "route": "/runs",
@@ -1932,6 +1952,16 @@
       "production_enabled": true,
       "reason": "replaces per-agent tool/prompt bindings (owner-only)",
       "effect_owner": "stores.workspaces"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/workspaces.py",
+      "method": "PUT",
+      "route": "/{workspace_id}/branding",
+      "handler": "put_workspace_branding",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "declares the Workspace's branding posture (standard/tenant-configured/white-label/transactional-only), validated server-side and answered with the effective policy; the restricted resolution surfaces read that policy (#2716)",
+      "effect_owner": "services.workspace_authority.update_presentation (workspace_presentations)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/workspaces.py",

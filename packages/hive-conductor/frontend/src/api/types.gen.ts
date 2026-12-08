@@ -3685,6 +3685,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/referrals/balance/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Balance
+         * @description Derived balance snapshot for a referrer (AC3) — owner or operator only.
+         */
+        get: operations["get_balance_v1_referrals_balance__referrer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse Credit
+         * @description Reverse a settled credit for a post-vesting refund/chargeback (AC2).
+         *
+         *     Append-only: the original settlement row stays and a reversal record is
+         *     appended for the full credited amount. A replayed reversal event returns
+         *     the original receipt; a different reversal event against an already
+         *     reversed settlement is refused (409) — no second correction identity.
+         */
+        post: operations["reverse_credit_v1_referrals_reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Credit
+         * @description Settle a qualified referral exactly once (AC1).
+         *
+         *     The ledger re-derives qualification from the posted billing events; only
+         *     a conversion whose full paid month elapsed unreversed is rewarded. A
+         *     replay — concurrent or after a restart — returns the original receipt.
+         */
+        post: operations["settle_credit_v1_referrals_settle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settlements/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Settlements
+         * @description Settlement history for a referrer — owner or operator only.
+         */
+        get: operations["list_settlements_v1_referrals_settlements__referrer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rsi/models": {
         parameters: {
             query?: never;
@@ -5133,6 +5222,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Branding
+         * @description The branding policy this Workspace's surfaces are rendered under.
+         */
+        get: operations["get_workspace_branding_v1_workspaces__workspace_id__branding_get"];
+        /**
+         * Put Workspace Branding
+         * @description Declare a Workspace's branding posture; the server decides what it means.
+         *
+         *     Owner-only, like every other presentation mutation here. The response is
+         *     the resolved policy: a declaration that a mode cannot honour is a 422 with
+         *     the reason, never a silently narrowed record.
+         */
+        put: operations["put_workspace_branding_v1_workspaces__workspace_id__branding_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/composition/modules": {
         parameters: {
             query?: never;
@@ -6399,6 +6516,37 @@ export interface components {
             };
             /** Expected Version */
             expected_version: number;
+        };
+        /**
+         * BillingEventIn
+         * @description One authoritative billing event for the referred customer (B6 contract).
+         *
+         *     Mirrors ``maistro.referral.qualification.BillingEvent``; the ledger builds
+         *     the contract dataclass, so the closed event vocabulary, the timezone-aware
+         *     datetime requirement and the per-kind field rules are enforced there.
+         */
+        BillingEventIn: {
+            /** Amount Paid Minor */
+            amount_paid_minor?: number | null;
+            /** Currency */
+            currency?: string | null;
+            /** Event Id */
+            event_id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Payment Id */
+            payment_id?: string | null;
+            /** Period End */
+            period_end?: string | null;
+            /** Period Start */
+            period_start?: string | null;
+            /** Reverses Payment Id */
+            reverses_payment_id?: string | null;
         };
         /** BriefAnswerBody */
         BriefAnswerBody: {
@@ -8211,6 +8359,19 @@ export interface components {
             /** Approved */
             approved: boolean;
         };
+        /** ReverseRequest */
+        ReverseRequest: {
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Reason */
+            reason: string;
+            /** Reversal Event Id */
+            reversal_event_id: string;
+            /** Settlement Id */
+            settlement_id: string;
+        };
         /** ReviewDecisionBody */
         ReviewDecisionBody: {
             /**
@@ -8410,6 +8571,21 @@ export interface components {
              * @enum {string}
              */
             theme: "dark" | "light" | "system";
+        };
+        /** SettleRequest */
+        SettleRequest: {
+            /** Billing Events */
+            billing_events: components["schemas"]["BillingEventIn"][];
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Referee Id */
+            referee_id: string;
+            /** Referrer Id */
+            referrer_id: string;
+            /** Request Id */
+            request_id?: string | null;
         };
         /**
          * SetupCompleteBody
@@ -8941,6 +9117,49 @@ export interface components {
             persona_template_id: string;
             /** Workspace Agent Id */
             workspace_agent_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * WorkspaceBrandingBody
+         * @description What a tenant may ask its outward surfaces to look like (#2716).
+         *
+         *     ``extra="forbid"`` is deliberate: a body naming a knob this contract does
+         *     not have -- ``gate_answer_on_trial``, ``approver_display_name`` -- is
+         *     refused at the door instead of being stored and interpreted later.
+         */
+        WorkspaceBrandingBody: {
+            /** Adoption Offers Enabled */
+            adoption_offers_enabled?: boolean | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+        };
+        /**
+         * WorkspaceBrandingResponse
+         * @description The *effective* policy the server will enforce, not what was requested.
+         *
+         *     The difference is the product: ``promotion_on_restricted_surface`` is
+         *     ``false`` for every Workspace in every mode (AC-2), and a ``standard``
+         *     tenant sees the canonical name even when it asked for an alias, because
+         *     the mode decides identity claims (AC-3).
+         */
+        WorkspaceBrandingResponse: {
+            /** Adoption Offers Allowed */
+            adoption_offers_allowed: boolean;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+            /** Promotion On Restricted Surface */
+            promotion_on_restricted_surface: boolean;
+            /** Shows Platform Mark */
+            shows_platform_mark: boolean;
+            /** Tenant Display Name */
+            tenant_display_name: string;
             /** Workspace Id */
             workspace_id: string;
         };
@@ -15588,6 +15807,142 @@ export interface operations {
             };
         };
     };
+    get_balance_v1_referrals_balance__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reverse_credit_v1_referrals_reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settle_credit_v1_referrals_settle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_settlements_v1_referrals_settlements__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     available_models_v1_rsi_models_get: {
         parameters: {
             query?: never;
@@ -18329,6 +18684,72 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_branding_v1_workspaces__workspace_id__branding_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workspace_branding_v1_workspaces__workspace_id__branding_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceBrandingBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
                 };
             };
             /** @description Validation Error */

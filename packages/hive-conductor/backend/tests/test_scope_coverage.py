@@ -36,6 +36,10 @@ CASES = [
     ("post", "/v1/audit", "audit.write"),
     ("post", "/v1/mcp/discover", "mcp.write"),
     ("patch", "/v1/skills/some-skill/toggle", "skills.write"),
+    # Referral credit settlement (#2723): only a trusted billing operator may
+    # mint rewards or debit another principal's settled balance.
+    ("post", "/v1/referrals/settle", "billing.write"),
+    ("post", "/v1/referrals/reverse", "billing.write"),
 ]
 
 
