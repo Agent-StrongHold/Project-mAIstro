@@ -1252,12 +1252,13 @@ async def test_canonical_timeout_settles_a_restarted_interaction(tmp_path: Path)
     restored = await reopened.get(paused.run_id)
     assert restored is not None
     request = interaction_request_from_pause(restored, "step", recipient=_internal())
+    assert request.deadline is not None
     assert request.deadline == before_restart.deadline
     assert request.payload["question"] == "Expiry after restart?"
 
     expired = await expire_hitl_pauses(
         reopened,
-        now=request.deadline + timedelta(seconds=1) if request.deadline else _T0,
+        now=request.deadline + timedelta(seconds=1),
         authorization=_AUTHORIZATION,
     )
     assert [record.run_id for record in expired] == [paused.run_id]
