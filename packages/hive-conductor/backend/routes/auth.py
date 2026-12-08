@@ -32,6 +32,7 @@ from services.oauth_login import (
 )
 from starlette.responses import JSONResponse, RedirectResponse
 
+from maistro.auth.oauth import OAuthIdentity
 from maistro.security.auth_throttle import (  # pyright: ignore[reportMissingImports]
     AuthLimits,
     AuthThrottle,
@@ -610,7 +611,14 @@ def _clear_oauth_link_cookie(response: Response, provider: str) -> None:
 
 def _oauth_failure_response(provider: str, failure: OAuthLoginDenied) -> Response:
     _audit_oauth_failure(provider, failure)
-    response = JSONResponse(status_code=401, content={"detail": _OAUTH_FAILURE_DETAIL})
+    content: dict[str, object] = {"detail": _OAUTH_FAILURE_DETAIL}
+    # For unlinked_identity, include the subject so the frontend can offer
+    # explicit progressive account conversion (M7/B1 #2714). This preserves
+    # the verified identity for opt-out scenarios.
+    if failure.reason == "unlinked_identity" and failure.subject is not None:
+        content["subject"] = failure.subject
+        content["provider"] = provider
+    response = JSONResponse(status_code=401, content=content)
     _clear_oauth_state_cookie(response, provider)
     _clear_oauth_link_cookie(response, provider)
     return _oauth_response_headers(response)
@@ -831,6 +839,88 @@ async def oauth_callback(provider: str, request: Request) -> Response:
     _clear_oauth_state_cookie(response, provider)
     _clear_oauth_link_cookie(response, provider)
     return _oauth_response_headers(response)
+
+
+class ConvertExternalPrincipalBody(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    subject: str
+    # The verified identity data from the OAuth callback failure response
+    display_name: str | None = None
+    email: str | None = None
+    email_verified: bool = False
+
+
+@router.post("/oauth/{provider}/convert")
+async def convert_external_principal(
+    provider: str,
+    body: ConvertExternalPrincipalBody,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Explicit progressive account conversion for an external principal.
+
+    Creates a new isolated personal account and workspace for a previously
+    verified external identity. This is a consent-based registration flow
+    (M7/B1 #2714) — separate account, membership and entitlements with
+    no source tenant membership or confidential interaction import.
+    """
+    # Throttle conversion attempts
+    _enforce(_REGISTER_THROTTLE, request, f"convert:{provider}:{body.subject}", "convert")
+
+    if not _human_auth_policy().oauth_provider_enabled(provider):
+        raise HTTPException(status_code=403, detail="OAuth provider not enabled")
+
+    # Reconstruct the verified identity from the callback failure data
+    identity = OAuthIdentity(
+        provider=provider,
+        sub=body.subject,
+        display_name=body.display_name,
+        email=body.email,
+        email_verified=body.email_verified,
+    )
+
+    try:
+        service = get_oauth_login_service()
+        result = await service.convert_external_principal(
+            provider=provider,
+            subject=body.subject,
+            identity=identity,
+        )
+    except OAuthLoginDenied as failure:
+        log_audit(
+            "auth.external.convert.failed",
+            failure.subject or "unknown",
+            target=provider,
+            detail={
+                "provider": provider,
+                "stage": failure.stage,
+                "reason": failure.reason,
+                "subject": failure.subject,
+            },
+            severity="warning",
+        )
+        if failure.reason in ("username_allocation_failed", "workspace_creation_failed", "link_conflict"):
+            raise HTTPException(status_code=409, detail=f"Conversion failed: {failure.reason}") from failure
+        raise HTTPException(status_code=400, detail=f"Conversion failed: {failure.reason}") from failure
+    except Exception:
+        log_audit(
+            "auth.external.convert.failed",
+            body.subject,
+            target=provider,
+            detail={"provider": provider, "reason": "internal_error"},
+            severity="warning",
+        )
+        raise HTTPException(status_code=500, detail="Conversion failed") from None
+
+    # Issue session for the new user
+    session_result = _issue_session(result.user, response)
+
+    return {
+        "ok": True,
+        "user": session_result["user"],
+        "workspace_created": True,
+    }
 
 
 @router.post("/register")

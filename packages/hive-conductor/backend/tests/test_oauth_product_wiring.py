@@ -293,7 +293,12 @@ def _oauth_audit_entries(action: str | None = None) -> list[dict[str, Any]]:
 
 def _assert_no_new_session(before: set[str], response: httpx.Response) -> None:
     assert response.status_code == 401
-    assert response.json() == {"detail": "OAuth authentication failed"}
+    body = response.json()
+    assert body["detail"] == "OAuth authentication failed"
+    # For unlinked_identity, the response includes subject and provider for
+    # explicit progressive account conversion (M7/B1 #2714)
+    if "subject" in body:
+        assert "provider" in body
     assert set(stores.sessions.keys()) == before
     assert "hive_session=" not in response.headers.get("set-cookie", "")
 

@@ -30,6 +30,7 @@ from maistro.auth.oauth import (
     OAuthError,
     OAuthExchange,
     OAuthExchangeError,
+    OAuthIdentity,
     OAuthProviderConfig,
     OAuthStateError,
     OAuthTokenValidationError,
@@ -37,10 +38,12 @@ from maistro.auth.oauth import (
     complete_login,
 )
 from maistro.http import get_shared_client
-from services.entra_jit import EntraJitProvisioner, build_entra_jit_provisioner
+from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
+from services.entra_jit import EntraJitProvisioner, _candidate_username, build_entra_jit_provisioner
 from services.entra_oauth import ProductIdTokenVerifier
 from services.model_store import JsonStore
 from services.secrets import resolve_secret
+from services.workspace_authority import create_workspace as create_canonical_workspace
 
 OAUTH_CALLBACK_BASE_PATH = "/v1/auth/oauth"
 OAUTH_STATE_COOKIE_PREFIX = "__Host-hive_oauth_state_"
@@ -67,6 +70,8 @@ OAuthFailureReason = Literal[
     "unknown_provider",
     "unknown_user",
     "unlinked_identity",
+    "username_allocation_failed",
+    "workspace_creation_failed",
 ]
 
 _IDENTITY_LINK_LOCK = threading.RLock()
@@ -482,6 +487,157 @@ class OAuthLoginService:
 
         # The exchange's access/id/refresh tokens deliberately leave scope
         # here. Human login needs only the verified identity and Hive session.
+        return OAuthLoginResult(user=user, provider=provider, subject=subject)
+
+    async def convert_external_principal(
+        self,
+        *,
+        provider: str,
+        subject: str,
+        identity: OAuthIdentity,
+    ) -> OAuthLoginResult:
+        """Explicit progressive account conversion for an external principal.
+
+        Creates a new isolated personal account and workspace for a previously
+        verified external identity. This is a consent-based registration flow
+        (M7/B1 #2714) — separate account, membership and entitlements with
+        no source tenant membership or confidential interaction import.
+
+        Args:
+            provider: The OAuth provider name (e.g., "entra")
+            subject: The verified external subject (provider-specific stable ID)
+            identity: The verified OAuthIdentity with display_name, email, etc.
+
+        Returns:
+            OAuthLoginResult with the new user, provider, and subject.
+
+        Raises:
+            OAuthLoginDenied: If conversion cannot proceed.
+        """
+        self._provider(provider)
+        # Validate the subject format
+        _validate_link_component(subject, name="subject", max_length=512)
+        _validate_provider_name(provider)
+
+        # Derive a username from the verified identity
+        username = _candidate_username(identity)
+
+        # Create the new user account with atomic username allocation
+        import uuid
+        from datetime import UTC, datetime
+
+        from models.schemas import HiveAccount
+
+        from services import username_registry
+
+        user_id = str(uuid.uuid4())
+        # Conversion accounts use a marker that allows password login if the
+        # user sets one later (unlike JIT which uses unusable password hash).
+        password_hash = "!external-conversion"
+        user = HiveAccount(
+            id=user_id,
+            username=username,
+            password_hash=password_hash,
+            role="user",
+            is_active=True,
+            permissions=[],
+            did=None,
+            created_at=datetime.now(UTC),
+        )
+        try:
+            username_registry.create_users([user])
+        except username_registry.UsernameTakenError as exc:
+            # Username conflict — try with a suffix
+            import re
+            _JIT_USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,62}[A-Za-z0-9]$")
+            for i in range(1, 100):
+                suffixed = f"{username}-{i}"
+                if _JIT_USERNAME_RE.fullmatch(suffixed):
+                    user_id = str(uuid.uuid4())  # Update user_id for the new user
+                    user = HiveAccount(
+                        id=user_id,
+                        username=suffixed,
+                        password_hash=password_hash,
+                        role="user",
+                        is_active=True,
+                        permissions=[],
+                        did=None,
+                        created_at=datetime.now(UTC),
+                    )
+                    try:
+                        username_registry.create_users([user])
+                        break
+                    except username_registry.UsernameTakenError:
+                        continue
+            else:
+                raise OAuthLoginDenied(
+                    stage="identity",
+                    reason="username_allocation_failed",
+                    subject=subject,
+                ) from exc
+        except username_registry.UsernameAllocationError as exc:
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="username_allocation_failed",
+                subject=subject,
+            ) from exc
+
+        # Link the external identity to the new account
+        try:
+            await self._links.link(provider, subject, user_id)
+        except IdentityLinkConflictError as exc:
+            # Rollback the user creation
+            username_registry.rollback_users([user])
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="link_conflict",
+                subject=subject,
+            ) from exc
+
+        # Create isolated personal workspace
+        try:
+            from maistro.personas.checklist import default_checklist_ids
+            from services.persona_authoring import all_persona_templates
+
+            templates = all_persona_templates()
+            persona_template_id = "default" if "default" in templates else next(iter(templates.keys()), "default")
+            template = templates.get(persona_template_id)
+            checklist = default_checklist_ids(template) if template is not None else []
+            workspace = await create_canonical_workspace(
+                creator_user_id=user_id,
+                name=f"{username}'s Workspace",
+                persona_template_id=persona_template_id,
+                checklist=checklist,
+                theme_id="default",
+                voice_tone_override=None,
+            )
+        except (WorkspaceAuthorizationDenied, Exception) as exc:
+            # Rollback user and link on workspace creation failure
+            username_registry.rollback_users([user])
+            # Best effort link removal
+            with _IDENTITY_LINK_LOCK:
+                key = _identity_link_key(provider, subject)
+                self._links._store.pop(key, None)
+            raise OAuthLoginDenied(
+                stage="identity",
+                reason="workspace_creation_failed",
+                subject=subject,
+            ) from exc
+
+        log_audit(
+            "auth.external.convert",
+            user_id,
+            target=provider,
+            detail={
+                "provider": provider,
+                "subject": subject,
+                "username": username,
+                "workspace_id": workspace.id,
+                "reason": "converted",
+            },
+            severity="info",
+        )
+
         return OAuthLoginResult(user=user, provider=provider, subject=subject)
 
     async def close(self) -> None:

@@ -50,6 +50,8 @@ _PUBLIC_PREFIXES_LOOSE = (
     "/redoc",
 )
 _OAUTH_PUBLIC_GET_RE = re.compile(r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?:start|callback)$")
+# Explicit progressive account conversion (M7/B1 #2714): POST only, no session required
+_OAUTH_CONVERT_RE = re.compile(r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/convert$")
 
 _PUBLIC_EXACT = frozenset(
     {
@@ -100,6 +102,17 @@ def _is_public_oauth_get(method: str, path: str) -> bool:
     # SECURITY-REVIEW: This is the anonymous authentication boundary. A path
     # parameter is public only after exact syntax and configured-provider checks.
     return provider in get_settings().oauth_providers
+
+
+def _is_public_oauth_convert(method: str, path: str) -> bool:
+    """Expose POST /v1/auth/oauth/{provider}/convert for explicit progressive account conversion (M7/B1 #2714)."""
+    if method != "POST":
+        return False
+    match = _OAUTH_CONVERT_RE.fullmatch(path)
+    if match is None:
+        return False
+    provider = match.group("provider")
+    return is_valid_oauth_provider_name(provider)
 
 
 def _session_id(cookies: Mapping[str, str], authorization: str | None) -> str | None:
@@ -171,6 +184,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
         if (
             path in _PUBLIC_EXACT
             or _is_public_oauth_get(request.method, path)
+            or _is_public_oauth_convert(request.method, path)
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
