@@ -23,7 +23,7 @@
       "exempt_reason": "authenticated-only",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
-      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation."
+      "reason": "Identity bootstrap (session login, logout, OAuth link); unauthenticated entry points are public in public-routes.json; authenticated account-link and profile routes need no task-scoped elevation. Also the invited external human's one-time interaction door (#2713) at /v1/auth/interaction-access: preview/redeem are bound to the caller's verified federated identity and grant no platform permission, so no permission classification can express them without inventing a capability every invitee silently holds."
     },
     "/v1/backlog": {
       "exempt_reason": "authenticated-only",
