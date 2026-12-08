@@ -1,8 +1,8 @@
 ---
 status: blocked — production E2E and realized economics unverified; duplicate provisioning and HTTP worker replay reproduced
-candidate: 3dd3584ff3a8aac64903265ef0d0a1ef2fbb454c
+candidate: b153158260a92e45a07c2501f814eedc5ec41b0c
 issue: 2726
-round: 22
+round: 23
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -27,10 +27,54 @@ opt-out and sequential decision replay. They do not claim concurrency or
 billing-to-credit coverage. The round-by-round history below is preserved as
 an audit trail, not current integration approval.
 
+## Round 23 — develop 6d9d7e314c (B2 #2743) merged; readiness gate re-pinned
+
+The round-22 handoff's actionable part was a develop sync; the intervening
+attempt (`3f6936b0`) died on a provider 429 quota error before any check ran
+(`result.json`: `failure_kind: rate_limited`, `checks: []`), and this round's
+job directory contains no driver `check-*.log` files, so every result below
+was re-executed at the candidate, not inherited.
+
+`origin/develop` had advanced exactly one commit past the round-22 base:
+`6d9d7e314c` (M7 B2, trial and promotional entitlement policies, #2715 via
+PR #2743 — the durable, idempotent entitlement-policy mechanism with
+independent authorization, commercial values left to D1 #2708). Merged
+conflict-free at `b153158260`; post-merge `git diff --numstat origin/develop
+-- quality/` is empty. B2 ships **no alembic migration**, so the migration
+gap stays: the gate's B2 line is about the migration, not the policy code.
+Static term-scan proof taken before editing: settlement and tenant terms
+remain at 0 production files, the trial surface is still detected only via
+B3's pre-existing `free_trial` hits, `trial|entitlement` migrations remain 0
+and the referral migration remains B5's `076_referral_attribution.py` —
+**none of the blockers moved**: B4 (#2716), B7 (#2723), the B2 migration
+(#2715), D1 (#2708) ratification and the still-Proposed D2/D3/D4 records.
+The readiness gate was re-pinned to "INCOMPLETE at develop 6d9d7e314c" with
+B2's mechanism half added to the landed list; strict xfail semantics intact
+(still fails with the identical 7-item list, no XPASS).
+
+Re-measurement at the merged tree: lane fitness suites plus A1's interaction
+contract **137 passed, 5 xfailed** (round-22 shape identical); B2's quota
+suites **261 passed, 31 skipped** (PG-DSN-gated skips inherited from develop
+verbatim); combined **398 passed, 31 skipped, 5 xfailed**. `--runxfail`
+reproduces exactly the 5 designed core failures (readiness gate, three AC2
+provision-side duplicates, AC3 cancellation divergence) and exactly the 1
+designed server failure (fresh-worker HTTP replay duplication); server
+adoption suites **21 passed, 1 xfailed**. Named AC1 boundary/exclusive and
+AC4 opt-out seam tests **6 passed**; broader slices **110 passed,
+1 xfailed**. Ruff clean, 7879 files formatted; `check-contract-markers.py`,
+`check-doc-links.py`, `check-merge-markers.py`, `check-reachability.py`
+(1598 modules), `check-suite-inventory.py` (21 suites match; B2's quota
+suites carry develop's own note), `check-test-duplicates.py` and
+`check-backlog-consistency.py` all exit 0. Inventory delta +0/+0.
+Full detail in
+[`inventory-notes/issue-2726-b8-round23-develop-sync-b2.md`](inventory-notes/issue-2726-b8-round23-develop-sync-b2.md).
+
 ## Round 22 — default HTTP worker replay exposes duplicate reporting
 
 Production code is unchanged from candidate
-`3dd3584ff3a8aac64903265ef0d0a1ef2fbb454c` (base `264f637d84`). The
+`3dd3584ff3a8aac64903265ef0d0a1ef2fbb454c` (base `264f637d84`; superseded as
+the measurement point by round 23's merge of B2 — the certification tests
+were re-executed unchanged at the new tree). The
 previous round's blocker was not a develop conflict: no sync/re-pin was needed.
 This round adds the deployment-composition half missing from the HTTP AC2
 coverage, rather than repeating a readiness-reference edit.
