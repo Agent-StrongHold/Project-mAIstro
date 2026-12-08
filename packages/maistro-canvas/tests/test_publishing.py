@@ -340,6 +340,35 @@ class TestGovernedExportVersions:
         assert stored.workspace_id == "ws-1"
         assert stored.project_id == "proj-1"
 
+    async def test_export_attributes_the_invocation_to_the_authenticated_principal(
+        self,
+    ) -> None:
+        """The governed seam has to know who executed the effect (#2712 AC-1).
+
+        ``export_canvas`` already receives the route's authenticated principal for
+        the Run spine but dropped it on the way to ``invoke``, so the durable
+        Invocation attributed the effect to nobody and the resume gate could not
+        check a policy-demanded distinct approver. The principal now reaches the
+        Invocation; an export with no stated principal stays unattributed rather
+        than inventing one, which is what makes the gate's refusal meaningful.
+        """
+
+        exporter, invocations, _unused = _make_exporter()
+        version = await exporter.export_canvas(
+            _canvas(), _layers(), _composite(), fmt="png", actor_principal_id="alice"
+        )
+
+        stored = await invocations.get(version.invocation_id)
+        assert stored is not None
+        assert stored.actor_id == "alice"
+
+        anonymous, anon_invocations, _ = _make_exporter()
+        anon = await anonymous.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
+
+        anon_row = await anon_invocations.get(anon.invocation_id)
+        assert anon_row is not None
+        assert anon_row.actor_id == ""
+
     async def test_same_state_reexport_is_idempotent(self) -> None:
         exporter, _invocations, exports = _make_exporter()
         first = await exporter.export_canvas(_canvas(), _layers(), _composite(), fmt="png")
