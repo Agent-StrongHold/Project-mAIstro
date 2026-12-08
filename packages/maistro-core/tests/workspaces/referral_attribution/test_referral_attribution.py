@@ -7,13 +7,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from maistro.workspaces.referral_attribution import (
+    FIRST_ELIGIBLE_WINS,
+    AcquisitionPrecedesProvenanceError,
     AttributionNotFound,
     AttributionPolicy,
     AttributionStatus,
     ExpiredReferralError,
     InMemoryReferralAttributionStore,
+    ReferralAttribution,
     ReferralAttributionService,
     SelfReferralError,
+    UnsupportedReferralPolicyError,
 )
 
 
@@ -190,3 +194,158 @@ async def test_no_reward_on_invitation_or_signup(service: ReferralAttributionSer
     # Interaction alone must not create an eligible attribution.
     assert provenance.status is AttributionStatus.PROVENANCE
     assert provenance.attributed_at is None
+
+
+def test_unknown_tie_breaker_is_refused_at_policy_construction() -> None:
+    """A policy whose tie-break the service cannot honor fails fast (#2717).
+
+    ``first-eligible-wins`` is the published tie-breaking contract; anything
+    else must be refused at declaration time, not silently ignored at
+    attribution time.
+    """
+    with pytest.raises(ValueError, match="unsupported tie_breaker"):
+        AttributionPolicy(tie_breaker="last-wins")
+
+
+@pytest.mark.asyncio
+async def test_service_refuses_a_policy_whose_tie_break_it_does_not_implement() -> None:
+    """The enforcement point is the promotion decision, not just the model.
+
+    ``model_construct`` bypasses validators the same way a hand-mutated or
+    deserialized policy would, so this proves the service re-checks the
+    tie-break before promoting anything, independent of the model's
+    fail-fast validator.
+    """
+    mutated = AttributionPolicy.model_construct(tie_breaker="last-wins")
+    mutated_service = ReferralAttributionService(InMemoryReferralAttributionStore(), policy=mutated)
+    await mutated_service.record_interaction(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        customer_owner_id="owner-a",
+        referrer_id="referrer-1",
+        referral_token="token-mutated-policy",
+    )
+    with pytest.raises(UnsupportedReferralPolicyError, match="last-wins"):
+        await mutated_service.record_acquisition(tenant_id="tenant-1", customer_id="customer-a")
+
+
+def test_blank_identity_fields_are_refused() -> None:
+    """Opaque does not mean optional: an identifier of blanks is not an id.
+
+    The degenerate half of the non-blank validator — every acceptance case
+    above constructs well-formed identifiers, so only this pins the refusal.
+    """
+    with pytest.raises(ValueError, match="non-empty string"):
+        ReferralAttribution(
+            tenant_id="tenant-1",
+            customer_id="   ",
+            referrer_id="referrer-1",
+            referral_token="token-blank",
+        )
+
+
+def test_a_supported_tie_breaker_passes_the_validator() -> None:
+    """The explicit supported value survives the same validator that refuses
+    the unknown one. (The bare default never reaches the validator: pydantic
+    skips validation for a value equal to the field default, which is why the
+    pass arc needs an explicit value.)
+    """
+    policy = AttributionPolicy(tie_breaker=FIRST_ELIGIBLE_WINS)
+    assert policy.tie_breaker == FIRST_ELIGIBLE_WINS
+
+
+def test_a_record_without_expiry_or_attribution_keeps_them_none() -> None:
+    """Provenance recorded with no policy window normalizes cleanly: the
+    timestamp normalizer must leave ``None`` expiry/attribute moments alone
+    rather than coerce them, so "no expiry configured" stays distinguishable
+    from an expired window.
+    """
+    record = ReferralAttribution(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        referrer_id="referrer-1",
+        referral_token="token-no-expiry",
+        provenance_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    assert record.expires_at is None
+    assert record.attributed_at is None
+
+
+@pytest.mark.asyncio
+async def test_in_memory_set_attributed_without_provenance_is_refused() -> None:
+    """Store-level degenerate path: promoting a customer that never recorded
+    provenance is a KeyError-shaped refusal, not a silent create.
+    """
+    store = InMemoryReferralAttributionStore()
+    with pytest.raises(AttributionNotFound):
+        await store.set_attributed("tenant-1", "customer-a")
+
+
+@pytest.mark.asyncio
+async def test_in_memory_set_attributed_is_idempotent_at_the_store() -> None:
+    """Store-level idempotency: the service shields the second acquisition
+    with its own already-attributed check, so the store's own contract — a
+    repeated promotion returns the winning row, unchanged — is pinned here.
+    """
+    store = InMemoryReferralAttributionStore()
+    moment = datetime(2026, 6, 1, tzinfo=UTC)
+    await store.record_provenance(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        referrer_id="referrer-1",
+        referral_token="token-twice",
+        provenance_at=moment,
+    )
+    first = await store.set_attributed("tenant-1", "customer-a", attributed_at=moment)
+    second = await store.set_attributed("tenant-1", "customer-a", attributed_at=moment)
+    assert second.attribution_id == first.attribution_id
+    assert second.attributed_at == first.attributed_at
+    assert second.status is AttributionStatus.ATTRIBUTED
+
+
+@pytest.mark.asyncio
+async def test_naive_acquisition_timestamp_is_read_as_utc(
+    service: ReferralAttributionService,
+) -> None:
+    """A naive acquisition moment means UTC, the module's storage convention:
+    the expiry comparison must not crash on mixed awareness, it must attribute
+    or refuse on the policy window."""
+    await service.record_interaction(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        customer_owner_id="owner-a",
+        referrer_id="referrer-1",
+        referral_token="token-naive",
+        interacted_at=datetime(2026, 6, 1, tzinfo=UTC),
+    )
+    attributed = await service.record_acquisition(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        acquired_at=datetime(2026, 6, 5),  # naive on purpose
+    )
+    assert attributed.status is AttributionStatus.ATTRIBUTED
+    assert attributed.attributed_at == datetime(2026, 6, 5, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+async def test_acquisition_predating_the_provenance_is_refused(
+    service: ReferralAttributionService,
+) -> None:
+    """An acquisition replayed out of order must not attribute a referral the
+    customer did not follow: an acquisition event earlier than the recorded
+    interaction is a refusal, not an attribution of the held provenance.
+    """
+    await service.record_interaction(
+        tenant_id="tenant-1",
+        customer_id="customer-a",
+        customer_owner_id="owner-a",
+        referrer_id="referrer-1",
+        referral_token="token-replay",
+        interacted_at=datetime(2026, 6, 10, tzinfo=UTC),
+    )
+    with pytest.raises(AcquisitionPrecedesProvenanceError, match="predates"):
+        await service.record_acquisition(
+            tenant_id="tenant-1",
+            customer_id="customer-a",
+            acquired_at=datetime(2026, 6, 1, tzinfo=UTC),
+        )

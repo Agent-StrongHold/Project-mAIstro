@@ -10,6 +10,10 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 DEFAULT_REFERRAL_EXPIRY_DAYS = 30
 DEFAULT_POLICY_VERSION = "2026-12-08/v1"
+#: The only tie-break this policy version defines: the first non-expired,
+#: non-self provenance claim recorded for a customer is the one that becomes
+#: ``ATTRIBUTED``; later claims for the same customer never displace it.
+FIRST_ELIGIBLE_WINS = "first-eligible-wins"
 
 
 class AttributionStatus(StrEnum):
@@ -56,11 +60,11 @@ class ReferralAttribution(BaseModel):
 
     @model_validator(mode="after")
     def _normalize_timestamps(self) -> ReferralAttribution:
-        object.__setattr__(self, "provenance_at", _naive_as_utc(self.provenance_at))
+        object.__setattr__(self, "provenance_at", as_utc(self.provenance_at))
         if self.attributed_at is not None:
-            object.__setattr__(self, "attributed_at", _naive_as_utc(self.attributed_at))
+            object.__setattr__(self, "attributed_at", as_utc(self.attributed_at))
         if self.expires_at is not None:
-            object.__setattr__(self, "expires_at", _naive_as_utc(self.expires_at))
+            object.__setattr__(self, "expires_at", as_utc(self.expires_at))
         return self
 
 
@@ -77,8 +81,18 @@ class AttributionPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: str = DEFAULT_POLICY_VERSION
-    tie_breaker: str = "first-eligible-wins"
+    tie_breaker: str = FIRST_ELIGIBLE_WINS
     expiry_days: int = Field(default=DEFAULT_REFERRAL_EXPIRY_DAYS, ge=0)
+
+    @field_validator("tie_breaker")
+    @classmethod
+    def _require_supported_tie_breaker(cls, value: str) -> str:
+        if value != FIRST_ELIGIBLE_WINS:
+            raise ValueError(
+                f"unsupported tie_breaker {value!r}; this policy version implements "
+                f"{FIRST_ELIGIBLE_WINS!r}"
+            )
+        return value
 
     def expiry_for(self, provenance_at: datetime) -> datetime:
         """Compute the eligibility deadline for a provenance timestamp."""
@@ -93,5 +107,18 @@ class ExpiredReferralError(ValueError):
     """The referral provenance is past the policy expiry window."""
 
 
-def _naive_as_utc(value: datetime) -> datetime:
+class UnsupportedReferralPolicyError(ValueError):
+    """The service was handed a policy whose tie-break it does not implement."""
+
+
+class AcquisitionPrecedesProvenanceError(ValueError):
+    """The acquisition event predates the referral interaction it would honour.
+
+    An acquisition replayed out of order must not attribute a referral the
+    customer did not follow: eligibility starts at the provenance moment.
+    """
+
+
+def as_utc(value: datetime) -> datetime:
+    """Read a timestamp on the module's UTC convention: naive means UTC."""
     return value if value.utcoffset() is not None else value.replace(tzinfo=UTC)

@@ -15,11 +15,14 @@ survive restarts without multiplying attribution.
 from __future__ import annotations
 
 from maistro.workspaces.referral_attribution.model import (
+    FIRST_ELIGIBLE_WINS,
+    AcquisitionPrecedesProvenanceError,
     AttributionPolicy,
     AttributionStatus,
     ExpiredReferralError,
     ReferralAttribution,
     SelfReferralError,
+    UnsupportedReferralPolicyError,
 )
 from maistro.workspaces.referral_attribution.service import ReferralAttributionService
 from maistro.workspaces.referral_attribution.store import (
@@ -29,6 +32,8 @@ from maistro.workspaces.referral_attribution.store import (
 )
 
 __all__ = [
+    "FIRST_ELIGIBLE_WINS",
+    "AcquisitionPrecedesProvenanceError",
     "AttributionNotFound",
     "AttributionPolicy",
     "AttributionStatus",
@@ -38,4 +43,5 @@ __all__ = [
     "ReferralAttributionService",
     "ReferralAttributionStore",
     "SelfReferralError",
+    "UnsupportedReferralPolicyError",
 ]

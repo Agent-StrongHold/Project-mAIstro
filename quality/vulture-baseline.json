@@ -434,8 +434,7 @@
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'I_IMAGINED'",
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'I_WAS_TOLD'",
         "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'immutable'",
-        "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'origin_episode_id'",
-        "packages/maistro-core/src/maistro/workspaces/referral_attribution/model.py::unused variable 'tie_breaker'"
+        "packages/maistro-turing/src/maistro_turing/types.py::unused variable 'origin_episode_id'"
       ]
     },
     {
@@ -1135,11 +1134,7 @@
         "packages/maistro-core/src/maistro/vault.py::unused method 'credential_prefixes'",
         "packages/maistro-core/src/maistro/vault.py::unused method 'has'",
         "packages/maistro-core/src/maistro/vault.py::unused method 'use'",
-        "packages/maistro-core/src/maistro/workspaces/model.py::unused method '_normalize_added_at'",
-        "packages/maistro-core/src/maistro/workspaces/referral_attribution/pg_store.py::unused class 'PgReferralAttributionStore'",
-        "packages/maistro-core/src/maistro/workspaces/referral_attribution/service.py::unused method 'record_interaction'",
-        "packages/maistro-core/src/maistro/workspaces/referral_attribution/service.py::unused method 'record_acquisition'",
-        "packages/maistro-core/src/maistro/workspaces/referral_attribution/sqlite_store.py::unused class 'SqliteReferralAttributionStore'"
+        "packages/maistro-core/src/maistro/workspaces/model.py::unused method '_normalize_added_at'"
       ]
     },
     {

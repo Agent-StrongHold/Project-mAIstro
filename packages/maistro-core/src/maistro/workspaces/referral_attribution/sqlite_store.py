@@ -50,7 +50,17 @@ def _iso(moment: datetime) -> str:
 
 
 class SqliteReferralAttributionStore:
-    """Durable twin of :class:`InMemoryReferralAttributionStore`."""
+    """Durable twin of :class:`InMemoryReferralAttributionStore`.
+
+    The instance lock serialises operations that share *this* connection. It
+    cannot serialise a second store over a second connection to the same
+    file, so the write statements below are conflict-aware on their own: the
+    unique ``(tenant_id, customer_id)`` index decides the winner of a repeated
+    invite, and a conditional ``UPDATE`` decides the winner of a repeated
+    acquisition. Both then re-read, because the row the database persisted —
+    not the one this instance built — is what the store protocol promises to
+    return.
+    """
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
@@ -93,7 +103,12 @@ class SqliteReferralAttributionStore:
             )
             await self._insert(record)
             await self._conn.commit()
-            return record
+            # Another connection may have committed its own provenance for
+            # this customer between the read above and this insert.
+            # ``INSERT OR IGNORE`` makes that a no-op rather than an
+            # IntegrityError, and the re-read returns the winner.
+            winner = await self._get_attribution(tenant_id, customer_id)
+            return winner if winner is not None else record
 
     async def get_attribution(self, tenant_id: str, customer_id: str) -> ReferralAttribution | None:
         async with self._operation_lock:
@@ -119,9 +134,13 @@ class SqliteReferralAttributionStore:
                     "attributed_at": attributed_at or datetime.now(UTC),
                 }
             )
-            await self._update(updated)
+            await self._promote_if_still_provenance(updated)
             await self._conn.commit()
-            return updated
+            # The conditional update matched nothing when another connection
+            # attributed first, so the re-read — not ``updated`` — is the row
+            # that carries the winning acquisition moment.
+            winner = await self._get_attribution(tenant_id, customer_id)
+            return winner if winner is not None else updated
 
     async def _get_attribution(
         self, tenant_id: str, customer_id: str
@@ -139,24 +158,31 @@ class SqliteReferralAttributionStore:
 
     async def _insert(self, record: ReferralAttribution) -> None:
         await self._conn.execute(
-            """INSERT INTO referral_attribution
+            """INSERT OR IGNORE INTO referral_attribution
                 (attribution_id, tenant_id, customer_id, referrer_id, referral_token,
                  status, provenance_at, attributed_at, expires_at, policy_version, payload)
                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             self._row_values(record),
         )
 
-    async def _update(self, record: ReferralAttribution) -> None:
+    async def _promote_if_still_provenance(self, record: ReferralAttribution) -> None:
+        """Attribute the row only while no writer has attributed it yet.
+
+        The status guard is what makes two concurrent acquisitions agree on
+        one attribution moment across connections: the second writer's
+        statement matches zero rows instead of overwriting the first.
+        """
         await self._conn.execute(
             """UPDATE referral_attribution
                   SET status = ?, attributed_at = ?, expires_at = ?, payload = ?
-                WHERE attribution_id = ?""",
+                WHERE attribution_id = ? AND status = ?""",
             (
                 record.status.value,
                 _iso(record.attributed_at) if record.attributed_at is not None else None,
                 _iso(record.expires_at) if record.expires_at is not None else None,
                 json_of(record),
                 record.attribution_id,
+                AttributionStatus.PROVENANCE.value,
             ),
         )
 
