@@ -1,5 +1,13 @@
 # Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics) — BLOCKED validation record
 
+> **Superseded (round 8).** The blocker recorded below — the absent commercial
+> production path — no longer holds: develop `e074944a` merged B3 (#2735),
+> B6 (#2736) and D2 (#2731). The current AC-by-AC evidence, the two findings
+> that fail against the merged path, and the economics record are in
+> [`issue-2726-certification-evidence.md`](issue-2726-certification-evidence.md).
+> The rounds below are kept as the history of why certification could not
+> execute before that merge.
+
 ## Current bounded review — job `764301f90ae24efda1858875738a691c`
 
 - Frozen scope: issue **#2726 only**, at candidate

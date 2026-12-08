@@ -2,10 +2,10 @@
 
 This is an architecture fitness function that verifies whether the merged
 production tree contains the surfaces required by issue #2726's acceptance
-criteria. It does **not** test behavior -- the dependency issues (#2714-#2718,
-#2723, #2725) own their own E2E and unit tests. This gate checks that the
-tree is ready for B8 *certification* to execute, not that certification
-passes.
+criteria. It does **not** test behavior -- that is
+``test_m7_b8_funnel_certification.py`` and the per-slice suites (#2725,
+#2718). This gate checks that the tree is *complete enough* for B8
+certification to finish, and names exactly what is still missing.
 
 Issue #2726 acceptance criteria
 -------------------------------
@@ -14,17 +14,29 @@ Issue #2726 acceptance criteria
 3. Self-referral, refunds, chargebacks and early cancellation tested.
 4. Tenant opt-out respected.
 5. Record exact evidence and economics; no graph-runtime commercial
-   dependency (structural clause tested separately in
+   dependency (structural clause tested in
    ``test_graph_runtime_commercial_purity.py``).
 
-Each criterion requires production code from the B1-B7 implementation ladder
-and ratified decision records D1-D4. Until those merge, this gate fails with
-a diagnostic listing exactly what is missing. Once they merge, this gate
-passes and the full certification test plan becomes executable.
+State at develop ``e074944a`` (round 8)
+---------------------------------------
+Landed and now certified by behavior: the trial-offer flow (B3, #2725),
+the full-month qualification evaluator (B6, #2718) and the owner-ratified D2
+economics (ADR-120826-5aba, #2709). Still absent from the tree, and the
+only reason this gate still fails: the tenant promotion-policy authority
+(B4, #2716), the referral attribution surface (B5, #2717), the settlement
+ledger and its migration (B7, #2723), and decision records D1 (#2708),
+D3 (#2710) and D4 (#2711).
 
-This test is deliberately separate from the graph-runtime purity test (which
-asserts an *absence*) because readiness asserts a *presence* -- the two
-directions need different maintenance and different failure modes.
+How "ratified" is read
+----------------------
+A decision record counts only when an ADR's ``## Links`` section declares
+``Issue: #<decision issue>`` -- the way ADR-120826-5aba claims #2709. Round
+7 scanned for subject phrases instead, and after D2 merged that reported D1
+and D4 as ratified because D2's *Out of scope* section mentions them. A
+mention of an open decision is not the decision. Likewise a migration counts
+only if it names the ledger's noun (``referral``); ``attribution`` is an
+overloaded word in this tree (extension attribution, historical principal
+attribution) and matched an unrelated comment.
 
 Scope
 -----
@@ -34,15 +46,13 @@ Scope
 - ``docs/adr`` (ratified decision records).
 - Does not check TypeScript/frontend, sibling repos, or deployed services.
 
-The checks are name-based (not path-based) because the exact module layout
-of unmerged PRs may change. A term like ``referral`` in any production
-``.py`` file under ``packages/*/src`` or ``packages/hive-conductor/backend``
-indicates that the referral surface exists; zero hits means it has not been
-merged.
+Production-term checks are name-based (not path-based) because the exact
+module layout of unmerged PRs may change.
 """
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -85,24 +95,20 @@ def _files_containing(files: list[Path], terms: list[str]) -> dict[str, int]:
     return result
 
 
-def _adr_files_containing(terms: list[str]) -> dict[str, list[str]]:
-    """ADR filenames containing each term."""
-    result: dict[str, list[str]] = {}
-    for term in terms:
-        hits: list[str] = []
-        if not _ADR_DIR.is_dir():
-            result[term] = hits
+def _adrs_linking_issue(issue: int) -> list[str]:
+    """ADR filenames whose ``## Links`` section declares ``Issue: #<issue>``."""
+    pattern = re.compile(rf"^- Issue: #{issue}\s*$", re.MULTILINE)
+    hits: list[str] = []
+    if not _ADR_DIR.is_dir():
+        return hits
+    for md in sorted(_ADR_DIR.glob("*.md")):
+        try:
+            text = md.read_text(encoding="utf-8", errors="replace")
+        except OSError:
             continue
-        lower = term.lower()
-        for md in sorted(_ADR_DIR.glob("*.md")):
-            try:
-                text = md.read_text(encoding="utf-8", errors="replace").lower()
-            except OSError:
-                continue
-            if lower in text:
-                hits.append(md.name)
-        result[term] = hits
-    return result
+        if pattern.search(text):
+            hits.append(md.name)
+    return hits
 
 
 def _all_production_files() -> list[Path]:
@@ -137,9 +143,10 @@ _SETTLEMENT_TERMS = [
     "credit_settlement",
 ]
 
-#: Terms that indicate the tenant opt-out / promotion policy (B4 #2716) has landed.
-#: Deliberately excludes bare ``promotion_policy`` which matches the candidate
-#: promotion surface in ``optimizer.py`` (graph-node promotion, not tenant trial).
+#: Terms that indicate the tenant opt-out / promotion policy authority (B4 #2716)
+#: has landed. Deliberately excludes bare ``promotion_policy`` which matches the
+#: candidate promotion surface in ``optimizer.py`` (graph-node promotion, not
+#: tenant trial) and the ``PromotionMode`` the B3 flow merely *enforces*.
 _TENANT_POLICY_TERMS = [
     "tenant_promotion",
     "trial_promotion_policy",
@@ -150,28 +157,18 @@ _TENANT_POLICY_TERMS = [
 #: Terms that indicate the trial entitlement surface (B2 #2715, B3 #2725) has landed.
 _TRIAL_TERMS = ["trial_entitlement", "trial_duration", "trial_policy", "free_trial"]
 
-#: Decision-record terms for the ADR scan (D1-D4: #2708-#2711).
-_DECISION_TERMS = ["trial duration", "referral reward", "lifetime tier", "commercial ownership"]
+#: Decision records D1-D4 keyed by the issue that owns the decision. An ADR
+#: ratifies a decision when its ``## Links`` section claims that issue.
+_DECISION_ISSUES = {
+    "D1 trial duration (#2708)": 2708,
+    "D2 referral reward amount and unit economics (#2709)": 2709,
+    "D3 lifetime capability progression (#2710)": 2710,
+    "D4 commercial ownership (#2711)": 2711,
+}
 
 
-@pytest.mark.contract("boundary")
-@pytest.mark.scope("integration")
-@pytest.mark.xfail(
-    reason=(
-        "Issue #2726 B8 certification BLOCKED -- dependency PRs for B1-B7 "
-        "(#2714-#2718, #2723, #2725) and decision records D1-D4 (#2708-#2711) "
-        "are open/WIP, not merged. Remove this xfail marker once they land."
-    ),
-    strict=True,
-)
-def test_m7_certification_surface_exists() -> None:
-    """The merged tree contains the production surfaces required for B8 certification.
-
-    This test is ``xfail(strict=True)``: it fails while the B1-B7 implementation
-    ladder and D1-D4 decision records are unmerged (documenting the exact gaps),
-    and raises ``XPASS`` once they land (signaling that this marker should be
-    removed and the full certification test plan executed).
-    """
+def _missing_surfaces() -> list[str]:
+    """Every production surface B8 still needs and cannot find in this tree."""
     prod_files = _all_production_files()
 
     referral_hits = _files_containing(prod_files, _REFERRAL_TERMS)
@@ -180,10 +177,8 @@ def test_m7_certification_surface_exists() -> None:
     tenant_hits = _files_containing(prod_files, _TENANT_POLICY_TERMS)
     trial_hits = _files_containing(prod_files, _TRIAL_TERMS)
 
-    migration_referral = _migration_files_containing(["referral", "attribution"])
+    migration_referral = _migration_files_containing(["referral"])
     migration_trial = _migration_files_containing(["trial", "entitlement"])
-
-    adr_hits = _adr_files_containing(_DECISION_TERMS)
 
     missing: list[str] = []
 
@@ -204,10 +199,10 @@ def test_m7_certification_surface_exists() -> None:
             f"(searched: {_SETTLEMENT_TERMS}); B7 #2723 not merged"
         )
 
-    # AC4: tenant opt-out / promotion policy
+    # AC4: tenant opt-out / promotion policy authority
     if all(v == 0 for v in tenant_hits.values()):
         missing.append(
-            f"AC4: no tenant promotion/opt-out policy in production code "
+            f"AC4: no tenant promotion/opt-out policy authority in production code "
             f"(searched: {_TENANT_POLICY_TERMS}); B4 #2716 not merged"
         )
 
@@ -220,22 +215,45 @@ def test_m7_certification_surface_exists() -> None:
 
     # Migrations
     if all(v == 0 for v in migration_referral.values()):
-        missing.append("no referral/attribution migration in alembic/versions/")
+        missing.append("no referral ledger migration in alembic/versions/; B7 #2723 not merged")
     if all(v == 0 for v in migration_trial.values()):
-        missing.append("no trial/entitlement migration in alembic/versions/")
+        missing.append("no trial/entitlement migration in alembic/versions/; B2 #2715 not merged")
 
     # Decision records (D1-D4)
-    for term, adrs in adr_hits.items():
-        if not adrs:
-            missing.append(f"no ADR containing '{term}' in docs/adr/ (D1-D4 not ratified)")
+    for label, issue in _DECISION_ISSUES.items():
+        if not _adrs_linking_issue(issue):
+            missing.append(f"no ADR links 'Issue: #{issue}' for {label}; not ratified")
+
+    return missing
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("integration")
+@pytest.mark.xfail(
+    reason=(
+        "Issue #2726 B8 certification is INCOMPLETE at develop e074944a -- B3 (#2725), "
+        "B6 (#2718) and D2 (#2709) are merged and certified by "
+        "test_m7_b8_funnel_certification.py, but B4 (#2716), B5 (#2717), B7 (#2723) "
+        "and D1/D3/D4 (#2708/#2710/#2711) are not. Remove this xfail marker once "
+        "they land."
+    ),
+    strict=True,
+)
+def test_m7_certification_surface_exists() -> None:
+    """The merged tree contains every production surface B8 certification needs.
+
+    This test is ``xfail(strict=True)``: it fails while B4/B5/B7 and
+    D1/D3/D4 are unmerged (documenting the exact gaps), and raises ``XPASS``
+    once they land (signaling that this marker should be removed).
+    """
+    missing = _missing_surfaces()
 
     assert not missing, (
-        "Issue #2726 B8 certification is BLOCKED -- the following production "
+        "Issue #2726 B8 certification is INCOMPLETE -- the following production "
         "surfaces are missing from the merged tree:\n\n"
         + "\n".join(f"  - {m}" for m in missing)
-        + "\n\nUnblock contract: merge the B1-B7 implementation ladder "
-        "(#2714-#2718, #2723, #2725) and ratify D1-D4 (#2708-#2711) into "
-        "develop, then re-run this gate."
+        + "\n\nUnblock contract: merge B4 (#2716), B5 (#2717), B7 (#2723) and ratify "
+        "D1/D3/D4 (#2708/#2710/#2711) into develop, then re-run this gate."
     )
 
 
@@ -271,3 +289,12 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     # Verify the scanner returns a dict for all terms.
     referral_hits = _files_containing(prod_files, ["referral_attribution"])
     assert isinstance(referral_hits, dict)
+
+    # The issue-link reader finds the known-ratified D2 record (#2709) by the
+    # way ADRs claim ownership, and a phrase that only D2's *Out of scope*
+    # section mentions (D4, #2711) does not count as a ratified decision.
+    assert _adrs_linking_issue(2709) == [
+        "ADR-120826-5aba-referral-reward-amount-and-unit-economics.md"
+    ]
+    assert _adrs_linking_issue(2711) == []
+    assert _adrs_linking_issue(999_999) == []
