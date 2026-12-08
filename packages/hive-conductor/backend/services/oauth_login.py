@@ -199,6 +199,55 @@ class HiveIdentityLinkStore:
             if resolved != user_id:
                 raise IdentityLinkConflictError("identity is already linked")
 
+    def identities_for_user(self, user_id: str) -> tuple[tuple[str, str], ...]:
+        """Every verified ``(provider, subject)`` link naming ``user_id``.
+
+        The reverse of `resolve`, and read-only. Interaction invitations
+        (#2713) need the stable identity keys a session was verified with, so
+        a link check cannot be satisfied by a mutable contact address: an
+        invitation's recipient is bound to one of these, never to an email.
+
+        Corrupt records are skipped rather than raised on — the caller then
+        has no verified identity and fails closed, which is the correct
+        outcome for a link nobody can read. Results are sorted and deduped so
+        callers make the same decision whichever store iteration order they
+        get.
+        """
+        if not user_id:
+            return ()
+        with _IDENTITY_LINK_LOCK:
+            records = tuple(self._store.items())
+        found: set[tuple[str, str]] = set()
+        for _key, record in records:
+            if not isinstance(record, dict):
+                continue
+            if set(record) != {"provider", "subject", "local_user_id"}:
+                continue
+            if record.get("local_user_id") != user_id:
+                continue
+            provider = record.get("provider")
+            subject = record.get("subject")
+            if not isinstance(provider, str) or not isinstance(subject, str):
+                continue
+            try:
+                provider = _validate_provider_name(provider)
+                subject = _validate_link_component(subject, name="subject", max_length=512)
+            except IdentityLinkConflictError:
+                continue
+            found.add((provider, subject))
+        return tuple(sorted(found))
+
+
+def verified_identity_links(user_id: str) -> tuple[tuple[str, str], ...]:
+    """Verified OIDC identity keys for ``user_id``, from the live link store.
+
+    Module-level convenience for callers that hold a session principal rather
+    than an `OAuthLoginService` instance (which requires configured providers).
+    It is still the same store and the same validation: no second identity
+    authority is introduced.
+    """
+    return HiveIdentityLinkStore().identities_for_user(user_id)
+
 
 @dataclass(frozen=True)
 class OAuthLoginResult:

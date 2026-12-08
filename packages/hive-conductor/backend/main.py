@@ -44,6 +44,7 @@ from routes import (
     hitl,
     home,
     install,
+    interaction_access,
     mcp,
     memory,
     messages,
@@ -406,6 +407,10 @@ def create_app() -> FastAPI:
     app.include_router(providers.router, prefix="/v1/providers")
     app.include_router(chat.router, prefix="/v1/chat")
     app.include_router(hitl.router, prefix="/v1/hitl")
+    # The invitee's own door onto an external interaction invitation (#2713).
+    # Authenticated like every other /v1/ route; the invitation token is a
+    # header/body credential, never a URL segment.
+    app.include_router(interaction_access.router, prefix="/v1/interaction-access")
     app.include_router(missions.router, prefix="/v1/tasks")
     app.include_router(schedules.router, prefix="/v1/schedules")
     app.include_router(skills.router, prefix="/v1/skills")
