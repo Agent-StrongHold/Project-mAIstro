@@ -290,10 +290,17 @@ GUARDDOG_EXCEPTIONS: dict[tuple[str, str], Exception] = {
             "dependency, never shipped. 5.1.1 re-reviewed (patch release): "
             "the rule fires on the same five benign literals as 5.1.0 — the "
             "'.env' serve deny-list (VITE_DEFAULT_FS_DENY) and process.env define "
-            "normalization — not on new behavior."
+            "normalization — not on new behavior. 5.1.2 re-reviewed (#2692 patch "
+            "bump): GuardDog 3.2.0 scans of 5.1.1 and 5.1.2 fire the identical "
+            "five literals with a byte-identical match set and no new rules — "
+            "the same deny-list/define-normalization shape, not new behavior. "
+            "Both reports are committed as "
+            "tests/fixtures/guarddog/vitest-5.1.1.json and vitest-5.1.2.json, "
+            "and TestGuardDogExceptionsBindToScanEvidence replays the gate over "
+            "them offline."
         ),
         expires="2027-11-04",
-        versions=("5.0.5", "5.1.0", "5.1.1"),
+        versions=("5.0.5", "5.1.0", "5.1.1", "5.1.2"),
     ),
     ("vite", "threat-filesystem-read"): Exception(
         reason=(
