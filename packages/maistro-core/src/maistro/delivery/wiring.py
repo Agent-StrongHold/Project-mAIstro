@@ -1,8 +1,14 @@
-"""Process composition for the outbound delivery gateway (#2312 / ADR-047)."""
+"""Process composition for the outbound delivery gateway (#2312 / ADR-047, #2707)."""
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+
+from maistro.capabilities.binding import Binding
+from maistro.capabilities.effect_context import CapabilityEffectContext
 from maistro.delivery.dispatch import dispatch
+from maistro.delivery.email import EmailChannel
+from maistro.delivery.governed import GovernedChannel
 from maistro.delivery.protocols import ChannelHealth
 from maistro.delivery.registry import ChannelRegistry
 from maistro.delivery.types import DeliveryPayload, DeliveryResult, DeliveryTarget
@@ -57,6 +63,46 @@ def configure_process_delivery_registry(registry: ChannelRegistry) -> None:
     _process_registry = registry
 
 
+#: Which capability a governed channel needs, and the class that sends for it.
+#: Adding SMS, Slack or Teams (#2707's extension surface) is one subclass of
+#: :class:`~maistro.delivery.governed.GovernedChannel` plus one entry here -- the
+#: registry, the retrying dispatch, the durable receipt projection and the
+#: refusal to send without an Invocation all come along with the base class.
+GOVERNED_CHANNELS: dict[str, type[GovernedChannel]] = {
+    EmailChannel.capability: EmailChannel,
+}
+
+
+def register_governed_channels(
+    effects: CapabilityEffectContext,
+    bindings: Iterable[Binding],
+    *,
+    registry: ChannelRegistry | None = None,
+) -> list[str]:
+    """Register a governed Channel for every Binding that authorizes one.
+
+    Called from ``create_container`` with the operator-declared capability
+    Bindings, so an outbound email path exists in the shipped process only where
+    a Binding actually grants ``communication.email`` -- and never as a raw
+    relay someone configured beside the effect authority.
+
+    Registration is keyed by channel name, so the last container to register a
+    channel owns the process default registry (the same lifetime rule
+    ``wire_process_delivery_gateway`` already ships with). A caller that needs
+    per-container isolation passes its own ``registry``.
+    """
+
+    selected = registry if registry is not None else get_process_delivery_registry()
+    registered: list[str] = []
+    for binding in bindings:
+        channel_class = GOVERNED_CHANNELS.get(binding.capability)
+        if channel_class is None:
+            continue
+        selected.register(channel_class(effects=effects, binding=binding))
+        registered.append(channel_class.name)
+    return registered
+
+
 def get_process_delivery_registry() -> ChannelRegistry:
     """Return the process default registry, wiring one if absent."""
     if _process_registry is None:
@@ -80,9 +126,11 @@ async def dispatch_process_delivery(
 
 
 __all__ = [
+    "GOVERNED_CHANNELS",
     "LogChannel",
     "configure_process_delivery_registry",
     "dispatch_process_delivery",
     "get_process_delivery_registry",
+    "register_governed_channels",
     "wire_process_delivery_gateway",
 ]
