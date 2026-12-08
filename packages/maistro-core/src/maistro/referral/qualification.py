@@ -27,12 +27,17 @@ bought**: ``[period_start, period_end)`` as stated by the provider on the
 settlement event. When the provider omits explicit period fields, the period
 is derived as the **calendar month starting at the settlement instant** (same
 time-of-day and timezone; the day is clamped to the target month's length, so
-January 31 completes February 28 — or 29 in a leap year). The boundary instant
-is **exclusive**: the month is complete when ``evaluated_at >= period_end``.
-Requiring the elapsed, uninterrupted period — not merely the initial charge —
-is exactly the "no payout for the initial payment alone" rule.
+January 31 completes February 28 — or 29 in a leap year). A stated period that
+ended at or before the settlement instant is unusable as a qualifying month —
+it names elapsed time rather than membership yet to be served — so the window
+derives from the settlement instant instead, and no reward can be payable at
+the moment of paid activation. The boundary instant is **exclusive**: the month
+is complete when ``evaluated_at >= period_end``. Requiring the elapsed,
+uninterrupted period — not merely the initial charge — is exactly the "no payout
+for the initial payment alone" rule.
 
-Uninterrupted means, inside ``[activation, period_end)``:
+Uninterrupted means, inside the qualifying window — from the earlier of paid
+activation and the stated period start, to the exclusive period end:
 
 - no membership-termination event, and
 - no reversal (refund or chargeback) of the qualifying payment.
@@ -41,20 +46,36 @@ A reversal after the month completed leaves ``month_completed`` true, sets
 ``revoked_at``, and clears ``qualifies_now``: the month was earned, the reward
 is no longer payable, and the evidence shows both facts for reconciliation.
 
+The qualifying window is anchored to the **first** settled payment that bought
+paid membership. A month paid for after an interruption of that first window (a
+cancellation followed by a re-subscription, or a refund followed by a fresh
+charge) does not substitute for it, so ``qualifies_now`` stays false in those
+cases. That is deliberately the stricter reading of the owner requirement: it
+never pays out on an interrupted first month. Whether accumulated or
+re-subscribed paid months can earn the reward is a reward-economics question
+that belongs to the open D2 decision (#2709), not to this evaluator; the
+behavior is pinned by tests so any future change is a decision, not an accident.
+
 Determinism contract
 --------------------
 
 - Pure fold: no wall clock anywhere. The evaluation instant is an explicit
   ``evaluated_at`` parameter; identical inputs always produce an equal
   decision, and the decision is a frozen record fit for audit storage.
-- As-of semantics: events with ``occurred_at > evaluated_at`` are future
-  information and never influence the decision; their ids are recorded as
-  ``excluded_future_event_ids`` so the audit can see what was set aside.
-- Duplicates: events replay the provider's ids; a repeated ``event_id`` is the
-  same logical event — the first occurrence is kept, later ones are recorded
-  in ``ignored_event_ids`` and drop out.
+- As-of semantics: an id whose deliveries are all after ``evaluated_at`` is
+  future information and never influences the decision; its id is recorded once
+  in ``excluded_future_event_ids`` so the audit can see what was set aside.
+- Duplicates: an ``event_id`` names one logical billing event, and its
+  authoritative delivery is the earliest one at or before ``evaluated_at``.
+  Every further delivery of that id — however it was timed — is a replay, and
+  the id is named once in ``ignored_event_ids``. A repeated id reported under
+  two different kinds is not a replay: it is a provider contract violation and
+  raises, because folding away a refund that reused a settlement's id would hide
+  the one signal this contract exists to read.
 - Out-of-order arrival cannot change the outcome: the fold sorts events by
-  ``(occurred_at, event_id)`` before reading them.
+  ``(occurred_at, event_id)`` before reading them, and the evidence id lists are
+  sorted by that same key, so no field of the decision — not the verdict, not
+  the id lists — depends on delivery order.
 - Discounts surface through ``amount_paid_minor``. A partially discounted
   settlement still qualifies; a fully discounted (zero-amount) settlement
   bought no paid month and cannot activate qualification — a free month is
@@ -193,8 +214,13 @@ class ReferralQualification:
     stable reason vocabulary of this module in a fixed order. The id lists —
     ``reversal_event_ids``, ``ignored_event_ids``, ``excluded_future_event_ids``,
     ``unmatched_reversal_ids`` — are the evidence trail: what reversed, what
-    was a replay, what was future information, and what named an unknown
-    payment (audited, never silently dropped, never allowed to flip a verdict).
+    was a replay, what was set aside as future information, and what named an
+    unknown payment (audited, never silently dropped, never allowed to flip a
+    verdict). Each list names an id at most once, nothing set aside as future
+    also appears in the folded evidence, and a reversal is either matched or
+    unmatched, never both. An id may legitimately appear in ``ignored_event_ids``
+    *and* in a verdict list: that reads as "this reversal reached us more than
+    once" — evidence about one event, not two.
     """
 
     evaluated_at: datetime
@@ -211,16 +237,30 @@ class ReferralQualification:
     unmatched_reversal_ids: tuple[str, ...] = ()
 
 
-def _evidence_ids_are_disjoint(decision: ReferralQualification) -> bool:
-    """No event id may sit in two evidence lists — evidence is not double-counted."""
+def _evidence_ids_are_attributable(decision: ReferralQualification) -> bool:
+    """Every evidence list is a set, and no id is both folded and set aside.
+
+    An id may be reported as a replay *and* as the reversal that shaped the
+    verdict: that is one event answering two different questions, and a fold
+    cannot un-read a reversal it had to see. What must never happen is an id
+    counted twice within one list, an id excluded as future information also
+    sitting in the evidence that moved the verdict, or one reversal counted as
+    both matched and unmatched.
+    """
     groups = (
         decision.reversal_event_ids,
         decision.ignored_event_ids,
         decision.excluded_future_event_ids,
         decision.unmatched_reversal_ids,
     )
-    flattened = [item for group in groups for item in group]
-    return len(flattened) == len(set(flattened))
+    for group in groups:
+        if len(group) != len(set(group)):
+            return False
+    future = set(decision.excluded_future_event_ids)
+    folded = set(decision.reversal_event_ids) | set(decision.unmatched_reversal_ids)
+    if future & (folded | set(decision.ignored_event_ids)):
+        return False
+    return not set(decision.reversal_event_ids) & set(decision.unmatched_reversal_ids)
 
 
 def _eligible_fields_are_consistent(decision: ReferralQualification) -> bool:
@@ -265,7 +305,7 @@ def _evidence_is_wellformed(decision: ReferralQualification, evaluated_at: datet
     keeps ``ReferralQualification`` an auditable artifact: a consumer may rely
     on these cross-field truths without re-deriving them.
     """
-    if not _evidence_ids_are_disjoint(decision):
+    if not _evidence_ids_are_attributable(decision):
         return False
     if decision.evaluated_at != evaluated_at:
         return False
@@ -295,27 +335,83 @@ def _fold_order(event: BillingEvent) -> tuple[datetime, str]:
     return (event.occurred_at, event.event_id)
 
 
+def _occurrence_key(event: BillingEvent) -> tuple[str | datetime, ...]:
+    """A total order over the deliveries of one event id.
+
+    Two deliveries of the same id can disagree — a provider resending a
+    corrected payload, or two feed partitions racing. Picking the authoritative
+    delivery by value rather than by arrival order is what makes the whole
+    decision a function of the event set, as the determinism contract promises.
+    """
+    return (
+        event.occurred_at,
+        event.kind,
+        event.payment_id or "",
+        event.reverses_payment_id or "",
+        "" if event.amount_paid_minor is None else str(event.amount_paid_minor),
+        event.currency or "",
+        "" if event.period_start is None else event.period_start.isoformat(),
+        "" if event.period_end is None else event.period_end.isoformat(),
+    )
+
+
+def _reject_conflicting_event_ids(kinds: dict[str, set[str]]) -> None:
+    """One event id names one logical billing event; refuse to guess which.
+
+    Folding two differently-kinded deliveries of one id as a replay would drop
+    whichever arrived second — a refund reusing a settlement's id would vanish
+    and the reward would pay out on reversed money. The provider is the author
+    on its own events, so a collision is surfaced, not silently resolved.
+    """
+    for event_id, reported in sorted(kinds.items()):
+        if len(reported) > 1:
+            raise ValueError(
+                f"billing event_id {event_id!r} was reported as {sorted(reported)}; "
+                "one event_id must name one logical billing event kind"
+            )
+
+
 def _dedupe(
     events: Iterable[BillingEvent], evaluated_at: datetime
 ) -> tuple[list[BillingEvent], list[str], list[str]]:
     """Split the input into the fold stream, replayed ids, and future ids.
 
-    The first occurrence of an ``event_id`` is the event; every later one is a
-    replay of the same logical billing fact. Events after ``evaluated_at`` are
-    future information an as-of evaluation must not read.
+    The authoritative delivery of an ``event_id`` is its earliest occurrence at
+    or before ``evaluated_at``; every other delivery of that id — including one
+    timed after the evaluation instant — is a replay of the same logical billing
+    event. An id whose deliveries are *all* after ``evaluated_at`` is future
+    information an as-of evaluation must not read. Both id lists are ordered by
+    the fold's own ``(occurred_at, event_id)`` key, so neither the verdict nor
+    the evidence trail depends on the order events were delivered in.
     """
-    unique: dict[str, BillingEvent] = {}
-    ignored: list[str] = []
-    future: list[str] = []
+    kinds: dict[str, set[str]] = {}
+    arrivals: dict[str, list[BillingEvent]] = {}
+    future: dict[str, tuple[datetime, str]] = {}
     for event in events:
+        kinds.setdefault(event.event_id, set()).add(event.kind)
+        arrivals.setdefault(event.event_id, []).append(event)
         if event.occurred_at > evaluated_at:
-            future.append(event.event_id)
-        elif event.event_id in unique:
-            ignored.append(event.event_id)
-        else:
-            unique[event.event_id] = event
-    ordered = sorted(unique.values(), key=_fold_order)
-    return ordered, ignored, future
+            held = future.get(event.event_id)
+            if held is None or event.occurred_at < held[0]:
+                future[event.event_id] = (event.occurred_at, event.event_id)
+    _reject_conflicting_event_ids(kinds)
+
+    ordered: list[BillingEvent] = []
+    replayed: list[tuple[datetime, str]] = []
+    for deliveries in arrivals.values():
+        readable = [event for event in deliveries if event.occurred_at <= evaluated_at]
+        if not readable:
+            continue
+        logical = min(readable, key=_occurrence_key)
+        ordered.append(logical)
+        if len(deliveries) > 1:
+            replayed.append(_fold_order(logical))
+
+    ordered.sort(key=_fold_order)
+    replay_ids = [event_id for _, event_id in sorted(replayed)]
+    folded_ids = {event.event_id for event in ordered}
+    future_ids = [event_id for _, event_id in sorted(future.values()) if event_id not in folded_ids]
+    return ordered, replay_ids, future_ids
 
 
 def _is_paid_settlement(event: BillingEvent) -> bool:
@@ -367,10 +463,34 @@ def _decision_without_activation(
     )
 
 
+def _qualifying_month_start(activation: BillingEvent) -> datetime:
+    """The instant the qualifying month's membership is being served from.
+
+    A stated period begins the membership it bought, so a settlement posted
+    mid-period does not push the clock back; a prepayment for a period that has
+    not begun cannot be interrupted before it begins. The window therefore opens
+    at the earlier of the stated period start and the settlement instant, and it
+    never opens after paid activation.
+    """
+    if activation.period_start is None:
+        return activation.occurred_at
+    return min(activation.period_start, activation.occurred_at)
+
+
 def _qualifying_month_end(activation: BillingEvent) -> datetime:
-    """The exclusive boundary the qualifying payment bought, derived when unstated."""
-    period_start = activation.period_start or activation.occurred_at
-    return activation.period_end or _add_one_calendar_month(period_start)
+    """The exclusive boundary the qualifying payment bought, derived when unusable.
+
+    A provider-stated period is authoritative while it is still ahead of the
+    payment that bought it. A period that ended at or before the settlement
+    instant names no month that has yet to elapse, so honoring it would pay the
+    reward at paid activation — the one thing "pending at paid activation"
+    forbids, and it would do so with no uninterrupted month measured at all.
+    The window then derives from the settlement instant, exactly as it does when
+    the provider states no period: the month has to be lived, not merely billed.
+    """
+    if activation.period_end is None or activation.period_end <= activation.occurred_at:
+        return _add_one_calendar_month(activation.occurred_at)
+    return activation.period_end
 
 
 def _reversals_of(activation: BillingEvent, ordered: list[BillingEvent]) -> list[BillingEvent]:
@@ -383,12 +503,11 @@ def _reversals_of(activation: BillingEvent, ordered: list[BillingEvent]) -> list
 
 
 def _terminated_within(
-    activation: BillingEvent, ordered: list[BillingEvent], period_end: datetime
+    ordered: list[BillingEvent], window_start: datetime, window_end: datetime
 ) -> bool:
-    """Whether membership ended between paid activation and the period end."""
+    """Whether membership ended inside the qualifying window."""
     return any(
-        event.kind == MEMBERSHIP_TERMINATED
-        and activation.occurred_at <= event.occurred_at < period_end
+        event.kind == MEMBERSHIP_TERMINATED and window_start <= event.occurred_at < window_end
         for event in ordered
     )
 
@@ -401,6 +520,7 @@ def _decide_with_activation(
     evaluated_at: datetime,
 ) -> ReferralQualification:
     """The decision once a qualifying settled payment exists."""
+    window_start = _qualifying_month_start(activation)
     period_end = _qualifying_month_end(activation)
     reversals = _reversals_of(activation, ordered)
     reversed_before_completion = any(event.occurred_at < period_end for event in reversals)
@@ -409,7 +529,7 @@ def _decide_with_activation(
         key=_fold_order,
         default=None,
     )
-    terminated_early = _terminated_within(activation, ordered, period_end)
+    terminated_early = _terminated_within(ordered, window_start, period_end)
     month_completed = (
         evaluated_at >= period_end and not reversed_before_completion and (not terminated_early)
     )
