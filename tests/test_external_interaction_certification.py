@@ -294,7 +294,47 @@ class TestCompositionOutranksNaming:
         assert routes  # the landed corpus is what this variant withheld
 
 
+class TestAdjacentProductionSources:
+    """Real adjacent source must not masquerade as the absent external path."""
+
+    @pytest.mark.parametrize("name", ["__init__.py", "service.py", "types.py"])
+    def test_optional_adoption_is_not_the_canonical_interaction_contract(self, model, name):
+        path = f"packages/maistro-core/src/maistro/adoption/{name}"
+        source = _source(model, path, (ROOT / path).read_text(encoding="utf-8"))
+        report = report_for(model, files=(source,))
+        assert not model.contract_landed((source,))
+        assert next(f for f in report.findings if f.key == "A1").state == "absent"
+
+    @pytest.mark.parametrize(
+        ("path", "slice_key"),
+        [
+            ("packages/hive-conductor/backend/routes/composition.py", "A2"),
+            ("packages/hive-conductor/backend/routes/auth.py", "A4"),
+            ("packages/hive-conductor/backend/middleware/security_headers.py", "A4"),
+        ],
+    )
+    def test_contract_elsewhere_does_not_promote_unrelated_source(self, model, path, slice_key):
+        # Even after A1 lands, generic membership and registration vocabulary
+        # must not become proof of non-member verification or interaction tokens.
+        contract = _contract_file(model, "packages/example/src/interaction.py", "InteractionKind")
+        source = _source(model, path, (ROOT / path).read_text(encoding="utf-8"))
+        report = report_for(model, files=(contract, source))
+        finding = next(f for f in report.findings if f.key == slice_key)
+        assert finding.state == "absent"
+        assert finding.source_evidence == ()
+
+
 class TestEvidenceDecidesCertification:
+    def test_recorded_evidence_cannot_override_missing_prerequisites(self, model):
+        evidence = {criterion.id: ("claimed execution",) for criterion in model.ACCEPTANCE_CRITERIA}
+        report = report_for(model, evidence=evidence)
+        assert report.verdict == "BLOCKED"
+        assert not report.certified
+        for criterion in report.criteria:
+            if criterion.requires:
+                assert criterion.status == "BLOCKED"
+                assert criterion.evidence == ("claimed execution",)
+
     def test_admissible_is_not_certified(self, model):
         routes, files = landed_corpus(model)
         report = report_for(model, routes=routes, files=files)

@@ -74,6 +74,9 @@ NOT_EVIDENCE: tuple[str, ...] = (
     # Admin-issued single-use account-registration invitations; `redeem_invitation`
     # creates an account, which A10's "no account required" criterion forbids.
     "services/registration_policy.py",
+    # M7's optional post-settlement flow consumes interaction facts; it neither
+    # defines the waiting-NodeRun contract nor issues interaction invitations.
+    "maistro/adoption/",
     # One-time code that hands a tab session to a browser; not a non-member surface.
     "handoff",
     # Bundled Resend *design-system* catalog entries, not an email transport.
@@ -184,7 +187,9 @@ class CertificationReport:
 
     @property
     def certified(self) -> bool:
-        return all(criterion.status == "VERIFIED" for criterion in self.criteria)
+        return self.admissible and all(
+            criterion.status == "VERIFIED" for criterion in self.criteria
+        )
 
     @property
     def verdict(self) -> str:
@@ -427,11 +432,11 @@ def source_evidence(
 ) -> tuple[str, ...]:
     """Source locations that implement this slice against the A1 contract.
 
-    A file counts when it names the slice *and* the interaction contract is
-    present somewhere in the tree (or in that file). Without the contract the
-    slice cannot exist as specified: an invitation, gateway or settlement path
-    built outside A1's vocabulary would be a second authority, and this harness
-    refuses to read it as progress.
+    A file counts when it names the slice *and* references the interaction
+    contract itself. A contract elsewhere cannot turn generic membership-denial
+    prose or account-registration invitation fields into external-interaction
+    implementations. These markers remain preflight evidence, not a behavioral
+    proof that the implementation satisfies its contract.
     """
     if not prereq.source_markers:
         return ()
@@ -444,7 +449,7 @@ def source_evidence(
             match = pattern.search(source.text)
             if match is None:
                 continue
-            if not (contract_present or CONTRACT_MARKER.search(source.text)):
+            if not contract_present or not CONTRACT_MARKER.search(source.text):
                 continue
             line = source.text.count("\n", 0, match.start()) + 1
             hits.append(f"{source.path}:{line}:{match.group(0)}")
@@ -509,9 +514,7 @@ def _criterion_status(
     evidence: Sequence[str],
     issues: Mapping[str, int],
 ) -> tuple[str, str]:
-    """One criterion's status: evidence decides, missing surfaces block."""
-    if evidence:
-        return "VERIFIED", f"evidence recorded for this criterion ({len(evidence)} item(s))"
+    """Missing surfaces block even when execution evidence has been recorded."""
     blocking = sorted(key for key in criterion.requires if states.get(key) != "landed")
     if blocking:
         return (
@@ -519,6 +522,8 @@ def _criterion_status(
             "requires "
             + ", ".join(f"{key} (#{issues.get(key, 0)}) is not landed" for key in blocking),
         )
+    if evidence:
+        return "VERIFIED", f"evidence recorded for this criterion ({len(evidence)} item(s))"
     if not criterion.requires:
         return "EXECUTABLE", "exercisable at this SHA without the external path"
     return "EXECUTABLE", "all prerequisite surfaces landed; execute the pack to certify"
