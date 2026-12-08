@@ -185,7 +185,7 @@
       "permission": "billing.write",
       "owner": "@BlakeMatthews-dev",
       "disposition": "permanent",
-      "reason": "POST /settle mints a referral reward and POST /reverse debits another principal's settled balance in the authoritative commercial ledger (#2723); callers assert billing facts the ledger trusts, so mutations require billing.write. Balance and settlement-history GETs are authenticated-only reads."
+      "reason": "POST /settle appends one exactly-once referral credit settlement to the engine-side commercial ledger adapter (#2723): qualification is re-derived from the posted authoritative billing events (B6), the charge_key is server-generated from the attribution identity, a replay returns the original receipt, and the amount is resolved by the configured reward policy; requires billing.write. Balance and settlement-history GETs are owner-or-operator reads enforced in-route."
     },
     "/v1/rsi": {
       "permission": "rsi.execute",

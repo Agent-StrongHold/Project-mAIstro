@@ -1,344 +1,462 @@
-"""Authoritative commercial referral ledger (#2723).
+"""Referral credit settlement — engine-side conformance adapter (#2723).
 
-This module owns the exactly-once settlement of referral credits for
-eligible full-month paid conversions. It is deliberately kept **outside**
-the core graph runtime and **distinct** from the provider quota panel
-(LiteLLM spend tracking) — commercial referral economics and
-provider token-usage accounting are different authorities with different
-lifecycle, reversal, and audit requirements.
+This module is the engine's consumer of the coin-ledger identity contract
+(ADR-100826-c0e1) for referral rewards, as ADR-120826-5aba ("Canonical ledger
+integration") directs: the settlement transaction carries a server-generated
+``charge_key`` derived from the attribution identity, ``request_id`` carries
+audit correlation only, and a repeated settlement for the same attribution is
+idempotent under the same key. It is deliberately **outside** the core graph
+runtime and **distinct** from the provider quota panel (LiteLLM spend
+tracking): referral economics and provider token usage are different
+authorities (AC4).
 
-Design invariants
------------------
-1. **Idempotency key**: every settlement attempt is keyed by
-   ``ref-settle:{referrer_id}:{conversion_event_id}``. Concurrent retries
-   and replayed billing webhooks collapse to exactly one reward (AC1).
-2. **Append-only log**: settlements and reversals are appended, never
-   mutated or deleted. A refund/chargeback creates a ``ReversalRecord``
-   that debits the balance without erasing the original credit (AC2).
-3. **Derived balances**: ``ReferralBalance`` is always computed from the
-   settlement + reversal logs — there is no separate balance row that
-   could drift (AC3).
-4. **Provider quota separation**: this ledger never reads or writes the
-   LiteLLM spend report or the quota panel (AC4).
-5. **Thread safety**: a per-key lock ensures that two concurrent calls
-   with the same idempotency key cannot both settle.
+Ownership posture (D4, #2711, open)
+-----------------------------------
+The authoritative commercial ledger is Stronghold scope per ADR-120826-5aba
+("Stronghold implements the billing integration ... ledger persistence"). This
+module is the engine-side adapter that produces conformant settlement and
+reversal transactions and holds them in the hive-conductor durable-store
+pattern (``JsonStore`` registered with ``stores.register_json_store``) until
+the D4 ownership record names the Stronghold ledger. It claims no second
+authority: the billing provider remains the sole authority on money, the
+reward policy port resolves every amount, and no value is banked here.
 
-The store is process-local (module-level dicts, the existing
-hive-conductor domain-store pattern before a store joins the durable
-cutover ledger #1046). It is deliberately NOT registered with
-``stores.configure_persistence()``: exactly-once settlement is enforced
-within a process lifetime, and wiring the settlement/reversal logs into
-a ``JsonStore`` via ``stores.register_json_store`` is the recorded
-follow-up before this ledger is treated as restart-durable. Restarting
-the backend today clears settlements, reversals, and attributions.
+Invariants
+----------
+1. **Qualified conversions only.** Settlement re-derives qualification from
+   the authoritative billing events with ``evaluate_referral_qualification``
+   (B6, #2718) and refuses anything that does not ``qualifies_now`` — an
+   initial payment, a free trial, an early termination, a refunded or
+   charged-back qualifying payment, or a qualification revoked after the
+   month completed. The caller asserts no verdict and no tier.
+2. **Server-generated identity.** ``charge_key`` is derived from
+   ``(referrer_id, referee_id, qualifying_event_id)`` where the qualifying
+   event is the provider's settled-payment event the qualification fold
+   selected. A client-supplied ``request_id`` is stored for audit and never
+   dedupes. Distinct referred customers never share a key, so one caller
+   cannot suppress another customer's reward (AC1, AC3 of the slice).
+3. **Exactly once, proven by the store.** The settlement insert is
+   ``JsonStore.put_if_absent`` — one critical section in-process, the durable
+   backend's ``ON CONFLICT DO NOTHING`` across processes and restarts, and a
+   fail-closed error when a configured backend cannot perform conflict-safe
+   inserts. A losing writer adopts the winner's record and returns it.
+4. **One reward per referred customer.** A ``referee_id`` claim is taken with
+   the same insert-once primitive before the settlement is written, so a
+   second referrer (or a second qualifying event) cannot earn from the same
+   customer; a replay of the original attribution reuses its own claim.
+5. **Self-referral refused.** ``referrer_id == referee_id`` raises before any
+   store is touched (ADR-120826-5aba).
+6. **No banked amount.** The credit is resolved by the configured reward
+   policy port (``configure_reward_resolver``); with none configured the
+   settlement fails closed and records nothing.
+7. **Append-only reconciliation.** A reversal is keyed on
+   ``(settlement_id, reversal_event_id)``: a replayed refund webhook returns
+   the original receipt, and a *different* reversal event against an already
+   reversed settlement is refused — no second correction identity (AC2).
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import UTC, datetime
 from typing import Any
 
-from models.referral import (
-    ReferralAttribution,
-    ReferralBalance,
-    ReferralConversionTier,
-    ReversalRecord,
-    SettlementRecord,
-    SettlementStatus,
+from models.referral import ReferralBalance, ReversalRecord, SettlementRecord, SettlementStatus
+from stores import register_json_store
+
+from maistro.referral.qualification import (
+    BillingEvent,
+    ReferralQualification,
+    evaluate_referral_qualification,
 )
+from services.model_store import JsonStore
 
 logger = logging.getLogger(__name__)
 
 # --------------------------------------------------------------------------- #
-# In-memory stores — same pattern as stores.py module globals
+# Durable stores (hive-conductor JsonStore pattern, #1046)
 # --------------------------------------------------------------------------- #
 
-#: attribution_id -> ReferralAttribution
-attributions: dict[str, ReferralAttribution] = {}
+#: charge_key -> settlement document
+settlements: JsonStore = register_json_store(JsonStore("referral_settlements"))
 
-#: idempotency_key -> SettlementRecord  (the canonical settlement index)
-settlements: dict[str, SettlementRecord] = {}
+#: reversal_key -> reversal document
+reversals: JsonStore = register_json_store(JsonStore("referral_reversals"))
 
-#: settlement_id -> list[ReversalRecord]  (append-only reversal log)
-reversals: dict[str, list[ReversalRecord]] = {}
+#: referee_id -> charge_key (one reward per referred customer)
+_referee_claims: JsonStore = register_json_store(JsonStore("referral_referee_claims"))
 
-#: Per-key asyncio locks for exactly-once settlement under concurrency.
+#: Per-key asyncio locks; they only avoid redundant reward-policy reads. The
+#: exactly-once guarantee is the store's insert-once decision (invariant 3).
 _settle_locks: dict[str, asyncio.Lock] = {}
 
 # --------------------------------------------------------------------------- #
-# Credit policy — ratified amounts per conversion tier (#2723 AC3)
+# Reward policy port (ADR-120826-5aba: no engine code computes a dollar amount)
 # --------------------------------------------------------------------------- #
 
-#: credit_amount awarded per eligible conversion tier.
-CREDIT_POLICY: dict[ReferralConversionTier, float] = {
-    ReferralConversionTier.FULL_MONTH_PAID: 10.0,
-}
+#: Resolves ``(credit_minor, currency)`` for a referrer's vesting period from
+#: the settled charges of the authoritative commercial ledger.
+RewardResolver = Callable[[str, ReferralQualification], Awaitable[tuple[int, str]]]
+
+_reward_resolver: RewardResolver | None = None
+
+
+def configure_reward_resolver(resolver: RewardResolver | None) -> None:
+    """Wire (or clear) the deployment's reward policy. ``None`` fails closed."""
+    global _reward_resolver
+    _reward_resolver = resolver
+
+
+def reward_resolver() -> RewardResolver | None:
+    """Return the configured reward policy, or ``None`` when none is wired."""
+    return _reward_resolver
+
 
 # --------------------------------------------------------------------------- #
-# Internal helpers
+# Errors
 # --------------------------------------------------------------------------- #
 
 
-def _idempotency_key(referrer_id: str, conversion_event_id: str) -> str:
-    """Deterministic dedup key: server-generated, not caller-supplied.
+class SelfReferralError(ValueError):
+    """The attributed referrer is the referred customer (ADR-120826-5aba)."""
 
-    Length-prefixed tuple encoding. A naive ``a:b`` join collides distinct
-    pairs — ``('alice:team', 'evt-1')`` and ``('alice', 'team:evt-1')``
-    would both join to ``ref-settle:alice:team:evt-1``, so the second
-    referrer's billing event would silently receive the first referrer's
-    settlement (wrong attribution, dropped reward). Prefixing each
-    component with its length makes the split unique for every pair of
-    identifier strings, including identifiers that contain ``:``.
+
+class NotQualifiedError(ValueError):
+    """The authoritative billing events do not qualify for a reward."""
+
+    def __init__(self, qualification: ReferralQualification) -> None:
+        self.qualification = qualification
+        revoked = qualification.revoked_at is not None
+        detail = "revoked after completion" if revoked else "not qualified"
+        super().__init__(f"referral {detail}: reasons={list(qualification.reasons)}")
+
+
+class AlreadyRewardedError(ValueError):
+    """The referred customer already earned a reward under another attribution."""
+
+    def __init__(self, referee_id: str, charge_key: str) -> None:
+        self.referee_id = referee_id
+        self.charge_key = charge_key
+        super().__init__(f"referred customer {referee_id} already rewarded ({charge_key})")
+
+
+class RewardPolicyUnconfiguredError(RuntimeError):
+    """No reward policy is configured, so no amount can be resolved."""
+
+
+class RewardNotPayableError(RuntimeError):
+    """The policy resolved no credit (e.g. the referrer has no paid membership)."""
+
+
+class SettlementNotFoundError(KeyError):
+    """No settlement exists under the given settlement id."""
+
+
+class DuplicateReversalError(ValueError):
+    """The settlement is already reversed by a different reversal event."""
+
+    def __init__(self, settlement_id: str, reversal_key: str) -> None:
+        self.settlement_id = settlement_id
+        self.reversal_key = reversal_key
+        super().__init__(f"settlement {settlement_id} already reversed ({reversal_key})")
+
+
+# --------------------------------------------------------------------------- #
+# Identity
+# --------------------------------------------------------------------------- #
+
+
+def charge_key_for(referrer_id: str, referee_id: str, qualifying_event_id: str) -> str:
+    """Server-generated idempotency key for one attribution identity.
+
+    Every component is length-prefixed so the split is unique for all
+    identifier strings, including ones that contain the ``:`` delimiter
+    (``('alice:team', 'bob', 'e')`` and ``('alice', 'team:bob', 'e')`` differ).
     """
-    return f"ref-settle:{len(referrer_id)}:{referrer_id}:{conversion_event_id}"
+    return (
+        f"ref-settle:{len(referrer_id)}:{referrer_id}:"
+        f"{len(referee_id)}:{referee_id}:{qualifying_event_id}"
+    )
+
+
+def reversal_key_for(settlement_id: str, reversal_event_id: str) -> str:
+    """Server-generated idempotency key for one reversal of one settlement."""
+    return f"ref-reverse:{len(settlement_id)}:{settlement_id}:{reversal_event_id}"
 
 
 def _get_lock(key: str) -> asyncio.Lock:
-    """Return (or create) the per-key lock for settlement serialization."""
     if key not in _settle_locks:
         _settle_locks[key] = asyncio.Lock()
     return _settle_locks[key]
 
 
-def _compute_balance(referrer_id: str) -> ReferralBalance:
-    """Derive a referrer's balance from the settlement + reversal logs.
-
-    This is the single source of truth for balance — never cached
-    separately, always recomputed on read (AC3).
-    """
-    total_settled = 0.0
-    settled_count = 0
-    total_reversed = 0.0
-    reversed_count = 0
-
-    for rec in settlements.values():
-        if rec.referrer_id != referrer_id:
-            continue
-        if rec.status == SettlementStatus.SETTLED:
-            total_settled += rec.credit_amount
-            settled_count += 1
-        elif rec.status == SettlementStatus.REVERSED:
-            # Fully reversed: the credit was settled then reversed.
-            # Count the original settlement in lifetime_credits.
-            total_settled += rec.credit_amount
-            settled_count += 1
-
-    for rev_list in reversals.values():
-        for rev in rev_list:
-            if rev.referrer_id != referrer_id:
-                continue
-            total_reversed += rev.credit_amount
-            reversed_count += 1
-
-    return ReferralBalance(
-        referrer_id=referrer_id,
-        total_settled=total_settled,
-        total_reversed=total_reversed,
-        net_balance=total_settled - total_reversed,
-        settled_count=settled_count,
-        reversed_count=reversed_count,
-        lifetime_credits=total_settled,
-        computed_at=datetime.now(UTC),
-    )
+def _canonical_json(evidence: dict[str, Any] | None) -> str:
+    return json.dumps(evidence or {}, sort_keys=True, separators=(",", ":"), default=str)
 
 
 # --------------------------------------------------------------------------- #
-# Public API
+# Qualification (B6 contract, #2718)
 # --------------------------------------------------------------------------- #
 
 
-def record_attribution(
-    *,
-    referrer_id: str,
-    referee_id: str,
-    conversion_event_id: str,
-    conversion_tier: ReferralConversionTier,
-    evidence: dict[str, Any] | None = None,
-) -> ReferralAttribution:
-    """Record a referral attribution. Idempotent on conversion_event_id.
+def qualify(
+    billing_events: Iterable[BillingEvent], *, evaluated_at: datetime
+) -> ReferralQualification:
+    """Fold the referred customer's authoritative billing events (pure)."""
+    return evaluate_referral_qualification(billing_events, evaluated_at=evaluated_at)
 
-    If an attribution already exists for this (referrer, conversion_event_id)
-    pair, the existing record is returned unchanged — a replay does not
-    create a duplicate attribution.
-    """
-    for attr in attributions.values():
-        if attr.referrer_id == referrer_id and attr.conversion_event_id == conversion_event_id:
-            return attr
 
-    attr = ReferralAttribution(
-        referrer_id=referrer_id,
-        referee_id=referee_id,
-        conversion_event_id=conversion_event_id,
-        conversion_tier=conversion_tier,
-        evidence=evidence or {},
-    )
-    attributions[attr.attribution_id] = attr
-    logger.info(
-        "referral attribution recorded: referrer=%s event=%s tier=%s",
-        referrer_id,
-        conversion_event_id,
-        conversion_tier.value,
-    )
-    return attr
+# --------------------------------------------------------------------------- #
+# Settlement
+# --------------------------------------------------------------------------- #
 
 
 async def settle_referral_credit(
     *,
     referrer_id: str,
     referee_id: str,
-    conversion_event_id: str,
-    conversion_tier: ReferralConversionTier,
+    billing_events: Iterable[BillingEvent],
+    request_id: str | None = None,
     evidence: dict[str, Any] | None = None,
-) -> SettlementRecord:
-    """Settle a referral credit exactly once (AC1).
+    evaluated_at: datetime | None = None,
+    resolver: RewardResolver | None = None,
+) -> tuple[SettlementRecord, bool]:
+    """Settle one qualified referral exactly once.
 
-    Concurrent retries / replayed billing events with the same
-    ``(referrer_id, conversion_event_id)`` return the *same*
-    ``SettlementRecord`` — the per-key lock serializes the check-then-act
-    window so only one caller transitions the record from absent to
-    settled. Every subsequent call finds the existing record and returns
-    it without creating a duplicate.
+    Returns ``(record, inserted)``. A replay — concurrent or after a restart —
+    returns the original record with ``inserted=False`` and records nothing.
 
-    The credit amount is determined by the ratified policy for the given
-    conversion tier (AC3).
+    Raises :class:`SelfReferralError` before touching any store,
+    :class:`NotQualifiedError` when the events do not qualify,
+    :class:`AlreadyRewardedError` when the referred customer already earned a
+    reward under a different attribution, :class:`RewardPolicyUnconfiguredError`
+    when no reward policy can resolve an amount, and
+    :class:`RewardNotPayableError` when the policy resolves no credit
+    (nothing is recorded in any of these cases).
     """
-    key = _idempotency_key(referrer_id, conversion_event_id)
-    lock = _get_lock(key)
+    if referrer_id == referee_id:
+        raise SelfReferralError(f"referrer {referrer_id} cannot refer themselves")
 
-    async with lock:
-        existing = settlements.get(key)
+    qualification = qualify(billing_events, evaluated_at=evaluated_at or datetime.now(UTC))
+    if not qualification.qualifies_now:
+        raise NotQualifiedError(qualification)
+
+    assert qualification.qualifying_event_id is not None  # guaranteed when qualifies_now
+    key = charge_key_for(referrer_id, referee_id, qualification.qualifying_event_id)
+    policy = resolver or _reward_resolver
+
+    async with _get_lock(key):
+        existing = _load_settlement(key)
         if existing is not None:
-            logger.debug(
-                "referral settlement idempotent hit: key=%s status=%s",
-                key,
-                existing.status.value,
-            )
-            return existing
+            return existing, False
 
-        credit_amount = CREDIT_POLICY.get(conversion_tier, 0.0)
-        if credit_amount <= 0:
-            logger.warning(
-                "referral settlement: no credit for tier=%s event=%s",
-                conversion_tier.value,
-                conversion_event_id,
-            )
-            # Still record it so the attempt is auditable, but with zero credit.
-            rec = SettlementRecord(
-                idempotency_key=key,
-                referrer_id=referrer_id,
-                referee_id=referee_id,
-                conversion_event_id=conversion_event_id,
-                conversion_tier=conversion_tier,
-                credit_amount=0.0,
-                status=SettlementStatus.SETTLED,
-                settled_at=datetime.now(UTC),
-                evidence=evidence or {},
-            )
-            settlements[key] = rec
-            return rec
+        # One reward per referred customer: take the claim insert-once. A
+        # replay of this attribution finds its own claim; anybody else's is
+        # a second reward for the same customer and is refused.
+        claimed = _referee_claims.put_if_absent(referee_id, key)
+        if not claimed:
+            winner = _referee_claims.get(referee_id)
+            if winner != key:
+                raise AlreadyRewardedError(referee_id, str(winner))
 
-        rec = SettlementRecord(
-            idempotency_key=key,
+        if policy is None:
+            raise RewardPolicyUnconfiguredError(
+                "no reward policy configured: referral credit amount cannot be resolved"
+            )
+        credit_minor, currency = await policy(referrer_id, qualification)
+        if credit_minor <= 0:
+            raise RewardNotPayableError(
+                f"reward policy resolved no credit for referrer {referrer_id} "
+                f"({credit_minor} {currency}); reward forfeited"
+            )
+
+        record = SettlementRecord(
+            charge_key=key,
+            request_id=request_id,
             referrer_id=referrer_id,
             referee_id=referee_id,
-            conversion_event_id=conversion_event_id,
-            conversion_tier=conversion_tier,
-            credit_amount=credit_amount,
+            qualifying_event_id=qualification.qualifying_event_id,
+            month_start=qualification.paid_activation_at,
+            month_end=qualification.month_ends_at,
+            credit_minor=credit_minor,
+            currency=currency,
             status=SettlementStatus.SETTLED,
             settled_at=datetime.now(UTC),
-            evidence=evidence or {},
+            evidence_json=_canonical_json(evidence),
         )
-        settlements[key] = rec
+        inserted = settlements.put_if_absent(key, record.model_dump(mode="json"))
+        if not inserted:
+            existing = _load_settlement(key)
+            assert existing is not None  # put_if_absent adopts the winner on conflict
+            return existing, False
+
         logger.info(
-            "referral credit settled: referrer=%s amount=%.2f event=%s",
+            "referral credit settled: referrer=%s referee=%s amount=%d %s event=%s",
             referrer_id,
-            credit_amount,
-            conversion_event_id,
+            referee_id,
+            credit_minor,
+            currency,
+            qualification.qualifying_event_id,
         )
-        return rec
+        return record, True
+
+
+# --------------------------------------------------------------------------- #
+# Reversal
+# --------------------------------------------------------------------------- #
 
 
 async def reverse_settlement(
     *,
     settlement_id: str,
+    reversal_event_id: str,
     reason: str,
     evidence: dict[str, Any] | None = None,
-) -> ReversalRecord:
-    """Reverse a settled credit (refund / chargeback) — AC2.
+) -> tuple[ReversalRecord, bool]:
+    """Reverse a settled credit for a post-vesting refund or chargeback (AC2).
 
-    The reversal is append-only: the original settlement row stays intact
-    and a ``ReversalRecord`` is appended to the reversal log. The
-    settlement's status transitions to REVERSED so that balance derivation
-    can reflect it, but the evidence trail is never erased.
-
-    Raises ``KeyError`` if the settlement does not exist.
-    Raises ``ValueError`` if the settlement is already fully reversed.
+    Returns ``(record, inserted)``. A replayed reversal event returns the
+    original receipt with ``inserted=False``. Raises
+    :class:`SettlementNotFoundError` for an unknown settlement and
+    :class:`DuplicateReversalError` when a *different* reversal event already
+    reversed it — the debit is the full credited amount and there is never a
+    second correction identity.
     """
-    # Find the settlement by its settlement_id (not idempotency_key).
-    target: SettlementRecord | None = None
-    for rec in settlements.values():
-        if rec.settlement_id == settlement_id:
-            target = rec
-            break
-
+    target = get_settlement_by_id(settlement_id)
     if target is None:
-        raise KeyError(f"settlement {settlement_id} not found")
+        raise SettlementNotFoundError(settlement_id)
 
-    # Check for double-reversal: total reversed must not exceed settled amount.
-    existing_reversals = reversals.get(settlement_id, [])
-    already_reversed = sum(r.credit_amount for r in existing_reversals)
-    remaining = target.credit_amount - already_reversed
-    if remaining <= 0:
-        raise ValueError(
-            f"settlement {settlement_id} already fully reversed "
-            f"(settled={target.credit_amount}, reversed={already_reversed})"
+    key = reversal_key_for(settlement_id, reversal_event_id)
+    async with _get_lock(key):
+        existing_doc = reversals.get(key)
+        if existing_doc is not None:
+            return ReversalRecord.model_validate(existing_doc), False
+
+        prior = [
+            ReversalRecord.model_validate(doc)
+            for doc in reversals.values()
+            if doc.get("settlement_id") == settlement_id
+        ]
+        if prior:
+            raise DuplicateReversalError(settlement_id, prior[0].reversal_key)
+
+        record = ReversalRecord(
+            reversal_key=key,
+            settlement_id=settlement_id,
+            charge_key=target.charge_key,
+            referrer_id=target.referrer_id,
+            reversal_event_id=reversal_event_id,
+            reason=reason,
+            credit_minor=target.credit_minor,
+            currency=target.currency,
+            reversed_at=datetime.now(UTC),
+            evidence_json=_canonical_json(evidence),
         )
+        inserted = reversals.put_if_absent(key, record.model_dump(mode="json"))
+        if not inserted:
+            return ReversalRecord.model_validate(reversals.get(key)), False
 
-    rev = ReversalRecord(
-        settlement_id=settlement_id,
-        idempotency_key=target.idempotency_key,
-        referrer_id=target.referrer_id,
-        reason=reason,
-        credit_amount=remaining,  # reverse the remaining balance
-        evidence=evidence or {},
-    )
-    reversals.setdefault(settlement_id, []).append(rev)
-    target.status = SettlementStatus.REVERSED
-
-    logger.info(
-        "referral credit reversed: settlement=%s amount=%.2f reason=%s",
-        settlement_id,
-        remaining,
-        reason,
-    )
-    return rev
+        settlements[target.charge_key] = target.model_copy(
+            update={"status": SettlementStatus.REVERSED}
+        ).model_dump(mode="json")
+        logger.info(
+            "referral credit reversed: settlement=%s amount=%d %s reason=%s event=%s",
+            settlement_id,
+            record.credit_minor,
+            record.currency,
+            reason,
+            reversal_event_id,
+        )
+        return record, True
 
 
-def get_balance(referrer_id: str) -> ReferralBalance:
-    """Return a derived balance snapshot for a referrer (AC3)."""
-    return _compute_balance(referrer_id)
+# --------------------------------------------------------------------------- #
+# Read projections
+# --------------------------------------------------------------------------- #
 
 
-def get_settlement(idempotency_key: str) -> SettlementRecord | None:
-    """Look up a settlement by its canonical idempotency key."""
-    return settlements.get(idempotency_key)
+def _load_settlement(key: str) -> SettlementRecord | None:
+    doc = settlements.get(key)
+    return SettlementRecord.model_validate(doc) if doc is not None else None
+
+
+def get_settlement(charge_key: str) -> SettlementRecord | None:
+    """Look up a settlement by its canonical charge key."""
+    return _load_settlement(charge_key)
+
+
+def get_settlement_by_id(settlement_id: str) -> SettlementRecord | None:
+    """Look up a settlement by its settlement id."""
+    for doc in settlements.values():
+        if doc.get("settlement_id") == settlement_id:
+            return SettlementRecord.model_validate(doc)
+    return None
 
 
 def get_settlements_for_referrer(referrer_id: str) -> list[SettlementRecord]:
-    """Return all settlement records for a given referrer."""
-    return [rec for rec in settlements.values() if rec.referrer_id == referrer_id]
+    """Return every settlement record for a referrer."""
+    return [
+        SettlementRecord.model_validate(doc)
+        for doc in settlements.values()
+        if doc.get("referrer_id") == referrer_id
+    ]
 
 
 def get_reversals_for_settlement(settlement_id: str) -> list[ReversalRecord]:
-    """Return all reversal records for a given settlement."""
-    return list(reversals.get(settlement_id, []))
+    """Return every reversal record for a settlement."""
+    return [
+        ReversalRecord.model_validate(doc)
+        for doc in reversals.values()
+        if doc.get("settlement_id") == settlement_id
+    ]
+
+
+def get_balance(referrer_id: str) -> ReferralBalance:
+    """Derive a referrer's balance from the settlement + reversal logs (AC3).
+
+    Recomputed on every read; no balance is stored anywhere.
+    """
+    total_settled = 0
+    settled_count = 0
+    total_reversed = 0
+    reversed_count = 0
+
+    for doc in settlements.values():
+        if doc.get("referrer_id") != referrer_id:
+            continue
+        total_settled += int(doc["credit_minor"])
+        settled_count += 1
+
+    for rev in get_reversals_for_referrer(referrer_id):
+        total_reversed += rev.credit_minor
+        reversed_count += 1
+
+    return ReferralBalance(
+        referrer_id=referrer_id,
+        total_settled_minor=total_settled,
+        total_reversed_minor=total_reversed,
+        net_minor=total_settled - total_reversed,
+        settled_count=settled_count,
+        reversed_count=reversed_count,
+        computed_at=datetime.now(UTC),
+    )
+
+
+def get_reversals_for_referrer(referrer_id: str) -> list[ReversalRecord]:
+    """Return every reversal record for a referrer."""
+    return [
+        ReversalRecord.model_validate(doc)
+        for doc in reversals.values()
+        if doc.get("referrer_id") == referrer_id
+    ]
 
 
 def reset_ledger() -> None:
-    """Clear all in-memory state. Test-only; never call in production."""
-    attributions.clear()
-    settlements.clear()
-    reversals.clear()
+    """Clear the in-process caches. Test-only; never call in production."""
+    for store in (settlements, reversals, _referee_claims):
+        for key in list(store.keys()):
+            store.pop(key)
     _settle_locks.clear()

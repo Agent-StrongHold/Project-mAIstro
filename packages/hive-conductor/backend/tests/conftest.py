@@ -420,8 +420,10 @@ def _isolate_referral_ledger():
     """
     from services import referral_ledger
 
+    referral_ledger.configure_reward_resolver(None)
     referral_ledger.reset_ledger()
     yield
+    referral_ledger.configure_reward_resolver(None)
     referral_ledger.reset_ledger()
 
 

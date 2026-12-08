@@ -1500,8 +1500,8 @@
       "handler": "settle_credit",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "appends an exactly-once referral credit settlement to the authoritative commercial ledger (#2723); concurrent retries and replayed billing events with the same (referrer_id, conversion_event_id) collapse to the original settlement record; requires billing.write",
-      "effect_owner": "services.referral_ledger settlements + reversals log (distinct from the provider quota panel, AC4)"
+      "reason": "appends an exactly-once referral credit settlement (#2723): qualification is re-derived from the posted authoritative billing events (B6 contract), the charge_key is server-generated from (referrer, referee, qualifying event) so client-influenced ids cannot suppress or duplicate a settlement, a concurrent or post-restart replay returns the original receipt (JsonStore insert-once), and the amount comes from the configured reward policy port (no banked value); requires billing.write",
+      "effect_owner": "services.referral_ledger referral_settlements/referral_reversals/referral_referee_claims JsonStores (distinct from the provider quota panel, AC4)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/referrals.py",
@@ -1510,7 +1510,7 @@
       "handler": "reverse_credit",
       "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "appends a refund/chargeback reversal record that debits the derived balance without mutating the original settlement row (append-only reconciliation, #2723 AC2); already-reversed settlements answer 409; requires billing.write",
+      "reason": "appends a refund/chargeback reversal record that debits the full credited amount without mutating the original settlement row beyond its status (append-only reconciliation, #2723 AC2); keyed on (settlement, reversal event) so a replayed refund returns the original receipt and a different reversal event answers 409 (no second correction identity); requires billing.write",
       "effect_owner": "services.referral_ledger reversals log"
     },
     {

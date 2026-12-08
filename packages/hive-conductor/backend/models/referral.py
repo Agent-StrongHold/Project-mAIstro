@@ -1,114 +1,120 @@
 """Pydantic models for the referral credit settlement ledger (#2723).
 
-The commercial referral ledger is authoritative for referral credit lifecycle:
-attribution -> qualification -> settlement -> reversal. It is deliberately
-kept separate from the provider quota ledger (LiteLLM spend tracking) and
-from core graph runtime state.
+The settlement ledger is the engine-side conformance adapter for the
+D4-designated authoritative commercial ledger (ADR-120826-5aba, "Canonical
+ledger integration"): it emits one settlement transaction per qualified
+attribution and one reversal transaction per post-vesting refund/chargeback.
+It is deliberately separate from the provider quota ledger (LiteLLM spend
+tracking) and from core graph runtime state.
 
-Key invariants:
-- Every settlement is keyed by a server-generated idempotency key derived
-  from (referrer_id, conversion_event_id) so replays are safe.
-- A settled credit is immutable except via an explicit reversal record.
-- Balances are always derived from the settlement log, never stored
-  separately (no drift between a cached balance and the log).
+Identity contract (ADR-100826-c0e1, reused unchanged):
+
+- ``charge_key`` is the idempotency field. It is server-generated from the
+  attribution identity — ``(referrer_id, referee_id, qualifying_event_id)``
+  — and never from a client-supplied value. Reporting the same attribution
+  again is the same logical settlement: nothing new is recorded and the
+  original receipt is returned.
+- ``request_id`` is the audit-correlation field. It may be client-influenced;
+  it is stored and never deduped on.
+
+Immutability: settlement and reversal records are frozen and their evidence
+is held as a canonical JSON string, so a stored record cannot be edited in
+place — the only permitted transition is the explicit status change an
+appended reversal record carries (append-only reconciliation, AC2).
+
+No reward amount is defined here. ADR-120826-5aba: "No engine code computes
+a dollar amount"; the credit is resolved from the referrer's settled charges
+by the configured reward policy (see ``services/referral_ledger.py``).
 """
 
 from __future__ import annotations
 
 import enum
-from datetime import UTC, datetime
+import json
+from datetime import datetime
 from typing import Any
 from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class ReferralConversionTier(enum.StrEnum):
-    """Only full-month paid conversions are credit-eligible (#2723)."""
-
-    FULL_MONTH_PAID = "full_month_paid"
-
-
 class SettlementStatus(enum.StrEnum):
-    PENDING = "pending"
     SETTLED = "settled"
     REVERSED = "reversed"
 
 
-class ReferralAttribution(BaseModel):
-    """Server-generated attribution record linking a conversion to a referrer.
-
-    The attribution key is derived deterministically from the conversion
-    event so that duplicate webhooks / replays map to the same record.
-    """
-
-    model_config = ConfigDict(extra="ignore")
-
-    attribution_id: str = Field(default_factory=lambda: str(uuid4()))
-    referrer_id: str
-    referee_id: str
-    conversion_event_id: str
-    conversion_tier: ReferralConversionTier
-    evidence: dict[str, Any] = Field(default_factory=dict)
-    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-
-
 class SettlementRecord(BaseModel):
-    """Immutable settlement row: one per (referrer, conversion_event_id).
+    """One settlement transaction: exactly one per attribution identity.
 
-    ``idempotency_key`` is the canonical dedup key. It is server-generated
-    as ``f"ref-settle:{referrer_id}:{conversion_event_id}"`` so concurrent
-    retries and replayed billing events collapse to one reward (#2723 AC1).
+    ``credit_minor``/``currency`` are the amount the configured reward policy
+    resolved for the vesting period, in minor units — never a value this
+    module defines.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     settlement_id: str = Field(default_factory=lambda: str(uuid4()))
-    idempotency_key: str
+    charge_key: str
+    request_id: str | None = None
     referrer_id: str
     referee_id: str
-    conversion_event_id: str
-    conversion_tier: ReferralConversionTier
-    credit_amount: float
-    status: SettlementStatus = SettlementStatus.PENDING
-    settled_at: datetime | None = None
-    evidence: dict[str, Any] = Field(default_factory=dict)
+    qualifying_event_id: str
+    month_start: datetime | None = None
+    month_end: datetime | None = None
+    credit_minor: int
+    currency: str
+    status: SettlementStatus = SettlementStatus.SETTLED
+    settled_at: datetime
+    evidence_json: str = "{}"
+
+    def evidence(self) -> dict[str, Any]:
+        """Return a fresh copy of the evidence mapping (never the stored one)."""
+        loaded: dict[str, Any] = json.loads(self.evidence_json)
+        return loaded
 
 
 class ReversalRecord(BaseModel):
-    """Explicit reversal (refund / chargeback) of a settled credit (#2723 AC2).
+    """One reversal transaction: a post-vesting refund or chargeback debit.
 
-    A reversal does not delete the settlement — it appends a debit so the
-    audit trail is append-only and the net balance stays derivable.
+    Keyed by ``reversal_key`` (server-generated from the settlement and the
+    authoritative reversal event id) so a replayed refund webhook returns the
+    original receipt and never mints a second correction identity (AC2).
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     reversal_id: str = Field(default_factory=lambda: str(uuid4()))
+    reversal_key: str
     settlement_id: str
-    idempotency_key: str
+    charge_key: str
     referrer_id: str
-    reason: str  # "refund" | "chargeback" | "fraud" | policy reason
-    credit_amount: float  # positive number debited from balance
-    reversed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
-    evidence: dict[str, Any] = Field(default_factory=dict)
+    reversal_event_id: str
+    reason: str  # "refund" | "chargeback" | policy reason
+    credit_minor: int  # the full credited amount debited (ADR-120826-5aba)
+    currency: str
+    reversed_at: datetime
+    evidence_json: str = "{}"
+
+    def evidence(self) -> dict[str, Any]:
+        loaded: dict[str, Any] = json.loads(self.evidence_json)
+        return loaded
 
 
 class ReferralBalance(BaseModel):
-    """Derived balance snapshot for a referrer.
+    """Derived read projection over the settlement and reversal logs.
 
-    This is a read projection — the authoritative source is the settlement
-    log plus the reversal log. Balances and lifetime progression follow the
-    ratified policy (#2723 AC3).
+    Balances are recomputed from the logs on every read; no balance is stored,
+    so nothing can drift. Whether settled credits advance any lifetime tier is
+    the open D3 decision (#2710): this projection exposes the counters and
+    asserts no progression policy.
     """
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(frozen=True, extra="ignore")
 
     referrer_id: str
-    total_settled: float = 0.0
-    total_reversed: float = 0.0
-    net_balance: float = 0.0
+    total_settled_minor: int = 0
+    total_reversed_minor: int = 0
+    net_minor: int = 0
     settled_count: int = 0
     reversed_count: int = 0
-    lifetime_credits: float = 0.0  # cumulative settled, never decreases
-    computed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    computed_at: datetime

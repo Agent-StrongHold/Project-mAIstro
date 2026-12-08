@@ -1,315 +1,570 @@
-"""Tests for the authoritative referral credit settlement ledger (#2723).
+"""Tests for the referral credit settlement adapter (#2723).
 
 Acceptance criteria:
     AC1: Concurrent retries / replayed billing events issue one reward.
     AC2: Refund / chargeback reversal reconciles.
-    AC3: Balances and lifetime progression follow ratified policy.
+    AC3: Balances follow ratified policy; lifetime progression awaits D3.
     AC4: Provider quota ledger remains distinct.
-    AC5: Cross-repo conformance — commercial logic outside core graph runtime.
+    AC5: Cross-repo conformance — the adapter consumes the core qualification
+        contract and keeps commercial logic outside core graph runtime.
+
+Every regression here names the finding it closes: restart replay minting a
+second reward, client-supplied ids suppressing/duplicating settlements, a
+concurrency test insensitive to its mechanism, hard-coded reward amounts,
+mutable "immutable" records, cross-principal balance reads, and replayed
+refunds answered with 409 instead of the original receipt.
 """
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import pytest
-from models.referral import ReferralConversionTier, SettlementStatus
+from models.referral import SettlementRecord
 from services import referral_ledger
+from services.model_store import JsonStore
+
+from maistro.referral.qualification import BillingEvent, evaluate_referral_qualification
+
+T0 = datetime(2026, 3, 15, 12, tzinfo=UTC)
+MONTH_END = T0 + timedelta(days=30)
+QUALIFIED_AT = MONTH_END
+
 
 # --------------------------------------------------------------------------- #
-# AC1: Exactly-once settlement — concurrent retries issue one reward
+# Fixtures
+# --------------------------------------------------------------------------- #
+
+
+def _settled(event_id: str = "p1", *, amount: int = 999, **period: datetime) -> BillingEvent:
+    kwargs: dict[str, Any] = {
+        "payment_id": f"pay-{event_id}",
+        "amount_paid_minor": amount,
+        "period_start": T0,
+        "period_end": MONTH_END,
+    }
+    kwargs.update(period)
+    return BillingEvent(
+        event_id=event_id, kind="payment_settled", occurred_at=T0, currency="USD", **kwargs
+    )
+
+
+def _chargeback(event_id: str, at: datetime, target: str = "pay-p1") -> BillingEvent:
+    return BillingEvent(
+        event_id=event_id, kind="chargeback", occurred_at=at, reverses_payment_id=target
+    )
+
+
+def _terminated(event_id: str, at: datetime) -> BillingEvent:
+    return BillingEvent(event_id=event_id, kind="membership_terminated", occurred_at=at)
+
+
+QUALIFIED_EVENTS = [_settled(period_start=T0, period_end=MONTH_END)]
+
+
+class _FixedPolicy:
+    """Deterministic reward policy: resolves a fixed minor amount per referrer."""
+
+    def __init__(self, minor: int = 1250, currency: str = "USD", *, yield_first: bool = False):
+        self.minor, self.currency, self.yield_first = minor, currency, yield_first
+        self.calls: list[tuple[str, str]] = []
+
+    async def __call__(self, referrer_id: str, qualification: Any) -> tuple[int, str]:
+        self.calls.append((referrer_id, qualification.qualifying_event_id))
+        if self.yield_first:
+            await asyncio.sleep(0)
+        return self.minor, self.currency
+
+
+@pytest.fixture
+def reward_policy(monkeypatch: pytest.MonkeyPatch) -> _FixedPolicy:
+    policy = _FixedPolicy()
+    monkeypatch.setattr(referral_ledger, "_reward_resolver", policy)
+    return policy
+
+
+class _FakePersisted:
+    """Durable backend double: ``ON CONFLICT DO NOTHING`` over a dict."""
+
+    def __init__(self, *, conflict_safe: bool = True) -> None:
+        self.rows: dict[tuple[str, str], str] = {}
+        self.conflict_safe = conflict_safe
+        self.insert_once_calls = 0
+
+    def put_raw(self, store_name: str, key: str, raw: str) -> None:
+        self.rows[(store_name, key)] = raw
+
+    def put_raw_if_absent(self, store_name: str, key: str, raw: str) -> bool:
+        self.insert_once_calls += 1
+        if (store_name, key) in self.rows:
+            return False
+        self.rows[(store_name, key)] = raw
+        return True
+
+    def get_raw(self, store_name: str, key: str) -> str | None:
+        return self.rows.get((store_name, key))
+
+    def list_all_raw(self, store_name: str):
+        return [(k, raw) for (s, k), raw in self.rows.items() if s == store_name]
+
+    def delete(self, store_name: str, key: str) -> None:
+        self.rows.pop((store_name, key), None)
+
+
+def _bind_stores(monkeypatch: pytest.MonkeyPatch, backend: Any, *, reload: bool) -> None:
+    """Point the ledger at fresh store objects over ``backend`` (a 'restart')."""
+    for attr, name in (
+        ("settlements", "referral_settlements"),
+        ("reversals", "referral_reversals"),
+        ("_referee_claims", "referral_referee_claims"),
+    ):
+        store = JsonStore(name, persisted=backend)
+        if reload:
+            store.initialize()
+        monkeypatch.setattr(referral_ledger, attr, store)
+
+
+async def _settle(**overrides: Any) -> tuple[Any, bool]:
+    kwargs: dict[str, Any] = {
+        "referrer_id": "alice",
+        "referee_id": "bob",
+        "billing_events": QUALIFIED_EVENTS,
+        "evaluated_at": QUALIFIED_AT,
+    }
+    kwargs.update(overrides)
+    return await referral_ledger.settle_referral_credit(**kwargs)
+
+
+# --------------------------------------------------------------------------- #
+# AC1: Exactly-once settlement
 # --------------------------------------------------------------------------- #
 
 
 class TestExactlyOnceSettlement:
-    """Concurrent retries and replayed billing events collapse to one reward."""
+    @pytest.mark.asyncio
+    async def test_single_settlement_creates_record(self, reward_policy: _FixedPolicy) -> None:
+        rec, inserted = await _settle(request_id="req-1", evidence={"source": "webhook"})
+        assert inserted is True
+        assert rec.status == referral_ledger.SettlementStatus.SETTLED
+        assert rec.credit_minor == 1250 and rec.currency == "USD"
+        assert rec.charge_key == "ref-settle:5:alice:3:bob:p1"
+        assert rec.qualifying_event_id == "p1"
+        assert rec.month_start == T0 and rec.month_end == MONTH_END
+        assert rec.request_id == "req-1"
+        assert rec.evidence() == {"source": "webhook"}
+        assert reward_policy.calls == [("alice", "p1")]
 
     @pytest.mark.asyncio
-    async def test_single_settlement_creates_record(self) -> None:
-        rec = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-001",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert rec.status == SettlementStatus.SETTLED
-        assert (
-            rec.credit_amount
-            == referral_ledger.CREDIT_POLICY[ReferralConversionTier.FULL_MONTH_PAID]
-        )
-        assert rec.idempotency_key == "ref-settle:5:alice:evt-001"
-        assert rec.referrer_id == "alice"
-        assert rec.referee_id == "bob"
-        assert rec.settled_at is not None
-
-    @pytest.mark.asyncio
-    async def test_duplicate_settlement_returns_same_record(self) -> None:
-        """Replaying the same billing event returns the existing record."""
-        rec1 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-001",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        rec2 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-001",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert rec1.settlement_id == rec2.settlement_id
-        assert rec1.credit_amount == rec2.credit_amount
-        # Only one record in the store.
+    async def test_replayed_billing_events_return_the_original_settlement(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        replayed = [*QUALIFIED_EVENTS, *QUALIFIED_EVENTS]  # provider replayed p1
+        rec1, inserted1 = await _settle()
+        rec2, inserted2 = await _settle(billing_events=replayed, request_id="later")
+        assert (inserted1, inserted2) == (True, False)
+        assert rec2.settlement_id == rec1.settlement_id
         assert len(referral_ledger.settlements) == 1
 
     @pytest.mark.asyncio
-    async def test_concurrent_settlements_issue_one_reward(self) -> None:
-        """10 concurrent calls with the same key settle exactly once."""
-        results = await asyncio.gather(
-            *(
-                referral_ledger.settle_referral_credit(
-                    referrer_id="alice",
-                    referee_id="bob",
-                    conversion_event_id="evt-concurrent",
-                    conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-                )
-                for _ in range(10)
-            )
-        )
-        # All return the same settlement_id.
-        ids = {r.settlement_id for r in results}
-        assert len(ids) == 1
-        # Exactly one record stored.
+    async def test_concurrent_settlements_issue_one_reward(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        results = await asyncio.gather(*(_settle() for _ in range(10)))
+        assert len({rec.settlement_id for rec, _ in results}) == 1
+        assert sum(inserted for _, inserted in results) == 1
         assert len(referral_ledger.settlements) == 1
 
     @pytest.mark.asyncio
-    async def test_different_events_settle_independently(self) -> None:
-        """Different conversion_event_ids produce distinct settlements."""
-        rec1 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-a",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
+    async def test_insert_once_not_the_lock_is_the_load_bearing_mechanism(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """>1 settlement id without insert-once; exactly one with it, lock removed."""
+
+        class _NoLock:
+            async def __aenter__(self) -> _NoLock:
+                return self
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+        monkeypatch.setattr(referral_ledger, "_get_lock", lambda key: _NoLock())
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy(yield_first=True))
+        real_put = referral_ledger.settlements.put_if_absent
+        data = referral_ledger.settlements._data
+
+        # Control: a ledger that writes unconditionally mints a new identity per caller.
+        monkeypatch.setattr(
+            referral_ledger.settlements,
+            "put_if_absent",
+            lambda key, doc: (data.__setitem__(key, doc), True)[1],
         )
-        rec2 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="carol",
-            conversion_event_id="evt-b",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert rec1.settlement_id != rec2.settlement_id
+        racy = await asyncio.gather(*(_settle() for _ in range(10)))
+        assert len({rec.settlement_id for rec, _ in racy}) > 1
+
+        referral_ledger.reset_ledger()
+        monkeypatch.setattr(referral_ledger.settlements, "put_if_absent", real_put)
+        guarded = await asyncio.gather(*(_settle() for _ in range(10)))
+        assert len({rec.settlement_id for rec, _ in guarded}) == 1
+
+    @pytest.mark.asyncio
+    async def test_restart_replay_returns_the_original_settlement(
+        self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
+    ) -> None:
+        """Durable backend's conflict decision, not the process cache, dedupes."""
+        backend = _FakePersisted()
+        _bind_stores(monkeypatch, backend, reload=False)
+        rec1, inserted1 = await _settle()
+        assert inserted1 is True
+
+        # Restart with a warm cache (initialize reloads rows) ...
+        _bind_stores(monkeypatch, backend, reload=True)
+        rec2, inserted2 = await _settle()
+        assert (rec2.settlement_id, inserted2) == (rec1.settlement_id, False)
+
+        # ... and a second process with a cold cache: only the backend decides.
+        _bind_stores(monkeypatch, backend, reload=False)
+        rec3, inserted3 = await _settle()
+        assert (rec3.settlement_id, inserted3) == (rec1.settlement_id, False)
+        rows = [raw for (store, _), raw in backend.rows.items() if store == "referral_settlements"]
+        assert len(rows) == 1
+
+    @pytest.mark.asyncio
+    async def test_non_conflict_safe_backend_fails_closed(
+        self, monkeypatch: pytest.MonkeyPatch, reward_policy: _FixedPolicy
+    ) -> None:
+        backend = _FakePersisted()
+        backend.put_raw_if_absent = None  # type: ignore[method-assign]  a backend that cannot decide conflicts
+        _bind_stores(monkeypatch, backend, reload=False)
+        with pytest.raises(RuntimeError, match="conflict-safe inserts"):
+            await _settle()
+        assert backend.rows == {}
+        assert len(referral_ledger.settlements) == 0
+
+
+class TestClientInfluencedIds:
+    """Slice AC3: client-influenced ids cannot suppress or duplicate a settlement."""
+
+    @pytest.mark.asyncio
+    async def test_same_qualifying_event_for_other_customers_never_suppresses_a_reward(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        alice_bob, _ = await _settle()
+        alice_carol, _ = await _settle(referee_id="carol")
+        assert alice_bob.charge_key != alice_carol.charge_key
+        assert alice_bob.settlement_id != alice_carol.settlement_id
         assert len(referral_ledger.settlements) == 2
 
     @pytest.mark.asyncio
-    async def test_same_event_different_referrers_settle_independently(self) -> None:
-        """Same event ID but different referrers = distinct idempotency keys."""
-        rec1 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="dave",
-            conversion_event_id="evt-shared",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        rec2 = await referral_ledger.settle_referral_credit(
-            referrer_id="bob",
-            referee_id="dave",
-            conversion_event_id="evt-shared",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert rec1.settlement_id != rec2.settlement_id
-        assert rec1.idempotency_key != rec2.idempotency_key
+    async def test_request_id_is_audit_correlation_only(self, reward_policy: _FixedPolicy) -> None:
+        rec1, inserted1 = await _settle(request_id="req-A")
+        rec2, inserted2 = await _settle(request_id="req-B")
+        assert (inserted1, inserted2) == (True, False)
+        assert rec2.settlement_id == rec1.settlement_id
+        assert rec2.request_id == "req-A"  # the original record is returned unchanged
 
     @pytest.mark.asyncio
-    async def test_idempotency_key_survives_delimiter_in_identifiers(self) -> None:
-        """Distinct pairs that join to the same naive string stay distinct.
+    async def test_second_referrer_for_the_same_customer_is_refused(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        await _settle()
+        with pytest.raises(referral_ledger.AlreadyRewardedError, match="bob"):
+            await _settle(referrer_id="carol")
+        assert referral_ledger.get_balance("carol").settled_count == 0
 
-        Regression for the delimiter-collision review finding: the key is
-        length-prefixed, so ``('alice:team', 'evt-1')`` and
-        ``('alice', 'team:evt-1')`` produce different keys and independent
-        settlements instead of the second pair silently receiving the
-        first pair's settlement record.
-        """
-        rec1 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice:team",
-            referee_id="bob",
-            conversion_event_id="evt-1",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        rec2 = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="carol",
-            conversion_event_id="team:evt-1",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert rec1.idempotency_key == "ref-settle:10:alice:team:evt-1"
-        assert rec2.idempotency_key == "ref-settle:5:alice:team:evt-1"
-        assert rec1.idempotency_key != rec2.idempotency_key
-        assert rec1.referrer_id == "alice:team"
-        assert rec2.referrer_id == "alice"
-        assert len(referral_ledger.settlements) == 2
-        assert referral_ledger.get_balance("alice").settled_count == 1
-        assert referral_ledger.get_balance("alice:team").settled_count == 1
+    @pytest.mark.asyncio
+    async def test_one_customer_earns_once_across_distinct_qualifying_events(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        await _settle()
+        later = [_settled("p2", period_start=MONTH_END, period_end=MONTH_END + timedelta(days=30))]
+        with pytest.raises(referral_ledger.AlreadyRewardedError):
+            await _settle(billing_events=later, evaluated_at=MONTH_END + timedelta(days=30))
+        assert len(referral_ledger.settlements) == 1
+
+    def test_charge_key_components_do_not_collide_on_delimiters(self) -> None:
+        k1 = referral_ledger.charge_key_for("alice:team", "bob", "p1")
+        k2 = referral_ledger.charge_key_for("alice", "team:bob", "p1")
+        k3 = referral_ledger.charge_key_for("alice", "team", "bob:p1")
+        assert len({k1, k2, k3}) == 3
+
+    @pytest.mark.asyncio
+    async def test_self_referral_is_refused_before_any_store_is_touched(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        with pytest.raises(referral_ledger.SelfReferralError):
+            await _settle(referee_id="alice")
+        assert len(referral_ledger.settlements) == 0
+        assert len(referral_ledger._referee_claims) == 0
+        assert reward_policy.calls == []
 
 
 # --------------------------------------------------------------------------- #
-# AC2: Refund / chargeback reversal reconciles
+# Eligibility: only full-month paid conversions (B6 contract)
+# --------------------------------------------------------------------------- #
+
+
+class TestEligibility:
+    @pytest.mark.asyncio
+    async def test_initial_payment_alone_never_qualifies(self, reward_policy: _FixedPolicy) -> None:
+        with pytest.raises(referral_ledger.NotQualifiedError) as excinfo:
+            await _settle(evaluated_at=MONTH_END - timedelta(seconds=1))
+        assert excinfo.value.qualification.reasons == ("qualifying_month_not_complete",)
+        assert len(referral_ledger.settlements) == 0
+
+    @pytest.mark.asyncio
+    async def test_revoked_qualification_is_refused(self, reward_policy: _FixedPolicy) -> None:
+        events = [*QUALIFIED_EVENTS, _chargeback("cb-1", MONTH_END + timedelta(days=5))]
+        with pytest.raises(referral_ledger.NotQualifiedError, match="revoked") as excinfo:
+            await _settle(billing_events=events, evaluated_at=MONTH_END + timedelta(days=10))
+        assert excinfo.value.qualification.month_completed is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("label", "events"),
+        [
+            (
+                "reversed_before_completion",
+                [*QUALIFIED_EVENTS, _chargeback("cb-1", T0 + timedelta(days=10))],
+            ),
+            ("terminated_early", [*QUALIFIED_EVENTS, _terminated("tm", T0 + timedelta(days=10))]),
+            (
+                "trial_only",
+                [BillingEvent(event_id="t", kind="trial_started", occurred_at=T0)],
+            ),
+            ("fully_discounted", [_settled(amount=0)]),
+        ],
+    )
+    async def test_ineligible_conversions_are_refused(
+        self, reward_policy: _FixedPolicy, label: str, events: list[BillingEvent]
+    ) -> None:
+        with pytest.raises(referral_ledger.NotQualifiedError):
+            await _settle(billing_events=events, evaluated_at=MONTH_END + timedelta(days=10))
+        assert len(referral_ledger.settlements) == 0, label
+
+    def test_caller_cannot_assert_a_verdict_or_tier(self) -> None:
+        from routes.referrals import SettleRequest
+
+        assert not {"conversion_tier", "qualifies", "verdict", "qualified", "tier"} & set(
+            SettleRequest.model_fields
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Reward policy: no engine code computes a dollar amount (ADR-120826-5aba)
+# --------------------------------------------------------------------------- #
+
+
+class TestRewardPolicy:
+    @pytest.mark.asyncio
+    async def test_unconfigured_policy_fails_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", None)
+        with pytest.raises(referral_ledger.RewardPolicyUnconfiguredError):
+            await _settle()
+        assert len(referral_ledger.settlements) == 0
+
+    @pytest.mark.asyncio
+    async def test_zero_credit_is_a_forfeiture_not_a_settlement(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy(minor=0))
+        with pytest.raises(referral_ledger.RewardNotPayableError, match="forfeited"):
+            await _settle()
+        assert len(referral_ledger.settlements) == 0
+
+    @pytest.mark.asyncio
+    async def test_amount_comes_from_the_policy_not_from_code(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", _FixedPolicy(4321, "EUR"))
+        rec, _ = await _settle()
+        assert (rec.credit_minor, rec.currency) == (4321, "EUR")
+
+    def test_no_reward_amount_is_banked_in_production_code(self) -> None:
+        """No money-named assignment or keyword carries a numeric literal.
+
+        ADR-120826-5aba / epic-2704 slice 1: reward amounts are decision-record
+        territory; the ledger resolves them through the policy port only.
+        """
+        import models.referral as models_module
+
+        money = ("credit", "reward", "amount", "minor", "price", "payout", "tier", "policy")
+        for module in (referral_ledger, models_module):
+            tree = ast.parse(Path(inspect.getsourcefile(module)).read_text(encoding="utf-8"))
+            parents = {
+                child: node for node in ast.walk(tree) for child in ast.iter_child_nodes(node)
+            }
+            for node in ast.walk(tree):
+                if not (
+                    isinstance(node, ast.Constant)
+                    and isinstance(node.value, (int, float))
+                    and not isinstance(node.value, bool)
+                    and node.value != 0  # zero is the empty sum, not a banked amount
+                ):
+                    continue
+                parent = parents.get(node)
+                named = ""
+                if isinstance(parent, (ast.Assign, ast.AnnAssign)) and parent.value is node:
+                    targets = parent.targets if isinstance(parent, ast.Assign) else [parent.target]
+                    named = " ".join(ast.unparse(t) for t in targets)
+                elif isinstance(parent, ast.Dict) and node in parent.values:
+                    named = " ".join(k.unparse() if k is not None else "" for k in parent.keys)
+                elif isinstance(parent, ast.keyword) and parent.value is node:
+                    named = parent.arg
+                if named and any(m in named.lower() for m in money):
+                    raise AssertionError(
+                        f"money-named numeric literal banked in {module.__name__}: "
+                        f"line {node.lineno} ({named} = {node.value!r})"
+                    )
+        assert not hasattr(referral_ledger, "CREDIT_POLICY")
+
+
+# --------------------------------------------------------------------------- #
+# Immutability
+# --------------------------------------------------------------------------- #
+
+
+class TestImmutability:
+    @pytest.mark.asyncio
+    async def test_settlement_record_is_frozen(self, reward_policy: _FixedPolicy) -> None:
+        rec, _ = await _settle()
+        with pytest.raises(Exception, match="frozen"):
+            rec.credit_minor = 9999  # type: ignore[misc]
+
+    @pytest.mark.asyncio
+    async def test_evidence_is_a_copy_not_the_stored_mapping(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        caller_dict = {"paid": True}
+        rec, _ = await _settle(evidence=caller_dict)
+        caller_dict["paid"] = False  # the caller's dict is not the record's
+        rec.evidence()["paid"] = False  # a read returns a fresh copy
+        stored = referral_ledger.get_settlement(rec.charge_key)
+        assert stored is not None and stored.evidence() == {"paid": True}
+
+
+# --------------------------------------------------------------------------- #
+# AC2: Reversal reconciliation
 # --------------------------------------------------------------------------- #
 
 
 class TestReversalReconciliation:
-    """Refund/chargeback creates a reversal; original settlement is preserved."""
-
     @pytest.mark.asyncio
-    async def test_reversal_debits_balance(self) -> None:
-        rec = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-rev",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
+    async def test_reversal_debits_the_full_credited_amount(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        rec, _ = await _settle()
+        rev, inserted = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="chargeback"
         )
-        rev = await referral_ledger.reverse_settlement(
-            settlement_id=rec.settlement_id,
-            reason="refund",
-        )
-        assert rev.credit_amount == rec.credit_amount
-        assert rev.referrer_id == "alice"
-
+        assert inserted is True
+        assert (rev.credit_minor, rev.currency) == (rec.credit_minor, rec.currency)
         bal = referral_ledger.get_balance("alice")
-        assert bal.total_reversed == rec.credit_amount
-        assert bal.net_balance == 0.0
+        assert (bal.total_settled_minor, bal.total_reversed_minor, bal.net_minor) == (
+            1250,
+            1250,
+            0,
+        )
 
     @pytest.mark.asyncio
-    async def test_reversal_preserves_original_settlement(self) -> None:
-        """The settlement row stays in the log; reversal is append-only."""
-        rec = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-audit",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
+    async def test_reversal_preserves_the_original_settlement_row(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        rec, _ = await _settle()
         await referral_ledger.reverse_settlement(
-            settlement_id=rec.settlement_id,
-            reason="chargeback",
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
         )
-        # Settlement still exists.
-        stored = referral_ledger.get_settlement(rec.idempotency_key)
+        stored = referral_ledger.get_settlement(rec.charge_key)
         assert stored is not None
-        assert stored.status == SettlementStatus.REVERSED
-        # Reversal is a separate record.
+        assert stored.status == referral_ledger.SettlementStatus.REVERSED
+        assert (stored.settlement_id, stored.credit_minor, stored.settled_at) == (
+            rec.settlement_id,
+            rec.credit_minor,
+            rec.settled_at,
+        )
         revs = referral_ledger.get_reversals_for_settlement(rec.settlement_id)
-        assert len(revs) == 1
-        assert revs[0].reason == "chargeback"
+        assert [r.reason for r in revs] == ["refund"]
 
     @pytest.mark.asyncio
-    async def test_double_reversal_raises(self) -> None:
-        """Reversing an already-reversed settlement is rejected."""
-        rec = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-dbl",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
+    async def test_replayed_reversal_event_returns_the_original_receipt(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
+        rec, _ = await _settle()
+        rev1, inserted1 = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
         )
+        rev2, inserted2 = await referral_ledger.reverse_settlement(
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
+        )
+        assert (inserted1, inserted2) == (True, False)
+        assert rev2.reversal_id == rev1.reversal_id
+        assert len(referral_ledger.reversals) == 1
+
+    @pytest.mark.asyncio
+    async def test_a_different_reversal_event_is_refused(self, reward_policy: _FixedPolicy) -> None:
+        rec, _ = await _settle()
         await referral_ledger.reverse_settlement(
-            settlement_id=rec.settlement_id,
-            reason="refund",
+            settlement_id=rec.settlement_id, reversal_event_id="cb-1", reason="refund"
         )
-        with pytest.raises(ValueError, match="already fully reversed"):
+        with pytest.raises(referral_ledger.DuplicateReversalError):
             await referral_ledger.reverse_settlement(
-                settlement_id=rec.settlement_id,
-                reason="chargeback",
+                settlement_id=rec.settlement_id, reversal_event_id="cb-2", reason="chargeback"
             )
+        assert len(referral_ledger.reversals) == 1
 
     @pytest.mark.asyncio
-    async def test_reversal_nonexistent_settlement_raises(self) -> None:
-        with pytest.raises(KeyError, match="not found"):
+    async def test_unknown_settlement_raises(self) -> None:
+        with pytest.raises(referral_ledger.SettlementNotFoundError):
             await referral_ledger.reverse_settlement(
-                settlement_id="nonexistent-id",
-                reason="fraud",
+                settlement_id="does-not-exist", reversal_event_id="cb-1", reason="refund"
             )
 
 
 # --------------------------------------------------------------------------- #
-# AC3: Balances and lifetime progression follow ratified policy
+# AC3: Derived balances; lifetime progression awaits D3 (#2710)
 # --------------------------------------------------------------------------- #
 
 
-class TestBalanceProgression:
-    """Derived balances are computed from settlement + reversal logs."""
-
+class TestBalances:
     @pytest.mark.asyncio
-    async def test_empty_balance(self) -> None:
-        bal = referral_ledger.get_balance("nobody")
-        assert bal.net_balance == 0.0
-        assert bal.settled_count == 0
-        assert bal.lifetime_credits == 0.0
-
-    @pytest.mark.asyncio
-    async def test_balance_increments_with_settlements(self) -> None:
-        expected_credit = referral_ledger.CREDIT_POLICY[ReferralConversionTier.FULL_MONTH_PAID]
+    async def test_balance_is_derived_from_the_logs(self, reward_policy: _FixedPolicy) -> None:
         for i in range(3):
-            await referral_ledger.settle_referral_credit(
-                referrer_id="alice",
-                referee_id=f"user-{i}",
-                conversion_event_id=f"evt-{i}",
-                conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-            )
+            await _settle(referee_id=f"cust-{i}", billing_events=[_settled(f"p{i}")])
         bal = referral_ledger.get_balance("alice")
-        assert bal.settled_count == 3
-        assert bal.total_settled == 3 * expected_credit
-        assert bal.net_balance == 3 * expected_credit
-        assert bal.lifetime_credits == 3 * expected_credit
+        assert (bal.settled_count, bal.total_settled_minor, bal.net_minor) == (3, 3750, 3750)
+        # Nothing but charge_key-keyed settlement rows exist; no stored balance.
+        assert all(doc.get("charge_key") for doc in referral_ledger.settlements.values())
 
     @pytest.mark.asyncio
-    async def test_lifetime_credits_never_decrease_on_reversal(self) -> None:
-        """Lifetime credits are cumulative settled; reversals affect net only."""
-        rec = await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-life",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="carol",
-            conversion_event_id="evt-life2",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        bal_before = referral_ledger.get_balance("alice")
-        assert bal_before.lifetime_credits == 2 * rec.credit_amount
-
+    async def test_reversal_changes_net_not_gross(self, reward_policy: _FixedPolicy) -> None:
+        await _settle()
+        rec2, _ = await _settle(referee_id="carol", billing_events=[_settled("p2")])
         await referral_ledger.reverse_settlement(
-            settlement_id=rec.settlement_id,
-            reason="refund",
+            settlement_id=rec2.settlement_id, reversal_event_id="cb-1", reason="refund"
         )
-        bal_after = referral_ledger.get_balance("alice")
-        # lifetime_credits stays at 2x (cumulative settled, never decreases).
-        assert bal_after.lifetime_credits == 2 * rec.credit_amount
-        # But net_balance reflects the reversal.
-        assert bal_after.net_balance == rec.credit_amount
-        assert bal_after.reversed_count == 1
+        bal = referral_ledger.get_balance("alice")
+        assert (bal.total_settled_minor, bal.total_reversed_minor, bal.net_minor) == (
+            2500,
+            1250,
+            1250,
+        )
 
     @pytest.mark.asyncio
-    async def test_balance_isolated_per_referrer(self) -> None:
-        """One referrer's settlements don't affect another's balance."""
-        await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-alice",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        await referral_ledger.settle_referral_credit(
-            referrer_id="carol",
-            referee_id="dave",
-            conversion_event_id="evt-carol",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        bal_alice = referral_ledger.get_balance("alice")
-        bal_carol = referral_ledger.get_balance("carol")
-        assert bal_alice.settled_count == 1
-        assert bal_carol.settled_count == 1
-        # Neither balance sees the other's credit.
-        credit = referral_ledger.CREDIT_POLICY[ReferralConversionTier.FULL_MONTH_PAID]
-        assert bal_alice.net_balance == credit
-        assert bal_carol.net_balance == credit
+    async def test_balance_isolated_per_referrer(self, reward_policy: _FixedPolicy) -> None:
+        await _settle()
+        await _settle(referrer_id="carol", referee_id="dave", billing_events=[_settled("p2")])
+        assert referral_ledger.get_balance("alice").net_minor == 1250
+        assert referral_ledger.get_balance("carol").net_minor == 1250
+
+    def test_no_lifetime_progression_is_asserted_while_d3_is_open(self) -> None:
+        import models.referral as models_module
+
+        fields = set(models_module.ReferralBalance.model_fields)
+        assert not {"lifetime_credits", "tier", "lifetime_tier"} & fields
 
 
 # --------------------------------------------------------------------------- #
@@ -318,252 +573,219 @@ class TestBalanceProgression:
 
 
 class TestProviderQuotaSeparation:
-    """The referral ledger never touches the provider quota / spend panel."""
-
-    @pytest.mark.asyncio
-    async def test_referral_ledger_does_not_import_provider_usage(self) -> None:
-        """referral_ledger module has no import dependency on provider_usage."""
-        import ast
-
-        import services.referral_ledger as rl
-
-        # Parse the module AST and verify no import statement references
-        # provider_usage or httpx (LiteLLM proxy client). Docstring mentions
-        # are fine — the constraint is on the dependency graph, not prose.
-        source_file = rl.__file__
-        assert source_file is not None
-        with open(source_file) as f:
-            source = f.read()
-        tree = ast.parse(source)
-        imported_names: list[str] = []
-        for node in ast.walk(tree):
+    def test_referral_ledger_does_not_import_provider_usage(self) -> None:
+        source = Path(inspect.getsourcefile(referral_ledger)).read_text(encoding="utf-8")
+        imported: list[str] = []
+        for node in ast.walk(ast.parse(source)):
             if isinstance(node, ast.Import):
-                for alias in node.names:
-                    imported_names.append(alias.name)
+                imported += [alias.name for alias in node.names]
             elif isinstance(node, ast.ImportFrom) and node.module:
-                imported_names.append(node.module)
-        for name in imported_names:
-            assert "provider_usage" not in name, f"referral_ledger imports provider_usage: {name}"
-            assert "httpx" not in name, f"referral_ledger imports httpx: {name}"
+                imported.append(node.module)
+        for name in imported:
+            assert "provider_usage" not in name and "httpx" not in name, name
 
     @pytest.mark.asyncio
-    async def test_settlement_does_not_modify_quota_stores(self) -> None:
-        """Settling a referral credit leaves provider/quota state untouched."""
+    async def test_settlement_leaves_quota_state_untouched(
+        self, reward_policy: _FixedPolicy
+    ) -> None:
         from services import provider_usage
 
-        # Provider panel has its own state path (HTTP calls to LiteLLM).
-        # Verify no shared mutable state between the two modules.
-        before_keys = set(referral_ledger.settlements.keys())
-        await referral_ledger.settle_referral_credit(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-quota-check",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        # Provider panel function still works independently (no side effects).
-        # We just verify the referral settlement went to the referral store.
-        after_keys = set(referral_ledger.settlements.keys())
-        assert len(after_keys - before_keys) == 1
-        # provider_usage has no concept of referral settlements.
+        before = {k: dict(v) for k, v in provider_usage.__dict__.items() if isinstance(v, dict)}
+        await _settle()
+        after = {k: dict(v) for k, v in provider_usage.__dict__.items() if isinstance(v, dict)}
+        assert before == after
         assert not hasattr(provider_usage, "settlements")
-        assert not hasattr(provider_usage, "referral")
 
 
 # --------------------------------------------------------------------------- #
-# AC5: Cross-repo conformance — commercial logic outside core graph runtime
+# AC5: Cross-repo conformance
 # --------------------------------------------------------------------------- #
+
+
+CORE_ROOT = Path(evaluate_referral_qualification.__code__.co_filename).parents[1]
 
 
 class TestCrossRepoConformance:
-    """Commercial referral logic must not live in core graph runtime."""
+    def test_adapter_consumes_the_core_qualification_contract(self) -> None:
+        # Same fold object as the B6 contract: the ledger re-derives, never trusts.
+        assert referral_ledger.evaluate_referral_qualification is evaluate_referral_qualification
+        assert {"charge_key", "request_id"} <= set(SettlementRecord.model_fields)  # ADR-100826-c0e1
 
-    def test_no_referral_code_in_maistro_core(self) -> None:
-        """maistro-core has no referral settlement logic."""
-        import maistro
+    def test_core_graph_runtime_contains_no_settlement_logic(self) -> None:
+        forbidden = ("settle_referral", "reverse_settlement", "referral_ledger", "reward_resolver")
+        for path in sorted(CORE_ROOT.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    name = node.name.lower()
+                    assert not any(f in name for f in forbidden), f"{path}: {node.name}"
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    assert not node.module.startswith(("services", "routes", "hive")), path
+            if path.parent.name != "referral":
+                text = path.read_text(encoding="utf-8")
+                assert "referral_ledger" not in text, path
 
-        core_path = maistro.__path__[0]
-        # No referral module should exist in the core package.
-        import os
-
-        for root, _dirs, files in os.walk(core_path):
-            for fname in files:
-                if fname == "__pycache__":
-                    continue
-                fpath = os.path.join(root, fname)
-                if fname.endswith(".py"):
-                    with open(fpath) as f:
-                        content = f.read()
-                    # Core may mention "referral" in comments but must not
-                    # define settlement or credit-award logic.
-                    assert "settle_referral_credit" not in content, (
-                        f"referral settlement logic found in core: {fpath}"
-                    )
-                    assert "referral_ledger" not in content, (
-                        f"referral_ledger import found in core: {fpath}"
-                    )
-
-    def test_settlement_module_is_in_hive_conductor(self) -> None:
-        """The settlement service lives in hive-conductor, not maistro-core."""
-        import services.referral_ledger as rl
-
-        assert "hive-conductor" in rl.__file__ or "packages" in rl.__file__
+    def test_core_qualification_module_is_an_evaluator_not_a_ledger(self) -> None:
+        qualification_dir = CORE_ROOT / "referral"
+        for path in sorted(qualification_dir.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                    assert not any(
+                        f in node.name.lower()
+                        for f in ("settle_referral", "reverse_", "ledger", "reward")
+                    ), f"{path}: {node.name}"
 
 
 # --------------------------------------------------------------------------- #
-# Route-level tests (via TestClient)
+# Route-level tests
 # --------------------------------------------------------------------------- #
+
+
+def _event_json(event_id: str = "p1") -> dict[str, Any]:
+    return {
+        "event_id": event_id,
+        "kind": "payment_settled",
+        "occurred_at": T0.isoformat(),
+        "payment_id": f"pay-{event_id}",
+        "period_start": T0.isoformat(),
+        "period_end": MONTH_END.isoformat(),
+        "amount_paid_minor": 999,
+        "currency": "USD",
+    }
+
+
+def _settle_body(referrer: str = "alice", referee: str = "bob", **extra: Any) -> dict[str, Any]:
+    return {
+        "referrer_id": referrer,
+        "referee_id": referee,
+        "billing_events": [_event_json()],
+        **extra,
+    }
 
 
 class TestReferralRoutes:
-    """HTTP endpoints for the referral settlement API.
+    """Mutations are billing.write (``test_scope_coverage.py`` proves refusal);
+    reads are owner-or-operator."""
 
-    Settlement and reversal are the authoritative commercial mutations, so
-    they carry the ``billing.write`` scope (``PROTECTED_OPS``): positive-path
-    tests drive them as the admin/billing operator (``admin_client``) and
-    ``tests/test_scope_coverage.py`` proves a zero-permission daily account
-    is refused. The balance and settlement-history GETs are
-    authenticated-only reads, exercised with ``authed_client``.
-    """
-
-    def test_settle_endpoint(self, admin_client) -> None:
-        r = admin_client.post(
-            "/v1/referrals/settle",
-            json={
-                "referrer_id": "alice",
-                "referee_id": "bob",
-                "conversion_event_id": "evt-route-1",
-                "conversion_tier": "full_month_paid",
-            },
-        )
-        assert r.status_code == 200
+    def test_settle_endpoint(self, admin_client, reward_policy: _FixedPolicy) -> None:
+        r = admin_client.post("/v1/referrals/settle", json=_settle_body(request_id="req-1"))
+        assert r.status_code == 200, r.text
         body = r.json()
         assert body["status"] == "settled"
-        assert body["credit_amount"] > 0
+        assert (body["credit_minor"], body["currency"]) == (1250, "USD")
+        assert body["charge_key"] == "ref-settle:5:alice:3:bob:p1"
         assert body["is_duplicate"] is False
 
-    def test_settle_idempotent_via_route(self, admin_client) -> None:
-        payload = {
-            "referrer_id": "alice",
-            "referee_id": "bob",
-            "conversion_event_id": "evt-route-dup",
-            "conversion_tier": "full_month_paid",
-        }
-        r1 = admin_client.post("/v1/referrals/settle", json=payload)
-        r2 = admin_client.post("/v1/referrals/settle", json=payload)
-        assert r1.status_code == 200
-        assert r2.status_code == 200
+    def test_settle_replay_via_route(self, admin_client, reward_policy: _FixedPolicy) -> None:
+        r1 = admin_client.post("/v1/referrals/settle", json=_settle_body())
+        r2 = admin_client.post("/v1/referrals/settle", json=_settle_body())
+        assert (r1.status_code, r2.status_code) == (200, 200)
         assert r1.json()["settlement_id"] == r2.json()["settlement_id"]
-        assert r2.json()["is_duplicate"] is True
+        assert (r1.json()["is_duplicate"], r2.json()["is_duplicate"]) == (False, True)
 
-    def test_reverse_endpoint(self, admin_client) -> None:
-        settle_r = admin_client.post(
-            "/v1/referrals/settle",
-            json={
-                "referrer_id": "alice",
-                "referee_id": "bob",
-                "conversion_event_id": "evt-rev-route",
-                "conversion_tier": "full_month_paid",
-            },
+    def test_settle_unqualified_returns_409(
+        self, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        # The route evaluates as-of now: a month that has not elapsed yet.
+        started = datetime.now(UTC) - timedelta(days=1)
+        body = _settle_body()
+        body["billing_events"][0].update(
+            {
+                "occurred_at": started.isoformat(),
+                "period_start": started.isoformat(),
+                "period_end": (started + timedelta(days=30)).isoformat(),
+            }
         )
-        settlement_id = settle_r.json()["settlement_id"]
+        r = admin_client.post("/v1/referrals/settle", json=body)
+        assert r.status_code == 409
+        assert "not qualified" in r.json()["detail"]
 
-        rev_r = admin_client.post(
+    def test_settle_self_referral_returns_422(
+        self, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        r = admin_client.post("/v1/referrals/settle", json=_settle_body(referee="alice"))
+        assert r.status_code == 422
+
+    def test_settle_with_naive_datetime_returns_422(
+        self, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        body = _settle_body()
+        body["billing_events"][0]["occurred_at"] = "2026-03-15T12:00:00"  # no timezone
+        r = admin_client.post("/v1/referrals/settle", json=body)
+        assert r.status_code == 422
+
+    def test_settle_without_reward_policy_returns_503(
+        self, admin_client, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(referral_ledger, "_reward_resolver", None)
+        r = admin_client.post("/v1/referrals/settle", json=_settle_body())
+        assert r.status_code == 503
+        assert len(referral_ledger.settlements) == 0
+
+    def test_reverse_endpoint_and_replay(self, admin_client, reward_policy: _FixedPolicy) -> None:
+        settlement_id = admin_client.post("/v1/referrals/settle", json=_settle_body()).json()[
+            "settlement_id"
+        ]
+        body = {"settlement_id": settlement_id, "reversal_event_id": "cb-1", "reason": "refund"}
+        r1 = admin_client.post("/v1/referrals/reverse", json=body)
+        r2 = admin_client.post("/v1/referrals/reverse", json=body)
+        assert (r1.status_code, r2.status_code) == (200, 200)
+        assert r1.json()["reversal_id"] == r2.json()["reversal_id"]
+        assert (r1.json()["is_duplicate"], r2.json()["is_duplicate"]) == (False, True)
+        assert r1.json()["credit_minor"] == 1250
+
+    def test_reverse_with_a_second_event_returns_409(
+        self, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        settlement_id = admin_client.post("/v1/referrals/settle", json=_settle_body()).json()[
+            "settlement_id"
+        ]
+        admin_client.post(
+            "/v1/referrals/reverse",
+            json={"settlement_id": settlement_id, "reversal_event_id": "cb-1", "reason": "refund"},
+        )
+        r = admin_client.post(
             "/v1/referrals/reverse",
             json={
                 "settlement_id": settlement_id,
-                "reason": "refund",
+                "reversal_event_id": "cb-2",
+                "reason": "chargeback",
             },
         )
-        assert rev_r.status_code == 200
-        assert rev_r.json()["reason"] == "refund"
+        assert r.status_code == 409
 
-    def test_reverse_nonexistent_returns_404(self, admin_client) -> None:
+    def test_reverse_unknown_settlement_returns_404(self, admin_client) -> None:
         r = admin_client.post(
             "/v1/referrals/reverse",
-            json={
-                "settlement_id": "does-not-exist",
-                "reason": "refund",
-            },
+            json={"settlement_id": "nope", "reversal_event_id": "cb-1", "reason": "refund"},
         )
         assert r.status_code == 404
 
-    def test_balance_endpoint(self, authed_client, admin_client) -> None:
-        # Settle two credits first (billing operator writes the ledger).
-        for i in range(2):
-            admin_client.post(
-                "/v1/referrals/settle",
-                json={
-                    "referrer_id": "bal-user",
-                    "referee_id": f"ref-{i}",
-                    "conversion_event_id": f"evt-bal-{i}",
-                    "conversion_tier": "full_month_paid",
-                },
-            )
-        r = authed_client.get("/v1/referrals/balance/bal-user")
+    def test_owner_reads_own_balance_and_history(
+        self, authed_client, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        # The zero-permission session is principal "user" (conftest).
+        admin_client.post("/v1/referrals/settle", json=_settle_body(referrer="user"))
+        bal = authed_client.get("/v1/referrals/balance/user")
+        hist = authed_client.get("/v1/referrals/settlements/user")
+        assert (bal.status_code, hist.status_code) == (200, 200)
+        assert bal.json()["net_minor"] == 1250
+        assert [s["referee_id"] for s in hist.json()["settlements"]] == ["bob"]
+
+    def test_other_principals_balance_is_forbidden(
+        self, authed_client, admin_client, reward_policy: _FixedPolicy
+    ) -> None:
+        admin_client.post("/v1/referrals/settle", json=_settle_body(referrer="alice"))
+        assert authed_client.get("/v1/referrals/balance/alice").status_code == 403
+        assert authed_client.get("/v1/referrals/settlements/alice").status_code == 403
+
+    def test_operator_reads_any_balance(self, admin_client, reward_policy: _FixedPolicy) -> None:
+        admin_client.post("/v1/referrals/settle", json=_settle_body(referrer="alice"))
+        assert admin_client.get("/v1/referrals/balance/alice").status_code == 200
+        assert admin_client.get("/v1/referrals/settlements/alice").status_code == 200
+
+    def test_empty_owner_balance(self, authed_client) -> None:
+        r = authed_client.get("/v1/referrals/balance/user")
         assert r.status_code == 200
-        body = r.json()
-        assert body["settled_count"] == 2
-        assert body["net_balance"] > 0
-        assert body["lifetime_credits"] == body["total_settled"]
-
-    def test_balance_empty_user(self, authed_client) -> None:
-        r = authed_client.get("/v1/referrals/balance/nobody")
-        assert r.status_code == 200
-        body = r.json()
-        assert body["net_balance"] == 0.0
-        assert body["settled_count"] == 0
-
-    def test_settlements_list_endpoint(self, authed_client, admin_client) -> None:
-        admin_client.post(
-            "/v1/referrals/settle",
-            json={
-                "referrer_id": "list-user",
-                "referee_id": "ref-1",
-                "conversion_event_id": "evt-list-1",
-                "conversion_tier": "full_month_paid",
-            },
-        )
-        r = authed_client.get("/v1/referrals/settlements/list-user")
-        assert r.status_code == 200
-        body = r.json()
-        assert len(body["settlements"]) == 1
-        assert body["settlements"][0]["conversion_event_id"] == "evt-list-1"
-
-
-# --------------------------------------------------------------------------- #
-# Attribution tests
-# --------------------------------------------------------------------------- #
-
-
-class TestAttribution:
-    def test_record_attribution_is_idempotent(self) -> None:
-        attr1 = referral_ledger.record_attribution(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-attr-1",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        attr2 = referral_ledger.record_attribution(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-attr-1",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert attr1.attribution_id == attr2.attribution_id
-        assert len(referral_ledger.attributions) == 1
-
-    def test_different_events_create_separate_attributions(self) -> None:
-        attr1 = referral_ledger.record_attribution(
-            referrer_id="alice",
-            referee_id="bob",
-            conversion_event_id="evt-attr-a",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        attr2 = referral_ledger.record_attribution(
-            referrer_id="alice",
-            referee_id="carol",
-            conversion_event_id="evt-attr-b",
-            conversion_tier=ReferralConversionTier.FULL_MONTH_PAID,
-        )
-        assert attr1.attribution_id != attr2.attribution_id
-        assert len(referral_ledger.attributions) == 2
+        assert r.json()["net_minor"] == 0 and r.json()["settled_count"] == 0
