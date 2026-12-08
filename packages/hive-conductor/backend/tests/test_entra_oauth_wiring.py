@@ -7,6 +7,7 @@ import pytest
 from services.entra_oauth import ProductIdTokenVerifier, entra_tenant_from_provider_config
 
 from maistro.auth.entra import build_entra_provider_config
+from maistro.auth.google import build_google_provider_config
 from maistro.auth.oauth import OAuthProviderConfig, OAuthTokenValidationError
 
 TENANT = "11111111-2222-3333-4444-555555555555"
@@ -148,3 +149,83 @@ async def test_entra_wrong_tid_is_denied_after_generic_crypto_verification() -> 
             await verifier.verify("token", _entra(), http, "nonce")
 
     assert generic.calls == ["entra"]
+
+
+# --- Google dispatch (#2706) -------------------------------------------------
+#
+# The hosted-domain mapping is the dispatch authority for the Google
+# specialization, exactly as the config is for Entra's tenant. Google's issuer
+# is one constant for every Workspace, so `hd` is a deployment's only
+# permitted-tenant control; a flagged provider that fell through to the generic
+# verifier would lose it silently.
+
+GOOGLE_ISSUER = "https://accounts.google.com"
+GOOGLE_SUB = "google-sub-1234567890"
+
+
+def _google(name: str = "google") -> OAuthProviderConfig:
+    return build_google_provider_config(client_id=CLIENT, name=name)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("provider_name", ["google", "googlecorp", "workspace-idp"])
+async def test_flagged_google_provider_dispatches_by_mapping_not_by_name(
+    provider_name: str,
+) -> None:
+    generic = StubVerifier({"sub": GOOGLE_SUB, "iss": GOOGLE_ISSUER, "hd": "other.example"})
+    verifier = ProductIdTokenVerifier(
+        generic=generic, google_allowed_hosted_domains={provider_name: "corp.example"}
+    )
+
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(OAuthTokenValidationError, match="hosted domain is not admitted"):
+            await verifier.verify("token", _google(provider_name), http, "nonce")
+
+    # Crypto verification ran first (delegate is always consulted), then the
+    # Google admission refused the foreign hosted domain.
+    assert generic.calls == [provider_name]
+
+
+@pytest.mark.asyncio
+async def test_flagged_google_provider_normalizes_iss_sub_under_any_name() -> None:
+    generic = StubVerifier(
+        {"sub": GOOGLE_SUB, "iss": GOOGLE_ISSUER, "hd": "corp.example", "email": "p@corp.example"}
+    )
+    verifier = ProductIdTokenVerifier(
+        generic=generic, google_allowed_hosted_domains={"googlecorp": "corp.example"}
+    )
+
+    async with httpx.AsyncClient() as http:
+        claims = await verifier.verify("token", _google("googlecorp"), http, "nonce")
+
+    assert claims["sub"] == f"{GOOGLE_ISSUER}|{GOOGLE_SUB}"
+    assert claims["email"] == "p@corp.example"
+    assert generic.calls == ["googlecorp"]
+
+
+@pytest.mark.asyncio
+async def test_unmapped_provider_named_google_is_not_google_specialized() -> None:
+    """The name alone selects nothing: without a mapping entry the generic
+    verifier's claims pass through untouched (no re-keying of an existing
+    generic ``google`` provider's already-linked subjects)."""
+    generic = StubVerifier({"sub": "generic-subject", "iss": "https://idp.example"})
+    verifier = ProductIdTokenVerifier(generic=generic)
+
+    async with httpx.AsyncClient() as http:
+        claims = await verifier.verify("token", _google("google"), http, "nonce")
+
+    assert generic.calls == ["google"]
+    assert claims["sub"] == "generic-subject"
+
+
+@pytest.mark.asyncio
+async def test_mapped_google_provider_without_hosted_domain_is_unconstrained() -> None:
+    generic = StubVerifier({"sub": GOOGLE_SUB, "iss": GOOGLE_ISSUER, "hd": "anywhere.example"})
+    verifier = ProductIdTokenVerifier(
+        generic=generic, google_allowed_hosted_domains={"googlecorp": None}
+    )
+
+    async with httpx.AsyncClient() as http:
+        claims = await verifier.verify("token", _google("googlecorp"), http, "nonce")
+
+    assert claims["sub"] == f"{GOOGLE_ISSUER}|{GOOGLE_SUB}"

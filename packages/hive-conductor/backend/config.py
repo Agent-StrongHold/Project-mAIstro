@@ -111,10 +111,14 @@ class OAuthProviderSettings(BaseModel):
     """Validated non-secret configuration for one OIDC login provider.
 
     A provider either names its four endpoint URLs explicitly (the generic
-    OIDC contract) or names exactly one ``entra_tenant_id`` and derives every
-    endpoint from Microsoft's tenant-specific v2 endpoints. Mixing the two
-    would let a drifted URL quietly disagree with the tenant the verifier
-    admits, so the combination is refused rather than resolved.
+    OIDC contract), names exactly one ``entra_tenant_id`` and derives every
+    endpoint from Microsoft's tenant-specific v2 endpoints, or marks itself as
+    Google (``google_provider`` / ``google_allowed_hosted_domain``) and derives
+    every endpoint from Google's canonical OIDC endpoints. Mixing a derived
+    form with explicit URLs would let a drifted URL quietly disagree with the
+    identity the verifier admits, so the combination is refused rather than
+    resolved. The Google specialization is selected by these flags only, never
+    by the provider's name.
     """
 
     # SECURITY-REVIEW: Environment JSON is an external deserialization
@@ -141,6 +145,7 @@ class OAuthProviderSettings(BaseModel):
     google_allowed_hosted_domain: str | None = Field(default=None, max_length=255)
     # Explicitly mark this provider as Google OIDC (canonical endpoints derived).
     # Required when using the Google specialization without a hosted-domain constraint.
+    # The provider's name never selects the specialization.
     google_provider: bool = False
 
     @field_validator("authorization_url", "token_url", "jwks_url", "issuer", "userinfo_url")

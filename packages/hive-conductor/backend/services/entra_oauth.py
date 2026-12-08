@@ -14,7 +14,7 @@ from uuid import UUID
 import httpx
 
 from maistro.auth.entra import ENTRA_PROVIDER_NAME, EntraIdTokenVerifier
-from maistro.auth.google import GOOGLE_PROVIDER_NAME, GoogleIdTokenVerifier
+from maistro.auth.google import GoogleIdTokenVerifier
 from maistro.auth.oauth import (
     IdTokenVerifier,
     JWKSIdTokenVerifier,
@@ -82,9 +82,18 @@ class ProductIdTokenVerifier:
 
     - ``entra``: enforces admitted tenant and normalizes stable identity to
       ``tid:oid`` (no email/UPN identity key).
-    - ``google``: enforces Google issuer and optional hosted-domain admission,
-      normalizes stable identity to ``iss|sub`` (no email identity key).
+    - any provider key in ``google_allowed_hosted_domains``: enforces Google
+      issuer and the mapped hosted-domain admission (``None`` = unconstrained),
+      and normalizes stable identity to ``iss|sub`` (no email identity key).
     - any other provider: generic JWKS OIDC verification only.
+
+    The Google mapping is the dispatch authority for the same reason the Entra
+    tenant is derived from the config: the verifier must admit exactly the
+    providers the configuration marked, by whatever name they are configured
+    under. Google's issuer is one constant for every Workspace, so the
+    hosted-domain check is the *only* permitted-tenant control a Google
+    deployment has; a flagged provider that fell through to the generic
+    verifier would lose it silently.
     """
 
     def __init__(
@@ -107,9 +116,9 @@ class ProductIdTokenVerifier:
             tenant_id = entra_tenant_from_provider_config(config)
             verifier = EntraIdTokenVerifier(tenant_id=tenant_id, delegate=self._generic)
             return await verifier.verify(id_token, config, http, nonce)
-        if config.name == GOOGLE_PROVIDER_NAME:
+        if config.name in self._google_allowed_hosted_domains:
             verifier = GoogleIdTokenVerifier(
-                allowed_hosted_domain=self._google_allowed_hosted_domains.get(config.name),
+                allowed_hosted_domain=self._google_allowed_hosted_domains[config.name],
                 delegate=self._generic,
             )
             return await verifier.verify(id_token, config, http, nonce)

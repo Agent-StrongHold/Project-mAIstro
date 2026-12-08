@@ -23,7 +23,7 @@ from models.schemas import HiveAccount
 from routes.audit import log_audit
 
 from maistro.auth.entra import build_entra_provider_config
-from maistro.auth.google import GOOGLE_PROVIDER_NAME, build_google_provider_config
+from maistro.auth.google import build_google_provider_config
 from maistro.auth.oauth import (
     IdentityLinker,
     InMemoryStateStore,
@@ -117,6 +117,21 @@ def _validate_provider_name(value: str) -> str:
     if not is_valid_oauth_provider_name(value):
         raise IdentityLinkConflictError("invalid provider")
     return value
+
+
+def _is_google_provider(provider: OAuthProviderSettings) -> bool:
+    """Whether a provider is opted into the Google OIDC specialization.
+
+    The specialization is selected only by the explicit settings flags
+    (``google_provider`` / ``google_allowed_hosted_domain``), never by the
+    provider's name: an existing generic OIDC provider that happens to be
+    named ``google`` keeps its explicit endpoints, its generic verification
+    and its already-linked subjects. Both the endpoint builder and the claim
+    verifier dispatch must agree on this predicate, because Google's issuer is
+    one constant for every Workspace and the hosted-domain check the verifier
+    performs is the deployment's only permitted-tenant control.
+    """
+    return provider.google_provider or provider.google_allowed_hosted_domain is not None
 
 
 def _identity_link_key(provider: str, subject: str) -> str:
@@ -280,14 +295,13 @@ class OAuthLoginService:
         google_allowed_hosted_domains = {
             name: provider.google_allowed_hosted_domain
             for name, provider in self._provider_settings.items()
-            if (
-                provider.google_allowed_hosted_domain is not None
-                or provider.google_provider
-                or name == GOOGLE_PROVIDER_NAME
-            )
+            if _is_google_provider(provider)
         }
         # ProductIdTokenVerifier preserves the generic JWKS path for ordinary
         # OIDC providers and adds Entra/Google verified-identity normalization.
+        # Its Google mapping keys are exactly the providers built by
+        # `_core_provider` as Google, so verification cannot skip a provider
+        # whose canonical endpoints were derived.
         self._client = OAuth2Client(
             providers=providers,
             state_store=self._states,
@@ -312,12 +326,7 @@ class OAuthLoginService:
                 scopes=provider.scopes,
                 name=name,
             )
-        is_google = (
-            name == GOOGLE_PROVIDER_NAME
-            or provider.google_allowed_hosted_domain is not None
-            or provider.google_provider
-        )
-        if is_google:
+        if _is_google_provider(provider):
             # Canonical Google endpoints. The hosted-domain admission constraint is
             # enforced by ProductIdTokenVerifier against the verified id_token.
             return build_google_provider_config(

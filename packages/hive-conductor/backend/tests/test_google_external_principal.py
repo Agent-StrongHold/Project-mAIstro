@@ -6,6 +6,8 @@ These tests prove:
   creating a Hive account, linking an identity, or issuing a session.
 - Email is not used as the identity key/binding (stable key is iss|sub).
 - Unknown/unlinked external identity does NOT create account/member/admin.
+- The Google specialization (and its hosted-domain admission) is selected by
+  the settings flags under ANY provider name, and never by the name alone.
 """
 
 from __future__ import annotations
@@ -20,15 +22,15 @@ import httpx
 import jwt as pyjwt
 import pytest
 import stores
-from config import Settings
+from config import OAuthProviderSettings, Settings
 from cryptography.hazmat.primitives.asymmetric import rsa
+from pydantic import ValidationError
 from services.oauth_login import (
     HiveIdentityLinkStore,
     OAuthLoginDenied,
     OAuthLoginService,
 )
 
-_PROVIDER = "google"
 _ISSUER = "https://accounts.google.com"
 _AUTHZ = "https://accounts.google.com/o/oauth2/v2/auth"
 _TOKEN = "https://oauth2.googleapis.com/token"
@@ -38,6 +40,9 @@ _ORIGIN = "https://conductor.example.test"
 _CLIENT_ID = "google-client"
 _KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 _KID = "g1"
+# A deployment may name its Google provider anything; the literal "google" is
+# not what selects the specialization.
+_CORP = "googlecorp"
 
 
 def _b64(n: int) -> str:
@@ -100,30 +105,57 @@ class FakeGoogle:
         return httpx.Response(404)
 
 
-def _settings(*, hd: str | None = None) -> Settings:
-    provider: dict[str, object] = {
-        "client_id": _CLIENT_ID,
-        "google_provider": True,
-    }
+def _provider_document(*, hd: str | None = None, flagged: bool = True) -> dict[str, object]:
+    provider: dict[str, object] = {"client_id": _CLIENT_ID}
+    if flagged:
+        provider["google_provider"] = True
     if hd is not None:
         provider["google_allowed_hosted_domain"] = hd
+    return provider
+
+
+def _settings(
+    *,
+    hd: str | None = None,
+    name: str = "google",
+    provider: dict[str, object] | None = None,
+) -> Settings:
     return Settings(
         _env_file=None,
-        oauth_providers={_PROVIDER: provider},
+        oauth_providers={name: provider if provider is not None else _provider_document(hd=hd)},
         oauth_public_origin=_ORIGIN,
         oauth_success_path="/oauth/complete",
     )
 
 
-@pytest.fixture
-def google_service(monkeypatch: pytest.MonkeyPatch):
-    import services.oauth_login as oauth_login
+def _build_service(settings: Settings) -> tuple[OAuthLoginService, FakeGoogle]:
+    # No client_secret_vault_key is configured, so the secret resolver is never
+    # consulted and nothing needs patching.
+    fake = FakeGoogle()
+    http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
+    return OAuthLoginService(settings, http=http, link_store=HiveIdentityLinkStore()), fake
 
+
+def _start(svc: OAuthLoginService, provider: str = "google") -> tuple[str, str]:
+    url, state = asyncio.run(svc.start(provider))
+    nonce = parse_qs(urlparse(url).query)["nonce"][0]
+    return state, nonce
+
+
+def _external(svc: OAuthLoginService, provider: str, code: str, state: str):
+    return asyncio.run(
+        svc.authenticate_external_principal(
+            provider=provider, code=code, state=state, browser_state=state
+        )
+    )
+
+
+@pytest.fixture
+def google_service():
     # isolate stores
     users_before = dict(stores.users.items())
     links_before = dict(stores.oauth_identity_links.items())
     stores.oauth_identity_links.clear()
-    monkeypatch.setattr(oauth_login, "resolve_secret", lambda name: None)
     fake = FakeGoogle()
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     svc = OAuthLoginService(_settings(), http=http, link_store=HiveIdentityLinkStore())
@@ -138,15 +170,9 @@ def google_service(monkeypatch: pytest.MonkeyPatch):
             del stores.users[k]
 
 
-def _start(svc: OAuthLoginService) -> tuple[str, str]:
-    url, state = asyncio.run(svc.start(_PROVIDER))
-    nonce = parse_qs(urlparse(url).query)["nonce"][0]
-    return state, nonce
-
-
 def test_google_provider_derives_canonical_endpoints(google_service) -> None:
     svc, _ = google_service
-    url, _state = asyncio.run(svc.start(_PROVIDER))
+    url, _state = asyncio.run(svc.start("google"))
     q = parse_qs(urlparse(url).query)
     assert url.startswith(_AUTHZ)
     assert q["client_id"] == [_CLIENT_ID]
@@ -165,13 +191,9 @@ def test_external_principal_verified_without_account_membership_or_link(google_s
     users_before = set(stores.users.keys())
     links_before = dict(stores.oauth_identity_links.items())
 
-    principal = asyncio.run(
-        svc.authenticate_external_principal(
-            provider=_PROVIDER, code="code-1", state=state, browser_state=state
-        )
-    )
+    principal = _external(svc, "google", "code-1", state)
 
-    assert principal.provider == _PROVIDER
+    assert principal.provider == "google"
     assert principal.subject == f"{_ISSUER}|google-sub-777"
     # no account created
     assert set(stores.users.keys()) == users_before
@@ -180,19 +202,19 @@ def test_external_principal_verified_without_account_membership_or_link(google_s
     # email is contact metadata only, not the binding key
     assert principal.email == "external@example.com"
     assert "external@example.com" not in principal.subject
+    # no provider token leaves the exchange
+    assert not hasattr(principal, "token")
+    assert principal.email_verified is True
 
 
-def test_external_principal_rejects_wrong_hosted_domain(
-    google_service, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import services.oauth_login as oauth_login
-
+def test_external_principal_rejects_wrong_hosted_domain(google_service) -> None:
     fake = FakeGoogle()
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake.handler))
     svc = OAuthLoginService(
         _settings(hd="example.com"), http=http, link_store=HiveIdentityLinkStore()
     )
-    monkeypatch.setattr(oauth_login, "resolve_secret", lambda name: None)
+    users_before = set(stores.users.keys())
+    links_before = dict(stores.oauth_identity_links.items())
     try:
         state, nonce = _start(svc)
         fake.codes["code-2"] = {
@@ -201,15 +223,119 @@ def test_external_principal_rejects_wrong_hosted_domain(
             "token_type": "Bearer",
         }
         with pytest.raises(OAuthLoginDenied) as exc:
-            asyncio.run(
-                svc.authenticate_external_principal(
-                    provider=_PROVIDER, code="code-2", state=state, browser_state=state
-                )
-            )
+            _external(svc, "google", "code-2", state)
         assert exc.value.stage == "token_validation"
-        assert set(stores.users.keys()) == set(stores.users.keys())  # no side effects
+        # no side effects: nothing was created, and the foreign identity is not linked
+        assert set(stores.users.keys()) == users_before
+        assert dict(stores.oauth_identity_links.items()) == links_before
     finally:
         asyncio.run(http.aclose())
+
+
+@pytest.mark.parametrize("provider_name", ["google", _CORP, "workspace-idp"])
+def test_hosted_domain_admission_holds_under_any_provider_name(provider_name: str) -> None:
+    """Regression: the verifier must dispatch on the flagged provider, not on the
+    literal name ``google``. Google's issuer is one constant for every Workspace,
+    so the ``hd`` check is the deployment's only permitted-tenant control; a
+    flagged provider that fell through to the generic verifier lost it silently.
+    """
+    svc, fake = _build_service(_settings(name=provider_name, hd="corp.example"))
+    users_before = set(stores.users.keys())
+    links_before = dict(stores.oauth_identity_links.items())
+    try:
+        state, nonce = _start(svc, provider_name)
+        fake.codes["c-foreign"] = {
+            "access_token": "at",
+            "id_token": _id_token(
+                nonce, sub="sub-foreign", email="attacker@evil-corp.example", hd="evil-corp.example"
+            ),
+            "token_type": "Bearer",
+        }
+        with pytest.raises(OAuthLoginDenied) as exc:
+            _external(svc, provider_name, "c-foreign", state)
+        assert exc.value.stage == "token_validation"
+        assert set(stores.users.keys()) == users_before
+        assert dict(stores.oauth_identity_links.items()) == links_before
+    finally:
+        asyncio.run(svc._http.aclose())
+
+
+def test_missing_hosted_domain_claim_is_denied_when_admission_is_configured() -> None:
+    """A consumer ``@gmail.com`` token carries no ``hd``; it must not pass a
+    Workspace-restricted deployment (absence is not wildcard)."""
+    svc, fake = _build_service(_settings(name=_CORP, hd="corp.example"))
+    try:
+        state, nonce = _start(svc, _CORP)
+        fake.codes["c-nohd"] = {
+            "access_token": "at",
+            "id_token": _id_token(nonce, sub="sub-nohd", email="someone@gmail.com", hd=None),
+            "token_type": "Bearer",
+        }
+        with pytest.raises(OAuthLoginDenied) as exc:
+            _external(svc, _CORP, "c-nohd", state)
+        assert exc.value.stage == "token_validation"
+    finally:
+        asyncio.run(svc._http.aclose())
+
+
+@pytest.mark.parametrize("provider_name", [_CORP, "workspace-idp"])
+def test_flagged_provider_yields_stable_iss_sub_subject_under_any_name(provider_name: str) -> None:
+    """Positive path: a flagged provider under a non-literal name is verified by
+    the Google specialization and carries the ``iss|sub`` stable key."""
+    svc, fake = _build_service(_settings(name=provider_name, hd="corp.example"))
+    try:
+        state, nonce = _start(svc, provider_name)
+        fake.codes["c-ok"] = {
+            "access_token": "at",
+            "id_token": _id_token(
+                nonce, sub="google-sub-9", email="person@corp.example", hd="CORP.example"
+            ),
+            "token_type": "Bearer",
+        }
+        principal = _external(svc, provider_name, "c-ok", state)
+        assert principal.provider == provider_name
+        assert principal.subject == f"{_ISSUER}|google-sub-9"
+        assert "person@corp.example" not in principal.subject
+        assert len(stores.oauth_identity_links.items()) == 0
+    finally:
+        asyncio.run(svc._http.aclose())
+
+
+def test_unconstrained_flagged_provider_still_normalizes_the_stable_subject() -> None:
+    """``google_provider`` without a hosted domain admits any Google account but
+    still resolves identity to ``iss|sub`` (never the raw pairwise ``sub``)."""
+    svc, fake = _build_service(_settings(name=_CORP))
+    try:
+        state, nonce = _start(svc, _CORP)
+        fake.codes["c-open"] = {
+            "access_token": "at",
+            "id_token": _id_token(nonce, sub="open-sub", hd="anywhere.example"),
+            "token_type": "Bearer",
+        }
+        principal = _external(svc, _CORP, "c-open", state)
+        assert principal.subject == f"{_ISSUER}|open-sub"
+    finally:
+        asyncio.run(svc._http.aclose())
+
+
+def test_provider_named_google_without_flags_keeps_generic_explicit_endpoints() -> None:
+    """Backward compatibility: the specialization is opt-in through settings
+    flags, never through the name. A pre-existing generic OIDC provider that
+    happens to be named ``google`` keeps its explicit endpoints and is not
+    silently re-keyed or re-routed to Google's canonical endpoints."""
+    explicit = {
+        "client_id": "c",
+        "authorization_url": "https://idp.example.test/a",
+        "token_url": "https://idp.example.test/t",
+        "jwks_url": "https://idp.example.test/j",
+        "issuer": "https://idp.example.test",
+    }
+    svc = OAuthLoginService(_settings(name="google", provider=explicit), http=httpx.AsyncClient())
+    config = svc._client._provider("google")
+    assert config.authorization_url == explicit["authorization_url"]
+    assert config.token_url == explicit["token_url"]
+    assert config.jwks_url == explicit["jwks_url"]
+    assert config.issuer == explicit["issuer"]
 
 
 def test_external_principal_replay_state_fails_closed(google_service) -> None:
@@ -220,20 +346,45 @@ def test_external_principal_replay_state_fails_closed(google_service) -> None:
         "id_token": _id_token(nonce, sub="s3"),
         "token_type": "Bearer",
     }
-    first = asyncio.run(
-        svc.authenticate_external_principal(
-            provider=_PROVIDER, code="code-3", state=state, browser_state=state
-        )
-    )
+    first = _external(svc, "google", "code-3", state)
     assert first.subject.endswith("|s3")
     # replay: state already consumed
     with pytest.raises(OAuthLoginDenied) as exc:
+        _external(svc, "google", "code-3", state)
+    assert exc.value.stage == "state"
+
+
+def test_external_principal_browser_state_mismatch_fails_closed(google_service) -> None:
+    """The callback's state must match the browser-bound cookie value. A forged
+    binding is refused *before* the state is consumed, so the legitimate browser
+    can still complete its own flow afterwards."""
+    svc, fake = google_service
+    state, nonce = _start(svc)
+    fake.codes["code-4"] = {
+        "access_token": "at",
+        "id_token": _id_token(nonce, sub="s4"),
+        "token_type": "Bearer",
+    }
+    with pytest.raises(OAuthLoginDenied) as exc:
         asyncio.run(
             svc.authenticate_external_principal(
-                provider=_PROVIDER, code="code-3", state=state, browser_state=state
+                provider="google", code="code-4", state=state, browser_state="forged"
             )
         )
-    assert exc.value.stage == "state"
+    assert exc.value.stage == "browser_state"
+    # the code was never sent to the provider by the refused attempt, and the
+    # state is still live for the browser that actually started the login
+    assert "code-4" in fake.codes
+    assert _external(svc, "google", "code-4", state).subject == f"{_ISSUER}|s4"
+    assert len(stores.oauth_identity_links.items()) == 0
+
+
+def test_external_principal_unknown_provider_is_refused(google_service) -> None:
+    svc, _fake = google_service
+    with pytest.raises(OAuthLoginDenied) as exc:
+        _external(svc, "not-configured", "code", "state")
+    assert exc.value.stage == "provider"
+    assert exc.value.reason == "unknown_provider"
 
 
 def test_external_principal_provider_failure_fails_closed(google_service) -> None:
@@ -243,11 +394,7 @@ def test_external_principal_provider_failure_fails_closed(google_service) -> Non
     users_before = set(stores.users.keys())
     links_before = dict(stores.oauth_identity_links.items())
     with pytest.raises(OAuthLoginDenied) as exc:
-        asyncio.run(
-            svc.authenticate_external_principal(
-                provider=_PROVIDER, code="missing", state=state, browser_state=state
-            )
-        )
+        _external(svc, "google", "missing", state)
     assert exc.value.stage == "exchange"
     assert set(stores.users.keys()) == users_before
     assert dict(stores.oauth_identity_links.items()) == links_before
@@ -268,18 +415,68 @@ def test_external_principal_subject_collision_distinct_users_not_linked(google_s
         "id_token": _id_token(nonce2, sub="sub-b", email="same@example.com"),
         "token_type": "Bearer",
     }
-    p1 = asyncio.run(
-        svc.authenticate_external_principal(
-            provider=_PROVIDER, code="c-a", state=state1, browser_state=state1
-        )
-    )
-    p2 = asyncio.run(
-        svc.authenticate_external_principal(
-            provider=_PROVIDER, code="c-b", state=state2, browser_state=state2
-        )
-    )
+    p1 = _external(svc, "google", "c-a", state1)
+    p2 = _external(svc, "google", "c-b", state2)
     assert p1.subject != p2.subject
     assert p1.subject == f"{_ISSUER}|sub-a"
     assert p2.subject == f"{_ISSUER}|sub-b"
     assert p1.email == p2.email == "same@example.com"  # same email does not collapse identity
     assert len(stores.oauth_identity_links.items()) == 0
+
+
+class TestGoogleProviderSettings:
+    """Configuration contract for the Google specialization (#2706)."""
+
+    def test_a_google_provider_needs_only_a_client_id_and_the_flag(self) -> None:
+        provider = OAuthProviderSettings(client_id=_CLIENT_ID, google_provider=True)
+        assert provider.google_provider is True
+        assert provider.google_allowed_hosted_domain is None
+        assert provider.entra_tenant_id is None
+
+    def test_hosted_domain_alone_selects_the_specialization_and_is_normalized(self) -> None:
+        provider = OAuthProviderSettings(
+            client_id=_CLIENT_ID, google_allowed_hosted_domain=" Corp.Example "
+        )
+        assert provider.google_allowed_hosted_domain == "corp.example"
+        assert provider.google_provider is False
+
+    def test_a_google_provider_may_not_also_pin_endpoints(self) -> None:
+        with pytest.raises(ValidationError, match="do not also set"):
+            OAuthProviderSettings(
+                client_id=_CLIENT_ID,
+                google_provider=True,
+                authorization_url=_AUTHZ,
+                token_url=_TOKEN,
+                jwks_url=_JWKS,
+                issuer=_ISSUER,
+            )
+
+    def test_google_options_are_not_valid_for_an_entra_provider(self) -> None:
+        with pytest.raises(ValidationError, match="not valid for Entra"):
+            OAuthProviderSettings(
+                client_id=_CLIENT_ID,
+                entra_tenant_id="11111111-2222-3333-4444-555555555555",
+                google_provider=True,
+            )
+
+    @pytest.mark.parametrize(
+        "hd",
+        ["", "   ", "corp example", "corp/example", "user@corp.example", "localhost"],
+    )
+    def test_hosted_domain_must_be_a_bare_domain(self, hd: str) -> None:
+        with pytest.raises(ValidationError, match="bare domain"):
+            OAuthProviderSettings(client_id=_CLIENT_ID, google_allowed_hosted_domain=hd)
+
+    def test_a_provider_named_google_is_still_generic_without_the_flags(self) -> None:
+        """The name alone selects nothing: explicit endpoints remain required and
+        are honoured, so an existing generic ``google`` provider is unchanged."""
+        with pytest.raises(ValidationError, match="are required unless entra_tenant_id"):
+            OAuthProviderSettings(client_id=_CLIENT_ID)
+        provider = OAuthProviderSettings(
+            client_id=_CLIENT_ID,
+            authorization_url="https://idp.example.test/a",
+            token_url="https://idp.example.test/t",
+            jwks_url="https://idp.example.test/j",
+            issuer="https://idp.example.test",
+        )
+        assert provider.google_provider is False
