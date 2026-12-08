@@ -171,6 +171,12 @@ CORE_PUBLIC_SURFACE = [
     "maistro.referral",
     "maistro.governance",
     "maistro.integrations",
+    # Schema-driven external interaction surfaces (#2720, epic #2703 A7): the
+    # versioned surface contract an isolated external host imports. Pure-library
+    # surface — it reaches canonical HITL truth only through the governed-route
+    # table in maistro.extensions, which the bare tier already asserts, so no
+    # extra is required to import it. It owns no store, scheduler or authority.
+    "maistro.interactions",
     "maistro.interop",
     # The in-repo cosmic-ray operator provider (PR #1994, #330). Importable
     # from a bare install: cosmic-ray and parso sit behind a guarded import,
