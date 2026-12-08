@@ -33,6 +33,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from maistro.capabilities.binding import Binding
+from maistro.capabilities.binding_store import BindingResolutionError
 from maistro.capabilities.effect_context import CapabilityEffectContext
 from maistro.capabilities.email import stable_delivery_id
 from maistro.capabilities.invocation import Invocation, UnsafeEffectRetry
@@ -57,6 +58,12 @@ class DeliveryIdentity:
     node_run_id: str
     attempt_id: str
     effect_scope: str
+
+
+#: The node identity a communication Binding resolves under when it declares no
+#: Graph node. A Binding may still restrict itself to a real node id, in which
+#: case deliveries from this adapter are denied by that same scope check.
+_DELIVERY_NODE_ID = "communication.delivery"
 
 
 def delivery_identity(target: DeliveryTarget, payload: DeliveryPayload) -> DeliveryIdentity | None:
@@ -136,8 +143,11 @@ class GovernedChannel:
         health = await self.health()
         if not health.healthy:
             return _refused(target, health.detail or "channel is not ready")
+        binding = await self._authorize()
+        if isinstance(binding, str):
+            return _refused(target, binding)
         try:
-            invocation = await self.deliver(identity, target, payload)
+            invocation = await self.deliver(identity, binding, target, payload)
         except UnsafeEffectRetry as exc:
             # The canonical guard refused to repeat an effect whose outcome is
             # not provably absent. That is the correct answer for an invitation:
@@ -158,12 +168,36 @@ class GovernedChannel:
     async def deliver(
         self,
         identity: DeliveryIdentity,
+        binding: Binding,
         target: DeliveryTarget,
         payload: DeliveryPayload,
     ) -> Invocation:
         """Perform one governed provider call. Subclasses must override."""
 
         raise NotImplementedError("a governed Channel must dispatch through an Invocation")
+
+    async def _authorize(self) -> Binding | str:
+        """Re-resolve this channel's Binding at send time, or say why it cannot.
+
+        The channel is constructed with a Binding, but a queued or retried
+        delivery outlives the moment it was staged: an operator who revokes or
+        disables the Binding -- or narrows its scope -- must stop the *next*
+        attempt, not merely the next process start. Asking the canonical
+        BindingStore on every send is what makes that true, and it is the same
+        door every other capability effect crosses, so a delivery gains no
+        authority the effect path would deny.
+        """
+
+        try:
+            return await self.effects.bindings.resolve(
+                self.binding.binding_id,
+                workspace_id=self.binding.workspace_id,
+                project_id=self.binding.project_id,
+                node_id=self.binding.node_id or _DELIVERY_NODE_ID,
+                capability=self.capability,
+            )
+        except BindingResolutionError as exc:
+            return f"delivery authorization refused: {redact_error(exc)}"
 
     async def health(self) -> ChannelHealth:
         """Whether this channel's Binding still authorizes an effect path."""

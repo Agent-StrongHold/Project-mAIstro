@@ -69,13 +69,16 @@ def compose_invitation(
 ) -> tuple[DeliveryTarget, DeliveryPayload]:
     """Build the governed gateway call for one external interaction invitation.
 
-    Raises rather than composing a message that cannot work: an invitation body
+    Raises rather than composing a message that cannot work: an invitation without a
+    owning Workspace (its deliveries would alias across tenants), an invitation body
     with no link placeholder has no way to carry the link, an invalid recipient
     has no way to be delivered, and a blank interaction id has no stable identity
     to deduplicate on. All three are refusals *before* egress, which is the only
     place they can be caught cheaply.
     """
 
+    if not workspace_id.strip():
+        raise ValueError("an invitation requires the Workspace that owns it")
     if not interaction_id.strip():
         raise ValueError("an invitation requires an interaction id to deduplicate on")
     if not valid_email_address(recipient):
@@ -185,6 +188,11 @@ class ReplyIngress:
         event = EventEnvelope(
             type="communication.email.reply_received",
             workspace_id=workspace_id,
+            # An inbound reply may arrive before -- or without -- any tenant
+            # context (an unauthenticated ingress endpoint). A canonical event
+            # must still name a stream, so it is ordered by the delivery it
+            # answers rather than being dropped or refused.
+            stream_scope="" if workspace_id else f"delivery:{delivery_id or reply.message_id}",
             source=f"maistro.delivery.{EMAIL_CAPABILITY}",
             correlation_id=delivery_id or reply.message_id,
             payload={

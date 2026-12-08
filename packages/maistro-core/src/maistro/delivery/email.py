@@ -25,6 +25,7 @@ a restart.
 
 from __future__ import annotations
 
+from maistro.capabilities.binding import Binding
 from maistro.capabilities.email import (
     EMAIL_CAPABILITY,
     valid_email_address,
@@ -57,6 +58,7 @@ class EmailChannel(GovernedChannel):
     async def deliver(
         self,
         identity: DeliveryIdentity,
+        binding: Binding,
         target: DeliveryTarget,
         payload: DeliveryPayload,
     ) -> Invocation:
@@ -66,7 +68,7 @@ class EmailChannel(GovernedChannel):
         context = current_execution_context()
         return await invoke_email_delivery(
             self.effects,
-            binding=self.binding,
+            binding=binding,
             run_id=identity.run_id,
             node_run_id=identity.node_run_id,
             attempt_id=identity.attempt_id,

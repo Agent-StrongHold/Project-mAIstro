@@ -94,12 +94,14 @@ def _binding(**config: object) -> Binding:
         "link_resolver": "static",
     }
     merged.update(config)
+    disabled = bool(merged.pop("disabled", False))
     return Binding(
         workspace_id="ws-1",
         project_id="pr-1",
         capability=EMAIL_CAPABILITY,
         config=merged,
         credential_refs=("smtp-1",),
+        disabled=disabled,
     )
 
 
@@ -107,6 +109,24 @@ def _effects(transport: RecordingTransport, resolver: StaticResolver) -> Capabil
     register_email_transport("recording", transport)
     register_invitation_link_resolver("static", resolver)
     return new_effect_context(policy_evaluator=binding_scope_policy, credentials=_router())
+
+
+async def _wired(
+    transport: RecordingTransport,
+    resolver: StaticResolver,
+    **config: object,
+) -> tuple[CapabilityEffectContext, EmailChannel, Binding]:
+    """One channel whose Binding went through the canonical store.
+
+    The store is what makes revocation and scope real, so every sending case
+    registers its Binding there rather than handing the channel a floating
+    object -- which is exactly how a deployment wires it (#2707).
+    """
+
+    effects = _effects(transport, resolver)
+    binding = _binding(**config)
+    await effects.bindings.put(binding)
+    return effects, EmailChannel(effects=effects, binding=binding), binding
 
 
 def _payload(**metadata: str) -> DeliveryPayload:
@@ -130,8 +150,7 @@ def _target() -> DeliveryTarget:
 
 async def test_send_files_one_invocation_and_delivers_the_invitation_link() -> None:
     transport, resolver = RecordingTransport(), StaticResolver()
-    effects = _effects(transport, resolver)
-    channel = EmailChannel(effects=effects, binding=_binding())
+    _, channel, _ = await _wired(transport, resolver)
 
     result = await channel.send(_target(), _payload())
 
@@ -151,9 +170,7 @@ async def test_send_files_one_invocation_and_delivers_the_invitation_link() -> N
 async def test_durable_request_record_never_carries_the_invitation_token() -> None:
     """AC-3: the ledger stores an effect, not a copy of the secret it delivered."""
 
-    transport, resolver = RecordingTransport(), StaticResolver()
-    effects = _effects(transport, resolver)
-    channel = EmailChannel(effects=effects, binding=_binding())
+    effects, channel, _ = await _wired(RecordingTransport(), StaticResolver())
     identity = delivery_identity(_target(), _payload())
     assert identity is not None
 
@@ -189,8 +206,8 @@ async def test_durable_request_record_never_carries_the_invitation_token() -> No
 async def test_channel_conforms_structurally_to_the_delivery_protocol() -> None:
     from maistro.delivery.protocols import Channel
 
-    effects = _effects(RecordingTransport(), StaticResolver())
-    channel: object = EmailChannel(effects=effects, binding=_binding())
+    _, channel_obj, _ = await _wired(RecordingTransport(), StaticResolver())
+    channel: object = channel_obj
     assert isinstance(channel, Channel)
     assert channel.__class__.name == "email"  # type: ignore[attr-defined]
 
@@ -213,10 +230,7 @@ async def test_send_without_a_stable_identity_is_dropped_before_any_egress() -> 
 
 async def test_disabled_binding_refuses_and_records_no_effect() -> None:
     transport = RecordingTransport()
-    effects = _effects(transport, StaticResolver())
-    channel = EmailChannel(
-        effects=effects, binding=_binding().model_copy(update={"disabled": True})
-    )
+    _, channel, _ = await _wired(transport, StaticResolver(), disabled=True)
 
     result = await channel.send(_target(), _payload())
 
@@ -225,14 +239,33 @@ async def test_disabled_binding_refuses_and_records_no_effect() -> None:
     assert "disabled" in (result.error or "")
 
 
-async def test_recipient_outside_the_binding_domains_is_refused_before_connecting() -> None:
+async def test_a_revoked_binding_stops_a_queued_delivery() -> None:
+    """Revocation reaches a delivery staged earlier, not just a new process.
+
+    An invitation that is still queued when an operator withdraws the Binding
+    must not go out afterwards: the channel re-resolves its authorization at send
+    time through the canonical BindingStore, which is the same door every other
+    capability effect crosses.
+    """
+
     transport = RecordingTransport()
-    effects = _effects(transport, StaticResolver())
-    channel = EmailChannel(effects=effects, binding=_binding(recipient_domains=["partner.example"]))
+    effects, channel, binding = await _wired(transport, StaticResolver())
+    await effects.bindings.revoke(binding.binding_id)
 
     result = await channel.send(_target(), _payload())
 
-    assert result.status == "failed"
+    assert result.status == "dropped"
+    assert transport.envelopes == []
+    assert "authorization refused" in (result.error or "")
+
+
+async def test_recipient_outside_the_binding_domains_is_refused_before_connecting() -> None:
+    transport = RecordingTransport()
+    _, channel, _ = await _wired(transport, StaticResolver(), recipient_domains=["partner.example"])
+
+    result = await channel.send(_target(), _payload())
+
+    assert result.status == "failed", result.error
     assert transport.envelopes == []
     assert "allowed domains" in (result.error or "")
 
@@ -271,12 +304,16 @@ async def test_unnamed_governed_base_deliver_is_not_a_silent_success() -> None:
     """A subclass that forgets to dispatch must fail loudly, not send nothing."""
 
     effects = _effects(RecordingTransport(), StaticResolver())
+    binding = _binding()
+    await effects.bindings.put(binding)
 
     class Hollow(GovernedChannel):
+        """A channel that never dispatches -- the mistake the base must catch."""
+
         name = "hollow"
         capability = EMAIL_CAPABILITY
 
-    channel = Hollow(effects=effects, binding=_binding())
+    channel = Hollow(effects=effects, binding=binding)
     result = await channel.send(_target(), _payload())
 
     assert result.status == "failed"
@@ -294,11 +331,10 @@ async def test_pre_egress_transport_failure_is_recorded_failed_and_may_be_resent
     and any other exception is treated as an unknown outcome by design.
     """
 
-    effects = _effects(
+    effects, channel, _ = await _wired(
         RecordingTransport(error=EffectNotApplied("connection refused")),
         StaticResolver(),
     )
-    channel = EmailChannel(effects=effects, binding=_binding())
 
     result = await channel.send(_target(), _payload())
 
@@ -317,10 +353,10 @@ async def test_pre_egress_transport_failure_is_recorded_failed_and_may_be_resent
 
 
 async def test_ambiguous_transport_failure_is_recorded_unknown_not_sent() -> None:
-    effects = _effects(
-        RecordingTransport(error=RuntimeError("connection lost after DATA")), StaticResolver()
+    effects, channel, _ = await _wired(
+        RecordingTransport(error=RuntimeError("connection lost after DATA")),
+        StaticResolver(),
     )
-    channel = EmailChannel(effects=effects, binding=_binding())
 
     result = await channel.send(_target(), _payload())
 
@@ -343,8 +379,7 @@ async def test_second_send_after_a_failed_effect_re_drives_the_same_delivery_id(
     """Retry is a new Attempt over the same logical effect, not a new invitation."""
 
     failing = RecordingTransport(error=EffectNotApplied("no route to relay"))
-    effects = _effects(failing, StaticResolver())
-    channel = EmailChannel(effects=effects, binding=_binding())
+    _, channel, _ = await _wired(failing, StaticResolver())
 
     first = await channel.send(_target(), _payload())
     assert first.status == "failed"
