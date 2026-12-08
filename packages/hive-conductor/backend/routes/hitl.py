@@ -744,6 +744,15 @@ async def render_external_interaction_surface(
     ``include_in_schema`` is off because this is an HTML document rather than a
     typed JSON API: the frontend's generated client describes the API it calls,
     and this surface is served to a host outside that client.
+
+    One boundary is stated rather than assumed. The seam this form names is the
+    product's JSON answer contract, so a script-free browser submission of this
+    exact page is refused (422) rather than settled: the door that carries an
+    external visitor's form body to that seam is #2719's scoped gateway, whose
+    acceptance criteria name the CSRF defenses a cookie-authenticated form door
+    requires. `packages/hive-conductor/backend/tests/test_hitl_external_surface.py`
+    pins that refusal, so this route can never quietly become a tokenless second
+    settlement path.
     """
     record = await _authorized_record(request, run_id)
     await _require_project_access(

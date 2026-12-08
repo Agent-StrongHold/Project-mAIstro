@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +98
-  packages/hive-conductor/backend/tests: +14
+  packages/hive-conductor/backend/tests: +15
 ---
 
 # external-interaction-surface-2720
@@ -80,7 +80,7 @@ negatives are separate cases so a regression names the property it broke.
   unknown reason and blank identifiers fail closed, and an `approval_request_id`
   present in the pause payload never reaches the projection.
 
-## `packages/hive-conductor/backend/tests/test_hitl_external_surface.py` (+14)
+## `packages/hive-conductor/backend/tests/test_hitl_external_surface.py` (+15)
 
 The same contract over HTTP on the shipped door (`routes/hitl.py`'s
 `GET /v1/hitl/{run_id}/{node_id}/surface`), driven against the app's own
@@ -99,6 +99,16 @@ including its authorization and refusal statuses, is what these cases pin.
 - the form posts to exactly one action, the existing `/answer` seam, and an
   answer submitted through that seam still settles the pause (200) — the
   surface adds no second door;
+- **no tokenless form settlement path** (`test_no_form_encoded_settlement_door_exists`):
+  the same seam refuses the encodings a script-free browser form can produce —
+  `application/x-www-form-urlencoded` and `multipart/form-data` both 422 — and
+  the pause survives both refusals to be settled once, through the JSON contract
+  the product's own UI uses. #2720 ships the surface representation; the host
+  that carries a visitor's submission is #2719's scoped gateway, whose own
+  acceptance criteria name the CSRF defenses a cookie-authenticated form door
+  would need. This case pins that the shipped door grew no such path in the
+  meantime, so "the surface adds no second door" is an executed claim rather
+  than a reading of the HTML;
 - the durable approval receipt (`approval_request_id`) is never disclosed into
   the page, and an approval answer without the receipt is refused by the seam;
 - a submission naming `_pause` is refused 422 at the door — no client-side
@@ -116,3 +126,27 @@ including its authorization and refusal statuses, is what these cases pin.
 
 No production behaviour outside the new route was changed by this issue; the
 existing HITL door cases are untouched.
+
+## CI repair round (head `7cfad75fe1be`)
+
+Two gate failures were reproduced at the candidate SHA and fixed without
+weakening anything:
+
+- `Quality / Enumeration coverage` and the `enumerations` step inside
+  `exact-debt-ledger` failed on a new gap, `core_surface::maistro.interactions`
+  ("importable module absent from CORE_PUBLIC_SURFACE"). `scripts/check_enumerations.py`
+  reads that list out of `scripts/verify-wheel-imports.py`, so the fix is the
+  one the ratchet accepts: the module is now *declared* public surface rather
+  than the gap being banked. `quality/enumeration-baseline.json` is unchanged —
+  the tolerated count returned to the trusted base's 1 by fixing the gap.
+- `lint-and-type-check` and `Quality / Mypy strict` failed on
+  `_vulture_whitelist.py:695: Unused "type: ignore" comment`. The entry is kept
+  (Vulture does report `packages/maistro-core/src/maistro/interactions/external_surface.py:446:
+  unused method 'is_expired'` without it — verified by removing it and
+  re-running the ledger), and only the unnecessary ignore was dropped: unlike
+  its siblings, `is_expired` is a real method rather than a declared field, so
+  the reference type-checks.
+- The `JS supply chain` cancellation at `24b2c69bf7` was registry/runner
+  infrastructure (its own log shows `audit exit 0` for all three surfaces
+  before `The operation was canceled`); the same check is green at
+  `7cfad75fe1be` and needs no code change.

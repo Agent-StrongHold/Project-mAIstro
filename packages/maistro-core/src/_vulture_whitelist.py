@@ -692,7 +692,9 @@ _VULTURE_WHITELIST = (
     # governed seam's own declaration and the anchored schema digest.
     SurfaceDocument.descriptor,  # type: ignore[misc]
     SurfaceDocument.surface_sha256,  # type: ignore[misc]
-    InteractionSurface.is_expired,  # type: ignore[misc]
+    # `is_expired` is a real method on the class rather than a declared field, so
+    # this reference type-checks: no ignore belongs here.
+    InteractionSurface.is_expired,
     ValidatedResponse.visible_fields,  # type: ignore[misc]
     ValidatedResponse.ignored_fields,  # type: ignore[misc]
     ExternalSubmissionCall.permissions_required,  # type: ignore[misc]

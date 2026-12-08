@@ -188,6 +188,45 @@ async def test_surface_posts_to_the_one_governed_answer_door(seeded) -> None:
     assert client.post("/v1/hitl/surface-seam/ask/answer", json={"answer": "eu"}).status_code == 200
 
 
+async def test_no_form_encoded_settlement_door_exists(seeded) -> None:
+    """The rendered page is a projection, never a second tokenless settlement path.
+
+    The page posts to the one governed answer seam, and that seam accepts the
+    product's own JSON contract only. A browser-shaped form-encoded body must be
+    refused rather than half-believed: #2720 ships the surface representation,
+    while the host that carries a visitor's submission to the seam is #2719's
+    scoped gateway, whose own acceptance criteria name the CSRF defenses a
+    cookie-authenticated form door would need. This case pins that the door has
+    not grown a tokenless form path in the meantime, and that a refused
+    submission leaves the canonical pause exactly as it was — still answerable
+    through the seam, and settled by nothing else.
+    """
+    client, seed = seeded
+    await seed("surface-form-boundary", metadata={"paused_reason": "awaiting_human_answer"})
+
+    page = client.get("/v1/hitl/surface-form-boundary/ask/surface").text
+    assert 'enctype="application/x-www-form-urlencoded"' in page
+
+    form = client.post(
+        "/v1/hitl/surface-form-boundary/ask/answer", data={"answer": "refused-by-encoding"}
+    )
+    assert form.status_code == 422
+
+    multipart = client.post(
+        "/v1/hitl/surface-form-boundary/ask/answer",
+        files={"answer": ("note.txt", b"still refused", "text/plain")},
+    )
+    assert multipart.status_code == 422
+
+    # Neither refusal settled anything: the pause is still pending, and the
+    # governed seam still answers it once.
+    assert client.get("/v1/hitl/surface-form-boundary/ask").status_code == 200
+    assert (
+        client.post("/v1/hitl/surface-form-boundary/ask/answer", json={"answer": "eu"}).status_code
+        == 200
+    )
+
+
 async def test_an_approval_surface_never_discloses_its_receipt(seeded) -> None:
     """The pause receipt is a server-side fact, so it is not in the page.
 
