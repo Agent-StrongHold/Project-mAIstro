@@ -153,3 +153,85 @@ fresh `js_guarddog_scan.py` run — `@types/react 19.3.3` fires only
 `js_dependency_gate.py` policy gate exit 0 with CI-exact arguments;
 `check-vulture-baseline.py` exit 0 (1201 reviewed identities, no ledger
 amendment needed); no test-count delta vs develop.
+
+## Round 3 (CI repair: `coverage (MinIO)` cancelled + develop sync), head c6efb75810
+
+At `ae3faf5678` the only non-green checks were `coverage (MinIO)` ->
+`cancelled`, `Coverage gate (publish-set floor + diff coverage)` -> `failure`
+("coverage-archive: dependency did not succeed") and the `gates-ran` commit
+status ("Required execution evidence is missing or non-executed").
+`JS supply chain (npm audit + GuardDog + policy gate)`, `exact-debt-ledger`,
+`Quality / Vulture`, `devskim` and `DevSkim` were all `success` at that head,
+so Rounds 1-2 hold in CI.
+
+**The named gate (measured, not inferred).** Check run 147246433454 (run
+47998139043): `cancelled`, 2026-12-08T05:56:21Z -> 06:21:21Z. Its only
+annotation, verbatim: `The job has exceeded the maximum execution time of
+20m0s`. The job's step list shows step 2 `Run actions/checkout@v7`
+`in_progress` at the kill (started 05:56:23Z, never completed) and steps 3-10
+(setup-go, Start MinIO, setup-python, setup-uv, `uv sync`, archive
+conformance, stamp, upload) all `pending`, never started. No log blob exists
+for the job (404): the runner never got far enough to upload one. The
+`Coverage gate` and `gates-ran` results are the designed consequence of a
+cancelled producer, not independent findings.
+
+**Not this branch's.**
+
+- The job's inputs are byte-identical to develop's:
+  `git diff 157f1360dd HEAD -- packages/maistro-core/src
+  packages/maistro-core/tests/archive .github/actions/stamp-coverage
+  .github/workflows/quality.yml uv.lock pyproject.toml` is empty, and so is
+  the same diff against `f45bb926`.
+- The same job on develop at this branch's merge-base (run 47703406692, job
+  146252344916) succeeded in 2m31s: checkout 3s, setup-go 7s, Start MinIO
+  112s, `uv sync` 2s, archive suite 17s. That is roughly 8x headroom under the
+  20-minute ceiling.
+- Every other job in run 47998139043 checked out the same SHA and completed
+  (`coverage (PostgreSQL)` and `test` among them), so the commit is checkable.
+- This PR's diff is four files: a JS devDependency spec, its lockfile entry, a
+  comment block in `scripts/js_dependency_gate.py`, and these notes. None is
+  read by `actions/checkout`.
+
+**Resolution.** There is nothing in the tree or the workflow to repair. Raising
+`timeout-minutes` would be the wrong fix: the `coverage-postgres` 20 -> 40
+precedent was a suite arc outgrowing its ceiling, whereas here the ceiling is
+8x the measured arc and the step that hung contains no repository work at all.
+The correct action is a re-run of the job on a fresh runner, which is a GitHub
+mutation this lane does not perform. The develop sync below produces a new
+head, so a push re-executes the whole CI, this job included, through the
+normal path.
+
+**Previous block (git object corruption).** `fe3b7a7196` (the konva bump,
+#2687) resolves as a valid commit again (the loose object has been repacked);
+`git fsck --connectivity-only` exits 0 with only dangling objects.
+
+**Develop sync.** `origin/develop` `f45bb926` is one commit ahead of the
+branch's merge-base (`157f1360dd`): #2727, two `docs/planning` files.
+`git merge-tree --write-tree HEAD origin/develop` reported no conflicts and
+the two sides touch no common file, so it was merged as `c6efb75810` with the
+default message. The diff against develop is still exactly the four files above.
+
+**Re-validated on `c6efb75810` (CI-exact commands, network live).**
+
+| Command | Result |
+|---------|--------|
+| `npm audit --package-lock-only --json` in the three CI surfaces | `total: 0` vulnerabilities each |
+| `python3 scripts/js_guarddog_scan.py --output-dir …` (guarddog 3.2.0, the `requirements-dev-tools.txt` floor) | exit 0, 9m33s, three reports, 0 `errors`; `@types/react` 19.3.3 reports exactly one issue on each frontend surface (the reviewed `threat-npm-http-dependency` row) |
+| `python3 scripts/js_dependency_gate.py` with the six `--audit-report`/`--guarddog-report` arguments from `security.yml` | exit 0 — `entries=368/426/36`, `ok: every tracked JS surface passes … policy` |
+| The `coverage (MinIO)` job's own steps: `go install github.com/minio/minio@v0.0.0-20250422221226-0d7408fc9969` -> MinIO on 127.0.0.1 -> `MAISTRO_REQUIRE_S3_LEGS=1 uv run coverage run --branch --source=packages/maistro-core/src/maistro -m pytest packages/maistro-core/tests/archive -v --tb=short` | build 65s, ready in 2s, **128 passed** in 13.0s (about 85s for the arc CI killed at 20 minutes) |
+| `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0 — 1201 reviewed identities -> 1201 findings, base `f45bb9266a95`, candidate `c6efb75810b2`; no ledger amendment |
+| `uv run ruff check .` / `uv run ruff format --check .` | All checks passed / 7768 files already formatted |
+| `uv run pytest tests/test_js_dependency_gate.py tests/test_devskim_scan_scope.py tests/test_npm_audit_gate.py -q` | 82 passed |
+| `npm ci` in `packages/maistro-canvas/frontend` | 396 packages, `@types/react` 19.3.3 installed; lockfile entry `19.3.3`, `dev: true`, integrity `sha512-K8uWpJc4teiu…+vDlog==` equals the registry `dist.integrity` for 19.3.3 |
+| `git diff f45bb926 HEAD -U0 -- scripts packages \| grep '^+' \| grep -c 'http://'` | 0 (DevSkim DS137138 stays quiet) |
+| `uv run python scripts/check-suite-inventory.py` | exit 0, 21 suites match; `git diff f45bb926 HEAD -- tests docs/testing` is empty, so no inventory note is due |
+
+No test was added and no ledger, scanner argument, retry count or timeout was
+changed.
+
+**Residual risks.**
+
+- A hung `actions/checkout` is a runner-class event that can recur on any PR;
+only a re-run clears it, and nothing in this diff prevents it.
+- `npm audit` and GuardDog are registry-live in CI; a new advisory or rule
+  after this round can redden `JS supply chain` for reasons outside this diff.
