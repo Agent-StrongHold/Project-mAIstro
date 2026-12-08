@@ -36,6 +36,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 GATE_SCRIPT = ROOT / "scripts" / "js_dependency_gate.py"
 SCAN_SCRIPT = ROOT / "scripts" / "js_guarddog_scan.py"
+GUARDDOG_FIXTURES = ROOT / "tests" / "fixtures" / "guarddog"
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 SECURITY_WORKFLOW = ROOT / ".github" / "workflows" / "security.yml"
@@ -402,6 +403,123 @@ class TestVitestGuarddogExceptionBindsToRealLockfiles:
             f"GUARDDOG_EXCEPTIONS[('vitest', 'threat-filesystem-read')] reviews "
             f"{sorted(reviewed)} but lockfiles install {sorted(locked)}; "
             "a newly locked version is a version nobody triaged"
+        )
+
+
+class TestGuardDogExceptionsBindToScanEvidence:
+    """GUARDDOG_EXCEPTIONS versions must be versions a scan actually measured.
+
+    #2696 is the regression this pins: the vite 8.3.8 -> 8.4.0 bump turned the
+    JS supply-chain job red on six ``vite`` rows whose ``versions`` tuples still
+    listed only pre-bump releases. The gate's binding is right — a new version
+    is a new finding — but the ledger is a hand-written list and nothing local
+    proved the re-review had happened: only CI, running a live GuardDog scan,
+    could tell whether the versions a row lists are versions the rule fires on.
+    Now the review that extends a tuple ships with the report it was read out
+    of: ``tests/fixtures/guarddog/`` holds verbatim GuardDog 3.2.0 reports (the
+    ephemeral download path redacted) for both vite versions this bump moved
+    between, and these node IDs replay the gate over them offline.
+
+    * the recorded 8.4.0 scan, replayed at the version the real lockfile now
+      resolves, produces no finding (CI's exact failing check, made local);
+    * every threat rule that fired on a recorded version is approved by a row
+      listing that version, and for the bumped version the approval set equals
+      the fired set — a bump may not be papered over by widening rows whose
+      rule never fired (``threat-runtime-environment-read`` and
+      ``risky_new_dependency`` do not fire on 8.4.0, so they must not list it);
+    * the bumped version fires no threat rule the reviewed version did not, at
+      the same hit counts, so a ``versions`` extension acknowledges the same
+      heuristic shape rather than new behavior;
+    * no row may name a package no tracked surface installs (ledger rot).
+    """
+
+    #: Versions with a committed GuardDog report: what the tree resolved before
+    #: #2696 and what it resolves now.
+    VITE_RECORDED = ("8.3.8", "8.4.0")
+
+    def _scan(self, version: str) -> dict[str, Any]:
+        """The merged per-surface report shape CI hands the gate, one package."""
+        report = json.loads(
+            (GUARDDOG_FIXTURES / f"vite-{version}.json").read_text(encoding="utf-8")
+        )
+        scan = report["vite"]
+        assert scan["package_version"] == version, "the fixture does not match its file name"
+        assert not scan.get("errors"), f"the recorded {version} scan is unusable"
+        return scan
+
+    def _fired_threat_hits(self, version: str) -> dict[str, int]:
+        """threat-* rules that fired in the recorded report, with hit counts.
+
+        ``capability-*`` rules are descriptive (the gate never fails on them),
+        so they are excluded exactly as ``check_guarddog_report`` excludes them.
+        """
+        return {
+            rule: len(hits)
+            for rule, hits in self._scan(version)["results"].items()
+            if rule.startswith("threat-") and hits
+        }
+
+    def _approved_rules(self, gate: Any, version: str) -> set[str]:
+        return {
+            rule
+            for (package, rule), exception in gate.GUARDDOG_EXCEPTIONS.items()
+            if package == "vite" and version in exception.versions
+        }
+
+    def test_recorded_bump_replays_clean_through_the_gate(self, gate: Any) -> None:
+        """Re-run CI's failing check in-process against the committed scan."""
+        surface = "packages/hive-conductor/frontend"
+        lock = json.loads((ROOT / surface / "package-lock.json").read_text(encoding="utf-8"))
+        locked = gate._locked_versions(lock).get("vite", set())
+        assert locked == {"8.4.0"}, (
+            f"{surface} resolves vite {sorted(locked)}: the committed GuardDog "
+            "evidence no longer describes the lockfile this test pins"
+        )
+        findings = gate.check_guarddog_report(
+            surface, {"vite": self._scan("8.4.0")}, {"vite": locked}
+        )
+        assert findings == []
+
+    def test_every_recorded_firing_is_approved_by_a_row_listing_that_version(
+        self, gate: Any
+    ) -> None:
+        for version in self.VITE_RECORDED:
+            fired = set(self._fired_threat_hits(version))
+            assert fired, f"the recorded {version} report fired no threat rule at all"
+            unapproved = fired - self._approved_rules(gate, version)
+            assert not unapproved, (
+                f"vite@{version} fires {sorted(unapproved)} with no GuardDog "
+                "exception listing that version — the same finding CI reports"
+            )
+
+    def test_bump_widens_no_row_without_evidence(self, gate: Any) -> None:
+        """For the version under review, approval and evidence must be equal."""
+        fired = set(self._fired_threat_hits("8.4.0"))
+        approved = self._approved_rules(gate, "8.4.0")
+        assert approved == fired, (
+            f"GUARDDOG_EXCEPTIONS lists 8.4.0 for {sorted(approved - fired)}, which the "
+            f"recorded scan does not fire, and omits {sorted(fired - approved)}, which it does"
+        )
+
+    def test_bump_adds_no_new_threat_shape(self) -> None:
+        """The reviewed shape is unchanged: same rules, same hit counts."""
+        before = self._fired_threat_hits("8.3.8")
+        after = self._fired_threat_hits("8.4.0")
+        assert after == before, (
+            "vite@8.4.0 does not fire the same threat rules with the same hit "
+            f"counts as the reviewed 8.3.8: {before} != {after} — a changed shape "
+            "is a new finding needing its own rationale, not a version append"
+        )
+
+    def test_no_row_names_a_package_no_surface_installs(self, gate: Any) -> None:
+        installed: set[str] = set()
+        for surface in gate.SURFACES:
+            lock = json.loads((ROOT / surface / "package-lock.json").read_text(encoding="utf-8"))
+            installed |= set(gate._locked_versions(lock))
+        stale = sorted({package for package, _rule in gate.GUARDDOG_EXCEPTIONS} - installed)
+        assert not stale, (
+            f"GUARDDOG_EXCEPTIONS still triages {stale}, which no tracked lockfile "
+            "installs: a row nobody scans is a rationale nobody re-reads"
         )
 
 
