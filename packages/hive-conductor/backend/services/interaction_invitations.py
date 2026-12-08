@@ -988,19 +988,18 @@ async def redeem_invitation(
 def _view(record: InteractionInvitation, at: datetime) -> InvitationView:
     # An unreadable marker cannot make an invitation look outstanding: the
     # listing reports it as ended, which is the only safe reading (#2713).
-    if _dead(record, at):
+    # Expiration is checked before revocation so ordinary TTL expiry is not
+    # misreported as an explicit revocation (#2713).
+    if _is_expired(record, at):
+        status = "expired"
+    elif _dead(record, at):
         status = "revoked"
     else:
         try:
             spent = _redemption(record) is not None
         except InvitationError:
             spent = True
-        if spent:
-            status = "redeemed"
-        elif _is_expired(record, at):
-            status = "expired"
-        else:
-            status = "pending"
+        status = "redeemed" if spent else "pending"
     return InvitationView(
         invitation_id=record.invitation_id,
         run_id=record.run_id,

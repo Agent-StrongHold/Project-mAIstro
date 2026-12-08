@@ -438,6 +438,24 @@ def test_listing_reports_status_without_tokens(store) -> None:
     assert issued.token not in repr(views)
 
 
+def test_listing_reports_ttl_expiry_as_expired_not_revoked(store) -> None:
+    """Ordinary TTL expiry is not an explicit revocation (#2713).
+
+    The first cut read every expired invitation as ``revoked`` (``_dead`` is
+    true for expiry too), which made the operator listing unable to tell a
+    natural end from an operator action and left the ``expired`` status
+    unreachable. Expiration must be evaluated before the revocation marker
+    when the listing status is derived.
+    """
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    _issue(store, ttl_seconds=300)
+
+    later = _NOW + timedelta(seconds=301)
+    assert [
+        view.status for view in invitations.list_invitations(run_id="run-invitation", at=later)
+    ] == ["expired"]
+
+
 def test_redemption_and_revocation_survive_a_restart(store, tmp_path: Path) -> None:
     from maistro.state import PersistedStore, State
 
