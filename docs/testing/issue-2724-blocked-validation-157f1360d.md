@@ -166,3 +166,126 @@ A10 should be re-admitted only when, on `origin/develop`:
    route registrations, so the shipped composition can be exercised with real PG.
 
 No code changes in this round; this addendum is the only edit.
+
+## Bounded composition preflight (job 5dcefc68cff64933ab99e511ef9ea3ce)
+
+Candidate inspected and tested: `f1b1dd43aea0e9161db334e15dcc62fc229738c8`.
+The worktree started clean; all three earlier evidence commits were preserved.
+Only issue #2724 and its supplied dispatch snapshot were processed. No GitHub
+state was refreshed or mutated; earlier dependency/PR status claims are
+historical, **not** current readiness evidence. The supplied develop base is
+`b6fde2b834d134ec7bdbce3a3afd770bcdcf6c25`; no merge/sync conflict was observed
+and no develop-sync claim is made. The job directory initially contained no
+`check-*.log` files, so no driver validation could be inspected.
+
+### Actual composition, not only symbol searches
+
+A production-composition import using the repository's pytest source paths,
+without store overrides or lifespan startup, resolved OpenAPI for both apps:
+
+| App | OpenAPI paths | External interaction paths | Other relevant paths |
+| --- | ---: | --- | --- |
+| maistro-server | 145 | None | No HITL, invitation or OAuth paths |
+| hive-conductor | 282 | None | Five `/v1/hitl` paths; `/v1/auth/registration/invitations`; three OAuth paths |
+
+Reproduce the composition preflight from the repository root after
+`uv sync --locked --extra dev`:
+
+```bash
+uv run python - <<'PY'
+import importlib
+import sys
+import tomllib
+from pathlib import Path
+
+config = tomllib.loads(Path('pyproject.toml').read_text())
+for path in reversed(config['tool']['pytest']['ini_options']['pythonpath']):
+    sys.path.insert(0, str(Path(path).resolve()))
+from maistro_server.main import app as server
+sys.path.insert(0, str(Path('packages/hive-conductor/backend').resolve()))
+conductor = importlib.import_module('main').app
+for name, app in [('maistro-server', server), ('hive-conductor', conductor)]:
+    paths = sorted(app.openapi()['paths'])
+    print(name, len(paths))
+    print([p for p in paths if any(s in p.lower() for s in
+          ('interaction', 'hitl', 'invit', 'oauth'))])
+PY
+```
+
+Limits and failed checks are material:
+
+- Plain `uv run python` importing Conductor failed with
+  `ModuleNotFoundError: No module named 'maistro_design'`. Re-running the locked
+  dev sync succeeded but did not install all product workspace packages. The
+  successful probe above uses the repository's test source-path configuration;
+  it is **not** evidence of a successfully deployed application.
+- A first shallow enumeration of `app.routes` showed only two paths because
+  this FastAPI version uses lazy included routers. That result is discarded;
+  the counts above come from resolved `app.openapi()['paths']`.
+- No lifespan, PostgreSQL, browser, email delivery, provider environment or live
+  certification was exercised. Missing functionality is a blocker, not a
+  passing negative/security test.
+- A fresh non-test/non-build source search over `packages/` found no
+  `external_interaction`, `/interactions/`, `webauthn`, `acr_values` or
+  `external_principal`. Together with assembled routes and inspected auth
+  policy this supports the missing-target finding; names alone are not an AC.
+
+### Architecture and adjacent behavior
+
+Accepted ADR-081426-1f7c leaves domain semantics outside Runtime; accepted
+ADR-082826-d9f5 makes RunStore the sole execution record authority. A10 cannot
+satisfy missing prerequisites by adding an alternate scheduler, identity,
+store or authorization path. ADR-059 is **Proposed**, not an accepted override;
+its member-account OAuth model is also not proof of external interaction.
+
+The inspected production path confirms the distinction:
+
+- `packages/hive-conductor/backend/main.py:403-408` registers member auth and
+  HITL routers, not an external gateway.
+- `packages/hive-conductor/backend/middleware/auth.py:29-64` defines the public
+  boundary; member HITL is not an anonymous invitation flow.
+- `packages/hive-conductor/backend/routes/hitl.py:113-129` requires the canonical
+  spine, refusing missing composition with 503 rather than creating an inbox.
+- `packages/hive-conductor/backend/services/registration_policy.py:474-497`
+  spends invitations for account registration. It does not implement no-account
+  interaction (nor does this helper itself create an account).
+- `packages/hive-conductor/backend/tests/test_hitl_door.py:28-44` explicitly
+  substitutes a compatibility in-memory store. These are useful internal
+  regressions, **not shipped-PG external lifecycle certification**.
+
+### Executed validation and acceptance
+
+The following existing files were run with `uv run pytest <paths> -x -q`:
+
+- Core: `packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py`,
+  `packages/maistro-core/tests/graph/nodes/test_wait_hitl_negative_kinds.py`,
+  `packages/maistro-core/tests/graph/nodes/test_capability_hitl.py`, and
+  `packages/maistro-core/tests/graph/durable_runs/{test_hitl_paused_index,test_frontier_hitl,test_hitl_settlement}.py`
+  → **170 passed, 5 skipped**.
+- Conductor: `packages/hive-conductor/backend/tests/{test_hitl_door,test_hitl_authorization_service,test_hitl_timeout_cancel,test_hitl_durable_approval}.py`
+  → **64 passed**.
+- `uv run ruff check .` → passed.
+- `uv run ruff format --check .` → passed, 7767 files already formatted.
+- `uv run python scripts/check-merge-markers.py` → passed.
+
+Logs are `worker-openapi.log`, `worker-core-hitl.log`,
+`worker-conductor-hitl.log`, `worker-ruff-check.log`, `worker-ruff-format.log`,
+`worker-merge-markers.log`, `worker-sync.log` and the failed/discarded
+`worker-composition*.log` in
+`/home/dev/maistro/jobs/5dcefc68cff64933ab99e511ef9ea3ce/`.
+
+| Criterion | Result at candidate SHA |
+| --- | --- |
+| No account, independent branches, restart/replay/race, revoked/forwarded links | **UNVERIFIED**: no external production lifecycle to execute |
+| Cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **UNVERIFIED** for external interactions: no gateway/assurance/settlement target |
+| Preserve internal HITL | Existing scoped regression **234 passed, 5 skipped**; no implementation change; not a PostgreSQL or full-product claim |
+| Publish exact SHA and CI/UAT evidence | Exact tested SHA and local commands recorded above; **CI/UAT UNVERIFIED**, no certification environment or run |
+| Definition of done: merged production path, executable positive/negative tests, canonical authority | **UNVERIFIED**: prerequisite path absent; no competing authority introduced |
+
+**BLOCKED**. This bounded round finishes the preflight, not A10 certification.
+No tests were added or removed, so no inventory delta note is required. No
+production repair was made: implementing missing A1–A9 work would violate
+this lane's scope. Re-admission needs an exact candidate with a reachable
+external production path and a real-PG/provider certification environment;
+route reachability must be resolved from composition, not inferred solely from
+particular symbol spellings or historical draft-PR IDs.
