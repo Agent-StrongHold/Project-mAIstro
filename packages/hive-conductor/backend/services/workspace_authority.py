@@ -33,6 +33,7 @@ from models.workspace import (
     WorkspaceRole,
 )
 
+from maistro.branding.policy import TenantBrandingDeclaration
 from maistro.config.database import resolve_database_url
 from maistro.workspaces.model import (
     WorkspaceDeleted,
@@ -601,7 +602,17 @@ async def update_presentation(
     *,
     active: bool | None = None,
     tool_bindings: list[AgentToolBinding] | None = None,
+    branding: TenantBrandingDeclaration | None = None,
 ) -> Workspace:
+    """Persist Hive presentation choices for one canonical Workspace.
+
+    ``branding`` is the tenant's outward branding declaration (#2716). It is
+    written here and nowhere else: the presentation record already owns theme
+    and tone choices, and a second branding document would be a second
+    settings authority. ``None`` means "leave the stored declaration alone"
+    -- this seam can set a posture but not erase one, which is deliberate: an
+    erasure is a policy change and belongs behind its own reviewed door.
+    """
     store = await _ensure_ready()
     presentation = _presentations.get(workspace_id)
     if presentation is None:
@@ -611,6 +622,8 @@ async def update_presentation(
         updates["active"] = active
     if tool_bindings is not None:
         updates["tool_bindings"] = list(tool_bindings)
+    if branding is not None:
+        updates["branding"] = branding
     _presentations[workspace_id] = presentation.model_copy(update=updates)
     await _sync_fallback_recovery_evidence(store, workspace_id)
     view = await get_view(workspace_id)
