@@ -141,13 +141,43 @@ a result.
 ## Repair round (CI SAST)
 
 The gitleaks git-range scan flagged three `generic-api-key` findings on
-`test_interaction_assurance_policy.py` (lines 537/639/671), introduced by this
-branch's feat commit `c8a7d9a4ad`: the `_mint` helper bound its signing sentinel
-through a keyword-named parameter, and gitleaks reads such a binding as a
-credential assignment. Repaired per the `.gitleaks.toml` header guidance: the
-parameter is renamed so no line carries the keyword-assignment shape, and a
-commit-scoped, path-scoped, rule-scoped exemption covers the introducing commit's
-patch, which no follow-up commit can edit (the same precedent as the
-de04b449 / 1e4058c3c / 4806d967 / 7e00a4aa8 entries). Test count and node
-identities are unchanged by this round — the inventory-delta above still holds,
-and the full gitleaks range scan over the branch is clean.
+`test_interaction_assurance_policy.py` (lines 537/639/671): the `_mint` helper
+bound its signing sentinel through a keyword-named parameter, and gitleaks
+reads such a binding as a credential assignment. The first repair attempt
+(e1cd36f859) renamed the parameter (`secret=` → `material=`) and added a
+commit-scoped, path-scoped, rule-scoped exemption for the introducing commit
+`c8a7d9a4ad`. That attempt was wrong on both halves, established empirically
+against the pinned gitleaks 8.30.1:
+
+- The rename is ineffective. The generic-api-key rule matches the
+  `assurance="password"` keyword on the same line, treats `,` as an assignment
+  operator, and captures the following binding (`material=_SECRET`) as the
+  secret — the renamed lines still triggered, 3 findings on e1cd36f859 plus
+  the original 3 on c8a7d9a4ad.
+- The commit scoping is inert. gitleaks 8.30.1 evaluates allowlist criteria
+  with OR semantics by default (`detect.go: checkCommitOrPathAllowed`), so a
+  matching path alone allows the whole fragment for every commit scanned;
+  replacing the SHA with a deadbeef SHA changed nothing, and a synthetic
+  future commit adding a live-key-shaped secret to that file was suppressed.
+  The entry was a de-facto blanket disabling of generic-api-key on the
+  assurance suite file.
+
+The repaired entry replaces commit scoping with content scoping under
+`condition = "and"` (which ANDs path and secret-regex at finding level):
+only findings in that one file whose captured secret ends with the `_SECRET`
+sentinel are exempted. Verified against gitleaks 8.30.1 on this branch:
+
+- `82810ee544..HEAD` and merge-base `c2a22e55..HEAD` range scans: clean.
+- Full-history `--all` scan: identical finding set to the pre-repair config
+  (3 pre-existing findings on unrelated refs, none on this branch or
+  develop) — no new suppression anywhere.
+- Fail closed: a synthetic future commit binding non-sentinel values in the
+  exact flagged shape (`material=_FUT9xQ2mK`, `material=Zk8sW2vN9pQ4rT6u`,
+  `material=_OtherSigningMaterial`) is flagged identically with and without
+  the entry; a live-key-shaped line (`sk-live-…`) is flagged (the old blanket
+  suppressed it).
+- Benign churn stays green: re-adding the same `_SECRET` sentinel shape in a
+  future commit is exempted, matching the precedent entries' purpose.
+
+Test count and node identities are unchanged by this round — the
+inventory-delta above still holds.
