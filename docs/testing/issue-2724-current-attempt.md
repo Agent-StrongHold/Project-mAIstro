@@ -1,6 +1,84 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Current handoff: candidate 10222e14e382163e95a815060f5bd88985bac05d (writer job f4e815ceafaf49999c807a8511c875b5)
+## Current handoff: candidate 3ff2d96a5d85075b1f66fc82882594178a2583be (writer job 1c29d75dd9b847df9011a27256624dc7)
+
+### Why this round merged develop and what changed
+
+The prior round's recorded re-admission trigger was "develop gains the missing
+prerequisite slices (`--require-admissible` exit 0)". The fresh dispatch snapshot
+captured 2026-12-08T18:34Z shows that trigger partially fired: `origin/develop`
+advanced to `264f637d84ac4a387a864a3836bf8eba1b32a104` with two previously missing
+prerequisite slices merged upstream — **A5 (#2747, governed communication adapters)**
+and **A8 (#2744, durable canonical graph continuation for external settlement)**.
+Both were merged into the lane as merge commit `3ff2d96a5d` (ort, zero conflicts;
+lane-side and develop-side changed-file sets are disjoint). The job directory again
+contained no driver `check-*.log` files at entry; every result below was executed by
+this worker at the exact merged head. The gate's blocker narrowed from
+`landed=6/9 missing=A2,A5,A9` to **`landed=7/9 missing=A2,A9`**.
+
+Independent corroboration (gate detectors not trusted):
+
+- **A2 absence is real, not a detector artifact.** PR #2742 *is* merged in develop,
+  but its `authenticate_external_principal` (`packages/hive-conductor/backend/
+  services/oauth_login.py:583`) still has **zero non-test callers** (grep over
+  `packages/` excluding `*/tests/*`), and the interaction door still authenticates a
+  self-asserted `X-External-Identity` header (`api/interactions.py:63,:357`). The
+  shipped OIDC verifier is not wired to the interaction path, so weak-factor and
+  wrong-identity security remain uncertifiable.
+- **A8 landed the durable settlement seam, not invite durability.**
+  `main.py:789-798` still selects `InMemoryInteractionInviteStore()` and its comment
+  scopes durable *invite* state to "the PostgreSQL implementation" plugging into the
+  `InteractionInviteStore` seam. A8's durable continuation lives on the graph side
+  (`PgGraphContinuationStore`, duplicate-settlement crash-window guard, external
+  receipt binding) and ships with real-PG multi-replica tests — executed below.
+- **A9 (#2722) remains open upstream** (PR #2738 open in the snapshot; zero
+  workspace-management/Attention interaction markers in `packages/*/src`).
+
+### Executed validation at the candidate (merge commit 3ff2d96a5d)
+
+Every Python command used `uv run`; PG work used a fresh database
+(`maistro_test_2724`) created in the shared pgvector/pg18 instance already running
+locally, migrated with `uv run alembic upgrade head` (076 head) before the suite —
+never the A8 lane's own database. No tests were added or removed, so no inventory
+delta is needed; develop's own inventory notes for the merged suites arrived with
+the merge and `check-suite-inventory` passes against them.
+
+| Executed command | Result |
+| --- | --- |
+| `git merge origin/develop` | 3ff2d96a5d, zero conflicts |
+| `uv sync --locked --extra dev` | PASS (already locked at the merged lockfile) |
+| `python scripts/check-external-interaction-certification.py` (CI exact, quality.yml:2565) | exit 0; **BLOCKED, landed=7/9 missing=A2,A9**; 1568 sources / 649 route strings inspected |
+| same, `--require-admissible` | expected exit 1 (re-admission pending A2+A9) |
+| same, `--gate` | expected exit 1 (not CERTIFIED) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed** (90 preflight + 19 production vectors) at the merged head |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **868 passed**, 76 skipped, 4 xfailed (up from 858: A8's `test_hitl_settlement` and mixed-frontier nodes included) |
+| `pytest packages/maistro-core/tests/delivery packages/maistro-core/tests/capabilities/test_credential_routing.py -q` | **140 passed** (merged A5 adapter/governed-wiring/invitation-reply suites green) |
+| `MAISTRO_TEST_PG_DSN=…maistro_test_2724 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **9 passed, 0 skipped on real migrated PostgreSQL 18** — duplicate external delivery settles exactly once across two independent-pool replicas, peer redelivery replays idempotently, conflicting payloads and forged receipts are refused, the continuation/mirror crash window admits one resolution |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **74 passed**, 5154 deselected |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** (#2405 pin + fail-closed verdict) |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7856 files) |
+| `python scripts/check-suite-inventory.py` (CI exact, no args) | PASS — 21 suites match the recorded inventory (7461 unique identities incl. merged A5/A8 rows) |
+| `check-doc-links.py` / `check-merge-markers.py` | PASS / PASS |
+| `check-reachability.py` | PASS — 1599 modules, 75 pre-existing unreachable (unchanged; all merged modules reachable) |
+| `verify-monorepo-layout.sh` | PASS |
+
+### Acceptance disposition
+
+| Frozen criterion | Executed evidence / remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | **PARTIALLY EXECUTED / STILL BLOCKED.** Real-PG evidence now covers the settlement seam (restart/race/idempotent replay across replicas, crash-window single-resolution — 9 nodes on real PG18) and in-tree vectors cover no-account, replay, revoked/forwarded, fail-closed restart semantics (19 nodes green). Remaining gap: the invite store itself is still process-local (`main.py:798`), so multi-replica *invite reveal* durability and true independent-branch progress are UNVERIFIED until that seam lands; identity on the door is still self-asserted (A2). |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **PARTIALLY EXECUTED / STILL BLOCKED.** cross_tenant, payload_change, wrong_identity, scanner_get, malicious_input nodes pass in-tree; weak_factor and cancellation UNVERIFIED — A2's OIDC verifier exists but has zero callers on the interaction door, A3 assurance (#2740 PR still open) unlanded. |
+| AC3: preserve internal HITL regression | **VERIFIED at this exact SHA:** 868 durable-run (incl. A8's new HITL settlement guard nodes), 74 member-HITL and 39 approval-pin/fail-closed tests passed; skips/xfails excluded from positive evidence. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested candidate `3ff2d96a5d85075b1f66fc82882594178a2583be` published above with fresh executions, including the first real-PG executed pack on this lane. Hosted CI/UAT, deployed email and live Entra/Google provider certification UNVERIFIED (no GitHub mutations permitted from this lane). |
+| Definition of done | **BLOCKED, narrowed.** A5 and A8 landed upstream and are executed green at this candidate; A2 (wired federated identity) and A9 (#2722, PR #2738) remain open upstream. No competing scheduler, store, settlement, event or authorization authority; `Goal -> Graph -> Run -> NodeRun -> Attempt` unchanged; the evidence ledger keeps `exit_ready: false` and was not edited. |
+
+Next: re-admit only when A2's verifier is wired to the interaction door *and* A9
+lands upstream (`--require-admissible` exit 0 at a resolved candidate), then
+execute the full shipped real-PG/provider positive/adversarial pack and publish
+exact-head CI/UAT evidence. Progress: checked 1, certification done 0, skipped 0,
+unexpected errors 0.
+
+## Previous handoff (preserved): candidate 10222e14e382163e95a815060f5bd88985bac05d (writer job f4e815ceafaf49999c807a8511c875b5)
 
 ### Why this round changed strategy
 
