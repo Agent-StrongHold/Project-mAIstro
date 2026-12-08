@@ -2244,6 +2244,46 @@
       "effect_owner": "maistro.runs.store.RunStore.claim_run_by_effect (idempotent canonical Run admission)"
     },
     {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "GET",
+      "route": "/receipts/{receipt_token}",
+      "handler": "get_receipt",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "always-accessible success receipt (#2725): derives the settlement receipt from the registered evidence, answers identically before and after any trial decision; 503 when adoption is not configured, 404 for unknown receipt tokens",
+      "effect_owner": "in-memory settlement index (read-only)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "GET",
+      "route": "/receipts/{receipt_token}/offer",
+      "handler": "get_offer",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "optional trial opt-in (#2725): returns the trial offer derived from the settlement evidence and tenant-resolved promotion mode; 204 with no body when promotion is off, so the restricted surface contains no promotion payload; 503 when unconfigured, 404 for unknown tokens",
+      "effect_owner": "in-memory settlement index (read-only)"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "POST",
+      "route": "/receipts/{receipt_token}/decision",
+      "handler": "post_decision",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "explicit trial decision (#2725): records the participant's accept or decline with acknowledged consent and verified identity reuse through the account-provisioner port (#2714); refuses without consent (422), without provisioner when accepting (503), or on conflict (409); emits privacy-safe conversion events",
+      "effect_owner": "trial decision store + conversion event sink + audit log"
+    },
+    {
+      "source": "packages/maistro-server/src/maistro_server/api/adoption.py",
+      "method": "POST",
+      "route": "/settlements",
+      "handler": "register_settlement",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "canonical settlement registration (#2725, #2721 seam): registers a confirmed settlement and its tenant-resolved promotion mode, returning the receipt capability token; guarded by adoption_settlement_secret (shared-secret webhook precedent), 503 when unconfigured, 401 on secret mismatch, 409 on unsettled evidence",
+      "effect_owner": "in-memory settlement index + receipt token derivation"
+    },
+    {
       "source": "packages/maistro-server/src/maistro_server/api/canvas.py",
       "method": "DELETE",
       "route": "/designs/{design_id}",
