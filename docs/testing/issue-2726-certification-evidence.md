@@ -1,9 +1,9 @@
 ---
-status: partial — two acceptance criteria fail against the merged path; see findings
-candidate: round-9 tip (this docs commit on 68623e3b96; develop
-  82810ee544714f723aafcc5f7f49704e8867a49b merged at d80cd564b5)
+status: partial — AC2 still fails on the settlement side; see findings
+candidate: round-10 tip (this docs commit on the merge of develop
+  1e8e74cefdccf5459adc4d85d4a4c2ec5a9ca664 at d740656880)
 issue: 2726
-round: 9
+round: 10
 ---
 # Issue #2726 (M7-B8) — certification evidence
 
@@ -30,6 +30,22 @@ authority #2723 owns. The assigned develop base also moved from `e074944a` to
 suites, and it was merged at `d80cd564b5` so the certification is measured on
 the base it will land on.
 
+Round 10 merged develop `1e8e74cef` (B5, #2717 via PR #2732: the durable
+`maistro.workspaces.referral_attribution` authority) — the very module rounds
+8-9 named as unmerged for AC3 self-referral. The prohibition is now certified
+as executable production behaviour on both stores a deployment can select
+(in-memory reference, durable SQLite twin): the service refuses self-referral
+before any record is written, replayed self-referrals included. The
+attribution half of AC2 is certified too: replayed and concurrent referral
+interactions converge on exactly one attribution (first-eligible-wins holds,
+acquisition replay is idempotent, and `ReferralAttribution` carries no
+monetary field, so a duplicate row could not double an amount — mutation-
+checked against a deliberately duplicate-multiplying store stand-in). The AC5
+fresh-interpreter probe now also names the merged commercial module in its
+closure scan and stays empty. The three AC2 settlement reproductions and the
+AC3 early-cancellation ADR divergence are unchanged and still fail for their
+recorded reasons.
+
 Executable evidence lives in:
 
 - `packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py`
@@ -45,8 +61,8 @@ Executable evidence lives in:
 | # | Criterion | Status at this branch tip | Executable evidence | Unreachable part |
 |---|---|---|---|---|
 | 1 | Production E2E proves no reward before full paid month | **PASS** | `test_ac1_no_reward_is_eligible_before_the_full_paid_month` (4 stages: offer, trial started, paid activation, one second before month end — each a named refusal), `test_ac1_reward_is_eligible_exactly_at_the_exclusive_month_boundary`, `test_ac1_production_http_funnel_proves_no_reward_before_the_full_paid_month` (real router → recorded decision → evaluator) | Durable settlement of the reward (#2723) |
-| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 reproductions) / PASS (in-process replay, replayed billing events) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one durable store), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Durable exactly-once settlement / pre-provision claim (#2723); the merged HTTP surface wires the process-local store |
-| 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (refunds, chargebacks) / FAIL (early cancellation) / UNVERIFIED (self-referral)** | `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)`; `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow` (structural: neither merged record carries an identity field) | Self-referral is the attribution lane's decision (#2717, unmerged) |
+| 2 | No duplicates under concurrent or replayed events | **FAIL** (3 settlement reproductions) / PASS (in-process replay, replayed billing events, attribution authority) | Replayed: `test_ac2_replayed_and_reordered_deliveries_yield_one_identical_record` (5 deliveries, 3 timezone renderings, all 120 permutations → one record; `ignored_event_ids == ('evt-b8-trial-started', 'evt-b8-payment-settled')`) and `test_ac2_the_durable_record_authority_converges_and_leaves_the_loser_unnamed` (one canonical event per settlement). Attribution (round 10): `test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution` (replay + 8 concurrent invites under real interleaving → one attribution; acquisition replay idempotent; no monetary field). Settlement-side concurrent: `test_ac2_concurrent_acceptances_provision_once_and_count_one_trial_accepted` (`assert 8 == 1`), `test_ac2_two_workers_sharing_the_durable_record_authority_provision_once` (2 accounts, 2 `trial_accepted` facts on one durable store), `test_ac2_retry_after_a_lost_provision_response_creates_no_second_account` (2 accounts after a provision-then-crash replay) — all `xfail(strict=True)`, all reproduced with `--runxfail` | Durable exactly-once settlement / pre-provision claim (#2723); the merged HTTP surface wires the process-local store |
+| 3 | Self-referral, refunds, chargebacks, early cancellation tested | **PASS (self-referral, refunds, chargebacks) / FAIL (early cancellation)** | Refunds/chargebacks: `test_ac3_reversal_before_vesting_voids_the_reward` and `test_ac3_reversal_after_vesting_revokes_the_completed_month` (refund × chargeback); self-referral (round 10, executable against the merged #2717 production authority): `test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority` (`SelfReferralError` raised, nothing written, on the in-memory reference and the durable SQLite twin; replayed self-referral also refused; legitimate provenance untouched) plus the structural guard `test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow`; early cancellation: `test_ac3_mid_cycle_cancellation_without_refund_keeps_qualification_per_adr_d2` — `xfail(strict=True)`, fails today with `('terminated_before_month_completed',)` | Early cancellation needs the owner to reconcile ADR-120826-5aba with B6 (ADR is Proposed) |
 | 4 | Tenant opt-out respected | **PASS at the enforcement seam** | `test_ac4_resolved_off_promotion_is_respected_across_the_funnel` (no `offer_shown`, acceptance refused, provisioner never called, explicit decline recorded with `offer_id=None`); `test_ac4_production_http_opt_out_yields_no_promotion_and_refuses_acceptance` (204 empty body, 403, decline 200, receipt unchanged) | The tenant-policy *authority* that resolves the mode (#2716, unmerged); B3 only enforces a caller-resolved value |
 | 5 | Record exact evidence and economics; no graph-runtime commercial dependency | **PASS** | `test_ac5_discount_economics_follow_the_ratified_d2_rules` (0 → no; 1, 1999, unreported → yes), `test_ac5_engine_decides_eligibility_and_prices_nothing` (no monetary field on `ReferralQualification`; only `amount_paid_minor` on `BillingEvent`), `test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime` (fresh interpreter imports every `maistro.graph.*` module; `[]` commercial modules loaded), plus the AST gate | — |
 
@@ -158,6 +174,12 @@ ADR-120826-5aba claims #2709) and on the noun `referral`. It lists exactly
 the eight real gaps: B4 #2716, B5 #2717, B7 #2723 and its migration, the
 B2 #2715 migration, D1 #2708, D3 #2710, D4 #2711.
 
+At round 10, with B5 (#2717) merged, the gate's referral-surface gap and the
+self-referral clause it carried are gone; it now lists exactly the six
+remaining real gaps: the B7 #2723 settlement surface, the B4 #2716 tenant
+authority, the B2 #2715 trial migration, and the unratified decision records
+D1 #2708, D3 #2710, D4 #2711. The xfail reason was corrected to name them.
+
 ## Commands run (all at this branch tip, round 9)
 
 - `uv run pytest packages/maistro-core/tests/fitness -q` → 76 passed, 5 xfailed
@@ -174,16 +196,40 @@ B2 #2715 migration, D1 #2708, D3 #2710, D4 #2711.
 - `uv run python scripts/check-test-duplicates.py` → exit 0
 - `uv run python scripts/check-merge-markers.py` → exit 0
 
+## Commands run (all at this branch tip, round 10)
+
+- develop merge: `git merge origin/develop` (1e8e74cef) → `d740656880`, no
+  conflicts; `git diff --numstat origin/develop -- quality/` empty (no ledger
+  row lost in the merge)
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py -q`
+  → 24 passed, 4 xfailed (collect-only: 28 node IDs, +4)
+- `uv run pytest packages/maistro-core/tests/fitness/test_m7_certification_readiness.py --runxfail -q`
+  → 1 failed (exactly the 6 gaps listed above), 1 passed
+- combined run (`fitness + workspaces/referral_attribution + both server
+  adoption modules`) → 129 passed, 8 skipped, 5 xfailed; the 8 skips are B5's
+  own PG-requiring tests (`MAISTRO_TEST_PG_DSN`/`MAISTRO_TEST_DATABASE_URL`
+  unset), identical to develop, none added by this round
+- duplicate-multiplying-store mutation check (outside the tree): a stand-in
+  store that mints a row per invite yields 8 distinct `attribution_id`s under
+  the same `asyncio.gather` the new AC2 test runs, while the production store
+  yields 1 — the assertions bind
+- `uv run ruff check .` / `uv run ruff format --check .` → clean
+- `uv run python scripts/check-suite-inventory.py` → ok, with this round's
+  `+4` note on top of B5's own `2717-referral-attribution.md` note
+
 ## Verdict
 
 B8 is **partially certified**: AC1 and AC5 pass end to end, AC4 passes at
-the enforcement seam, AC3 passes for refunds and chargebacks, AC2 passes for
-in-process replays and for replayed/reordered billing events. AC2 **fails**
+the enforcement seam, AC3 passes for self-referral (executable against the
+merged #2717 authority since round 10), for refunds and for chargebacks, and
+AC2 passes for in-process replays, for replayed/reordered billing events and
+on the attribution authority. AC2 **fails**
 under concurrency and under a provision-then-crash replay (F1, now with three
 reproductions on both the in-process and the durable path), and AC3's
 early-cancellation clause is unresolved between the `Proposed`
-ADR-120826-5aba and the merged evaluator (F2). Three parts remain unreachable
-until #2716, #2717 and #2723 merge. No parallel authority, store, scheduler or
+ADR-120826-5aba and the merged evaluator (F2). Two production parts remain
+unreachable until #2716 and #2723 merge, plus the ADR ratification. No
+parallel authority, store, scheduler or
 M1 scope was introduced: the certification composes the merged modules and
 names the two owner decisions (#2725/#2723 claim, ADR ratification) that must
 land before this criterion can be signed off.

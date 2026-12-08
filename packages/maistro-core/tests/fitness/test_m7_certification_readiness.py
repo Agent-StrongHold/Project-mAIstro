@@ -231,9 +231,9 @@ def _missing_surfaces() -> list[str]:
 @pytest.mark.scope("integration")
 @pytest.mark.xfail(
     reason=(
-        "Issue #2726 B8 certification is INCOMPLETE at develop e074944a -- B3 (#2725), "
-        "B6 (#2718) and D2 (#2709) are merged and certified by "
-        "test_m7_b8_funnel_certification.py, but B4 (#2716), B5 (#2717), B7 (#2723) "
+        "Issue #2726 B8 certification is INCOMPLETE at develop 1e8e74cef -- B3 (#2725), "
+        "B6 (#2718), D2 (#2709) and B5 (#2717, PR #2732) are merged and certified by "
+        "test_m7_b8_funnel_certification.py, but B4 (#2716), B7 (#2723) "
         "and D1/D3/D4 (#2708/#2710/#2711) are not. Remove this xfail marker once "
         "they land."
     ),
@@ -242,7 +242,7 @@ def _missing_surfaces() -> list[str]:
 def test_m7_certification_surface_exists() -> None:
     """The merged tree contains every production surface B8 certification needs.
 
-    This test is ``xfail(strict=True)``: it fails while B4/B5/B7 and
+    This test is ``xfail(strict=True)``: it fails while B4/B7 and
     D1/D3/D4 are unmerged (documenting the exact gaps), and raises ``XPASS``
     once they land (signaling that this marker should be removed).
     """
@@ -252,7 +252,7 @@ def test_m7_certification_surface_exists() -> None:
         "Issue #2726 B8 certification is INCOMPLETE -- the following production "
         "surfaces are missing from the merged tree:\n\n"
         + "\n".join(f"  - {m}" for m in missing)
-        + "\n\nUnblock contract: merge B4 (#2716), B5 (#2717), B7 (#2723) and ratify "
+        + "\n\nUnblock contract: merge B4 (#2716), B7 (#2723) and ratify "
         "D1/D3/D4 (#2708/#2710/#2711) into develop, then re-run this gate."
     )
 

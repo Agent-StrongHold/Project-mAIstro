@@ -57,9 +57,17 @@ What this module is, and is not
     (amend the ADR to carve out membership termination, or widen B6) to the
     owner.
 
-Criteria that remain unreachable are named, not guessed: self-referral is
-the attribution lane's (#2717, unmerged) decision, durable exactly-once
-settlement is #2723 (unmerged), and the tenant-policy *authority* that
+Round 10 merged develop ``1e8e74cef`` (B5, #2717 via PR #2732: the durable
+``maistro.workspaces.referral_attribution`` authority). The self-referral
+prohibition is therefore no longer unreachable: it is certified below as
+executable production behaviour on both stores a deployment can select (the
+in-process reference and the durable SQLite twin), together with the
+attribution half of AC2 — replayed and concurrent referral interactions
+converge on exactly one attribution, and the attribution vocabulary carries
+no monetary field.
+
+Criteria that remain unreachable are named, not guessed: durable exactly-once
+*settlement* is #2723 (unmerged), and the tenant-policy *authority* that
 resolves a promotion mode is #2716 (unmerged). What is reachable for those
 criteria — the enforcement seams and the closed vocabularies — is asserted
 structurally so a future change cannot quietly move the decision.
@@ -76,6 +84,7 @@ import sys
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 
+import aiosqlite
 import pytest
 
 from maistro.adoption import (
@@ -109,6 +118,18 @@ from maistro.referral import (
     BillingEvent,
     ReferralQualification,
     evaluate_referral_qualification,
+)
+from maistro.workspaces.referral_attribution import (
+    AttributionStatus,
+    ReferralAttribution,
+    ReferralAttributionService,
+    SelfReferralError,
+)
+from maistro.workspaces.referral_attribution.sqlite_store import (
+    SqliteReferralAttributionStore,
+)
+from maistro.workspaces.referral_attribution.store import (
+    InMemoryReferralAttributionStore,
 )
 
 # ---------------------------------------------------------------------------
@@ -675,6 +696,182 @@ def test_ac3_self_referral_cannot_be_decided_by_the_evaluator_or_the_trial_flow(
     assert not billing_fields & {"identity", "identity_ref", "workspace_id"}
 
 
+# ---
+# AC3 self-referral and the AC2 attribution half, certified against the
+# merged #2717 production authority (develop 1e8e74cef) on each store a
+# deployment can select. The in-process reference and the durable SQLite
+# twin share the service and the store protocol, so both runs exercise the
+# same production rules; only durability differs.
+# ---
+
+_ATTRIBUTION_TENANT = "tenant-b8-funnel"
+
+
+class _YieldingAttributionStore:
+    """Delegate to the production store, but always suspend first.
+
+    Same discipline as ``_Provisioner``: a store whose ``record_provenance``
+    never suspends hides every interleaving ``asyncio.gather`` could expose,
+    so the concurrency claim below would pass for the wrong reason.
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def record_provenance(self, **kwargs: Any) -> ReferralAttribution:
+        await asyncio.sleep(0)
+        return await self._inner.record_provenance(**kwargs)
+
+
+@pytest.fixture(params=["memory", "sqlite"])
+async def attribution(request: pytest.FixtureRequest, tmp_path: Any) -> Any:
+    """The merged #2717 service on the in-memory reference or the durable twin."""
+    if request.param == "sqlite":
+        conn = await aiosqlite.connect(tmp_path / "b8-attribution.db")
+        store = SqliteReferralAttributionStore(conn)
+        await store.ensure_schema()
+        yield ReferralAttributionService(store), store
+        await conn.close()
+    else:
+        store = InMemoryReferralAttributionStore()
+        yield ReferralAttributionService(store), store
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("integration")
+async def test_ac3_self_referral_is_refused_and_unrecorded_by_the_attribution_authority(
+    attribution: Any,
+) -> None:
+    """AC3 self-referral, executable at last: #2717 is merged production code.
+
+    ADR-120826-5aba assigns the self-referral prohibition to the attribution
+    lane; the lane's service refuses it before any record is written, on the
+    in-process reference and on the durable SQLite twin alike. A replayed
+    self-referral for a second customer is refused just as hard, and a
+    legitimate provenance recorded in between is untouched.
+    """
+    service, store = attribution
+
+    with pytest.raises(SelfReferralError):
+        await service.record_interaction(
+            tenant_id=_ATTRIBUTION_TENANT,
+            customer_id="cust-b8-self",
+            customer_owner_id="owner-b8",
+            referrer_id="owner-b8",
+            referral_token="tok-b8-self",
+        )
+    assert await store.get_attribution(_ATTRIBUTION_TENANT, "cust-b8-self") is None
+
+    legit = await service.record_interaction(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-legit",
+        customer_owner_id="owner-b8-other",
+        referrer_id="referrer-b8-1",
+        referral_token="tok-b8-legit",
+    )
+    with pytest.raises(SelfReferralError):
+        await service.record_interaction(
+            tenant_id=_ATTRIBUTION_TENANT,
+            customer_id="cust-b8-self-2",
+            customer_owner_id="owner-b8-2",
+            referrer_id="owner-b8-2",
+            referral_token="tok-b8-self-2",
+        )
+    assert await store.get_attribution(_ATTRIBUTION_TENANT, "cust-b8-self-2") is None
+    assert await store.get_attribution(_ATTRIBUTION_TENANT, "cust-b8-legit") == legit
+
+
+@pytest.mark.contract("behavioral")
+@pytest.mark.scope("integration")
+async def test_ac2_replayed_and_concurrent_referral_interactions_yield_one_attribution(
+    attribution: Any,
+) -> None:
+    """AC2's attribution half on the merged production authority.
+
+    A replayed interaction — the same customer, the same instant rendered in
+    another timezone, even with a latecomer referrer's token — returns the
+    first-eligible record unchanged; eight concurrent invites under real
+    interleaving converge on exactly one attribution; the acquisition replay
+    is idempotent, so one ``ATTRIBUTED`` row carries one attribution moment;
+    a later different referrer cannot displace the winner
+    (``first-eligible-wins``); and the attribution vocabulary carries no
+    monetary field, so a duplicate row could never double a reward amount
+    (AC5: the engine prices nothing).
+    """
+    service, inner_store = attribution
+    store = _YieldingAttributionStore(inner_store)
+    service = ReferralAttributionService(store)
+
+    first = await service.record_interaction(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-dupe",
+        customer_owner_id="owner-b8-dupe",
+        referrer_id="referrer-b8-1",
+        referral_token="tok-b8-1",
+        interacted_at=_T_ACCEPTED,
+    )
+    replayed = await service.record_interaction(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-dupe",
+        customer_owner_id="owner-b8-dupe",
+        referrer_id="referrer-b8-latecomer",
+        referral_token="tok-b8-latecomer",
+        interacted_at=_T_ACCEPTED.astimezone(_PLUS_ONE),
+    )
+    assert replayed == first
+    assert replayed.referrer_id == "referrer-b8-1"
+
+    concurrent = await asyncio.gather(
+        *(
+            service.record_interaction(
+                tenant_id=_ATTRIBUTION_TENANT,
+                customer_id="cust-b8-concurrent",
+                customer_owner_id="owner-b8-concurrent",
+                referrer_id=f"referrer-b8-{n}",
+                referral_token=f"tok-b8-{n}",
+                interacted_at=_T_ACCEPTED,
+            )
+            for n in range(8)
+        )
+    )
+    assert {record.attribution_id for record in concurrent} == {concurrent[0].attribution_id}
+    durable = await store.get_attribution(_ATTRIBUTION_TENANT, "cust-b8-concurrent")
+    assert durable is not None
+    assert durable.attribution_id == concurrent[0].attribution_id
+    assert durable.referrer_id == "referrer-b8-0"
+
+    acquired = await service.record_acquisition(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-concurrent",
+        acquired_at=_T_PAID,
+    )
+    reacquired = await service.record_acquisition(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-concurrent",
+        acquired_at=_T_PAID,
+    )
+    assert acquired.status is AttributionStatus.ATTRIBUTED
+    assert reacquired == acquired
+    assert reacquired.attribution_id == concurrent[0].attribution_id
+
+    late = await service.record_interaction(
+        tenant_id=_ATTRIBUTION_TENANT,
+        customer_id="cust-b8-concurrent",
+        customer_owner_id="owner-b8-concurrent",
+        referrer_id="referrer-b8-after-attribution",
+        referral_token="tok-b8-after-attribution",
+        interacted_at=_MONTH_END,
+    )
+    assert late == reacquired
+    assert late.status is AttributionStatus.ATTRIBUTED
+
+    monetary = {"amount", "amount_paid_minor", "price", "cost", "reward_minor"}
+    assert not set(ReferralAttribution.model_fields) & monetary
+
+
 @pytest.mark.xfail(
     strict=True,
     reason=(
@@ -798,7 +995,9 @@ def test_ac5_graph_runtime_import_closure_is_commercial_free_at_runtime() -> Non
         "import importlib, json, pkgutil, sys, maistro.graph\n"
         "for _, name, _ in pkgutil.walk_packages(maistro.graph.__path__, 'maistro.graph.'):\n"
         "    importlib.import_module(name)\n"
-        "commercial = ('maistro.adoption', 'maistro.referral', 'maistro.protocols.coins')\n"
+        "commercial = ('maistro.adoption', 'maistro.referral',\n"
+        "              'maistro.protocols.coins',\n"
+        "              'maistro.workspaces.referral_attribution')\n"
         "print(json.dumps(sorted(m for m in sys.modules if m.startswith(commercial))))\n"
     )
 
