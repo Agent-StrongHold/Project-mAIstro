@@ -20,8 +20,8 @@ Issue #2726 acceptance criteria
 State at develop ``1b989adf31`` (round 15, D4 #2745 merged)
 -----------------------------------------------------------
 Landed and now certified by behavior: the trial-offer flow (B3, #2725),
-the full-month qualification evaluator (B6, #2718), the owner-ratified D2
-economics (ADR-120826-5aba, #2709), the durable referral attribution
+the full-month qualification evaluator (B6, #2718), the Proposed D2
+economics record (ADR-120826-5aba, #2709), the durable referral attribution
 authority (B5, #2717) and the external-principal conversion flow (B1,
 #2714, PR #2741). The D3 decision record (ADR-120826-d3e5, #2710) is
 merged as Proposed pending owner ratification; like D2, its presence is
@@ -30,20 +30,23 @@ detected by its ``Issue:`` link line. The D4 record (ADR-120826-2711,
 epic back-reference (``- Issue: #2711 (D4), epic #2704``), so the claim
 reader accepts text after the annotation instead of silently dropping a
 landed decision (the round-11 lesson, applied to D4). Still absent from
-the tree, and the only reason this gate still fails: the tenant
-promotion-policy authority (B4, #2716), the settlement ledger and its
-migration (B7, #2723), the trial/entitlement migration (B2, #2715), and
-decision record D1 (#2708). B1's landing did not move any gap: the
-exactly-once settlement claim AC2 needs is B7's, not B1's. Per
+the tree: the tenant promotion-policy authority (B4, #2716), the settlement
+ledger and its migration (B7, #2723), the trial/entitlement migration
+(B2, #2715), and decision record D1 (#2708). D2/D3/D4 are present but
+Proposed, so their ratification also blocks readiness. B1's landing did not
+move any gap: the exactly-once settlement claim AC2 needs is B7's, not B1's. Per
 ADR-120826-2711, commercial settlement itself is Stronghold-owned, so the
 engine-side gate can only ever detect the record and the seam, not certify
 the money movement.
 
 How "ratified" is read
 ----------------------
-A decision record counts only when an ADR's ``## Links`` section declares
-``Issue: #<decision issue>`` -- the way ADR-120826-5aba claims #2709. Round
-7 scanned for subject phrases instead, and after D2 merged that reported D1
+A decision record is present when it declares ``Issue: #<decision issue>``
+-- the way ADR-120826-5aba claims #2709. Ratification additionally requires
+valid YAML front matter with top-level ``status: Accepted``. Proposed
+records, acceptance mentioned in history or body text, and malformed headers
+cannot release certification. Round 7 scanned for subject phrases instead,
+and after D2 merged that reported D1
 and D4 as ratified because D2's *Out of scope* section mentions them. A
 mention of an open decision is not the decision. Likewise a migration counts
 only if it names the ledger's noun (``referral``); ``attribution`` is an
@@ -68,6 +71,7 @@ import re
 from pathlib import Path
 
 import pytest
+import yaml
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _PACKAGES_SRC = list(_REPO_ROOT.glob("packages/*/src"))
@@ -107,13 +111,15 @@ def _files_containing(files: list[Path], terms: list[str]) -> dict[str, int]:
     return result
 
 
-def _adrs_linking_issue(issue: int) -> list[str]:
+def _adrs_linking_issue(issue: int, *, accepted_only: bool = False) -> list[str]:
     """ADR filenames whose ``## Links`` section declares ``Issue: #<issue>``.
 
     The claim may carry a parenthetical annotation (ADR-120826-d3e5 writes
     ``- Issue: #2710 (D3)``) and text after it (ADR-120826-2711 writes
     ``- Issue: #2711 (D4), epic #2704``); an annotated claim is still a
     claim. A longer issue number (``#27100``) is not a claim for ``#2710``.
+    With ``accepted_only``, a link is insufficient: the current top-level
+    front-matter status must be Accepted. Missing or invalid headers fail closed.
     """
     pattern = re.compile(rf"^- Issue: #{issue}(?:\s+\([^)]*\))?(?:[,\s].*)?$", re.MULTILINE)
     hits: list[str] = []
@@ -124,8 +130,19 @@ def _adrs_linking_issue(issue: int) -> list[str]:
             text = md.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if pattern.search(text):
-            hits.append(md.name)
+        if not pattern.search(text):
+            continue
+        if accepted_only:
+            header = re.match(r"\A---\n(.*?)\n---(?:\n|\Z)", text, re.DOTALL)
+            if header is None:
+                continue
+            try:
+                metadata = yaml.safe_load(header.group(1))
+            except yaml.YAMLError:
+                continue
+            if not isinstance(metadata, dict) or metadata.get("status") != "Accepted":
+                continue
+        hits.append(md.name)
     return hits
 
 
@@ -176,7 +193,7 @@ _TENANT_POLICY_TERMS = [
 _TRIAL_TERMS = ["trial_entitlement", "trial_duration", "trial_policy", "free_trial"]
 
 #: Decision records D1-D4 keyed by the issue that owns the decision. An ADR
-#: ratifies a decision when its ``## Links`` section claims that issue.
+#: ratifies a decision only when it claims that issue and has Accepted status.
 _DECISION_ISSUES = {
     "D1 trial duration (#2708)": 2708,
     "D2 referral reward amount and unit economics (#2709)": 2709,
@@ -239,8 +256,8 @@ def _missing_surfaces() -> list[str]:
 
     # Decision records (D1-D4)
     for label, issue in _DECISION_ISSUES.items():
-        if not _adrs_linking_issue(issue):
-            missing.append(f"no ADR links 'Issue: #{issue}' for {label}; not ratified")
+        if not _adrs_linking_issue(issue, accepted_only=True):
+            missing.append(f"no Accepted ADR links 'Issue: #{issue}' for {label}; not ratified")
 
     return missing
 
@@ -254,15 +271,17 @@ def _missing_surfaces() -> list[str]:
         "record (#2710, ADR-120826-d3e5, Proposed), B1 (#2714, PR #2741) and "
         "the D4 record (#2711, ADR-120826-2711, Proposed, PR #2745) have "
         "landed, but B4 (#2716), B7 (#2723), the B2 migration (#2715) and D1 "
-        "(#2708) have not. Remove this xfail marker once they land."
+        "(#2708) have not. D2/D3/D4 records are Proposed, not ratified. "
+        "Remove this xfail marker once the production gaps close and all "
+        "four decisions are Accepted."
     ),
     strict=True,
 )
 def test_m7_certification_surface_exists() -> None:
     """The merged tree contains every production surface B8 certification needs.
 
-    This test is ``xfail(strict=True)``: it fails while B4/B7, the B2
-    migration and D1 are unmerged (documenting the exact gaps), and raises
+    This test is ``xfail(strict=True)``: it fails while production surfaces
+    or Accepted decisions are missing (documenting the exact gaps), and raises
     ``XPASS`` once they land (signaling that this marker should be removed).
     """
     missing = _missing_surfaces()
@@ -272,7 +291,7 @@ def test_m7_certification_surface_exists() -> None:
         "surfaces are missing from the merged tree:\n\n"
         + "\n".join(f"  - {m}" for m in missing)
         + "\n\nUnblock contract: merge B4 (#2716), B7 (#2723) and the B2 "
-        "migration (#2715), and ratify D1 (#2708) into develop, "
+        "migration (#2715), and ratify D1-D4 (#2708-#2711) into develop, "
         "then re-run this gate."
     )
 
@@ -310,7 +329,7 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     referral_hits = _files_containing(prod_files, ["referral_attribution"])
     assert isinstance(referral_hits, dict)
 
-    # The claim reader now finds all three landed Proposed/ratified records by
+    # The presence reader finds all three landed Proposed records by
     # their link lines: D2 (#2709), D3 (#2710) and D4 (#2711), whose line ends
     # with the trailing back-reference ``epic #2704``.
     assert _adrs_linking_issue(2709) == [
@@ -332,3 +351,33 @@ def test_certification_readiness_detector_is_not_vacuous() -> None:
     # A mention is still not a claim: D4's record lists #2716 only on its
     # ``- Implementation:`` line, and B4 (#2716) has no decision record yet.
     assert _adrs_linking_issue(2716) == []
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.scope("integration")
+@pytest.mark.parametrize(
+    ("front_matter", "accepted"),
+    [
+        ("---\nstatus: Accepted\n---\n", True),
+        ("---\nstatus: Proposed\nhistory:\n  - status: Accepted\n---\n", False),
+        ("---\nstatus: Superseded\n---\n", False),
+        ("---\ntitle: Draft without status\n---\n", False),
+        ("", False),
+        ("---\nstatus: [\n---\n", False),
+        ("---\n- Accepted\n---\n", False),
+    ],
+)
+def test_readiness_requires_accepted_decision_not_just_a_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, front_matter: str, accepted: bool
+) -> None:
+    """A present draft, historical acceptance or invalid header cannot ratify D2."""
+    (tmp_path / "decision.md").write_text(
+        front_matter + "\n# Decision\n\nstatus: Accepted\n\n## Links\n- Issue: #2709\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(f"{__name__}._ADR_DIR", tmp_path)
+
+    # The record is present in every case; ratification is a separate fact.
+    assert _adrs_linking_issue(2709) == ["decision.md"]
+    gaps = _missing_surfaces()
+    assert any("D2 referral reward" in gap for gap in gaps) is not accepted
