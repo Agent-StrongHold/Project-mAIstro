@@ -782,9 +782,7 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         InMemoryInteractionInviteStore,
     )
 
-    interactions.configure_gateway(
-        ExternalInteractionGateway(InMemoryInteractionInviteStore())
-    )
+    interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
