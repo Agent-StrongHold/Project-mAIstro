@@ -544,6 +544,39 @@ def test_unknown_provider_is_not_public(oauth_harness: OAuthHarness) -> None:
     assert convert.json()["detail"] == "Authentication required"
 
 
+def test_refusal_cookie_names_never_echo_an_unconfigured_provider_slug(
+    oauth_harness: OAuthHarness,
+) -> None:
+    """CodeQL py/cookie-injection #4560 regression.
+
+    An authenticated caller can reach the OAuth routes with a syntactically
+    valid provider slug the deployment never configured (an anonymous caller
+    is refused earlier, by the middleware's configured-provider rule). The
+    route's refusal must canonicalize that slug against the configured-provider
+    allowlist before any cookie name or audit target is built, so no
+    request-supplied bytes reach a Set-Cookie name or an audit record.
+    """
+    asyncio.run(oauth_harness.links.link(_PROVIDER, "subject-123", "user"))
+    client = _client()
+    state, nonce, _ = _begin(client)
+    _queue_code(oauth_harness, "session-code", nonce)
+    assert _callback(client, "session-code", state).status_code == 303
+
+    slug = "attacker-slug"
+    refusal = client.get(f"/v1/auth/oauth/{slug}/start", follow_redirects=False)
+    assert refusal.status_code == 401
+    assert refusal.json()["detail"] == "OAuth authentication failed"
+    set_cookie = refusal.headers["set-cookie"]
+    assert f"__Host-hive_oauth_state_{slug}" not in set_cookie
+    assert f"__Host-hive_oauth_link_{slug}" not in set_cookie
+    assert f"__Host-hive_oauth_convert_{slug}" not in set_cookie
+    # Every cleared cookie carries the shared canonical "unknown" suffix.
+    assert f'{oauth_state_cookie_name("unknown")}=""' in set_cookie
+    failed = _oauth_audit_entries("auth.oauth.failed")[-1]
+    assert failed["target"] == "unknown"
+    assert failed["detail"]["provider"] == "unknown"
+
+
 def test_configured_start_and_callback_reach_routes(oauth_harness: OAuthHarness) -> None:
     client = _client()
     assert (

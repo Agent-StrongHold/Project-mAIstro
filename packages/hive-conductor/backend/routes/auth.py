@@ -17,7 +17,7 @@ from typing import Any, Literal, TypeGuard
 from uuid import uuid4
 
 import stores
-from config import get_settings, is_valid_oauth_provider_name
+from config import get_settings
 from fastapi import APIRouter, Cookie, HTTPException, Request, Response
 from models.schemas import HiveAccount
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -506,7 +506,18 @@ def revoke_task_elevation(session_id: str, task_id: str) -> None:
 
 
 def _normalized_oauth_provider(provider: str) -> str:
-    return provider if is_valid_oauth_provider_name(provider) else "unknown"
+    # SECURITY-REVIEW: the provider path segment is untrusted. The returned
+    # value is a configured provider key or the literal "unknown" — never the
+    # request bytes. Cookie names and audit targets are built from it, so no
+    # attacker-chosen string can reach a Set-Cookie name (CodeQL
+    # py/cookie-injection #4560) or an audit record. Configured keys are
+    # lowercase URL-safe slugs by the settings validator, and the middleware
+    # enforces the same configured-provider allowlist before an anonymous
+    # request reaches these routes.
+    for configured in get_settings().oauth_providers:
+        if configured == provider:
+            return configured
+    return "unknown"
 
 
 def _oauth_link_cookie_name(provider: str) -> str:
