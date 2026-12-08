@@ -1,85 +1,129 @@
-# Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics certification) — BLOCKED validation record
+# Issue #2726 ([M7][B8] adoption funnel / paid-retention referral economics) — BLOCKED validation record
 
-- Candidate SHA: `157f1360dd2ea5e87f355ffbc5860223e2914f6e` (= develop base for this lane)
-- Date: 2026-12-08
-- Verdict: **BLOCKED — certification target does not exist at this SHA**
-- Lane: `auto-2726-2726-certify-adoption-funnel-and-paid-retention` (no code changes; this note is the only artifact)
-- Precedent: the M3 certification lane recorded the identical verdict for the same
-  structural reason (`docs/testing/issue-2724-blocked-validation-157f1360d.md`).
+- Candidate SHA: `45ab1d174af14ea53b23386c1cf96dff92defa1f` (this lane's head)
+- Develop base: `157f1360dd2ea5e87f355ffbc5860223e2914f6e` — re-fetched 2026-12-08, `origin/develop`
+  is still exactly `157f1360dd`, so this branch is already up to date with develop (no sync conflict,
+  no merge needed).
+- Date: 2026-12-08 (round 2; round 1 recorded the same verdict at `157f1360dd`)
+- Verdict: **BLOCKED — the certification target does not exist in the merged tree at this SHA**
+- Lane: `auto-2726-2726-certify-adoption-funnel-and-paid-retention` (no code changes; this note is the
+  only artifact. No test added ⇒ no `inventory-delta` owed; `scripts/check-suite-inventory.py` is
+  unaffected by this branch.)
+- GitHub state captured from the dispatch context (`26` API calls, `2026-12-08T05:48:31Z`) plus
+  read-only `gh api` re-verification at ~`05:55Z`. No GitHub mutations were made by this lane.
 
-## Why blocked
+## Corrections to the round-1 record (this file, committed at `45ab1d174a`)
 
-Issue #2726 certifies the M7 adoption funnel and paid-retention referral economics:
-invitation → resolution → trial → paid → full-month conversion, reward eligibility,
-settlement through the authoritative commercial ledger. Its dependencies
-(#2714 B1 progressive conversion, #2715 B2 trial entitlements, #2716 B4 tenant
-branding/promotion policy, #2717 B5 referral attribution, #2718 B6 full-month
-qualification, #2723 B7 exactly-once ledger settlement, #2725 B3 post-interaction
-trial offer) are all **open** with **no linked PRs** (dispatch context captured
-2026-12-08T05:04:50Z: `linked_pr_heads: {}`, 0 comments on #2726, 0 prior attempt
-artifacts). The upstream owner decision gates the B-ladder is gated on (#2708 D1
-trial duration/credits, #2709 D2 reward economics, #2710 D3 lifetime progression,
-#2711 D4 cross-repo commercial ownership) are likewise open, so the *economics*
-to certify (realized referral cost, reward eligibility) are not even defined yet.
+Two claims in the round-1 text were stale or wrong and are corrected here; the *conclusion* is
+unchanged and is now backed by re-executed evidence.
 
-Tree survey at `157f1360dd` confirms the B1–B7 production surface is absent:
+1. **Phantom precedent citation.** Round 1 cited
+   `docs/testing/issue-2724-blocked-validation-157f1360d.md` as prior art. **No such file exists in
+   this repository** (`find . -name '*2724*'` → only `.ruff_cache`/`.hypothesis` noise;
+   `grep -rl 2724 docs/testing` → only this file). Issue **#2724 does exist**
+   (`[M3][A10] Certify external interaction production lifecycle and adversarial security`, state
+   **open**) and is structurally the same shape of certification issue blocked on its own A-ladder,
+   but there is no tree artifact of a prior BLOCKED record to point at. The precedent claim is
+   withdrawn; the reasoning stands on its own evidence below.
+2. **"no linked PRs / 0 comments" is obsolete.** At capture time #2726 has **4 comments** — all
+   `maistro-progress` lifecycle markers (jobs `e942a4a7` started→blocked at `157f1360dd`; jobs
+   `f01a192f` and `22b8dc88` started at `45ab1d174a`), no substantive guidance — and
+   `linked_pr_heads: {}`, i.e. **still no PR for B8 itself**. But the sibling ladder is no longer
+   empty: six M7 PRs are now open (table below). B8 is still blocked because **none of them is
+   merged** and **B1/B2/B4/B6 have no PR at all**.
 
-- No referral surface anywhere: `grep -rl "referral"` over `packages/*/src` and
-  `packages/hive-conductor/backend` → **0 files**; same for `ref_code`,
-  `referral_code`, `referral_attribution`, `reward_eligib`, `qualifying_payment`,
-  `full_month`, `settle_referral`, `trial_entitlement`, `paid_activation` → **0 files each**.
-- No adoption-funnel or trial-entitlement schema: 81 migration files under
-  `alembic/versions/` → 0 mention `referral`, `trial`, or `reward`.
-- `maistro/extensions/attribution.py` is M9-I1 *extension provenance* attribution
-  (extension identity → effect), not referral attribution — different concern,
-  no payout semantics.
-- Landed commercial substrate exists and is healthy (see below): the #827
-  coin-ledger billing identity contract (`maistro/protocols/coins.py`,
-  ADR-100826-c0e1), the #313 registration policy
-  (`packages/hive-conductor/backend/services/registration_policy.py`), and the
-  #491 OAuth identity linker (`maistro/auth/oauth.py`). These are the contracts
-  B1/B5/B7 must build on; none of them implements referral economics.
-- The epic decomposition artifact (`docs/planning/epic-2704-slices.{md,json}`,
-  commit `99759f94fb`) lives on the unmerged `auto-2704-2704-decomposition`
-  branch, not at this SHA.
+## Why blocked (re-verified, not inherited)
 
-Executing B8 without its dependencies would fabricate evidence against a
-non-existent production path, or require implementing B1–B7 (plus D1–D4 owner
-decisions) inside this lane — a scope violation against seven sibling lanes
-running in parallel ("no parallel authority"; one issue per lane).
+Issue #2726 certifies the M7 funnel end to end: invitation → resolution → optional trial → paid →
+one full paid month → reward eligibility → exactly-once settlement through the authoritative
+commercial ledger. Its declared dependencies are **#2714 (B1), #2715 (B2), #2716 (B4), #2717 (B5),
+#2718 (B6), #2723 (B7)**, plus the additional certification dependency **#2725 (B3)**, all gated on
+the owner decision records **#2708 (D1), #2709 (D2), #2710 (D3), #2711 (D4)**.
 
-## AC-by-AC status
+| Dependency | Issue state | Implementing PR | Merged? | B8 impact |
+| --- | --- | --- | --- | --- |
+| D1 trial duration/credits (#2708) | open | #2730 (draft, ADR-120726-a70e + `maistro/policy/trial.py`) | **no** | entitlement semantics unratified |
+| D2 reward amount/unit (#2709) | open | #2731 (ADR-120826-5aba) | **no** | *economics to record are undefined* |
+| D3 lifetime-tier interaction (#2710) | open | #2733 (ADR-120826-d3e5) | **no** | qualification rule unratified |
+| D4 commercial ownership (#2711) | open | **none** | **no** | no "authoritative ledger" to certify against |
+| B1 progressive conversion (#2714) | open | **none** | **no** | no conversion entry point |
+| B2 trial/promo entitlements (#2715) | open | **none** | **no** | no entitlement enforcement |
+| B4 tenant branding/promotion policy (#2716) | open | **none** | **no** | tenant opt-out surface absent |
+| B5 referral attribution (#2717) | open | #2732 (draft, `maistro/workspaces/referral_attribution/*`, migration `076_referral_attribution.py`) | **no** | no attribution records |
+| B6 full-month qualification (#2718) | open | **none** | **no** | no qualification rule |
+| B7 exactly-once settlement (#2723) | open | #2728 (`backend/services/referral_ledger.py`, `routes/referrals.py`, `models/referral.py`) | **no** | no settlement path |
+| B3 post-interaction trial offer (#2725) | open | #2735 (`maistro/adoption/*`, `maistro_server/api/adoption.py`) | **no** | no promotion surface |
 
-| AC (issue #2726) | Status | Evidence |
+All six PRs are `base: develop`, `state: open`, `merged_at: null` (verified per-PR via
+`gh api repos/Agent-StrongHold/Project-mAIstro/pulls/{2728,2730,2731,2732,2733,2735}`).
+
+Tree survey at this head (independently re-run, not inherited):
+
+- `grep -ril "<term>" packages/*/src packages/hive-conductor/backend` → **0 files** for each of
+  `referral`, `ref_code`, `referral_code`, `reward_eligib`, `qualifying_payment`, `full_month`,
+  `settle_referral`, `trial_entitlement`, `paid_activation`, `opt_out`.
+- Repo-wide source sweep (`*.py,*.ts,*.tsx,*.sql,*.md`, excluding `.venv`) for `referral` → **the
+  only hit is this note**.
+- `alembic/versions/` → **81 files**, **0** mentioning `referral`, `trial` or `reward`. (The
+  referral migration, `076_referral_attribution.py`, exists only on PR #2732's branch.)
+- The 4 `promotion_policy` hits are `packages/hive-conductor/backend/services/optimizer{,_candidates}.py`
+  — canonical *candidate/version* promotion (#116/#2501 graph-node promotion), not trial promotion.
+- `packages/maistro-core/src/maistro/extensions/attribution.py` is M9-I1 extension-provenance
+  attribution (extension identity → effect). Different concern, no payout semantics.
+- `docs/planning/epic-2704-slices.{md,json}` is **absent at this SHA** (confirmed with
+  `git ls-tree -r --name-only HEAD | grep epic-2704` → empty); it lives on
+  `origin/auto-2704-2704-decomposition` (commit object `99759f94fb…` resolves). Slice 7 of that plan
+  defines B8 as **re-certification of Slices 2–6**, i.e. B8 is by construction last and derivative.
+
+Certifying here would mean either (a) writing "E2E evidence" against a production path that does not
+exist — fabrication — or (b) implementing B1–B7 and ratifying D1–D4 inside the B8 lane, which breaks
+"one issue per lane / no parallel authority" against seven concurrently running sibling lanes and the
+"decisions before delivery: implementation must not bank guessed values" invariant. Neither is
+acceptable, so this round ships evidence quality instead of fake coverage.
+
+## AC-by-AC status at `45ab1d174a`
+
+| AC (issue #2726) | Status | Why, and what makes it executable |
 | --- | --- | --- |
-| Production E2E proves no reward before full paid month | **UNVERIFIED — cannot execute** | No qualification, payout, or billing-event code exists (greps above); #2718/#2723 open |
-| No duplicates under concurrent or replayed events | **UNVERIFIED — cannot execute** | No attribution/settlement idempotency surface exists; #2717/#2723 open |
-| Self-referral, refunds, chargebacks and early cancellation tested | **UNVERIFIED — cannot execute** | No referral relationship or reversal reconciliation code exists; #2717/#2718 open |
-| Tenant opt-out respected | **UNVERIFIED — cannot execute** | No tenant promotion/referral policy surface exists; #2716 open |
-| Record exact evidence and economics; no graph-runtime commercial dependency | **UNVERIFIED** | Economics undefined (D1–D4 open); graph runtime confirmed free of commercial code today, but that is substrate health, not certification |
+| Production E2E proves no reward before full paid month | **UNVERIFIED — cannot execute** | No qualification or payout code in the merged tree (greps above). Needs B6 (#2718, no PR) + B7 (#2723 → PR #2728) merged. |
+| No duplicates under concurrent or replayed events | **UNVERIFIED — cannot execute** | No settlement idempotency surface merged; the conformance tests that would prove it are on unmerged PR #2728 (`backend/tests/test_referral_settlement.py`). Needs B5 + B7 merged. |
+| Self-referral, refunds, chargebacks, early cancellation tested | **UNVERIFIED — cannot execute** | No referral relationship model or reversal reconciliation merged. Needs B5 (#2732) + B6 + D2/D3 ADRs (#2731, #2733). |
+| Tenant opt-out respected | **UNVERIFIED — cannot execute** | No tenant promotion policy surface merged. Needs B4 (#2716, no PR). |
+| Record exact evidence and economics; no graph-runtime commercial dependency | **UNVERIFIED** | Economics are undefined until D1–D4 are ratified (D4 has no PR at all). The graph-runtime purity clause is *owned by B7*, not B8: PR #2728 already carries the structural assertion (its `test_referral_settlement.py` header cites "AC5: Cross-repo conformance — commercial logic outside core graph runtime" and adds `test_referral_ledger_does_not_import_provider_usage`). B8 re-asserts it over the merged tree; duplicating it now would create two authorities for the same invariant. |
 
-## Substrate health at candidate SHA (sanity, not certification)
+Definition of done ("merged production path, AC-by-AC evidence at candidate SHA") is unreachable at
+this SHA because there is no merged path to point the evidence at.
 
-- `uv run ruff check .` → **All checks passed** (pre-existing invalid-`# noqa`
-  warnings in `packages/maistro-core/src/maistro/graph/nodes/discovery_scout.py`
-  and `discovery_source_fetch.py` only).
-- `uv run ruff format --check .` → **7766 files already formatted**.
-- `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py -q`
-  → **8 passed** (#827/ADR-100826-c0e1: `charge_key` idempotency Run-scoped,
-  `request_id` audit-only, canonical Run = billable unit).
-- `uv run pytest packages/maistro-core/tests/auth/test_oauth.py -q` → **45 passed**
-  (#491 identity linker).
-- `uv run pytest packages/hive-conductor/backend/tests/test_registration_policy.py -q`
-  → **57 passed** (#313 closed-default registration + single-use invitation tokens).
+## Substrate health at this SHA (re-executed here — sanity, not certification)
 
-## Unblock path
+| Command | Result |
+| --- | --- |
+| `git fetch origin && git rev-parse origin/develop` | `157f1360dd…` — branch base is current; nothing to merge |
+| `uv run ruff check .` | **All checks passed!** |
+| `uv run ruff format --check .` | **7767 files already formatted** |
+| `uv run pytest packages/maistro-core/tests/agents/test_coin_ledger_conformance.py packages/maistro-core/tests/auth/test_oauth.py packages/hive-conductor/backend/tests/test_registration_policy.py -q` | **110 passed** in 14.16s (= 8 #827 coin-ledger identity + 45 #491 OAuth linker + 57 #313 registration policy), single benign `PytestRemovedIn10Warning` from `anyio`'s plugin |
 
-1. Ratify D1–D4 owner decisions (#2708–#2711): trial duration/credits, reward
-   amount/unit, lifetime progression, mAIstro vs Stronghold commercial ownership.
-2. Land B1 → B2 → B3 → B4 → B5 → B6 → B7 (order per epic #2704) with their own
-   AC-by-AC evidence; referral settlement rides the landed #827 coin-ledger
-   identity contract and the downstream Stronghold ledger.
-3. Re-dispatch B8 against the resulting SHA: production E2E over the merged funnel
-   (invitation → resolution → trial → paid → full month → settlement), duplicate/
-   replay, self-referral, refund/chargeback/early-cancellation negatives, tenant
-   opt-out positives, with exact economics recorded from the ratified decisions.
+These are the contracts B1/B5/B7 must build on (`maistro/protocols/coins.py`, `maistro/auth/oauth.py`,
+`packages/hive-conductor/backend/services/registration_policy.py`) and they are green. None of them
+implements referral economics.
+
+## Unblock contract (mechanical — for the next B8 round)
+
+1. Ratify the decision records: merge #2730 (D1), #2731 (D2), #2733 (D3), and open+merge a D4 PR for
+   #2711 (commercial ownership → which ledger is authoritative). Until D2 merges, "realized referral
+   cost / reward eligibility" has no defined unit and cannot be recorded.
+2. Merge the implementation ladder into develop: #2735 (B3), #2732 (B5), #2728 (B7), and new PRs for
+   B1 (#2714), B2 (#2715), B4 (#2716), B6 (#2718).
+3. Re-dispatch B8 against the resulting SHA `X`. Then, and only then, execute and record:
+   - Positive E2E on a production-shaped deployment (compose Postgres + the merged referral routes):
+     interaction → resolution → trial offer → paid activation → 30-day qualifying month → single
+     settlement; capture the exact reward amount/unit from the ratified D2 ADR in the evidence.
+   - Negative E2E: reward refused before the full paid month; self-referral refused; refund,
+     chargeback and early-cancellation reversal reconciliation; tenant opt-out suppression.
+   - Concurrency/replay injection proving exactly-once settlement, exercising the merged #827
+     `charge_key` identity contract (client-influenced ids must not suppress or duplicate a
+     settlement), plus `check-reachability.py` / `check-promotion-surface.py` gates over the diff.
+   - Structural assertion over the shipped tree that `packages/maistro-core/src/maistro/graph/**`
+     imports no commercial/settlement module (inherited from B7's check, re-run at candidate SHA).
+   - Privacy-safe reporting test: funnel metrics carry no protected interaction payload.
+   - AC-by-AC table with the exact candidate SHA and CI run ids, in this file's successor note.
