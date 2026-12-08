@@ -104,6 +104,23 @@ class EmailSendRequest(BaseModel):
             raise ValueError("email request fields cannot be blank")
         return value
 
+    @field_validator("delivery_id", "subject", "invitation_ref", "interaction_id")
+    @classmethod
+    def _require_single_line(cls, value: str) -> str:
+        """Refuse a header-smuggling value before an effect is even admitted.
+
+        These four fields all reach message *headers*. The stdlib refuses a
+        newline in a header at render time, which would be after the Invocation
+        row exists -- turning a caller's typo into an UNKNOWN effect that refuses
+        its own retry even though nothing was sent. Validating here moves the
+        refusal to before the boundary, where it is a clean rejection. (``body``
+        is exempt: newlines are what a body is made of, and it is a MIME part.)
+        """
+
+        if any(char in value for char in "\r\n\x00"):
+            raise ValueError("email request fields cannot span lines")
+        return value
+
     @field_validator("recipient")
     @classmethod
     def _require_address(cls, value: str) -> str:
@@ -468,6 +485,7 @@ if TYPE_CHECKING:
         """
 
         _ = EmailSendRequest._require_text
+        _ = EmailSendRequest._require_single_line
         _ = EmailSendRequest._require_address
 
     _ = _vulture_email_request_contract

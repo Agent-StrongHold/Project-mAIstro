@@ -396,6 +396,35 @@ def test_email_request_requires_a_subject_and_a_real_address() -> None:
         email_request(identity=identity, target=_target(), payload=bad_address)
 
 
+async def test_a_header_smuggling_subject_refuses_before_the_ledger_opens() -> None:
+    """Injection is caught outside the effect boundary, not inside it.
+
+    If the newline survived to message rendering, the Invocation would already
+    exist and record UNKNOWN -- an ambiguous effect that refuses its own retry,
+    for a message that provably never left. Validating the request keeps that
+    contradiction out of the durable ledger.
+    """
+
+    transport = RecordingTransport()
+    effects, channel, _ = await _wired(transport, StaticResolver())
+    payload = _payload(subject="Decide\nBcc: victim@elsewhere.test")
+    identity = delivery_identity(_target(), payload)
+    assert identity is not None
+
+    result = await channel.send(_target(), payload)
+
+    assert result.status == "failed"
+    assert transport.envelopes == []
+    row = await effects.invocations.latest_effect(
+        binding=channel.binding,
+        run_id=identity.run_id,
+        node_run_id=identity.node_run_id,
+        effect_key=identity.delivery_id,
+        effect_scope=identity.effect_scope,
+    )
+    assert row is None, "a rejected request must not leave an ambiguous effect behind"
+
+
 # --- failure observability ----------------------------------------------------
 
 
