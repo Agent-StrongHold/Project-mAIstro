@@ -1079,3 +1079,536 @@ def test_the_token_never_reaches_the_audit_trail(seeded_run, ephemeral_users) ->
     assert issued["invitation_id"] in encoded, "the redacted reference is what gets recorded"
     assert token not in encoded
     assert hashlib.sha256(token.encode("utf-8")).hexdigest() not in encoded
+
+
+# --- damaged and contradictory ledger state (fail closed) -----------------
+
+
+class _RawLedger:
+    """A ledger the tests can plant arbitrary rows in.
+
+    Production cannot overwrite anything: the shipped seam is insert-only. This
+    double exists so the module's *reads* of a damaged, foreign-version or
+    self-contradictory durable record can be proven to fail closed, which is
+    the only way such a record can ever arrive (an older build, a torn file).
+    """
+
+    def __init__(self) -> None:
+        self.rows: dict[str, str] = {}
+
+    @property
+    def durable(self) -> bool:
+        return True
+
+    def get(self, key: str) -> str | None:
+        return self.rows.get(key)
+
+    def put_if_absent(self, key: str, document: str) -> bool:
+        if key in self.rows:
+            return False
+        self.rows[key] = document
+        return True
+
+    def iter_keys(self) -> list[str]:
+        return list(self.rows)
+
+
+def _digest(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def test_a_damaged_or_foreign_shaped_invitation_reads_as_unavailable(store) -> None:
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    ledger = _RawLedger()
+    invitations.reset(store=ledger)
+
+    corrupt = "a" * 43
+    ledger.rows[invitations.INVITATION_KEY_PREFIX + _digest(corrupt)] = "{ not json"
+    with pytest.raises(invitations.InvitationUnavailable):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=corrupt, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+    preview = asyncio.run(
+        invitations.inspect_invitation(store, corrupt, recipient_bindings=[_RECIPIENT], at=_NOW)
+    )
+    assert preview.status == "unavailable"
+
+    future_version = invitations.InteractionInvitation(
+        schema_version=invitations.SCHEMA_VERSION + 1,
+        invitation_id="f" * 16,
+        workspace_id="ws-invitation",
+        project_id="project-invitation",
+        run_id="run-invitation",
+        node_id="ask",
+        node_run_id="node-run-1",
+        request_version="some-version",
+        recipient=_RECIPIENT,
+        issued_at=_NOW,
+        expires_at=_NOW + timedelta(hours=1),
+        issued_by="admin",
+    )
+    foreign = "b" * 43
+    ledger.rows[invitations.INVITATION_KEY_PREFIX + _digest(foreign)] = (
+        future_version.model_dump_json()
+    )
+    with pytest.raises(invitations.InvitationUnavailable):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=foreign, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+    # A row nobody can read is neither listed nor redeemable, and it is not
+    # treated as an outstanding invitation.
+    assert invitations.list_invitations(at=_NOW) == []
+
+
+def test_damaged_markers_are_never_read_as_not_revoked_and_not_spent(store) -> None:
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    ledger = _RawLedger()
+    invitations.reset(store=ledger)
+    issued = _issue(store)
+    digest = _digest(issued.token)
+
+    # A spend marker that cannot be read means "may already be spent".
+    ledger.rows[invitations.REDEMPTION_KEY_PREFIX + digest] = "{ corrupt"
+    with pytest.raises(invitations.InvitationStateConflict):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=issued.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+    assert (
+        asyncio.run(
+            invitations.inspect_invitation(
+                store, issued.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        ).status
+        == "unavailable"
+    )
+    assert [
+        view.status for view in invitations.list_invitations(run_id="run-invitation", at=_NOW)
+    ] == ["redeemed"]
+
+    # Now the revocation marker: an unreadable one must not resurrect the
+    # invitation, and a damaged expiry must not read as "outstanding".
+    other = _issue(store, ttl_seconds=3600)
+    other_digest = _digest(other.token)
+    ledger.rows[invitations.REVOCATION_KEY_PREFIX + other_digest] = "{ corrupt"
+    with pytest.raises(invitations.InvitationUnavailable):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=other.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+    assert (
+        asyncio.run(
+            invitations.inspect_invitation(
+                store, other.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        ).status
+        == "unavailable"
+    )
+    assert [
+        view.status
+        for view in invitations.list_invitations(run_id="run-invitation", at=_NOW)
+        if view.invitation_id == other.invitation_id
+    ] == ["revoked"]
+
+
+def test_a_contradictory_spend_marker_refuses_instead_of_handing_out_a_receipt(
+    store,
+) -> None:
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    ledger = _RawLedger()
+    invitations.reset(store=ledger)
+    issued = _issue(store)
+    digest = _digest(issued.token)
+    forged = invitations.InvitationRedemptionRecord(
+        invitation_id=issued.invitation_id,
+        run_id="another-run",
+        node_id="another-node",
+        node_run_id="another-node-run",
+        request_version="another-version",
+        recipient=_OTHER,
+        redeemed_at=_NOW,
+        receipt_id="forged-receipt",
+    )
+    ledger.rows[invitations.REDEMPTION_KEY_PREFIX + digest] = forged.model_dump_json()
+
+    with pytest.raises(invitations.InvitationReplayRefused):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=issued.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+    # And the forged record is not usable as a listing either: the invitation
+    # simply is not outstanding any more.
+    assert issued.token not in repr(invitations.list_invitations(run_id="run-invitation", at=_NOW))
+
+
+def test_naive_and_out_of_range_inputs_are_refused_before_any_write(store) -> None:
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    naive = _NOW.replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone"):
+        asyncio.run(
+            invitations.issue_invitation(
+                store,
+                run_id="run-invitation",
+                node_id="ask",
+                recipient=_RECIPIENT,
+                issued_by="admin",
+                at=naive,
+            )
+        )
+    with pytest.raises(ValueError, match="issued_by"):
+        asyncio.run(
+            invitations.issue_invitation(
+                store,
+                run_id="run-invitation",
+                node_id="ask",
+                recipient=_RECIPIENT,
+                issued_by="   ",
+                at=_NOW,
+            )
+        )
+    for bad_ttl in (30, invitations.MAX_INVITATION_TTL_SECONDS + 1, True, "3600"):
+        with pytest.raises(ValueError):
+            asyncio.run(
+                invitations.issue_invitation(
+                    store,
+                    run_id="run-invitation",
+                    node_id="ask",
+                    recipient=_RECIPIENT,
+                    issued_by="admin",
+                    ttl_seconds=bad_ttl,  # type: ignore[arg-type]
+                    at=_NOW,
+                )
+            )
+    with pytest.raises(ValueError):
+        asyncio.run(
+            invitations.issue_invitation(
+                store,
+                run_id="run-invitation",
+                node_id="ask",
+                recipient=_RECIPIENT,
+                issued_by="admin",
+                delivery_contact="x" * 400,
+                at=_NOW,
+            )
+        )
+    with pytest.raises(ValueError):
+        asyncio.run(
+            invitations.issue_invitation(
+                store,
+                run_id="run-invitation",
+                node_id="ask",
+                recipient=_RECIPIENT,
+                issued_by="admin",
+                delivery_contact="bad\ncontact",
+                at=_NOW,
+            )
+        )
+    assert invitations.list_invitations(at=_NOW) == []
+
+
+def _resumed_record(run_id: str) -> Any:
+    """The same interaction after its Run left PAUSED (answered, resumed)."""
+    record = _paused_record(run_id)
+    resumed = record.run.model_copy(update={"status": RunStatus.RUNNING})
+    return record.model_copy(update={"run": resumed, "version": 2})
+
+
+def test_revocation_input_and_state_rules(store) -> None:
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    ledger = _RawLedger()
+    invitations.reset(store=ledger)
+    issued = _issue(store)
+
+    with pytest.raises(ValueError, match="unknown revocation reason"):
+        invitations.revoke_invitation(
+            issued.invitation_id, revoked_by="admin", reason="un-revoke", at=_NOW
+        )
+    with pytest.raises(ValueError, match="revoked_by is required"):
+        invitations.revoke_invitation(issued.invitation_id, revoked_by=" ", at=_NOW)
+    with pytest.raises(invitations.InvitationUnavailable):
+        invitations.revoke_invitation("ffffffffffffffff", revoked_by="admin", at=_NOW)
+    naive = _NOW.replace(tzinfo=None)
+    with pytest.raises(ValueError, match="timezone"):
+        invitations.revoke_invitation(issued.invitation_id, revoked_by="admin", at=naive)
+
+    # An empty index value is not a digest: the id resolves to nothing, and an
+    # id whose digest names an unreadable row resolves to nothing either.
+    ledger.rows[invitations.INDEX_KEY_PREFIX + "deadbeefdeadbeef"] = ""
+    with pytest.raises(invitations.InvitationUnavailable):
+        invitations.resolve_invitation("deadbeefdeadbeef")
+    ledger.rows[invitations.INDEX_KEY_PREFIX + "abcdefabcdefabcdef"] = "not-a-digest"
+    with pytest.raises(invitations.InvitationUnavailable):
+        invitations.resolve_invitation("abcdefabcdefabcdef")
+
+
+def test_reissue_validates_before_it_revokes(store) -> None:
+    """A typo in the successor's ttl must not kill the outstanding invitation."""
+    asyncio.run(store.create(_paused_record("run-invitation")))
+    issued = _issue(store)
+
+    with pytest.raises(ValueError):
+        asyncio.run(
+            invitations.reissue_invitation(
+                store, issued.invitation_id, issued_by="admin", ttl_seconds=1, at=_NOW
+            )
+        )
+    still_live = asyncio.run(
+        invitations.redeem_invitation(
+            store, token=issued.token, recipient_bindings=[_RECIPIENT], at=_NOW
+        )
+    )
+    assert still_live.replayed is False
+
+    # And a reissue against an interaction that has moved on revokes the old
+    # token rather than duplicating it.
+    answered = _issue(store)
+    asyncio.run(store.update(_resumed_record("run-invitation")))
+    with pytest.raises(invitations.InvitationUnavailable):
+        asyncio.run(
+            invitations.reissue_invitation(
+                store, answered.invitation_id, issued_by="admin", at=_NOW
+            )
+        )
+    with pytest.raises(invitations.InvitationUnavailable):
+        asyncio.run(
+            invitations.redeem_invitation(
+                store, token=answered.token, recipient_bindings=[_RECIPIENT], at=_NOW
+            )
+        )
+
+
+# --- HTTP refusals: degraded spine, refused writes, forged markers ---------
+
+
+def test_a_degraded_canonical_spine_refuses_rather_than_lies(
+    seeded_run, ephemeral_users, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unwired spine is 503, never an empty invitation or a spent one.
+
+    The preview answers its single collapsed status (it must not become an
+    oracle), but a redemption cannot pretend to have spent anything, and an
+    issuance must not mint a token that points at nothing.
+    """
+    client, _run_store, seed = seeded_run
+    asyncio.run(seed("run-http"))
+    token = _issue_over_http(client, "run-http").json()["token"]
+    invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
+
+    from services import dag_agents
+
+    def _unavailable() -> Any:
+        raise RuntimeError("canonical execution spine is not wired")
+
+    monkeypatch.setattr(dag_agents, "get_canonical_run_store", _unavailable)
+
+    # A read that cannot reach the spine says so rather than answering
+    # "unavailable", which would be indistinguishable from a revoked token and
+    # would leave an operator to conclude the invitation died when the store did.
+    preview = invitee.get("/v1/interaction-access/preview", headers={_INVITATION_HEADER: token})
+    assert preview.status_code == 503
+    assert (
+        invitee.post(
+            "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: token}
+        ).status_code
+        == 503
+    )
+    assert _issue_over_http(client, "run-http").status_code == 503
+
+
+def test_a_refused_ledger_write_is_a_503_not_a_minted_token(seeded_run) -> None:
+    client, _run_store, seed = seeded_run
+    asyncio.run(seed("run-http"))
+    persisted = _LedgerPersisted()
+    persisted.refuse = True
+    invitations.reset(store=invitations.PersistedInvitationRecordStore(persisted))
+
+    refused = _issue_over_http(client, "run-http")
+    assert refused.status_code == 503
+    assert "token" not in refused.json().get("detail", "")
+    assert invitations.list_invitations(run_id="run-http", at=None) == []
+
+
+def test_redeem_accepts_the_token_in_the_body_when_headers_are_not_available(
+    seeded_run, ephemeral_users
+) -> None:
+    """The body field is the same header credential, not a weaker door.
+
+    A form post or a client that cannot set custom headers still has to present
+    the token, and the token still spends exactly once for the verified
+    recipient.
+    """
+    client, _run_store, seed = seeded_run
+    asyncio.run(seed("run-http"))
+    token = _issue_over_http(client, "run-http").json()["token"]
+    invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
+
+    body_only = invitee.post("/v1/interaction-access/redeem", json={"token": token})
+    assert body_only.status_code == 200
+    assert body_only.json()["replayed"] is False
+    assert (
+        invitee.post("/v1/interaction-access/redeem", json={"token": token}).json()["replayed"]
+        is True
+    )
+    assert invitee.post("/v1/interaction-access/redeem", json={}).status_code == 404
+
+
+def test_an_unauthorized_spend_marker_refuses_over_http(seeded_run, ephemeral_users) -> None:
+    """A ledger that contradicts its own invitation yields 409, not a receipt."""
+    client, _run_store, seed = seeded_run
+    asyncio.run(seed("run-http"))
+    # The whole ledger for this case is plantable: the route writes through the
+    # module seam, so issuing here produces a real invitation whose marker can
+    # then be replaced by a contradictory one.
+    invitations.reset(store=_RawLedger())
+    issued = _issue_over_http(client, "run-http").json()
+    invitee = ephemeral_users("invitee", provider=_RECIPIENT.provider, subject=_RECIPIENT.subject)
+
+    ledger = invitations._store
+    forged = invitations.InvitationRedemptionRecord(
+        invitation_id=issued["invitation_id"],
+        run_id="another-run",
+        node_id="another-node",
+        node_run_id="another-node-run",
+        request_version="another-version",
+        recipient=_OTHER,
+        redeemed_at=_NOW,
+        receipt_id="forged",
+    )
+    assert ledger.rows[invitations.INDEX_KEY_PREFIX + issued["invitation_id"]] == _digest(
+        issued["token"]
+    )
+    ledger.rows[invitations.REDEMPTION_KEY_PREFIX + _digest(issued["token"])] = (
+        forged.model_dump_json()
+    )
+
+    refused = invitee.post(
+        "/v1/interaction-access/redeem", headers={_INVITATION_HEADER: issued["token"]}
+    )
+    assert refused.status_code == 409
+    assert "forged" not in refused.json()["detail"]
+
+
+def test_issuer_routes_map_refusals_to_distinct_meanings(seeded_run) -> None:
+    """Bad input is 422, an unknown id is 404, and a dead interaction is 409.
+
+    These are different operator mistakes and must not collapse into one code;
+    what *is* deliberately collapsed is every unresolvable invitation, so the
+    door cannot be used to tell "never existed" from "revoked".
+    """
+    client, _run_store, seed = seeded_run
+    asyncio.run(seed("run-http"))
+    issued = _issue_over_http(client, "run-http").json()
+
+    ttl_typo = _issue_over_http(client, "run-http", ttl_seconds=10)
+    assert ttl_typo.status_code == 422, "a band-violating ttl is the caller's typo"
+    # The typo refused to mint: the ledger still holds exactly the invitation
+    # issued at the top of this case.
+    assert len(invitations.list_invitations(run_id="run-http", at=_NOW)) == 1
+    assert _issue_over_http(client, "run-http", unexpected_field="x").status_code == 422, (
+        "the request model is closed, so an unknown field cannot be silently ignored"
+    )
+    assert client.post("/v1/hitl/invitations/deadbeefdeadbeef/revoke").status_code == 404
+    assert client.post("/v1/hitl/invitations/deadbeefdeadbeef/reissue").status_code == 404
+    # A node that is not waiting on a human cannot be invited to at all: an
+    # invitation to nothing would be a token that only looks like access.
+    non_pending = client.post(
+        "/v1/hitl/run-http/not-a-pending-node/invitations",
+        json={"provider": _RECIPIENT.provider, "subject": _RECIPIENT.subject},
+    )
+    assert non_pending.status_code == 409, "a node not waiting on a human cannot be invited to"
+
+    # A reissue typo must not revoke the outstanding invitation (validated first).
+    assert (
+        client.post(
+            f"/v1/hitl/invitations/{issued['invitation_id']}/reissue", params={"ttl_seconds": 5}
+        ).status_code
+        == 422
+    )
+    assert [
+        row["status"]
+        for row in client.get("/v1/hitl/invitations", params={"run_id": "run-http"}).json()
+        if row["invitation_id"] == issued["invitation_id"]
+    ] == ["pending"]
+
+    # Once the interaction has moved on, the outstanding invitation is dead and
+    # reissue says so rather than minting a duplicate.
+    assert client.post("/v1/hitl/run-http/ask/answer", json={"answer": "yes"}).status_code == 200
+    assert client.post(f"/v1/hitl/invitations/{issued['invitation_id']}/reissue").status_code == 409
+    assert [
+        row["status"]
+        for row in client.get("/v1/hitl/invitations", params={"run_id": "run-http"}).json()
+    ] == ["revoked"]
+
+
+def test_an_invitation_to_an_ambiguous_pause_is_refused(seeded_run) -> None:
+    """Two PAUSED NodeRuns for one node name no single interaction.
+
+    `issue` binds one node run; if the choice were made by ordering, the
+    invitation would silently point at whichever row the store happened to
+    return, so an ambiguous pause is refused outright.
+    """
+    client, run_store, seed = seeded_run
+    workspace_id, project_id = asyncio.run(seed("run-http"))
+    record = asyncio.run(run_store.get("run-http"))
+    first = record.node_runs[0]
+    twin = first.model_copy(update={"ordinal": 2, "node_run_id": "node-run-twin"})
+    ambiguous = record.model_copy(update={"node_runs": (first, twin), "version": 2})
+    assert workspace_id and project_id
+    asyncio.run(run_store.update(ambiguous))
+
+    refused = _issue_over_http(client, "run-http")
+    assert refused.status_code == 409
+    assert invitations.list_invitations(run_id="run-http", at=_NOW) == []
+
+
+def test_corrupt_identity_links_provide_no_verified_binding() -> None:
+    """A link nobody can read is no identity, so invitations refuse (A2 shape).
+
+    `identities_for_user` is the reverse of the canonical resolver and must not
+    raise on damaged rows: the caller would otherwise get a verified identity
+    from a record its own reader rejects.
+    """
+    import stores
+    from services.oauth_login import HiveIdentityLinkStore, verified_identity_links
+
+    saved = dict(stores.oauth_identity_links.items())
+    try:
+        stores.oauth_identity_links.clear()
+        assert verified_identity_links("") == ()
+        stores.oauth_identity_links["k1"] = "not-a-record"
+        stores.oauth_identity_links["k2"] = {"provider": "google", "subject": "missing-user"}
+        stores.oauth_identity_links["k3"] = {
+            "provider": 7,
+            "subject": "s",
+            "local_user_id": "link-user",
+        }
+        stores.oauth_identity_links["k4"] = {
+            "provider": "google",
+            "subject": 9,
+            "local_user_id": "link-user",
+        }
+        stores.oauth_identity_links["k5"] = {
+            "provider": "Not A Valid Provider Name With Spaces",
+            "subject": "s",
+            "local_user_id": "link-user",
+        }
+        stores.oauth_identity_links["k6"] = {
+            "provider": "entra",
+            "subject": "oid-1",
+            "local_user_id": "link-user",
+        }
+        expected = (("entra", "oid-1"),)
+        assert HiveIdentityLinkStore().identities_for_user("link-user") == expected
+        assert verified_identity_links("link-user") == expected
+        assert verified_identity_links("somebody-else") == ()
+    finally:
+        stores.oauth_identity_links.clear()
+        for key, record in saved.items():
+            stores.oauth_identity_links[key] = record

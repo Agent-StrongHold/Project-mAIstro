@@ -586,17 +586,55 @@ def _invitation_by_id(invitation_id: str) -> InteractionInvitation:
 
 
 def _revocation(record: InteractionInvitation) -> InvitationRevocation | None:
+    """The revocation marker, or None when there genuinely is none.
+
+    A present-but-unreadable marker raises rather than reading as "not
+    revoked": an operator's revocation that a damaged row silently un-did
+    would leave the invitation redeemable, which is the one direction this
+    ledger must never fail.
+    """
     digest = _store.get(INDEX_KEY_PREFIX + record.invitation_id)
     if not isinstance(digest, str) or not digest:
         return None
-    return _decode_revocation(_store.get(REVOCATION_KEY_PREFIX + digest))
+    document = _store.get(REVOCATION_KEY_PREFIX + digest)
+    if document is None:
+        return None
+    marker = _decode_revocation(document)
+    if marker is None:
+        raise InvitationUnavailable("invitation is unavailable")
+    return marker
 
 
 def _redemption(record: InteractionInvitation) -> InvitationRedemptionRecord | None:
+    """The spend marker, or None when the invitation was never redeemed.
+
+    As with revocation: an unreadable marker means "this token may already be
+    spent", and treating that as unspent would hand out a second redemption.
+    """
     digest = _store.get(INDEX_KEY_PREFIX + record.invitation_id)
     if not isinstance(digest, str) or not digest:
         return None
-    return _decode_redemption(_store.get(REDEMPTION_KEY_PREFIX + digest))
+    document = _store.get(REDEMPTION_KEY_PREFIX + digest)
+    if document is None:
+        return None
+    marker = _decode_redemption(document)
+    if marker is None:
+        raise InvitationStateConflict("invitation redemption record is unreadable")
+    return marker
+
+
+def _dead(record: InteractionInvitation, at: datetime) -> bool:
+    """Whether the invitation is expired or provably no longer granted.
+
+    An unreadable revocation marker counts as revoked: a revocation a damaged
+    row silently un-did must not leave the invitation redeemable.
+    """
+    if _is_expired(record, at):
+        return True
+    try:
+        return _revocation(record) is not None
+    except InvitationError:
+        return True
 
 
 def _is_expired(record: InteractionInvitation, at: datetime) -> bool:
@@ -748,8 +786,15 @@ async def reissue_invitation(
     The predecessor is revoked *first*: if issuance then fails (the interaction
     moved on, the store refused), the old token is already dead rather than
     briefly duplicated alongside its successor.
+
+    Input validation happens before that first revocation. A typo in
+    `ttl_seconds` is the caller's mistake, and a reissue that revoked the
+    outstanding invitation and then refused to mint would have punished the
+    recipient for it.
     """
     moment = _require_aware(at, name="at") if at is not None else _now()
+    ttl = _bounded_ttl(ttl_seconds)
+    contact = None if delivery_contact is None else _normalized_contact(delivery_contact)
     previous = _invitation_by_id(invitation_id)
     revoke_invitation(
         previous.invitation_id,
@@ -763,10 +808,8 @@ async def reissue_invitation(
         node_id=previous.node_id,
         recipient=previous.recipient,
         issued_by=issued_by,
-        delivery_contact=(
-            previous.delivery_contact if delivery_contact is None else delivery_contact
-        ),
-        ttl_seconds=ttl_seconds,
+        delivery_contact=contact if delivery_contact is not None else previous.delivery_contact,
+        ttl_seconds=ttl,
         at=moment,
     )
 
@@ -799,14 +842,18 @@ async def inspect_invitation(
     record = _decode_invitation(_store.get(INVITATION_KEY_PREFIX + _token_digest(normalized)))
     if record is None:
         return InvitationPreview(status="unavailable")
-    if _is_expired(record, moment) or _revocation(record) is not None:
+    if _dead(record, moment):
+        # Expired, revoked, or a revocation row nobody can read: one answer.
         return InvitationPreview(status="unavailable")
     bindings = tuple(recipient_bindings)
     if bindings and not _matching_binding(record, bindings):
         # A forwarded link learns nothing a dead token would not tell it;
         # redemption makes the same refusal explicit.
         return InvitationPreview(status="unavailable")
-    redemption = _redemption(record)
+    try:
+        redemption = _redemption(record)
+    except InvitationError:
+        return InvitationPreview(status="unavailable")
     if redemption is not None:
         allowed = {binding.binding for binding in bindings}
         if redemption.recipient.binding in allowed:
@@ -939,14 +986,21 @@ async def redeem_invitation(
 
 
 def _view(record: InteractionInvitation, at: datetime) -> InvitationView:
-    if _revocation(record) is not None:
+    # An unreadable marker cannot make an invitation look outstanding: the
+    # listing reports it as ended, which is the only safe reading (#2713).
+    if _dead(record, at):
         status = "revoked"
-    elif _redemption(record) is not None:
-        status = "redeemed"
-    elif _is_expired(record, at):
-        status = "expired"
     else:
-        status = "pending"
+        try:
+            spent = _redemption(record) is not None
+        except InvitationError:
+            spent = True
+        if spent:
+            status = "redeemed"
+        elif _is_expired(record, at):
+            status = "expired"
+        else:
+            status = "pending"
     return InvitationView(
         invitation_id=record.invitation_id,
         run_id=record.run_id,

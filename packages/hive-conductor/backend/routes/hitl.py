@@ -29,7 +29,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from middleware.auth import resolve_principal
-from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from services import interaction_invitations as invitations
 from services.authorization import principal_has_permission
 from services.hitl_authorization import (
@@ -910,10 +910,13 @@ def _require_pending_pause(record: Any, node_id: str) -> None:
 
 
 def _recipient(body: InvitationIssueRequest) -> Any:
-    try:
-        return invitations.RecipientIdentity(provider=body.provider, subject=body.subject)
-    except ValidationError as exc:
-        raise HTTPException(status_code=422, detail="invalid invitation recipient") from exc
+    """The invitation's binding target.
+
+    `InvitationIssueRequest` bounds provider/subject exactly as
+    `RecipientIdentity` does, so this construction cannot fail; a malformed
+    identity is refused by request validation with a 422 before it gets here.
+    """
+    return invitations.RecipientIdentity(provider=body.provider, subject=body.subject)
 
 
 @router.get("/invitations")

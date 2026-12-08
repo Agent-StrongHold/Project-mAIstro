@@ -87,17 +87,17 @@ def _verified_recipients(request: Request) -> tuple[invitations.RecipientIdentit
 
     No link ⇒ no binding ⇒ every redemption refuses (fail closed). The
     identity keys come from the deployed OIDC link store, so an email address
-    or a display name can never stand in for them.
+    or a display name can never stand in for them. The link store's own
+    validation (a provider slug of at most 32 characters, a subject of at most
+    512) is strictly narrower than `RecipientIdentity`'s bounds, so a link that
+    reached here is always a binding this module can represent — there is no
+    half-represented identity to guess a policy for.
     """
     principal = require_principal(request)
-    links = verified_identity_links(principal.actor_id())
-    recipients: list[invitations.RecipientIdentity] = []
-    for provider, subject in links:
-        try:
-            recipients.append(invitations.RecipientIdentity(provider=provider, subject=subject))
-        except ValueError:
-            continue
-    return tuple(recipients)
+    return tuple(
+        invitations.RecipientIdentity(provider=provider, subject=subject)
+        for provider, subject in verified_identity_links(principal.actor_id())
+    )
 
 
 @router.get("/preview")
