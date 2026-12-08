@@ -151,6 +151,8 @@ from maistro.workspaces.campaigns.model import (
 )
 from maistro.workspaces.campaigns.sqlite_store import SqliteCampaignStore
 from maistro.workspaces.campaigns.store import CampaignSelector
+from maistro.workspaces.referral_attribution.model import AttributionPolicy
+from maistro.workspaces.referral_attribution.service import ReferralAttributionService
 
 # OpenTelemetry API keywords mirrored by the Protocol signature in
 # maistro.observability.telemetry_safety.TelemetryTracer. The keywords are
@@ -852,4 +854,30 @@ _VULTURE_WHITELIST = (
     TrialPolicyConfig.restricted_model_tiers,
     deactivation_reason,
     identity_id,
+    # Durable privacy-safe referral attribution (M7-B5, #2717). The service
+    # is the acceptance authority for turning interaction provenance into
+    # one eligible attribution; its in-tree consumers today are the
+    # acceptance suite
+    # (packages/maistro-core/tests/workspaces/referral_attribution/), and
+    # the production call sites — interaction ingestion (#2707 delivery) and
+    # downstream settlement (#2723) — are separately scoped M7 work. Same
+    # ship-contract-first posture as the eval-score seam above; the durable
+    # stores themselves are referenced by the Container wiring
+    # (maistro.workspaces.referral_attribution.wiring), so only the service
+    # verbs need naming here.
+    ReferralAttributionService.record_interaction,
+    ReferralAttributionService.record_acquisition,
+    # The policy validator is invoked implicitly by pydantic at construction
+    # time — the same posture as HarnessEvolutionProposal's and the Rubric
+    # validators named above.
+    AttributionPolicy._require_supported_tie_breaker,
+    # The derived acceptance seam over the wired store, in the same shape as
+    # `Container.goal_reader` / `Container.run_reader` above: the Container
+    # exposes one authority for "did this referral become one eligible
+    # attribution" instead of leaving every consumer to build its own service
+    # over the raw store. Its production readers are the separately scoped M7
+    # deliveries — interaction ingestion (#2707) and settlement (#2723) — so
+    # nothing under `packages/*/src` calls it yet; the acceptance suite
+    # exercises it through `create_container`.
+    Container.referral_attribution,
 )
