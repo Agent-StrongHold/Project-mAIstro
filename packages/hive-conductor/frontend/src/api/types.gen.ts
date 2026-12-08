@@ -3656,6 +3656,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/referrals/balance/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Balance
+         * @description Derived balance snapshot for a referrer (AC3) — owner or operator only.
+         */
+        get: operations["get_balance_v1_referrals_balance__referrer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse Credit
+         * @description Reverse a settled credit for a post-vesting refund/chargeback (AC2).
+         *
+         *     Append-only: the original settlement row stays and a reversal record is
+         *     appended for the full credited amount. A replayed reversal event returns
+         *     the original receipt; a different reversal event against an already
+         *     reversed settlement is refused (409) — no second correction identity.
+         */
+        post: operations["reverse_credit_v1_referrals_reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Credit
+         * @description Settle a qualified referral exactly once (AC1).
+         *
+         *     The ledger re-derives qualification from the posted billing events; only
+         *     a conversion whose full paid month elapsed unreversed is rewarded. A
+         *     replay — concurrent or after a restart — returns the original receipt.
+         */
+        post: operations["settle_credit_v1_referrals_settle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settlements/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Settlements
+         * @description Settlement history for a referrer — owner or operator only.
+         */
+        get: operations["list_settlements_v1_referrals_settlements__referrer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/rsi/models": {
         parameters: {
             query?: never;
@@ -6371,6 +6460,37 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /**
+         * BillingEventIn
+         * @description One authoritative billing event for the referred customer (B6 contract).
+         *
+         *     Mirrors ``maistro.referral.qualification.BillingEvent``; the ledger builds
+         *     the contract dataclass, so the closed event vocabulary, the timezone-aware
+         *     datetime requirement and the per-kind field rules are enforced there.
+         */
+        BillingEventIn: {
+            /** Amount Paid Minor */
+            amount_paid_minor?: number | null;
+            /** Currency */
+            currency?: string | null;
+            /** Event Id */
+            event_id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Payment Id */
+            payment_id?: string | null;
+            /** Period End */
+            period_end?: string | null;
+            /** Period Start */
+            period_start?: string | null;
+            /** Reverses Payment Id */
+            reverses_payment_id?: string | null;
+        };
         /** BriefAnswerBody */
         BriefAnswerBody: {
             /** Answer */
@@ -8175,6 +8295,19 @@ export interface components {
             /** Approved */
             approved: boolean;
         };
+        /** ReverseRequest */
+        ReverseRequest: {
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Reason */
+            reason: string;
+            /** Reversal Event Id */
+            reversal_event_id: string;
+            /** Settlement Id */
+            settlement_id: string;
+        };
         /** ReviewDecisionBody */
         ReviewDecisionBody: {
             /**
@@ -8374,6 +8507,21 @@ export interface components {
              * @enum {string}
              */
             theme: "dark" | "light" | "system";
+        };
+        /** SettleRequest */
+        SettleRequest: {
+            /** Billing Events */
+            billing_events: components["schemas"]["BillingEventIn"][];
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Referee Id */
+            referee_id: string;
+            /** Referrer Id */
+            referrer_id: string;
+            /** Request Id */
+            request_id?: string | null;
         };
         /**
          * SetupCompleteBody
@@ -15511,6 +15659,142 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_balance_v1_referrals_balance__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reverse_credit_v1_referrals_reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settle_credit_v1_referrals_settle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_settlements_v1_referrals_settlements__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
