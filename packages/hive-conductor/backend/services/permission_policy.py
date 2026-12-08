@@ -92,6 +92,12 @@ PROTECTED_OPERATIONS: tuple[ProtectedOperation, ...] = (
     # webhook is carved out in services/authorization.py — it authenticates
     # via EXTERNAL_BUILD_CALLBACK_TOKEN, not projects.write.
     ProtectedOperation("POST", "/v1/projects", "projects.write", "run the project wizard"),
+    # Referral credit settlement (#2723): minting rewards and reversing
+    # another principal's settled balance are authoritative commercial
+    # mutations, so both carry billing.write (see services/authorization.py).
+    ProtectedOperation(
+        "POST", "/v1/referrals", "billing.write", "settle or reverse referral credits"
+    ),
     ProtectedOperation("PUT", "/v1/settings", "config.write", "change settings"),
     ProtectedOperation("PUT", "/v1/providers", "config.write", "store provider keys"),
     ProtectedOperation("PUT", "/v1/mcp/servers", "mcp.write", "change MCP servers"),
