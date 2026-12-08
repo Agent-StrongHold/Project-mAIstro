@@ -293,12 +293,10 @@ def _oauth_audit_entries(action: str | None = None) -> list[dict[str, Any]]:
 
 def _assert_no_new_session(before: set[str], response: httpx.Response) -> None:
     assert response.status_code == 401
-    body = response.json()
-    assert body["detail"] == "OAuth authentication failed"
-    # For unlinked_identity, the response includes subject and provider for
-    # explicit progressive account conversion (M7/B1 #2714)
-    if "subject" in body:
-        assert "provider" in body
+    # The refusal body is exactly the sanitized detail: never the subject, and
+    # no conversion ticket unless the durable registration policy allows one
+    # to be offered (M7/B1 #2714 — see test_external_principal_conversion.py).
+    assert response.json() == {"detail": "OAuth authentication failed"}
     assert set(stores.sessions.keys()) == before
     assert "hive_session=" not in response.headers.get("set-cookie", "")
 
@@ -519,6 +517,10 @@ def test_legacy_subdomain_cookie_injection_does_not_issue_session(
         ("start", "POST"),
         ("callback", "POST"),
         ("start", "HEAD"),
+        # M7/B1 #2714: the conversion step is public on POST only, and only
+        # for a configured provider.
+        ("convert", "GET"),
+        ("convert", "PUT"),
     ],
 )
 def test_only_exact_configured_oauth_get_routes_are_public(
@@ -536,6 +538,10 @@ def test_unknown_provider_is_not_public(oauth_harness: OAuthHarness) -> None:
     response = _client().get("/v1/auth/oauth/unknown/start", follow_redirects=False)
     assert response.status_code == 401
     assert response.json()["detail"] == "Authentication required"
+    # M7/B1 #2714: the same exact-configured-provider rule covers conversion.
+    convert = _client().post("/v1/auth/oauth/unknown/convert", json={"ticket": "x"})
+    assert convert.status_code == 401
+    assert convert.json()["detail"] == "Authentication required"
 
 
 def test_configured_start_and_callback_reach_routes(oauth_harness: OAuthHarness) -> None:
@@ -563,6 +569,15 @@ def test_unlinked_identity_never_provisions_a_user_or_session(
     assert set(stores.users.keys()) == users_before
     assert _oauth_audit_entries("auth.oauth.login") == []
     assert _oauth_audit_entries("auth.oauth.failed")[-1]["detail"]["reason"] == "unlinked_identity"
+    # The subject never leaves the process: closed registration (the default)
+    # has no conversion to offer, so no ticket is minted or set.
+    assert "conversion_ticket" not in response.json()
+    # Any stale ticket cookie is cleared rather than left behind.
+    assert (
+        f'{oauth_login.oauth_conversion_cookie_name(_PROVIDER)}=""'
+        in response.headers["set-cookie"]
+    )
+    assert oauth_harness.service._conversions.pending_count() == 0
 
 
 def test_email_is_never_used_as_identity_join(oauth_harness: OAuthHarness) -> None:

@@ -7,6 +7,7 @@ when the task completes, fails, or is cancelled.
 from __future__ import annotations
 
 import asyncio
+import hmac
 import os
 import re
 import threading
@@ -23,16 +24,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from services import authorization, registration_policy, username_registry
 from services.human_auth_mode import HumanAuthModePolicy
 from services.oauth_login import (
+    OAUTH_CONVERSION_TICKET_MAX_LENGTH,
+    OAUTH_CONVERSION_TTL_SECONDS,
     OAUTH_MAX_PENDING_STATES,
     OAUTH_STATE_MAX_LENGTH,
     OAUTH_STATE_TTL_SECONDS,
     OAuthLoginDenied,
     get_oauth_login_service,
+    oauth_conversion_cookie_name,
     oauth_state_cookie_name,
 )
 from starlette.responses import JSONResponse, RedirectResponse
 
-from maistro.auth.oauth import OAuthIdentity
 from maistro.security.auth_throttle import (  # pyright: ignore[reportMissingImports]
     AuthLimits,
     AuthThrottle,
@@ -75,6 +78,10 @@ _OAUTH_START_THROTTLE = AuthThrottle(_OAUTH_START_LIMITS)
 _OAUTH_CALLBACK_THROTTLE = AuthThrottle(_OAUTH_START_LIMITS)
 _OAUTH_START_ACCOUNT = "oauth-start"
 _OAUTH_CALLBACK_ACCOUNT = "oauth-callback"
+#: Explicit conversion attempts share the callback budget class: both are
+#: anonymous authentication boundaries whose only cost is a bounded lookup —
+#: the expensive part (an account) needs a ticket a real provider login minted.
+_OAUTH_CONVERT_ACCOUNT = "oauth-convert"
 
 
 def _client_key(request: Request) -> str:
@@ -555,6 +562,31 @@ async def _charge_oauth_callback(request: Request) -> None:
     )
 
 
+async def _charge_oauth_convert(request: Request) -> None:
+    """Count each explicit conversion attempt before any ticket or state work."""
+    # SECURITY-REVIEW: Anonymous authentication boundary; charges the canonical
+    # proxy-aware client key before the ticket lookup so an unbounded stream of
+    # attempts cannot use it as an amplifier. The ticket itself is a bearer
+    # proof and is never written to the audit log.
+    client_key = _client_key(request)
+    decision = _OAUTH_CALLBACK_THROTTLE.check(
+        client_key=client_key,
+        account=_OAUTH_CONVERT_ACCOUNT,
+    )
+    if decision.delay_seconds:
+        await asyncio.sleep(decision.delay_seconds)
+    if not decision.allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many attempts. Wait a few minutes and try again.",
+            headers={"Retry-After": "60"},
+        )
+    _OAUTH_CALLBACK_THROTTLE.record_failure(
+        client_key=client_key,
+        account=_OAUTH_CONVERT_ACCOUNT,
+    )
+
+
 def _audit_oauth_failure(provider: str, failure: OAuthLoginDenied) -> None:
     normalized_provider = _normalized_oauth_provider(provider)
     detail = {
@@ -609,16 +641,50 @@ def _clear_oauth_link_cookie(response: Response, provider: str) -> None:
     )
 
 
+def _clear_oauth_conversion_cookie(response: Response, provider: str) -> None:
+    safe_provider = _normalized_oauth_provider(provider)
+    response.set_cookie(
+        key=oauth_conversion_cookie_name(safe_provider),
+        value="",
+        max_age=0,
+        expires=0,
+        path="/",
+        httponly=True,
+        secure=True,
+        samesite="lax",
+    )
+
+
 def _oauth_failure_response(provider: str, failure: OAuthLoginDenied) -> Response:
     _audit_oauth_failure(provider, failure)
     content: dict[str, object] = {"detail": _OAUTH_FAILURE_DETAIL}
-    # For unlinked_identity, include the subject so the frontend can offer
-    # explicit progressive account conversion (M7/B1 #2714). This preserves
-    # the verified identity for opt-out scenarios.
-    if failure.reason == "unlinked_identity" and failure.subject is not None:
-        content["subject"] = failure.subject
-        content["provider"] = provider
+    # M7/B1 #2714: a verified-but-unlinked identity may be offered explicit
+    # conversion. Only an opaque ticket handle reaches the browser — here and
+    # in an HttpOnly `__Host-` cookie carrying the same value — never the
+    # subject; the identity is read back server-side when the ticket is
+    # presented. The two copies are compared at conversion time, so a handle
+    # lifted from a response body alone converts nothing.
+    ticket = (
+        failure.conversion_ticket
+        if failure.reason == "unlinked_identity" and failure.conversion_ticket is not None
+        else None
+    )
+    if ticket is not None:
+        content["conversion_ticket"] = ticket
+        content["conversion_expires_in"] = OAUTH_CONVERSION_TTL_SECONDS
     response = JSONResponse(status_code=401, content=content)
+    if ticket is not None:
+        response.set_cookie(
+            key=oauth_conversion_cookie_name(_normalized_oauth_provider(provider)),
+            value=ticket,
+            max_age=OAUTH_CONVERSION_TTL_SECONDS,
+            httponly=True,
+            secure=True,
+            samesite="lax",
+            path="/",
+        )
+    else:
+        _clear_oauth_conversion_cookie(response, provider)
     _clear_oauth_state_cookie(response, provider)
     _clear_oauth_link_cookie(response, provider)
     return _oauth_response_headers(response)
@@ -841,14 +907,49 @@ async def oauth_callback(provider: str, request: Request) -> Response:
     return _oauth_response_headers(response)
 
 
+def _audit_conversion_failure(provider: str, failure: OAuthLoginDenied) -> None:
+    normalized_provider = _normalized_oauth_provider(provider)
+    detail: dict[str, object] = {
+        "provider": normalized_provider,
+        "stage": failure.stage,
+        "reason": failure.reason,
+    }
+    if failure.subject is not None:
+        detail["subject"] = failure.subject
+    log_audit(
+        "auth.external.convert.failed",
+        failure.subject or "convert",
+        target=normalized_provider,
+        detail=detail,
+        severity="warning",
+    )
+
+
+def _conversion_http_failure(failure: OAuthLoginDenied, invitation: bool) -> HTTPException:
+    # Reasons mirror `/register`: the policy answer is uniform (an enumeration
+    # oracle #366 closed), and the machine-readable reason stays in the audit.
+    if failure.stage == "state":
+        # Unknown, expired, replayed, or other-provider ticket.
+        return HTTPException(status_code=401, detail="Conversion failed")
+    if failure.reason == "registration_refused":
+        if invitation:
+            return HTTPException(status_code=403, detail="Invalid or expired invitation.")
+        return HTTPException(status_code=403, detail="Registration is closed on this hive.")
+    if failure.reason in ("link_conflict", "username_allocation_failed"):
+        return HTTPException(status_code=409, detail=f"Conversion failed: {failure.reason}")
+    if failure.reason == "workspace_creation_failed":
+        return HTTPException(status_code=503, detail="Conversion could not complete; please retry.")
+    return HTTPException(status_code=400, detail=f"Conversion failed: {failure.reason}")
+
+
 class ConvertExternalPrincipalBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
-    subject: str
-    # The verified identity data from the OAuth callback failure response
-    display_name: str | None = None
-    email: str | None = None
-    email_verified: bool = False
+    # The opaque handle from the unlinked-identity callback response. The
+    # verified identity is held server-side; no identity field is accepted.
+    ticket: str = Field(min_length=1, max_length=OAUTH_CONVERSION_TICKET_MAX_LENGTH)
+    # Presented to the durable registration policy exactly as on `/register`.
+    invitation_token: str | None = Field(default=None, max_length=128)
 
 
 @router.post("/oauth/{provider}/convert")
@@ -860,74 +961,64 @@ async def convert_external_principal(
 ) -> dict[str, Any]:
     """Explicit progressive account conversion for an external principal.
 
-    Creates a new isolated personal account and workspace for a previously
-    verified external identity. This is a consent-based registration flow
-    (M7/B1 #2714) — separate account, membership and entitlements with
-    no source tenant membership or confidential interaction import.
+    Consents to a new isolated account for the identity a callback verified
+    and held server-side (M7/B1 #2714). The request proves both halves of the
+    browser binding — the ticket in the body and the same value in the HttpOnly
+    cookie the callback set — and admission is the durable registration
+    policy. On success the account is ``role="user"`` with no permissions, the
+    identity is linked to it, it owns one isolated personal default Workspace,
+    and an ordinary ``hive_session`` is issued. Declining (never calling this)
+    leaves the callback's refusal in place and nothing else.
     """
-    # Throttle conversion attempts
-    _enforce(_REGISTER_THROTTLE, request, f"convert:{provider}:{body.subject}", "convert")
-
+    await _charge_oauth_convert(request)
     if not _human_auth_policy().oauth_provider_enabled(provider):
         raise HTTPException(status_code=403, detail="OAuth provider not enabled")
 
-    # Reconstruct the verified identity from the callback failure data
-    identity = OAuthIdentity(
-        provider=provider,
-        sub=body.subject,
-        display_name=body.display_name,
-        email=body.email,
-        email_verified=body.email_verified,
+    # SECURITY-REVIEW: the ticket is an untrusted bearer value. It is bounded
+    # by the model, compared in constant time against the browser-bound copy,
+    # and never logged.
+    browser_ticket = request.cookies.get(
+        oauth_conversion_cookie_name(_normalized_oauth_provider(provider))
     )
+    if browser_ticket is None or not hmac.compare_digest(
+        browser_ticket.encode("utf-8"), body.ticket.encode("utf-8")
+    ):
+        failure = OAuthLoginDenied(stage="state", reason="invalid")
+        _audit_conversion_failure(provider, failure)
+        raise _conversion_http_failure(failure, bool(body.invitation_token)) from None
 
     try:
         service = get_oauth_login_service()
         result = await service.convert_external_principal(
             provider=provider,
-            subject=body.subject,
-            identity=identity,
+            ticket=body.ticket,
+            invitation_token=body.invitation_token,
         )
     except OAuthLoginDenied as failure:
-        log_audit(
-            "auth.external.convert.failed",
-            failure.subject or "unknown",
-            target=provider,
-            detail={
-                "provider": provider,
-                "stage": failure.stage,
-                "reason": failure.reason,
-                "subject": failure.subject,
-            },
-            severity="warning",
-        )
-        if failure.reason in (
-            "username_allocation_failed",
-            "workspace_creation_failed",
-            "link_conflict",
-        ):
-            raise HTTPException(
-                status_code=409, detail=f"Conversion failed: {failure.reason}"
-            ) from failure
-        raise HTTPException(
-            status_code=400, detail=f"Conversion failed: {failure.reason}"
-        ) from failure
+        _audit_conversion_failure(provider, failure)
+        raise _conversion_http_failure(failure, bool(body.invitation_token)) from failure
     except Exception:
         log_audit(
             "auth.external.convert.failed",
-            body.subject,
-            target=provider,
-            detail={"provider": provider, "reason": "internal_error"},
+            "convert",
+            target=_normalized_oauth_provider(provider),
+            detail={"provider": _normalized_oauth_provider(provider), "reason": "internal_error"},
             severity="warning",
         )
         raise HTTPException(status_code=500, detail="Conversion failed") from None
 
-    # Issue session for the new user
     session_result = _issue_session(result.user, response)
-
+    _clear_oauth_conversion_cookie(response, provider)
+    _oauth_response_headers(response)
+    # ``workspace_id`` is set only when this call created the account and its
+    # personal default Workspace; an identity that was already linked is simply
+    # signed into its existing account, whose default follows the ordinary
+    # create-on-first-need lifecycle.
     return {
         "ok": True,
         "user": session_result["user"],
-        "workspace_created": True,
+        "workspace_created": result.workspace_id is not None,
+        "workspace_id": result.workspace_id,
     }
 
 
