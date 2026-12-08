@@ -364,7 +364,11 @@ BLOCKED, that test would fail.
   `check-contract-markers.py`, `check-lifecycle-provenance.py`,
   `check-public-routes.py`, `check-route-permissions.py`, `check-radon-baseline.py`,
   `check-promotion-surface.py`, `check_direct_effects.py` → all exit 0.
-- Diff-coverage of both new scripts: 97% (floors 90% lines / 80% branch arcs).
+- Diff-coverage with CI's exact gate form —
+  `uv run coverage run --branch --source=scripts -m pytest tests/test_external_interaction_certification.py`
+  then `uv run python scripts/check-diff-coverage.py coverage.xml --base b6fde2b834d1`
+  → "every measured file this change touches is at or above 90% lines / 80% branch
+  arcs" (both new scripts 97%).
 
 ### AC-by-AC status at this candidate
 
