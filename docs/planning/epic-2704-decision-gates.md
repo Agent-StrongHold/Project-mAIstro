@@ -117,6 +117,20 @@ the #2708 lane's configuration-driven `maistro/policy/trial.py`. The ratchet the
 the *decisions* without gating their configuration-driven delivery, which is the property
 slice 1's "no banked values" criterion needs once the D lanes integrate.
 
+The banked-value detector was re-run against the develop tip `82810ee544` — by which point
+the referral/adoption lanes had landed real commercial code there (#2731 D2 reward record,
+#2735 B3 trial offer, #2736 B6 full-month qualification: `maistro/adoption/*`,
+`maistro/referral/qualification.py`, `maistro_server/api/adoption.py`, 1 490 production
+files). First run: **one finding** — `REASON_FREE_TRIAL_ONLY = "free_trial_only"`
+(`maistro/referral/qualification.py:115`), a qualification *status* name, not an owner-set
+amount or duration. That false positive was real and was repaired on this lane, not
+reinterpreted: the value gate now keys on the thing being set (final word names the unit,
+or the name is a bare `FREE_TRIAL`/`FREE_CREDITS` enable-flag) and explicitly exempts the
+provider-quota rate-window vocabulary (`RPM`/`RPD`/`TPM`/… — `FREE_MODEL_RPD_WITH_CREDITS`
+is OpenRouter's published free-tier cap, the #718 surface the table below already
+distinguishes). Re-run after the repair: **zero findings** on the develop tip, zero on this
+tree; the spine detector is unaffected (develop touches no spine package).
+
 Two facts from the scan are worth the owner's attention and are recorded here rather than
 in a competing record:
 

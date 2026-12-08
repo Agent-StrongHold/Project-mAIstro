@@ -208,17 +208,26 @@ def _iter_production_files() -> list[Path]:
 
 
 #: Names that may only exist as owner-ratified policy values, never as a value
-#: bound in code. Deliberately narrow: ``GAUNTLET_TRIAL_PURPOSE``
-#: (memory/learnings/gauntlet.py) is a learning-gauntlet marker, not a trial
-#: term, and ``TIER_*`` names memory weights — both must keep compiling.
+#: bound in code. A name is gated when the thing being *set* is a value: its
+#: final word names the unit (``TRIAL_DAYS``, ``REFERRAL_REWARD_CREDITS``,
+#: ``QUALIFYING_PAID_MONTHS``), or the name is the bare enable-flag itself
+#: (``FREE_TRIAL``, ``COMPLIMENTARY_CREDITS``). Status and reason names describe
+#: a state rather than set an amount or duration, so they are not gated — this
+#: separation is what keeps the qualification vocabulary shipped by the referral
+#: lanes (``REASON_FREE_TRIAL_ONLY``, ``TRIAL_STARTED``,
+#: ``REASON_MONTH_NOT_COMPLETE``, measured on develop at ``82810ee544``) legal
+#: while any banked term, amount or ceiling still fails. Deliberately narrow:
+#: ``GAUNTLET_TRIAL_PURPOSE`` (memory/learnings/gauntlet.py) is a
+#: learning-gauntlet marker, not a trial term, and ``TIER_*`` names memory
+#: weights — both must keep compiling.
 _DECISION_GATED_NAME = re.compile(
-    r"(?:^|_)(?:"
-    r"TRIAL_(?:DAYS|TERM|DURATION|PERIOD|CREDITS|LIMITS?|ALLOWANCE)"
-    r"|COMPLIMENTARY_\w*"
-    r"|FREE_(?:CREDITS|COINS|TRIAL)\w*"
-    r"|(?:REFERRAL|REWARD|CREDIT|PROMO|TRIAL)_(?:AMOUNT|VALUE|CREDITS|COINS|CAP|CEILING)"
-    r"|QUALIFYING_(?:PAID_)?(?:MONTHS|PERIOD)"
-    r")(?:$|_)"
+    r"(?:"
+    r"(?:TRIAL|REFERRAL|REWARD|CREDIT|PROMO|COMPLIMENTARY|FREE|QUALIFYING)"
+    r"(?:_[A-Z0-9]+)*"
+    r"_(?:DAYS|TERM|DURATION|PERIOD|LENGTH|LIMITS?|ALLOWANCE|AMOUNTS?|VALUES?|CREDITS?|COINS?|CAPS?|CEILINGS?|MONTHS?)"
+    r"$"
+    r"|^(?:FREE|COMPLIMENTARY)_(?:TRIAL|CREDITS|COINS)$"
+    r")"
 )
 
 #: A trial/referral *sentence* carrying a number: "14-day free trial",
@@ -227,6 +236,17 @@ _DECISION_GATED_PHRASE = re.compile(
     r"(?i)(?:\b(?:trial|referral|reward)\b.{0,40}\d+\s*[-/]?\s*(?:day|days|credit|coins|usd|\$))"
     r"|(?:\d+\s*[-/]?\s*(?:day|days|credit|coins)s?.{0,40}\b(?:trial|referral|reward)\b)"
 )
+
+#: Provider-quota rate-window vocabulary (the #718 surface — ``RPM``, ``RPD``,
+#: ``TPM``, ``TPD`` and kin, per ``quota/rate_profile.py``). A name carrying one
+#: of these tokens caps the repo's own LLM-provider accounts against the
+#: provider's published plan (``FREE_MODEL_RPD_WITH_CREDITS = 1000`` is
+#: OpenRouter's free-tier daily cap, priced in *purchased provider credits*),
+#: which is spend on infrastructure, never customer-facing commercial state —
+#: the exact distinction the decision-gate map draws at ``quota/verify.py``.
+#: Such a name is never a banked owner value, however commercial its other
+#: words read, so the value gate skips it.
+_PROVIDER_RATE_TOKEN = re.compile(r"(?:^|_)(?:RPM|RPD|RPH|TPM|TPD|TPH|ITPM|OTPM)(?:$|_)")
 
 
 def _gated_value_violations(path: Path) -> list[str]:
@@ -248,7 +268,11 @@ def _gated_value_violations(path: Path) -> list[str]:
             # ratchet bans banked values, not parameter names.
             continue
         for name in targets:
-            if _DECISION_GATED_NAME.search(name.upper()):
+            upper = name.upper()
+            if _PROVIDER_RATE_TOKEN.search(upper):
+                # Provider-quota rate plan (#718), not an owner-set value.
+                continue
+            if _DECISION_GATED_NAME.search(upper):
                 findings.append(f"{path.name}:{node.lineno}: binds owner-set {name} to a literal")
     for node in ast.walk(tree):
         if (
@@ -309,6 +333,10 @@ def test_no_decision_gated_commercial_values_are_banked_in_production() -> None:
     against every sibling M7 lane's tree at the time of writing (including the
     #2708 lane's ``maistro/policy/trial.py``): zero findings, so the ratchet
     gates the decisions without gating their configuration-driven delivery.
+    Re-measured against the develop tip at ``82810ee544`` after the
+    referral/adoption lanes landed (#2731/#2735/#2736): zero findings, with the
+    one earlier false positive — ``REASON_FREE_TRIAL_ONLY``, a status name —
+    removed by the value-name vs status-name split the companion test pins.
     """
     files = _iter_production_files()
     assert len(files) > 500, f"production scan looks too small ({len(files)} files): scope drift"
@@ -388,18 +416,33 @@ def test_gated_value_detector_separates_literals_from_configuration(
     """A banked literal fails; the same name read from config is the required shape."""
     offender = tmp_path / "offender.py"
     offender.write_text(
-        'TRIAL_DAYS: int = 14\nREFERRAL_REWARD_CREDITS = 2500\nCOPY = "14-day free trial"\n',
+        "TRIAL_DAYS: int = 14\n"
+        "FREE_TRIAL_DAYS: int = 14\n"
+        "REFERRAL_REWARD_CREDITS = 2500\n"
+        'COPY = "14-day free trial"\n',
         encoding="utf-8",
     )
+    # The status/reason vocabulary the referral lanes shipped on develop
+    # (maistro/referral/qualification.py at 82810ee544) must stay legal: these
+    # names describe states, they do not set an owner-owned amount or duration.
     configured = tmp_path / "configured.py"
     configured.write_text(
         "from maistro.config import settings\n\n"
         "TRIAL_DAYS: int = settings.trial_days\n"
+        "REASON_FREE_TRIAL_ONLY = 'free_trial_only'\n"
+        "TRIAL_STARTED = 'trial_started'\n"
+        "REASON_MONTH_NOT_COMPLETE = 'qualifying_month_not_complete'\n"
+        # Provider-quota rate plan (#718): OpenRouter's published free-tier
+        # caps, priced in purchased *provider* credits — not owner-set
+        # commercial values, however commercial the words read.
+        "FREE_MODEL_RPD_NO_CREDITS = 50\n"
+        "FREE_MODEL_RPD_WITH_CREDITS = 1000\n"
+        "FREE_MODEL_RPM = 20\n"
         "GAUNTLET_TRIAL_PURPOSE = 'learning-gauntlet-trial'\n"
         "TIER_WEIGHTS = {'core': 0.4, 'episodic': 0.3}\n"
         "HYPOTHESIS = 'a trial of three candidates, unrelated to billing'\n",
         encoding="utf-8",
     )
     findings = _gated_value_violations(offender)
-    assert len(findings) == 3, findings
+    assert len(findings) == 4, findings
     assert _gated_value_violations(configured) == [], _gated_value_violations(configured)
