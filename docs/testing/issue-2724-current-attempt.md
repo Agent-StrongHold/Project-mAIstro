@@ -1,5 +1,65 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded acceptance audit — `8e703205c6` (job `13a766460f8c4851a32c18b54d37039d`)
+
+**BLOCKED; no certification or integration approval.** Exact tested SHA:
+`8e703205c6c5026e040061b8e18ad68e27bf5a8e`. Incoming worktree was clean;
+all prior implementation is preserved. The supplied prior result completed
+with verdict BLOCKED, not a sync conflict. Earlier provider-402/404 aborts
+explain missing artifacts in those attempts, not a reason to restart this
+implementation. The supplied base `47fe63e702418cf271e00f80511f27ace619173c`
+is the local merge base; no remote freshness is claimed. Scope was frozen to
+#2724 and its existing certification surfaces; no GitHub calls or mutations.
+No driver `check-*.log` files were supplied. All results below were executed
+by this writer, not copied from earlier verification.
+
+### AC-by-AC evidence and limits
+
+| Criterion | Fresh executed evidence and disposition |
+| --- | --- |
+| AC1: no account; independent branches; restart/replay/race; revoked/forwarded links | **PARTIAL/BLOCKED.** Existing ASGI vectors pass no-session access, replay, revocation and single-process race. They install the reference gateway on the shipped app, not a deployed email/OIDC lifecycle. `--runxfail` reproduces copied-contact forwarding GET **200** / POST **201** (`test_external_interaction_production_vectors_2724.py:856`), invite loss after store reconstruction (**404**, fresh control **200**, `:796`), and **8 settlements** for one use with a suspending store (`:735`). Reconstruction is not a process-restart test; the suspending store is a double, not PostgreSQL. Real-PG **12 passed / 0 skipped** proves the canonical library seam only. Independent branches and cross-replica settlement through HTTP remain **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | **PARTIAL/BLOCKED.** Passing ASGI tests exercise tenant-bound tokens, wrong contact, scanner/no-CSRF refusals, malformed bodies and inert strings. The passing `payload_change` case rejects an extra `interaction_id` with **422** and derives the target from the invite; it does **not** prove exact-payload signing. Verified identity/weak-factor enforcement, signed-payload tampering, rendered malicious content and end-to-end cancellation remain **UNVERIFIED**. Copied-contact impersonation is actively disproven by the two failures above. |
+| AC3: internal HITL regression | **Locally exercised:** selected core + server set **1074 passed / 76 skipped / 4 xfailed**; Hive `hitl or interaction` **169 passed / 5250 deselected**. Skips/xfails are not passes; this is the selected regression set, not the full repository. |
+| AC4: exact SHA and CI/UAT evidence | Exact tested SHA published above with local command logs. Hosted CI/UAT, deployed email, Entra/Google verification and policy-required signing **UNVERIFIED**; no supplied evidence establishes those acceptance legs. |
+| Definition of done | **NOT MET.** `--gate` exits **1**; report is ADMISSIBLE **9/9**, `certified=false`. Surface discovery is not proof of merged end-to-end behavior. |
+
+Production evidence still explains the failures: `api/interactions.py:361,404`
+uses `identity = x_external_identity`; `main.py:798` composes
+`InMemoryInteractionInviteStore`; `maistro/interactions/gateway.py:168-225`
+validates the token then records use/settlement without answering a canonical
+NodeRun. A2 #2706 and A8 #2721 must supply their existing authority seams;
+A10 must not invent substitutes. Accepted ADRs 081426-1f7c, 082826-d9f5,
+083026-6c72, 090726-9a4e and 120326-b51e retain canonical execution,
+serialized settlement, approval binding and presentation-only composition.
+ADR-120826-b7f4 is Proposed, not an accepted override.
+
+### Reproducible local validation
+
+All Python commands used `uv run`. Logs and exact argv are retained under
+`/home/dev/maistro/jobs/13a766460f8c4851a32c18b54d37039d/validation/`
+(`01`–`15` and `outcomes.jsonl`).
+
+- `python scripts/check-external-interaction-certification.py --json`: exit 0,
+  ADMISSIBLE, `certified=false`; `--gate`: exit **1**.
+- `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q`:
+  **314 passed / 4 xfailed**. The three boundary classes with `--runxfail -q`:
+  **4 failed**, for the specific behaviors above, not setup errors.
+- `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q`:
+  **12 passed / 0 skipped**, with `MAISTRO_REQUIRE_PG_LEGS=1` and
+  `MAISTRO_TEST_PG_DSN` pointing to the existing local `maistro_test_2721`
+  database on port 5434. SQL query of `alembic_version` returned **076**.
+- Core/server regression argv: `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q`.
+  Hive argv: `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q`.
+- `ruff check .`, `ruff format --check .`, and `scripts/check-{suite-inventory,doc-links,merge-markers,backlog-consistency,test-duplicates,contract-markers}.py`:
+  each exit **0**. `git diff --numstat <supplied-base> -- quality/`: no rows.
+
+Only this evidence note changes. No tests added, so no inventory delta is
+needed. No production, scheduler, store, authorization, gate or ledger changes.
+Next: integrate verified identity and durable canonical continuation through
+the shipped door, then execute the deployed-provider/real-PG lifecycle and
+publish candidate-bound CI/UAT evidence. Repeating this local battery alone
+cannot release the hold.
+
 ## Round re-verification — `68405e6d88` (job `bfe1e5550b8941f488ad8e30d708aed2`)
 
 Verifier/writer round at the exact lane head (docs-only increment over
