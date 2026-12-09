@@ -1,5 +1,51 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded writer verification — `3ca0d14ae8` (job `718de36b35ad4951a7910632ca7a6184`)
+
+**Exact tested SHA: `3ca0d14ae8805e290c375c134a6bc1096422cca1`** — the assigned
+starting head, validated unchanged: docs-only record round, no new code.
+The worktree entered clean; everything prior is preserved. The previous block was
+re-diagnosed live, not assumed: `git fetch origin` leaves `origin/develop` at
+`47fe63e702`, merge-base equals the develop tip, lane **96 ahead / 0 behind** —
+the standing upstream-dependency hold, not a sync conflict. The prior job
+(`8d55f511cf3a`) died at 17s on a provider 413 with zero work (`checks: []`), so
+its cycle is another no-artifact death, not evidence either way.
+
+Blocker sites re-read first-hand and unchanged:
+`interactions.py` `view`/`settle` still assign `identity = x_external_identity`
+(self-asserted; A2/#2706), and `main.py:798` still composes
+`InMemoryInteractionInviteStore` (A8/#2721). Dispatch snapshot 16:17:08Z: all
+nine prerequisites open, zero linked PR heads, bot markers only.
+
+Fresh battery at this exact SHA (driver shipped no `check-*.log`; every command
+executed by this worker, logs in job `validation/`):
+
+- Gate: default **exit 0, ADMISSIBLE landed=9/9 certified=False** at this SHA;
+  `--require-admissible` **exit 0** (surface availability only); `--gate` **exit 1**
+  (honest blocked ledger, claims empty).
+- Four-file pack **308 passed, 3 xfailed**; xfails exactly the A2/A6 impersonation
+  pair and the A8 reconstruction probe.
+- `TestUnverifiedContactBoundary --runxfail` **exit 1, 2 failed**: GET view **200**,
+  POST settle **201** for a forwarded-token holder with a copied contact header;
+  forged control **404**. `TestInviteReconstructionBoundary --runxfail` **exit 1,
+  1 failed**: old invite **404**, fresh **200**. The two production weaknesses
+  reproduce, unchanged.
+- Real PG: `MAISTRO_REQUIRE_PG_LEGS=1` on `maistro-test-2721-pg` / `maistro_test_2724`
+  **12 passed, 0 skipped**; alembic queried live = **076** = tree's
+  `076_referral_attribution.py`.
+- Core HITL: `durable_runs` **963/76/4** + approval-pin **39** = **1002 passed /
+  76 skipped / 4 xfailed**; hive `-k 'hitl or interaction'` **169 passed, 5250
+  deselected**; gateway **31 passed**; AC3 locally green, hosted confirmation is CI's.
+- `ruff check .` / `ruff format --check .` clean (7951 files); suite inventory,
+  doc links, merge markers, backlog consistency, test duplicates all exit 0;
+  `git diff origin/develop -- quality/` **empty** (no ledger/grant/baseline edit);
+  ledger `claims` stay empty, `candidate_sha` stays null.
+
+Verdict unchanged: **BLOCKED** on #2706 verified identity, #2721 durable invite
+store, and hosted CI/UAT evidence. Full record:
+[issue-2724-validation-3ca0d14ae8.md](issue-2724-validation-3ca0d14ae8.md).
+No tests added (no inventory delta needed); docs-only round.
+
 ## Gate repair + verification — tree `dd78ab93a5` (job `c50d8730d0674e23b131a203b02e8409`)
 
 **What changed this round (it is not another re-verification).** The incoming block
