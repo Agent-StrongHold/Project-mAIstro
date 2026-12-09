@@ -1,5 +1,82 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff (job `f3226b4f2d6643d095644b0e1da75667`): full independent re-verification at the unchanged candidate; BLOCKED stands; A9 (PR #2738) observed in the upstream merge queue
+
+Frozen scope: issue #2724 and its existing certification artifacts only. Incoming
+worktree was clean at the exact assigned head
+`187559d277e320eb1914b07ba262ef8f48b17647` (the previous round's end head —
+docs-only tree since the `844bc6bb0a` candidate); nothing needed salvage. The prior
+BLOCKED verdict requested attention with a sync-conflict contingency. Resolution
+check first, executed live: `git fetch origin` shows `origin/develop` **unchanged**
+at `6240c49cacc357d53cb024818a4662c1ce9e39dd` — the lane is 61 commits ahead and 0
+behind, `git merge-base --is-ancestor origin/develop HEAD` passes, so there is
+**still no sync conflict and no merge to make**. New upstream signal this round:
+GitHub created the merge-queue ref
+`origin/gh-readonly-queue/develop/pr-2738-6240c49cacc357d53cb024818a4662c1ce9e39dd`,
+whose log is exactly one commit `a221778486` ("[M3][A9] Expose interaction
+management through Workspace modules and Attention (#2738)") directly atop
+`6240c49cac` — i.e. PR #2738 (A9) is queued against the current develop head but
+has **not** landed: develop itself has not moved. None of the other owning slices
+moved either (this round's dispatch snapshot, captured 2026-12-09T02:30Z, still has
+#2722/PR #2738 and the A2 boundary PR #2742 open; A8 #2721 has no PR). Landing A9
+here would still breach the no-parallel-authority boundary, so the tree is again
+touched docs-only.
+
+The job directory again contained **no** driver `check-*.log` files at entry
+(`state.json` records `checks: []`); nothing below is inherited. Every decisive
+check was re-executed fresh by this worker at the exact head above (all `uv run`),
+and one prior-round measurement defect was corrected: the strict gate exits are now
+captured without a `tail` pipe in the middle (earlier handoffs recorded the same
+exit codes; they now reproduce under an unpolluted capture).
+
+| Check | Observed result |
+| --- | --- |
+| `git fetch origin` (live) | `origin/develop` = `6240c49cac`, 0 behind / 61 ahead; merge-queue ref for PR #2738 exists atop `6240c49cac` with A9 commit `a221778486`; develop itself unmoved |
+| `python scripts/check-external-interaction-certification.py` (CI-exact no-arg), then `--json` | both exit 0; verdict **BLOCKED** at this exact SHA; surfaces 8 landed / 1 absent; `missing=['A9']`, `admissible=False, certified=False` |
+| Same script, `--require-admissible` | exit **1**, message `landed=8/9 missing=A9` |
+| Same script, `--gate` | exit **1**, message `landed=8/9 missing=A9` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed, 2 xfailed** in 22.7s |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -k impersonate --runxfail -q` | exit **1**; **2 failed** — `TestUnverifiedContactBoundary::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]` and `[settlement]` (view HTTP 200 / settlement HTTP 201 for a forwarded-token holder; A2/A6 boundary, PR #2742 open) |
+| `MAISTRO_TEST_PG_DSN=postgresql://…@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** in 7.6s against real PostgreSQL (container `maistro-test-2721-pg`) |
+| `packages/maistro-server/src/maistro_server/main.py:798` | still wires `ExternalInteractionGateway(InMemoryInteractionInviteStore())` — the durable invite store (A8 #2721) has not landed |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed, 76 skipped, 4 xfailed** in 36.0s |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** (#2405 durable-admission pin + fail-closed verdict) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **89 passed, 5293 deselected** |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **139 passed** (the quality.yml A10 gate step and its fixture obligation verify) |
+| `ruff check .` / `ruff format --check .` | pass / 7935 files already formatted |
+| `python scripts/check-suite-inventory.py` | pass; 21 suites match (no tests added or removed this round — docs-only tree — so no inventory delta is owed) |
+| `python scripts/check-reachability.py` | pass; 1611 production modules, 75 existing unreachable (banked) |
+| `git diff --numstat origin/develop HEAD -- quality/` | empty — certification ledger untouched; `exit_ready` stays `false` |
+
+### Acceptance disposition (re-proven at `187559d277`, unchanged in substance)
+
+- **AC1 — BLOCKED/UNMET:** no-account, replay, revoked, expired and
+  forwarded-answer vectors pass (pack 109 green) and the twelve real-PG
+  replica/settlement tests pass at the library seam — but the forwarded-token
+  impersonation probes still fail under `--runxfail` (2 failed), and
+  restart/race/independent-branch progress through the shipped HTTP door remains
+  blocked on A8's durable invite store (`main.py:798` in-memory wiring).
+- **AC2 — PARTIAL/UNMET:** cross-tenant, payload-change, wrong-identity,
+  scanner-GET and malicious-input negatives pass; weak-factor/cancellation stay
+  blocked on A2's wired verifier and A8's canonical settlement door; the live
+  impersonation failure forbids any fail-closed claim.
+- **AC3 — GREEN (executed fresh):** 954 durable-runs + 39 pin/fail-closed + 89
+  Hive HITL tests pass at this exact SHA; skips/xfails are excluded, not claimed.
+- **AC4 — PARTIAL:** exact candidate SHA `187559d277…` published here with the
+  fresh locally executed battery above. Hosted CI/UAT and deployed
+  email/Entra/Google/signing remain UNVERIFIED — unreachable from this lane.
+- **DoD — BLOCKED:** A9 is absent from the computed composition (develop has not
+  absorbed PR #2738 yet, despite the queue ref), A2's verifier is not wired to the
+  shipped door, and the durable invite store has not landed. No production
+  certification is claimed.
+
+**Unblock path (orchestrator actions, not lane actions):** land PR #2738 (its
+merge-queue ref shows it is staged against exactly this develop head) and PR
+#2742, dispatch A8 (#2721), then re-admit this lane after `origin/develop` moves
+past `6240c49cac`. Eight rounds of fresh execution have now shown the same three
+upstream gaps; re-running certification at an unchanged composition cannot change
+the verdict.
+
 ## Writer handoff (job `3f33d6d4451a4d3a9acacdbe2c1bcbc5`): independent re-verification at the unchanged candidate, BLOCKED confirmed on upstream A9/A2/A8 only
 
 Frozen scope: issue #2724 and its existing certification artifacts only. Incoming
