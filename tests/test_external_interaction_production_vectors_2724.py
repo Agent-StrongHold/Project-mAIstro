@@ -29,7 +29,9 @@ What this deliberately does **not** do:
   :data:`BLOCKED_VECTORS` with the owning slice, and no test here passes because
   of them. Strict expected-failure impersonation probes below make the known
   header-only bypass reproducible, but are not in COVERED_VECTORS and cannot
-  count as certification evidence. Other blocked vectors have no node.
+  count as certification evidence. A strict expected-failure reconstruction
+  probe also reproduces invite loss; it is not a real process restart. Remaining
+  blocked vectors have no node.
 * It adds no authority. Every request goes through the routes and the canonical
   ``ExternalInteractionGateway``; nothing here mints a session, a ticket, an
   approval or a second store. ``maistro.interactions`` owns non-member access and
@@ -112,8 +114,9 @@ COVERED_VECTORS: dict[str, tuple[str, ...]] = {
     "DOD": ("canonical_authority",),
 }
 
-#: Vectors with no node, and the reason. Every entry is an *unmet prerequisite
-#: owned by another slice*, never a pass and never a negative test dressed as one.
+#: Vectors without certification evidence, and the reason. Every entry is an
+#: *unmet prerequisite owned by another slice*, never a pass. Strict expected
+#: failures can reproduce a blocker without covering its production vector.
 BLOCKED_VECTORS: dict[str, str] = {
     "independent_branch_progress": (
         "A1/A8 (#2705/#2721) provide canonical continuation at the library seam, "
@@ -142,9 +145,9 @@ BLOCKED_VECTORS: dict[str, str] = {
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",
     "merged_production_path": (
-        "A2's (#2706) verifier is not wired to this door, invitations remain "
-        "process-local, and A9 (#2722) has no shipped management surface; merged "
-        "A1/A5/A8 library seams do not constitute an end-to-end production path"
+        "A2's (#2706) verifier is not wired to this door and invitations remain "
+        "process-local; merged A1/A5/A8 library seams and A9 (#2722) management "
+        "do not constitute an end-to-end production path"
     ),
 }
 
@@ -430,6 +433,66 @@ class TestAC1NoAccountRequired:
             json={"data": {"approved": True}},
         )
         assert settle_forwarded.status_code == 404
+
+
+class _OutstandingInviteLost(AssertionError):
+    """The observed store-reconstruction loss, not an unrelated HTTP failure."""
+
+
+class TestInviteReconstructionBoundary:
+    """Known durability gap; not real-process restart or PostgreSQL evidence."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=_OutstandingInviteLost,
+        reason="A8 (#2721): startup's reference invite store loses outstanding tokens",
+    )
+    async def test_restart_store_reconstruction_preserves_outstanding_invite(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+    ) -> None:
+        """Reconstruct the configured store, without copying its old state.
+
+        This isolates the loss caused by the current reference composition. It
+        deliberately does not claim to launch a second server or resume a Run.
+        A future durable composition must replace this fixture and exercise an
+        actual restart against PostgreSQL before claiming the restart vector.
+        """
+        invite = await _mint(shipped_gateway)
+        before = await client.get(
+            VIEW_PATH, params={"token": invite.token}, headers=_identity_headers()
+        )
+        assert before.status_code == 200
+        assert before.json()["interaction_id"] == INTERACTION
+
+        # Same construction as main.py startup; keeping the retired gateway
+        # alive must not make the new gateway accidentally reuse its store.
+        replacement = ExternalInteractionGateway(InMemoryInteractionInviteStore())
+        configure_gateway(replacement)
+
+        # Anti-vacuity: a freshly issued invite still works after replacement.
+        fresh = await _mint(replacement, interaction_id="int-after-reconstruction")
+        control = await client.get(
+            VIEW_PATH, params={"token": fresh.token}, headers=_identity_headers()
+        )
+        assert control.status_code == 200
+        assert control.json()["interaction_id"] == "int-after-reconstruction"
+
+        after = await client.get(
+            VIEW_PATH, params={"token": invite.token}, headers=_identity_headers()
+        )
+        assert _audit_store(shipped_gateway).settlements == []
+        assert _audit_store(replacement).settlements == []
+        if after.status_code == 404:
+            assert _refusal_message(after) == NOT_FOUND_DETAIL
+            assert not _leaks(after.text, INTERACTION, WORKSPACE, invite.token)
+            raise _OutstandingInviteLost(
+                "a previously usable invite returned 404 after gateway/store "
+                "reconstruction, while a fresh invite returned 200"
+            )
+        assert after.status_code == 200
+        assert after.json()["interaction_id"] == INTERACTION
 
 
 class _UnverifiedContactAccepted(AssertionError):
