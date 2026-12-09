@@ -20,8 +20,8 @@ the ``quality-convergence`` job:
   that names no commit, or a commit from a branch this tree does not descend
   from, is refused), an evidence class in the allowed set (shipped composition
   with real PostgreSQL, a provider test environment, or a documented live
-  certification), and an existing, non-xfail test node behind every adversarial
-  vector #2724 names. Mock-only, in-memory-store, skipped or isolated-component
+  certification), and an existing, non-xfail test node that names each adversarial
+  vector #2724 declares. Mock-only, in-memory-store, skipped or isolated-component
   evidence never certifies a production lifecycle.
 
   The history requirement has one operational consequence, stated here so it is a

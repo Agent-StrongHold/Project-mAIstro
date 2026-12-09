@@ -637,7 +637,10 @@ CANDIDATE_RELATIONS: frozenset[str] = frozenset(
 
 #: The attack and lifecycle vectors #2724 names, per criterion. A claim that does
 #: not put an existing test node behind each vector has not tested the criterion;
-#: this is what turns "adversarial security tested" into something checkable.
+#: this is what turns "adversarial security tested" into something checkable. The
+#: binding is per vector, not per file: :func:`_covers_problems` also refuses a node
+#: that does not name the vector it is cited for, so one unrelated passing test
+#: cannot be stretched across the whole table.
 REQUIRED_COVERAGE: dict[str, tuple[str, ...]] = {
     "AC1": (
         "no_account_required",
@@ -809,6 +812,43 @@ def _marked_expected_failure(function: ast.AST, scopes: Sequence[ast.AST]) -> bo
     return False
 
 
+def _slug_tokens(text: str) -> frozenset[str]:
+    """Word tokens of an identifier or docstring, lower-cased with plurals folded.
+
+    ``cross_tenant``, ``TestCrossTenant`` and ``"Cross-tenant tokens stay put"`` all
+    reduce to ``{cross, tenant}``, so the comparison below is about the words a node
+    states rather than one exact spelling of the vector slug. Camel-case boundaries
+    are split for the same reason: a class is part of the node id a claim cites.
+    """
+    words = re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", text).lower())
+    tokens: set[str] = set()
+    for raw in words:
+        if raw:
+            tokens.add(raw[:-1] if len(raw) > 3 and raw.endswith("s") else raw)
+    return frozenset(tokens)
+
+
+def _node_names_vector(function: ast.AST, scopes: Sequence[ast.AST], vector: str) -> bool:
+    """True when the cited node states the vector it is cited for.
+
+    The haystack is deliberately narrow: the test function's own name, the names of
+    the classes it sits in (part of the node id a claim cites), and that function's
+    docstring. Module text is excluded because a certification suite names every
+    vector somewhere in it, which is exactly the noise that would let any node stand
+    for any vector.
+    """
+    required = _slug_tokens(vector)
+    if not required:
+        return False
+    stated: set[str] = set(_slug_tokens(getattr(function, "name", "")))
+    if isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+        stated |= _slug_tokens(ast.get_docstring(function) or "")
+    for scope in scopes:
+        if isinstance(scope, ast.ClassDef):
+            stated |= _slug_tokens(scope.name)
+    return required <= stated
+
+
 def _covers_problems(
     criterion_id: str,
     claim: Mapping[str, Any],
@@ -816,7 +856,16 @@ def _covers_problems(
     exists: Callable[[str], bool],
     read: Callable[[str], str],
 ) -> list[str]:
-    """Refuse a criterion whose named vectors are not backed by a real test."""
+    """Refuse a criterion whose vectors are not backed by a test that names them.
+
+    Three refusals, each answering a way this lane has already seen a claim go
+    wrong. The node must exist at its stated Python scope (a renamed or invented
+    test), it must not be an expected failure (this tree carries strict-xfail nodes
+    whose names spell out the very vectors they reproduce blockers for), and it must
+    state the vector it is cited for. The last one is what makes the table checkable
+    at all: without it a single passing test in the repository could be cited behind
+    every attack vector, and "adversarial security tested" would again be prose.
+    """
     required = REQUIRED_COVERAGE.get(criterion_id, ())
     if not required:
         return []
@@ -843,6 +892,12 @@ def _covers_problems(
             problems.append(
                 f"{criterion_id}: {target} is marked xfail/skip, so it is an expected "
                 f"non-result rather than coverage for {vector!r}"
+            )
+        elif not _node_names_vector(function, scopes, vector):
+            problems.append(
+                f"{criterion_id}: {target} does not name the vector {vector!r}; a coverage "
+                "node must state its vector in its own test name, its class name or its "
+                "docstring, because one passing test cannot stand behind every attack"
             )
     return problems
 
@@ -957,8 +1012,8 @@ def verify_ledger(
     While ``exit_ready`` is false the only requirement is that the blocker is
     stated per criterion. Once it is true, each claim is checked against this
     tree: a candidate SHA that ``history`` places at this tree or in its past,
-    an allowed evidence class, and an existing test node behind every vector
-    the issue names. ``history(candidate_sha, tree_sha)`` reports one of
+    an allowed evidence class, and an existing, non-xfail test node that names every
+    vector the issue claims to cover. ``history(candidate_sha, tree_sha)`` reports one of
     :data:`CANDIDATE_RELATIONS`; it is required so that a gate run with no way
     to answer cannot certify, rather than certifying by omission.
     """

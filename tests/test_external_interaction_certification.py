@@ -458,6 +458,18 @@ class TestReportShape:
         assert "missing=A1,A2,A3,A4,A5,A6,A7,A8,A9" in summary
 
 
+#: The vector two fixture families cite while they test something else (Python
+#: scope, expected-failure marks). ``test_vector`` names no vector, and since a
+#: closure claim must cite a node that states its vector, the fixtures have to
+#: spell one out to keep the rule under test isolated.
+VECTOR_NODE = "test_internal_hitl_regression"
+
+
+def _state_the_vector(source: str, node: str) -> tuple[str, str]:
+    """Rewrite a fixture's placeholder node onto the vector the claim cites."""
+    return source.replace("test_vector", VECTOR_NODE), node.replace("test_vector", VECTOR_NODE)
+
+
 class TestCoverageNodeResolution:
     """Coverage references must name a test at its actual Python scope.
 
@@ -512,6 +524,14 @@ class TestCoverageNodeResolution:
         ],
     )
     def test_coverage_reference_resolves_the_named_test(self, model, source, node, valid):
+        """Scope resolution only: the fixture node is renamed to state its vector.
+
+        These cases isolate *where* a node is defined (module, class, nested class,
+        parametr id, comment, string). The vector-naming binding has its own cases
+        below, so the synthetic node is renamed onto the vector it cites to keep
+        those two rules from answering each other.
+        """
+        source, node = _state_the_vector(source, node)
         target = "tests/test_vectors.py" + (f"::{node}" if node else "")
         problems = model._covers_problems(
             "AC3",
@@ -631,8 +651,10 @@ class TestCoverageNodeResolution:
         on its class, in a class or module ``pytestmark``, on a ``pytest.param``
         and as a module-level ``pytest.skip()``. A ``skipif`` node does run when
         its condition holds, and a parametrize value spelled "xfail" or "skip"
-        is data, so neither is refused.
+        is data, so neither is refused. The fixture node is renamed to state its
+        vector, so a refusal here can only be about the mark.
         """
+        source, node = _state_the_vector(source, node)
         target = f"tests/test_vectors.py::{node}"
         problems = model._covers_problems(
             "AC3",
@@ -676,6 +698,127 @@ class TestCoverageNodeResolution:
             assert "is marked xfail/skip" in problem
         assert any("forwarded_link" in problem for problem in refused)
         assert any("restart" in problem for problem in refused)
+
+    @pytest.mark.parametrize(
+        ("source", "node", "vector", "refused"),
+        [
+            (
+                "class TestDoor:\n    def test_cross_tenant_tokens_stay_put(self): pass",
+                "TestDoor::test_cross_tenant_tokens_stay_put",
+                "cross_tenant",
+                False,
+            ),
+            (
+                "def test_malicious_inputs_are_inert():\n    assert True",
+                "test_malicious_inputs_are_inert",
+                "malicious_input",
+                False,
+            ),
+            (
+                'def test_two_replicas_one_token():\n    """A concurrent race settles the '
+                'NodeRun exactly once."""\n    assert True',
+                "test_two_replicas_one_token",
+                "race",
+                False,
+            ),
+            (
+                "class TestRestartDurability:\n    def test_after_the_store_is_rebuilt(self): pass",
+                "TestRestartDurability::test_after_the_store_is_rebuilt",
+                "restart",
+                False,
+            ),
+            (
+                "def test_revoked_link_fails_closed():\n    assert True",
+                "test_revoked_link_fails_closed",
+                "replay",
+                True,
+            ),
+            (
+                "def test_embrace_the_door():\n    assert True",
+                "test_embrace_the_door",
+                "race",
+                True,
+            ),
+            (
+                '"""Covers cross_tenant, replay and race."""\n\ndef test_smoke():\n    assert True',
+                "test_smoke",
+                "cross_tenant",
+                True,
+            ),
+            (
+                'class TestDoor:\n    """cross tenant isolation."""\n'
+                "    def test_other(self): pass",
+                "TestDoor::test_other",
+                "cross_tenant",
+                True,
+            ),
+        ],
+        ids=[
+            "name-states-it",
+            "plural-folded",
+            "docstring-states-it",
+            "class-name-states-it",
+            "sibling-vector-refused",
+            "substring-not-a-word",
+            "module-docstring-ignored",
+            "class-docstring-ignored",
+        ],
+    )
+    def test_a_cited_node_must_name_the_vector_it_covers(
+        self, model, source, node, vector, refused
+    ):
+        """Coverage is per vector, not per repository.
+
+        A token of the vector slug must appear in the node's own name, one of its
+        class names, or the node's docstring. Word boundaries are what makes
+        ``test_embrace_the_door`` fail the ``race`` vector, and ignoring module and
+        class text is what stops a suite that documents every vector from letting any
+        of its tests stand behind all of them.
+        """
+        target = f"tests/test_vectors.py::{node}"
+        criterion = next(
+            key for key, vectors in model.REQUIRED_COVERAGE.items() if vector in vectors
+        )
+        problems = model._covers_problems(
+            criterion,
+            {"covers": {vector: target}},
+            exists=lambda path: path == "tests/test_vectors.py",
+            read=lambda _path: source,
+        )
+        # The criterion's other vectors are deliberately left uncited here, so only a
+        # refusal about *this* node and *this* vector is this case's subject.
+        naming = [problem for problem in problems if target in problem and vector in problem]
+        if refused:
+            assert len(naming) == 1, problems
+            assert "does not name the vector" in naming[0], naming
+        else:
+            assert naming == [], problems
+
+    def test_one_passing_test_cannot_cover_the_whole_table(self, model):
+        """The real tree, the real table: no single node answers all eighteen vectors.
+
+        Before the naming binding, this exact citation —
+        ``TestCli::test_report_mode_exits_zero_even_when_blocked``, a smoke test of
+        the gate's own output — satisfied ``_covers_problems`` for every vector of
+        every criterion, including ``restart``, ``race`` and ``weak_factor``, which
+        this lane records as unmet prerequisites.
+        """
+        node = (
+            "tests/test_external_interaction_certification.py"
+            "::TestCli::test_report_mode_exits_zero_even_when_blocked"
+        )
+        total = 0
+        for criterion_id, vectors in model.REQUIRED_COVERAGE.items():
+            problems = model._covers_problems(
+                criterion_id,
+                {"covers": dict.fromkeys(vectors, node)},
+                exists=lambda name: (ROOT / name).is_file(),
+                read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+            )
+            total += len(vectors)
+            assert len(problems) == len(vectors), (criterion_id, problems)
+            assert all("does not name the vector" in problem for problem in problems), problems
+        assert total == sum(len(v) for v in model.REQUIRED_COVERAGE.values()) >= 18
 
 
 class TestLedgerContract:
@@ -819,7 +962,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _path: True,
-            read=lambda _path: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert any("is not the candidate" in problem for problem in problems)
@@ -847,7 +990,7 @@ class TestLedgerContract:
             ledger,
             report,
             exists=lambda _path: True,
-            read=lambda _path: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert problems == []
@@ -905,7 +1048,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert any("must record the command" in problem for problem in problems)
@@ -930,7 +1073,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert any("map every required vector" in problem for problem in problems)
@@ -952,7 +1095,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         joined = "\n".join(problems)
@@ -979,7 +1122,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert any("is not one of" in problem for problem in problems)
@@ -1004,7 +1147,7 @@ class TestLedgerContract:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=_in_history,
         )
         assert any("cross_tenant" in problem and "names no test" in problem for problem in problems)
@@ -1031,7 +1174,7 @@ class TestCandidateHistory:
             ledger,
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
-            read=lambda _p: "def test_vector():\n    assert True\n",
+            read=lambda _p: _vector_nodes(model),
             history=history,
         )
 
@@ -1079,7 +1222,7 @@ class TestCandidateHistory:
                 self._ready(model),
                 report_for(model, routes=routes, files=files),
                 exists=lambda _p: True,
-                read=lambda _p: "def test_vector():\n    assert True\n",
+                read=lambda _p: _vector_nodes(model),
             )
 
 
@@ -1093,6 +1236,20 @@ _READY_LEDGER = {
 }
 
 
+def _vector_nodes(model: ModuleType) -> str:
+    """Synthetic test source with one plain node per vector slug in the table.
+
+    The ledger-contract cases below stub ``read`` rather than parsing a real file,
+    because they isolate other refusals (evidence class, sha mismatch, missing
+    command). Since a closure claim must cite a node that *names* its vector, the
+    stub has to define those names or every case would report a naming refusal.
+    """
+    return "".join(
+        f"def test_{vector}():\n    assert True\n\n"
+        for vector in sorted({v for vals in model.REQUIRED_COVERAGE.values() for v in vals})
+    )
+
+
 def _complete_claims(model: ModuleType, sha: str) -> dict:
     """A claim per criterion covering every vector the issue names."""
     return {
@@ -1101,7 +1258,7 @@ def _complete_claims(model: ModuleType, sha: str) -> dict:
             "sha": sha,
             "command": f"uv run pytest -q #{criterion.id}",
             "covers": {
-                vector: f"tests/test_certification_{criterion.id.lower()}.py::test_vector"
+                vector: (f"tests/test_certification_{criterion.id.lower()}.py::test_{vector}")
                 for vector in model.REQUIRED_COVERAGE[criterion.id]
             },
         }
@@ -1207,7 +1364,10 @@ class TestEndToEndAgainstAFabricatedProduct:
     Without this, ``BLOCKED`` could be an artifact of the harness rather than of the
     repository. The fabricated app is assembled by an actual FastAPI router and read
     through the same subprocess composition probe the real repository uses, so the
-    positive branch of the verdict is executed, not asserted.
+    positive branch of the verdict is executed, not asserted. The second half of the
+    class drives that same tree through a *closure claim*, with real git history and
+    real test files rather than stubs, because a gate whose positive branch only
+    passes against stubs has never been shown to be satisfiable.
     """
 
     PYPROJECT = '[tool.pytest.ini_options]\npythonpath = ["app"]\n'
@@ -1269,6 +1429,77 @@ MODULE = "WorkspaceInteraction"
             code = cli.main(["--json", *argv], repo_root=repo)
         return code, json.loads(buffer.getvalue())
 
+    def _add_vector_nodes(
+        self, repo: Path, model: ModuleType, blocked: tuple[str, ...] = ()
+    ) -> tuple[str, str]:
+        """Write a fabricated coverage module and return its path and one unrelated node.
+
+        One node per vector, each named after its vector, because that is what the
+        gate now demands of a citation. ``blocked`` marks those nodes as strict
+        expected failures, which reproduces this lane's real situation: the node
+        exists, its name says exactly the right thing, and it is still not evidence.
+        """
+        names = sorted({vector for vals in model.REQUIRED_COVERAGE.values() for vector in vals})
+        chunks = ['"""Synthetic A10 coverage nodes: harness fixture, never product tests."""\n\n']
+        if blocked:
+            chunks.append("import pytest\n\n")
+        chunks.append("def test_unrelated_harness_probe():\n    assert True\n")
+        for name in names:
+            if name in blocked:
+                chunks.append(
+                    "\n\n@pytest.mark.xfail(strict=True, reason='fabricated blocker')\n"
+                    f"def test_{name}_xfail():\n    assert True\n"
+                )
+            else:
+                chunks.append(f"\n\ndef test_{name}():\n    assert True\n")
+        tests = repo / "tests"
+        tests.mkdir(parents=True, exist_ok=True)
+        relative = "tests/certification_vectors.py"
+        (repo / relative).write_text("".join(chunks), encoding="utf-8")
+        return relative, f"{relative}::test_unrelated_harness_probe"
+
+    def _commit(self, repo: Path) -> str:
+        """Make the fabricated tree a real candidate the git-history probe can read."""
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "fabricated landed path")
+        return _git(repo, "rev-parse", "HEAD")
+
+    def _ready_ledger(self, tmp_path: Path, payload: dict) -> Path:
+        path = tmp_path / "ledger.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def _claims(
+        self, model: ModuleType, sha: str, relative: str, blocked: tuple[str, ...] = ()
+    ) -> dict:
+        """A claim per criterion whose every vector cites the node that names it."""
+        return {
+            criterion.id: {
+                "evidence_class": "shipped-composition-postgres",
+                "sha": sha,
+                "command": f"uv run pytest {relative} -q",
+                "covers": {
+                    vector: f"{relative}::test_{vector}_xfail"
+                    if vector in blocked
+                    else f"{relative}::test_{vector}"
+                    for vector in model.REQUIRED_COVERAGE[criterion.id]
+                },
+            }
+            for criterion in model.ACCEPTANCE_CRITERIA
+        }
+
+    def _ready(self, model: ModuleType, sha: str, claims: dict) -> dict:
+        return {
+            "schema_version": model.LEDGER_SCHEMA_VERSION,
+            "issue": model.ISSUE,
+            "epic": model.EPIC_ISSUE,
+            "exit_ready": True,
+            "candidate_sha": sha,
+            "waiting_on": [],
+            "claims": claims,
+        }
+
     def test_shipped_gateway_makes_the_candidate_admissible(self, cli, tmp_path, capsys):
         repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
         code, payload = self._payload(cli, repo, [])
@@ -1297,6 +1528,86 @@ MODULE = "WorkspaceInteraction"
         assert findings["A1"]["state"] == "landed"
         assert self._payload(cli, repo, ["--require-admissible"])[0] == 1
 
+    def test_a_vector_named_claim_over_a_landed_tree_certifies(self, cli, model, tmp_path, capsys):
+        """The positive branch, unstubbed: real git, real files, real verdict.
+
+        Nothing here is monkeypatched. The candidate SHA is a commit in the tree
+        under test, every vector is cited by a node that names it, and the composed
+        app ships the routes, so this is the shape an honest #2724 closure claim has
+        to have when it eventually lands.
+        """
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        relative, _unrelated = self._add_vector_nodes(repo, model)
+        sha = self._commit(repo)
+        ledger = self._ready(model, sha, self._claims(model, sha, relative))
+        path = self._ready_ledger(tmp_path, ledger)
+        code, payload = self._payload(cli, repo, ["--gate", "--ledger", str(path)])
+        assert code == 0, capsys.readouterr().err
+        assert payload["verdict"] == "CERTIFIED"
+        assert {item["status"] for item in payload["criteria"]} == {"VERIFIED"}
+
+    def test_one_node_stretched_over_every_vector_is_refused(self, cli, model, tmp_path, capsys):
+        """The hole this round closed, run through the wired gate.
+
+        Until the naming binding landed, this ledger shape certified: an allowed
+        evidence class, the candidate's own SHA, and every one of the eighteen
+        vectors cited to a single passing test in the same repository. At
+        ``35eeb45957`` the equivalent claim over
+        ``TestCli::test_report_mode_exits_zero_even_when_blocked`` produced zero
+        refusals, so a claim asserting "cross-tenant, weak factor, payload change,
+        wrong identity, scanner GET, malicious inputs and cancellation tested" would
+        have been true as far as the gate could see.
+        """
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        relative, unrelated = self._add_vector_nodes(repo, model)
+        sha = self._commit(repo)
+        claims = {
+            criterion.id: {
+                "evidence_class": "shipped-composition-postgres",
+                "sha": sha,
+                "command": f"uv run pytest {relative} -q",
+                "covers": dict.fromkeys(model.REQUIRED_COVERAGE[criterion.id], unrelated),
+            }
+            for criterion in model.ACCEPTANCE_CRITERIA
+        }
+        path = self._ready_ledger(tmp_path, self._ready(model, sha, claims))
+        code, payload = self._payload(cli, repo, ["--gate", "--ledger", str(path)])
+        err = capsys.readouterr().err
+        assert code == 1, (payload["verdict"], err)
+        assert err.count("does not name the vector") == sum(
+            len(vectors) for vectors in model.REQUIRED_COVERAGE.values()
+        )
+        for vector in ("cross_tenant", "forwarded_link", "weak_factor", "uat_evidence"):
+            assert f"does not name the vector '{vector}'" in err
+
+    def test_expected_failure_node_is_refused_through_the_gate(self, cli, model, tmp_path, capsys):
+        """A node that names its vector and is marked xfail is still not coverage."""
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        relative, _unrelated = self._add_vector_nodes(repo, model, blocked=("forwarded_link",))
+        sha = self._commit(repo)
+        claims = self._claims(model, sha, relative, blocked=("forwarded_link",))
+        path = self._ready_ledger(tmp_path, self._ready(model, sha, claims))
+        code, payload = self._payload(cli, repo, ["--gate", "--ledger", str(path)])
+        err = capsys.readouterr().err
+        assert code == 1, payload["verdict"]
+        assert "is marked xfail/skip" in err
+        assert "forwarded_link" in err
+
+    def test_a_claim_about_another_commit_is_refused_in_this_tree(
+        self, cli, model, tmp_path, capsys
+    ):
+        """Everything valid except the candidate: real git answers, not a stub."""
+        repo = self._fabricate(tmp_path, self.APP_WITH_GATEWAY)
+        relative, _unrelated = self._add_vector_nodes(repo, model)
+        self._commit(repo)
+        claims = self._claims(model, "f" * 40, relative)
+        for claim in claims.values():
+            claim["sha"] = "f" * 40
+        path = self._ready_ledger(tmp_path, self._ready(model, "f" * 40, claims))
+        code, _payload = self._payload(cli, repo, ["--gate", "--ledger", str(path)])
+        assert code == 1
+        assert "is not a commit in this repository" in capsys.readouterr().err
+
 
 class TestLedgerGateRuns:
     """The wired CI behaviour: honest silence, dishonest claim refused."""
@@ -1306,8 +1617,15 @@ class TestLedgerGateRuns:
         path.write_text(json.dumps(payload), encoding="utf-8")
         return path
 
-    def _claims(self, model: ModuleType) -> dict:
-        """Claims whose vectors point at a real test in this very file."""
+    def _blanket_claim(self, model: ModuleType) -> dict:
+        """Every vector cited to one real, unrelated test: the shape that must fail.
+
+        The node exists, is not an expected failure, and passes today. It simply has
+        nothing to do with external interactions, which is exactly what the
+        vector-naming binding in ``_covers_problems`` now refuses. A claim built the
+        same way but naming each vector certifies; see
+        ``TestEndToEndAgainstAFabricatedProduct`` for that positive branch.
+        """
         node = (
             "tests/test_external_interaction_certification.py"
             "::TestCli::test_report_mode_exits_zero_even_when_blocked"
@@ -1352,16 +1670,27 @@ class TestLedgerGateRuns:
         err = capsys.readouterr().err
         assert "needs a claim for" in err
 
-    def test_complete_claim_certifies_the_candidate(
+    def test_one_unrelated_node_cannot_certify_through_the_wired_gate(
         self, fake_cli, model, tmp_path, monkeypatch, capsys
     ):
-        """A real claim over a landed composition is the only path to exit 0."""
+        """The gate run refuses a claim whose citations do not name their vectors.
+
+        This is the exact ledger that reached ``CERTIFIED`` before the naming binding
+        landed: allowed evidence class, the candidate's own SHA, an admissible
+        composition, and all eighteen vectors cited to one CLI smoke test of the
+        harness itself. The vectors this lane records as unmet blockers
+        (``restart``, ``race``, ``weak_factor``) were citable this way too.
+        """
         routes, files = landed_corpus(model)
         monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
         monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
-        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._claims(model)))
-        assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 0
-        assert json.loads(capsys.readouterr().out)["verdict"] == "CERTIFIED"
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._blanket_claim(model)))
+        assert fake_cli.main(["--gate", "--ledger", str(path)], repo_root=ROOT) == 1
+        err = capsys.readouterr().err
+        assert err.count("does not name the vector") == sum(
+            len(vectors) for vectors in model.REQUIRED_COVERAGE.values()
+        )
+        assert "restart" in err and "race" in err
 
     @pytest.mark.parametrize(
         ("relation", "refusal"),
@@ -1383,9 +1712,11 @@ class TestLedgerGateRuns:
         monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
         monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
         monkeypatch.setattr(fake_cli, "git_history", lambda _root=(): lambda _c, _t: relation)
-        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._claims(model)))
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._blanket_claim(model)))
         assert fake_cli.main(["--gate", "--ledger", str(path)], repo_root=ROOT) == 1
         assert refusal in capsys.readouterr().err
+        # The blanket citation is refused on its own merits too; what this case pins
+        # is that a wrong *candidate* survives as a separate, named refusal.
 
     def test_claim_citing_an_expected_failure_cannot_certify(
         self, fake_cli, model, tmp_path, monkeypatch, capsys
@@ -1394,7 +1725,7 @@ class TestLedgerGateRuns:
         routes, files = landed_corpus(model)
         monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
         monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
-        claims = self._claims(model)
+        claims = self._blanket_claim(model)
         claims["AC1"]["covers"]["forwarded_link"] = (
             "tests/test_external_interaction_production_vectors_2724.py"
             "::TestUnverifiedContactBoundary"
@@ -1412,7 +1743,7 @@ class TestLedgerGateRuns:
         """Claims cannot certify a surface the composition does not reach."""
         _routes, files = landed_corpus(model)
         monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
-        payload = dict(_READY_LEDGER, claims=self._claims(model))
+        payload = dict(_READY_LEDGER, claims=self._blanket_claim(model))
         path = self._write(tmp_path, payload)
         assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 1
 

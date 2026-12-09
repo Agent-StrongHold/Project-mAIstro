@@ -15,8 +15,11 @@ interaction door, and it names each test after the vector
 ``scripts/external_interaction_certification.py`` declares in ``REQUIRED_COVERAGE``.
 That naming is not decoration: a closure claim in
 ``docs/testing/issue-2724-certification-evidence.json`` must cite a test node per
-vector, and ``_covers_problems`` refuses a claim whose node does not exist. These
-nodes are what a future claim cites.
+vector, and ``_covers_problems`` refuses a claim whose node does not exist, is marked
+xfail/skip, or does not state the vector it is offered for. These nodes are what a
+future claim cites, and
+``TestDODCanonicalAuthority::test_covered_vector_nodes_survive_the_gate_citation_rule``
+runs that rule against this file rather than against a stub.
 
 What this deliberately does **not** do:
 
@@ -66,6 +69,7 @@ from maistro_server.api.interactions import configure_gateway
 from maistro_server.main import app
 
 ROOT = Path(__file__).resolve().parents[1]
+RELATIVE_PATH = "tests/test_external_interaction_production_vectors_2724.py"
 
 VIEW_PATH = "/v1/interactions/external/view"
 SETTLE_PATH = "/v1/interactions/external/settle"
@@ -252,6 +256,25 @@ def _audit_store(gateway: ExternalInteractionGateway) -> InMemoryInteractionInvi
     store = gateway._store
     assert isinstance(store, InMemoryInteractionInviteStore)
     return store
+
+
+def _nodes_naming(slug: str) -> list[str]:
+    """Every node id in this file whose test name carries ``slug``."""
+    module = sys.modules[__name__]
+    found: list[str] = []
+    for value in vars(module).values():
+        if isinstance(value, type):
+            found.extend(
+                f"{RELATIVE_PATH}::{value.__name__}::{name}"
+                for name in vars(value)
+                if name.startswith("test_") and slug in name
+            )
+    found.extend(
+        f"{RELATIVE_PATH}::{name}"
+        for name in vars(module)
+        if name.startswith("test_") and slug in name
+    )
+    return found
 
 
 def _test_function_names() -> str:
@@ -856,6 +879,53 @@ class TestDODCanonicalAuthority:
                 assert vector in _test_function_names(), f"{vector} is declared but names no test"
         for vector in blocked:
             assert vector in {v for vals in required.values() for v in vals}, vector
+
+    async def test_covered_vector_nodes_survive_the_gate_citation_rule(self) -> None:
+        """A future claim can actually cite these nodes; the gate accepts them.
+
+        ``_covers_problems`` refuses a citation whose node is missing, is an expected
+        failure, or does not state the vector it is offered for. Running the real
+        function against this real file proves the table below cannot drift into a
+        shape the gate would reject - a renamed test, an added ``xfail``, or a name
+        that stopped naming its vector.
+        """
+        for criterion, vectors in COVERED_VECTORS.items():
+            for vector in vectors:
+                candidates = _nodes_naming(vector)
+                assert candidates, f"{criterion}/{vector} has no node naming it"
+                accepted: list[str] = []
+                for node in candidates:
+                    problems = HARNESS._covers_problems(
+                        criterion,
+                        {"covers": {vector: node}},
+                        exists=lambda name: (ROOT / name).is_file(),
+                        read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+                    )
+                    # The criterion's other vectors are intentionally uncited in this
+                    # probe; only a refusal about this node says the citation is bad.
+                    if not [problem for problem in problems if node in problem]:
+                        accepted.append(node)
+                assert accepted, f"{criterion}/{vector}: no citation the gate accepts"
+
+        # The mirror image: a vector listed as blocked has no citable node here. If an
+        # upstream fix turns one of the strict xfails green without the table moving,
+        # this is the assertion that notices.
+        for vector in BLOCKED_VECTORS:
+            blocked_criterion = next(
+                (key for key, vals in HARNESS.REQUIRED_COVERAGE.items() if vector in vals),
+                None,
+            )
+            assert blocked_criterion, vector
+            for node in _nodes_naming(vector):
+                problems = HARNESS._covers_problems(
+                    blocked_criterion,
+                    {"covers": {vector: node}},
+                    exists=lambda name: (ROOT / name).is_file(),
+                    read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+                )
+                assert [problem for problem in problems if node in problem], (
+                    f"{vector} is blocked but {node} is citable"
+                )
 
     async def test_blocked_vectors_name_an_owning_slice_or_environment(self) -> None:
         """A blocker without an owner is prose; every one here cites what must land."""

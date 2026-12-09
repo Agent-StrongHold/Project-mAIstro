@@ -1,5 +1,84 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Gate repair + verification — tree `ee6b70a390` (job `5a69e51a5efe43ed8e5df5d39ad11afe`)
+
+**What changed this round (it is not another re-verification).** The incoming block
+was re-diagnosed live as the standing upstream hold, not a sync conflict:
+`origin/develop` was already merged at the assigned base `47fe63e702` (merge-base
+equals the develop tip, lane ahead / zero behind), and the dispatch snapshot at
+15:13Z still shows all nine prerequisites open with no A2/A8 PR among the 26 open
+PRs and empty `linked_pr_heads`. The prior job (`ffcba320cd68`) died at 17 seconds on
+a provider 429 ("subscription plan does not include GLM-5.3-FlashX") with a clean
+tree and zero work, which is why the cycle counted as no-artifact.
+
+Instead of repeating the battery prose, this round closed a demonstrable hole in the
+gate that would otherwise make any future AC1/AC2 claim unfalsifiable.
+
+**Evidence for the hole (executed, not guessed).** `scripts/external_interaction_certification.py`
+validated a closure claim's coverage citations for existence and expected-failure
+marks only. A claim mapping all seven `AC1` vectors - including `restart` and `race`,
+which this ledger records as unmet prerequisites - onto one node,
+`tests/test_external_interaction_certification.py::TestCli::test_report_mode_exits_zero_even_when_blocked`,
+returned **zero** problems from `_covers_problems` at this tree (scratch probe, kept
+out of the repo). Wrapped in an allowed evidence class and the candidate's own SHA that
+is a `CERTIFIED` verdict, and `TestLedgerGateRuns::test_complete_claim_certifies_the_candidate`
+was *asserting* exactly that shape.
+
+**Repair.** `REQUIRED_COVERAGE` is now a per-vector binding, not a per-file one: a
+cited node must state its vector - every token of the slug appears in the node's own
+test name, one of its enclosing class names, or its docstring, camel-case split and
+plurals folded. Module and class docstrings are excluded deliberately, because a
+certification suite names all 18 vectors somewhere in its module text. Existence and
+the xfail/skip refusal from `745491130b` are unchanged and still checked first.
+
+**Tests added (+14 nodes, recorded in `docs/testing/inventory-notes/2724-a10-vector-node-binding.md`).**
+8 parameterized naming cases (4 accepted shapes, 4 refusals including
+`test_embrace_the_door` for `race`, which a substring rule would wave through), a
+real-tree case proving one passing test cannot cover the table, and four `--gate`
+runs over a fabricated repository with real git history and real test files - the
+positive branch (a vector-named claim certifies) now runs *without* a stubbed
+evidence source, which the deleted assertion had never done. Mutation check: forcing
+`_node_names_vector` to `True` fails 7 of the new cases, so they test the rule rather
+than the fixture. `TestDODCanonicalAuthority::test_covered_vector_nodes_survive_the_gate_citation_rule`
+runs the real gate function against this file, so the vector table cannot drift into
+a shape a future claim cannot cite, and no blocked vector gains a citable node.
+
+### Battery re-executed at this tree
+
+- `uv run python scripts/check-external-interaction-certification.py` exits **0** with
+  **ADMISSIBLE landed=9/9 certified=False**, and **no** `certification ledger problem`
+  lines: the honest blocked ledger still verifies clean. `--gate` exits **1**,
+  `--require-admissible` exits **0**.
+- Certification/vector/CI-topology pack: **303 passed, 3 xfailed** (was 289/3xfail;
+  +14 nodes). The three expected failures are still exactly the A2/A6 impersonation
+  pair and the A8 reconstruction probe.
+- `TestUnverifiedContactBoundary --runxfail` exits **1, 2 failed** and
+  `TestInviteReconstructionBoundary --runxfail` exits **1, 1 failed**: both blockers
+  reproduce on the shipped composition unchanged. Sites re-read first-hand:
+  `packages/maistro-server/src/maistro_server/api/interactions.py:361,404` assign
+  `identity = x_external_identity`, and
+  `packages/maistro-server/src/maistro_server/main.py:798` composes
+  `InMemoryInteractionInviteStore`.
+- Gates: `check-suite-inventory.py` **ok, 21 suites** (delta recorded in its own note),
+  `check-doc-links.py`, `check-merge-markers.py`, `check-backlog-consistency.py`,
+  `check-test-duplicates.py` all exit **0**; `ruff check .` and
+  `ruff format --check .` clean across the repository.
+- `quality/` untouched (no ledger, grant or baseline edit); `exit_ready` stays
+  `false`, `candidate_sha` stays `null`, `claims` stay empty.
+
+### Acceptance status after this round
+
+1. **AC1 BLOCKED** - unchanged, owned by #2706/#2721. What changed is that a future
+   round can no longer satisfy `restart`, `race` or `forwarded_link` by pointing the
+   ledger at a passing test that does not exercise them.
+2. **AC2 BLOCKED** - unchanged, same owners. `weak_factor` and `cancellation` still
+   have no citable node, and now provably no *mis-citable* one either.
+3. **AC3 locally green, UNVERIFIED as a claim** - the shipped-composition HITL and
+   gateway suites were re-run at earlier candidates and are unaffected by this
+   harness-only change; claiming it needs the merged path.
+4. **AC4 / DoD BLOCKED** - hosted CI and deployed Entra/Google UAT remain outside this
+   lane's reach (no GitHub mutation permitted, no deployed bed).
+
 ## Bounded writer verification — `75088f9ff2` (job `ba7f02cce0904933b64bf2a2a02647ec`)
 
 **Exact tested SHA: `75088f9ff2993144f9b52f243c91d074bde07db2`.**
