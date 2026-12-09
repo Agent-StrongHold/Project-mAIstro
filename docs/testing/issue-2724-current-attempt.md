@@ -1,5 +1,32 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded writer verification — `1fb562d7f6` (job `1028ce992ead4a579cff9297cd524194`)
+
+**Exact tested SHA: `1fb562d7f6b3fa5b6169029394e316baa73bf894`** — the assigned
+starting head, validated unchanged: the round adds documentation only. The
+worktree entered clean; all prior work is preserved. The supplied previous
+result (`90d85c4d7f324`) is a provider-404 death at 1s with zero work — another
+no-artifact cycle, not a sync conflict. Fresh `git fetch origin` leaves
+`origin/develop` at `47fe63e702`, merge-base equals the develop tip, lane
+**98 ahead / 0 behind**. Snapshot: all nine prerequisites open, no A2/A8 PR
+among 26 open PRs, `linked_pr_heads` empty, bot markers only.
+
+Blocker sites re-read first-hand and unchanged: `interactions.py:361,404` still
+assign `identity = x_external_identity`; `main.py:798` still composes
+`InMemoryInteractionInviteStore()`. Full battery re-executed fresh (no driver
+`check-*.log` shipped; logs in the job's `validation/` dir): preflight ADMISSIBLE
+9/9 `certified=False`, strict `--gate` **exit 1**; four-file pack **308 passed /
+3 xfailed** (xfails exactly the A2/A6 impersonation pair + A8 reconstruction
+probe); impersonation `--runxfail` exactly **2 failed** (GET 200 / POST 201,
+forged control 404); reconstruction `--runxfail` exactly **1 failed** (old
+invite 404, fresh 200); real-PG **12 passed, 0 skipped** at alembic **076** =
+tree `076_referral_attribution.py` on `maistro-test-2721-pg`; core HITL
+**1002/76/4**, gateway **31**, Hive **169**; ruff/format/inventory/doc-links/
+markers/backlog/test-duplicates pass; `quality/` untouched vs origin/develop.
+AC1/AC2 BLOCKED, AC3 locally verified, AC4 hosted CI/UAT **UNVERIFIED**.
+Details and re-admission conditions:
+[issue-2724-validation-1fb562d7f6.md](issue-2724-validation-1fb562d7f6.md).
+
 ## Independent bounded writer validation — `7329b436a2` (job `7a018ab80183437b9c563f244b1f62d9`)
 
 Exact tested SHA: `7329b436a27877d66a5eb38601e52a6e77d010ca`; clean incoming
