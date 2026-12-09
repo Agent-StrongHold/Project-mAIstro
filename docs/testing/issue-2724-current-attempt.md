@@ -1,6 +1,72 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Writer handoff — full battery re-executed fresh at `e263f6f0`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `6e792424e93b4f86a58cc17bce6b2c79`)
+## Writer handoff — full battery re-executed fresh at `b9146e7c`; incoming BLOCKED flag re-diagnosed as the standing upstream-dependency hold (not a sync conflict); BLOCKED unchanged on the A2 identity boundary, the in-memory invite store and hosted evidence (job `c9242f4a0a9f4e4ba11d9c7ea105af94`)
+
+**Re-verified head: `b9146e7c779fd92730698d1661275132049d83ac`** (the prior round's own docs
+commit over tested candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no product-code
+delta). The incoming worktree was clean at the exact assigned head; nothing needed salvage.
+
+### Previous-block resolution
+
+- The incoming attention flag carried this lane's BLOCKED verdict from job
+  `6e792424e93b4f86a58cc17bce6b2c79` (head `e263f6f0`, same battery below). Re-diagnosed
+  live rather than inherited: **not a develop sync conflict** — `git fetch origin` shows
+  `origin/develop` unchanged at `a221778486f2d5238cb30a357b1626c147922b29` (this lane's
+  supplied base), merge-base equals `origin/develop`, lane **71 ahead / 0 behind**, no
+  merge to make. The BLOCKED is the standing upstream-dependency hold reasserting
+  itself (A2/A8/hosted evidence below), not a tree or base problem.
+- This round's job directory again shipped **no** driver `check-*.log` files, so every
+  decisive check below was re-executed fresh by this worker at this exact head.
+- This round's dispatch snapshot (issue updated 2026-12-09T05:49Z, sources captured
+  06:05–06:06Z) re-confirms upstream state: all nine prerequisite issues (#2705, #2706,
+  #2707, #2712, #2713, #2719, #2720, #2721, #2722) still **open**, and none of the 27
+  open PRs implements A2 (#2706) or A8 (#2721) — the blockers have not moved; building
+  them here would still breach the issue's no-parallel-authority DoD boundary, so the
+  lane holds. No GitHub mutation.
+
+### Fresh battery at `b9146e7c` (all `uv run`; pytest paths scoped, never full-tree)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, missing=none, certified=False, at this exact SHA |
+| same, `--require-admissible` | exit 0 |
+| same, `--gate` | exit 1 (certified=False) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 2 xfailed** (the 2 xfails are the known strict impersonation boundary nodes) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: `[reveal]` and `[settlement]` forwarded-token impersonation nodes (forged-token anti-vacuity control stays 404 with zero settlements per the node assertions) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** against real PostgreSQL (container `maistro-test-2721-pg`, port 5434; DB `alembic_version` 076 = tree head `alembic/versions/076_referral_attribution.py`) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** (includes the supplied A9 management slice) |
+| `ruff check .` / `ruff format --check .` | pass / pass (7943 files) |
+| `python scripts/check-suite-inventory.py` | pass, 21 suites match; no duplicate evidence |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` | pass / pass |
+| `git diff --numstat a221778486 HEAD -- quality/` | empty — no quality-ledger or grant edits |
+
+### What still blocks, and why it is not this lane's to build — unchanged
+
+1. **A2 verified identity (#2706).** The shipped door still trusts the self-asserted
+   `X-External-Identity` header (`packages/maistro-server/src/maistro_server/api/interactions.py:63`,
+   `identity = x_external_identity` at view `:361` and settle `:404` — re-read verbatim at
+   this head): the strict-xfail impersonation nodes fail under `--runxfail` exactly as
+   documented. The 06:05Z dispatch snapshot shows no open PR for #2706; wiring
+   provider-verified identity here would breach the issue's no-parallel-authority DoD
+   boundary, so the lane holds.
+2. **A8 durable invite store (#2721).**
+   `packages/maistro-server/src/maistro_server/main.py:798` still composes
+   `InMemoryInteractionInviteStore` (re-read verbatim at this head); #2721 is open
+   upstream. The gate's own evidence rules refuse in-memory-store certification
+   regardless.
+3. **AC4 hosted CI/UAT + deployed provider E2E.** Unreachable from this lane (no GitHub
+   mutations permitted; no deployed Entra/Google test environment).
+
+Unblock path: land the A2 re-cut and A8 upstream, sync this lane, re-run the pack in an
+allowed evidence class (shipped-composition-postgres / provider-test-environment /
+documented-live-certification), promote the strict-xfail impersonation nodes to covered
+vectors once the boundary holds, and only then flip `exit_ready` with the gate verifying
+the claim. No scheduler, identity, authorization or execution authority was introduced;
+this round is a docs-only re-measurement over the tested candidate `c4d36ae891`.
+
+## Earlier handoff (preserved): full battery re-executed fresh at `e263f6f0`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `6e792424e93b4f86a58cc17bce6b2c79`)
 
 **Re-verified head: `e263f6f07764f9c306181ca0080fddaf815b95b5`** (docs-only over the tested
 candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no product-code delta). The incoming
