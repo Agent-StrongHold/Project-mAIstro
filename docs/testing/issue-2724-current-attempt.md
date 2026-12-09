@@ -1,5 +1,88 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff (job `f491ce362e064795a571d8c9a9c8f7c2`): supplied B8 base synchronized; security and composition blockers reproduced
+
+Frozen scope: issue #2724, its existing certification artifacts, and the supplied
+base `6240c49cacc357d53cb024818a4662c1ce9e39dd`. Incoming worktree was clean at
+`d888b3b9fe3b7a7d8976bfa3081aa6bd3f7f7e92`; nothing needed salvage. The base resolved
+locally to one unmerged B8 adoption-certification commit (#2750), not A9. It was
+merged without conflicts as **`be8a771a1a0e2fc36683e6da42dd440d60f40fb8`**. All
+results below were executed at that candidate, not inherited. No fetch or GitHub
+mutation was performed; upstream issue status is only the supplied dispatch snapshot
+(captured 2026-12-09T01:33:49Z), not a live readiness claim.
+
+There were no driver `check-*.log` files at entry. Fresh local logs are in
+`/home/dev/maistro/jobs/f491ce362e064795a571d8c9a9c8f7c2/check-*.log`.
+`uv sync --locked --extra dev` succeeded. Executed checks (all via `uv run`):
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact no-arg), then `--json` | both exit 0; BLOCKED at the exact candidate; landed 8/9, missing A9; not certified |
+| Same script with `--require-admissible`, then `--gate` | both exit 1: `landed=8/9 missing=A9` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | 109 passed, 2 xfailed |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -k impersonate --runxfail -q` | exit 1; both reveal and settlement refusal assertions fail; HTTP 200/201 respectively |
+| `pytest packages/maistro-core/tests/graph/durable_runs -x -q` | 954 passed, 76 skipped, 4 xfailed |
+| `MAISTRO_TEST_PG_DSN=<local lane database> MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs` | 12 passed, zero skipped; real PostgreSQL, independent pools/stores |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | 39 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 89 passed, 5293 deselected |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 72 passed |
+| `pytest packages/maistro-core/tests/fitness/test_graph_runtime_commercial_purity.py packages/maistro-core/tests/fitness/test_m7_b8_funnel_certification.py packages/maistro-core/tests/adoption/test_trial_offer_service.py packages/maistro-server/tests/api/test_adoption_b8_certification.py -x -q` | 76 passed, 1 xfailed; adjacent merged B8 checks, not external-interaction certification |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -x -q` | 139 passed |
+| `ruff check .`, `ruff format --check .` | both pass, repeated after handoff edits; 7935 files already formatted |
+| `python scripts/check-reachability.py` | pass; 1611 production modules, 75 existing unreachable |
+| `python scripts/check-suite-inventory.py` | pass; 21 suites match; no duplicate evidence |
+| `python scripts/check-doc-links.py`, `python scripts/check-merge-markers.py` | both pass |
+
+The existing lane database `maistro_test_2724` was verified present on container
+`maistro-test-2721-pg`, port 5434. Its `alembic_version` was `076`, matching
+`uv run alembic heads` (`076 (head)`). The PG pack exercises the canonical library
+settlement seams, **not** deployed email/OIDC/signing or the HTTP gateway. It is
+meaningful lower-layer restart/race/cancellation/branch evidence, not a substitute
+for the missing end-to-end lifecycle.
+
+Production evidence behind the negative results:
+`packages/maistro-server/src/maistro_server/api/interactions.py:353-357` and
+`:391-401` trust the caller's identity header before resolving the token;
+`packages/maistro-server/src/maistro_server/main.py:798` still installs
+`InMemoryInteractionInviteStore`. Both failed tests reach the shipped app and
+first verify a forged-token control gets 404 with zero settlements; the actual
+known-bypass exception is at
+`tests/test_external_interaction_production_vectors_2724.py:487`. Thus these are
+security failures, not missing-dependency/setup errors. The gate's 8/9 count is
+only source/composition preflight; it must not be read as eight certified slices.
+
+No new tests, source repairs, gate changes, or evidence/grant ledger edits were
+made. Upstream B8 test additions carry their existing inventory notes; the merged
+inventory passes unchanged. `git diff --numstat 6240c49cacc357d53cb024818a4662c1ce9e39dd
+HEAD -- quality/` is empty: no ledger row loss.
+
+### Acceptance disposition
+
+- **AC1 — BLOCKED/UNMET:** no-account/reference-store vectors run, but forwarded-link
+  safety is disproven by both strict-xfail probes under `--runxfail`. Twelve real-PG
+  library tests pass, but restart, concurrent replicas and independent branch
+  progress are not proven through the shipped HTTP composition. Passing preflight
+  counts do not establish those claims.
+- **AC2 — PARTIAL/UNMET:** existing cross-tenant, payload-change, wrong-identity,
+  scanner-GET and malicious-input probes pass in the reference-store pack. The
+  impersonation failure prevents a fail-closed claim; weak-factor enforcement and
+  canonical cancellation through this HTTP door remain UNVERIFIED.
+- **AC3 — regression evidence executed:** 954 durable-runs, 39 approval-pin/fail-closed
+  and 89 Hive HITL tests pass; skipped/xfail cases are not claimed as passing.
+- **AC4 — PARTIAL:** exact candidate SHA and fresh local evidence are published here.
+  Hosted CI/UAT, deployed email, live Entra and Google, and the full signed
+  canonical-continuation lifecycle remain **UNVERIFIED**.
+- **DoD — BLOCKED:** A9 absent from the computed shipped composition; two actual
+  security failures independently prevent certification even if A9 were present.
+
+Accepted ADR-081426-1f7c and ADR-082826-d9f5 preserve canonical execution/store
+ownership; the epic slice plan explicitly gives A10 no new feature scope. This
+handoff does not invent another identity/approval/continuation authority to make a
+test pass. Missing composition wiring is a distinct blocker from A9, not something
+its merge alone proves repaired. Re-admit only after the production composition
+changes, then execute the real-PG/provider matrix at that new exact candidate.
+
+
 ## Writer handoff 2026-12-09 (job `2b595f0a16ac47fe8f1bbc025d676dd7`): upstream unchanged, full battery re-executed at the same head, BLOCKED stands on A9 only
 
 Only issue #2724 was processed. Incoming worktree clean at the assigned head
