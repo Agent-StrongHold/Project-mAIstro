@@ -1,5 +1,28 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `6a71556c34` (job `5f0d8054e0bb4f80a86ead887447b910`)
+
+Fresh writer battery at the lane head `6a71556c342e` reproduced every recorded
+number exactly: gate ADMISSIBLE **9/9** `certified=False` (report exit 0, strict
+`--gate` **exit 1**), four-file pack **310 passed / 4 xfailed**, impersonation
+`--runxfail` **2 failed**, reconstruction **1 failed**, durable-store race
+requirement **1 failed**, real-PG replicas **12 passed / 0 skipped**, AC3 set
+**1074 / 76 skipped / 4 xfailed**, ruff/format + suite inventory + doc-links +
+merge-markers + backlog + test-duplicates + contract-markers all pass,
+`quality/` untouched vs `origin/develop`. Blocker sites re-read first-hand:
+self-asserted `X-External-Identity` still the only identity proof and
+`authenticate_external_principal` still has zero refs in `packages/*/src/`; the
+gateway is still composed around `InMemoryInteractionInviteStore` with no durable
+implementation. Incoming BLOCKED re-diagnosed live: `origin/develop` unmoved at
+`47fe63e7` (100 ahead / 0 behind, merge-base = develop tip) — **not a sync
+conflict**; 18:53Z snapshot shows all nine prerequisites open, no A2/A8 PR among
+26, bot markers only. New reproduction note: the PG leg **silently skips**
+(exit 0, `12 skipped`) when only `MAISTRO_REQUIRE_PG_LEGS=1` is set without
+`MAISTRO_TEST_PG_DSN` — the DSN, not the flag, gates the leg, so a skip must
+never be banked as a battery pass. Verdict unchanged: **BLOCKED** on A2 #2706
+verified identity, A8 #2721 durable invite store, and AC4 hosted CI/UAT evidence.
+Details: [issue-2724-validation-6a71556c34.md](issue-2724-validation-6a71556c34.md).
+
 ## Race vector executed, and the door's atomicity finding — `a18df2238b` + increment (job `33fa8348abe34c849c6fb19296f8da6f`)
 
 **Tested tree: `a18df2238bf6639b82426315f1b96c6e17b8851e` plus this round's
