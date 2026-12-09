@@ -1,5 +1,65 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff — full battery re-executed fresh at `627272b8c8`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `7a25c1ebca8d40b7a5d7051d737e7947`)
+
+**Re-verified head: `627272b8c846e0409b1eaad15855454ffa3033c7`** (docs-only over the tested
+candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no product-code delta). The incoming
+worktree was clean at the exact assigned head; nothing needed salvage.
+
+### Previous-block resolution
+
+- The prior round's BLOCKED ("worker requested attention: BLOCKED") was **not a develop
+  sync conflict and not a work failure**: job `b10962b6204c42078fd79077e0354c45` died on a
+  provider **429 rate limit** before executing any tool (`result.json`: `failure_kind:
+  "rate_limited"`; manifest `checks: []`), so there was no uncommitted work to salvage —
+  the lane's own prior commits stood. Live `git fetch origin` confirms `origin/develop`
+  unchanged at `a221778486f2d5238cb30a357b1626c147922b29` (this lane's supplied base),
+  `git merge-base --is-ancestor origin/develop HEAD` passes, lane **67 ahead / 0 behind**.
+  No merge to make; no GitHub mutation.
+- The job directory contained **no** driver `check-*.log` files at entry, so every
+  decisive check below was re-executed fresh by this worker at this exact head —
+  nothing is inherited.
+
+### Fresh battery at `627272b8c8` (all `uv run`; pytest paths scoped, never full-tree)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, missing=none, certified=False |
+| same, `--require-admissible` | exit 0 |
+| same, `--gate` | exit 1 (certified=False) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 2 xfailed** (the 2 xfails are the known strict impersonation boundary nodes) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -k impersonate --runxfail -q` | exit **1**, exactly **2 failed**: `[reveal]` view HTTP 200 and `[settlement]` settlement for a forwarded-token holder presenting only the copied recipient contact; forged-token anti-vacuity control stays 404 with zero settlements |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** against real PostgreSQL (container `maistro-test-2721-pg`, port 5434) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** (includes the supplied A9 management slice) |
+| `ruff check .` / `ruff format --check .` | pass / pass (7942 files) |
+| `python scripts/check-suite-inventory.py` | pass, 21 suites match; no duplicate evidence |
+| `git diff --numstat a221778486 HEAD -- quality/` | empty — no quality-ledger or grant edits |
+
+### What still blocks, and why it is not this lane's to build
+
+1. **A2 verified identity (#2706).** The shipped door still trusts the self-asserted
+   `X-External-Identity` header (`packages/maistro-server/src/maistro_server/api/interactions.py:63`,
+   `identity = x_external_identity` at view `:361` and settle `:404`): the strict-xfail
+   impersonation nodes fail under `--runxfail` exactly as documented. The dispatch
+   snapshot (captured 2026-12-09T03:46Z) shows no open PR for #2706; wiring
+   provider-verified identity here would breach the issue's no-parallel-authority DoD
+   boundary, so the lane holds.
+2. **A8 durable invite store (#2721).**
+   `packages/maistro-server/src/maistro_server/main.py:798` still composes
+   `InMemoryInteractionInviteStore`; #2721 is open upstream. The gate's own evidence
+   rules refuse in-memory-store certification regardless.
+3. **AC4 hosted CI/UAT + deployed provider E2E.** Unreachable from this lane (no GitHub
+   mutations permitted; no deployed Entra/Google test environment).
+
+Unblock path: land the A2 re-cut and A8 upstream, sync this lane, re-run the pack in an
+allowed evidence class (shipped-composition-postgres / provider-test-environment /
+documented-live-certification), promote the strict-xfail impersonation nodes to covered
+vectors once the boundary holds, and only then flip `exit_ready` with the gate verifying
+the claim. No scheduler, identity, authorization or execution authority was introduced;
+no quality-ledger or grant edits.
+
 ## Writer handoff — 9/9 admissibility confirmed fresh at the synced head; BLOCKED narrows to the A2 identity boundary, A8 durable store and hosted evidence (job `95ea50c3b1044403960faa43e337cd97`)
 
 **Re-verified head: `193646821bdc5d620408db25eeef609a62414404`** (docs-only over the tested
