@@ -126,7 +126,12 @@ class Foundation:
         # on its one explicit pre-init backend, never a durable/ephemeral mix.
         import stores
 
-        from services import profile_store, registration_policy, settings_store
+        from services import (
+            interaction_invitations,
+            profile_store,
+            registration_policy,
+            settings_store,
+        )
         from services.persistence_health import record_init_failure, record_init_success
 
         previous_persisted = stores._persisted
@@ -134,6 +139,7 @@ class Foundation:
         previous_settings_store = settings_store._store
         previous_profiles_store = profile_store._store
         previous_registration_store = registration_policy._store
+        previous_invitation_store = interaction_invitations._store
 
         try:
             from maistro.state import PersistedStore, State
@@ -197,6 +203,17 @@ class Foundation:
 
             configure_registration_policy(PersistedRegistrationRecordStore(persisted))
 
+            # Interaction invitations (#2713) ride the same acknowledged-write
+            # rule: a token whose redemption marker was acknowledged but not
+            # committed would be reportable as single-use and then be usable
+            # again after a restart.
+            from services.interaction_invitations import (
+                PersistedInvitationRecordStore,
+            )
+            from services.interaction_invitations import configure as configure_invitations
+
+            configure_invitations(PersistedInvitationRecordStore(persisted))
+
             state.flush()
             self.state = state
             self.state_available = True
@@ -222,6 +239,7 @@ class Foundation:
             settings_store.reset(store=previous_settings_store)
             profile_store.reset(store=previous_profiles_store)
             registration_policy.reset(store=previous_registration_store)
+            interaction_invitations.reset(store=previous_invitation_store)
             from services.dag_run_store import configure_dag_run_store
 
             configure_dag_run_store(None)

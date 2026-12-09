@@ -35,12 +35,16 @@ FAMILY_MODEL_JSON_STORES = "model_json_stores"
 FAMILY_SETTINGS = "settings"
 FAMILY_PROFILES = "profiles"
 FAMILY_REGISTRATION_POLICY = "registration_policy"
+#: One-time external interaction invitations (#2713): its own namespace in the
+#: same kv_store, with the acknowledgement rule below.
+FAMILY_INTERACTION_INVITATIONS = "interaction_invitations"
 
 ALL_FAMILIES = (
     FAMILY_MODEL_JSON_STORES,
     FAMILY_SETTINGS,
     FAMILY_PROFILES,
     FAMILY_REGISTRATION_POLICY,
+    FAMILY_INTERACTION_INVITATIONS,
 )
 
 #: Recovery states a family can report.

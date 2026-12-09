@@ -334,6 +334,7 @@ def _persistence_status() -> dict:
     """
     try:
         from services import persistence_health, profile_store, settings_store
+        from services.interaction_invitations import durable as invitations_durable
         from services.registration_policy import durable as registration_durable
         from stores import persistence_backend, persistence_backend_descriptor
 
@@ -348,6 +349,12 @@ def _persistence_status() -> dict:
                 "settings": "durable-ack" if settings_store.durable() else "ephemeral",
                 "profiles": "durable-ack" if profile_store.durable() else "ephemeral",
                 "registration_policy": "durable-ack" if registration_durable() else "ephemeral",
+                # One-time interaction invitations (#2713) are durable or
+                # labelled ephemeral for the same reason: a redemption marker
+                # that did not survive a restart would un-spend a spent token.
+                "interaction_invitations": (
+                    "durable-ack" if invitations_durable() else "ephemeral"
+                ),
                 # #1178: the Reactor's persistence authority, named where every
                 # other store family's is named — `fire-and-forget` when it
                 # writes through the canonical State, `unavailable` when it has
