@@ -524,6 +524,146 @@ class TestCoverageNodeResolution:
             == []
         )
 
+    @pytest.mark.parametrize(
+        ("source", "node", "refused"),
+        [
+            (
+                "import pytest\n\n\n@pytest.mark.xfail(strict=True, raises=AssertionError)\n"
+                "def test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\n@pytest.mark.xfail\ndef test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "from pytest import xfail\n\n\n@xfail(reason='gap')\ndef test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\n@pytest.mark.parametrize('case', ["
+                "pytest.param('a', marks=pytest.mark.xfail(strict=True))])\n"
+                "def test_vector(case): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\n@pytest.mark.skip(reason='no provider bed')\n"
+                "def test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\n@pytest.mark.xfail(reason='class gap')\nclass TestDoor:\n"
+                "    def test_vector(self): pass",
+                "TestDoor::test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\nclass TestDoor:\n"
+                "    pytestmark = pytest.mark.skip(reason='class gap')\n\n"
+                "    def test_vector(self): pass",
+                "TestDoor::test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\n\npytestmark = [pytest.mark.xfail(reason='module gap')]\n"
+                "def test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                'import pytest\n\npytest.skip("module gap", allow_module_level=True)\n'
+                "def test_vector(): pass",
+                "test_vector",
+                True,
+            ),
+            (
+                "import os\n\nimport pytest\n\n\n@pytest.mark.skipif(\n"
+                "    'MAISTRO_TEST_PG_DSN' not in os.environ, reason='needs pg'\n"
+                ")\ndef test_vector(): pass",
+                "test_vector",
+                False,
+            ),
+            (
+                "import pytest\n\n\n@pytest.mark.parametrize('name', ['xfail', 'skip'])\n"
+                "def test_vector(name): pass",
+                "test_vector",
+                False,
+            ),
+        ],
+        ids=[
+            "function-xfail-call",
+            "function-xfail-bare",
+            "imported-xfail-name",
+            "param-level-marks",
+            "function-skip",
+            "class-decorator",
+            "class-pytestmark",
+            "module-pytestmark",
+            "module-level-skip-call",
+            "skipif-still-runs",
+            "mark-name-inside-a-string",
+        ],
+    )
+    def test_expected_failure_marks_decide_whether_a_node_is_coverage(
+        self, model, source, node, refused
+    ):
+        """An xfail or skip node is an expected non-result, never coverage.
+
+        Only the mark *name* counts, wherever pytest accepts it: on the function,
+        on its class, in a class or module ``pytestmark``, on a ``pytest.param``
+        and as a module-level ``pytest.skip()``. A ``skipif`` node does run when
+        its condition holds, and a parametrize value spelled "xfail" or "skip"
+        is data, so neither is refused.
+        """
+        target = f"tests/test_vectors.py::{node}"
+        problems = model._covers_problems(
+            "AC3",
+            {"covers": {"internal_hitl_regression": target}},
+            exists=lambda path: path == "tests/test_vectors.py",
+            read=lambda _path: source,
+        )
+        if refused:
+            assert len(problems) == 1, problems
+            assert target in problems[0] and "is marked xfail/skip" in problems[0]
+        else:
+            assert problems == [], problems
+
+    def test_shipped_strict_xfail_nodes_are_refused_as_coverage(self, model):
+        """This lane's own expected failures reproduce blockers; citing them is not proof.
+
+        Both nodes exist in the tree and fail under ``--runxfail`` on the shipped
+        composition, so before this check a closure claim could name them for
+        ``forwarded_link`` and ``restart`` and the gate would accept it.
+        """
+        path = "tests/test_external_interaction_production_vectors_2724.py"
+        covers = {
+            "forwarded_link": (
+                f"{path}::TestUnverifiedContactBoundary"
+                "::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]"
+            ),
+            "restart": (
+                f"{path}::TestInviteReconstructionBoundary"
+                "::test_restart_store_reconstruction_preserves_outstanding_invite"
+            ),
+        }
+        problems = model._covers_problems(
+            "AC1",
+            {"covers": covers},
+            exists=lambda name: (ROOT / name).is_file(),
+            read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+        )
+        refused = [problem for problem in problems if "names no test" not in problem]
+        assert len(refused) == 2, problems
+        for problem in refused:
+            assert "is marked xfail/skip" in problem
+        assert any("forwarded_link" in problem for problem in refused)
+        assert any("restart" in problem for problem in refused)
+
 
 class TestLedgerContract:
     """The closure claim (the #2557 ledger shape) is validated, never trusted."""
@@ -1110,6 +1250,25 @@ class TestLedgerGateRuns:
         path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._claims(model)))
         assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 0
         assert json.loads(capsys.readouterr().out)["verdict"] == "CERTIFIED"
+
+    def test_claim_citing_an_expected_failure_cannot_certify(
+        self, fake_cli, model, tmp_path, monkeypatch, capsys
+    ):
+        """The gate run refuses a vector whose cited test is expected to fail."""
+        routes, files = landed_corpus(model)
+        monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
+        monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
+        claims = self._claims(model)
+        claims["AC1"]["covers"]["forwarded_link"] = (
+            "tests/test_external_interaction_production_vectors_2724.py"
+            "::TestUnverifiedContactBoundary"
+            "::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]"
+        )
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims=claims))
+        assert fake_cli.main(["--gate", "--ledger", str(path)], repo_root=ROOT) == 1
+        err = capsys.readouterr().err
+        assert "is marked xfail/skip" in err
+        assert "forwarded_link" in err
 
     def test_ready_ledger_over_an_unreachable_path_fails(
         self, fake_cli, model, tmp_path, monkeypatch

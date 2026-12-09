@@ -40,7 +40,7 @@ from __future__ import annotations
 import ast
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -699,35 +699,100 @@ def _is_sha(value: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{7,40}", value or ""))
 
 
-def _defines_test_node(source: str, node: str) -> bool:
+def _locate_test_function(source: str, node: str) -> tuple[ast.AST | None, tuple[ast.AST, ...]]:
     """Resolve a Python test definition without importing or executing its file.
 
-    Parameter suffixes address the same definition; this structural check cannot
-    prove that a particular parameter ID was collected, or that the test passed.
-    Executed evidence is still required independently of this reference check.
+    Returns the test function and the chain of scopes it sits in, outermost first
+    (the module, then each ``Test`` class). Parameter suffixes address the same
+    definition; ``None`` means ``node`` does not name a test at its actual scope.
+    This is structural: it cannot prove that a particular parameter ID was
+    collected, or that the test passed. Executed evidence is still required
+    independently of this reference check.
     """
     match = re.fullmatch(r"(?P<scope>\w+(?:::\w+)*)(?:\[.*\])?", node)
     if match is None:
-        return False
+        return None, ()
     names = match["scope"].split("::")
     if not names[-1].startswith("test_"):
-        return False
+        return None, ()
     try:
-        body = ast.parse(source).body
+        module = ast.parse(source)
     except SyntaxError:
-        return False
+        return None, ()
+    scopes: list[ast.AST] = [module]
+    body = module.body
     for name in names[:-1]:
         scope = next(
             (item for item in body if isinstance(item, ast.ClassDef) and item.name == name),
             None,
         )
         if scope is None or not name.startswith("Test"):
-            return False
+            return None, ()
+        scopes.append(scope)
         body = scope.body
-    return any(
-        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == names[-1]
-        for item in body
+    function = next(
+        (
+            item
+            for item in body
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == names[-1]
+        ),
+        None,
     )
+    return function, tuple(scopes)
+
+
+#: Mark names that make a node an *expected* non-result. An ``xfail`` test is one
+#: the suite expects to fail and a ``skip`` test never runs, so neither can stand
+#: behind an adversarial vector: this lane's own tree carries strict-xfail nodes
+#: whose names spell out the vectors they reproduce the blocker for, which is
+#: exactly the citation a mistaken or dishonest closure claim would reach for.
+#: Matched as mark names only (``pytest.mark.xfail``, ``xfail(...)``,
+#: ``marks=pytest.mark.xfail``), never as text inside a string, so a parametrize
+#: value may be called "skip" without the node being refused. ``skipif`` is
+#: deliberately not listed: its nodes do run when the condition holds, and
+#: whether it held is what the executed evidence must say.
+_EXPECTED_FAILURE_MARKS = frozenset({"xfail", "skip"})
+
+
+def _names_expected_failure(expression: ast.expr) -> bool:
+    for child in ast.walk(expression):
+        if isinstance(child, ast.Attribute) and child.attr in _EXPECTED_FAILURE_MARKS:
+            return True
+        if isinstance(child, ast.Name) and child.id in _EXPECTED_FAILURE_MARKS:
+            return True
+    return False
+
+
+def _pytestmark_values(scope: ast.AST) -> Iterator[ast.expr]:
+    """Every mark in a scope's ``pytestmark`` assignment or module-level ``pytest.skip()``."""
+    for statement in getattr(scope, "body", ()):
+        if isinstance(statement, ast.Assign) and any(
+            isinstance(target, ast.Name) and target.id == "pytestmark"
+            for target in statement.targets
+        ):
+            values = statement.value
+            yield from values.elts if isinstance(values, (ast.List, ast.Tuple)) else (values,)
+        elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+            target = statement.target
+            if isinstance(target, ast.Name) and target.id == "pytestmark":
+                yield statement.value
+        elif isinstance(statement, ast.Expr) and isinstance(statement.value, ast.Call):
+            yield statement.value
+
+
+def _marked_expected_failure(function: ast.AST, scopes: Sequence[ast.AST]) -> bool:
+    """True when the test, its class or its module is marked xfail or skip."""
+    for decorator in getattr(function, "decorator_list", ()):
+        if _names_expected_failure(decorator):
+            return True
+    for scope in scopes:
+        for decorator in getattr(scope, "decorator_list", ()):
+            if _names_expected_failure(decorator):
+                return True
+        for value in _pytestmark_values(scope):
+            if _names_expected_failure(value):
+                return True
+    return False
 
 
 def _covers_problems(
@@ -757,8 +822,14 @@ def _covers_problems(
             )
             continue
         node = target.split("::", 1)[1] if "::" in target else ""
-        if not _defines_test_node(read(path), node):
+        function, scopes = _locate_test_function(read(path), node)
+        if function is None:
             problems.append(f"{criterion_id}: {target} does not define that test")
+        elif _marked_expected_failure(function, scopes):
+            problems.append(
+                f"{criterion_id}: {target} is marked xfail/skip, so it is an expected "
+                f"non-result rather than coverage for {vector!r}"
+            )
     return problems
 
 
