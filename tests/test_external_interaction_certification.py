@@ -875,8 +875,8 @@ class TestCoverageNodeResolution:
         Before the naming binding, this exact citation —
         ``TestCli::test_report_mode_exits_zero_even_when_blocked``, a smoke test of
         the gate's own output — satisfied ``_covers_problems`` for every vector of
-        every criterion, including ``restart``, ``race`` and ``weak_factor``, which
-        this lane records as unmet prerequisites.
+        every criterion, including ``restart``, ``weak_factor`` and ``cancellation``,
+        which this lane records as unmet prerequisites.
         """
         node = (
             "tests/test_external_interaction_certification.py"
@@ -1754,7 +1754,7 @@ class TestLedgerGateRuns:
         landed: allowed evidence class, the candidate's own SHA, an admissible
         composition, and all eighteen vectors cited to one CLI smoke test of the
         harness itself. The vectors this lane records as unmet blockers
-        (``restart``, ``race``, ``weak_factor``) were citable this way too.
+        (``restart``, ``weak_factor``, ``cancellation``) were citable this way too.
         """
         routes, files = landed_corpus(model)
         monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))

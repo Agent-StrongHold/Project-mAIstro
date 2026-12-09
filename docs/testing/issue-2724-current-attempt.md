@@ -1,5 +1,61 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Race vector executed, and the door's atomicity finding — `a18df2238b` + increment (job `33fa8348abe34c849c6fb19296f8da6f`)
+
+**Tested tree: `a18df2238bf6639b82426315f1b96c6e17b8851e` plus this round's
+test-only increment** (three nodes in
+`tests/test_external_interaction_production_vectors_2724.py`, the `AC1` ledger row,
+two stale docstrings in `tests/test_external_interaction_certification.py`, and
+`docs/testing/inventory-notes/2724-a10-race-boundary.md`). Worktree entered clean at
+the assigned head; nothing was reset. `origin/develop` is unmoved at `47fe63e702`,
+merge-base equals the develop tip, so the incoming BLOCKED is the standing
+upstream hold rather than a sync conflict — and this round deliberately stops
+re-recording it and instead closes the one acceptance gap that was ours to close.
+
+**The `race` vector was over-blocked, and checking that was the point of the round.**
+The recorded blocker read "a single process cannot exhibit the interleaving this
+vector names". It can: the shipped door was driven with eight simultaneous settle
+offers against one one-use invite and it answered exactly one 201, seven forgery-word
+404s and one recorded settlement; ten offers against a three-use invite granted
+exactly three settlements and no fourth use. `race` therefore moves from
+`BLOCKED_VECTORS` to `COVERED_VECTORS["AC1"]`, backed by two executed passing nodes
+that name their vector, so a future claim can cite them.
+
+**New finding, reproduced as an executable requirement for A8 (#2721).** That
+single-winner answer is not produced by the routes. `external_settle` resolves the
+token and only then calls `gateway.settle`, and the gateway reads `uses_remaining()`
+before `record_use` writes the new count — the store contract says the gateway owns
+that check (`packages/maistro-core/src/maistro/interactions/store.py`). Nothing in
+that chain suspends today only because the reference store is a dict. Wrapping the
+same store so each call yields once — the minimum any store that reaches a database
+does — makes the shipped door settle one one-use invite **eight times**. That is
+pinned by `TestAC1DurableStoreRaceRequirement` as a strict xfail; `--runxfail` shows
+exactly **1 failed**, `"8 settlements for one one-use invite"`. A8 must settle a
+one-use invite once under concurrent delivery inside the store (compare-and-set or
+lock); the door will not do it for a durable implementation.
+
+Battery re-executed fresh at this tree (no driver `check-*.log` shipped; commands and
+logs in the job's `validation/` dir): preflight ADMISSIBLE 9/9 `certified=False`,
+strict `--gate` **exit 1** (no claim made); four-file pack **310 passed / 4 xfailed**
+(was 308/3; +2 passing race nodes, +1 race requirement xfail); impersonation
+`--runxfail` **2 failed**; reconstruction `--runxfail` **1 failed**; new durable-store
+race probe `--runxfail` **1 failed**; real-PG settlement replicas **12 passed,
+0 skipped** under `MAISTRO_REQUIRE_PG_LEGS=1` at alembic head **076** on
+`maistro-test-2721-pg`; AC3 core set (durable_runs + interactions + approval pin +
+fail-closed verdict + gateway 2719) **1074 passed / 76 skipped / 4 xfailed**;
+ruff `check .`/`format --check .`, suite inventory (delta `tests/: +3`), doc-links,
+merge-markers, backlog-consistency, test-duplicates and contract-markers all pass;
+`quality/` untouched vs develop and merge-base.
+
+Still BLOCKED, unchanged and now narrower: `weak_factor` (#2706 verified principal +
+#2712 assurance), `restart` and `independent_branch_progress` (#2721 durable store and
+canonical continuation through this door), `cancellation` end-to-end, and AC4 hosted
+CI/UAT, which this lane cannot produce without a GitHub mutation or a deployed
+Entra/Google test bed. `exit_ready` stays `false`, `claims` stay empty, no production
+source, scheduler, store or authorization path changed, and the canonical
+`Goal -> Graph -> Run -> NodeRun -> Attempt` model is untouched.
+Details: [issue-2724-validation-a18df2238b.md](issue-2724-validation-a18df2238b.md).
+
 ## Bounded writer verification — `1fb562d7f6` (job `1028ce992ead4a579cff9297cd524194`)
 
 **Exact tested SHA: `1fb562d7f6b3fa5b6169029394e316baa73bf894`** — the assigned

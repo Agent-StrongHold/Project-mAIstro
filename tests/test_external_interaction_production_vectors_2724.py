@@ -28,9 +28,23 @@ What this deliberately does **not** do:
   (``packages/maistro-server/src/maistro_server/api/interactions.py``), and the
   invite store wired at startup is process-local
   (``packages/maistro-server/src/maistro_server/main.py``) — own the
-  ``restart``/``race``/``weak_factor`` vectors. Those are listed in
+  ``restart``/``weak_factor`` vectors, together with the half of ``race`` that
+  needs *two* processes sharing durable state. The blocked vectors are listed in
   :data:`BLOCKED_VECTORS` with the owning slice, and no test here passes because
-  of them. Strict expected-failure impersonation probes below make the known
+  of them. ``race`` is covered for what one shipped process can exhibit: the
+  ``TestAC1RaceBoundary`` nodes deliver one credential concurrently and require
+  exactly one winner, which is the interleaving this door owns. The cross-replica
+  half of that vector stays unproven through this door until a durable store backs
+  it, and is separately exercised on PostgreSQL at the canonical seam in
+  ``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py``;
+  neither that file nor this one is a closure claim. The store the process ships
+  with never suspends inside the door's check-then-act window, and that is a
+  property of the reference store rather than of the routes —
+  ``TestAC1DurableStoreRaceRequirement`` reproduces, as a strict expected failure,
+  what a store that does suspend does to the same one-use credential. That probe
+  exercises the ``InteractionInviteStore`` seam through a double, so it is neither
+  shipped composition nor citable coverage. Strict expected-failure impersonation
+  probes below make the known
   header-only bypass reproducible, but are not in COVERED_VECTORS and cannot
   count as certification evidence. A strict expected-failure reconstruction
   probe also reproduces invite loss; it is not a real process restart. Remaining
@@ -49,9 +63,10 @@ What this deliberately does **not** do:
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
@@ -64,6 +79,8 @@ from maistro.interactions import (
     InMemoryInteractionInviteStore,
     InteractionGatewayError,
     InteractionInvite,
+    InteractionInviteStatus,
+    InteractionSettlement,
 )
 from maistro_server.api.interactions import configure_gateway
 from maistro_server.main import app
@@ -106,7 +123,13 @@ HARNESS = _load_harness()
 #: against ``REQUIRED_COVERAGE`` so the table cannot drift from the harness or
 #: from its own tests.
 COVERED_VECTORS: dict[str, tuple[str, ...]] = {
-    "AC1": ("no_account_required", "replay", "revoked_link", "forwarded_link"),
+    "AC1": (
+        "no_account_required",
+        "replay",
+        "race",
+        "revoked_link",
+        "forwarded_link",
+    ),
     "AC2": (
         "cross_tenant",
         "payload_change",
@@ -131,11 +154,6 @@ BLOCKED_VECTORS: dict[str, str] = {
         "requires the durable invite store behind the InteractionInviteStore seam "
         "(A8 #2721 canonical settlement, multi-replica proof in #2724); "
         "main.py wires the process-local reference implementation"
-    ),
-    "race": (
-        "requires two replicas sharing durable state (A8 #2721 canonical "
-        "settlement, proven by this issue's multi-replica run); a single process "
-        "cannot exhibit the interleaving this vector names"
     ),
     "weak_factor": (
         "requires A3 (#2712) assurance policy enforcement and A2 (#2706) verified "
@@ -456,6 +474,271 @@ class TestAC1NoAccountRequired:
             json={"data": {"approved": True}},
         )
         assert settle_forwarded.status_code == 404
+
+
+class TestAC1RaceBoundary:
+    """AC1: concurrent delivery of one credential settles it exactly once.
+
+    These nodes drive the shipped door with simultaneous requests against the same
+    invite, which is the interleaving one shipped process can actually exhibit.
+    They deliberately do not stand in for two replicas sharing durable state: that
+    half of the vector is exercised on PostgreSQL at the canonical seam in
+    ``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py``,
+    and cannot be proven through this door while startup wires a process-local
+    store (A8 #2721). What they do prove is the door's own promise — one use
+    granted, every other offer answered as a forgery.
+    """
+
+    @staticmethod
+    async def _offers(
+        client: httpx.AsyncClient,
+        token: str,
+        count: int,
+    ) -> list[httpx.Response]:
+        """Fire ``count`` simultaneous settle offers, each carrying its own payload.
+
+        Distinct payloads are the point: identical bodies would let a torn write or
+        a duplicated record pass unnoticed, because there would be nothing to tell
+        one settlement from another.
+        """
+
+        async def deliver(offer: int) -> httpx.Response:
+            return await client.post(
+                SETTLE_PATH,
+                params={"token": token},
+                headers=_csrf_headers(),
+                json={"data": {"approved": offer}},
+            )
+
+        return list(await asyncio.gather(*(deliver(offer) for offer in range(count))))
+
+    async def test_concurrent_settles_race_a_one_use_token_to_a_single_winner(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+    ) -> None:
+        """Eight simultaneous offers against a one-use token buy one settlement.
+
+        The losers get the forgery answer. A refusal that distinguished "you were
+        too late" from "that token is unknown" would turn concurrent delivery into
+        a live oracle for whether somebody else just spent the invite.
+        """
+        invite = await _mint(shipped_gateway)
+        responses = await self._offers(client, invite.token, 8)
+
+        winners = [response for response in responses if response.status_code == 201]
+        assert len(winners) == 1, [response.status_code for response in responses]
+
+        for loser in (response for response in responses if response is not winners[0]):
+            assert loser.status_code == 404, loser.status_code
+            assert _refusal_message(loser) == NOT_FOUND_DETAIL
+            assert not _leaks(loser.text, invite.token, INTERACTION, WORKSPACE)
+
+        store = _audit_store(shipped_gateway)
+        settlements = store.settlements
+        assert len(settlements) == 1, [settlement.payload for settlement in settlements]
+        recorded = settlements[0]
+        assert recorded.payload in [{"approved": offer} for offer in range(8)], (
+            "exactly one whole offer may survive the race, never a mixture of two"
+        )
+        assert recorded.settlement_id == winners[0].json()["settlement_id"]
+        assert recorded.invite_id == invite.invite_id
+        assert recorded.interaction_id == INTERACTION
+
+        settled = await store.get_by_id(invite.invite_id)
+        assert settled.status is InteractionInviteStatus.SETTLED
+        assert settled.uses == 1
+
+        after = await client.get(
+            VIEW_PATH, params={"token": invite.token}, headers=_identity_headers()
+        )
+        assert after.status_code == 404
+        assert _refusal_message(after) == NOT_FOUND_DETAIL
+
+    async def test_concurrent_settles_race_never_extends_an_invite_past_its_max_uses(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+    ) -> None:
+        """Ten simultaneous offers against a three-use invite grant three settlements.
+
+        The use budget is what keeps a scoped invitation from becoming a shared
+        credential, so it has to hold under concurrency and not only in the
+        sequential replay case.
+        """
+        invite = await _mint(shipped_gateway, max_uses=3)
+        responses = await self._offers(client, invite.token, 10)
+
+        winners = [response for response in responses if response.status_code == 201]
+        assert len(winners) == 3, [response.status_code for response in responses]
+        granted = {response.json()["settlement_id"] for response in winners}
+        assert len(granted) == 3, "each accepted offer must be its own settlement"
+        assert all(response.json()["interaction_id"] == INTERACTION for response in winners)
+
+        for loser in (response for response in responses if response.status_code != 201):
+            assert loser.status_code == 404, loser.status_code
+            assert _refusal_message(loser) == NOT_FOUND_DETAIL
+
+        store = _audit_store(shipped_gateway)
+        settlements = store.settlements
+        assert len(settlements) == 3, [settlement.payload for settlement in settlements]
+        assert {settlement.settlement_id for settlement in settlements} == granted
+        assert len({settlement.payload["approved"] for settlement in settlements}) == 3, (
+            "three distinct offers survived, not one offer recorded three times"
+        )
+
+        settled = await store.get_by_id(invite.invite_id)
+        assert settled.status is InteractionInviteStatus.SETTLED
+        assert settled.uses == 3
+
+        extra = await client.post(
+            SETTLE_PATH,
+            params={"token": invite.token},
+            headers=_csrf_headers(),
+            json={"data": {"approved": "late"}},
+        )
+        assert extra.status_code == 404
+        assert len(_audit_store(shipped_gateway).settlements) == 3
+
+
+class _DurableStoreDoubleSpend(AssertionError):
+    """A one-use invite settled more than once because concurrent offers were all
+    admitted while the store was still inside the door's check-then-act window."""
+
+
+class _SuspendingInviteStore:
+    """Wrap the reference store so every call yields to the event loop first.
+
+    This is a probe of the ``InteractionInviteStore`` seam, not a fourth store and
+    not shipped composition: it changes exactly one property of the reference
+    implementation — that a call performs work across an ``await`` — which is what
+    distinguishes it from anything that talks to a database, a disk or another
+    process. The point of the class is that the door's single-winner answer above
+    is not produced by the routes: ``external_settle`` resolves the token, then
+    settles it, and ``ExternalInteractionGateway.settle`` checks the use budget and
+    then writes the new count (``maistro/interactions/gateway.py``, and the store
+    contract's own "the gateway is responsible for checking ``uses < max_uses``
+    before calling" in ``maistro/interactions/store.py``). Any store that suspends
+    between those two awaits widens that window to every concurrent request.
+    """
+
+    def __init__(self, inner: InMemoryInteractionInviteStore) -> None:
+        self._inner = inner
+
+    async def create(self, invite: InteractionInvite) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.create(invite)
+
+    async def get_by_token(self, token: str) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.get_by_token(token)
+
+    async def get_by_id(self, invite_id: str) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.get_by_id(invite_id)
+
+    async def revoke(self, invite_id: str) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.revoke(invite_id)
+
+    async def record_use(self, invite_id: str) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.record_use(invite_id)
+
+    async def mark_settled(self, invite_id: str) -> InteractionInvite:
+        await asyncio.sleep(0)
+        return await self._inner.mark_settled(invite_id)
+
+    async def record_settlement(self, settlement: InteractionSettlement) -> None:
+        await asyncio.sleep(0)
+        await self._inner.record_settlement(settlement)
+
+    async def list_invites_for_workspace(self, workspace_id: str) -> Sequence[InteractionInvite]:
+        await asyncio.sleep(0)
+        return await self._inner.list_invites_for_workspace(workspace_id)
+
+
+class TestAC1DurableStoreRaceRequirement:
+    """The residual half of the ``race`` vector, as an executable requirement for A8.
+
+    Not certification evidence in either direction: the store here is a probe of a
+    seam, so this node can neither cover the vector nor be cited for it. It exists
+    because the passing ``TestAC1RaceBoundary`` nodes prove the door's answer only
+    for the store the process ships with, and the door itself does not enforce the
+    use budget across the write. A8 (#2721) wiring a durable store through these
+    routes, without a compare-and-set or a lock inside the store, turns the
+    one-use invitation into a credential that settles as many times as requests
+    arrive concurrently. Strict expected failure: the day the window closes, this
+    XPASSes and must be replaced by a real two-replica run against PostgreSQL.
+    """
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=_DurableStoreDoubleSpend,
+        reason="A8 (#2721): the door delegates the use budget to the store, which "
+        "must settle a one-use invite once even when it suspends inside the window",
+    )
+    async def test_concurrent_settles_race_stays_single_winner_on_a_suspending_store(
+        self,
+        client: httpx.AsyncClient,
+    ) -> None:
+        """Eight concurrent offers, one settlement expected, and only one ever granted.
+
+        The observed answer on this seam is eight: the assertion below is the
+        requirement, not the current behavior, which is why the node is annotated.
+        """
+        inner = InMemoryInteractionInviteStore()
+        gateway = ExternalInteractionGateway(_SuspendingInviteStore(inner))
+        configure_gateway(gateway)
+        try:
+            invite = await _mint(gateway)
+            spent = await _mint(gateway, interaction_id="int-already-spent")
+
+            # Controls first: the door does close a sequential replay, and it does
+            # close this token once a settlement has landed. So any extra winner
+            # below is an interleaving artifact, not the door forgetting its rules.
+            sequential = await client.post(
+                SETTLE_PATH,
+                params={"token": spent.token},
+                headers=_csrf_headers(),
+                json={"data": {"approved": True}},
+            )
+            assert sequential.status_code == 201
+            replay = await client.post(
+                SETTLE_PATH,
+                params={"token": spent.token},
+                headers=_csrf_headers(),
+                json={"data": {"approved": False}},
+            )
+            assert replay.status_code == 404
+            assert len(inner.settlements) == 1
+
+            async def deliver(offer: int) -> httpx.Response:
+                return await client.post(
+                    SETTLE_PATH,
+                    params={"token": invite.token},
+                    headers=_csrf_headers(),
+                    json={"data": {"approved": offer}},
+                )
+
+            responses = list(await asyncio.gather(*(deliver(offer) for offer in range(8))))
+            winners = [response for response in responses if response.status_code == 201]
+            recorded = [s for s in inner.settlements if s.invite_id == invite.invite_id]
+
+            if len(winners) == len(recorded) == 1:
+                # The property holds: nothing left to reproduce.
+                return
+            assert len(winners) > 1 and len(recorded) > 1, (
+                f"the offers and the audit disagree: {[r.status_code for r in responses]} "
+                f"against {len(recorded)} settlements"
+            )
+            raise _DurableStoreDoubleSpend(
+                f"{len(winners)} settlements for one one-use invite: the use budget "
+                "was read before it was written, and every concurrent request saw the "
+                "same remaining use"
+            )
+        finally:
+            configure_gateway(None)
 
 
 class _OutstandingInviteLost(AssertionError):
