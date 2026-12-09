@@ -1,5 +1,26 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `d2807d0d43` (job `22474633dd004edcafd83baef57e84c8`)
+
+Verifier/writer round at the exact lane head with no code changes: the full
+battery was re-executed fresh and reproduced every recorded number — gate
+ADMISSIBLE **9/9** `certified=False` (report exit 0, strict `--gate` **exit 1**),
+four-file pack **314 passed / 4 xfailed** with the xfails exactly the A2/A6
+impersonation pair + A8 reconstruction probe + race requirement, probes
+`--runxfail` **exactly 4 failed** for the recorded behaviors, real-PG replicas
+**12 passed / 0 skipped** at alembic 076, and the `d2807d0d43` fail-loud guard
+proven in both directions (required-no-DSN **12 errors/exit 1**, unrequired
+**12 skipped/exit 0**). AC3 set **1074/76/4**, hive hitl/interaction **169**,
+ruff/format + suite inventory + doc-links + merge-markers + backlog +
+test-duplicates + contract-markers pass, `quality/` untouched vs develop.
+The job shipped no driver `check-*.log` files; `origin/develop` re-fetched live
+and unmoved at `47fe63e7` (103 ahead / 0 behind, merge-base = develop tip), so
+the incoming BLOCKED is the standing upstream hold — **not** a sync conflict —
+and the 20:42Z snapshot shows all nine prerequisites open, no A2/A8 PR among
+26, bot markers only. Verdict unchanged: **BLOCKED** on A2 #2706 verified
+identity, A8 #2721 durable invite store, and AC4 hosted CI/UAT evidence.
+Details: [issue-2724-validation-d2807d0d43.md](issue-2724-validation-d2807d0d43.md).
+
 ## Mandatory-PG-leg fail-loud guard, closing this lane's own open reproduction note — `27527b33a7` + increment
 
 **Tested tree: `27527b33a7408ec0ac55fd7df255821e9a42785b` plus this round's
