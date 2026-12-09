@@ -1,5 +1,50 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — full battery re-proven fresh at `6cdf705718`; incoming BLOCKED flag re-diagnosed live as the standing upstream hold, not a sync conflict (job `a94315f5a2eb4430b86df2627ac3c9d8`)
+
+**Re-verified head: `6cdf7057189d11cb9800910ce8d3621894e4eec1`** (the prior round's
+evidence commit over tested candidate `add5d5250a`; docs-only, no product code). Incoming
+worktree clean at the exact assigned head; nothing to salvage. No GitHub mutation; no
+`quality/` ledger, grant or workflow-step edit.
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- `git fetch origin develop`: `origin/develop` **unchanged** at
+  `a221778486f2d5238cb30a357b1626c147922b29`; merge-base equals the develop tip; lane
+  **75 ahead / 0 behind**. Not a develop sync conflict — no merge to make. The hold is
+  the same three items: A2 (#2706) verified identity at the external door, A8 (#2721)
+  durable invite composition, hosted CI/UAT evidence.
+- Driver `check-*.log` files: this job's directory shipped **none**. Nothing was
+  inherited; every decisive check below was executed by this worker at the head above
+  (logs: `/tmp/2724-logs-a94315f5/`).
+- Upstream snapshot (sources captured 2026-12-09T07:50Z): all nine prerequisite issues
+  #2705–#2722 are open; no A2/A8 implementing PR among the 27 open PRs.
+
+### Fresh battery at `6cdf705718` (all `uv run`)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact step, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, certified=False, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 3 xfailed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: `[reveal]` GET `/v1/interactions/external/view` → 200, `[settlement]` POST `/v1/interactions/external/settle` → 201, for a forwarded-token holder sending only the copied contact header; forged-token control stays 404 |
+| `pytest …::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, exactly **1 failed**: outstanding invite 404 after reference-store reconstruction (fresh-invite control 200) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped** (container `maistro-test-2721-pg`, `alembic_version` 076 = tree `076_referral_attribution.py`) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** (plus `tests/interactions`: 1043/76/4; plus `test_interactions_gateway_2719.py`: 1074/76/4) |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7945 files) |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` | pass / pass / pass (21 suites) |
+| `git diff --numstat origin/develop -- quality/` | empty |
+
+Boundary facts re-read verbatim at this head: `EXTERNAL_IDENTITY_HEADER =
+"X-External-Identity"` at `packages/maistro-server/src/maistro_server/api/interactions.py:63`
+with `identity = x_external_identity` at `:361` (view) and `:404` (settle);
+`interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))`
+at `packages/maistro-server/src/maistro_server/main.py:798`; `authenticate_external_principal`
+has one non-test occurrence, its definition at
+`packages/hive-conductor/backend/services/oauth_login.py:632`, and no consumer on the door.
+
 ## Verifier/writer round — full battery re-proven fresh at `add5d5250a`; incoming BLOCKED flag re-diagnosed live as the standing upstream-dependency hold, still not a sync conflict (job `38b9c2aee0bd4fc3b4963ddbfee6e6aa`)
 
 **Re-verified head: `add5d5250ac7c6fb528739bf95253d9c38cfa972`** (the prior round's
