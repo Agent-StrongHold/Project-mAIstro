@@ -1,5 +1,62 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — full battery re-proven fresh at `add5d5250a`; incoming BLOCKED flag re-diagnosed live as the standing upstream-dependency hold, still not a sync conflict (job `38b9c2aee0bd4fc3b4963ddbfee6e6aa`)
+
+**Re-verified head: `add5d5250ac7c6fb528739bf95253d9c38cfa972`** (the prior round's
+strict-xfail reconstruction probe over tested candidate `15fda80a223d1bf0c31c2c556dd2c68fdbe99a55`;
+test-and-docs delta only, no product-code change). Incoming worktree clean at the exact
+assigned head; nothing to salvage. No GitHub mutation; no ledger, grant or workflow edit.
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- The incoming attention flag carried this lane's BLOCKED verdict from job
+  `85b67b0a…` (head `add5d5250a`). Re-diagnosed live: `git fetch origin` shows
+  `origin/develop` **unchanged** at `a221778486f2d5238cb30a357b1626c147922b29`,
+  merge-base equals `origin/develop`, lane **74 ahead / 0 behind** — **not a develop
+  sync conflict**; no merge to make. BLOCKED stands on the same three holds: the A2
+  (#2706) verified-identity boundary, the A8 (#2721) durable invite composition, and
+  hosted CI/UAT evidence.
+- Driver `check-*.log` files: this job's directory shipped **none** at entry. The
+  freshest driver-executed logs live in the prior job directory
+  `/home/dev/maistro/jobs/85b67b0a439a44a792ab3f9511439d08/` (certification preflight
+  ADMISSIBLE 9/9, `--gate` exit 1, impersonation `--runxfail` exactly 2 failed,
+  reconstruction `--runxfail` exactly 1 failed, pack 263 passed/3 xfailed, real-PG
+  12 passed, core HITL 1002/76/4, gateway 31, hive 169, ruff/format/inventory/doc-links/
+  merge-markers pass). None of those claims was assumed true: every decisive check was
+  re-executed fresh by this worker at the exact head above, with identical outcomes.
+- Upstream snapshot (issue updated 2026-12-09T07:09Z, sources captured 07:25–07:26Z):
+  prerequisite lanes #2705–#2722 each reached local handoff/review, but none is merged
+  into `origin/develop`; the boundary facts below were re-read verbatim at this head.
+
+### Fresh battery at `add5d5250a` (all `uv run`; worker logs: `/tmp/2724-logs-38b9c2a/`)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --sha add5d5250a…` (CI-exact step, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, missing=none, certified=False, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** (certified=False — certification, not admissibility, is the hold) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 3 xfailed** (the 3 xfails are the strict impersonation pair + new reconstruction probe) |
+| `pytest …::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed** (`[reveal]` GET 200 / `[settlement]` POST 201 for a forwarded-token holder with only a copied contact header; forged-token anti-vacuity control stays 404 with zero settlements) |
+| `pytest …::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, exactly **1 failed**: outstanding invite 404 after reference-store reconstruction, with original-before and fresh-after 200 controls |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** against real PostgreSQL (container `maistro-test-2721-pg` up, port 5434; DB `alembic_version` 076 = tree head `alembic/versions/076_referral_attribution.py`) |
+| durable_runs + #2405 pin + fail-closed (`-q`) | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7945 files) |
+| `python scripts/check-suite-inventory.py` | pass, 21 suites match; no duplicate evidence |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` | pass / pass |
+| `git diff --numstat a221778486 HEAD -- quality/` | empty — no ledger edits |
+
+Boundary sources re-read verbatim at this head: `identity = x_external_identity` at
+`packages/maistro-server/src/maistro_server/api/interactions.py:361` (view) and `:404`
+(settle) with the `X-External-Identity` header constant at `:63`; process-local
+`configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))` at
+`packages/maistro-server/src/maistro_server/main.py:798`. Referenced ADRs
+081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e, 120326-b51e all exist with
+`status: Accepted` at this head. AC disposition is unchanged from the prior round:
+AC1 UNVERIFIED/blocked, AC2 UNVERIFIED/partial, AC3 locally verified (counts above),
+AC4 UNVERIFIED for hosted CI/UAT, DoD UNVERIFIED/blocked. No tests were added or
+removed this round, so no inventory delta is needed.
+
 ## Current bounded writer result — job `85b67b0a439a44a792ab3f9511439d08`
 
 Starting SHA: `15fda80a223d1bf0c31c2c556dd2c68fdbe99a55`. Clean incoming
