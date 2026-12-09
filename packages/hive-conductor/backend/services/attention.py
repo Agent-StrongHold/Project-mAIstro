@@ -44,6 +44,7 @@ from maistro.graph.durable_runs.hitl import hitl_deadline, settlement_time
 from maistro.graph.nodes.base import PAUSE_AWAITING_HUMAN_APPROVAL, PAUSE_AWAITING_HUMAN_REVIEW
 from services.dag_run_inspection import list_visible_runs
 from services.dag_run_store import MAX_RUNS
+from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
 from services.model_store import JsonStore
 from services.optimizer import DECISION_PENDING, list_proposals
 from services.workspace_authority import hitl_membership_mutation_lock, is_member
@@ -218,18 +219,30 @@ def _human_item(
     elif deadline is not None and deadline - now <= horizon:
         time_sensitive = True
         reason = f"Answer due by {deadline.isoformat()}; {base}"
+    # Interaction-management evidence (#2722): the pause's own metadata is the
+    # only source. A reviewer binding or delivery block the canonical pause
+    # carries is disclosed; anything else stays absent rather than invented,
+    # so Attention keeps reporting exactly what the durable state says.
+    evidence: dict[str, Any] = {
+        "paused_reason": paused_reason or None,
+        "deadline": deadline.isoformat() if deadline else None,
+        "paused_at": pending.paused_at,
+        "payload": pending.payload,
+    }
+    recipient = _reviewer_binding(pending.payload)
+    if recipient is not None:
+        evidence["recipient"] = recipient
+    delivery = _delivery_of(pending.payload)
+    if delivery is not None:
+        evidence["delivery"] = delivery
+        evidence["delivery_status"] = _delivery_status(delivery)
     return _Item(
         source_kind="hitl_node_run",
         source_id=f"{pending.run_id}/{pending.node_id}",
         workspace_id=record.run.workspace_id,
         attention_class="time_sensitive" if time_sensitive else "queued",
         reason=reason,
-        evidence={
-            "paused_reason": paused_reason or None,
-            "deadline": deadline.isoformat() if deadline else None,
-            "paused_at": pending.paused_at,
-            "payload": pending.payload,
-        },
+        evidence=evidence,
         answer_href=answer_href,
         deadline=deadline,
     )

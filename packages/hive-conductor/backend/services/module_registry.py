@@ -221,6 +221,43 @@ GOVERNED_SEAMS: dict[str, GovernedSeam] = {
         handler="routes.capabilities:resolve_approval",
         authority="approvals.resolve plus the action-specific approval policy",
     ),
+    "hitl.answer": GovernedSeam(
+        method="POST",
+        path="/v1/hitl/{run_id}/{node_id}/answer",
+        handler="routes.hitl:answer_human_work",
+        authority=(
+            "the canonical HITL door re-decides every answer: Project hitl.answer "
+            "authority, the pause receipt, and the durable store's answerable fence"
+        ),
+    ),
+    "hitl.cancel": GovernedSeam(
+        method="POST",
+        path="/v1/hitl/{run_id}/{node_id}/cancel",
+        handler="routes.hitl:cancel_human_work",
+        authority=(
+            "the canonical HITL door re-decides every cancellation: Project "
+            "hitl.cancel authority plus live membership inside the store write"
+        ),
+    ),
+    "hitl.reassign": GovernedSeam(
+        method="POST",
+        path="/v1/hitl/{run_id}/{node_id}/reassign",
+        handler="routes.hitl:reassign_human_work",
+        authority=(
+            "the canonical HITL door re-decides every reassignment: Project "
+            "hitl.cancel authority plus live membership; the store's rebind "
+            "revokes the stale reviewer in the same durable write"
+        ),
+    ),
+    "interactions.remind": GovernedSeam(
+        method="POST",
+        path="/v1/workspaces/{workspace_id}/interactions/{run_id}/{node_id}/remind",
+        handler="routes.interactions:remind_workspace_interaction",
+        authority=(
+            "the interactions door re-decides every reminder: Workspace membership, "
+            "Project hitl.inspect authority, and a fresh canonical pending re-read"
+        ),
+    ),
 }
 
 
@@ -1172,6 +1209,64 @@ def _first_party_descriptors() -> list[dict[str, Any]]:
                     "capability": {"slot": "approval", "provider": "inbox"},
                     "permission": "approvals.resolve",
                 }
+            ],
+        },
+        {
+            "module_id": "core.interactions",
+            "version": "1.0.0",
+            "title": "Interactions",
+            "description": (
+                "Project-scoped management of pending and answered external interactions, "
+                "projected from the canonical HITL pause state (#2722)."
+            ),
+            "representations": [
+                {
+                    "representation_id": "interaction.tracker",
+                    "description": (
+                        "Interaction tracker; references a canonical attention item or the "
+                        "Project's pending interactions. Hosted contextually — there is no "
+                        "interactions nav destination."
+                    ),
+                    "hosts": ("project",),
+                    "region_kind": "attention",
+                    "resource_types": ("attention_item", "run"),
+                }
+            ],
+            "actions": [
+                {
+                    "action_id": "answer_interaction",
+                    "description": "Answer one pending interaction through the canonical HITL answer door.",
+                    "service": {"seam": "hitl.answer"},
+                    "permission": "dags.write",
+                    "resource_type": "run",
+                },
+                {
+                    "action_id": "remind_interaction",
+                    "description": (
+                        "Request one idempotent reminder for a pending interaction through the "
+                        "interactions door."
+                    ),
+                    "service": {"seam": "interactions.remind"},
+                    "permission": "dags.write",
+                    "resource_type": "attention_item",
+                },
+                {
+                    "action_id": "reassign_interaction",
+                    "description": (
+                        "Rebind a pending interaction to a new reviewer; the store's rebind "
+                        "revokes the stale reviewer binding."
+                    ),
+                    "service": {"seam": "hitl.reassign"},
+                    "permission": "dags.write",
+                    "resource_type": "run",
+                },
+                {
+                    "action_id": "cancel_interaction",
+                    "description": "Cancel a pending interaction through the canonical HITL cancel door.",
+                    "service": {"seam": "hitl.cancel"},
+                    "permission": "dags.write",
+                    "resource_type": "run",
+                },
             ],
         },
     ]
