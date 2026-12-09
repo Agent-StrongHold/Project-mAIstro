@@ -621,6 +621,20 @@ FORBIDDEN_EVIDENCE_CLASSES: frozenset[str] = frozenset(
     }
 )
 
+#: How a closure claim's ``candidate_sha`` relates to the tree under test, as the
+#: ``history`` probe given to :func:`verify_ledger` reports it. AC4 is "publish
+#: the exact SHA", and the report's own ``sha`` is wherever the gate happens to
+#: run, so a claim is only about *this* candidate when the SHA it names is this
+#: tree or one of its ancestors. The probe is a required argument, never a
+#: default: a caller that cannot answer must not be able to certify anything.
+CANDIDATE_TREE = "tree"
+CANDIDATE_ANCESTOR = "ancestor"
+CANDIDATE_UNRESOLVED = "unresolved"
+CANDIDATE_UNRELATED = "unrelated"
+CANDIDATE_RELATIONS: frozenset[str] = frozenset(
+    {CANDIDATE_TREE, CANDIDATE_ANCESTOR, CANDIDATE_UNRESOLVED, CANDIDATE_UNRELATED}
+)
+
 #: The attack and lifecycle vectors #2724 names, per criterion. A claim that does
 #: not put an existing test node behind each vector has not tested the criterion;
 #: this is what turns "adversarial security tested" into something checkable.
@@ -870,16 +884,51 @@ def _not_ready_problems(ledger: Ledger, report: CertificationReport) -> list[str
     return problems
 
 
+def _candidate_history_problems(
+    candidate_sha: str,
+    tree_sha: str,
+    history: Callable[[str, str], str],
+) -> list[str]:
+    """Refuse a tested SHA that is not this tree or in its history.
+
+    The ledger commit can never be the tested commit (it records the result), so
+    the honest relation is always "ancestor": the claim names the commit the
+    battery ran on, and the gate runs on its descendant. A hex string that is not
+    a commit here (``a`` * 40 used to certify), or one from a branch this tree
+    does not descend from, is not evidence about this candidate at all.
+    """
+    relation = history(candidate_sha, tree_sha)
+    if relation in (CANDIDATE_TREE, CANDIDATE_ANCESTOR):
+        return []
+    if relation == CANDIDATE_UNRESOLVED:
+        return [
+            f"candidate_sha {candidate_sha!r} is not a commit in this repository; "
+            "exit_ready must name the tree the battery actually ran on"
+        ]
+    if relation == CANDIDATE_UNRELATED:
+        return [
+            f"candidate_sha {candidate_sha!r} is neither the tree under test ({tree_sha}) "
+            "nor one of its ancestors; a claim cannot certify another branch's tree"
+        ]
+    return [
+        f"candidate_sha {candidate_sha!r}: history probe answered {relation!r}, "
+        f"not one of {', '.join(sorted(CANDIDATE_RELATIONS))}"
+    ]
+
+
 def _exit_ready_problems(
     ledger: Ledger,
     report: CertificationReport,
     *,
     exists: Callable[[str], bool],
     read: Callable[[str], str],
+    history: Callable[[str, str], str],
 ) -> list[str]:
     problems: list[str] = []
     if not _is_sha(ledger.candidate_sha):
         problems.append(f"exit_ready needs a hex candidate_sha, got {ledger.candidate_sha!r}")
+    else:
+        problems.extend(_candidate_history_problems(ledger.candidate_sha, report.sha, history))
     if not report.admissible:
         problems.append(
             "exit_ready claims certification while prerequisites are missing: "
@@ -901,18 +950,24 @@ def verify_ledger(
     *,
     exists: Callable[[str], bool],
     read: Callable[[str], str],
+    history: Callable[[str, str], str],
 ) -> list[str]:
     """Every way this ledger can be dishonest, as strings (empty means honest).
 
     While ``exit_ready`` is false the only requirement is that the blocker is
     stated per criterion. Once it is true, each claim is checked against this
-    tree: a real candidate SHA, an allowed evidence class, and an existing test
-    node behind every vector the issue names.
+    tree: a candidate SHA that ``history`` places at this tree or in its past,
+    an allowed evidence class, and an existing test node behind every vector
+    the issue names. ``history(candidate_sha, tree_sha)`` reports one of
+    :data:`CANDIDATE_RELATIONS`; it is required so that a gate run with no way
+    to answer cannot certify, rather than certifying by omission.
     """
     problems = _identity_problems(ledger) + _waiting_problems(ledger)
     if not ledger.exit_ready:
         return problems + _not_ready_problems(ledger, report)
-    return problems + _exit_ready_problems(ledger, report, exists=exists, read=read)
+    return problems + _exit_ready_problems(
+        ledger, report, exists=exists, read=read, history=history
+    )
 
 
 def _claim_problems(criterion_id: str, claim: Mapping[str, Any], candidate_sha: str) -> list[str]:
@@ -1007,6 +1062,11 @@ def render_markdown(report: CertificationReport) -> str:
 __all__ = [
     "ACCEPTANCE_CRITERIA",
     "ALLOWED_EVIDENCE_CLASSES",
+    "CANDIDATE_ANCESTOR",
+    "CANDIDATE_RELATIONS",
+    "CANDIDATE_TREE",
+    "CANDIDATE_UNRELATED",
+    "CANDIDATE_UNRESOLVED",
     "CONTRACT_MARKER",
     "CRITERION_STATUSES",
     "EPIC_ISSUE",

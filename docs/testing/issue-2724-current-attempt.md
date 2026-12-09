@@ -1,5 +1,129 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — closure-claim hole closed: `candidate_sha` must resolve in git as this tree or an ancestor; full battery re-proven fresh at `e2807790b5` (job `5b60b21a930e48b9b4accc7f92879724`)
+
+**Re-verified head: `e2807790b512e5836ed222a0bbb84c4f651a7b1e`** (the prior round's
+ledger-readability commit over `745491130b`; docs-only, no product code). Incoming
+worktree clean at the exact assigned head; nothing to salvage. No GitHub mutation; no
+`quality/` ledger or grant edit (`git diff --numstat origin/develop -- quality/` empty).
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- The previous job (`e39df013af874d5f8c9ea5f4a5e0f686`) died **15 s after start to a
+  provider 429** (weekly usage limit) with zero commands run and a clean tree. The
+  "no artifact" it left behind was a provider death, not a sync conflict and not a
+  discarded change. This job's directory shipped no driver `check-*.log`; every
+  decisive check below was executed by this worker (logs: `/tmp/2724-logs-5b60b21a/`).
+- `git fetch origin develop`: `origin/develop` **unchanged** at
+  `a221778486f2d5238cb30a357b1626c147922b29`; merge-base equals the develop tip; lane
+  **78 ahead / 0 behind** before this commit. No merge to make. The hold is the same
+  three items: A2 (#2706) verified identity at the external door, A8 (#2721) durable
+  invite composition, hosted CI/UAT evidence.
+- Upstream snapshot (sources captured 2026-12-09T08:35Z): all nine prerequisite issues
+  #2705–#2722 are open; no A2/A8 implementing PR among the 27 open PRs.
+- Environment note that matters for anyone re-running this battery: the worktree's
+  root venv does not contain `maistro-server` even after `uv sync --locked
+  --all-extras` (no root dependency pulls it in). The gate reaches it through
+  pytest's `pythonpath` + its own subprocess probe, as designed; a bare
+  `import maistro_server` failing is not evidence of anything.
+
+### Fresh battery at `e2807790b5` (all `uv run`)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact step, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, certified=False, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **276 passed, 3 xfailed** at the incoming head (118 in the certification file) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: `[reveal]` GET `/v1/interactions/external/view` → 200, `[settlement]` POST `/v1/interactions/external/settle` → 201, for a forwarded-token holder sending only the copied contact header (`_UnverifiedContactAccepted`); forged-token control stays 404 |
+| `pytest …::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, exactly **1 failed**: previously usable invite 404 after gateway/store reconstruction while a fresh invite returns 200 (`_OutstandingInviteLost`) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped** (container `maistro-test-2721-pg`, `alembic_version` 076 = tree `alembic/versions/076_referral_attribution.py`) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **1033 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` / `check-reachability.py` | pass / pass / pass / exit 0 |
+| `git diff --numstat origin/develop -- quality/` | empty |
+
+Boundary facts re-read verbatim at this head: `EXTERNAL_IDENTITY_HEADER =
+"X-External-Identity"` at `packages/maistro-server/src/maistro_server/api/interactions.py:63`
+with `identity = x_external_identity` at `:361` (view) and `:404` (settle);
+`interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))`
+at `packages/maistro-server/src/maistro_server/main.py:798`; `authenticate_external_principal`
+has exactly one non-test occurrence, its definition at
+`packages/hive-conductor/backend/services/oauth_login.py:632`, and no consumer on the door.
+
+### Lane-deliverable repair this round (evidence-driven, not cosmetic)
+
+**Second closure-claim hole closed: the gate never resolved `candidate_sha` in git.**
+`verify_ledger` asked only whether `candidate_sha` was 7–40 hex characters, and each
+claim's `sha` only had to equal it. Proven against the unmodified tree, not a scanner:
+
+- a ready ledger naming `"a" * 40` (no commit in any repository), allowed evidence
+  class, non-empty commands and every vector mapped to a real passing non-xfail node
+  made the **real** CLI at `e2807790b5` exit **0** with `--gate` and print verdict
+  **CERTIFIED**; the report attributed it to `HEAD` while every claim carried
+  `shipped-composition-postgres@aaaa…`;
+- reproduced on a full `git archive` export of `e2807790b5` (composition landed 9/9,
+  same routes) so the comparison is apples-to-apples: old gate → exit 0 CERTIFIED;
+- the shipped corpus already relied on it: `_READY_LEDGER` in
+  `tests/test_external_interaction_certification.py` used `"a" * 40` and
+  `test_complete_claim_certifies_the_candidate` asserted `CERTIFIED` on it.
+
+AC4 is "publish the exact SHA"; the CLI docstring already promised to verify the
+claim "against this tree (candidate SHA, …)". Now `verify_ledger` takes a **required**
+`history(candidate_sha, tree_sha)` probe (no default, so no caller certifies by
+omission) answering `tree` / `ancestor` / `unresolved` / `unrelated`; the CLI's
+`git_history` answers it with `git rev-parse --verify --quiet <sha>^{commit}` and
+`git merge-base --is-ancestor` — the primitives the #2557 exit gate already trusts
+for linked commits. Only `tree` or `ancestor` certifies. Re-proven on the real CLI:
+`aaaa…` → exit 1 "is not a commit in this repository"; a dangling parentless commit
+made with `git commit-tree` (object store only, no ref touched) → exit 1 "neither the
+ tree under test … nor one of its ancestors"; `HEAD~1` → exit 0 CERTIFIED. +13 nodes
+(`TestCandidateHistory` 8, `TestLedgerGateRuns::test_gate_run_refuses_a_candidate_outside_this_history`
+2, `TestGitHistoryProbe` 3 against a throwaway repository and this checkout);
+against the pre-fix scripts the 9 model/probe tests fail and the gate-run tests error
+on the absent argument. Inventory note
+`docs/testing/inventory-notes/2724-a10-candidate-sha-history.md` (`tests/: +13`).
+`mypy` on both scripts is clean (it caught a `Callable[[str], str]` annotation slip
+in this change before commit); `shipped_surface_truth.py:136` keeps its pre-existing
+`no-any-return`, outside CI's mypy scope, unchanged from HEAD.
+
+**Operational consequence, recorded rather than hidden** (CLI docstring, ledger
+`_comment`, quality.yml step comment): this repository squash-merges lane PRs and
+deletes their branches (`auto-2722`, `auto-2713` are gone; only unmerged `auto-2719`
+persists among 306 remote heads). The tested commit is therefore always an ancestor
+of the ledger commit, reachable while the branch exists. If the closure PR is
+squash-merged and its branch deleted, `candidate_sha` is unreachable from `develop`
+and the step reds there until the ledger is re-pinned, with a fresh battery run, at
+the merge commit. Merging the closure PR with a merge commit needs no re-pin. This
+is the fail-closed side of the same rule the #2557 gate applies to linked commits.
+
+### Re-run at the final tree (`scripts/`, `tests/`, `docs/`, ledger `_comment` + AC4 note, one workflow comment; no product code)
+
+| Command | Result |
+| --- | --- |
+| four-file pack (as above) | **289 passed, 3 xfailed** (276 + 13 new) |
+| `pytest …::TestUnverifiedContactBoundary --runxfail` / `…::TestInviteReconstructionBoundary --runxfail` | exit **1**, exactly **2 failed** / exit **1**, exactly **1 failed** (reasons unchanged) |
+| core durable_runs + admission pin + fail-closed + gateway (as above) | **1033 passed, 76 skipped, 4 xfailed** |
+| real-PG replicas (as above) | **12 passed, 0 skipped**, `alembic_version` 076 |
+| hive-conductor `-k 'hitl or interaction'` | **169 passed, 5250 deselected** |
+| gate CI-exact / `--require-admissible` / `--gate` with the edited ledger | exit 0 ADMISSIBLE 9/9 certified=False / exit 0 / exit **1** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7947 files) |
+| `check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` / `check-reachability.py` | pass (21 suites) / pass / pass / exit 0 |
+| `git diff --numstat origin/develop -- quality/` | empty |
+
+### Verdict unchanged: BLOCKED, on evidence
+
+Nothing in this round changes what the certification waits on. `exit_ready` stays
+`false`, `candidate_sha` `null`, `claims` `{}`. The two executed negatives still fail
+under `--runxfail` on the shipped composition for the reasons the ledger states
+(A2 #2706 identity boundary, A8 #2721 durable invite store), and hosted CI/UAT
+remain unverifiable from a lane that may not mutate GitHub. Implementing either
+prerequisite here would breach the no-parallel-authority boundary of the DoD.
+Residual risks of the gate itself: the `covers` check is structural by design (it
+cannot prove a node ran or passed — the recorded `command` and hosted evidence must);
+a ready report prints `HEAD` as "Candidate SHA" while claims name the ancestor, which
+is accurate for what was scanned but worth reading carefully.
+
 ## Writer round — full battery re-proven fresh at `6cdf705718`; incoming BLOCKED flag re-diagnosed live as the standing upstream hold, not a sync conflict (job `a94315f5a2eb4430b86df2627ac3c9d8`)
 
 **Re-verified head: `6cdf7057189d11cb9800910ce8d3621894e4eec1`** (the prior round's

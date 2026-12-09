@@ -15,11 +15,23 @@ the ``quality-convergence`` job:
   which prerequisite issue; a ``waiting_on`` row that stops covering an unverified
   criterion fails the step, which is what keeps the blocker from going stale;
 * flipping ``exit_ready`` to ``true`` is a closure claim, and the claim is verified
-  against this tree rather than trusted: an exact candidate SHA, an evidence class in
-  the allowed set (shipped composition with real PostgreSQL, a provider test
-  environment, or a documented live certification), and an existing test node behind
-  every adversarial vector #2724 names. Mock-only, in-memory-store, skipped or
-  isolated-component evidence never certifies a production lifecycle.
+  against this tree rather than trusted: an exact candidate SHA that resolves, in
+  this repository, to the tree under test or one of its ancestors (a hex string
+  that names no commit, or a commit from a branch this tree does not descend
+  from, is refused), an evidence class in the allowed set (shipped composition
+  with real PostgreSQL, a provider test environment, or a documented live
+  certification), and an existing, non-xfail test node behind every adversarial
+  vector #2724 names. Mock-only, in-memory-store, skipped or isolated-component
+  evidence never certifies a production lifecycle.
+
+  The history requirement has one operational consequence, stated here so it is a
+  rule and not a trap: the ledger commit records the result, so the tested commit
+  is always the ledger's ancestor, and it stays reachable for as long as this
+  branch exists. If the closure PR is squash-merged and its branch deleted, the
+  tested SHA is no longer in ``develop``'s history and this step goes red there
+  until the ledger is re-pinned, with a fresh battery run, at the merge commit.
+  Merging the closure PR with a merge commit keeps the ancestry and needs no
+  re-pin.
 
 Other exit modes, for certification rounds rather than CI:
 
@@ -52,6 +64,7 @@ import json
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -62,6 +75,10 @@ if str(SCRIPTS) not in sys.path:
 
 from external_interaction_certification import (  # noqa: E402
     ACCEPTANCE_CRITERIA,
+    CANDIDATE_ANCESTOR,
+    CANDIDATE_TREE,
+    CANDIDATE_UNRELATED,
+    CANDIDATE_UNRESOLVED,
     CertificationReport,
     Ledger,
     SourceFile,
@@ -334,6 +351,49 @@ def _candidate_sha(sha: str | None, repo_root: Path = REPO_ROOT) -> str:
     return completed.stdout.strip() if completed.returncode == 0 else "unknown-sha"
 
 
+def _git(repo_root: Path, *args: str) -> str | None:
+    """``git`` stdout on success, else ``None``; a missing git is an answer of ""no"."""
+    try:
+        completed = subprocess.run(
+            ["git", *args],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=120,
+        )
+    except (OSError, subprocess.SubprocessError):  # pragma: no cover - environment bound
+        return None
+    return completed.stdout.strip() if completed.returncode == 0 else None
+
+
+def git_history(repo_root: Path = REPO_ROOT) -> Callable[[str, str], str]:
+    """The ``history`` probe :func:`verify_ledger` needs, answered by this clone.
+
+    Uses the two primitives the #2557 exit gate already trusts for linked
+    commits: ``rev-parse --verify --quiet <sha>^{commit}`` (does it exist here)
+    and ``merge-base --is-ancestor <candidate> <tree>`` (is it in this tree's
+    past). A tree candidate that is not itself a commit (``--sha real``) cannot
+    anchor any claim, so every candidate is reported as unrelated to it.
+    """
+
+    def relation(candidate: str, tree: str) -> str:
+        commit = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}")
+        if not commit:
+            return CANDIDATE_UNRESOLVED
+        tree_commit = _git(repo_root, "rev-parse", "--verify", "--quiet", f"{tree}^{{commit}}")
+        if not tree_commit:
+            return CANDIDATE_UNRELATED
+        if commit == tree_commit:
+            return CANDIDATE_TREE
+        # ``--is-ancestor`` prints nothing; success is the exit status alone.
+        if _git(repo_root, "merge-base", "--is-ancestor", commit, tree_commit) is not None:
+            return CANDIDATE_ANCESTOR
+        return CANDIDATE_UNRELATED
+
+    return relation
+
+
 def _read_ledger(path: Path) -> tuple[Ledger | None, list[str]]:
     """Load the closure claim; a missing or malformed ledger is a problem, not a crash."""
     if not path.is_file():
@@ -378,6 +438,7 @@ def _ledger_report(
                 report,
                 exists=lambda relative: (repo_root / relative).is_file(),
                 read=lambda relative: _read_file(repo_root / relative),
+                history=git_history(repo_root),
             ),
         ]
     return report, ledger, problems

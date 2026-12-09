@@ -2556,7 +2556,9 @@ jobs:
       # honestly records exit_ready=false the step passes and prints which of the
       # nine epic #2703 prerequisite surfaces the shipped composition still does not
       # reach; `exit_ready: true` is a closure claim that is then verified against
-      # this tree — exact candidate SHA, allowed evidence class, and an existing test
+      # this tree — exact candidate SHA (resolved in git as this tree or one of
+      # its ancestors: a hex string that is no commit, or a commit from another
+      # branch, is refused), allowed evidence class, and an existing test
       # node behind every adversarial vector the issue names. Naming the script here
       # is also what keeps it a root of the reachability import graph instead of new
       # unreachable debt the two-merge authorization rule could not approve in the

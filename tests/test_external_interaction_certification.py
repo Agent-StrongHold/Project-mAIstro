@@ -81,6 +81,7 @@ def fake_cli(cli: ModuleType, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
     monkeypatch.setattr(cli, "resolve_composition", lambda _root=(): ((), []))
     monkeypatch.setattr(cli, "inventory_routes", lambda _root=(): ((), []))
     monkeypatch.setattr(cli, "scan_sources", lambda _root=(): ())
+    monkeypatch.setattr(cli, "git_history", lambda _root=(): _in_history)
     return cli
 
 
@@ -92,6 +93,18 @@ def _contract_file(model: ModuleType, path: str, marker: str) -> object:
     """A file that implements ``marker`` against the A1 interaction contract."""
     body = f"EXTERNAL_INTERACTION_CONTRACT = 'external_interaction'\n# {marker}\n"
     return _source(model, path, body)
+
+
+def _in_history(_candidate: str, _tree: str) -> str:
+    """A ``history`` probe that places every candidate in the tree's past.
+
+    The ledger-contract tests below are about evidence classes, SHAs inside the
+    claims and coverage nodes, not about git, so they answer the one question
+    this probe owns with the relation a honest ledger always has. The probe's
+    own refusals are tested by ``TestCandidateHistory`` and, through real git,
+    by ``TestGitHistoryProbe``.
+    """
+    return "ancestor"
 
 
 def landed_corpus(model: ModuleType) -> tuple[tuple[str, ...], tuple[object, ...]]:
@@ -711,14 +724,22 @@ class TestLedgerContract:
     def test_honest_blocked_ledger_raises_no_problems(self, model):
         ledger = model.load_ledger(self._waiting(model))
         problems = model.verify_ledger(
-            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+            ledger,
+            report_for(model),
+            exists=lambda _path: False,
+            read=lambda _path: "",
+            history=_in_history,
         )
         assert problems == []
 
     def test_silent_blocker_is_a_problem(self, model):
         ledger = model.load_ledger(self._waiting(model, waiting_on=[]))
         problems = model.verify_ledger(
-            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+            ledger,
+            report_for(model),
+            exists=lambda _path: False,
+            read=lambda _path: "",
+            history=_in_history,
         )
         assert any("requires a waiting_on row" in problem for problem in problems)
 
@@ -726,7 +747,11 @@ class TestLedgerContract:
         claim = {"AC1": {"evidence_class": "shipped-composition-postgres", "sha": "a" * 40}}
         ledger = model.load_ledger(self._waiting(model, claims=claim))
         problems = model.verify_ledger(
-            ledger, report_for(model), exists=lambda _path: False, read=lambda _path: ""
+            ledger,
+            report_for(model),
+            exists=lambda _path: False,
+            read=lambda _path: "",
+            history=_in_history,
         )
         assert any("must not carry claims" in problem for problem in problems)
 
@@ -738,6 +763,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _path: False,
             read=lambda _path: "",
+            history=_in_history,
         )
         assert {problem.split(":")[0] for problem in problems} >= {
             criterion.id for criterion in model.ACCEPTANCE_CRITERIA
@@ -762,6 +788,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _path: True,
             read=lambda _path: "",
+            history=_in_history,
         )
         assert any("cannot certify a production lifecycle" in problem for problem in problems)
 
@@ -778,6 +805,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda path: path != "tests/no_such_file.py",
             read=lambda _path: "def unrelated():\n    return 1\n",
+            history=_in_history,
         )
         assert any("cross_tenant" in problem for problem in problems)
 
@@ -792,6 +820,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _path: True,
             read=lambda _path: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert any("is not the candidate" in problem for problem in problems)
 
@@ -819,6 +848,7 @@ class TestLedgerContract:
             report,
             exists=lambda _path: True,
             read=lambda _path: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert problems == []
 
@@ -842,7 +872,11 @@ class TestLedgerContract:
             }
         )
         problems = model.verify_ledger(
-            ledger, report_for(model), exists=lambda _p: False, read=lambda _p: ""
+            ledger,
+            report_for(model),
+            exists=lambda _p: False,
+            read=lambda _p: "",
+            history=_in_history,
         )
         joined = "\n".join(problems)
         assert f"ledger must name #{model.ISSUE}" in joined
@@ -872,6 +906,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
             read=lambda _p: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert any("must record the command" in problem for problem in problems)
 
@@ -896,6 +931,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
             read=lambda _p: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert any("map every required vector" in problem for problem in problems)
 
@@ -917,6 +953,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
             read=lambda _p: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         joined = "\n".join(problems)
         assert "needs a hex candidate_sha" in joined
@@ -943,6 +980,7 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
             read=lambda _p: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert any("is not one of" in problem for problem in problems)
 
@@ -967,8 +1005,82 @@ class TestLedgerContract:
             report_for(model, routes=routes, files=files),
             exists=lambda _p: True,
             read=lambda _p: "def test_vector():\n    assert True\n",
+            history=_in_history,
         )
         assert any("cross_tenant" in problem and "names no test" in problem for problem in problems)
+
+
+class TestCandidateHistory:
+    """AC4 is "publish the exact SHA": a claim is about *this* tree or about nothing.
+
+    Before this class the closure-claim check asked only whether ``candidate_sha``
+    was 7-40 hex characters. Through the wired ``--gate`` run at ``e2807790b5`` a
+    ledger naming ``"a" * 40`` — no commit in any repository — therefore reached
+    ``CERTIFIED``, with the report attributing it to ``HEAD``. The relation the
+    ``history`` probe reports is now part of what a claim must survive.
+    """
+
+    def _ready(self, model: ModuleType, sha: str = "a" * 40) -> object:
+        return model.load_ledger(
+            dict(_READY_LEDGER, candidate_sha=sha, claims=_complete_claims(model, sha))
+        )
+
+    def _verify(self, model: ModuleType, ledger: object, history) -> list[str]:
+        routes, files = landed_corpus(model)
+        return model.verify_ledger(
+            ledger,
+            report_for(model, routes=routes, files=files),
+            exists=lambda _p: True,
+            read=lambda _p: "def test_vector():\n    assert True\n",
+            history=history,
+        )
+
+    def test_vocabulary_is_exactly_the_four_relations(self, model):
+        assert {"tree", "ancestor", "unresolved", "unrelated"} == set(model.CANDIDATE_RELATIONS)
+
+    def test_candidate_that_is_no_commit_cannot_certify(self, model):
+        problems = self._verify(model, self._ready(model), lambda _c, _t: "unresolved")
+        assert any(
+            f"candidate_sha '{'a' * 40}' is not a commit in this repository" in problem
+            for problem in problems
+        ), problems
+
+    def test_candidate_from_a_branch_this_tree_does_not_descend_from_cannot_certify(self, model):
+        problems = self._verify(model, self._ready(model), lambda _c, _t: "unrelated")
+        assert any(
+            f"'{('a' * 40)}' is neither the tree under test" in problem for problem in problems
+        ), problems
+        assert any("cannot certify another branch's tree" in problem for problem in problems)
+
+    @pytest.mark.parametrize("relation", ["tree", "ancestor"])
+    def test_only_this_tree_or_its_past_can_carry_the_claim(self, model, relation):
+        problems = self._verify(model, self._ready(model), lambda _c, _t: relation)
+        assert not any("candidate_sha" in problem for problem in problems), problems
+
+    def test_probe_answer_outside_its_vocabulary_is_refused(self, model):
+        problems = self._verify(model, self._ready(model), lambda _c, _t: "probably")
+        assert any("history probe answered 'probably'" in problem for problem in problems), problems
+
+    def test_probe_is_asked_about_the_claimed_sha_and_the_tree_under_test(self, model):
+        asked: list[tuple[str, str]] = []
+
+        def history(candidate: str, tree: str) -> str:
+            asked.append((candidate, tree))
+            return "ancestor"
+
+        self._verify(model, self._ready(model), history)
+        assert asked == [("a" * 40, "0" * 40)]
+
+    def test_history_is_a_required_answer_not_a_default(self, model):
+        """No probe, no verdict: the signature itself refuses to certify by omission."""
+        routes, files = landed_corpus(model)
+        with pytest.raises(TypeError, match="history"):
+            model.verify_ledger(
+                self._ready(model),
+                report_for(model, routes=routes, files=files),
+                exists=lambda _p: True,
+                read=lambda _p: "def test_vector():\n    assert True\n",
+            )
 
 
 _READY_LEDGER = {
@@ -1251,6 +1363,30 @@ class TestLedgerGateRuns:
         assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 0
         assert json.loads(capsys.readouterr().out)["verdict"] == "CERTIFIED"
 
+    @pytest.mark.parametrize(
+        ("relation", "refusal"),
+        [
+            ("unresolved", "is not a commit in this repository"),
+            ("unrelated", "neither the tree under test"),
+        ],
+    )
+    def test_gate_run_refuses_a_candidate_outside_this_history(
+        self, fake_cli, model, tmp_path, monkeypatch, capsys, relation, refusal
+    ):
+        """The hole closed this round: ``"a" * 40`` used to certify through ``--gate``.
+
+        Everything else about this ledger is the one that certifies above; only
+        the relation of its candidate SHA to the tree changes, and with it the
+        exit code of the step CI runs.
+        """
+        routes, files = landed_corpus(model)
+        monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
+        monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
+        monkeypatch.setattr(fake_cli, "git_history", lambda _root=(): lambda _c, _t: relation)
+        path = self._write(tmp_path, dict(_READY_LEDGER, claims=self._claims(model)))
+        assert fake_cli.main(["--gate", "--ledger", str(path)], repo_root=ROOT) == 1
+        assert refusal in capsys.readouterr().err
+
     def test_claim_citing_an_expected_failure_cannot_certify(
         self, fake_cli, model, tmp_path, monkeypatch, capsys
     ):
@@ -1279,6 +1415,70 @@ class TestLedgerGateRuns:
         payload = dict(_READY_LEDGER, claims=self._claims(model))
         path = self._write(tmp_path, payload)
         assert fake_cli.main(["--json", "--ledger", str(path)], repo_root=ROOT) == 1
+
+
+def _git(repo: Path, *args: str) -> str:
+    """Run ``git`` in a throwaway repository with no dependence on user config."""
+    return subprocess.check_output(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=probe",
+            "-c",
+            "user.email=probe@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            *args,
+        ],
+        text=True,
+        stderr=subprocess.DEVNULL,
+    ).strip()
+
+
+class TestGitHistoryProbe:
+    """The real probe, against a repository built to contain each relation.
+
+    The unit tests above stub the probe; this one proves the stub's vocabulary
+    is what git actually answers, so a refusal in CI means what the tests say it
+    means.
+    """
+
+    @pytest.fixture(scope="module")
+    def repo_history(self, cli, tmp_path_factory):
+        repo = tmp_path_factory.mktemp("history-probe")
+        _git(repo, "init", "-q", "-b", "main")
+        (repo / "f").write_text("base\n", encoding="utf-8")
+        _git(repo, "add", "f")
+        _git(repo, "commit", "-q", "-m", "base")
+        base = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "checkout", "-q", "-b", "side")
+        (repo / "f").write_text("side\n", encoding="utf-8")
+        _git(repo, "commit", "-q", "-am", "side")
+        side = _git(repo, "rev-parse", "HEAD")
+        _git(repo, "checkout", "-q", "main")
+        (repo / "f").write_text("main\n", encoding="utf-8")
+        _git(repo, "commit", "-q", "-am", "main")
+        return cli.git_history(repo), base, side, _git(repo, "rev-parse", "HEAD")
+
+    def test_tree_ancestor_unrelated_and_unresolved_are_told_apart(self, repo_history):
+        relation, base, side, tip = repo_history
+        assert relation(tip, "main") == "tree"
+        assert relation(tip[:7], "main") == "tree", "an abbreviation still resolves"
+        assert relation(base, "main") == "ancestor"
+        assert relation(side, "main") == "unrelated", "a real commit on another branch"
+        assert relation("a" * 40, "main") == "unresolved"
+
+    def test_a_tree_that_is_no_commit_anchors_nothing(self, repo_history):
+        relation, _base, _side, tip = repo_history
+        assert relation(tip, "not-a-commit") == "unrelated"
+        assert relation("a" * 40, "not-a-commit") == "unresolved"
+
+    def test_the_checkout_running_the_gate_can_answer_for_itself(self, cli):
+        relation = cli.git_history(ROOT)
+        assert relation("HEAD", "HEAD") == "tree"
+        assert relation("a" * 40, "HEAD") == "unresolved"
 
 
 class TestEvidenceSourceFailures:
@@ -1402,5 +1602,6 @@ class TestRealRepository:
             report,
             exists=lambda relative: (ROOT / relative).is_file(),
             read=lambda relative: (ROOT / relative).read_text(encoding="utf-8", errors="replace"),
+            history=cli.git_history(ROOT),
         )
         assert problems == []
