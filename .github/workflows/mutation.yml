@@ -190,6 +190,37 @@ on:
       # outside this class (negative control pinned in
       # tests/test_mutation_targets.py).
       - 'docs/**'
+      # Agent context notes under .cursor/context/ are the repository's
+      # documented durable-notes surface (AGENTS.md "Subagent context":
+      # "Put durable notes under .cursor/context/"; 151 tracked files and
+      # 38 develop commits at the time of writing), and campaign repair
+      # rounds routinely leave exactly such a note as a PR's surviving diff.
+      # No mutation-critical source lives there and no .py file is tracked
+      # anywhere under .cursor/, so such a PR never triggered this workflow,
+      # the required-set row that scripts/check-required-checks.py derives
+      # from it has no check-run on the candidate head and gates-ran stays
+      # pending forever. Measured on #2694's head cd2ac6188b (the eslint
+      # 9.39.5 -> 10.16.0 Dependabot bump in
+      # packages/hive-conductor/frontend, reverted as unlandable; its
+      # surviving diff is exactly the note
+      # .cursor/context/cr-2694-eslint10-blocked.md) with the CI-exact
+      # evaluator (check-gates-ran.py --require-complete --base-branch
+      # develop --event-name pull_request --changed-files <measured
+      # 1-file envelope>) against the 84 check-runs captured on the head:
+      # 77/78 required checks present, "Mutation gate (changed critical
+      # lines)" absent -> PENDING (exit 2), with every producer already
+      # completed so no later publisher run could ever flip the verdict (the
+      # same failure mode #2120 fixed for image pins, #2371 for grant
+      # ledgers and inventory notes, #2432 for gate scripts, #2345 for
+      # dev-tool requirements and repair notes, #2450 for Python
+      # lock/manifest metadata, #2442/#2485 for npm metadata and #2568 for
+      # the docs/ tree). The context-notes tree is one class-motivated
+      # surface: it is agent-facing documentation, and the job's changed-
+      # file pathspec stays `-- packages`, so a context-note diff is
+      # zero-overlap by construction; the job still fails closed whenever a
+      # critical file does change. The sibling .cursor/ subtrees (rules/,
+      # agents/, skills/) stay outside this class.
+      - '.cursor/context/**'
   workflow_dispatch:
 
 concurrency:
