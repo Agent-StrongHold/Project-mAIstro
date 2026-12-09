@@ -1,5 +1,93 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — bounded independent validation at `8b3453c0b1` (job `6dd9b1deada8433ab495a3b241463cd1`)
+
+Exact tested SHA: `8b3453c0b1c9b874bded5800927443f38750cd23`.
+This is a documentation-only handoff, not certification or integration approval.
+Initial worktree clean; all existing work preserved. The previous job's
+`result.json` records a normal BLOCKED completion at this starting head, not a
+sync conflict. Local merge-base equals assigned develop base
+`47fe63e702418cf271e00f80511f27ace619173c`; no unmerged changes observed.
+No remote refresh or GitHub mutation performed. No `quality/` changes against
+the assigned base. No tests added or removed, so no inventory delta.
+
+The frozen dispatch snapshot (2026-12-09T13:06:16Z) still lists all nine
+prerequisites open; the latest comments are attempt markers, not provider/UAT
+evidence. No driver `check-*.log` files were supplied in this job directory.
+All commands below were executed independently this round, with outputs in
+that directory's `validation/01-15-*.log` and `validation/outcomes.jsonl`.
+Prior measurements below this section are history, not this round's evidence.
+
+### Production blockers independently reproduced
+
+- `packages/maistro-server/src/maistro_server/api/interactions.py:361,404`
+  assigns `identity = x_external_identity`. With xfails disabled, the existing
+  impersonation probes fail at test line 550: a forwarded-token holder copying
+  the intended contact obtains GET **200** and POST **201**, without a verified
+  identity. Forged-token controls return 404 and make no settlement.
+- `packages/maistro-server/src/maistro_server/main.py:798` installs
+  `ExternalInteractionGateway(InMemoryInteractionInviteStore())`. The existing
+  reconstruction probe fails at test line 490: an outstanding invite returns
+  **404** after replacement while the fresh-invite control returns **200**.
+  This is store reconstruction, **not** a real process restart.
+- The ASGI probes use the shipped app/router/middleware but explicitly install
+  the reference gateway; ASGITransport does not execute startup. Real-PG tests
+  exercise canonical settlement with independent pools, **not** the external
+  HTTP-to-NodeRun continuation. Neither is deployed lifecycle certification.
+
+### Commands and observed outcomes
+
+All commands use `uv run`; paths and selectors are recorded in full below.
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` | exit 0, ADMISSIBLE 9/9, **certified=False** at the exact SHA above |
+| same, `--gate` | exit **1**, refuses certification |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **289 passed, 3 xfailed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, **2 failed**, copied-contact GET 200 / POST 201 |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, **1 failed**, outstanding invite lost |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped** |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | both exit 0, 7949 files formatted |
+| `python scripts/check-suite-inventory.py` | exit 0, 21 suites match, zero duplicate evidence |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` / `python scripts/check-backlog-consistency.py` | each exit 0 |
+
+Additionally, `DOCKER_HOST=unix:///var/run/docker.sock docker exec
+maistro-test-2721-pg psql -U maistro -d maistro_test_2724 -Atc 'select version_num
+from alembic_version'` returned **076**, matching the tree's
+`alembic/versions/076_referral_attribution.py` (log `validation/16-pg-migration.log`).
+
+### Acceptance disposition
+
+- **AC1 — BLOCKED:** local no-account, replay, revoked/expired and changed-contact
+  refusals pass; copied-contact forwarding fails security and reconstruction
+  loses the invite. PG library branch/race/recovery tests pass, but independent
+  branch progress, actual restart and replica races through the deployed door
+  remain **UNVERIFIED**.
+- **AC2 — partial / UNVERIFIED:** local cross-tenant, payload-retargeting,
+  wrong-contact, scanner GET, malicious-shape and CSRF tests pass. This does
+  not prove exact-payload signing or assurance enforcement. Weak-factor
+  enforcement and cancellation through the deployed door remain **UNVERIFIED**;
+  header-only impersonation is an executed security failure.
+- **AC3 — locally proven for the selected regression suites:** core, server
+  and Hive results above; skips/xfails retained, no hosted CI claim.
+- **AC4 — partial:** exact SHA and commands published here; hosted candidate
+  CI and deployed email → Entra/Google → scoped UI → policy signing → graph
+  continuation UAT remain **UNVERIFIED**. No new such evidence supplied.
+- **DoD — not met:** strict gate exit 1, ledger remains `exit_ready=false` with
+  empty claims. Re-read accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72,
+  090726-9a4e and 120326-b51e preserve canonical settlement/identity authority.
+  ADR-120826-b7f4 is Proposed, not overriding authority. Implementing A2/A8
+  here would expand the certification slice, so no replacement authority added.
+
+Progress: checked 1 issue; done 0 certifications; skipped 0; unexpected command
+errors 0. **BLOCKED** on verified identity (#2706), durable invite/continuation
+composition (#2721), and deployed provider/CI/UAT evidence. Existing strict
+xfails are reproducible blocker evidence, not passing acceptance coverage.
+Retry only when prerequisites or deployed evidence materially change.
+
 ## Writer round — full battery re-executed fresh at `f8c0265551` (job `da4dcf1272f54e8ea237c9d82b01afe7`)
 
 **Exact tested SHA: `f8c0265551e986a69480401071ec8c4fd296b7d6`** (the prior
