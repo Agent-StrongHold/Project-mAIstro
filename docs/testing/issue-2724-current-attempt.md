@@ -1,5 +1,83 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff — supplied-base sync and scoped evidence-node repair (job `e75efdce3a2f4fb1a4bd33f31e185fd7`)
+
+**Tested code candidate: `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`.**
+The following handoff is a docs-only follow-up to that candidate. Earlier rounds
+below are historical, not current verification. The assigned worktree was clean
+at `3b4ca6b5fe591390ee1b0390b30ad625cb0be486`; all prior work is preserved.
+No driver `check-*.log` existed at entry. Fresh execution logs are in
+`/home/dev/maistro/jobs/e75efdce3a2f4fb1a4bd33f31e185fd7/check-*.log`.
+No remote enumeration, push, PR mutation or issue closure was performed.
+
+### Changes and reconciliation
+
+- Merged the **exact supplied base** `a221778486f2d5238cb30a357b1626c147922b29`
+  locally as `33a67b98a05aa9664bf8b76dd022a00181a61c65`, without conflicts.
+  This imports the existing A9 implementation, not a competing A10 management
+  surface. Preflight now finds **9/9**, so the earlier missing-A9 blocker is
+  resolved in this worktree; that does not establish production certification.
+- Reproduced a concrete certification-tool defect: the real shipped
+  `TestAC3InternalHitlBoundary::test_internal_hitl_regression_stays_out_of_reach_of_the_external_door`
+  reference was rejected, while a file-only reference was accepted. The regex
+  also accepted comments, strings, helpers and methods at the wrong scope.
+  `scripts/external_interaction_certification.py` now resolves Python definitions
+  through the AST, without importing tests. Corrected the CLI fixture's node ID.
+- Added **15 tests**, with `inventory-delta: tests/: +15` in
+  `docs/testing/inventory-notes/2724-a10-scoped-evidence-nodes.md`. Before repair:
+  **12 failed / 3 passed**; after repair all 15 pass. Static definition checks
+  do not establish parameter collection, actual execution or passing behavior.
+- Accepted ADR-082826-d9f5 (canonical Run-store projection) and
+  ADR-083026-6c72 (canonical deadline/cancel settlement) remain controlling.
+  ADR-120826-b7f4 is Proposed, not an accepted override. No scheduler, identity,
+  authorization or execution authority was introduced. No manual quality-ledger,
+  grant or certification-ledger edits; `git diff --numstat a221778486 HEAD -- quality/`
+  is empty. The supplied base's own surface classifications remain inherited.
+
+### Fresh validation at the tested code candidate
+
+All commands below used `uv run`; pytest paths were scoped, not a full-tree run.
+
+| Command / suite | Result |
+| --- | --- |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -x -q` | **263 passed, 2 xfailed**; xfails are not passing security evidence |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -k impersonate --runxfail -q` | **exit 1; 2 failed**: copied-recipient header reveals HTTP **200** and settles HTTP **201** through the shipped app |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | **1002 passed, 76 skipped, 4 xfailed**; skips/xfails excluded from evidence |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q` | **169 passed, 5250 deselected**; includes the supplied A9 management slice |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | **31 passed** |
+| `MAISTRO_TEST_PG_DSN=<local scratch DB> MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs` | **12 passed, zero skipped**, real PostgreSQL on `maistro-test-2721-pg`, port 5434, database `maistro_test_2724`; independently pooled replicas, not the public HTTP lifecycle |
+| `python scripts/check-external-interaction-certification.py` (CI-exact) / `--require-admissible` / `--gate` | **0 / 0 / 1**; **ADMISSIBLE**, 9/9, `certified=False`; honest non-closure passes CI, strict certification does not |
+| `ruff check .` / `ruff format --check .` | **pass / pass** |
+| `python scripts/check-suite-inventory.py` | **pass**, 21 suites; `tests/` 7478, no duplicate evidence |
+| `python scripts/check-reachability.py` | **pass**, 1613 production modules, 75 existing unreachable |
+| `python scripts/check-shipped-surface-truth.py` / `check-principal-identity.py` / `check-route-permissions.py` | **pass / pass / pass** (CI-exact no-argument forms) |
+
+### AC-by-AC disposition and remaining work
+
+- **AC1 — UNMET.** No-account/replay/revoked/expired and wrong-contact refusals
+  execute in the HTTP vectors, but forwarded-link impersonation is **disproven**
+  by the two fresh failures above. Independent branches, restart/race and real
+  continuation have library-PG evidence only; deployed end-to-end proof is
+  **UNVERIFIED**. `maistro_server/main.py:798` still composes a process-local
+  `InMemoryInteractionInviteStore`.
+- **AC2 — PARTIAL / UNMET.** Cross-tenant, payload-redirection, wrong-identity,
+  scanner-GET and malicious-input cases execute in the shipped-app vector pack.
+  `maistro_server/api/interactions.py:361-370,404-413` still forwards a caller's
+  unverified contact header directly to the gateway. Provider-verified identity,
+  weak-factor/signing enforcement and cancellation through the full deployed
+  email-to-graph path remain **UNVERIFIED**, not inferred from source markers or
+  the real-PG settlement seam.
+- **AC3 — VERIFIED for the executed internal regression suites:** 1002 core,
+  169 Hive and 31 server tests pass at the exact code SHA above.
+- **AC4 — PARTIAL:** exact SHA and local executable evidence published here;
+  hosted CI/UAT, deployed email, Entra/Google test environments and live signing
+  are **UNVERIFIED**. No live certification is claimed.
+- **DoD — BLOCKED:** A9 is present locally, but route/source admissibility cannot
+  certify the public identity boundary or replace durable invitation and full
+  deployed lifecycle evidence. Repair the existing identity/durability
+  composition in its owning slices, then certify with provider/PG E2E evidence.
+  The scoped-reference repair is complete; the issue as a whole is not.
+
 ## Writer handoff (job `5076842c8266451abac9b25e271f6b12`): ninth independent re-verification at the unchanged candidate; BLOCKED stands; PR #2742 (A2 boundary fix) closed unmerged upstream
 
 Frozen scope: issue #2724 and its existing certification artifacts only. Incoming
