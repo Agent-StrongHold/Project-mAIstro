@@ -1,5 +1,46 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff — full battery re-executed fresh at `0bc1756f50`; incoming BLOCKED flag re-diagnosed live as the standing upstream-dependency hold, still not a sync conflict (job `dda5436ec3eb40a9aeee56ec83c73668`)
+
+**Re-verified head: `0bc1756f5091e1180d203cf9566c0db3a129e82a`** (the prior round's
+docs commit over tested candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no
+product-code delta). Incoming worktree clean at the exact assigned head; nothing
+to salvage. This round's job directory again shipped **no** driver `check-*.log`
+files, so every decisive check was re-executed fresh by this worker at this head.
+Itemized log: `docs/testing/issue-2724-validation-0bc1756f50.md`.
+
+### Previous-block resolution (unchanged diagnosis, re-proven live)
+
+- `git fetch origin`: `origin/develop` **unchanged** at
+  `a221778486f2d5238cb30a357b1626c147922b29`, merge-base equals `origin/develop`,
+  lane **72 ahead / 0 behind** — **not a develop sync conflict**; no merge to make.
+- 06:33Z dispatch snapshot: all nine prerequisite issues (#2705, #2706, #2707,
+  #2712, #2713, #2719, #2720, #2721, #2722) still **open**; none of the 27 open
+  PRs implements A2 (#2706) or A8 (#2721). Hosted CI/UAT and deployed-provider
+  evidence remain unreachable from this lane. BLOCKED stands on the same three
+  holds as the prior round.
+
+### Fresh battery at `0bc1756f50`
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, missing=none, certified=False, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 2 xfailed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py --runxfail -q` | exit **1**, exactly **2 failed** (`[reveal]`/`[settlement]` forwarded-impersonation nodes; forged-token control 404, zero settlements) |
+| real-PG `test_pg_external_settlement_replicas.py` (MAISTRO_REQUIRE_PG_LEGS=1, container `maistro-test-2721-pg`, port 5434, DB `maistro_test_2724`) | **12 passed, zero skipped**; DB `alembic_version` 076 = tree head `alembic/versions/076_referral_attribution.py` |
+| durable_runs + #2405 pin + fail-closed | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7943 files) |
+| `python scripts/check-suite-inventory.py` (ci.yml:787) | pass, 21 suites match |
+| `python scripts/check-doc-links.py` (quality.yml:1421) / `python scripts/check-merge-markers.py` (ci.yml:105) | pass / pass |
+| `git diff --numstat a221778486 HEAD -- quality/` | empty — no ledger edits |
+
+Boundary sources re-read verbatim at this head: `X-External-Identity` trust at
+`interactions.py:63` with `identity = x_external_identity` at `:361`/`:404`;
+process-local `InMemoryInteractionInviteStore` at `main.py:798`.
+
 ## Writer handoff — full battery re-executed fresh at `b9146e7c`; incoming BLOCKED flag re-diagnosed as the standing upstream-dependency hold (not a sync conflict); BLOCKED unchanged on the A2 identity boundary, the in-memory invite store and hosted evidence (job `c9242f4a0a9f4e4ba11d9c7ea105af94`)
 
 **Re-verified head: `b9146e7c779fd92730698d1661275132049d83ac`** (the prior round's own docs
