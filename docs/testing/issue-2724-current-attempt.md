@@ -59,6 +59,17 @@ a shape a future claim cannot cite, and no blocked vector gains a citable node.
   `identity = x_external_identity`, and
   `packages/maistro-server/src/maistro_server/main.py:798` composes
   `InMemoryInteractionInviteStore`.
+- Re-run at the commit this round produced (`fa26608a50`), not only at its parent:
+  `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724
+  MAISTRO_REQUIRE_PG_LEGS=1 uv run pytest
+  packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs`
+  **12 passed, 0 skipped** on container `maistro-test-2721-pg` (queried alembic
+  revision **076**, matching the tree's `alembic/versions/076_referral_attribution.py`),
+  and `uv run pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py
+  -q` **31 passed**. The core durable/HITL pack (1002 passed / 76 skipped / 4 xfailed at
+  recent candidates) and the hive-conductor `hitl or interaction` selection (169) were
+  not re-run: this round changes no file under `packages/`, so those suites execute
+  byte-identical product code.
 - Gates: `check-suite-inventory.py` **ok, 21 suites** (delta recorded in its own note),
   `check-doc-links.py`, `check-merge-markers.py`, `check-backlog-consistency.py`,
   `check-test-duplicates.py` all exit **0**; `ruff check .` and
