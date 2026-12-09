@@ -28,10 +28,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse
 from middleware.auth import resolve_principal
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from services import interaction_invitations as invitations
 from services.authorization import principal_has_permission
 from services.hitl_authorization import (
     HITL_ANSWER,
@@ -89,6 +90,15 @@ _RESERVED_ANSWER_KEY = "_pause"
 #: execution state through them.
 _APPROVAL_CONTROL_KEYS = frozenset({"expected_approval_request_id"})
 
+#: Applied to every response that carries a usable invitation token (#2713):
+#: a one-time credential must never be cached by a shared proxy or leaked
+#: onward through a ``Referer`` header.
+_ONE_TIME_CREDENTIAL_HEADERS = {
+    "Cache-Control": "no-store",
+    "Pragma": "no-cache",
+    "Referrer-Policy": "no-referrer",
+}
+
 
 class PendingHumanWork(BaseModel):
     """One node waiting on a person."""
@@ -118,6 +128,23 @@ class HumanAnswer(BaseModel):
 
     approved: StrictBool | None = None
     expected_approval_request_id: str | None = None
+
+
+class InvitationIssueRequest(BaseModel):
+    """Who a one-time interaction invitation is issued to (#2713).
+
+    ``provider``/``subject`` name the recipient's *verified* stable identity
+    (an Entra tenant / Google issuer provider and its immutable subject), not
+    an email address. ``delivery_contact`` is where A5 delivers the link; it
+    is never consulted for authorization.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    provider: str = Field(min_length=1, max_length=64)
+    subject: str = Field(min_length=1, max_length=512)
+    delivery_contact: str | None = Field(default=None, max_length=320)
+    ttl_seconds: int | None = None
 
 
 def _store() -> Any:
@@ -1053,4 +1080,223 @@ async def answer_human_work(
         "node_id": node_id,
         "run_status": updated.run.status.value,
         "still_pending": [item.node_id for item in _pending_items(updated)],
+    }
+
+
+# --- One-time external interaction invitations (#2713, epic #2703 A4) -------
+#
+# The invitee's own door (preview/redeem) lives in `routes/interaction_access`
+# because it must be reachable by a verified external principal that holds no
+# `dags.write`. Everything here is the *issuer's* side: an operator with the
+# authority to answer this node decides who may answer it, and can revoke or
+# reissue that delegation. Invitation state is its own one-namespace ledger;
+# settling the NodeRun still happens only through `submit_hitl_answer` above.
+
+
+async def _authorized_pause_record(
+    request: Request,
+    run_id: str,
+    node_id: str,
+    *,
+    permission: str = HITL_ANSWER,
+) -> Any:
+    """Canonical record plus live Project/HITL authority for one pause."""
+    record = await _authorized_record(request, run_id)
+    await _require_project_access(
+        request,
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        permission=permission,
+        record=record,
+        node_id=node_id,
+    )
+    return record
+
+
+def _require_pending_pause(record: Any, node_id: str) -> None:
+    """Refuse to invite anyone to a node that is not waiting on a human.
+
+    An invitation to nothing would be a token that only looks like access, and
+    the canonical predicate (`_pending_items`) is the same one the answer door
+    uses — not a second interpretation of "waiting".
+    """
+    if not any(item.node_id == node_id for item in _pending_items(record)):
+        raise HTTPException(status_code=409, detail="node is not awaiting a human answer")
+
+
+def _recipient(body: InvitationIssueRequest) -> Any:
+    """The invitation's binding target.
+
+    `InvitationIssueRequest` bounds provider/subject exactly as
+    `RecipientIdentity` does, so this construction cannot fail; a malformed
+    identity is refused by request validation with a 422 before it gets here.
+    """
+    return invitations.RecipientIdentity(provider=body.provider, subject=body.subject)
+
+
+@router.get("/invitations")
+async def list_interaction_invitations(
+    request: Request, run_id: str, limit: int = 100
+) -> list[dict[str, Any]]:
+    """Invitations issued for one Run, narrowed to a scope the caller holds.
+
+    `run_id` is required: an instance-wide listing would be a cross-tenant
+    disclosure surface, and there is no product question it answers. Metadata
+    only — never a token, digest, or paused payload.
+    """
+    record = await _authorized_record(request, run_id)
+    await _require_project_access(
+        request,
+        workspace_id=record.run.workspace_id,
+        project_id=record.run.project_id,
+        permission=HITL_INSPECT,
+    )
+    bounded = max(1, min(limit, 200))
+    views = invitations.list_invitations(run_id=record.run.run_id)[:bounded]
+    return [
+        {
+            "invitation_id": view.invitation_id,
+            "run_id": view.run_id,
+            "node_id": view.node_id,
+            "status": view.status,
+            "issued_at": view.issued_at.isoformat(),
+            "expires_at": view.expires_at.isoformat(),
+            "issued_by": view.issued_by,
+            "recipient": {"provider": view.recipient.provider, "subject": view.recipient.subject},
+        }
+        for view in views
+    ]
+
+
+@router.post("/{run_id}/{node_id}/invitations")
+async def issue_interaction_invitation(
+    run_id: str,
+    node_id: str,
+    body: InvitationIssueRequest,
+    request: Request,
+    response: Response,
+) -> dict[str, Any]:
+    """Issue one single-use invitation for the pause this caller may answer.
+
+    Requires `HITL_ANSWER` over the Run's Project (and the pause's intended
+    reviewer, when one is stamped): delegating an answer to an external person
+    is exactly as authority-bearing as answering it here. The token is
+    returned in this response only, and this response is `no-store` /
+    `no-referrer`.
+    """
+    record = await _authorized_pause_record(request, run_id, node_id)
+    _require_pending_pause(record, node_id)
+    try:
+        issued = await invitations.issue_invitation(
+            _store(),
+            run_id=run_id,
+            node_id=node_id,
+            recipient=_recipient(body),
+            issued_by=_request_user_id(request),
+            delivery_contact=body.delivery_contact,
+            ttl_seconds=body.ttl_seconds,
+        )
+    except invitations.InvitationUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except invitations.InvitationStateConflict as exc:
+        raise HTTPException(status_code=503, detail="invitation could not be persisted") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    log_audit(
+        "interaction_invitation_issued",
+        _session_principal(request),
+        target=run_id,
+        detail={"node_id": node_id, "invitation_id": issued.invitation_id},
+    )
+    response.headers.update(_ONE_TIME_CREDENTIAL_HEADERS)
+    return {
+        "invitation_id": issued.invitation_id,
+        "token": issued.token,
+        "run_id": issued.run_id,
+        "node_id": issued.node_id,
+        "issued_at": issued.issued_at.isoformat(),
+        "expires_at": issued.expires_at.isoformat(),
+        "request_version": issued.request_version,
+    }
+
+
+async def _authorized_invitation(request: Request, invitation_id: str) -> Any:
+    """Resolve an invitation and authorize its issuer-scope Run for mutation."""
+    try:
+        invitation = invitations.resolve_invitation(invitation_id)
+    except invitations.InvitationUnavailable as exc:
+        raise HTTPException(status_code=404, detail="invitation not found") from exc
+    await _authorized_pause_record(request, invitation.run_id, invitation.node_id)
+    return invitation
+
+
+@router.post("/invitations/{invitation_id}/revoke")
+async def revoke_interaction_invitation(invitation_id: str, request: Request) -> dict[str, Any]:
+    """Revoke one outstanding invitation. Idempotent; never re-stamps the end."""
+    invitation = await _authorized_invitation(request, invitation_id)
+    try:
+        marker = invitations.revoke_invitation(
+            invitation.invitation_id,
+            revoked_by=_request_user_id(request),
+        )
+    except invitations.InvitationUnavailable as exc:
+        raise HTTPException(status_code=404, detail="invitation not found") from exc
+    except invitations.InvitationStateConflict as exc:
+        raise HTTPException(status_code=503, detail="invitation could not be persisted") from exc
+    log_audit(
+        "interaction_invitation_revoked",
+        _session_principal(request),
+        target=invitation.run_id,
+        detail={"node_id": invitation.node_id, "invitation_id": marker.invitation_id},
+    )
+    return {
+        "invitation_id": marker.invitation_id,
+        "revoked_at": marker.revoked_at.isoformat(),
+        "reason": marker.reason,
+    }
+
+
+@router.post("/invitations/{invitation_id}/reissue")
+async def reissue_interaction_invitation(
+    invitation_id: str,
+    request: Request,
+    response: Response,
+    ttl_seconds: int | None = None,
+) -> dict[str, Any]:
+    """Revoke the named invitation and return its successor's one-time token."""
+    invitation = await _authorized_invitation(request, invitation_id)
+    try:
+        issued = await invitations.reissue_invitation(
+            _store(),
+            invitation.invitation_id,
+            issued_by=_request_user_id(request),
+            ttl_seconds=ttl_seconds,
+        )
+    except invitations.InvitationUnavailable as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except invitations.InvitationStateConflict as exc:
+        raise HTTPException(status_code=503, detail="invitation could not be persisted") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    log_audit(
+        "interaction_invitation_reissued",
+        _session_principal(request),
+        target=invitation.run_id,
+        detail={
+            "node_id": invitation.node_id,
+            "invitation_id": issued.invitation_id,
+            "reissued_from": invitation.invitation_id,
+        },
+    )
+    response.headers.update(_ONE_TIME_CREDENTIAL_HEADERS)
+    return {
+        "invitation_id": issued.invitation_id,
+        "token": issued.token,
+        "run_id": issued.run_id,
+        "node_id": issued.node_id,
+        "issued_at": issued.issued_at.isoformat(),
+        "expires_at": issued.expires_at.isoformat(),
+        "request_version": issued.request_version,
+        "reissued_from": invitation.invitation_id,
     }

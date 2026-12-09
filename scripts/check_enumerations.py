@@ -169,6 +169,7 @@ ROUTE_EXEMPT = {
     "/v1/pm-fleet/distill": "telemetry recording; tool EXECUTION is scoped at /v1/pm-fleet/tools",
     "/v1/pm-fleet/topk": "telemetry recording",
     "/v1/rum": "perceived-load telemetry recording (#1420): ingest appends only the reporter's own schema-projected timings to the instance's in-memory ring, bounded per field and per body — no elevation, no cross-principal or host-infrastructure mutation; the read-back/summary GETs are scope-gated at rum.read in _PROTECTED_OPS (cross-principal aggregate)",
+    "/v1/auth/interaction-access": "the invited external human's own one-time interaction credential (#2713), mounted under the reviewed /v1/auth identity surface: the invitation token is the object authority for exactly one interaction named by the token, authentication is still required by AuthMiddleware (only the scoped /v1/hitl issuer surface exempts nothing), and redemption returns a receipt plus the canonical run/node reference — it can never grant a role, membership, permission or approval, because settling the NodeRun still goes through routes/hitl.py under the caller's own interaction-scoped authority. Nothing else may be mounted on this prefix without being scoped or re-classified here",
 }
 
 
