@@ -162,7 +162,6 @@ class InvitationIssueRequest(BaseModel):
     ttl_seconds: int | None = None
 
 
-
 def _store() -> Any:
     """The canonical graph store holding pending human work.
 
