@@ -8,7 +8,11 @@ receipt plus an *optional* trial opt-in. Structural rules this module owns:
   accessible whether the trial is accepted, declined or never offered.
 - **Only one decision per settlement, idempotently recorded.** Replays of the
   same decision return the recorded one; a different decision for the same
-  settlement is a conflict. Provisioning runs at most once.
+  settlement is a conflict. Provisioning intent is *claimed* on the decision
+  store before the provisioner is invoked, so concurrent acceptances, other
+  workers' replays and crash retries provision at most one account and count
+  at most one acceptance — the conversion funnel cannot be inflated by
+  duplicate deliveries.
 - **Consent and provisioning fail closed.** Acceptance requires acknowledged
   explicit consent, a previously verified identity reference and a wired
   account provisioner (#2714 seam); anything missing refuses the acceptance
@@ -31,6 +35,7 @@ import hashlib
 import hmac
 import uuid
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Protocol
 
@@ -56,7 +61,12 @@ from maistro.adoption.types import (
     TrialDecisionKind,
     TrialOffer,
 )
-from maistro.events.envelope import EventAppendDispositionStore, EventEnvelope, EventStore
+from maistro.events.envelope import (
+    EventAppendDispositionStore,
+    EventAppendResult,
+    EventEnvelope,
+    EventStore,
+)
 
 #: Canonical stream scope for durable adoption decision events. Non-Workspace
 #: events must set ``stream_scope`` explicitly (EventEnvelope contract); adoption
@@ -68,8 +78,22 @@ ADOPTION_STREAM_SCOPE = "adoption"
 #: Canonical event type carrying one recorded trial decision.
 TRIAL_DECISION_EVENT_TYPE = "adoption.trial_decision"
 
+#: Canonical event type carrying one settlement's provision claim. The claim
+#: is the exactly-once gate between the acceptance gate and the provisioner:
+#: its deterministic event id makes the canonical event authority itself the
+#: serializer, so N concurrent or replayed acceptances of one settlement
+#: produce exactly one claim insertion.
+TRIAL_CLAIM_EVENT_TYPE = "adoption.trial_claim"
+
 #: Source stamped on canonical adoption events.
 ADOPTION_EVENT_SOURCE = "maistro.adoption"
+
+#: How many cooperative yields a claim loser spends waiting for the claim
+#: owner's record before completing the flow itself. Correctness never
+#: depends on this bound (the provisioner contract and the insert-reported
+#: record keep the world at one account and one fact under any interleaving);
+#: the bound only avoids a redundant provisioner call in the common case.
+_CLAIM_SETTLE_ATTEMPTS = 50
 
 _OFFER_TITLE = "Try mAIstro"
 _OFFER_DESCRIPTION = (
@@ -124,6 +148,14 @@ class AccountProvisioner(Protocol):
     the previously verified federated identity, after the participant's
     explicit consent. Implementations must never silently auto-link by email,
     import interaction data, or grant membership in the originating tenant.
+
+    Idempotency contract (relied on by :meth:`TrialOfferService.decide`):
+    implementations MUST be idempotent per ``settlement_id``. The service
+    claims a settlement's provisioning intent on the decision store before
+    calling, but a lost provision response (crash between provision and
+    record) makes a retry unavoidable — and the retry must resolve the SAME
+    account instead of creating a second one. Concurrent calls for one
+    settlement resolve the same account too.
     """
 
     async def provision_trial_account(
@@ -156,17 +188,50 @@ class LoggingConversionEventSink:
         )
 
 
+@dataclass(frozen=True)
+class DecisionRecordResult:
+    """Atomic outcome of recording one trial decision.
+
+    ``inserted`` is decided under the same lock/transaction that owns decision
+    identity, mirroring :class:`EventAppendResult`: consumers must not infer
+    this fact with a pre-read, because two callers can race between that read
+    and the record. The adoption flow emits its conversion fact only when
+    ``inserted`` is true, which is what keeps the measured funnel at one fact
+    per settlement under concurrent or replayed decisions.
+    """
+
+    decision: TrialDecision
+    inserted: bool
+
+
 class TrialDecisionStore(Protocol):
     """Durable home of recorded trial decisions.
 
     Implementations must key records by ``settlement_id`` and be idempotent:
     saving a decision whose stable identity already exists must keep the
     recorded one instead of writing a second decision.
+
+    Implementations must also coordinate provisioning claims: exactly one
+    ``claim_decision`` call for a settlement ever returns ``True`` — that
+    caller provisions. Every other call for the same settlement returns
+    ``False`` and waits for the claim owner's decision record, which is what
+    keeps concurrent acceptances and cross-worker replays from provisioning
+    duplicates.
     """
 
     async def get_decision(self, settlement_id: str) -> TrialDecision | None: ...
 
-    async def save_decision(self, decision: TrialDecision) -> TrialDecision: ...
+    async def claim_decision(self, settlement_id: str) -> bool:
+        """Claim the right to provision this settlement's acceptance.
+
+        Returns ``True`` only for the one call that owns the settlement's
+        claim; every concurrent or later call returns ``False``.
+        """
+        ...
+
+    async def record_decision(self, decision: TrialDecision) -> DecisionRecordResult:
+        """Insert-or-return the decision atomically, reporting the outcome."""
+        ...
 
 
 class InMemoryTrialDecisionStore:
@@ -174,23 +239,36 @@ class InMemoryTrialDecisionStore:
 
     def __init__(self) -> None:
         self._decisions: dict[str, TrialDecision] = {}
+        self._claims: set[str] = set()
         self._lock = asyncio.Lock()
 
     async def get_decision(self, settlement_id: str) -> TrialDecision | None:
         return self._decisions.get(settlement_id)
 
-    async def save_decision(self, decision: TrialDecision) -> TrialDecision:
+    async def claim_decision(self, settlement_id: str) -> bool:
+        async with self._lock:
+            if settlement_id in self._claims:
+                return False
+            self._claims.add(settlement_id)
+            return True
+
+    async def record_decision(self, decision: TrialDecision) -> DecisionRecordResult:
         async with self._lock:
             existing = self._decisions.get(decision.settlement_id)
             if existing is not None:
-                return existing
+                return DecisionRecordResult(existing, inserted=False)
             self._decisions[decision.settlement_id] = decision
-            return decision
+            return DecisionRecordResult(decision, inserted=True)
 
 
 def decision_event_id(settlement_id: str) -> str:
     """Return the canonical event id of one settlement's trial decision."""
     return stable_id(f"adoption:trial_decision:{settlement_id}")
+
+
+def trial_claim_event_id(settlement_id: str) -> str:
+    """Return the canonical event id of one settlement's provision claim."""
+    return stable_id(f"adoption:trial_claim:{settlement_id}")
 
 
 class CanonicalEventDecisionStore:
@@ -211,6 +289,12 @@ class CanonicalEventDecisionStore:
     durable decision — ``append`` is idempotent by canonical event identity.
     A restarted process re-reading the stream (or the same id via ``get``)
     recovers the decision without a second lifecycle.
+
+    The store also owns the pre-provision claim: one deterministic claim
+    event per settlement, appended through ``append_with_disposition`` so
+    exactly one concurrent caller observes ``inserted=True`` and provisions.
+    The canonical event authority is the serializer — no process-local lock
+    can do this across workers, and no second authority is introduced.
     """
 
     def __init__(self, store: EventStore) -> None:
@@ -222,7 +306,38 @@ class CanonicalEventDecisionStore:
             return None
         return TrialDecision.model_validate(event.payload)
 
-    async def save_decision(self, decision: TrialDecision) -> TrialDecision:
+    async def claim_decision(self, settlement_id: str) -> bool:
+        """Claim the provision right as one deterministic canonical event.
+
+        Concurrent claims — in one process or across workers sharing the
+        canonical event store — are serialized by the event authority's
+        idempotency: exactly one ``append`` inserts the claim and the rest
+        converge on the stored claim with ``inserted=False``.
+        """
+        envelope = EventEnvelope(
+            type=TRIAL_CLAIM_EVENT_TYPE,
+            event_id=trial_claim_event_id(settlement_id),
+            stream_scope=ADOPTION_STREAM_SCOPE,
+            source=ADOPTION_EVENT_SOURCE,
+            payload={"settlement_id": settlement_id},
+        )
+        if isinstance(self._store, EventAppendDispositionStore):
+            outcome = await self._store.append_with_disposition(envelope)
+            return outcome.inserted
+        # Without a disposition surface, claim ownership cannot be observed;
+        # append idempotently and treat this caller as the owner. This is a
+        # best-effort degradation, not exactly-once: every concurrent caller
+        # believes it owns, and ``record_decision`` below reports
+        # ``inserted=True`` for each, so duplicate funnel facts remain
+        # possible. All stores this repo ships (in-memory, SQLite, PG) expose
+        # the disposition surface; a custom adapter without one violates the
+        # :class:`TrialDecisionStore` claim contract ("exactly one
+        # ``claim_decision`` call ever returns ``True``") and must not be
+        # relied on under concurrency.
+        await self._store.append(envelope)
+        return True
+
+    async def record_decision(self, decision: TrialDecision) -> DecisionRecordResult:
         event_id = decision_event_id(decision.settlement_id)
         envelope = EventEnvelope(
             type=TRIAL_DECISION_EVENT_TYPE,
@@ -233,10 +348,11 @@ class CanonicalEventDecisionStore:
         )
         if isinstance(self._store, EventAppendDispositionStore):
             outcome = await self._store.append_with_disposition(envelope)
-            recorded = outcome.event
         else:
-            recorded = await self._store.append(envelope)
-        return TrialDecision.model_validate(recorded.payload)
+            outcome = EventAppendResult(await self._store.append(envelope), inserted=True)
+        return DecisionRecordResult(
+            TrialDecision.model_validate(outcome.event.payload), inserted=outcome.inserted
+        )
 
 
 class TrialOfferService:
@@ -356,13 +472,21 @@ class TrialOfferService:
         verified identity, wired provisioner) *before* any provisioning call,
         then records exactly one durable decision. Declining always works,
         provisions nothing and emits only the privacy-safe decline event.
+
+        Exactly-once shape: the provision intent is claimed on the decision
+        store before the provisioner is invoked. Concurrent or replayed
+        decisions of one settlement converge on the first recorded decision;
+        a caller that loses the claim waits for that record; a caller whose
+        claim owner died between claim and record completes the flow itself —
+        at one provisioned account (idempotent provisioner contract) and one
+        recorded conversion fact (insert-reported record).
         """
         self._require_settled(evidence)
         existing = await self._decisions.get_decision(evidence.settlement_id)
         if existing is not None:
             return self._replay_existing(evidence, existing, kind)
 
-        account_workspace_id, acknowledged_consent = await self._gate_acceptance(
+        acceptance = self._validated_acceptance(
             evidence,
             policy_mode,
             kind,
@@ -371,6 +495,28 @@ class TrialOfferService:
             consent_acknowledged=consent_acknowledged,
             provisioner=provisioner,
         )
+
+        if not await self._decisions.claim_decision(evidence.settlement_id):
+            converged = await self._await_converged_record(evidence.settlement_id)
+            if converged is not None:
+                return self._replay_existing(evidence, converged, kind)
+            # The claim owner died between claim and record (crash, lost
+            # worker). This call completes the flow below instead of failing
+            # the participant: the provisioner contract keeps the world at
+            # one account, the store keeps one record, and only the call
+            # whose record inserted emits the conversion fact.
+
+        account_workspace_id: str | None = None
+        acknowledged_consent: str | None = None
+        if acceptance is not None:
+            identity_ref, consent_version, wired = acceptance
+            provisioned = await wired.provision_trial_account(
+                verified_identity_ref=identity_ref,
+                consent_text_version=consent_version,
+                settlement_id=evidence.settlement_id,
+            )
+            account_workspace_id = provisioned.account_workspace_id
+            acknowledged_consent = consent_version
 
         decision = TrialDecision(
             decision_id=stable_id(f"adoption:trial_decision:{evidence.settlement_id}"),
@@ -386,20 +532,21 @@ class TrialOfferService:
             account_workspace_id=account_workspace_id,
             pseudonym=self._pseudonym(verified_identity_ref),
         )
-        recorded = await self._decisions.save_decision(decision)
-        await self._emit(
-            ConversionEvent(
-                stage=(
-                    ConversionStage.TRIAL_ACCEPTED
-                    if kind is TrialDecisionKind.ACCEPTED
-                    else ConversionStage.TRIAL_DECLINED
-                ),
-                occurred_at=self._clock(),
-                promotion_mode=policy_mode,
-                pseudonym=recorded.pseudonym,
+        recorded = await self._decisions.record_decision(decision)
+        if recorded.inserted:
+            await self._emit(
+                ConversionEvent(
+                    stage=(
+                        ConversionStage.TRIAL_ACCEPTED
+                        if kind is TrialDecisionKind.ACCEPTED
+                        else ConversionStage.TRIAL_DECLINED
+                    ),
+                    occurred_at=self._clock(),
+                    promotion_mode=policy_mode,
+                    pseudonym=recorded.decision.pseudonym,
+                )
             )
-        )
-        return recorded
+        return recorded.decision
 
     # -- internals ----------------------------------------------------------
 
@@ -432,7 +579,7 @@ class TrialOfferService:
                 )
         return existing
 
-    async def _gate_acceptance(
+    def _validated_acceptance(
         self,
         evidence: SettlementEvidence,
         policy_mode: PromotionMode,
@@ -442,18 +589,21 @@ class TrialOfferService:
         consent_text_version: str | None,
         consent_acknowledged: bool,
         provisioner: AccountProvisioner | None,
-    ) -> tuple[str | None, str | None]:
+    ) -> tuple[str, str, AccountProvisioner] | None:
         """Run the fail-closed acceptance gate; decline passes through.
 
-        Returns ``(account_workspace_id, acknowledged_consent)`` for the
-        decision record. Acceptance requires the resolved promotion mode,
-        acknowledged explicit consent, the previously verified identity
-        reference and a wired provisioner — any missing input refuses the
-        acceptance instead of degrading into a hidden account creation.
+        Returns ``None`` for a decline (nothing to validate, nothing to
+        provision) and the narrowed ``(identity_ref, consent_text_version,
+        provisioner)`` for an acceptance. Acceptance requires the resolved
+        promotion mode, acknowledged explicit consent, the previously verified
+        identity reference and a wired provisioner — any missing input refuses
+        the acceptance instead of degrading into a hidden account creation.
+        Everything is checked *before* the provision claim is taken, so a
+        refused acceptance claims nothing and provisions nothing.
         """
         if kind is TrialDecisionKind.DECLINED:
             # Declining never provisions and never binds consent text.
-            return None, None
+            return None
         if policy_mode is PromotionMode.OFF:
             raise TrialProhibitedError(
                 f"promotion is prohibited for settlement "
@@ -479,12 +629,23 @@ class TrialOfferService:
                 "no account provisioner is wired; refusing to accept the "
                 "trial rather than creating a hidden account"
             )
-        provisioned = await provisioner.provision_trial_account(
-            verified_identity_ref=verified_identity_ref,
-            consent_text_version=consent_text_version,
-            settlement_id=evidence.settlement_id,
-        )
-        return provisioned.account_workspace_id, consent_text_version
+        return verified_identity_ref, consent_text_version, provisioner
+
+    async def _await_converged_record(self, settlement_id: str) -> TrialDecision | None:
+        """Wait briefly for the claim owner's decision record to appear.
+
+        Cooperative polling only: every wait yields to the event loop, so the
+        owner (possibly another worker) can finish provisioning and recording.
+        Never raises on timeout — the caller completes the flow itself under
+        the idempotent-provisioner contract, so no interleaving can strand a
+        settlement or duplicate a provision.
+        """
+        for _ in range(_CLAIM_SETTLE_ATTEMPTS):
+            await asyncio.sleep(0)
+            recorded = await self._decisions.get_decision(settlement_id)
+            if recorded is not None:
+                return recorded
+        return None
 
     def _require_settled(self, evidence: SettlementEvidence) -> None:
         if not evidence.settled:

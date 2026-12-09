@@ -38,6 +38,7 @@ from maistro.adoption import (
     DecisionConflictError,
     ExplicitConsentRequiredError,
     InMemoryTrialDecisionStore,
+    LoggingConversionEventSink,
     PromotionMode,
     ProvisionerRequiredError,
     SettlementEvidence,
@@ -156,6 +157,7 @@ def get_adoption_service(
         decision_store=_decisions,
         receipt_token_secret=settings.adoption_receipt_token_secret,
         pseudonym_salt=settings.adoption_pseudonym_salt or None,
+        conversion_sink=LoggingConversionEventSink(),
     )
 
 
