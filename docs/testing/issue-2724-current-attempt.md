@@ -5,7 +5,8 @@
 **Re-verified head: `6cdf7057189d11cb9800910ce8d3621894e4eec1`** (the prior round's
 evidence commit over tested candidate `add5d5250a`; docs-only, no product code). Incoming
 worktree clean at the exact assigned head; nothing to salvage. No GitHub mutation; no
-`quality/` ledger, grant or workflow-step edit.
+`quality/` ledger or grant edit. The lane's own deliverables were repaired on evidence
+(gate hole, ledger, one workflow comment) — see "Lane-deliverable repairs this round".
 
 ### Previous-block resolution (re-diagnosed live, not inherited)
 
@@ -44,6 +45,53 @@ with `identity = x_external_identity` at `:361` (view) and `:404` (settle);
 at `packages/maistro-server/src/maistro_server/main.py:798`; `authenticate_external_principal`
 has one non-test occurrence, its definition at
 `packages/hive-conductor/backend/services/oauth_login.py:632`, and no consumer on the door.
+
+### Lane-deliverable repairs this round (evidence-driven, not cosmetic)
+
+1. **Gate hole closed (`745491130b`)** — `_covers_problems` verified only that a cited
+   test node *exists*. Against the model at `6cdf705718`, a closure claim mapping
+   `forwarded_link` → `TestUnverifiedContactBoundary::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]`
+   and `restart` → `TestInviteReconstructionBoundary::test_restart_store_reconstruction_preserves_outstanding_invite`
+   produced **zero** refusals (`git show HEAD:scripts/external_interaction_certification.py`
+   loaded from a temp file; no tree change), although both nodes fail under `--runxfail`
+   on the shipped composition. With an allowed evidence class and matching SHA that claim
+   would have reached `CERTIFIED`. The gate now refuses a cited node marked `xfail` or
+   `skip` wherever pytest accepts the mark (function, class decorator, class/module
+   `pytestmark`, `pytest.param(marks=...)`, module-level `pytest.skip()`); `skipif` stays
+   acceptable and a parametrize value spelled `xfail`/`skip` is data. +13 nodes in
+   `tests/test_external_interaction_certification.py` (11 placements with two negative
+   controls, the real-tree refusal, and a `--gate` run refusing the claim); inventory note
+   `docs/testing/inventory-notes/2724-a10-expected-failure-coverage-refusal.md`
+   (`tests/: +13`). `_defines_test_node` lost its last caller and was removed.
+2. **Ledger made readable (this commit)** — `docs/testing/issue-2724-certification-evidence.json`
+   had grown to 111,965 bytes through ten rounds of prepending "Freshly executed at this
+   head:" and recursively nesting "Earlier measurement preserved:" prose inside each
+   `waiting_on[].note` (17–27 KB per string), and its structured `issues` fields no
+   longer matched the blockers the notes named. Each note now states only the current
+   blocker per criterion (5,117 bytes total) and points here for history; owning issues
+   follow the tree's own `BLOCKED_VECTORS` table: AC1 `[2706, 2719, 2721]` (was `[2706, 2707]`),
+   AC2 `[2706, 2712, 2721]` (was `[2706, 2707, 2722]`), AC3 `2724` (self; the criterion is
+   locally green and waits only on the closure claim), DOD `[2706, 2721]` (was
+   `[2706, 2707, 2722]`). `exit_ready` stays `false`, `candidate_sha` `null`, `claims` `{}`;
+   `test_shipped_ledger_matches_the_shipped_tree` passes (2 passed with
+   `test_real_report_evidence_is_traceable_and_self_consistent`).
+3. **Workflow pointer corrected** — the quality.yml step comment named
+   `quality/external-interaction-certification-evidence.json`, which does not exist; the gate
+   reads `docs/testing/issue-2724-certification-evidence.json`. Parsed-step digests in
+   `tests/fixtures/ci_quality_obligations.json` are unchanged (`test_ci_quality_split.py` +
+   `test_coverage_execution_topology.py`: 139 passed).
+
+### Re-run at the final tree (`scripts/`, `tests/`, `docs/`, one workflow comment; no product code)
+
+| Command | Result |
+| --- | --- |
+| four-file pack (as above) | **276 passed, 3 xfailed** (263 + 13 new) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **1033 passed, 76 skipped, 4 xfailed** |
+| real-PG replicas (as above) | **12 passed, 0 skipped**, `alembic_version` 076 |
+| hive-conductor `-k 'hitl or interaction'` | **169 passed, 5250 deselected** |
+| gate CI-exact / `--gate` with the consolidated ledger | exit 0 ADMISSIBLE 9/9 certified=False / exit **1** |
+| `mypy scripts/external_interaction_certification.py` | clean (`shipped_surface_truth.py` has a pre-existing `no-any-return` outside CI's mypy scope) |
+| `python scripts/check-reachability.py` (CI-exact) | exit 0 |
 
 ## Verifier/writer round — full battery re-proven fresh at `add5d5250a`; incoming BLOCKED flag re-diagnosed live as the standing upstream-dependency hold, still not a sync conflict (job `38b9c2aee0bd4fc3b4963ddbfee6e6aa`)
 
