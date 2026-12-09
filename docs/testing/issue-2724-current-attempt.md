@@ -1,5 +1,44 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff 2026-12-08 (job `5b39b89963194637bcd401d722e4a514`): supplied develop base merged, impersonation bypass made reproducible in-tree, BLOCKED stands
+
+Only issue #2724 was processed. Starting HEAD
+`d13a5b47119d41d8fa2ab34a553c1bdab702ddb2` with uncommitted salvage from the prior
+(provider-flagged, aborted) writer job `9497ecea82da42c6bf370065a8dd363f`: a strict
+expected-failure impersonation test increment plus its inventory note. The salvage was
+backed up to the job directory, preserved, validated and committed as `dd29c29229` —
+nothing was discarded. `git fetch origin` this round shows origin/develop **moved** from
+`e748ee95ec0aec5fd649c59c42771c2e346dacf0` to `2fbfe7d4c06c2fdbb8b4104609bd21e653e18280`
+([M7][B4] tenant branding #2748) — exactly this round's supplied develop base — and it was
+merged conflict-free as `c204b2fcfe7654595e21c4ae15532b84e7e32a10` (post-merge
+`git diff --numstat HEAD origin/develop -- quality/` is empty: no ledger row loss). The
+A9 upstream dependency was re-checked against this round's dispatch snapshot (captured
+2026-12-08T23:49:12Z): issue #2722 is still open and implementing PR #2738 ([M3][A9]) is
+still open WIP base=develop, so the blocker remains upstream, not stale lane state.
+
+**Re-executed at `c204b2fcfe7654595e21c4ae15532b84e7e32a10` + `dd29c29229` (all `uv run`):**
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact no-arg) | exit 0: "BLOCKED at c204b2fcfe7654595e21c4ae15532b84e7e32a10: landed=8/9 missing=A9" |
+| Same script, `--json` | verdict `BLOCKED`, missing `['A9']`, admissible/certified false |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed, 2 xfailed** (the xfails are the new strict impersonation nodes) |
+| `pytest ...vectors_2724.py -k impersonate --runxfail -q` | **exit 1, 2 failed** — view HTTP 200 / settlement HTTP 201 for a forwarded-token holder with only a copied recipient contact (forged-token control 404, zero settlements); the job-local probe is replaced by an in-tree repro |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7880 files already formatted) |
+| `python scripts/check-suite-inventory.py` (CI-exact no-arg) | PASS, 21 suites match (delta note `2724-a10-unverified-contact-probe.md`, tests/: +2) |
+| quality-ledger honesty after merge | `git diff --numstat HEAD origin/develop -- quality/` empty; `docs/testing/issue-2724-certification-evidence.json` still `exit_ready: false` |
+
+The new `TestUnverifiedContactBoundary` nodes are strict xfails excluded from
+`COVERED_VECTORS`: normal runs record expected failures, `--runxfail` proves the gap,
+and the harness vocabulary test still passes, so the gate cannot read the known bypass
+as coverage. No product, gate, ledger-grant or authorization change was made; A9 is not
+implemented here (upstream #2722/#2738 owns it).
+
+**Disposition:** verdict stays **BLOCKED** on the same re-proven blocker — A9 absent
+upstream (#2722 open, #2738 open WIP) — with the shipped HTTP boundary gap now reproducible
+in-tree (`-k impersonate --runxfail`). Gate re-run after the ledger note refresh: report
+exit 0 (BLOCKED), strict `--gate` exit 1 — the edit did not move the gate.
+
 ## Writer handoff 2026-12-08 (job `dbfa1956a52b449c8b106bd2669d6545`): re-measurement at the committed evidence head, BLOCKED stands
 
 Only issue #2724 was processed. Starting HEAD `355caf3915c175a1fded9aec68fe1e470f8c0a66`
