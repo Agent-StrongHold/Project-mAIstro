@@ -1,6 +1,78 @@
 # Issue #2724 — production certification still BLOCKED
 
-## Writer handoff — full battery re-executed fresh at `627272b8c8`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `7a25c1ebca8d40b7a5d7051d737e7947`)
+## Writer handoff — full battery re-executed fresh at `340106ff2b`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `dfcae3d7be0c47519d255cbda1e29a89`)
+
+**Re-verified head: `340106ff2b582b9385160e368dacc79a010c9fd2`** (docs-only over the tested
+candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no product-code delta). The incoming
+worktree was clean at the exact assigned head; nothing needed salvage.
+
+### Previous-block resolution
+
+- The prior round's BLOCKED (job `7a25c1ebca8d40b7a5d7051d737e7947`, which produced this
+  same head) was **re-validated rather than inherited**: this round's job directory again
+  shipped **no** driver `check-*.log` files, so every decisive check below was re-executed
+  fresh by this worker at this exact head.
+- Live `git fetch origin develop` confirms `origin/develop` unchanged at
+  `a221778486f2d5238cb30a357b1626c147922b29` (this lane's supplied base),
+  `git merge-base --is-ancestor origin/develop HEAD` passes, lane **68 ahead / 0 behind**.
+  No merge to make; no GitHub mutation.
+- This round's dispatch snapshot (captured 2026-12-09T04:46Z) re-confirms upstream state:
+  all nine prerequisite issues (#2705, #2706, #2707, #2712, #2713, #2719, #2720, #2721,
+  #2722) still **open**, and none of the 27 open PRs implements A2 or A8 — the blockers
+  have not moved; building them here would still breach the issue's
+  no-parallel-authority DoD boundary, so the lane holds.
+
+### Fresh battery at `340106ff2b` (all `uv run`; pytest paths scoped, never full-tree)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact, quality.yml:2565) | exit 0 — ADMISSIBLE, landed=9/9, missing=none, certified=False, at this exact SHA |
+| same, `--require-admissible` | exit 0 |
+| same, `--gate` | exit 1 (certified=False) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **263 passed, 2 xfailed** (the 2 xfails are the known strict impersonation boundary nodes) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: `[reveal]` view HTTP 200 and `[settlement]` settlement for a forwarded-token holder presenting only the copied recipient contact; forged-token anti-vacuity control stays 404 with zero settlements |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** against real PostgreSQL (container `maistro-test-2721-pg`, port 5434, migration head 076 = tree 076) |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** (includes the supplied A9 management slice) |
+| `ruff check .` / `ruff format --check .` | pass / pass (7942 files) |
+| `python scripts/check-suite-inventory.py` | pass, 21 suites match; no duplicate evidence |
+| `python scripts/check-doc-links.py` / `python scripts/check-merge-markers.py` | pass / pass |
+| `git diff --numstat a221778486 HEAD -- quality/` | empty — no quality-ledger or grant edits |
+
+### Correction to the prior round's report artifact (not the tree)
+
+The prior round's `result.json` cited the real-PG replicas as
+`packages/maistro-server/tests/runs/test_pg_external_settlement_replicas.py`; the file
+actually lives at `packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`
+(the in-tree docs already cited the correct path; the 12-passed/zero-skipped count is
+unaffected and was re-proven above).
+
+### What still blocks, and why it is not this lane's to build — unchanged
+
+1. **A2 verified identity (#2706).** The shipped door still trusts the self-asserted
+   `X-External-Identity` header (`packages/maistro-server/src/maistro_server/api/interactions.py:63`,
+   `identity = x_external_identity` at view `:361` and settle `:404` — re-read verbatim at
+   this head): the strict-xfail impersonation nodes fail under `--runxfail` exactly as
+   documented. The 2026-12-09T04:46Z dispatch snapshot shows no open PR for #2706; wiring
+   provider-verified identity here would breach the issue's no-parallel-authority DoD
+   boundary, so the lane holds.
+2. **A8 durable invite store (#2721).**
+   `packages/maistro-server/src/maistro_server/main.py:798` still composes
+   `InMemoryInteractionInviteStore` (re-read verbatim at this head); #2721 is open
+   upstream. The gate's own evidence rules refuse in-memory-store certification
+   regardless.
+3. **AC4 hosted CI/UAT + deployed provider E2E.** Unreachable from this lane (no GitHub
+   mutations permitted; no deployed Entra/Google test environment).
+
+Unblock path: land the A2 re-cut and A8 upstream, sync this lane, re-run the pack in an
+allowed evidence class (shipped-composition-postgres / provider-test-environment /
+documented-live-certification), promote the strict-xfail impersonation nodes to covered
+vectors once the boundary holds, and only then flip `exit_ready` with the gate verifying
+the claim. No scheduler, identity, authorization or execution authority was introduced;
+this round is a docs-only re-measurement over the tested candidate `c4d36ae891`.
+
+## Previous handoff (preserved): full battery re-executed fresh at `627272b8c8`; BLOCKED unchanged on the A2 identity boundary, A8 durable store and hosted evidence (job `7a25c1ebca8d40b7a5d7051d737e7947`)
 
 **Re-verified head: `627272b8c846e0409b1eaad15855454ffa3033c7`** (docs-only over the tested
 candidate `c4d36ae8914a7fe905a844d3264ebb1931d2ff11`; no product-code delta). The incoming
