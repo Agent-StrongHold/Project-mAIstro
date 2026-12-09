@@ -1,5 +1,58 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Mandatory-PG-leg fail-loud guard, closing this lane's own open reproduction note — `27527b33a7` + increment
+
+**Tested tree: `27527b33a7408ec0ac55fd7df255821e9a42785b` plus this round's
+test-integrity increment.** The worktree entered clean at the assigned head; nothing
+was reset, salvaged or discarded. `origin/develop` was re-fetched live and is still at
+`47fe63e7` (102 ahead / 0 behind, merge-base = develop tip), so the incoming BLOCKED is
+the standing upstream hold and **not** a sync conflict — and, per the instruction not to
+repeat the prior approach, this round records no new re-verification narrative and
+instead fixes the one defect the last round found and left in prose:
+
+> "the PG leg **silently skips** (exit 0, `12 skipped`) when only
+> `MAISTRO_REQUIRE_PG_LEGS=1` is set without `MAISTRO_TEST_PG_DSN` — the DSN, not the
+> flag, gates the leg, so a skip must never be banked as a battery pass."
+
+That hazard is now closed in code, not in a note.
+`packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py` routes
+`pg_pool` through a new `_require_pg_leg()` guard that raises `RuntimeError` naming both
+variables when `MAISTRO_REQUIRE_PG_LEGS` is set and no DSN reaches it, and otherwise
+keeps the ordinary conditional skip. This is the repository's established convention
+(`tests/events/test_durable_store_conformance.py`, `tests/personas/test_durable_store_pg.py`,
+the same-directory `tests/runs/test_pg_recovery_disposition_events.py`); the A10 suite was
+the outlier. The guard stays a helper call rather than a bare in-body `pytest.skip()`, so
+the citation rule in `_covers_problems` still accepts these twelve nodes as coverage —
+`test_real_pg_suite_stays_citable_under_the_body_skip_rule` remains green.
+
+Executed proof of both directions of the change, run fresh at this tree:
+
+| Command | Before | After |
+| --- | --- | --- |
+| `env -u MAISTRO_TEST_PG_DSN MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 skipped, exit 0** | **12 errors, exit 1** |
+| `env -u MAISTRO_REQUIRE_PG_LEGS -u MAISTRO_TEST_PG_DSN pytest <same path> -q` | 12 skipped, exit 0 | 12 skipped, exit 0 (unchanged — a laptop is not a misconfiguration) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest <same path> -q` | 12 passed | **12 passed, 0 skipped**, container `maistro-test-2721-pg`, `alembic_version` **076** confirmed by SQL = tree `alembic/versions/076_referral_attribution.py` |
+
+Four executed regression nodes were added, in
+`tests/test_external_interaction_certification.py::TestRequiredPgLegFailsLoud`, which load
+the real PG suite module and call the real guard (required→error, optional→skip,
+pool-present→pass-through) plus an AST check that the guard is still wired into
+`replicas()` and that no test body of that suite grows a bare skip. Delta recorded in
+[inventory-notes/2724-a10-required-pg-leg-fail-loud.md](inventory-notes/2724-a10-required-pg-leg-fail-loud.md)
+(`tests/: +4`).
+
+Battery re-executed at this tree: `tests/test_external_interaction_certification.py`
+**153 passed** (149 before the increment), `tests/test_external_interaction_production_vectors_2724.py`
+**22 passed / 4 xfailed**, gate **ADMISSIBLE landed=9/9 certified=False** with `--gate` exit
+**1**, `uv run ruff check .` / `ruff format --check .` clean on the touched files,
+`scripts/check-suite-inventory.py` **ok** (`tests/: 7536`).
+
+What this does **not** change: no production code, no `scripts/`, no `quality/` ledger, no
+new authority; `exit_ready` stays `false`, `claims` stay empty. Verdict is still
+**BLOCKED** on A2 #2706 verified identity (the door still trusts a self-asserted
+`X-External-Identity`), A8 #2721 durable invite store (startup still composes
+`InMemoryInteractionInviteStore`), and AC4 hosted CI/UAT evidence this lane cannot produce.
+
 ## Round re-verification — `6a71556c34` (job `5f0d8054e0bb4f80a86ead887447b910`)
 
 Fresh writer battery at the lane head `6a71556c342e` reproduced every recorded

@@ -39,6 +39,9 @@ MODEL_PATH = SCRIPTS / "external_interaction_certification.py"
 CLI_PATH = SCRIPTS / "check-external-interaction-certification.py"
 LEDGER_PATH = ROOT / "docs" / "testing" / "issue-2724-certification-evidence.json"
 
+#: The one #2724 suite whose entire content is a PostgreSQL leg.
+PG_LEG_SUITE = ROOT / "packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py"
+
 #: Routes this repository actually ships today (member HITL door, registration
 #: invitations, OAuth login). They are the false-positive corpus: none of them is
 #: an external interaction surface.
@@ -68,6 +71,12 @@ def model() -> ModuleType:
 @pytest.fixture(scope="module")
 def cli() -> ModuleType:
     return _load("check_external_interaction_certification", CLI_PATH)
+
+
+@pytest.fixture(scope="module")
+def pg_leg_module() -> ModuleType:
+    """The multi-replica settlement suite, loaded for its mandatory-leg guard."""
+    return _load("pg_external_settlement_replicas_2724", PG_LEG_SUITE)
 
 
 @pytest.fixture
@@ -894,6 +903,74 @@ class TestCoverageNodeResolution:
             assert len(problems) == len(vectors), (criterion_id, problems)
             assert all("does not name the vector" in problem for problem in problems), problems
         assert total == sum(len(v) for v in model.REQUIRED_COVERAGE.values()) >= 18
+
+
+class TestRequiredPgLegFailsLoud:
+    """A promised PostgreSQL leg that cannot run is an error, never a silent skip.
+
+    #2724's battery cites ``test_pg_external_settlement_replicas.py`` as the real
+    PG half of its evidence (the cross-replica ``race`` shape and the
+    cancellation typed-contract refusal). The round recorded in
+    ``docs/testing/issue-2724-current-attempt.md`` found that running it with
+    ``MAISTRO_REQUIRE_PG_LEGS=1`` and no ``MAISTRO_TEST_PG_DSN`` reported
+    ``12 skipped`` at **exit 0** — a certification round could bank an unexecuted
+    leg as a pass. The repository's own convention for that hazard is
+    ``MAISTRO_REQUIRE_PG_LEGS`` (see ``tests/…/events/test_durable_store_conformance.py``);
+    these tests pin that this suite honors it.
+    """
+
+    def test_a_required_pg_leg_that_cannot_run_errors(self, pg_leg_module, monkeypatch):
+        monkeypatch.setenv("MAISTRO_REQUIRE_PG_LEGS", "1")
+        monkeypatch.delenv("MAISTRO_TEST_PG_DSN", raising=False)
+        with pytest.raises(RuntimeError) as caught:
+            pg_leg_module._require_pg_leg(None)
+        text = str(caught.value)
+        assert "MAISTRO_REQUIRE_PG_LEGS" in text and "MAISTRO_TEST_PG_DSN" in text, text
+
+    def test_an_optional_pg_leg_still_skips_without_a_server(self, pg_leg_module, monkeypatch):
+        """A laptop or the service-less `test` job keeps skipping; only a promise is fatal."""
+        monkeypatch.delenv("MAISTRO_REQUIRE_PG_LEGS", raising=False)
+        with pytest.raises(pytest.skip.Exception) as caught:
+            pg_leg_module._require_pg_leg(None)
+        assert "MAISTRO_TEST_PG_DSN" in str(caught.value)
+
+    def test_a_reachable_pg_leg_is_returned_untouched(self, pg_leg_module):
+        pool = object()
+        assert pg_leg_module._require_pg_leg(pool) is pool
+
+    def test_the_guard_is_wired_into_the_replicas_fixture(self, model):
+        """The helper alone proves nothing: the fixture has to call it.
+
+        Kept as a structural check rather than a source substring, and it also
+        pins the skip staying *conditional* — a bare ``pytest.skip()`` moved into a
+        test body would make every node of this suite uncitable coverage by the
+        rule ``_covers_problems`` enforces.
+        """
+        source = PG_LEG_SUITE.read_text(encoding="utf-8")
+        module = ast.parse(source)
+        functions = {
+            node.name: node
+            for node in module.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        guard = functions["_require_pg_leg"]
+        calls = [node for node in ast.walk(guard) if isinstance(node, ast.Call)]
+        assert any("MAISTRO_REQUIRE_PG_LEGS" in ast.dump(call) for call in calls), (
+            "the guard stopped reading the mandatory-leg flag"
+        )
+        assert any(
+            isinstance(call.func, ast.Attribute) and call.func.attr == "skip" for call in calls
+        ), "the guard stopped offering the ordinary skip"
+        fixture = functions["replicas"]
+        assert any(
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Name)
+            and call.func.id == "_require_pg_leg"
+            for call in ast.walk(fixture)
+        ), "replicas() no longer routes pg_pool through the mandatory-leg guard"
+        for name, function in functions.items():
+            if name.startswith("test_"):
+                assert not model._skips_before_running(function), name
 
 
 class TestLedgerContract:

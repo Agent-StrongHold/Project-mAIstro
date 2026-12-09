@@ -25,12 +25,15 @@ The duplicate races are made deterministic with an ``asyncio.Barrier`` in
 front of both replicas' continuation writes: both reads provably happen
 before either write, so the version guard is exercised, not dodged.
 
-Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database.
+Skipped unless ``MAISTRO_TEST_PG_DSN`` names a migrated database — except where
+``MAISTRO_REQUIRE_PG_LEGS`` promises one, which is where a silent skip would be an
+unexecuted leg banked as evidence (#2724; see :func:`_require_pg_leg`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -229,10 +232,41 @@ async def _fresh_replica() -> _Replica:
     )
 
 
+def _require_pg_leg(pg_pool: Any) -> Any:
+    """The shared pool, or a skip — fatal where the runner promised a server.
+
+    The whole content of this suite *is* the PostgreSQL leg, so ``pg_pool is
+    None`` here means the leg did not run at all. ``maistro-core``'s shared
+    ``pg_pool`` fixture deliberately yields ``None`` instead of skipping (a
+    backend-parametrized suite must skip only its postgres parametrization), so
+    the translation is this file's job, and it follows the convention every other
+    repository PG leg already honors: under ``MAISTRO_REQUIRE_PG_LEGS`` a missing
+    DSN is an error, everywhere else it is a skip.
+
+    The flag is not decoration. CI sets it in the jobs that own a server, and
+    #2724's certification batteries run this file with it, because a skipped leg
+    is untested rather than passing: a run that exported
+    ``MAISTRO_REQUIRE_PG_LEGS`` but forgot ``MAISTRO_TEST_PG_DSN`` reported
+    ``12 skipped`` at exit 0, which is how a certification round banks the
+    cross-replica half of ``race`` and the cancellation typed-contract refusal
+    without executing either (recorded in
+    ``docs/testing/issue-2724-current-attempt.md``).
+    """
+    if pg_pool is not None:
+        return pg_pool
+    if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+        msg = (
+            "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: the "
+            "#2724 multi-replica settlement leg cannot run and must not be silently "
+            "skipped"
+        )
+        raise RuntimeError(msg)
+    pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+
+
 @pytest.fixture
 async def replicas(pg_pool: Any) -> AsyncIterator[tuple[_Replica, _Replica, str]]:
-    if pg_pool is None:
-        pytest.skip("MAISTRO_TEST_PG_DSN is not set")
+    pg_pool = _require_pg_leg(pg_pool)
     await provision_workspace(pg_pool, _WORKSPACE)
     projects = PgProjectScopeStore(pg_pool)
     root = await projects.create_root(_WORKSPACE)
