@@ -1,5 +1,30 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Independent bounded writer validation — `7329b436a2` (job `7a018ab80183437b9c563f244b1f62d9`)
+
+Exact tested SHA: `7329b436a27877d66a5eb38601e52a6e77d010ca`; clean incoming
+worktree, all prior work preserved. Prior BLOCKED is an upstream production
+hold, not a sync conflict. No driver `check-*.log` supplied; fresh commands and
+logs are in this job's `validation/` directory.
+
+- Certification pack: **308 passed, 3 xfailed**. Strict `--gate`: **exit 1**;
+  source preflight ADMISSIBLE 9/9 does not prove certification.
+- Impersonation `--runxfail`: **2 failed**, copied-recipient GET **200** / POST
+  **201**. Reconstruction `--runxfail`: **1 failed**, old invite **404** /
+  fresh **200**. Both production blockers reproduced independently.
+- Required real PG: **12 passed, 0 skipped**; queried Alembic revision **076**.
+  Internal regression: core **1002 passed / 76 skipped / 4 xfailed**, gateway
+  **31 passed**, Hive HITL/interaction **169 passed**.
+- No production code, test or ledger changes. No inventory delta required.
+
+AC1/AC2 remain BLOCKED on verified identity (#2706), durable invite/canonical
+continuation composition (#2721), and deployed-provider security. AC3 selected
+local regressions pass. AC4 hosted CI/UAT and full deployed lifecycle remain
+**UNVERIFIED**. Full commands, acceptance limits and re-admission conditions:
+[issue-2724-validation-7329b436a2.md](issue-2724-validation-7329b436a2.md).
+Do not repeat unchanged-production retries; this is a blocked handoff, not
+integration approval.
+
 ## Bounded writer verification — `3ca0d14ae8` (job `718de36b35ad4951a7910632ca7a6184`)
 
 **Exact tested SHA: `3ca0d14ae8805e290c375c134a6bc1096422cca1`** — the assigned
