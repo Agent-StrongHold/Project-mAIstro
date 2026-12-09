@@ -37,6 +37,7 @@ fixed in that table, in one place, rather than by weakening the verdict.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -698,6 +699,37 @@ def _is_sha(value: str) -> bool:
     return bool(re.fullmatch(r"[0-9a-f]{7,40}", value or ""))
 
 
+def _defines_test_node(source: str, node: str) -> bool:
+    """Resolve a Python test definition without importing or executing its file.
+
+    Parameter suffixes address the same definition; this structural check cannot
+    prove that a particular parameter ID was collected, or that the test passed.
+    Executed evidence is still required independently of this reference check.
+    """
+    match = re.fullmatch(r"(?P<scope>\w+(?:::\w+)*)(?:\[.*\])?", node)
+    if match is None:
+        return False
+    names = match["scope"].split("::")
+    if not names[-1].startswith("test_"):
+        return False
+    try:
+        body = ast.parse(source).body
+    except SyntaxError:
+        return False
+    for name in names[:-1]:
+        scope = next(
+            (item for item in body if isinstance(item, ast.ClassDef) and item.name == name),
+            None,
+        )
+        if scope is None or not name.startswith("Test"):
+            return False
+        body = scope.body
+    return any(
+        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name == names[-1]
+        for item in body
+    )
+
+
 def _covers_problems(
     criterion_id: str,
     claim: Mapping[str, Any],
@@ -725,7 +757,7 @@ def _covers_problems(
             )
             continue
         node = target.split("::", 1)[1] if "::" in target else ""
-        if node and not re.search(rf"\b(?:async\s+)?def {re.escape(node)}\b", read(path)):
+        if not _defines_test_node(read(path), node):
             problems.append(f"{criterion_id}: {target} does not define that test")
     return problems
 

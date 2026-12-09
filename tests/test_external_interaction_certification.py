@@ -445,6 +445,86 @@ class TestReportShape:
         assert "missing=A1,A2,A3,A4,A5,A6,A7,A8,A9" in summary
 
 
+class TestCoverageNodeResolution:
+    """Coverage references must name a test at its actual Python scope.
+
+    This is structural validation, not evidence that pytest executed the node.
+    """
+
+    @pytest.mark.parametrize(
+        ("source", "node", "valid"),
+        [
+            ("def test_vector(): pass", "test_vector", True),
+            ("async def test_vector(): pass", "test_vector", True),
+            ("class TestDoor:\n    def test_vector(self): pass", "TestDoor::test_vector", True),
+            (
+                "class TestDoor:\n    async def test_vector(self): pass",
+                "TestDoor::test_vector[reveal]",
+                True,
+            ),
+            (
+                "class TestDoor:\n    def test_vector(self): pass",
+                "TestDoor::test_vector[left::right]",
+                True,
+            ),
+            (
+                "class TestDoor:\n    class TestNested:\n        def test_vector(self): pass",
+                "TestDoor::TestNested::test_vector",
+                True,
+            ),
+            ("def test_vector(): pass", "", False),
+            ("def helper(): pass", "helper", False),
+            ("# def test_vector(): pass", "test_vector", False),
+            ('EXAMPLE = "def test_vector(): pass"', "test_vector", False),
+            ("class TestOther:\n    def test_vector(self): pass", "TestDoor::test_vector", False),
+            ("class TestDoor:\n    def test_vector(self): pass", "test_vector", False),
+            ("def helper():\n    def test_vector(): pass", "test_vector", False),
+            ("def test_vector(:", "test_vector", False),
+        ],
+        ids=[
+            "module",
+            "async-module",
+            "class",
+            "async-parametrized",
+            "parameter-separator",
+            "nested-class",
+            "file-only",
+            "helper",
+            "comment",
+            "string",
+            "wrong-class",
+            "missing-class",
+            "nested-function",
+            "invalid-python",
+        ],
+    )
+    def test_coverage_reference_resolves_the_named_test(self, model, source, node, valid):
+        target = "tests/test_vectors.py" + (f"::{node}" if node else "")
+        problems = model._covers_problems(
+            "AC3",
+            {"covers": {"internal_hitl_regression": target}},
+            exists=lambda path: path == "tests/test_vectors.py",
+            read=lambda _path: source,
+        )
+        assert (problems == []) is valid, problems
+
+    def test_shipped_class_node_is_usable_as_a_coverage_reference(self, model):
+        path = "tests/test_external_interaction_production_vectors_2724.py"
+        target = (
+            f"{path}::TestAC3InternalHitlBoundary"
+            "::test_internal_hitl_regression_stays_out_of_reach_of_the_external_door"
+        )
+        assert (
+            model._covers_problems(
+                "AC3",
+                {"covers": {"internal_hitl_regression": target}},
+                exists=lambda name: (ROOT / name).is_file(),
+                read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+            )
+            == []
+        )
+
+
 class TestLedgerContract:
     """The closure claim (the #2557 ledger shape) is validated, never trusted."""
 
@@ -978,7 +1058,7 @@ class TestLedgerGateRuns:
         """Claims whose vectors point at a real test in this very file."""
         node = (
             "tests/test_external_interaction_certification.py"
-            "::test_report_mode_exits_zero_even_when_blocked"
+            "::TestCli::test_report_mode_exits_zero_even_when_blocked"
         )
         return {
             criterion.id: {
