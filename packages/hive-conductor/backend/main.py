@@ -45,6 +45,7 @@ from routes import (
     home,
     install,
     interaction_access,
+    interactions,
     mcp,
     memory,
     messages,
@@ -435,6 +436,12 @@ def create_app() -> FastAPI:
     # router declares the rest of the path itself.
     app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
+    # Interaction management (#2722 A9): the same /v1/workspaces prefix as
+    # Attention, so no new route-permissions prefix is introduced. Reads are
+    # the HITL walk's authorization; the only mutation here is an idempotent
+    # reminder request — settlement/reassign/cancel stay on their canonical
+    # doors.
+    app.include_router(interactions.router, prefix="/v1/workspaces")
     app.include_router(discovery.router, prefix="/v1/workspaces")
     # Workspace Home (#1048): same /v1/workspaces prefix as Attention, so the
     # route-permissions registry's existing entry covers it — no new prefix,

@@ -140,6 +140,52 @@ def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
     )
 
 
+def _interaction_remind_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this POST targets the idempotent interaction-reminder door.
+
+    The route re-checks Workspace membership and Project `hitl.inspect`
+    authority and re-reads canonical pending state before writing evidence, so
+    the app-level workspaces.write gate would refuse sessions the interaction
+    contract already authorizes — the same posture as Attention dismiss. No
+    other interactions route is carved out: settlement/reassign/cancel stay
+    on their canonical doors.
+    """
+    return (
+        method == "POST"
+        and len(parts) >= 8
+        and parts[1] == "v1"
+        and parts[2] == "workspaces"
+        and parts[4] == "interactions"
+        and parts[7] == "remind"
+    )
+
+
+def _attention_dismiss_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this POST/DELETE targets Attention's defer/dismiss preference."""
+    return (
+        method in {"POST", "DELETE"}
+        and len(parts) >= 6
+        and parts[1] == "v1"
+        and parts[2] == "workspaces"
+        and parts[4] == "attention"
+        and parts[5] == "dismiss"
+    )
+
+
+def _in_route_member_carveout(method: str, parts: list[str]) -> bool:
+    """POST carve-outs whose route re-checks membership/authority itself.
+
+    Attention dismiss (#1049) is preference evidence gated by live membership;
+    interaction reminders (#2722 A9) re-check Workspace membership and Project
+    `hitl.inspect` authority and re-read canonical pending state before writing
+    evidence. The app-level workspaces.write gate would refuse sessions those
+    in-route gates already authorize, so both ride this carve-out — and no
+    other interactions route does: settlement/reassign/cancel stay on their
+    canonical doors.
+    """
+    return _attention_dismiss_carveout(method, parts) or _interaction_remind_carveout(method, parts)
+
+
 def required_permission(method: str, path: str) -> str | None:
     """Return the permission enforced for an HTTP method/path pair."""
     method = method.upper()
@@ -158,14 +204,7 @@ def required_permission(method: str, path: str) -> str | None:
     _parts = path.split("/")
     if _per_member_presentation_carveout(method, _parts):
         return None
-    if (
-        method in {"POST", "DELETE"}
-        and len(_parts) >= 6
-        and _parts[1] == "v1"
-        and _parts[2] == "workspaces"
-        and _parts[4] == "attention"
-        and _parts[5] == "dismiss"
-    ):
+    if _in_route_member_carveout(method, _parts):
         return None
     if method == "GET" and (path == "/v1/dag-runs" or path.startswith("/v1/dag-runs/")):
         return None
