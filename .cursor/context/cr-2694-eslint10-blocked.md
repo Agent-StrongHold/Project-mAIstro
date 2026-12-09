@@ -165,3 +165,78 @@ Conclusion: the branch is green at the current head; the residual
 `gates-ran` pending status is workflow-internal timing, not a repairable
 defect in this tree.
 
+## Update (2026-12-09, repair round 5): the pending `gates-ran` was structural, and is repaired
+
+**The round-4 conclusion above was wrong and is superseded.** The pending
+status was not timing: nothing else was going to arrive. Replaying the
+publisher's own evaluator (`scripts/check-gates-ran.py --require-complete
+--base-branch develop --event-name pull_request --changed-files <measured
+1-file envelope>`) against the 84 check-runs captured at head `cd2ac6188b`
+reproduces the hosted verdict exactly — exit 2, **`not present yet (1):
+Mutation gate (changed critical lines)`** — and the last publisher run
+(07:10:39Z) executed *after* the final producer (`test`, 07:10:16Z) had
+completed, so no later run could ever flip it.
+
+Root cause: the `mutation` workflow has a `pull_request.paths:` filter and
+this PR's surviving diff (`.cursor/context/cr-2694-eslint10-blocked.md`)
+matched none of its 16 entries, so GitHub never created the Mutation
+check-run. That is the same producer-absence failure mode repaired seven
+times before (#2120, #2371, #2432, #2345, #2450, #2442/#2485, #2568), whose
+doctrine is written in `.github/workflows/mutation.yml` itself: *the repair
+is trigger coverage, not evaluator leniency*.
+
+Repair (this round, on top of head `cd2ac6188b`):
+
+- `.github/workflows/mutation.yml`: added `.cursor/context/**` to the
+  `pull_request.paths` filter with the class motivation (the repo's
+  documented durable-notes surface per AGENTS.md; 151 tracked files, 38
+  develop commits, zero `.py`; job pathspec stays `-- packages`, so
+  zero-overlap by construction).
+- `tests/test_mutation_targets.py`: `TestAgentContextPrSurfacesStillTrigger`
+  (+4) — entry exists and matches the envelope at any depth, surface exists,
+  zero-overlap is structural, the new glob alone is class-scoped (does not
+  reach `.cursor/rules/`, `.cursor/agents/`, `.cursor/context.md`, root
+  `README.md`).
+- `tests/test_check_required_checks.py`: `TestPathsFilters.SHIPPED` updated
+  under review (+ `.cursor/context/**`, lineage docstring extended) and a
+  `test_agent_context_notes_are_inside_the_mutation_producer_trigger` replay
+  under GitHub match semantics with wrong-reason guards (+1).
+- `docs/testing/inventory-notes/cr2694-mutation-trigger-agent-context-surfaces.md`
+  (`inventory-delta: tests/: +5`).
+
+Evidence for this round:
+
+- Evaluator flip: real payload → exit 2 (mutation row absent, 77/78
+  present); same payload + a synthetic successful mutation check-run → `ok:
+  all 78 required check(s) ran on this head`, exit 0.
+- Regression proof: pre-repair filter (`git show HEAD:.github/workflows/
+  mutation.yml`, 16 entries) does not match the envelope under either match
+  model; post-repair (17 entries) is a pure addition with no duplicates.
+- Producer zero-overlap path executed as the `pr-gate` job will: trusted
+  baseline present at merge-base `a221778486`; 0 changed files under
+  `packages/`; `mutation_critical.py --changed-from` exit 0, empty TSV
+  (`overlap=none`); `--validate` exit 0; toolchain import ok → job success.
+- `uv run pytest tests/test_mutation_targets.py
+  tests/test_check_required_checks.py -q`: 133 passed (128 before, +5);
+  `tests/test_check_gates_ran.py tests/test_gates_ran_publisher_contract.py`:
+  94 passed.
+- Gates run locally, all exit 0: `uv run ruff check .`, `uv run ruff format
+  --check .`, `scripts/check-required-checks.py` (83 PR checks),
+  `scripts/check-suite-inventory.py` (21 suites),
+  `scripts/check-test-duplicates.py`, `scripts/check-workflow-inventory.py`
+  (35 workflows), `scripts/check-branch-protection.py`,
+  `scripts/check-compliance.py`, actionlint 1.7.7 + shellcheck (CI-exact),
+  and the vulture ratchet with CI-exact arguments (1196 → 1196 against base
+  `a221778486`).
+
+Consequence to expect on the first post-push run: because the diff now
+touches a workflow file, `ci_merge_group_scope.py` classifies
+`docker_build: true`, so the `docker-build` leg leaves the skipped set and
+runs for real. It is not at risk from this diff: no build input differs
+from develop (the only non-docs/tests file is `mutation.yml`), and
+`docker-build` is `success` on develop head `a221778486` itself
+(02:30:52Z→02:48:13Z and 03:10:33Z→03:27:35Z, read back 2026-12-09).
+
+The eslint 9→10 bump itself remains reverted and unlandable (see the
+plugin matrix above); this round changes nothing about that decision.
+
