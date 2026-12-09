@@ -1,5 +1,76 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — full battery re-executed fresh at `743afbbe20` (job `db75e3acd095450f8607b8db5c76c9b5`)
+
+**Exact tested SHA: `743afbbe20e7761ad07742e750afab5499e2be01`.** Worktree clean at
+the assigned head; all prior commits preserved. This job shipped no driver
+`check-*.log`; every decisive check below was executed by this writer (logs:
+job directory `validation/`). No GitHub mutation, no `quality/` edit
+(`git diff --numstat a221778486 -- quality/` empty), no new tests (no inventory delta).
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- Prior job `5a0448c69dc142f5ae3362ba6b62da6f` died **3 s after start to a provider
+  413** (ITPM rate limit) with zero commands and a clean tree — a provider death,
+  not a sync conflict and not discarded work.
+- `git fetch origin`: `origin/develop` **unchanged** at
+  `a221778486f2d5238cb30a357b1626c147922b29`; merge-base equals the develop tip;
+  lane **80 ahead / 0 behind**. No merge to make.
+- Dispatch snapshot (captured 2026-12-09T10:14Z): all nine prerequisite issues
+  #2705–#2722 **open**; latest #2724 comments are attempt start/fail markers only —
+  no hosted CI/UAT or provider evidence supplied. The hold is the same three items:
+  A2 (#2706) verified identity at the external door, A8 (#2721) durable invite
+  composition, hosted CI/UAT evidence.
+
+### Fresh battery at `743afbbe20` (all `uv run`)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact step, quality.yml:2567) | exit 0 — ADMISSIBLE, landed=9/9, certified=False, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **289 passed, 3 xfailed** |
+| `pytest …::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: forwarded-token GET view **200**, POST settle **201** (`_UnverifiedContactAccepted`); forged-token control **404** |
+| `pytest …::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, exactly **1 failed**: old invite **404** after store reconstruction, fresh-invite control **200** (`_OutstandingInviteLost`) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped**; container `maistro-test-2721-pg`, `alembic_version` **076** = tree `076_referral_attribution.py` |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7947 files) |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` | pass (21 suites) / pass / pass |
+
+Boundary facts re-read verbatim at this head: `identity = x_external_identity` at
+`packages/maistro-server/src/maistro_server/api/interactions.py:361` (view) and
+`:404` (settle); `interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))`
+at `packages/maistro-server/src/maistro_server/main.py:798`;
+`authenticate_external_principal` has exactly one non-test occurrence, its
+definition at `packages/hive-conductor/backend/services/oauth_login.py:632`, with
+no consumer on the external door. Ledger
+`docs/testing/issue-2724-certification-evidence.json` remains honest:
+`exit_ready=false`, `candidate_sha=null`, `claims={}`, 5 `waiting_on` rows.
+
+### Acceptance disposition (unchanged, re-proven)
+
+- **AC1 — UNVERIFIED/BLOCKED:** forwarded-token holder impersonates the contact
+  (executed probe above); invite lost on store reconstruction; no deployed
+  restart/replay/race or provider verification evidence.
+- **AC2 — UNVERIFIED/BLOCKED:** local negatives pass, but weak-factor enforcement,
+  cryptographic exact-payload signing and cancellation through the deployed
+  external door remain unproven; the door never calls
+  `authenticate_external_principal`.
+- **AC3 — locally green:** core/server/Hive regression selections above passed
+  with skips/xfails retained. Hosted candidate CI **UNVERIFIED**.
+- **AC4 — partial:** exact SHA and executed commands published here; hosted CI,
+  deployed email-to-Entra/Google, scoped UI, policy-required signing and live UAT
+  **UNVERIFIED** — none supplied or produced this round.
+- **DoD — not met.** Strict expected failures are blocker evidence, never closure
+  coverage. Accepted ADRs (081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e)
+  retain canonical authority; this round adds no feature scope or competing
+  identity/store path. **BLOCKED** is the evidence-backed handoff, not merge
+  approval. Retry only after A2/A8 composition lands with deployed CI/UAT evidence.
+
+Progress: checked 1 issue; done 0 certifications; skipped 0; errors 0; next:
+upstream A2 #2706 / A8 #2721 composition + hosted evidence, then re-admit A10.
+
 ## Writer round — bounded independent verification at `f218ba4eac` (job `f855a57b1c2c4f1e965eeb9af0380ef6`)
 
 **Exact tested SHA: `f218ba4eacd69e8e205c943fd43a2af20c56a982`.** The
