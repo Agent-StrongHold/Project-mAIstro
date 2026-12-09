@@ -435,7 +435,9 @@ class TestPathsFilters:
     #: packages/hive-conductor/tests/e2e), #2485 the same npm metadata for
     #: package frontends (its @eslint/js bump lives in
     #: packages/hive-conductor/frontend), #2568 the docs/ tree (its fleet
-    #: surface-cap policy page lives in docs/fleet/) -- each a PR surface
+    #: surface-cap policy page lives in docs/fleet/), #2694 the
+    #: .cursor/context/ agent-context notes tree (its eslint-10 repair note
+    #: lives in .cursor/context/) -- each a PR surface
     #: class that otherwise never triggered the producer and left its
     #: required row permanently absent (rationale in mutation.yml itself).
     SHIPPED: ClassVar[dict[str, list[str]]] = {
@@ -456,6 +458,7 @@ class TestPathsFilters:
             "packages/**/package.json",
             "packages/**/package-lock.json",
             "docs/**",
+            ".cursor/context/**",
         ]
     }
 
@@ -568,6 +571,42 @@ class TestPathsFilters:
         assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
         assert not matches(["docs/**"], "packages/maistro-core/src/maistro/privilege.py")
         assert not matches(["docs/**"], "packages/hive-conductor/frontend/package.json")
+
+    def test_agent_context_notes_are_inside_the_mutation_producer_trigger(self, gate) -> None:
+        """Replay of the #2694 incident (head cd2ac6188b, the eslint
+        9.39.5 -> 10.16.0 Dependabot bump in
+        packages/hive-conductor/frontend, reverted as unlandable; the
+        surviving diff is exactly the agent context note
+        .cursor/context/cr-2694-eslint10-blocked.md). The note matched no
+        mutation.yml paths pattern, so the required row `Mutation gate
+        (changed critical lines)` had no check-run on the candidate head and
+        the gates-ran publisher stayed permanently pending ("commit status
+        not successful"): measured with the CI-exact evaluator against the
+        84 check-runs captured on the head -- 77/78 required checks
+        present, only the mutation row absent, exit 2. The filter must cover
+        the whole .cursor/context/ tree under GitHub's own match semantics
+        (any depth, files directly under it included) while leaving the root
+        README, the sibling .cursor/ subtrees and mutation-critical Python
+        sources outside the context-note class."""
+        globs = self.SHIPPED["Mutation gate (changed critical lines)"]
+        matches = self._gh_paths_filter_matches
+        for covered in (
+            ".cursor/context/cr-2694-eslint10-blocked.md",  # the #2694 incident envelope
+            ".cursor/context/README.md",  # directly under the tree, no intermediate dir
+            ".cursor/context/onboarding/memory-tiers.md",  # deeper nesting
+        ):
+            assert matches(globs, covered), covered
+        # Wrong-reason guards: the context-note glob must not swallow
+        # neighbouring classes. A root README edit stays untriggered (the
+        # #2345 negative control), the sibling .cursor/ subtrees stay
+        # outside this class, and a critical Python source is covered by the
+        # filter only via packages/**/*.py, never by the context entry.
+        assert not matches([".cursor/context/**"], "README.md")
+        assert not matches([".cursor/context/**"], ".cursor/rules/core/example.mdc")
+        assert not matches([".cursor/context/**"], ".cursor/agents/worker.md")
+        assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches([".cursor/context/**"], "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches([".cursor/context/**"], "docs/fleet/surface-cap-policy.md")
 
     def test_every_filtered_check_is_a_collected_pr_check(self, gate) -> None:
         collected = {name for _workflow, name, _scope in gate.collect()}
