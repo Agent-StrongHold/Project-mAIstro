@@ -472,7 +472,12 @@ class TestCanonicalEventDecisionStore:
         evidence = _evidence()
         first = make_trial_decision(evidence, TrialDecisionKind.ACCEPTED)
         second = make_trial_decision(evidence, TrialDecisionKind.ACCEPTED)
-        recorded = await asyncio.gather(store.save_decision(first), store.save_decision(second))
+        recorded = [
+            result.decision
+            for result in await asyncio.gather(
+                store.record_decision(first), store.record_decision(second)
+            )
+        ]
         assert recorded[0] == recorded[1]
         fetched = await store.get_decision(_SETTLEMENT_ID)
         assert fetched == recorded[0]
@@ -480,7 +485,7 @@ class TestCanonicalEventDecisionStore:
     async def test_decision_survives_store_reconstruction(self) -> None:
         """Crash/restart shape: a fresh store over the same events recovers."""
         events = InMemoryEventStore()
-        await CanonicalEventDecisionStore(events).save_decision(
+        await CanonicalEventDecisionStore(events).record_decision(
             make_trial_decision(_evidence(), TrialDecisionKind.DECLINED)
         )
         recovered = await CanonicalEventDecisionStore(events).get_decision(_SETTLEMENT_ID)
@@ -491,7 +496,7 @@ class TestCanonicalEventDecisionStore:
         """Adoption facts never join a Workspace stream (no membership leak)."""
         events = InMemoryEventStore()
         store = CanonicalEventDecisionStore(events)
-        await store.save_decision(make_trial_decision(_evidence(), TrialDecisionKind.DECLINED))
+        await store.record_decision(make_trial_decision(_evidence(), TrialDecisionKind.DECLINED))
         adoption_events = await events.list_stream("scope:adoption")
         assert len(adoption_events) == 1
         assert adoption_events[0].workspace_id == ""
@@ -619,7 +624,7 @@ class TestFailClosedBranches:
                 return await events.list_stream(stream_id, **kwargs)
 
         store = CanonicalEventDecisionStore(PlainAppendOnly())  # type: ignore[arg-type]
-        await store.save_decision(make_trial_decision(_evidence(), TrialDecisionKind.DECLINED))
+        await store.record_decision(make_trial_decision(_evidence(), TrialDecisionKind.DECLINED))
         assert await store.get_decision(_SETTLEMENT_ID) is not None
 
     async def test_get_decision_for_unknown_settlement_is_none(self) -> None:
@@ -638,7 +643,7 @@ class TestFailClosedBranches:
         store = CanonicalEventDecisionStore(events)
         drifted = make_trial_decision(_evidence(), TrialDecisionKind.DECLINED)
         drifted = drifted.model_copy(update={"offer_id": "drifted-offer-id"}, deep=True)
-        await store.save_decision(drifted)
+        await store.record_decision(drifted)
         service = TrialOfferService(
             decision_store=store,
             receipt_token_secret=_SECRET,
