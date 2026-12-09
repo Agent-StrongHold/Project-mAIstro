@@ -1,5 +1,86 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — develop synced, full battery re-executed fresh at `f314a211a3` (job `e0a3b8128ae344a2a8670c88c2d4549d`)
+
+**Exact tested SHA: `f314a211a3122dd46367795daa1f57070f1824a6`** (this round's merge
+commit; the battery ran at the post-merge head, so it covers the round's stated
+develop base `47fe63e7` plus all lane commits). Worktree clean before and after;
+all prior commits preserved. This job shipped no driver `check-*.log`; every
+decisive check below was executed by this writer (logs: job directory
+`validation/`). No GitHub mutation, no `quality/` edit (`git diff --numstat
+origin/develop -- quality/` **and** `git diff --numstat a221778486 -- quality/`
+both empty), no new tests (no inventory delta).
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- Prior job `92dc44bdc7ce47bc8d8e7ee6fe9b8620` completed normally: it committed
+  `a6494d6275` and recorded **BLOCKED** on evidence (verdict artifact intact) —
+  not a provider death and not discarded work.
+- `git fetch origin`: `origin/develop` **advanced exactly one commit** since the
+  prior round, `a221778486` → `47fe63e7` (CR-2694 mutation-trigger agent context
+  surfaces: `mutation.yml`, two upstream root tests, CR context doc, its own
+  inventory note). `git diff --name-only a6494d6275...origin/develop` shows
+  **zero file overlap** with the lane, so `origin/develop` was merged into the
+  branch as `f314a211a3` — conflict-free; the lane is **82 ahead / 0 behind**.
+  Not a sync conflict; the merge changes nothing on the certification surface.
+- Dispatch snapshot (captured 2026-12-09T11:02:41Z): issue open (updated
+  10:46:23Z); all nine prerequisite issues #2705–#2722 **open** (latest captured
+  states re-read); latest #2724 comments are bot attempt start/blocked markers
+  only (job `92dc44bd`); among 26 open PRs none implements A2 or A8; no hosted
+  CI/UAT or provider evidence supplied. The hold is the same three items: A2
+  (#2706) verified identity at the external door, A8 (#2721) durable invite
+  composition, hosted CI/UAT evidence.
+
+### Fresh battery at `f314a211a3` (all `uv run`)
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact step, quality.yml:2567) | exit 0 — **ADMISSIBLE** (admissible=True, certified=False), landed=9/9, at this exact SHA |
+| same, `--require-admissible` / `--gate` | exit 0 / exit **1** (closure refused) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **289 passed, 3 xfailed** |
+| `pytest …::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, exactly **2 failed**: forwarded-token GET view **200**, POST settle **201** (`_UnverifiedContactAccepted`); forged-token control **404** |
+| `pytest …::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, exactly **1 failed**: old invite **404** after store reconstruction, fresh-invite control **200** (`_OutstandingInviteLost`) |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped**; container `maistro-test-2721-pg`, DB `alembic_version` **076** = tree `alembic/versions/076_referral_attribution.py` |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7949 files — +2 from the upstream merge) |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` | pass (21 suites) / pass / pass |
+
+Boundary facts re-read verbatim at this head: `identity = x_external_identity` at
+`packages/maistro-server/src/maistro_server/api/interactions.py:361` (view) and
+`:404` (settle); `interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))`
+at `packages/maistro-server/src/maistro_server/main.py:798`;
+`authenticate_external_principal` has exactly one non-test occurrence, its
+definition at `packages/hive-conductor/backend/services/oauth_login.py:632`, with
+no consumer on the external door. Ledger
+`docs/testing/issue-2724-certification-evidence.json` re-read and honest:
+`exit_ready=false`, `candidate_sha=null`, `claims={}`, 5 `waiting_on` rows
+(AC1, AC2, AC3, AC4, DOD).
+
+### Acceptance disposition (unchanged, re-proven)
+
+- **AC1 — UNVERIFIED/BLOCKED:** forwarded-token holder impersonates the contact
+  (executed probe above); invite lost on store reconstruction; no deployed
+  restart/replay/race or provider verification evidence.
+- **AC2 — UNVERIFIED/BLOCKED:** local negatives pass, but weak-factor enforcement,
+  cryptographic exact-payload signing and cancellation through the deployed
+  external door remain unproven; the door never calls
+  `authenticate_external_principal`.
+- **AC3 — locally green:** core/server/Hive regression selections above passed
+  with skips/xfails retained. Hosted candidate CI **UNVERIFIED**.
+- **AC4 — partial:** exact SHA and executed commands published here; hosted CI,
+  deployed email-to-Entra/Google, scoped UI, policy-required signing and live UAT
+  **UNVERIFIED** — none supplied or produced this round.
+- **DoD — not met.** Strict expected failures are blocker evidence, never closure
+  coverage. Accepted ADRs (081426-1f7c, 082826-d9f5, 083026-6c72, 090726-9a4e)
+  retain canonical authority; this round adds no feature scope or competing
+  identity/store path. **BLOCKED** is the evidence-backed handoff, not merge
+  approval. Retry only after A2/A8 composition lands with deployed CI/UAT evidence.
+
+Progress: checked 1 issue; done 0 certifications; skipped 0; errors 0; next:
+upstream A2 #2706 / A8 #2721 composition + hosted evidence, then re-admit A10.
+
 ## Writer round — full battery re-executed fresh at `b53cbf2202` (job `92dc44bdc7ce47bc8d8e7ee6fe9b8620`)
 
 **Exact tested SHA: `b53cbf2202a63c5171158cd06e6997f5f6afc107`** (the prior round's
