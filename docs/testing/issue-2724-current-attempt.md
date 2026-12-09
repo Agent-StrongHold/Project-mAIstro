@@ -1,5 +1,78 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded independent writer check — `06fc92b3be` (job `e7e10ee22787461fbf9ef9fae059e9b9`)
+
+**Exact tested SHA: `06fc92b3beca013d5b4f0527a19ca8c1b88a7ed5`.**
+Scope frozen to #2724 and the supplied dispatch snapshot; no remote enumeration,
+merge, or GitHub mutation. The assigned worktree was clean. The previous result
+was a completed **BLOCKED** handoff, not a sync conflict or missing implementation
+artifact: its commits already contain executable probes. Repeating certification
+cannot repair the missing A2 identity/A8 durable-invite composition. This round
+preserves those commits and records independently executed evidence, not another
+closure claim or speculative cross-lane repair.
+
+No driver `check-*.log` files were supplied in this job directory. Commands below
+were run by this writer; complete command lines, outcomes and logs are in the job's
+`validation/` directory (`outcomes.jsonl`, logs `01`–`13`). No code, tests, quality
+ledgers or grants changed; no test inventory delta is needed.
+
+### Executed checks
+
+All Python commands used `uv run`; pytest selections used `-x -q` except the
+combined failure probes (`--runxfail -q`).
+
+| Command / selection | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` | exit 0, **ADMISSIBLE**, landed=9/9; not certified |
+| Same command with `--gate` | exit **1**, closure refused |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py` | **289 passed, 3 xfailed** |
+| Production-vector `TestUnverifiedContactBoundary` and `TestInviteReconstructionBoundary`, `--runxfail` | exit **1**, exactly **3 failed**: copied-recipient GET **200**, POST **201**; old invite **404** after store reconstruction |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -rs` with `MAISTRO_TEST_PG_DSN` and `MAISTRO_REQUIRE_PG_LEGS=1` | **12 passed, 0 skipped**; existing test container `maistro-test-2721-pg`, database `maistro_test_2724`, migration **076** confirmed by SQL before execution |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction'` | **169 passed**, 5250 deselected |
+| `ruff check .` / `ruff format --check .` | pass / pass (7949 files) |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` | pass (21 suites) / pass / pass |
+
+The full failure log was inspected: both identity probes reached their named
+`_UnverifiedContactAccepted` exception after the forged-token **404** control;
+reconstruction reached `_OutstandingInviteLost` after a fresh-invite **200**
+control. These are actual boundary failures, not unrelated fixture errors. The
+ASGI probes use the shipped app/router with an explicitly configured reference
+gateway; they do **not** exercise deployed lifespan, email delivery, a provider
+exchange, a process restart or PostgreSQL-backed invitation storage.
+
+Source re-read confirms the causes: external view and settlement directly assign
+`identity = x_external_identity` at
+`packages/maistro-server/src/maistro_server/api/interactions.py:361,404`; startup
+constructs `InMemoryInteractionInviteStore` at
+`packages/maistro-server/src/maistro_server/main.py:798`. A package-wide Python
+search found `authenticate_external_principal` only in its definition
+(`packages/hive-conductor/backend/services/oauth_login.py:632`) and tests, never
+a production consumer. Real-PG tests prove canonical settlement semantics below
+this HTTP composition; they cannot substitute for deployed-door evidence.
+
+### Acceptance disposition at this SHA
+
+| Criterion | Evidence and remaining gap |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | Local no-account/replay/revocation negatives and real-PG canonical settlement tests pass. Copied-recipient forwarding and reference-store reconstruction fail above. Deployed branch progress, restart and replica race through the door **UNVERIFIED/BLOCKED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Local adversarial cases pass in the production-vector pack; payload retargeting refusal is not cryptographic exact-payload signing proof. Weak-factor enforcement, signing and cancellation through the deployed door **UNVERIFIED**; identity verification is not composed. |
+| AC3: preserve internal HITL | Executed core/server/Hive regressions pass with skips/xfails explicitly retained above; hosted candidate CI **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT | Exact tested SHA and local command results published here; hosted CI, deployed Entra/Google verification, email invitation, scoped UI and policy-required signing UAT **UNVERIFIED**. |
+| Definition of done | **NOT MET**: no certified merged production path, no complete candidate CI/UAT evidence. Gate exit 1 and `exit_ready=false`, `candidate_sha=null`, `claims={}` remain honest. |
+
+Accepted ADRs 081426-1f7c, 082826-d9f5, 083026-6c72 and 090726-9a4e were read:
+mechanics do not own domain lifecycle, RunStore remains canonical, answer/timeout/
+cancel share serialized settlement, and approvals require verified actor/evidence.
+There is no issue/ADR reconciliation requiring a new authority. The next step is
+A2 (#2706) verified identity and A8 (#2721) durable invitation/continuation
+composition followed by deployed provider CI/UAT—not further in-memory retries.
+
+Progress: checked **1**, certified **0**, skipped **0**, validation errors **0**
+(the strict gate and three negative probes failed as documented). Verdict:
+**BLOCKED**. This documentation commit is a handoff, never integration approval.
+
 ## Writer round — develop synced, full battery re-executed fresh at `f314a211a3` (job `e0a3b8128ae344a2a8670c88c2d4549d`)
 
 **Exact tested SHA: `f314a211a3122dd46367795daa1f57070f1824a6`** (this round's merge
