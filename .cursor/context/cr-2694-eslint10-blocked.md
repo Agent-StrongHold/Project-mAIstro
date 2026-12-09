@@ -125,3 +125,43 @@ Local proof on this branch (repair round 3):
 The residual red is a transient runner/network failure, not a defect in
 this branch; a re-run of the coverage producer on an updated head is the
 correct resolution.
+
+## Update (2026-12-09, repair round 4): all 84 hosted checks green at current head
+
+At head `db24f5944b` (the branch merged develop `a221778486` plus earlier
+cleanup), the hosted CI check-runs captured 2026-12-09T06:12Z show **all 84
+check-runs completed with `success` or `skipped` — zero failures**,
+including every gate that was red in earlier rounds:
+
+- `coverage (registry + extension suites)` — success (04:20:31Z).
+- `Coverage gate (publish-set floor + diff coverage)` — success (04:49:01Z).
+- `Container scan + SBOM + cosign` — success (04:40:44Z).
+- `Gate C — canonical clean install` — success (04:22:35Z).
+- `test` — success (05:10:31Z).
+- `exact-debt-ledger`, `integration-scope`, `block` — success.
+
+The only non-terminal item is the `gates-ran` commit status, still
+**pending** ("Required execution evidence is still arriving", runs
+48231323338 / 48233993202). Pending is not failed; it resolves when the
+workflow stamps its summary. That pending status — not any red gate — is
+what the merge-queue evaluation reported as "commit status not
+successful".
+
+Local re-proof on this branch (repair round 4, head `db24f5944b`):
+
+- All three `coverage-registry-ext` producer legs re-run with CI-exact
+  arguments: registry leg **366 passed**, ext-harness leg **273 passed**,
+  ext-sdk leg **147 passed**, combined coverage run exit 0.
+- `scripts/check_ci_job_results.py` re-exercised both ways with the
+  7-job CI needs-set: all-`success` → "All 7 required dependency jobs
+  succeeded", exit 0; `coverage-registry-ext: failure` → the exact CI
+  error line, exit 1 (fail-closed preserved).
+- `uv run ruff check .` and `uv run ruff format --check .` — clean.
+- `packages/hive-conductor/frontend/package.json` and lockfile remain
+  byte-identical to develop (`"eslint": "^9.39.5"`); the branch-unique
+  diff is this note only.
+
+Conclusion: the branch is green at the current head; the residual
+`gates-ran` pending status is workflow-internal timing, not a repairable
+defect in this tree.
+
