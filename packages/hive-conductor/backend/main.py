@@ -44,6 +44,7 @@ from routes import (
     hitl,
     home,
     install,
+    interaction_access,
     interactions,
     mcp,
     memory,
@@ -408,6 +409,16 @@ def create_app() -> FastAPI:
     app.include_router(providers.router, prefix="/v1/providers")
     app.include_router(chat.router, prefix="/v1/chat")
     app.include_router(hitl.router, prefix="/v1/hitl")
+    # The invitee's own door onto an external interaction invitation (#2713).
+    # Authenticated like every other /v1/ route; the invitation token is a
+    # header/body credential, never a URL segment. Mounted under the
+    # already-reviewed /v1/auth identity surface rather than its own top-level
+    # prefix: a new authenticated-only /v1/{segment} mount needs an exemption
+    # whose grant must land before the prefix ships (#53 AC-P2), and the door
+    # is exactly the verified-identity, no-elevation class /v1/auth already
+    # carries (invitees hold no platform permission by design). Its POST is
+    # named by its own scripts/check_enumerations.ROUTE_EXEMPT entry.
+    app.include_router(interaction_access.router, prefix="/v1/auth/interaction-access")
     app.include_router(missions.router, prefix="/v1/tasks")
     app.include_router(schedules.router, prefix="/v1/schedules")
     app.include_router(skills.router, prefix="/v1/skills")

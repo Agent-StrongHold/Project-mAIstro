@@ -864,6 +864,36 @@
       "effect_owner": "services.interactions interaction_reminders evidence store"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/hitl.py",
+      "method": "POST",
+      "route": "/{run_id}/{node_id}/invitations",
+      "handler": "issue_interaction_invitation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "issues the one-time invitation credential binding one paused interaction to one verified recipient",
+      "effect_owner": "services.interaction_invitations insert-only invitation ledger row"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/hitl.py",
+      "method": "POST",
+      "route": "/invitations/{invitation_id}/revoke",
+      "handler": "revoke_interaction_invitation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes one outstanding invitation so it can no longer be redeemed (idempotent)",
+      "effect_owner": "services.interaction_invitations revocation marker"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/hitl.py",
+      "method": "POST",
+      "route": "/invitations/{invitation_id}/reissue",
+      "handler": "reissue_interaction_invitation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "revokes the predecessor token and issues a fresh one for the same binding",
+      "effect_owner": "services.interaction_invitations revocation marker plus successor ledger row"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/home.py",
       "method": "PUT",
       "route": "/{workspace_id}/home/layout",
@@ -1062,6 +1092,16 @@
       "production_enabled": true,
       "reason": "records keep/dismiss feedback: item status + per-category preference evidence + Attention dismissal preference; viewer members are refused",
       "effect_owner": "services.discovery store + attention dismissal store + audit log"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/interaction_access.py",
+      "method": "POST",
+      "route": "/redeem",
+      "handler": "redeem_invitation",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "spends the caller's own one-time invitation for the session's verified federated identity; insert-once receipt, same-recipient retry is idempotent, and no role, membership or approval is granted",
+      "effect_owner": "services.interaction_invitations spend marker plus redemption receipt"
     },
     {
       "source": "packages/hive-conductor/backend/routes/install.py",

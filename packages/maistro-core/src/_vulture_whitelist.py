@@ -133,6 +133,7 @@ from maistro.ontology.rubric import (
 )
 from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
+from maistro.policy import TrialPolicyConfig
 from maistro.projects.rubric_store import RubricStore
 from maistro.protocols.memory import AuditLog
 from maistro.quota.entitlements import (
@@ -183,6 +184,17 @@ record_exception = "record_exception"
 set_status_on_exception = "set_status_on_exception"
 
 _VULTURE_REFERENCES = (record_exception, set_status_on_exception)
+
+# TrialEntitlement's frozen-dataclass instance fields (#2708, consumer #2715).
+# Frozen-dataclass instance attributes like latest_by_dimension below: a
+# class-object reference would not typecheck, so they are named through these
+# module variables instead. Unlike the snapshots below these are common
+# vocabulary, so name the scope honestly: no other packages/*/src module
+# declares either name unreferenced today (if one did, this row could not
+# have been needed), and if a future banked identity shares the name, the
+# gate fails loudly on the stale ledger row rather than silently clearing it.
+identity_id = "identity_id"
+deactivation_reason = "deactivation_reason"
 
 # EvalSummary's projection field (#792). A frozen-dataclass instance attribute:
 # a class-object reference would not typecheck, so the whitelist below names it
@@ -861,6 +873,29 @@ _VULTURE_WHITELIST = (
     SelfEditGate.check_skill_activation,
     SelfEditGate.check_persona,
     UserConfirmation.confirmed_at,
+    # Trial and promotional entitlement policy (#2708, ADR-120726-a70e /
+    # SPEC-120726-a70f). The configuration model is the decision record's
+    # shipped contract: its in-tree consumers are the acceptance suite
+    # (packages/maistro-core/tests/policy/test_trial_policy.py) and the
+    # downstream enforcement wiring (#2715). The validator methods fire
+    # through Pydantic decorator dispatch (same shape as
+    # BacklogClosure._require_non_blank_summary above); the Pydantic model
+    # fields are declarative configuration surface #2715 enforces at charge
+    # time (same shape as BacklogItem.created_by above); the two bare names
+    # are TrialEntitlement's frozen-dataclass instance fields, named through
+    # the module variables above (same shape as latest_by_dimension). Named
+    # here as reviewed retained surface, not banked as new vulture debt (a
+    # ledger floor-raise needs a separately landed grant).
+    TrialPolicyConfig._credits_positive,
+    TrialPolicyConfig._per_run_cap_le_total,
+    TrialPolicyConfig._coerce_tiers,
+    TrialPolicyConfig.complimentary_credits,
+    TrialPolicyConfig.conversion_window_days,
+    TrialPolicyConfig.per_run_cap,
+    TrialPolicyConfig.restricted_model_tiers,
+    deactivation_reason,
+    identity_id,
+    # --- Trial & promotional entitlements (#2715) --------------------------
     # --- Trial & promotional entitlements (#2715) --------------------------
     # The allocation/authorization surface is the production path the
     # importing product (Stronghold signup/conversion) and the behavioral
