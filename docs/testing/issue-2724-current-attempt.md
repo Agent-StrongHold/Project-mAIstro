@@ -1,5 +1,38 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `2591dca300` (job `75382445317345cf9649274f0e09967a`)
+
+Verifier/writer round at the exact lane head (docs-only increment over
+`367fb11b67`). Incoming BLOCKED re-diagnosed live as the standing
+upstream-dependency hold, **not a sync conflict**: `origin/develop` re-fetched
+and still `47fe63e702418cf271e00f80511f27ace619173c`, lane 110 ahead / 0
+behind, merge-base equals the develop tip. Blocker sites re-read first-hand:
+`api/interactions.py` `external_view`/`external_settle` still trust the
+self-asserted `X-External-Identity` header and `authenticate_external_principal`
+has zero references in `packages/*/src`; `main.py:798` still composes
+`InMemoryInteractionInviteStore`, the only `InteractionInviteStore`
+implementation is `store.py:106`; dispatch snapshot (23:36Z) shows issue open,
+236 bot-only comments, all nine prerequisites open, `linked_pr_heads` empty.
+No driver `check-*.log` shipped, so the full battery was re-executed fresh by
+the writer (details and per-command results in
+[issue-2724-validation-2591dca300.md](issue-2724-validation-2591dca300.md)):
+gate `--json` exit 0 ADMISSIBLE `certified=false` 9/9 landed, `--gate` exit 1;
+four-file pack **314 passed / 4 xfailed**; vectors file `--runxfail`
+**exactly 4 failed / 22 passed** (forwarded-contact impersonation GET 200 /
+POST 201 with forged control 404, reconstruction 404 vs fresh 200, race
+8-settlements) — real behaviors, not setup failures; real-PG **12 passed /
+0 skipped** on `maistro-test-2721-pg` at alembic **076** = tree
+`076_referral_attribution.py`, and the fail-loud guard (**12 errors** without
+DSN) holds; core HITL **1074 / 76 / 4**; hive **169 passed**; ruff/format and
+the six no-arg CI gates all exit 0; `quality/` untouched vs the develop base
+and `origin/develop`; worktree clean. Prior stale **310** four-file figure
+reconciled: `d2807d0d43` added tests, so 314 is correct from that commit
+onward. A `postgresql+asyncpg://` DSN was tried first and rejected by the
+testing seam (`asyncpg.create_pool` wants a plain `postgresql://` DSN) —
+recorded in the note. **BLOCKED unchanged** on A2 #2706 verified identity,
+A8 #2721 durable invite store, hosted CI/UAT evidence. No production, test,
+or ledger changes.
+
 ## Composition-bounded writer audit — `367fb11b67` (job `1cf05fbcacf24c8f997838374e57a4a0`)
 
 **BLOCKED; not certification or integration approval.** Exact tested SHA:
