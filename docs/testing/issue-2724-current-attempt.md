@@ -1,5 +1,71 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff 2026-12-09 (job `16c6d0f59f4a4644a4b782b9bc4fc5e6`): supplied develop base merged (A4 #2737 + D1 #2730 landed upstream), BLOCKED stands on A9 only
+
+Only issue #2724 was processed. Incoming worktree clean at the assigned head
+`f1b3b07015659e5d954f227ba383b10fab2410b6` (the previous round's docs commit); all prior
+commits, the gate, the test packs, the ledger and every handoff below are preserved. The
+prior round requested attention on a BLOCKED verdict; this round's dispatch supplied a
+**newer develop base** `e29e242176972356fa15b3fca566466c1f27a682` and a live `git fetch origin`
+confirmed `origin/develop` **moved** from the previously merged `2fbfe7d4c0` to `e29e242176`,
+adding exactly two commits: [M3][A4] secure one-time external interaction invitation
+lifecycle (#2737) and [M7][D1] trial duration/complimentary credits (#2730). This was a real
+develop movement (not a conflict), so it was merged cleanly into the lane as merge commit
+**`37cc9690193f35a9325e800ebc098a2ec22f6146`** (this round's candidate; zero conflicts;
+28 files, no overlap with the lane's own surfaces beyond `main.py` mount order). Per the
+merge-ledger rule, `git diff --numstat HEAD origin/develop -- quality/` is **empty** — no
+ledger rows were lost.
+
+What the merge changes: A4 is now **really landed upstream** (previously A4's landed state
+rode on A6 files via the gate's co-occurrence policy). The merged slice adds
+`services/interaction_invitations.py` (revoke, replay-refusal, binding-mismatch, expiry
+semantics) and mounts it at `/v1/auth/interaction-access` (`main.py:411-420`) — an
+authenticated invitation door, distinct from the no-account external gateway
+`/v1/interactions/external/{view,settle}` which is unchanged. This round's snapshot
+(captured 2026-12-09T00:45Z) confirms issue #2722 (A9) is still open and its PR #2738 is
+still open unmerged, so the certification blocker is now narrowed to **A9 only**
+(`landed=8/9 missing=A9`). The shipped impersonation boundary gap (A2 #2706, upstream
+PR #2742 open) was re-proven unchanged.
+
+The job directory contained **no** driver `check-*.log` files at entry (`manifest.checks`
+empty); every decisive check below was executed fresh by this worker at the exact merged
+candidate SHA (logs written to the job directory). No feature, test or authorization
+change was made; the ledger was not edited (`exit_ready` stays `false`). No tests were
+added or removed, so no inventory delta is needed.
+
+**Re-executed at `37cc9690193f35a9325e800ebc098a2ec22f6146` (all `uv run`):**
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict `BLOCKED`, landed=8/absent=1 (A9), admissible/certified false; AC1/AC2/AC3/AC4 `EXECUTABLE` pending pack execution, DOD `BLOCKED` ("requires A9 (#2722) is not landed") |
+| Same script, `--require-admissible` | expected exit 1: "BLOCKED at 37cc969019…: landed=8/9 missing=A9" |
+| Same script, `--gate` | expected exit 1 naming the same exact SHA |
+| `pytest tests/test_external_interaction_certification.py -q` | **90 passed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -q` | **19 passed, 2 xfailed** |
+| `pytest …vectors_2724.py -k impersonate --runxfail` | **exit 1, 2 failed** (`reveal` + `settlement`) — forwarded-token holder with only a copied recipient contact still gets view HTTP 200 / settlement HTTP 201; gap unchanged by A4 |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed, 76 skipped, 4 xfailed** (AC3 internal regression) |
+| `pytest packages/hive-conductor/backend/tests/test_interaction_invitation_lifecycle.py packages/maistro-core/tests/policy/test_trial_policy.py -q` | **81 passed** — merged A4+D1 upstream code behaves at this candidate |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **89 passed, 5293 deselected** (AC3) |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** (AC3) |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **72 passed** — merged A6 gateway suite green on top of A4 |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7903 files) |
+| `scripts/check-doc-links.py` / `check-merge-markers.py` / `check-suite-inventory.py --suite tests/` / `check-shipped-surface-truth.py` / `check-reachability.py` | all PASS (1611 modules, 75 existing unreachable) |
+| quality-ledger honesty vs upstream | `git diff --numstat HEAD origin/develop -- quality/` empty; ledger still `exit_ready: false` |
+
+**Disposition:** verdict stays **BLOCKED** at `37cc9690193f35a9325e800ebc098a2ec22f6146`,
+now narrowed to a single upstream blocker: A9 (#2722 open, PR #2738 open unmerged). AC1/AC2
+prerequisite surfaces are all landed in the gate's model, but the pack-execution blockers
+persist: the forwarded-link impersonation negative still fails (2 strict-xfail nodes re-proven
+under `--runxfail`), and `BLOCKED_VECTORS` (`restart`, `race`, `weak_factor`, `cancellation`,
+`independent_branch_progress`) still have no executable node — the shipped door remains
+process-local and self-asserted-identity. AC3 is re-proven at this head (954+89+39 passed,
+plus 81 A4/D1 and 72 gateway tests on the merged bases). Hosted CI/UAT evidence remains
+lane-unverifiable (no GitHub mutations permitted). Implementing A9 in this certification-only
+lane would breach "no parallel authority"; re-admit only once develop gains A9 (gate
+`--require-admissible` exit 0 at a resolved candidate), then execute the shipped
+real-PG/provider pack. An unchanged-prerequisite retry cannot alter this result.
+
 ## Writer handoff 2026-12-09 (job `9151ca5dd1ac4952b1aa601ae3d7ba7c`): independent verification round at the assigned head, BLOCKED stands, upstream unchanged
 
 Only issue #2724 was processed. Incoming worktree clean at the assigned head
