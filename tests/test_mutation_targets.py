@@ -586,6 +586,95 @@ class TestDocsPrSurfacesStillTrigger:
         assert not _paths_match(self._declared_paths(), ["README.md"])
 
 
+class TestAgentContextPrSurfacesStillTrigger:
+    """A PR whose diff touches exactly an agent context note under
+    .cursor/context/ never started this workflow, so its required "Mutation
+    gate (changed critical lines)" check-run never appeared on the candidate
+    head and gates-ran stayed pending forever — even though every producer
+    had completed, so no later publisher run could ever flip the verdict.
+    Measured on #2694's head cd2ac6188b (the eslint 9.39.5 -> 10.16.0
+    Dependabot bump in packages/hive-conductor/frontend, reverted as
+    unlandable; the surviving diff is exactly the note
+    .cursor/context/cr-2694-eslint10-blocked.md) with the CI-exact evaluator
+    replayed against the 84 check-runs captured on the head
+    (check-gates-ran.py --require-complete --base-branch develop
+    --event-name pull_request --changed-files <measured 1-file envelope>):
+    77/78 required checks present, the mutation gate absent -> exit 2
+    (PENDING). The same failure mode was fixed for image pins (#2120),
+    grant ledgers / inventory notes (#2371), gate scripts (#2432), dev-tool
+    requirements / repair notes (#2345), Python lock/manifest metadata
+    (#2450), npm metadata (#2442, #2485) and the docs/ tree (#2568); this
+    pins the .cursor/context/ class #2694 hit.
+    """
+
+    WORKFLOW: ClassVar[Path] = REPO / ".github" / "workflows" / "mutation.yml"
+    CRITICAL_LIST: ClassVar[Path] = REPO / "quality" / "mutation-critical-files.json"
+    CONTEXT_TREE: ClassVar[Path] = REPO / ".cursor" / "context"
+
+    def _declared_paths(self) -> list[str]:
+        """The workflow's declared pull_request paths patterns."""
+        import yaml
+
+        doc = yaml.safe_load(self.WORKFLOW.read_text(encoding="utf-8"))
+        triggers = doc.get(True, doc.get("on"))  # YAML 1.1 parses `on:` as True
+        paths = triggers["pull_request"]["paths"]
+        assert isinstance(paths, list) and all(isinstance(p, str) for p in paths)
+        return paths
+
+    def test_the_agent_context_surface_actually_exists(self):
+        """If it did not, the honest fix would be deleting the trigger
+        entry rather than adding a path filter for nothing."""
+        assert (self.CONTEXT_TREE / "README.md").is_file()
+        assert (self.CONTEXT_TREE / "cr-2694-eslint10-blocked.md").is_file()
+
+    def test_an_agent_context_note_pr_triggers_the_gate(self):
+        """The #2694 surface: the eslint-10 repair note — and any other
+        context note at any .cursor/context/ depth, including directly under
+        it — must start the job."""
+        declared = self._declared_paths()
+        assert ".cursor/context/**" in declared
+        assert _paths_match(declared, [".cursor/context/cr-2694-eslint10-blocked.md"])
+        assert _paths_match(declared, [".cursor/context/README.md"])
+        assert _paths_match(declared, [".cursor/context/onboarding/memory-tiers.md"])
+
+    def test_agent_context_surfaces_stay_zero_overlap_by_construction(self):
+        """The added trigger produces *evidence*, not mutation coverage:
+        every mutation-critical source is a .py file under packages/, no
+        .py file exists anywhere under .cursor/, and the job's changed-file
+        pathspec stays `-- packages`, so a context-note diff can never
+        intersect the critical set and resolves to the zero-overlap summary
+        instead of mutating anything. If a .cursor/ path ever became
+        mutation-critical, the trigger addition above would silently change
+        gate semantics and this pin must be revisited.
+        """
+        import json
+
+        critical = json.loads(self.CRITICAL_LIST.read_text(encoding="utf-8"))
+        sources = [entry["source"] for entry in critical["entries"]]
+        assert sources, "critical list must not be empty"
+        assert all(source.startswith("packages/") for source in sources)
+        assert all(source.endswith(".py") for source in sources)
+        assert not list((REPO / ".cursor").rglob("*.py"))
+        workflow = self.WORKFLOW.read_text(encoding="utf-8")
+        assert "-- packages" in workflow
+
+    def test_the_new_entry_is_class_scoped_not_a_blanket_trigger(self):
+        """Negative control for the new glob on its own: it must not reach
+        the sibling .cursor/ subtrees (rules/, agents/, skills/) or
+        look-alike paths at the repo root. The whole declared list keeps the
+        #2345 root-README negative control in
+        TestEvidenceOnlyPrSurfacesStillTrigger.
+        """
+        entry = [".cursor/context/**"]
+        for outside in (
+            ".cursor/rules/core/example.mdc",
+            ".cursor/agents/worker.md",
+            ".cursor/context.md",
+            "README.md",
+        ):
+            assert not _paths_match(entry, outside), outside
+
+
 # --- the inverse mapping: changed tests -> the sources they cover ------------
 #
 # A PR that only adds tests was invisible to the mutation gate: the workflow's
