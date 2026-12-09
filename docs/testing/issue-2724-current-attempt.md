@@ -1,5 +1,30 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `68405e6d88` (job `bfe1e5550b8941f488ad8e30d708aed2`)
+
+Verifier/writer round at the exact lane head (docs-only increment over
+`d2807d0d43`): the full battery was re-executed fresh and reproduced every
+recorded number — gate ADMISSIBLE `certified=False` (report exit 0, strict
+`--gate` **exit 1**), four-file pack **314 passed / 4 xfailed** with the
+xfails exactly the A2/A6 impersonation pair + A8 reconstruction probe + race
+requirement, probes `--runxfail` **exactly 4 failed**, real-PG replicas
+**12 passed / 0 skipped** at alembic 076, fail-loud guard proven in both
+directions (required-no-DSN **12 errors/exit 1**, unset **12 skipped/exit 0**),
+AC3 set **1074/76/4**, hive hitl/interaction **169**, ruff/format + suite
+inventory + doc-links + merge-markers + backlog + test-duplicates +
+contract-markers pass, `quality/` untouched vs develop (0 rows), worktree
+clean. The job shipped no driver `check-*.log` files; `origin/develop`
+re-fetched live and unmoved at `47fe63e7` (104 ahead / 0 behind, merge-base =
+develop tip), so the incoming BLOCKED is the standing upstream hold — **not**
+a sync conflict — and the 21:11Z snapshot shows all nine prerequisites open,
+no A2/A8 PR among 26, bot markers only. Blocker sites re-read first-hand
+(`interactions.py` self-asserted `X-External-Identity`, zero
+`authenticate_external_principal` refs in `packages/*/src`; `main.py:798`
+composes the only `InteractionInviteStore` impl, the in-memory one).
+Verdict unchanged: **BLOCKED** on A2 #2706 verified identity, A8 #2721
+durable invite store, and AC4 hosted CI/UAT evidence.
+Details: [issue-2724-validation-68405e6d88.md](issue-2724-validation-68405e6d88.md).
+
 ## Round re-verification — `d2807d0d43` (job `22474633dd004edcafd83baef57e84c8`)
 
 Verifier/writer round at the exact lane head with no code changes: the full
