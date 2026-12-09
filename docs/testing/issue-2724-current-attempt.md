@@ -1,5 +1,71 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — bounded independent verification at `f218ba4eac` (job `f855a57b1c2c4f1e965eeb9af0380ef6`)
+
+**Exact tested SHA: `f218ba4eacd69e8e205c943fd43a2af20c56a982`.** The
+assigned worktree was clean; existing commits were preserved. This job supplied no
+driver `check-*.log` files. The results below were executed by this writer, not
+inherited. Logs and exit statuses are in the job directory's `validation/` folder.
+The supplied dispatch snapshot is the only upstream-status source used; no GitHub
+mutation or re-enumeration was performed. Local `origin/develop` and the merge base
+both resolve to the assigned base `a221778486f2d5238cb30a357b1626c147922b29`;
+this is not evidence of a sync conflict. The previous BLOCKED result is reproduced
+below, not resolved by repeating a green unit suite.
+
+### Executed validation (all Python commands prefixed with `uv run`)
+
+| Command | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI step) | exit 0, ADMISSIBLE, landed=9/9; **not certification** |
+| Same command with `--gate` | exit **1**, closure refused |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **289 passed, 3 xfailed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, **2 failed**: copied-contact GET view **200**, POST settle **201**; forged-token control **404** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, **1 failed**: old invite **404** after store reconstruction, fresh-invite control **200** |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped**; real PG, library settlement seam, not HTTP lifecycle |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -x -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | pass / pass (7947 files) |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` | pass (21 suites) / pass / pass |
+| `git diff --numstat a221778486f2d5238cb30a357b1626c147922b29 -- quality/` | empty |
+
+### Acceptance, checked against reachable behavior
+
+- **AC1 — UNVERIFIED:** local no-account, replay and revoked/expired-link controls
+  pass, but a forwarded-token holder can impersonate the contact without a verified
+  identity. `api/interactions.py:361,404` still reads `identity = x_external_identity`.
+  Startup still constructs `InMemoryInteractionInviteStore` at
+  `packages/maistro-server/src/maistro_server/main.py:798`, and the executed
+  reconstruction probe loses the invite. Reconstruction is not an actual process
+  restart. Independent-branch continuation and HTTP multi-replica races are not
+  proven by the separate library PG tests.
+- **AC2 — UNVERIFIED:** local cross-tenant, wrong-contact, scanner GET, malicious
+  input, CSRF and payload-retargeting refusal tests pass. A payload-retargeting test
+  is **not** exact-payload signing proof. Weak-factor enforcement, cryptographic
+  payload-change refusal and cancellation through the deployed external door remain
+  unproven. The only non-test occurrence of `authenticate_external_principal` is
+  its definition in `services/oauth_login.py:632`; the external routes do not call it.
+- **AC3 — locally green:** the core, server and Hive regression selections above
+  passed, with skips/xfails explicitly retained. Hosted candidate CI remains
+  **UNVERIFIED**; local regression results do not certify the whole issue.
+- **AC4 — partial:** exact tested SHA and commands are published here. Hosted CI,
+  deployed email-to-Entra/Google verification, scoped browser UI, policy-required
+  signing and live/provider-environment UAT are **UNVERIFIED**. No such execution
+  evidence was supplied or produced in this round.
+- **DoD — not met:** the HTTP path is not a demonstrated merged production lifecycle.
+  The ledger honestly remains `exit_ready=false`, `candidate_sha=null`, `claims={}`.
+  Existing strict expected failures are blocker evidence, never closure coverage.
+
+Accepted ADRs `ADR-081426-1f7c`, `ADR-082826-d9f5`, `ADR-083026-6c72` and
+`ADR-090726-9a4e` retain canonical execution, serialized settlement and approval
+binding authority. `ADR-120826-b7f4` was read as **Proposed**, not as ratified
+permission to change that authority. Per the A10 slice plan, this round adds no
+feature scope or competing identity/store path to work around A2/A8 composition
+blockers. No new tests or inventory delta, product changes, grants or quality-ledger
+changes were needed. **BLOCKED** remains the evidence-backed handoff, not merge or
+integration approval; retry production certification after the verified-principal
+and durable-invite composition is available, with deployed CI/UAT evidence.
+
 ## Writer round — closure-claim hole closed: `candidate_sha` must resolve in git as this tree or an ancestor; full battery re-proven fresh at `e2807790b5` (job `5b60b21a930e48b9b4accc7f92879724`)
 
 **Re-verified head: `e2807790b512e5836ed222a0bbb84c4f651a7b1e`** (the prior round's
