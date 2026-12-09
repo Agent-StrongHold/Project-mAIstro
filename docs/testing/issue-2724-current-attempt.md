@@ -1,5 +1,53 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff 2026-12-09 (job `9151ca5dd1ac4952b1aa601ae3d7ba7c`): independent verification round at the assigned head, BLOCKED stands, upstream unchanged
+
+Only issue #2724 was processed. Incoming worktree clean at the assigned head
+`8d1ee81126acfd81214ef2fb07476c7af92d4fa5` (the previous round's docs commit over the
+impersonation repro `dd29c29229` and the supplied-base merge `c204b2fcfe`); all prior
+commits, the gate, the test packs, the ledger and every handoff below are preserved.
+The prior round's result requested attention on a BLOCKED verdict and the dispatch asked
+to resolve it as a develop sync conflict if that is what it was: `git fetch develop_origin`
+shows `develop_origin/develop` **unchanged at `2fbfe7d4c06c2fdbb8b4104609bd21e653e18280`**
+(already merged here as `c204b2fcfe`) and `git rev-list --count 2fbfe7d4c0..develop_origin/develop`
+is 0 — so there was **no sync conflict to resolve** and no merge was performed. The blocker
+was re-checked against this round's fresher dispatch snapshot (captured 2026-12-09T00:20:22Z):
+issue #2722 (A9) is still open (updated 2026-12-08T23:57:52Z) and its implementing PR #2738
+([M3][A9]) is still open unmerged (head `492e839d36aa`, base=develop), so the blocker remains
+upstream, not stale lane state.
+
+This job directory contained **no** driver `check-*.log` files at entry; every decisive check
+below was executed fresh by this worker at the exact head above (logs written to the job
+directory), not inherited from any prior round's claims. No feature, test or authorization
+change was made; the ledger was not edited (`exit_ready` stays `false`).
+
+**Re-executed at `8d1ee81126acfd81214ef2fb07476c7af92d4fa5` (all `uv run`):**
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict `BLOCKED`, counts landed=8/absent=1 (A9), admissible/certified false, AC1+AC2 `EXECUTABLE` pending pack execution |
+| Same script, `--require-admissible` | expected exit 1: "BLOCKED at 8d1ee81126acfd81214ef2fb07476c7af92d4fa5: landed=8/9 missing=A9" |
+| Same script, `--gate` | expected exit 1 naming the same exact SHA |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed, 2 xfailed** in 23.8s |
+| `pytest ...vectors_2724.py -k impersonate --runxfail -q` | **exit 1, 2 failed** — the in-tree impersonation repro still proves view HTTP 200 / settlement HTTP 201 for a forwarded-token holder with only a copied recipient contact (`reveal` + `settlement` nodes) |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed, 76 skipped, 4 xfailed** — first full durable-runs battery since the A3/B7/B4 develop merges (prior baseline 858 passed; the merged bases added 96 green tests) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **89 passed, 5250 deselected** (prior baseline 74) |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** |
+| `ruff check .` / `ruff format --check .` | PASS / PASS (7889 files already formatted) |
+| `python scripts/check-suite-inventory.py` (CI-exact no-arg) | PASS, 21 suites match |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | 139 passed |
+| quality-ledger honesty vs upstream | `git diff --numstat HEAD develop_origin/develop -- quality/` empty (no row loss); ledger still `exit_ready: false` |
+
+**Disposition:** verdict stays **BLOCKED** on the same re-proven blockers at this exact head:
+A9 absent upstream (#2722 open, #2738 open unmerged — re-checked live and from the fresher
+snapshot), and the shipped HTTP boundary still failing the forwarded-link /
+unsigned-settlement negatives (2 strict-xfail nodes fail under `--runxfail`). AC3 internal
+HITL regression is re-proven at this head with the post-merge battery (954+89+39 passed).
+Hosted CI/UAT evidence remains lane-unverifiable (no GitHub mutations permitted). Building
+A9 in this lane would breach "no parallel authority"; re-admit only once develop gains A9
+(gate `--require-admissible` exit 0 at a resolved candidate), then execute the shipped
+real-PG/provider pack.
+
 ## Writer handoff 2026-12-08 (job `5b39b89963194637bcd401d722e4a514`): supplied develop base merged, impersonation bypass made reproducible in-tree, BLOCKED stands
 
 Only issue #2724 was processed. Starting HEAD
