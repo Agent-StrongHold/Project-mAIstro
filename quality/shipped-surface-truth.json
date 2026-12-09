@@ -846,6 +846,26 @@
     {
       "source": "packages/hive-conductor/backend/routes/hitl.py",
       "method": "POST",
+      "route": "/{run_id}/{node_id}/reassign",
+      "handler": "reassign_human_work",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "#2722 A9: rebinds one live human pause to a new reviewer; the canonical store revokes the stale reviewer binding in the same durable write, the caller needs the same Project mutation authority (HITL_CANCEL) a cancellation takes, and a settled or non-human node is a 409",
+      "effect_owner": "durable HITL store reassign_hitl (canonical reviewer binding)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/interactions.py",
+      "method": "POST",
+      "route": "/{workspace_id}/interactions/{run_id}/{node_id}/remind",
+      "handler": "remind_workspace_interaction",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "#2722 A9: records one idempotent reminder request for a live pending interaction; the path Workspace scopes the write and canonical pause state is re-read at write time — the door never touches the pause, deadline, or Run",
+      "effect_owner": "services.interactions interaction_reminders evidence store"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/hitl.py",
+      "method": "POST",
       "route": "/{run_id}/{node_id}/invitations",
       "handler": "issue_interaction_invitation",
       "disposition": "domain-state",
@@ -3194,6 +3214,26 @@
       "production_enabled": true,
       "reason": "Attention Accept/Reject CTA posts to the canonical optimizer proposal doors (#1049 MERGE)",
       "effect_owner": "routes/optimizer.py accept_proposal / reject_proposal"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/interactions.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/hitl/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/reassign",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "interactions Reassign CTA posts to the canonical HITL reassign door (#2722); the store revokes the stale reviewer binding in the same write",
+      "effect_owner": "routes/hitl.py reassign_human_work (durable HITL store)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/interactions.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/workspaces/${encodeURIComponent(workspaceId)}/interactions/${encodeURIComponent(runId)}/${encodeURIComponent(nodeId)}/remind",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "interactions Remind CTA posts to the idempotent reminder door (#2722); repeated requests stay one logical reminder server-side",
+      "effect_owner": "routes/interactions.py remind_workspace_interaction (interaction_reminders evidence)"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/dagRuns.ts",

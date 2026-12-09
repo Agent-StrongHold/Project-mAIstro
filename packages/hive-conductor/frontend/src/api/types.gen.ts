@@ -2843,6 +2843,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hitl/{run_id}/{node_id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign Human Work
+         * @description Rebind one pending interaction to a new reviewer (#2722 A9).
+         *
+         *     The store is the only revocation authority: the rebinding replaces the
+         *     pause's ``reviewer_id`` in the same durable write, so the previous
+         *     reviewer's access is stale the moment this returns — the answer door
+         *     reads the same canonical metadata and refuses them. The intended-reviewer
+         *     gate is deliberately not applied here: reassignment exists to move the
+         *     binding away from whoever holds it (an unavailable reviewer cannot be a
+         *     precondition for removing their binding), so the caller needs the same
+         *     Project mutation authority a cancellation takes, and the store revalidates
+         *     live membership inside the write.
+         */
+        post: operations["reassign_human_work_v1_hitl__run_id___node_id__reassign_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/install/session": {
         parameters: {
             query?: never;
@@ -5814,6 +5844,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/interactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace Interactions */
+        get: operations["get_workspace_interactions_v1_workspaces__workspace_id__interactions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/interactions/{run_id}/{node_id}/remind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remind Workspace Interaction
+         * @description Request one reminder for a pending interaction (idempotent).
+         *
+         *     Repeated requests inside the dedupe window return the same logical
+         *     reminder with ``deduplicated`` true — the answer an idempotent client
+         *     (and a double-clicked button) needs, without ever minting a second
+         *     delivery or touching canonical pause state. A caller-supplied project_id
+         *     is only ever a selector: without it, Project authorization falls back to
+         *     the pause's canonical Project.
+         */
+        post: operations["remind_workspace_interaction_v1_workspaces__workspace_id__interactions__run_id___node_id__remind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/members": {
         parameters: {
             query?: never;
@@ -7846,6 +7920,21 @@ export interface components {
             expected_approval_request_id?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /**
+         * HumanReassignment
+         * @description Rebind one pending interaction to a new reviewer (#2722 A9).
+         *
+         *     The reviewer is a principal id, not an address: the pause's binding is
+         *     what the durable answer door enforces. Delivery addressing for external
+         *     recipients is derived canonical evidence, never supplied here, so a
+         *     caller cannot teach the host to egress anywhere through a reassignment.
+         */
+        HumanReassignment: {
+            /** Note */
+            note?: string | null;
+            /** Reviewer Id */
+            reviewer_id: string;
         };
         /** InterviewAnswerBody */
         InterviewAnswerBody: {
@@ -14281,6 +14370,44 @@ export interface operations {
             };
         };
     };
+    reassign_human_work_v1_hitl__run_id___node_id__reassign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HumanReassignment"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_install_session_v1_install_session_get: {
         parameters: {
             query?: never;
@@ -19912,6 +20039,80 @@ export interface operations {
             path: {
                 workspace_id: string;
                 instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_interactions_v1_workspaces__workspace_id__interactions_get: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+                include_resolved?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remind_workspace_interaction_v1_workspaces__workspace_id__interactions__run_id___node_id__remind_post: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                run_id: string;
+                node_id: string;
             };
             cookie?: never;
         };
