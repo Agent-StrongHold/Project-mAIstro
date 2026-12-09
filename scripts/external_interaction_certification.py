@@ -767,7 +767,11 @@ def _locate_test_function(source: str, node: str) -> tuple[ast.AST | None, tuple
 #: ``marks=pytest.mark.xfail``), never as text inside a string, so a parametrize
 #: value may be called "skip" without the node being refused. ``skipif`` is
 #: deliberately not listed: its nodes do run when the condition holds, and
-#: whether it held is what the executed evidence must say.
+#: whether it held is what the executed evidence must say. The same reasoning
+#: decides the one *call* that counts: a bare ``pytest.skip(...)`` statement at the
+#: top level of a test's body never runs the test, so it is the same expected
+#: non-result as the mark and is refused; a ``pytest.skip(...)`` under an ``if``, a
+#: ``try`` or a fixture is conditional and stays citable, exactly like ``skipif``.
 _EXPECTED_FAILURE_MARKS = frozenset({"xfail", "skip"})
 
 
@@ -776,6 +780,26 @@ def _names_expected_failure(expression: ast.expr) -> bool:
         if isinstance(child, ast.Attribute) and child.attr in _EXPECTED_FAILURE_MARKS:
             return True
         if isinstance(child, ast.Name) and child.id in _EXPECTED_FAILURE_MARKS:
+            return True
+    return False
+
+
+def _skips_before_running(function: ast.AST) -> bool:
+    """True when a test's own body skips unconditionally before any assertion.
+
+    Only the function's *direct* statements are inspected: a ``pytest.skip(...)``
+    nested under an ``if``, a ``try`` or a loop runs conditionally and is the
+    in-body spelling of ``skipif``, which :func:`_marked_expected_failure` accepts
+    on purpose. The call must be the whole statement - ``pytest.skip(...)`` - so a
+    helper that merely takes a ``skip`` attribute as an argument is not mistaken
+    for the skip itself.
+    """
+    for statement in getattr(function, "body", ()):
+        if (
+            isinstance(statement, ast.Expr)
+            and isinstance(statement.value, ast.Call)
+            and _names_expected_failure(statement.value.func)
+        ):
             return True
     return False
 
@@ -798,10 +822,18 @@ def _pytestmark_values(scope: ast.AST) -> Iterator[ast.expr]:
 
 
 def _marked_expected_failure(function: ast.AST, scopes: Sequence[ast.AST]) -> bool:
-    """True when the test, its class or its module is marked xfail or skip."""
+    """True when the test is an expected non-result however that is spelled.
+
+    A mark on the test, its class or its module (``xfail`` or ``skip``), a
+    module-level ``pytest.skip(..., allow_module_level=True)``, or a bare
+    ``pytest.skip(...)`` statement in the test's own body all mean the node never
+    produces a result. A ``skipif`` mark and a conditional in-body skip do not.
+    """
     for decorator in getattr(function, "decorator_list", ()):
         if _names_expected_failure(decorator):
             return True
+    if _skips_before_running(function):
+        return True
     for scope in scopes:
         for decorator in getattr(scope, "decorator_list", ()):
             if _names_expected_failure(decorator):
@@ -860,9 +892,10 @@ def _covers_problems(
 
     Three refusals, each answering a way this lane has already seen a claim go
     wrong. The node must exist at its stated Python scope (a renamed or invented
-    test), it must not be an expected failure (this tree carries strict-xfail nodes
-    whose names spell out the very vectors they reproduce blockers for), and it must
-    state the vector it is cited for. The last one is what makes the table checkable
+    test), it must not be an expected non-result (this tree carries strict-xfail
+    nodes whose names spell out the very vectors they reproduce blockers for, and a
+    bare ``pytest.skip()`` at the top of a body is the mark by another spelling),
+    and it must state the vector it is cited for. The last one is what makes the table checkable
     at all: without it a single passing test in the repository could be cited behind
     every attack vector, and "adversarial security tested" would again be prose.
     """
@@ -890,8 +923,8 @@ def _covers_problems(
             problems.append(f"{criterion_id}: {target} does not define that test")
         elif _marked_expected_failure(function, scopes):
             problems.append(
-                f"{criterion_id}: {target} is marked xfail/skip, so it is an expected "
-                f"non-result rather than coverage for {vector!r}"
+                f"{criterion_id}: {target} is marked xfail/skip or skips before running, so "
+                f"it is an expected non-result rather than coverage for {vector!r}"
             )
         elif not _node_names_vector(function, scopes, vector):
             problems.append(

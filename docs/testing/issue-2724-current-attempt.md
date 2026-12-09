@@ -1,5 +1,78 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Gate repair + verification — tree `dd78ab93a5` (job `c50d8730d0674e23b131a203b02e8409`)
+
+**What changed this round (it is not another re-verification).** The incoming block
+was re-diagnosed live as the standing upstream hold, not a sync conflict:
+`origin/develop` unmoved at `47fe63e702`, merge-base equals the develop tip, lane
+95 ahead / 0 behind. The dispatch snapshot at 15:55Z still shows all nine
+prerequisites open with no A2/A8 PR among the 26 open PRs and empty `linked_pr_heads`.
+
+**Why the last six cycles counted as no-artifact.** Every job dispatched after
+`dd78ab93a5` died at the provider before running a single command (`checks: []`, zero
+work, clean tree): `ffcba320cd68` 429 "subscription plan does not include GLM-5.3-FlashX",
+`9c609378a87c` 404 "model requires availability", `f530a9a93f5d` 429 TPM rate limit
+(`result.json` read first-hand for each). Nothing was salvageable because nothing was
+written; this round is the first since `5a69e51a` to execute at all, and it used that
+budget to close a hole rather than re-run prose.
+
+**Evidence for the hole (executed, not guessed).** After `745491130b` (xfail/skip
+marks refused) and `fa26608a50` (per-vector binding), a third spelling of the same
+non-result was still accepted: a bare `pytest.skip(...)` as the first statement of the
+cited test's own body. Against the model at `dd78ab93a5`, `_covers_problems` returned
+**zero** problems for the `forwarded_link` vector citing such a node, while the
+identical test marked `@pytest.mark.skip` was refused. Both never run; the gate's own
+stated reason for allowing `skipif` ("its nodes do run when the condition holds")
+covers a conditional skip, not one with no condition (logs `validation/12`, `14`).
+
+**Repair.** `_skips_before_running` inspects only the function's *direct* statements
+and only a `skip`/`xfail` that is the callee of a whole statement, so the conditional
+shapes stay citable: `skipif`, a skip under an `if`/`try`, and the one real-PostgreSQL
+suite in this tree, whose DSN guard lives in the `replicas` fixture and fires only when
+`pg_pool is None` (`test_pg_external_settlement_replicas.py:232-235`).
+
+**Tests added (+5 nodes, recorded in `2724-a10-unconditional-body-skip-refusal.md`).**
+Four parameterized cases on the existing refusal node (bare call and imported-name
+call refused; `if`-guarded call and `skip` as an argument accepted) and a real-tree
+guard asserting all ten test definitions in the PG suite (twelve collected nodes) keep
+resolving to coverage. Mutation: forcing the rule to `False` fails both refusal cases.
+Regression-named check in memory, no tree edit: moving the PG guard into a test body as
+a bare statement makes the guard fail and name the node (`validation/14`).
+
+### Battery at this tree (all `uv run`, logs in job `validation/01-37`)
+
+- Gate: default **exit 0, ADMISSIBLE landed=9/9 certified=False**, **zero** ledger
+  problem lines, before and after the edit; `--gate` **exit 1**; `--require-admissible`
+  **exit 0**. The verdict did not move: this closes a way a *future* claim could have
+  certified, it is not certification.
+- Four-file pack **308 passed, 3 xfailed** (was 303/3; +5). Xfails still exactly the
+  A2/A6 impersonation pair and the A8 reconstruction probe.
+- `TestUnverifiedContactBoundary --runxfail` **exit 1, 2 failed**: GET view **200**,
+  POST settle **201** for a forwarded-token holder with a copied contact header; forged
+  control **404**. `TestInviteReconstructionBoundary --runxfail` **exit 1, 1 failed**:
+  old invite **404**, fresh **200**. Sites re-read first-hand:
+  `interactions.py:361,404` assign `identity = x_external_identity` and never call
+  `authenticate_external_principal`; `main.py:798` composes `InMemoryInteractionInviteStore`.
+- Real PG: `MAISTRO_REQUIRE_PG_LEGS=1` `test_pg_external_settlement_replicas.py`
+  **12 passed, 0 skipped** on `maistro-test-2721-pg`; queried alembic **076** = tree.
+- `ruff check .` / `ruff format --check .` exit 0 (7951 files); suite inventory
+  **ok, 21 suites** with the +5 delta note; doc links, merge markers, backlog,
+  test duplicates, `git diff --check` all exit 0; `quality/` untouched vs develop.
+- The core HITL (1002/76/4), gateway (31) and hive (169) selections were not re-run:
+  this round changes no file under `packages/`, so those suites execute byte-identical
+  product code.
+
+### Acceptance status after this round
+
+1. **AC1 BLOCKED** — unchanged, owned by #2706/#2721. A future claim can no longer
+   satisfy any AC1 vector by citing a test that skips before it runs.
+2. **AC2 BLOCKED** — unchanged, same owners; `weak_factor` and `cancellation` still
+   have no citable node and now no skip-in-body citable one either.
+3. **AC3 locally green, UNVERIFIED as a claim** — unchanged; needs the merged path.
+4. **AC4 / DoD BLOCKED** — hosted CI and deployed Entra/Google UAT remain outside this
+   lane's reach. `exit_ready` stays `false`, `candidate_sha` `null`, `claims` empty.
+
+---
 ## Gate repair + verification — tree `ee6b70a390` (job `5a69e51a5efe43ed8e5df5d39ad11afe`)
 
 **What changed this round (it is not another re-verification).** The incoming block

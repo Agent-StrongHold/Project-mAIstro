@@ -21,6 +21,7 @@ whether or not the prerequisite PRs have landed.
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import importlib.util
 import io
@@ -615,6 +616,29 @@ class TestCoverageNodeResolution:
                 True,
             ),
             (
+                "import pytest\n\n\ndef test_vector():\n    pytest.skip('no deployed bed')\n",
+                "test_vector",
+                True,
+            ),
+            (
+                "import pytest\n\nfrom pytest import skip\n\n\ndef test_vector():\n"
+                "    skip('no deployed bed')\n    assert False\n",
+                "test_vector",
+                True,
+            ),
+            (
+                "import os\n\nimport pytest\n\n\ndef test_vector():\n"
+                "    if 'BED' not in os.environ:\n        pytest.skip('no bed')\n    assert True\n",
+                "test_vector",
+                False,
+            ),
+            (
+                "import pytest\n\n\ndef test_vector(helper):\n"
+                "    helper.configure(skips=pytest.skip)\n    assert helper.skips\n",
+                "test_vector",
+                False,
+            ),
+            (
                 "import os\n\nimport pytest\n\n\n@pytest.mark.skipif(\n"
                 "    'MAISTRO_TEST_PG_DSN' not in os.environ, reason='needs pg'\n"
                 ")\ndef test_vector(): pass",
@@ -638,6 +662,10 @@ class TestCoverageNodeResolution:
             "class-pytestmark",
             "module-pytestmark",
             "module-level-skip-call",
+            "bare-body-skip-call",
+            "bare-body-skip-imported-name",
+            "conditional-body-skip-still-runs",
+            "skip-name-as-an-argument",
             "skipif-still-runs",
             "mark-name-inside-a-string",
         ],
@@ -649,10 +677,13 @@ class TestCoverageNodeResolution:
 
         Only the mark *name* counts, wherever pytest accepts it: on the function,
         on its class, in a class or module ``pytestmark``, on a ``pytest.param``
-        and as a module-level ``pytest.skip()``. A ``skipif`` node does run when
-        its condition holds, and a parametrize value spelled "xfail" or "skip"
-        is data, so neither is refused. The fixture node is renamed to state its
-        vector, so a refusal here can only be about the mark.
+        and as a module-level ``pytest.skip()``. A bare ``pytest.skip(...)`` statement
+        at the top of the test's own body is the mark by another spelling - the
+        test never runs - and is refused the same way, imported name included. A
+        ``skipif`` node, a ``pytest.skip(...)`` guarded by an ``if`` and a ``skip``
+        that is merely an argument all do or may run, and a parametrize value spelled
+        "xfail" or "skip" is data, so none of those is refused. The fixture node is
+        renamed to state its vector, so a refusal here can only be about the mark.
         """
         source, node = _state_the_vector(source, node)
         target = f"tests/test_vectors.py::{node}"
@@ -698,6 +729,50 @@ class TestCoverageNodeResolution:
             assert "is marked xfail/skip" in problem
         assert any("forwarded_link" in problem for problem in refused)
         assert any("restart" in problem for problem in refused)
+
+    def test_real_pg_suite_stays_citable_under_the_body_skip_rule(self, model):
+        """The body-skip rule must not make the one real-PostgreSQL suite uncitable.
+
+        ``test_pg_external_settlement_replicas.py`` skips without a DSN, but from
+        a fixture and only when ``pg_pool is None`` - a conditional skip, the
+        in-body spelling of ``skipif``. Every one of its test definitions (ten at
+        this tree, collecting to twelve nodes because one is parametrized three
+        ways) must therefore still resolve to coverage rather than to an expected
+        non-result; if a future edit moves that guard into a test body as a bare
+        statement, this fails and the guard belongs back in the fixture or under a
+        condition.
+        """
+        path = "packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py"
+        source = (ROOT / path).read_text(encoding="utf-8")
+        module = ast.parse(source)
+        tests = [
+            node.name
+            for node in module.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name.startswith("test_")
+        ]
+        assert len(tests) >= 10, tests
+        fixtures = [
+            node.name
+            for node in module.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and any(
+                (isinstance(dec, ast.Attribute) and dec.attr == "fixture")
+                or (
+                    isinstance(dec, ast.Call)
+                    and isinstance(dec.func, ast.Attribute)
+                    and dec.func.attr == "fixture"
+                )
+                for dec in node.decorator_list
+            )
+        ]
+        assert "replicas" in fixtures, fixtures
+        assert 'pytest.skip("MAISTRO_TEST_PG_DSN is not set")' in source
+        for name in tests:
+            function, scopes = model._locate_test_function(source, name)
+            assert function is not None, name
+            assert not model._marked_expected_failure(function, scopes), name
+            assert not model._skips_before_running(function), name
 
     @pytest.mark.parametrize(
         ("source", "node", "vector", "refused"),
