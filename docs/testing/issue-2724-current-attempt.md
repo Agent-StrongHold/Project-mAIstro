@@ -1,5 +1,84 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded writer verification — `75088f9ff2` (job `ba7f02cce0904933b64bf2a2a02647ec`)
+
+**Exact tested SHA: `75088f9ff2993144f9b52f243c91d074bde07db2`.**
+The assigned worktree was clean; all previous implementation and test commits
+were preserved. The supplied previous result was BLOCKED, not a sync conflict:
+the supplied develop base `47fe63e702418cf271e00f80511f27ace619173c`
+is the merge base (92 ahead / 0 behind). No remote refresh or integration was
+needed to validate this frozen candidate. The job shipped no driver
+`check-*.log` files. Every result below was executed independently this round;
+logs and exact commands are in the job's `validation/01-08` and
+`validation/outcomes.jsonl`, not inferred from prior notes.
+
+### Current evidence
+
+- `uv run python scripts/check-external-interaction-certification.py --gate`
+  **exits 1**: ADMISSIBLE 9/9 is surface availability, **certified=False**.
+- The certification/vector/CI-topology pack (`tests/test_external_interaction_certification.py`,
+  `tests/test_external_interaction_production_vectors_2724.py`,
+  `tests/test_ci_quality_split.py`, `tests/test_coverage_execution_topology.py`)
+  reports **289 passed, 3 xfailed**. Expected failures are not certification.
+- `TestUnverifiedContactBoundary --runxfail -q` **exits 1, 2 failed**:
+  a forwarded-token holder supplying only the copied recipient header gets
+  **GET 200 / POST 201**. Forged-token controls return 404 before the attack.
+  This reaches the shipped application/router, but not a verified provider
+  identity: `packages/maistro-server/src/maistro_server/api/interactions.py:361,404`
+  directly assign `identity = x_external_identity`.
+- `TestInviteReconstructionBoundary --runxfail -q` **exits 1, 1 failed**:
+  the old invite returns **404**, while a fresh invite returns **200** after
+  replacing the gateway/store. This reproduces startup's process-local store
+  (`packages/maistro-server/src/maistro_server/main.py:798`), not a real
+  process restart or a deployed replica test.
+- `MAISTRO_REQUIRE_PG_LEGS=1 uv run pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -x -q -rs`
+  reports **12 passed, zero skipped** on the existing local PostgreSQL
+  container `maistro-test-2721-pg`, port 5434, database `maistro_test_2724`.
+  Its queried Alembic revision is **076**. This proves canonical library
+  settlement/recovery/races, not HTTP-to-graph continuation.
+- Internal HITL regression was re-executed: core `graph/durable_runs` plus
+  `test_durable_hitl_approval.py` and `test_human_verdict_fail_closed.py`:
+  **1002 passed, 76 skipped, 4 xfailed**; server
+  `test_interactions_gateway_2719.py`: **31 passed**; Hive backend
+  `-k 'hitl or interaction'`: **169 passed, 5250 deselected**.
+
+### Acceptance and scope decision
+
+1. **AC1 BLOCKED:** local no-account/replay/revocation checks pass, but
+   forwarding impersonation and reconstruction loss fail above. Independent
+   branches, restart and races through the deployed door remain **UNVERIFIED**.
+2. **AC2 BLOCKED:** local cross-tenant, payload-retargeting, wrong-contact,
+   scanner GET, malicious-shape and CSRF checks pass; copied-contact identity
+   impersonation fails. Deployed weak-factor, exact-payload signing and
+   cancellation remain **UNVERIFIED**.
+3. **AC3 locally verified** by the three regression runs above; skipped and
+   expected-failure cases do not count as passing evidence.
+4. **AC4 / DoD BLOCKED:** the exact tested SHA and commands are recorded;
+   hosted CI/UAT and deployed email → Entra/Google → scoped UI → signing →
+   real graph continuation remain **UNVERIFIED**. The supplied dispatch
+   snapshot has all nine prerequisite issues open and no linked PR heads;
+   neither the snapshot nor the gate supplies deployed certification evidence.
+
+Accepted ADR-083026-6c72 keeps answer/timeout/cancel under one canonical write
+boundary; accepted ADR-081426-1f7c keeps mechanics separate from domain
+lifecycle. ADR-120826-b7f4 is **Proposed**, used as context, not overriding
+authority. No replacement authentication/store/scheduler was introduced to
+work around prerequisites #2706/#2721. No tests were added or changed, so no
+inventory delta is needed; no quality ledger/grant was edited.
+
+Post-edit checks (`validation/09-15`) all exit 0: `uv run ruff check .`,
+`uv run ruff format --check .`, suite inventory (21 suites match), doc links,
+merge markers, backlog consistency, and `git diff --check`.
+
+**Next:** land verified identity and durable invite/canonical-continuation
+composition in their owning slices, then run deployed-provider and hosted
+CI/UAT certification. Repeating an unchanged production candidate cannot
+resolve these failures. Checked 1 issue; certified 0; skipped 0 issues;
+unexpected validation errors 0. This is a committed blocked handoff, not
+integration approval.
+
+---
+
 ## Writer round — full battery re-executed fresh at `7247c7e9b9` (job `745a4d8ba5154cfb87fe6f989d0713ae`)
 
 **Exact tested SHA: `7247c7e9b93756ac246cf79e4cb29ba73ab9ceb6`** (the prior
