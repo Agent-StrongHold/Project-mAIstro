@@ -1,5 +1,92 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer handoff (job `3f33d6d4451a4d3a9acacdbe2c1bcbc5`): independent re-verification at the unchanged candidate, BLOCKED confirmed on upstream A9/A2/A8 only
+
+Frozen scope: issue #2724 and its existing certification artifacts only. Incoming
+worktree was clean at the exact assigned head `844bc6bb0a2bdc055978b4dd5d22664c5a82e54c`
+(the previous round's end head — identical tree, docs-only difference from the
+`be8a771a1a0e2fc36683e6da42dd440d60f40fb8` candidate); nothing needed salvage. The
+previous round's BLOCKED verdict requested attention and this round was admitted to
+resolve it. Resolution check first: a live `git fetch origin` shows `origin/develop`
+advanced cleanly to `6240c49cacc357d53cb024818a4662c1ce9e39dd` — the exact supplied
+base this lane already sits on (`git merge-base --is-ancestor e29e242176 origin/develop`
+passes: develop moved forward, was not rewritten; `git merge-base --is-ancestor
+origin/develop HEAD` passes: 0 behind, 60 ahead). **There is no sync conflict and no
+merge to make.** None of the owning slices moved upstream either: per this round's
+dispatch snapshot (captured 2026-12-09T01:58Z) issue #2722 (A9) is open with PR #2738
+open (head `auto-2722-2722-expose-interaction-management-through`, updated
+2026-12-09T01:39:21Z), and A2's forwarded-token boundary PR #2742 is still open; A8
+(#2721, owner of the durable invite store per the shipped composition's own comment at
+`packages/maistro-server/src/maistro_server/main.py:780`) has no PR at all.
+The job directory contained **no** driver `check-*.log` files at entry; every decisive
+check below was executed fresh by this worker at the exact head above, not inherited.
+
+Nothing in the tree changed this round, by scope: the two reproduced security failures
+are owned by other slices' open PRs (A2 #2706 / PR #2742 for the self-asserted
+`X-External-Identity` claim; A8 #2721 for the process-local invite store), A9 has an
+active implementing PR upstream, and the epic slice plan
+(`docs/planning/epic-2703-slices.md`, slice 7) gives A10 no feature scope — building
+any of them here would breach the issue's no-parallel-authority boundary the lane has
+held for seven rounds. No tests were added or removed (`check-suite-inventory.py`
+still reports 21 suites matching), so no inventory delta is needed. The ledger was
+not edited (`exit_ready` stays `false`; `git diff --numstat origin/develop HEAD --
+quality/` is empty — no row loss). The CI-exact gate still exits 0 while BLOCKED, so
+no PR is affected by this lane's state.
+
+**Re-executed fresh at `844bc6bb0a2bdc055978b4dd5d22664c5a82e54c` (all `uv run`):**
+
+| Check | Observed result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` (CI-exact no-arg) | exit 0; verdict BLOCKED at this exact SHA; landed=8/9 missing=A9; `admissible=False, certified=False` |
+| Same script, `--require-admissible`, then `--gate` | both exit 1: "landed=8/9 missing=A9" |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **109 passed, 2 xfailed** in 23.4s |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -k impersonate --runxfail -q` | **exit 1, 2 failed** (`reveal` + `settlement`): forwarded-token holder still gets view HTTP 200 / settlement HTTP 201 with only the copied recipient contact — the strict-xfail nodes at `tests/test_external_interaction_production_vectors_2724.py:487` reproduce the A2/A6 boundary gap on the shipped app |
+| `MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724 MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, zero skipped** in 8.2s; real PostgreSQL (container `maistro-test-2721-pg`, database `maistro_test_2724`, `alembic_version` 076 = tree head 076) |
+| `pytest packages/maistro-core/tests/graph/durable_runs -q` | **954 passed, 76 skipped, 4 xfailed** in 37.1s |
+| `pytest packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **39 passed** (the #2405 durable-admission pin + fail-closed verdict) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **89 passed, 5293 deselected** |
+| `pytest packages/maistro-core/tests/interactions packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **72 passed** |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **139 passed** (the quality.yml A10 gate step and its fixture obligation both verify) |
+| `ruff check .` / `ruff format --check .` | both pass; 7935 files already formatted |
+| `python scripts/check-suite-inventory.py` | pass; 21 suites match; no duplicate evidence |
+| `python scripts/check-reachability.py` | pass; 1611 production modules, 75 existing unreachable (banked) |
+| `python scripts/check-doc-links.py`, `python scripts/check-merge-markers.py` | both pass |
+
+Every number reproduces the previous round's handoff exactly — the prior claims were
+not assumed true and all held.
+
+### Acceptance disposition (unchanged, now re-proven at this head)
+
+- **AC1 — BLOCKED/UNMET:** the no-account, replay, revoked, expired and
+  forwarded-answer vectors pass against the shipped composition, and twelve real-PG
+  replica/settlement tests pass at the library seam — but the forwarded-token
+  impersonation probes fail under `--runxfail` (view 200 / settle 201), and
+  restart/race/independent-branch progress through the shipped HTTP door remains
+  blocked on A8's durable invite store (`main.py:798` still wires the process-local
+  reference implementation; until then the door fail-closes with a uniform 404, which
+  is refusal, not lifecycle).
+- **AC2 — PARTIAL/UNMET:** cross-tenant, payload-change, wrong-identity, scanner-GET
+  and malicious-input negatives pass; weak-factor/cancellation stay blocked on A2's
+  wired verifier and A8's canonical settlement door. The impersonation failure
+  forbids any fail-closed claim.
+- **AC3 — GREEN (executed):** 954 durable-runs + 39 pin/fail-closed + 89 Hive HITL
+  tests pass; skips/xfails are excluded, not claimed.
+- **AC4 — PARTIAL:** exact candidate SHA `844bc6bb0a…` published here with a fresh
+  locally executed battery. Hosted CI/UAT and deployed email/Entra/Google/signing
+  remain UNVERIFIED — unreachable from this lane (no GitHub mutations, no deployed
+  environment).
+- **DoD — BLOCKED:** requires all nine slices landed; A9 (#2722) is absent from the
+  computed composition (no shipped route, no source match outside the gate's own
+  marker table), A2's verifier is not wired to the shipped door, and the durable
+  invite store has not landed. No production certification is claimed.
+
+**Unblock path (orchestrator actions, not lane actions):** merge PR #2738 (A9) and
+PR #2742 (A2 boundary) into develop, dispatch A8 (#2721) for the durable invite
+store, then re-admit this lane after `origin/develop` actually moves past
+`6240c49cac`. Re-running this certification at an unchanged composition cannot
+change the answer — seven rounds have now proven the same three upstream gaps with
+fresh execution each time.
+
 ## Writer handoff (job `f491ce362e064795a571d8c9a9c8f7c2`): supplied B8 base synchronized; security and composition blockers reproduced
 
 Frozen scope: issue #2724, its existing certification artifacts, and the supplied
