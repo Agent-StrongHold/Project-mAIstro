@@ -1,5 +1,100 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Writer round — full battery re-executed fresh at `7247c7e9b9` (job `745a4d8ba5154cfb87fe6f989d0713ae`)
+
+**Exact tested SHA: `7247c7e9b93756ac246cf79e4cb29ba73ab9ceb6`** (the prior
+round's docs commit; docs-only round, no code changed). Worktree clean at the
+assigned head; all prior commits preserved. The prior completed attempt
+`eff50813dcbc464d875096f30b05667b` ended BLOCKED normally at exactly this
+head — no discarded work to salvage. This round's job directory again shipped
+no driver `check-*.log` files; every decisive check below was re-executed by
+this writer (logs: job directory `validation/01`–`12`). No GitHub mutation,
+no `quality/` edit (`git diff --numstat origin/develop -- quality/` empty),
+no new tests (inventory gate passes, no delta).
+
+### Previous-block resolution (re-diagnosed live, not inherited)
+
+- Prior attempt result re-read first-hand (`/home/dev/maistro/jobs/eff50813dcbc464d875096f30b05667b/result.json`):
+  normal BLOCKED completion at `eceead700b` with executed evidence, not a
+  crash and not discarded work.
+- `git fetch origin` re-run this round: `origin/develop` **unchanged** at
+  `47fe63e702418cf271e00f80511f27ace619173c`; lane **91 ahead / 0 behind**,
+  merge-base equals the develop tip. No merge to make — **not a sync
+  conflict**.
+- Dispatch snapshot (captured 2026-12-09T14:22:25Z): issue #2724 open (183
+  comments; the only comments newer than the prior snapshot are the bot
+  attempt-start/blocked markers for job `eff50813`); all nine prerequisite
+  issues **open** (states re-read from the snapshot: 2705, 2706, 2707, 2712,
+  2713, 2719, 2720, 2721, 2722); among 26 open PRs none implements A2
+  (#2706) or A8 (#2721); `linked_pr_heads` empty; `blocked_by` API list
+  empty; no hosted CI/UAT or provider evidence supplied. The hold is the
+  same three items: A2 verified identity, A8 durable invite/continuation
+  composition, and hosted CI/UAT evidence.
+- Blocker sites re-read first-hand at this SHA:
+  `packages/maistro-server/src/maistro_server/api/interactions.py` external
+  routes assign `identity = x_external_identity` (self-asserted header, no
+  IdP/session; view ~line 361, settle ~line 404);
+  `packages/maistro-server/src/maistro_server/main.py:798` installs
+  `ExternalInteractionGateway(InMemoryInteractionInviteStore())`.
+
+### Commands and observed outcomes
+
+All commands use `uv run`; the PG command ran with
+`MAISTRO_TEST_PG_DSN=postgresql://maistro:testpass@127.0.0.1:5434/maistro_test_2724
+MAISTRO_REQUIRE_PG_LEGS=1` against the live `maistro-test-2721-pg` container
+(port 5434→5432), whose `alembic_version` returned **076**, matching the
+tree's `alembic/versions/076_referral_attribution.py`.
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-external-interaction-certification.py` | exit 0, ADMISSIBLE 9/9, **certified=False** at the exact SHA above |
+| same, `--gate` | exit **1**, refuses certification |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py -q` | **289 passed, 3 xfailed** |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestUnverifiedContactBoundary --runxfail -q` | exit **1**, **2 failed**: GET `/v1/interactions/external/view` returned **200** and POST `/v1/interactions/external/settle` returned **201** for a forwarded-token holder with only a copied contact header (`_UnverifiedContactAccepted`); forged-token control stayed **404** with zero settlements |
+| `pytest tests/test_external_interaction_production_vectors_2724.py::TestInviteReconstructionBoundary --runxfail -q` | exit **1**, **1 failed**: a previously usable invite returned **404** after gateway/store reconstruction while a fresh invite returned **200** (`_OutstandingInviteLost`) |
+| `MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | **12 passed, 0 skipped** |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/capabilities/test_durable_hitl_approval.py packages/maistro-core/tests/graph/nodes/test_human_verdict_fail_closed.py -q` | **1002 passed, 76 skipped, 4 xfailed** |
+| `pytest packages/maistro-server/tests/api/test_interactions_gateway_2719.py -q` | **31 passed** |
+| `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -q` | **169 passed, 5250 deselected** |
+| `ruff check .` / `ruff format --check .` | both exit 0, 7949 files formatted |
+| `python scripts/check-suite-inventory.py` / `check-doc-links.py` / `check-merge-markers.py` / `check-backlog-consistency.py` | each exit 0 |
+| `git diff --numstat origin/develop -- quality/` | empty — quality ledgers untouched |
+
+### Acceptance disposition (unchanged from the prior round, re-derived)
+
+- **AC1 — BLOCKED:** local no-account, replay, revoked/expired and
+  changed-contact refusals pass; copied-contact forwarding fails security
+  (executed above) and reconstruction loses the invite. PG library
+  branch/race/recovery tests pass, but independent branch progress, actual
+  restart and replica races through the deployed door remain **UNVERIFIED**.
+- **AC2 — partial / UNVERIFIED:** local cross-tenant, payload-retargeting,
+  wrong-contact, scanner GET, malicious-shape and CSRF tests pass. Weak-factor
+  enforcement and cancellation through the deployed door remain
+  **UNVERIFIED**, and the identity-impersonation vector is an executed
+  security failure, not a pass.
+- **AC3 — VERIFIED locally:** core HITL 1002 passed / 76 skipped / 4 xfailed
+  (skips and xfails are not counted as evidence), gateway-2719 31 passed,
+  hive hitl-or-interaction 169 passed.
+- **AC4 — BLOCKED:** the exact tested SHA is published here with fresh local
+  executions; hosted CI/UAT and deployed email/Entra/Google certification
+  remain **UNVERIFIED** (this lane may not mutate GitHub), and the strict
+  gate exits 1.
+- **DoD — BLOCKED:** prerequisites A2 (#2706) and A8 (#2721) are still open
+  upstream; implementing them here would create parallel authority in a
+  certification-only lane, and no closure claim is made (ledger
+  `exit_ready` stays false with empty claims).
+
+**Next:** re-admit A10 only once the A2 verified-identity boundary (#2706)
+and the A8 durable invite store (#2721) land upstream, then execute the
+remaining deployed-door and hosted evidence. Do not dispatch another
+unchanged-head retry expecting a different certification result.
+
+Progress: checked 1 issue; certification done 0; skipped 0 issues; full
+battery re-executed fresh with zero unexpected validation errors; next action
+is upstream prerequisite composition, not another local retry.
+
+---
+
 ## Writer round — full battery re-executed fresh at `eceead700b` (job `eff50813dcbc464d875096f30b05667b`)
 
 **Exact tested SHA: `eceead700b4813d130207b039a6ad8f9feb67607`** (the prior
