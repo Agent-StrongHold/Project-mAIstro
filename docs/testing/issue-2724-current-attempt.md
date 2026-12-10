@@ -1,5 +1,44 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Independent re-validation round — suite-inventory gate confirmed green at `eb0088520b` (job `6c2ac8e788444dd8be1b38afd300b581`, 2026-12-10)
+
+Incoming block: the verify job `2cd3918cdaca4838881e8f867db7fc56` ran its 5-check
+driver at PR head `9483866f896e` — checks 0–3 green (uv sync, ruff check,
+ruff format, 8-file verifier battery: 106 passed / 31 skipped) and **check-4
+failed**: `check-suite-inventory.py` DRIFT, `packages/maistro-core/tests`
+expected 20870, collected 20872 (net +2). The first repair job
+(`9bd3b66c63c54c88a209eceb57dc338b`) died on a provider 413 rate limit before
+executing any check; this round validated its landing commit `eb0088520b`
+instead of redoing the repair. The commit's own analysis was re-derived, not
+trusted: at the develop base `47fe63e7` the suite collects exactly 20831 node
+IDs and the develop ledger expects 20831, so the zeroed `+2` in
+`2724-a10-pg-human-branch-progress.md` was the defect, not the environment —
+the restoration is correct and the two
+`test_external_human_independent_branch_progress_survives_peer_settlement`
+parameters are collected unconditionally (no `importorskip` in the module).
+
+Re-executed at `eb0088520b` (all `uv run`, fresh real-PG database
+`maistro_cert2724_r3` migrated `alembic upgrade head` → `077`):
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-suite-inventory.py` (CI argv, ci.yml:787) | `ok`, 21 suites, 41213 node IDs, 0 duplicate evidence — the blocking gate is green |
+| `ruff check .` / `ruff format --check .` | clean (8002 files) |
+| CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | 1196 = 1196 |
+| CI-exact `check-external-interaction-certification.py` (quality.yml:2578 argv) | exit 0, ADMISSIBLE 9/9 at `eb0088520b`, `certified=False` |
+| durable_runs + interactions + gateway 2719 + durable HITL + human-verdict fail-closed, `-q` | 1096 passed, 93 skipped, 4 xfailed |
+| `tests/test_external_interaction_certification.py` + `tests/test_external_interaction_production_vectors_2724.py`, `-q` | 188 passed, 1 xfailed |
+| real-PG `test_pg_external_settlement_replicas.py` + `test_pg_external_human_branch_requirements_2724.py`, `MAISTRO_REQUIRE_PG_LEGS=1` | 14 passed |
+| real-PG `test_pg_invite_store.py`, same DSN | 17 passed |
+
+No test, gate, assertion or ledger row changed in this round: the tree was
+already repaired, and the suite-inventory note restored at `eb0088520b` is the
+matching `inventory-delta`. Carried preconditions, unchanged: (1) commit
+`74cd849000`'s negated `close #2724` substring must be reworded before any PR
+is opened (GitHub's closure matcher ignores negation); (2) AC4's hosted CI/UAT
+evidence and deployed/provider certification remain UNVERIFIED from this lane
+— `exit_ready` stays `false` by design.
+
 ## Repair round — suite-inventory ledger restored; full battery + real-PG legs re-executed (job `54015cc7aa40493c8c07575693f746d4`, 2026-12-10)
 
 The incoming block was `check-suite-inventory.py` drift: `packages/maistro-core/tests`
