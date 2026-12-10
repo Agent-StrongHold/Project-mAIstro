@@ -196,8 +196,15 @@ class ExternalInteractionGateway:
                 "Payload does not match the assigned interaction",
             )
 
-        # Record the use
-        updated = await self._store.record_use(resolved.invite_id)
+        # Resolve is not a reservation. Another settlement or revocation may
+        # win while the store suspends, so consumption must recheck live state.
+        try:
+            updated = await self._store.record_use(resolved.invite_id)
+        except InteractionInviteNotFound:
+            raise InteractionGatewayError(
+                "not_found",
+                "Interaction invite not found or not accessible",
+            ) from None
 
         # If uses are now exhausted, transition to SETTLED
         if updated.uses >= updated.max_uses:

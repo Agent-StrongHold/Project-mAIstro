@@ -40,8 +40,8 @@ What this deliberately does **not** do:
   neither that file nor this one is a closure claim. The store the process ships
   with never suspends inside the door's check-then-act window, and that is a
   property of the reference store rather than of the routes —
-  ``TestAC1DurableStoreRaceRequirement`` reproduces, as a strict expected failure,
-  what a store that does suspend does to the same one-use credential. That probe
+  ``TestAC1DurableStoreRaceRequirement`` guards conditional consumption when
+  a store does suspend before writing the same credential. That regression
   exercises the ``InteractionInviteStore`` seam through a double, so it is neither
   shipped composition nor citable coverage. Strict expected-failure impersonation
   probes below make the known
@@ -601,11 +601,6 @@ class TestAC1RaceBoundary:
         assert len(_audit_store(shipped_gateway).settlements) == 3
 
 
-class _DurableStoreDoubleSpend(AssertionError):
-    """A one-use invite settled more than once because concurrent offers were all
-    admitted while the store was still inside the door's check-then-act window."""
-
-
 class _SuspendingInviteStore:
     """Wrap the reference store so every call yields to the event loop first.
 
@@ -613,13 +608,10 @@ class _SuspendingInviteStore:
     not shipped composition: it changes exactly one property of the reference
     implementation — that a call performs work across an ``await`` — which is what
     distinguishes it from anything that talks to a database, a disk or another
-    process. The point of the class is that the door's single-winner answer above
-    is not produced by the routes: ``external_settle`` resolves the token, then
-    settles it, and ``ExternalInteractionGateway.settle`` checks the use budget and
-    then writes the new count (``maistro/interactions/gateway.py``, and the store
-    contract's own "the gateway is responsible for checking ``uses < max_uses``
-    before calling" in ``maistro/interactions/store.py``). Any store that suspends
-    between those two awaits widens that window to every concurrent request.
+    process. ``external_settle`` resolves the token before consuming a use;
+    yielding here forces competing offers through that check-then-act window.
+    The store must recheck its live use budget when it writes, even if every
+    resolve saw an available use. This is not a database transaction test.
     """
 
     def __init__(self, inner: InMemoryInteractionInviteStore) -> None:
@@ -659,39 +651,25 @@ class _SuspendingInviteStore:
 
 
 class TestAC1DurableStoreRaceRequirement:
-    """The residual half of the ``race`` vector, as an executable requirement for A8.
+    """Regression for the use-budget race, not durable certification evidence.
 
-    Not certification evidence in either direction: the store here is a probe of a
-    seam, so this node can neither cover the vector nor be cited for it. It exists
-    because the passing ``TestAC1RaceBoundary`` nodes prove the door's answer only
-    for the store the process ships with, and the door itself does not enforce the
-    use budget across the write. A8 (#2721) wiring a durable store through these
-    routes, without a compare-and-set or a lock inside the store, turns the
-    one-use invitation into a credential that settles as many times as requests
-    arrive concurrently. Strict expected failure: the day the window closes, this
-    XPASSes and must be replaced by a real two-replica run against PostgreSQL.
+    The suspending wrapper forces the formerly failing interleaving. This proves
+    the conditional consumption contract at the reference-store seam only; real
+    two-replica PostgreSQL invitation/settlement proof is still required.
     """
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=_DurableStoreDoubleSpend,
-        reason="A8 (#2721): the door delegates the use budget to the store, which "
-        "must settle a one-use invite once even when it suspends inside the window",
-    )
+    @pytest.mark.parametrize("max_uses", [1, 3])
     async def test_concurrent_settles_race_stays_single_winner_on_a_suspending_store(
         self,
         client: httpx.AsyncClient,
+        max_uses: int,
     ) -> None:
-        """Eight concurrent offers, one settlement expected, and only one ever granted.
-
-        The observed answer on this seam is eight: the assertion below is the
-        requirement, not the current behavior, which is why the node is annotated.
-        """
+        """Eight concurrent offers must never exceed the persisted use budget."""
         inner = InMemoryInteractionInviteStore()
         gateway = ExternalInteractionGateway(_SuspendingInviteStore(inner))
         configure_gateway(gateway)
         try:
-            invite = await _mint(gateway)
+            invite = await _mint(gateway, max_uses=max_uses)
             spent = await _mint(gateway, interaction_id="int-already-spent")
 
             # Controls first: the door does close a sequential replay, and it does
@@ -725,18 +703,16 @@ class TestAC1DurableStoreRaceRequirement:
             winners = [response for response in responses if response.status_code == 201]
             recorded = [s for s in inner.settlements if s.invite_id == invite.invite_id]
 
-            if len(winners) == len(recorded) == 1:
-                # The property holds: nothing left to reproduce.
-                return
-            assert len(winners) > 1 and len(recorded) > 1, (
-                f"the offers and the audit disagree: {[r.status_code for r in responses]} "
-                f"against {len(recorded)} settlements"
-            )
-            raise _DurableStoreDoubleSpend(
-                f"{len(winners)} settlements for one one-use invite: the use budget "
-                "was read before it was written, and every concurrent request saw the "
-                "same remaining use"
-            )
+            assert len(winners) == len(recorded) == max_uses
+            losers = [response for response in responses if response.status_code != 201]
+            assert len(losers) == 8 - max_uses
+            for response in losers:
+                assert response.status_code == 404
+                assert _refusal_message(response) == NOT_FOUND_DETAIL
+            after = await inner.get_by_id(invite.invite_id)
+            assert after.uses == max_uses
+            assert after.status is InteractionInviteStatus.SETTLED
+            assert len({s.payload["approved"] for s in recorded}) == max_uses
         finally:
             configure_gateway(None)
 
