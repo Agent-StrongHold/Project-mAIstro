@@ -1,5 +1,25 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `cc5fc13628` (job `cebe4b6072fa44db94f364e5cde5c1fe`)
+
+The prior job (`eb912fed`) died on a provider 429 with zero work; incoming
+BLOCKED re-diagnosed live as the standing upstream-dependency hold, **not** a
+sync conflict (origin/develop unmoved at `47fe63e7`, merge-base equals base,
+lane 121 ahead / 0 behind). Full battery re-executed fresh by the writer at this
+exact SHA (no driver `check-*.log` shipped; logs in job `validation/`):
+gate ADMISSIBLE 9/9 certified=false, `--gate` exit 1; four-file pack 314 passed /
+4 xfailed; vectors `--runxfail` exactly 4 failed (impersonation reveal+settlement,
+reconstruction, suspending-store race); real-PG 13 passed / 1 xfailed / zero
+skipped at alembic 076 = tree `076_referral_attribution.py`; multi-hop
+requirement `--runxfail` exactly 1 failed; core/server HITL 1074 / 76 / 4;
+Hive 169; ruff/format and six doc gates pass; quality/ untouched vs develop.
+New reproduction note: the PG legs hand `MAISTRO_TEST_PG_DSN` straight to
+asyncpg — a `postgresql+asyncpg://` scheme fails loud (14 setup errors), use a
+plain `postgresql://` URL. Dispatch snapshot: all nine prerequisites open, no
+A2/A8 PR among 26, bot markers only. **BLOCKED unchanged on A2 #2706 verified
+identity, A8 #2721 durable invite store, hosted CI/UAT evidence** — details in
+[issue-2724-validation-cc5fc13628.md](issue-2724-validation-cc5fc13628.md).
+
 ## Bounded handoff — `7e4904fa2a` (job `e5799f452dc7491d981097b35a5dd80e`)
 
 Fresh execution reproduces four HTTP/seam requirement failures under
