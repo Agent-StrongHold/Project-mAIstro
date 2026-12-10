@@ -1,5 +1,32 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `52476e246f` (job `7079531675fe460e9c8c93f7dc2fa9ed`)
+
+Fifth consecutive reproduction, unchanged hold. Tested candidate `52476e246f`
+(docs-only increment over `cc5fc13628` — zero non-docs files differ). Incoming
+BLOCKED re-diagnosed live as the standing upstream-dependency hold, **not** a
+sync conflict: `git fetch origin` run this round, `origin/develop` still exactly
+`47fe63e7`, lane **122 ahead / 0 behind** — nothing to merge. Dispatch snapshot
+(2026-12-10T03:37Z): issue open, all nine prerequisites open, `linked_pr_heads`
+empty, no A2/A8 PR among 26. No driver `check-*.log` shipped, so the full
+battery was re-executed fresh (logs in job `validation/`): gate `--json` exit 0
+ADMISSIBLE 9/9 `certified=false missing=[]` at this SHA, `--gate` **exit 1**;
+four-file pack **314 passed / 4 xfailed**; vectors `--runxfail` exactly
+**4 failed / 22 passed** (impersonation reveal+settlement, reconstruction,
+suspending-store race); real-PG **13 passed / 1 xfailed / zero skipped** on the
+still-running `maistro-test-2721-pg`; multi-hop requirement `--runxfail`
+**1 failed** (single-hop control passes); core/server HITL **1074 / 76 / 4**;
+Hive **169**; ruff/format and six doc gates pass; `quality/` untouched vs
+develop (0 rows). Evidence refinement this round: `authenticate_external_principal`
+has zero consumers under `packages/*/src`, but the seam does exist in the
+sibling reference app (`packages/hive-conductor/backend/services/oauth_login.py:632`)
+— wiring it into the maistro-server external door is precisely A2 (#2706)'s
+unlanded work, confirming the no-parallel-authority boundary rather than a
+missing seam. **BLOCKED unchanged on A2 #2706 verified identity, A8 #2721
+durable invite store + multi-hop progress, and hosted CI/UAT evidence** —
+details in
+[issue-2724-validation-52476e246f.md](issue-2724-validation-52476e246f.md).
+
 ## Verifier/writer round — `cc5fc13628` (job `cebe4b6072fa44db94f364e5cde5c1fe`)
 
 The prior job (`eb912fed`) died on a provider 429 with zero work; incoming
