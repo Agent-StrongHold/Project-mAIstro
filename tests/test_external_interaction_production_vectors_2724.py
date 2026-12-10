@@ -959,6 +959,82 @@ class TestAC2AdversarialMatrix:
         assert consumed.status is InteractionInviteStatus.SETTLED
         assert not client.cookies
 
+    @pytest.mark.parametrize(
+        ("headers", "body", "expected_status"),
+        [
+            (_identity_headers(), {"data": {"approved": True}}, 403),
+            ({CSRF_HEADER: "1"}, {"data": {"approved": True}}, 400),
+            (_csrf_headers(FORWARD_IDENTITY), {"data": {"approved": True}}, 404),
+            (_csrf_headers(), {"data": ["not", "a", "mapping"]}, 422),
+            (
+                _csrf_headers(),
+                {"data": {"approved": True}, "interaction_id": "int-victim"},
+                422,
+            ),
+        ],
+        ids=["missing-csrf", "missing-identity", "wrong-identity", "malformed-data", "retarget"],
+    )
+    async def test_refused_submission_never_consumes_the_invite(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+        headers: dict[str, str],
+        body: dict[str, object],
+        expected_status: int,
+    ) -> None:
+        """A refusal cannot burn the recipient's credential or record an answer.
+
+        Exercise the real HTTP guards and request validation, not a gateway
+        double. Repeating each refusal catches partial writes even when HTTP
+        status remains correct. The positive control prevents a permanently
+        closed door from satisfying the negative assertions.
+        """
+        invite = await _mint(shipped_gateway)
+        store = _audit_store(shipped_gateway)
+        before = (await store.get_by_id(invite.invite_id)).model_dump()
+
+        for _ in range(2):
+            refused = await client.post(
+                SETTLE_PATH,
+                params={"token": invite.token},
+                headers=headers,
+                json=body,
+            )
+            assert refused.status_code == expected_status
+            assert not _leaks(refused.text, invite.token)
+            assert "set-cookie" not in refused.headers
+            assert (await store.get_by_id(invite.invite_id)).model_dump() == before
+            assert store.settlements == [], "a rejected request must not record an answer"
+
+        resolution = {"approved": True, "comment": "recipient's actual answer"}
+        answered = await client.post(
+            SETTLE_PATH,
+            params={"token": invite.token},
+            headers=_csrf_headers(),
+            json={"data": resolution},
+        )
+        assert answered.status_code == 201
+        assert len(store.settlements) == 1
+        settlement = store.settlements[0]
+        assert settlement.settlement_id == answered.json()["settlement_id"]
+        assert settlement.invite_id == invite.invite_id
+        assert settlement.interaction_id == INTERACTION
+        assert settlement.payload == resolution
+        consumed = await store.get_by_id(invite.invite_id)
+        assert consumed.uses == 1
+        assert consumed.status is InteractionInviteStatus.SETTLED
+
+        replay = await client.post(
+            SETTLE_PATH,
+            params={"token": invite.token},
+            headers=_csrf_headers(),
+            json={"data": {"approved": False}},
+        )
+        assert replay.status_code == 404
+        assert (await store.get_by_id(invite.invite_id)).model_dump() == consumed.model_dump()
+        assert store.settlements == [settlement]
+        assert not client.cookies
+
     async def test_refusals_are_conditional_and_not_a_blanket_failure(
         self,
         shipped_gateway: ExternalInteractionGateway,
