@@ -303,6 +303,7 @@ async def resume_durable_graph(
         runtime=runtime or PythonExecutionRuntime(),
         run_store=spine,
         max_steps=max_steps,
+        now=now,
     )
 
 
@@ -486,8 +487,15 @@ async def _walk(
     runtime: ExecutionRuntime,
     max_steps: int = DEFAULT_MAX_STEPS,
     run_store: RunStore | None = None,
+    now: datetime | None = None,
 ) -> DurableRunRecord:
-    """Execute persisted frontiers through Attempts, then fold Graph semantics."""
+    """Execute persisted frontiers through Attempts, then fold Graph semantics.
+
+    ``now`` is the caller's tick moment (``resume_durable_graph`` receives the
+    sweep's clock): the walk judges a parked member's elapsed poll timer by the
+    same clock that judged the run resume-due, never by this process's wall
+    clock, which a fixed/simulated tick must keep authoritative.
+    """
     graph = record.run.graph.materialize()
     spine = await traversal._canonical_spine(record, run_store)
     execution_store = DurableRunExecutionStore(store, run_id=record.run_id, run_store=spine)
@@ -514,6 +522,7 @@ async def _walk(
             max_steps=max_steps,
             steps=steps,
             cycle_budget=declared_dag_max_cycles(graph.metadata),
+            now=now,
         )
 
 
@@ -539,6 +548,7 @@ async def _walk_until_settled(
     max_steps: int,
     steps: int,
     cycle_budget: int | None = None,
+    now: datetime | None = None,
 ) -> DurableRunRecord:
     """Walk frontiers until the Run settles or a declared budget is spent.
 
@@ -575,6 +585,7 @@ async def _walk_until_settled(
             execution_service=execution_service,
             execution_store=execution_store,
             run_store=spine,
+            now=now,
         )
         await mirror_lifecycle(record, run_store=spine)
         if record.run.status is not RunStatus.RUNNING:
@@ -604,6 +615,7 @@ async def _walk_frontier(
     execution_service: AttemptExecutionService,
     execution_store: DurableRunExecutionStore,
     run_store: RunStore | None = None,
+    now: datetime | None = None,
 ) -> DurableRunRecord:
     frontier = record.graph_state.active_node_ids
     unknown = next(
@@ -618,9 +630,10 @@ async def _walk_frontier(
             store=store,
         )
 
+    executable = _executable_frontier(record, frontier, now=now)
     record, node_runs = await traversal._ensure_frontier_node_runs(
         record,
-        frontier,
+        executable,
         store=store,
         run_store=run_store,
     )
@@ -628,7 +641,7 @@ async def _walk_frontier(
         items = await _execute_frontier(
             record,
             graph,
-            frontier,
+            executable,
             node_runs,
             node_resolver=node_resolver,
             execution_service=execution_service,
@@ -688,6 +701,28 @@ def _frontier_has_active_attempt(record: DurableRunRecord) -> bool:
         and attempt.status in {AttemptStatus.CREATED, AttemptStatus.RUNNING}
         for attempt in record.attempts
     )
+
+
+def _executable_frontier(
+    record: DurableRunRecord,
+    frontier: tuple[str, ...],
+    *,
+    now: datetime | None = None,
+) -> tuple[str, ...]:
+    """The frontier members a walk may dispatch now (#2724 AC1).
+
+    A progressing-parked frontier holds parked members beside the ready
+    successors the same walk executes: the pause entry is durable and the
+    parked NodeRun stays ``PAUSED`` until a settlement verb re-queues it, so
+    dispatching it again would either re-run a person-owed visit or trip the
+    ``_ensure_frontier_node_runs`` guard. Settlement never depends on the walk:
+    it re-queues the NodeRun itself, and a later walk dispatches the QUEUED
+    member like any other. The traversal module owns the rule — including the
+    elapsed-poll-timer re-entry a timer wake walked in for, judged by the
+    caller's tick clock — so the walk and every reader of parked state share
+    one definition.
+    """
+    return traversal._executable_frontier(record, frontier, now=now)
 
 
 async def _reload_record(

@@ -181,9 +181,16 @@ COVERED_VECTORS: dict[str, tuple[str, ...]] = {
 #: failures can reproduce a blocker without covering its production vector.
 BLOCKED_VECTORS: dict[str, str] = {
     "independent_branch_progress": (
-        "A1/A8 (#2705/#2721) provide canonical continuation at the library seam, "
-        "but the shipped gateway records a settlement without answering or "
-        "resuming a waiting NodeRun; independent-branch E2E proof is still missing"
+        "the canonical-seam requirement itself now passes on real PostgreSQL: "
+        "since the progressing-park repair (2026-12-10) a ready three-hop "
+        "independent branch completes while the external human pause is "
+        "unanswered, peer-replica readable, without replaying the sibling "
+        "(test_pg_external_human_branch_requirements_2724.py, both parameters, "
+        "no xfail). What is still missing is the E2E leg through the shipped "
+        "door: the gateway records a settlement without answering or resuming "
+        "a waiting NodeRun, so no node in this HTTP pack can exercise the "
+        "vector end to end — the same A8 (#2721) canonical-settlement "
+        "composition blocker recorded for restart and cancellation"
     ),
     "restart": (
         "the durable PgInteractionInviteStore is composed at startup whenever "

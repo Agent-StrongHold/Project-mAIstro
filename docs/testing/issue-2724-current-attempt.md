@@ -1,5 +1,66 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Repair round — progressing-park: independent branches progress while a human pause parks (job `800043693325467ca863aecd847540ad`)
+
+The incoming verification found one executed AC1 failure at the canonical
+seam: `_paused_frontier_state` (executor.py) deferred ready routed successors
+under `deferred_frontier` while a human pause parked, so
+`test_pg_external_human_branch_requirements_2724.py --runxfail` failed the
+three-hop `multi-hop-requirement` parameter on real PG (1 failed / 1 passed).
+This repair lands the traversal behavior the requirement names:
+
+- `executor._paused_frontier_state` gains `progress_ready`: routed successors
+  join `active_node_ids` beside the parked members, the run stays `RUNNING`,
+  and no `deferred_frontier` is written. The failure fold (#2721 AC3) omits
+  the flag — retries and their routed successors still defer behind a parked
+  interaction, the shape its own suite pins.
+- `executor._reparked_frontier_state` + the fold's repark intercept: the fold
+  that exhausts the ready work re-parks on the persisted pause entries —
+  parked members return to `active_node_ids` (the membership every settlement
+  verb re-derives), the run transitions to `PAUSED`/`WAITING`, the wakeup is
+  the earliest timer-resumable deadline among the entries, and the branch work
+  spent behind the pause stays in one TraversalCommit (the latest-commit-
+  frontier invariant holds through the extension).
+- `attempt_executor._walk_frontier` dispatches only
+  `_executable_frontier` members: parked members stay parked until a
+  settlement verb re-queues them or their own timer-resumable pause elapses —
+  judged on the resume tick's clock (`now` threaded from
+  `resume_durable_graph` through `_walk`/`_walk_until_settled`/
+  `_walk_frontier`), never this process's wall clock, which a simulated tick
+  must keep authoritative (this is what keeps the harness timer-recovery
+  suite's fixed-clock re-poll contract intact).
+- Advancement folds (`_checkpoint_advancement`, `_checkpoint_next_frontier`)
+  no longer pop `pause`/`pauses` metadata while live parked members remain,
+  and `_partition_ready_targets` treats live pauses as roots, so a fan-in
+  waiting on the parked branch never reads as ready mid-extension.
+- The three-hop parameter lost its strict `xfail` and is an executable
+  requirement (both parameters pass; the probe's `_IndependentBranchBlocked`
+  guard stays as the fail-loud regression signal).
+
+Executed battery at this working tree (fresh PG18 database
+`maistro_cert2724_r2`, alembic chain to `077` by SQL, token-digest schema):
+requirement test **2 passed** (`--runxfail`; baseline before the repair: 1
+failed / 1 passed, reproduced first); settlement replicas + requirement
+**14 passed**; maistro-core graph/durable_runs + interactions **1115 passed /
+4 xfailed**; maistro-core full battery (persistence excluded) **19675 passed /
+253 skipped / 9 xfailed**; `tests/test_external_interaction_certification.py`
++ vectors **188 passed / 1 xfailed**; `tests/migrations/test_migration_chain.py`
+**18 passed** on real PG; server interaction suites **37 passed**; ruff
+check/format clean; CI-exact vulture **1196 = 1196**; suite inventory **ok
+(21 suites)**; certification gate (CI argv, no flags) **exit 0** with the
+ledger honestly at `exit_ready: false` (`--json --gate` still exits 1 at
+`certified=false`, as the gate's own contract states). The vectors module's
+`BLOCKED_VECTORS["independent_branch_progress"]` reason now records the
+repaired canonical seam and names the remaining A8 (#2721) shipped-door
+blocker; the ledger `waiting_on` AC1/DOD notes carry the same repair record.
+Blockers unchanged in kind: the shipped-door E2E leg (gateway settlement
+never reaches `submit_hitl_answer`), A2's OIDC producer composition, restart
+E2E through the door, cancellation E2E through the door, and AC4's hosted
+CI/UAT evidence (this lane cannot execute those; routing the external
+settlement through the durable write requires a typed external-invite
+authorization shape in the canonical `HitlAuthorization` boundary — a
+contract change for a focused design-reviewed round, not this one).
+
 ## Repair round — verified principal at the shipped door, weak factor enforced (job `cf0a668b88ae4da3ae7d0fc4bed9fda5`)
 
 The verify round at `7c1f803fdd` re-confirmed the two executed-failure clusters
@@ -50,7 +111,7 @@ criteria EXECUTABLE, `certified` false, claims empty (ledger waiting_on
 updated).
 
 Executed battery at `31e3be4f14`: vectors **34 passed / 1 xfailed** (was 31
-passed / 3 xfailed) — `--runxfail` **1 failed / 33 passed** (was 3 failed / 31
+passed / 3 xfailed) — `--runxfail` **1 failed / 34 passed** (was 3 failed / 31
 passed; only the in-memory reconstruction probe remains, strict-xfail by
 construction); A6 suite **34 passed**; certification suite **154 passed**; core
 interactions + composition **52 passed / 17 skipped**; principal seam unit
