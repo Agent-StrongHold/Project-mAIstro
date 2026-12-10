@@ -79,6 +79,7 @@ from maistro.graph.nodes.base import (
     PAUSE_AWAITING_HUMAN_ANSWER,
     now_utc,
     pause_until,
+    resumed_pause,
 )
 
 from .._canonical_helpers import graph_from_dag, hitl_authorization
@@ -127,6 +128,38 @@ class _Compute(BaseNode[_In, _ComputeOut]):
 
     async def _execute(self, inputs: _In, ctx: NodeContext) -> _ComputeOut:
         return _ComputeOut(compute="computed")
+
+
+class _TimedPoll(BaseNode[_In, _WaitOut]):
+    """Parks WAITING on a timer-resumable pause with a future wakeup.
+
+    Unlike ``_ExternalWait`` (receipt answer-gated, immediately due), this is
+    the poll contract the timer sweep owns: the pause carries its own absolute
+    ``resume_at`` and the node re-enters only when that wakeup has elapsed
+    (``resumed_pause`` is stamped from the persisted pause carry).
+    """
+
+    kind: ClassVar[str] = "test.mixed_frontier.timed_poll"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = _In
+    output_schema: ClassVar[type[BaseModel]] = _WaitOut
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.wakeup_at = now_utc()
+
+    async def _execute(self, inputs: _In, ctx: NodeContext) -> _WaitOut:
+        from datetime import timedelta
+
+        self.calls += 1
+        if resumed_pause(ctx):
+            return _WaitOut(wait="polled")
+        self.wakeup_at = now_utc() + timedelta(seconds=60)
+        pause_until(
+            PAUSE_AWAITING_HARNESS,
+            resume_at=self.wakeup_at,
+            metadata={"poll": "timed"},
+        )
 
 
 class _JoinIn(BaseModel):
@@ -819,3 +852,89 @@ async def test_retry_fold_defers_a_fanin_whose_other_predecessor_is_parked() -> 
     assert flaky.calls == 2
     assert "deferred_frontier" not in resumed.graph_state.metadata
     assert "deferred_fanins" not in resumed.graph_state.metadata
+
+
+async def test_ready_successors_progress_beside_a_timer_wait_and_wakeup_preserved() -> None:
+    """#2724 AC1 through the timer seam: the chain spends while the poll parks.
+
+    The progressing-park is not human-only: a timer-resumable pause with a
+    future wakeup parks the run exactly once — chain work behind it executes
+    (no ``deferred_frontier``), the re-park restores the parked member to the
+    frontier and preserves the pause's own wakeup, an early resume (tick
+    before the wakeup) neither re-polls the node nor loses the wakeup, and
+    the resume at the wakeup re-polls once and completes the Run.
+    """
+    from datetime import timedelta
+
+    poll = _TimedPoll()
+    nodes = {
+        "start": _Compute(),
+        "poll": poll,
+        "chain1": _Compute(),
+        "chain2": _Compute(),
+    }
+    dag = {
+        "id": "timed-poll-with-chain",
+        "entry_node": "start",
+        "nodes": [
+            {"id": "start", "kind": _Compute.kind},
+            {"id": "poll", "kind": _TimedPoll.kind},
+            {"id": "chain1", "kind": _Compute.kind},
+            {"id": "chain2", "kind": _Compute.kind},
+        ],
+        "edges": [
+            {"id": "s-p", "from_node": "start", "to_node": "poll"},
+            {"id": "s-c", "from_node": "start", "to_node": "chain1", "parallel": True},
+            {"id": "c1-c2", "from_node": "chain1", "to_node": "chain2"},
+        ],
+    }
+    resolver = lambda node_id, _graph: nodes[node_id]  # noqa: E731 — test-local mapping
+
+    store = InMemoryDurableRunStore()
+    record = await run_durable_graph(
+        graph_from_dag(dag, project_id="test-project"),
+        store=store,
+        node_resolver=resolver,
+        actor_principal_id="test-actor",
+    )
+    assert poll.calls == 1
+    assert record.run.status is RunStatus.WAITING
+    assert record.graph_state.active_node_ids == ("poll",)
+    assert _by_node(record)["chain1"] is RunStatus.COMPLETED
+    assert _by_node(record)["chain2"] is RunStatus.COMPLETED
+    assert "deferred_frontier" not in record.graph_state.metadata
+    # The wakeup is the pause's own future timestamp, preserved by the repark.
+    assert record.resume_at == poll.wakeup_at
+    assert record.graph_state.metadata["pauses"]["poll"]["metadata"]["poll"] == "timed"
+    commit = record.traversal_commits[-1]
+    assert commit.resulting_frontier == ("poll",)
+    assert commit.resulting_frontier == record.graph_state.active_node_ids
+
+    # A tick before the wakeup must not re-enter the node's body, and must
+    # not consume or shift the wakeup.
+    early_tick = poll.wakeup_at - timedelta(seconds=1)
+    await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=resolver,
+        now=early_tick,
+    )
+    parked_again = await store.get(record.run_id)
+    assert parked_again is not None and parked_again.run.status is RunStatus.WAITING
+    assert parked_again.resume_at == poll.wakeup_at
+    assert parked_again.graph_state.metadata["pauses"]["poll"]["metadata"]["poll"] == "timed"
+
+    # The node body is not re-entered by the early resume: the second dispatch
+    # only happens once the wakeup has elapsed, and it completes the Run.
+    resumed = await resume_durable_graph(
+        record.run_id,
+        store=store,
+        node_resolver=resolver,
+        now=poll.wakeup_at,
+    )
+    assert resumed.run.status is RunStatus.COMPLETED
+    assert poll.calls == 2
+    by_node = _by_node(resumed)
+    assert by_node["poll"] is RunStatus.COMPLETED
+    assert "pauses" not in resumed.graph_state.metadata
+    assert "deferred_frontier" not in resumed.graph_state.metadata

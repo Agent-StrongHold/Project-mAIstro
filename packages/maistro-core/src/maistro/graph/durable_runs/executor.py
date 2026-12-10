@@ -600,10 +600,15 @@ def _reparked_frontier_state(
         isinstance(pauses_raw.get(node_id), Mapping) and pauses_raw[node_id].get("kind") == "hitl"
         for node_id in parked
     )
-    run = transition_run(
-        record.run,
-        RunStatus.PAUSED if human else RunStatus.WAITING,
-    )
+    target = RunStatus.PAUSED if human else RunStatus.WAITING
+    if record.run.status is target:
+        # Identity re-park: this fold reloaded a record whose reactivation was
+        # never persisted (its frontier dispatched nothing), and the persisted
+        # status is already the parked one. The lifecycle table has no
+        # self-transition and none is owed.
+        run = record.run
+    else:
+        run = transition_run(_running_run(record.run), target)
     return state, run, _parked_wakeup_at(record, parked)
 
 
@@ -714,7 +719,11 @@ def _paused_frontier_state(
             edge_decisions=(*record.graph_state.edge_decisions, *decisions),
             metadata=metadata,
         )
-        return state, record.run, None
+        # The walk stays active while ready work executes, so the persisted run
+        # status must say RUNNING even when this fold reloaded a record whose
+        # reactivation was never persisted (a skipped frontier member dispatches
+        # no NodeRun checkpoint): _running_run is the canonical normalizer.
+        return state, _running_run(record.run), None
 
     if combined_next:
         metadata["deferred_frontier"] = list(combined_next)
@@ -728,10 +737,14 @@ def _paused_frontier_state(
         metadata=metadata,
     )
     human = any(_is_human_pause(item.result) for item in paused)
-    run = transition_run(
-        record.run,
-        RunStatus.PAUSED if human else RunStatus.WAITING,
-    )
+    target = RunStatus.PAUSED if human else RunStatus.WAITING
+    if record.run.status is target:
+        # A fold that reloaded a pre-reactivation parked record (its walk
+        # dispatched nothing) re-parks onto the same status: an identity
+        # transition is not in the lifecycle table, and none is owed.
+        run = record.run
+    else:
+        run = transition_run(_running_run(record.run), target)
     resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
     return state, run, resume_at
 

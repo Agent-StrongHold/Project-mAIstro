@@ -460,22 +460,31 @@ def _requires_continuation_redispatch(
     record: DurableRunRecord,
     node_id: str,
     result: NodeResult,
+    *,
+    now: datetime | None = None,
 ) -> bool:
-    """Whether accepted pause evidence now requires a fresh physical try."""
+    """Whether accepted pause evidence now requires a fresh physical try.
+
+    ``now`` is the walk's tick clock: an elapsed-poll pause is re-dispatched
+    when its own wakeup has elapsed by the clock that judged the run
+    resume-due, never by this process's wall clock (a fixed/simulated tick
+    must keep judging the pause it walked in for).
+    """
     if result.status != "paused":
         return False
 
     reason = str((result.metadata or {}).get("paused_reason") or "")
     resume_condition = PAUSE_RESUME_CONDITIONS.get(reason)
+    moment = now if now is not None else datetime.now(UTC)
     if resume_condition == RESUME_ON_ANSWER:
         return node_id in record.hitl_answers
     if resume_condition == RESUME_ON_ELAPSED:
-        return result.resume_at is not None and result.resume_at <= datetime.now(UTC)
+        return result.resume_at is not None and result.resume_at <= moment
     # Pre-taxonomy durable records and compatibility nodes could carry only a
     # timestamp. Preserve their historical timer semantics without treating a
     # known answer-gated reason as elapsed-resumable.
     if not reason:
-        return result.resume_at is not None and result.resume_at <= datetime.now(UTC)
+        return result.resume_at is not None and result.resume_at <= moment
     return False
 
 
@@ -646,6 +655,7 @@ async def _walk_frontier(
             node_resolver=node_resolver,
             execution_service=execution_service,
             execution_store=execution_store,
+            now=now,
         )
     except asyncio.CancelledError:
         await asyncio.shield(
@@ -804,6 +814,7 @@ async def _execute_frontier(
     node_resolver: NodeResolver,
     execution_service: AttemptExecutionService,
     execution_store: DurableRunExecutionStore,
+    now: datetime | None = None,
 ) -> tuple[Any, ...]:
     """Execute/recover one complete frontier concurrently through canonical Attempts."""
     prepared: list[tuple[str, Any, NodeRun, NodeContext, Any, dict[str, Any]]] = []
@@ -833,6 +844,7 @@ async def _execute_frontier(
                 record,
                 node_id,
                 persisted_result,
+                now=now,
             )
             if not prior_completion_accepted:
                 return traversal._FrontierItem(

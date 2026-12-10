@@ -36,14 +36,29 @@ This repair lands the traversal behavior the requirement names:
 - The three-hop parameter lost its strict `xfail` and is an executable
   requirement (both parameters pass; the probe's `_IndependentBranchBlocked`
   guard stays as the fail-loud regression signal).
+- Follow-up in the same round: a timer-seam node pins the same progressing-park
+  beside a timer-resumable wait with a future wakeup
+  (`test_ready_successors_progress_beside_a_timer_wait_and_wakeup_preserved`,
+  inventory note `2724-a10-progressing-park-timer-seam.md`): the chain spends
+  while the poll parks, an early tick dispatches nothing and preserves the
+  wakeup, the wakeup tick re-polls exactly once and completes the Run. It
+  flushed two real defects the human-pause legs could not reach: a fold that
+  reloaded a pre-reactivation parked record (its frontier dispatched nothing)
+  must re-park onto the persisted status without an identity lifecycle
+  transition (the progressing-park persists RUNNING via `_running_run`), and
+  `_requires_continuation_redispatch` must judge an elapsed poll by the walk's
+  tick clock, not the wall clock.
 
 Executed battery at this working tree (fresh PG18 database
 `maistro_cert2724_r2`, alembic chain to `077` by SQL, token-digest schema):
 requirement test **2 passed** (`--runxfail`; baseline before the repair: 1
 failed / 1 passed, reproduced first); settlement replicas + requirement
-**14 passed**; maistro-core graph/durable_runs + interactions **1115 passed /
-4 xfailed**; maistro-core full battery (persistence excluded) **19675 passed /
-253 skipped / 9 xfailed**; `tests/test_external_interaction_certification.py`
+**14 passed**; maistro-core graph/durable_runs + interactions **1130 passed /
+4 xfailed** (including the timer-seam node added in this round); maistro-core
+full battery (persistence excluded) **19675 passed / 253 skipped / 9 xfailed**
+at the traversal repair commit, with the timer-seam follow-up re-running the
+durable-runs + interactions tree (1130 passed) and the PG settlement legs
+(14 passed) after it; `tests/test_external_interaction_certification.py`
 + vectors **188 passed / 1 xfailed**; `tests/migrations/test_migration_chain.py`
 **18 passed** on real PG; server interaction suites **37 passed**; ruff
 check/format clean; CI-exact vulture **1196 = 1196**; suite inventory **ok
