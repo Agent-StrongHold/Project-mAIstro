@@ -907,6 +907,58 @@ class TestAC2AdversarialMatrix:
         )
         assert still_open.status_code == 200
 
+    @pytest.mark.parametrize(
+        ("path", "expected_status"),
+        [(VIEW_PATH, 200), (SETTLE_PATH, 405)],
+        ids=["view", "settle-method-refusal"],
+    )
+    async def test_scanner_get_with_matching_header_never_consumes_the_invite(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+        path: str,
+        expected_status: int,
+    ) -> None:
+        """Even a successful reveal is read-only; only an explicit POST may settle.
+
+        The anonymous scanner case exits before gateway resolution. Supply the
+        matching contact and CSRF headers here so missing headers cannot hide an
+        accidental write, and repeat the GET to catch one-use consumption. This
+        pins HTTP method safety, not verified identity or provider-backed scanning.
+        """
+        invite = await _mint(shipped_gateway)
+        store = _audit_store(shipped_gateway)
+        before = (await store.get_by_id(invite.invite_id)).model_dump()
+
+        for _ in range(3):
+            scanned = await client.get(
+                path,
+                params={"token": invite.token},
+                headers={**_csrf_headers(), "User-Agent": "LinkScanner/1.0"},
+            )
+            assert scanned.status_code == expected_status
+            assert "set-cookie" not in scanned.headers
+            assert not _leaks(scanned.text, invite.token)
+            assert (await store.get_by_id(invite.invite_id)).model_dump() == before
+            assert store.settlements == [], "GET must not record an answer"
+
+        # Anti-vacuity: the same one-use credential still accepts exactly one
+        # explicit response after scanning. A permanently closed door cannot pass.
+        answered = await client.post(
+            SETTLE_PATH,
+            params={"token": invite.token},
+            headers=_csrf_headers(),
+            json={"data": {"approved": True}},
+        )
+        assert answered.status_code == 201
+        assert len(store.settlements) == 1
+        assert store.settlements[0].settlement_id == answered.json()["settlement_id"]
+        assert store.settlements[0].payload == {"approved": True}
+        consumed = await store.get_by_id(invite.invite_id)
+        assert consumed.uses == 1
+        assert consumed.status is InteractionInviteStatus.SETTLED
+        assert not client.cookies
+
     async def test_refusals_are_conditional_and_not_a_blanket_failure(
         self,
         shipped_gateway: ExternalInteractionGateway,
