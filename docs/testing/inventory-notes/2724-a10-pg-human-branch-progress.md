@@ -4,8 +4,13 @@ inventory-delta:
 ---
 # #2724 — independent progress beside an external-human pause on PostgreSQL
 
-Adds two parameterized nodes to
-`packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`.
+Adds two parameterized nodes in
+`packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py`,
+reusing the fixture and shared probe in `test_pg_external_settlement_replicas.py`.
+Expected failures live separately because the existing certification regression
+requires every test definition in the original PG suite to remain citable.
+That gate initially rejected the mixed placement; no gate or assertion was
+weakened to resolve it. The positive-suite test definitions remain unchanged.
 The existing sibling-retry case parks a system-owned external-result wait;
 these cases instead park a human NodeRun and derive the typed external-human
 interaction on an independently pooled peer. The single-hop control proves a

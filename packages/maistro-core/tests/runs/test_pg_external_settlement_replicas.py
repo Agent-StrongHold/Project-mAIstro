@@ -534,22 +534,11 @@ class _IndependentBranchBlocked(AssertionError):
     """The human pause deferred runnable independent successors, not a setup failure."""
 
 
-@pytest.mark.parametrize(
-    "branch_depth",
-    [
-        pytest.param(1, id="single-hop-control"),
-        pytest.param(
-            3,
-            id="multi-hop-requirement",
-            marks=pytest.mark.xfail(
-                strict=True,
-                raises=_IndependentBranchBlocked,
-                reason="A8 (#2721): a human pause defers independent routed successors",
-            ),
-        ),
-    ],
-)
-async def test_external_human_independent_branch_progress_survives_peer_settlement(
+# The requirement nodes live in test_pg_external_human_branch_requirements_2724.py:
+# this module's test definitions are all citable positive evidence, a contract
+# enforced by tests/test_external_interaction_certification.py. Share the probe
+# and real-PG fixture here without making an expected failure a citable node.
+async def _check_external_human_branch_progress(
     replicas: tuple[_Replica, _Replica, str], branch_depth: int
 ) -> None:
     """#2724 AC1: an unanswered external human cannot hold an independent branch.
