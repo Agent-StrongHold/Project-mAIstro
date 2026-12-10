@@ -37,6 +37,7 @@ import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any, ClassVar
 
 import pytest
@@ -529,19 +530,41 @@ async def test_external_human_contract_cannot_revive_settled_work_on_peer(
         await peer.pool.close()
 
 
+class _IndependentBranchBlocked(AssertionError):
+    """The human pause deferred runnable independent successors, not a setup failure."""
+
+
+@pytest.mark.parametrize(
+    "branch_depth",
+    [
+        pytest.param(1, id="single-hop-control"),
+        pytest.param(
+            3,
+            id="multi-hop-requirement",
+            marks=pytest.mark.xfail(
+                strict=True,
+                raises=_IndependentBranchBlocked,
+                reason="A8 (#2721): a human pause defers independent routed successors",
+            ),
+        ),
+    ],
+)
 async def test_external_human_independent_branch_progress_survives_peer_settlement(
-    replicas: tuple[_Replica, _Replica, str],
+    replicas: tuple[_Replica, _Replica, str], branch_depth: int
 ) -> None:
     """#2724 AC1: an unanswered external human cannot hold an independent branch.
 
-    Unlike the system-owned WAITING/retry case below, this parks a human NodeRun
-    PAUSED and derives A1's external-human request from committed PG state on a
-    peer. The sibling must already be complete before any answer is offered, and
-    settlement/recovery must finish that same Run without rerunning it. This is
-    canonical-seam evidence with fixture authorization, not HTTP/OIDC proof.
+    Derive A1's external-human request from committed PG state on a peer. The
+    one-hop sibling is a control, not general independent-progress proof: a
+    three-hop branch must also finish before any answer, not merely after it.
+    Recovery must finish that same Run without rerunning the completed sibling.
+    This is canonical-seam evidence, not HTTP/OIDC or real-process restart proof.
     """
     a, b, project_id = replicas
     nodes = {"start": _Start(), "ask": _Ask(), "independent": _Start()}
+    successors = [f"independent-{index}" for index in range(2, branch_depth + 1)]
+    nodes.update({node_id: _Start() for node_id in successors})
+    chain = ["independent", *successors]
     graph = Graph(
         workspace_id=_WORKSPACE,
         project_id=project_id,
@@ -554,6 +577,10 @@ async def test_external_human_independent_branch_progress_survives_peer_settleme
                 from_node="start",
                 to_node="independent",
                 metadata={"parallel": True},
+            ),
+            *(
+                Edge(edge_id=f"{source}-next", from_node=source, to_node=target)
+                for source, target in pairwise(chain)
             ),
         ],
         metadata={"entry_node": "start"},
@@ -584,6 +611,18 @@ async def test_external_human_independent_branch_progress_survives_peer_settleme
     assert len(sibling_attempts) == 1
     canonical_sibling = await b.run_store.get_node_run(sibling_rows[0].node_run_id)
     assert canonical_sibling == sibling_rows[0]
+    missing = [
+        node_id
+        for node_id in successors
+        if not any(
+            n.node_id == node_id and n.status is RunStatus.COMPLETED for n in parked.node_runs
+        )
+    ]
+    if missing:
+        # Only this precise progress failure is expected. The post-answer control
+        # below must still prove the branch is valid and runs to completion.
+        assert missing == successors
+        assert tuple(parked.graph_state.metadata["deferred_frontier"]) == (successors[0],)
     request = interaction_request_from_pause(
         parked,
         "ask",
@@ -607,6 +646,9 @@ async def test_external_human_independent_branch_progress_survives_peer_settleme
     completed = await a.durable().get(admitted.run_id)
     assert completed is not None and completed.run.status is RunStatus.COMPLETED
     assert completed.hitl_answers["ask"]["answer"] == "yes"
+    for node_id in chain:
+        rows = [n for n in completed.node_runs if n.node_id == node_id]
+        assert len(rows) == 1 and rows[0].status is RunStatus.COMPLETED
     assert tuple(n for n in completed.node_runs if n.node_id == "independent") == sibling_rows
     assert (
         tuple(
@@ -618,6 +660,11 @@ async def test_external_human_independent_branch_progress_survives_peer_settleme
     )
     assert await recover(a) == 0
     assert await a.durable().get(admitted.run_id) == completed
+    if missing:
+        raise _IndependentBranchBlocked(
+            f"{missing} completed only after the human answered; ready independent "
+            "successors were deferred while the external-human request was unanswered"
+        )
 
 
 async def test_answer_and_cancel_race_across_replicas_has_one_winner(
