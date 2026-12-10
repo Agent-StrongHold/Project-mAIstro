@@ -1,5 +1,20 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded implementation — `a9f2e60b3c` (job `f07e9ad67d08453da0ab60d7eb8296a8`)
+
+Preserved all prior work and added two meaningful scanner-safety cases instead
+of another validation-only loop. Repeated successful view GETs and GETs to the
+POST-only settlement URL must preserve the full invite and record no settlement;
+a subsequent POST must consume exactly one use. Consumption mutation makes both
+new cases fail. Inventory +2; pack **316 passed / 4 xfailed**. Fresh committed-SHA
+probes still fail **4 HTTP/seam requirements** and **1 real-PG multi-hop
+requirement**; strict gate exits 1. PG **13 passed / 1 xfailed / zero skipped**;
+core/server internal HITL **1074 passed / 76 skipped / 4 xfailed**; Hive **169
+passed**. No product authority, gate, ledger or grant changed. **BLOCKED** remains
+on actual verified-identity/durability/continuation gaps and hosted CI/UAT.
+Exact commands, failed probes, mutation limits and AC-by-AC boundaries:
+[issue-2724-validation-a9f2e60b3c.md](issue-2724-validation-a9f2e60b3c.md).
+
 ## Verifier/writer round — `2115172ce9`
 
 Sixth consecutive reproduction, unchanged hold. Tested candidate `2115172ce9`
