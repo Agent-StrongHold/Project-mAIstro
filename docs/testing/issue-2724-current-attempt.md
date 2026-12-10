@@ -1,5 +1,27 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Repair round — independent deep review at `bd7723a115` (job `de88a210b4074d65944240dca013a2f7`) — resolves the carried NEEDS-DEEP-REVIEW block; hold unchanged
+
+The verify round's findings were re-executed, not trusted: full battery on a fresh
+scratch pg18 database migrated to alembic `077` reproduces every claim — vectors
+31 passed / 3 xfailed (same three blocker nodes fail under `--runxfail`), driver CI
+argv pack with PG legs required 80 passed / 1 xfailed, `multi-hop-requirement` under
+`--runxfail` fails with `_IndependentBranchBlocked` on real PG (A8 #2721), CI-quality
+145 passed, certification+gateway 184 passed, migration pins 13 passed, certification
+gate exit 0 ADMISSIBLE landed=9/9 `certified=false`, all three suite inventories ok,
+CI-exact vulture 1196 = 1196. Both wiring gaps re-derived from source (self-asserted
+`X-External-Identity` door at `api/interactions.py:351-413`; invite-store-only settle
+at `gateway.py:203-233` with zero production callers of
+`authenticate_external_principal` / `settle_interaction` / `submit_hitl_answer`).
+Live hosted-CI query: only `test` in_progress and `gates-ran` pending at this head
+(pg17/pg18 postgres, hive-conductor e2e, Quality, CodeQL, SAST all success).
+`origin/develop` still tips at the lane base `47fe63e702` — no upstream movement, no
+sync conflict; slices #2706/#2719/#2721 remain open, so the two gaps stay slice-owned.
+Verdict **NEEDS-REPAIR stands** (issue-level); the round is doc-only (this record plus
+[issue-2724-validation-bd7723a115.md](issue-2724-validation-bd7723a115.md)), no code,
+ledger, workflow or gate change, `exit_ready` stays false, claims stay empty.
+Evidence: [issue-2724-validation-bd7723a115.md](issue-2724-validation-bd7723a115.md).
+
 ## CI-repair round — coverage-gate + ledger-truth repairs (head at commit; prior verify job `5d295f78531c4e17ad8a22a30d554c5f` reproduced first)
 
 **Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
