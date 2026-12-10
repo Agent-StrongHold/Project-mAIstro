@@ -93,7 +93,9 @@ logger = structlog.get_logger()
 _runner: TaskRunner | None = None
 
 
-def _compose_interaction_gateway(spine_pool: Any) -> ExternalInteractionGateway:
+def _compose_interaction_gateway(
+    spine_pool: Any, graph_run_store: Any
+) -> ExternalInteractionGateway:
     """The external interaction gateway over the invite store this process owns.
 
     The store is the durable PostgreSQL implementation when the canonical
@@ -111,17 +113,36 @@ def _compose_interaction_gateway(spine_pool: Any) -> ExternalInteractionGateway:
     on restart fail-closed rather than permissively. A replica answering a
     token only its sibling process holds still answers the same uniform
     404 — fail-closed, never permissive.
+
+    Both branches compose the canonical settlement continuation (#2724):
+    the Container's ``graph_run_store`` is the process's canonical durable
+    store, so a settlement through the shipped door answers the waiting
+    NodeRun the invite was minted for — the audit row is written only after
+    the canonical verb accepted, and the Run the settlement queues resumes
+    through the ordinary recovery contract. Without this composition a
+    settle-able door (one with a verifier composed) would record settlements
+    the graph never reads: a parallel record beside the canonical spine.
     """
     from maistro.interactions import (
+        ExternalCanonicalSettlement,
         ExternalInteractionGateway,
         InMemoryInteractionInviteStore,
     )
 
+    canonical = (
+        ExternalCanonicalSettlement(graph_run_store) if graph_run_store is not None else None
+    )
     if spine_pool is not None:
         from maistro.interactions.pg_store import PgInteractionInviteStore
 
-        return ExternalInteractionGateway(PgInteractionInviteStore(spine_pool))
-    return ExternalInteractionGateway(InMemoryInteractionInviteStore())
+        return ExternalInteractionGateway(
+            PgInteractionInviteStore(spine_pool),
+            canonical=canonical,
+        )
+    return ExternalInteractionGateway(
+        InMemoryInteractionInviteStore(),
+        canonical=canonical,
+    )
 
 
 async def _configure_user_model(spine_pool: Any) -> None:
@@ -812,7 +833,9 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # External interaction gateway: scoped non-member access (#2719). The
     # invite store this composes (durable PostgreSQL vs the process-local
     # reference) is decided in one place: _compose_interaction_gateway.
-    interactions.configure_gateway(_compose_interaction_gateway(spine_pool))
+    interactions.configure_gateway(
+        _compose_interaction_gateway(spine_pool, container.graph_run_store)
+    )
     # Verified external principals (#2724): the door resolves invites against
     # a host-composed identity verifier, never a self-asserted header. The
     # shipped composition is the refusing verifier — an external claim is

@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 
 from maistro.interactions.model import (
     InteractionInvite,
@@ -38,6 +38,24 @@ from maistro.interactions.store import (
     InteractionInviteStore,
     token_digest,
 )
+
+
+class CanonicalSettlementContinuation(Protocol):
+    """The canonical continuation a composed gateway forwards settlements to.
+
+    The concrete adapter (:class:`maistro.interactions.canonical_settlement.
+    ExternalCanonicalSettlement`) hands a validated settlement to the canonical
+    durable store. The gateway depends on this shape only, so the interactions
+    package keeps its one import edge into ``maistro.graph.durable_runs`` on
+    the adapter side and the gateway stays store-agnostic.
+    """
+
+    async def continue_settlement(
+        self,
+        settlement: InteractionSettlement,
+        *,
+        at: datetime | None = None,
+    ) -> object | None: ...
 
 
 def _utcnow() -> datetime:
@@ -83,8 +101,21 @@ class ExternalInteractionGateway:
     no broad session, and no membership implied by a successful resolve.
     """
 
-    def __init__(self, store: InteractionInviteStore) -> None:
+    def __init__(
+        self,
+        store: InteractionInviteStore,
+        *,
+        canonical: CanonicalSettlementContinuation | None = None,
+    ) -> None:
         self._store = store
+        # The canonical continuation (#2724) forwards a validated settlement
+        # to the durable store's ``submit_hitl_answer`` so the waiting NodeRun
+        # the invite was minted for actually resumes. Uncomposed, the gateway
+        # keeps the #2719 contract: settlement is recorded and nothing else
+        # moves — which is exactly why a host that composes a principal
+        # verifier (the door becomes settle-able) must compose this too, or
+        # every settlement is a parallel record the graph never reads.
+        self._canonical = canonical
 
     async def resolve(
         self,
@@ -209,6 +240,15 @@ class ExternalInteractionGateway:
             settled_at=at,
             token_hash=token_digest(token),
         )
+        # Canonical continuation BEFORE the audit row: the durable store is
+        # the single lifecycle authority, and a settlement row must never
+        # claim an answer the waiting NodeRun refused (elapsed deadline,
+        # already settled, foreign Workspace, schema mismatch). A refusal
+        # here propagates with the use already consumed — an attempt costs
+        # one use, the same settlement-consumption contract the durable
+        # race tests pin — and writes no phantom row.
+        if self._canonical is not None:
+            await self._canonical.continue_settlement(settlement, at=at)
         await self._store.record_settlement(settlement)
         return settlement
 

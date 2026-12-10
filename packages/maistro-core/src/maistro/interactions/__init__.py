@@ -24,6 +24,7 @@ calls on, existing governed seams:
   evidence a host-composed verifier vouches, never a self-asserted header.
 """
 
+from maistro.interactions.canonical_settlement import ExternalCanonicalSettlement
 from maistro.interactions.external_surface import (
     EXTERNAL_SCHEMA_VERSION,
     INTERACTION_KINDS,
@@ -74,6 +75,7 @@ __all__ = [
     "INTERACTION_KINDS",
     "AttachmentDeclaration",
     "ClientAuthorityRejected",
+    "ExternalCanonicalSettlement",
     "ExternalInteractionGateway",
     "ExternalPrincipalUnverified",
     "ExternalPrincipalVerifier",

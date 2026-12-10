@@ -29,15 +29,27 @@ What this deliberately does **not** do:
   principal whose credential the composed verifier vouches
   (``maistro.interactions.principal``), so a forwarded link plus a copied contact
   string answers the uniform unverified refusal and a validly-verified different
-  principal cannot resolve someone else's invite. The remaining production gap —
-  the external door records a settlement without answering or resuming a waiting
-  NodeRun (``packages/maistro-core/src/maistro/interactions/gateway.py`` never
-  reaches ``DurableRunStore.submit_hitl_answer``) — owns the ``restart`` vector,
-  together with the half of ``race`` that needs *two* processes sharing durable
-  state. The durable invite store itself landed (``PgInteractionInviteStore`` over
-  the canonical spine pool, alembic 077) and its restart/cross-replica evidence
-  lives at the ``InteractionInviteStore`` seam in
-  ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, not here.
+  principal cannot resolve someone else's invite. The parallel-record gap the
+  same rounds pinned — a settlement recorded while the waiting NodeRun stayed
+  parked — is CLOSED at the composition seam: the shipped gateway composes the
+  canonical settlement continuation
+  (``maistro.interactions.canonical_settlement.ExternalCanonicalSettlement`` over
+  the Container's ``graph_run_store``, pinned by
+  ``packages/maistro-server/tests/api/test_interaction_invite_store_composition.py``),
+  so a settled invite answers the parked NodeRun through the canonical
+  ``settle_interaction`` → ``submit_hitl_answer`` door and the Run queues for the
+  ordinary recovery contract (the forwarding contract itself is pinned by
+  ``packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py``).
+  What still owns the ``restart`` vector, the half of ``race`` that needs *two*
+  processes sharing durable state, and ``cancellation`` E2E through this HTTP
+  door is real-PostgreSQL certification evidence: the durable invite store landed
+  (``PgInteractionInviteStore`` over the canonical spine pool, alembic 077) and
+  its restart/cross-replica evidence lives at the ``InteractionInviteStore`` seam
+  in ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, with
+  the cross-replica settlement evidence at the canonical seam in
+  ``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`` —
+  not in this pack, whose durable store is the in-memory reference
+  implementation.
   The blocked vectors are listed in :data:`BLOCKED_VECTORS` with the owning slice,
   and no test here passes because of them. ``race`` is covered for what one shipped
   process can exhibit: the ``TestAC1RaceBoundary`` nodes deliver one credential
