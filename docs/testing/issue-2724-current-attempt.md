@@ -1,5 +1,22 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Bounded handoff — `7e4904fa2a` (job `e5799f452dc7491d981097b35a5dd80e`)
+
+Fresh execution reproduces four HTTP/seam requirement failures under
+`--runxfail` (copied-contact reveal/settlement, invite reconstruction and
+suspending-store race), plus the real-PG multi-hop independent-progress failure.
+Certification pack: **314 passed / 4 xfailed**; PG: **13 passed / 1 xfailed /
+zero skipped**; selected core/server HITL: **1074 passed / 76 skipped /
+4 xfailed**; Hive: **169 passed**. Strict certification gate **exits 1**.
+These are not deployed provider, UI, signing or UAT evidence. The HTTP fixture
+configures startup's reference gateway in the shipped app; it does not exercise
+full deployment startup, and its failures are not generalized to all product
+doors. No new test, production or ledger changes. Exact commands, source evidence,
+AC dispositions and the stop/re-entry condition are in
+[issue-2724-validation-7e4904fa2a.md](issue-2724-validation-7e4904fa2a.md).
+**BLOCKED: material production integration and hosted CI/UAT evidence are still
+required; another unchanged-candidate validation loop cannot lift the hold.**
+
 ## Round re-verification — `49df364976` (verifier/writer round, job `69fba9dc615d45cd9b0fea566c4066ce`)
 
 Verifier/writer round at the exact lane head (docs-only increment over
