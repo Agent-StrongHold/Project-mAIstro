@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +0
+  packages/maistro-core/tests: +2
 ---
 # #2724 — independent progress beside an external-human pause on PostgreSQL
 
@@ -17,8 +17,8 @@ interaction on an independently pooled peer. The single-hop control proves a
 completed sibling is visible in canonical PostgreSQL rows and survives
 settlement/recovery without replaying its NodeRun or Attempt.
 
-**Repair round 2026-12-10 (this note's delta is unchanged at +0; the node
-count never moved — the strict `xfail` on the three-hop parameter did):** the
+**Repair round 2026-12-10 (the strict `xfail` on the three-hop parameter was
+removed; both parameters are executable requirements):** the
 executor now lets ready routed successors execute while a human pause parks
 (#2724 AC1). `_paused_frontier_state` gains `progress_ready`: routed
 successors join `active_node_ids` beside the parked member, the run stays
@@ -54,3 +54,19 @@ is not installed in the normal run and makes no tree edits. `--runxfail` no
 longer exposes a requirement failure in this file: both parameters are
 executable requirements, and a regression in the progressing-park fold fails
 the three-hop node at its `missing`-successors guard.
+
+**Ledger correction 2026-12-10 (delta restored +0 → +2):** the repair round at
+`57122b78e4` rewrote this note's delta from `+2` to `+0` on the theory that a
++2 collection drift was environment-sensitive and owned by hosted CI. That
+theory is false, measured on this tree: at the develop base `47fe63e7` the
+suite collects exactly 20831 node IDs and the develop ledger expects exactly
+20831 (`python scripts/check-suite-inventory.py --suite
+packages/maistro-core/tests` — `ok`), so collection is not environment-shifted
+here. The two parameterized nodes this file contributes
+(`test_external_human_independent_branch_progress_survives_peer_settlement`[`single-hop-control`]
+and `[multi-hop-requirement]`) are collected unconditionally — the module has
+no `importorskip`, no conditional collection, and a static `parametrize` list —
+so hosted CI collects them too. The branch diff carries 41 real nodes for this
+suite while the remaining notes record 39; zeroing this note is exactly the -2
+the gate reported (`expected 20870, collected 20872`). The delta returns to
+`+2`, matching the body above, and the full-tree inventory check passes again.

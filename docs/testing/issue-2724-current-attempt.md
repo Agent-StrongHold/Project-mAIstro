@@ -1,5 +1,55 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Repair round — suite-inventory ledger restored; full battery + real-PG legs re-executed (job `54015cc7aa40493c8c07575693f746d4`, 2026-12-10)
+
+The incoming block was `check-suite-inventory.py` drift: `packages/maistro-core/tests`
+expected 20870, collected 20872 (net +2). The previous round zeroed
+`2724-a10-pg-human-branch-progress.md` from `+2` to `+0` at `57122b78e4`,
+calling the drift "environment-sensitive; the hosted CI test job owns the
+authoritative run". That claim was measured and found false:
+
+- A detached worktree at the develop base `47fe63e7` collects exactly **20831**
+  node IDs and the develop ledger expects exactly **20831** (`--suite
+  packages/maistro-core/tests` → `ok`) — collection is not environment-shifted
+  on this machine.
+- The branch diff carries 41 real nodes for this suite (44 added, 3 removed by
+  the `test_admission_codec.py` parametrization-value swap, net +41); the
+  remaining notes record 39. The unrecorded +2 are exactly the two
+  `test_external_human_independent_branch_progress_survives_peer_settlement`
+  parameters — the nodes the zeroed note's own body says it adds.
+- Before the zeroing, the ledger was consistent (20831 + 36 + 2 = 20871 =
+  collection at `57122b78e4`). The zeroing is the defect, not the environment.
+
+Repair: the note's delta is restored to `+2` with the correction record inline;
+no test, gate or assertion was touched.
+
+Executed on the repaired tree (all `uv run`, logs local):
+
+| Command | Result |
+| --- | --- |
+| `python scripts/check-suite-inventory.py --suite packages/maistro-core/tests` | `ok`, collected 20872 = expected |
+| `python scripts/check-suite-inventory.py` (CI-exact full tree) | `ok`, all 21 suites, 41213 node IDs, 0 duplicate evidence |
+| verifier battery: 8 interaction/durable-runs files, `-q -x` | 106 passed, 31 skipped |
+| `pytest packages/maistro-core/tests/graph/durable_runs packages/maistro-core/tests/interactions -q` | 1023 passed, 93 skipped, 4 xfailed |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | 188 passed, 1 xfailed |
+| real-PG legs (fresh DB, `alembic upgrade head` = 077, `MAISTRO_REQUIRE_PG_LEGS=1`): settlement replicas + human-branch requirements | 14 passed |
+| real-PG durable invite store `test_pg_invite_store.py` | 17 passed |
+| `ruff check .` / `ruff format --check .` | clean |
+| CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | 1196 = 1196 |
+| CI-exact `check-external-interaction-certification.py` | exit 0, ADMISSIBLE 9/9, certified=False |
+
+Acceptance disposition at `9483866f896e`: the inventory-ledger validation
+block is resolved and every locally executable criterion was executed above —
+the shipped-door vector pack (188 passed: no-account, forwarded-link refusal,
+verified-principal door, scanner-GET inertness, digest-at-rest, guarded
+consumption) and the canonical real-PG continuation legs (14 passed) are green
+at this SHA. What remains unproven is unchanged in kind and not producible in
+this environment: AC4's hosted CI/UAT evidence (no GitHub mutations from this
+lane; no hosted run to cite) and any deployed/provider certification beyond
+the shipped composition. `exit_ready` therefore stays `false` and the
+certification evidence JSON's `waiting_on` notes remain accurate; this round
+moves no ledger claim.
+
 ## Repair round — progressing-park: independent branches progress while a human pause parks (job `800043693325467ca863aecd847540ad`)
 
 The incoming verification found one executed AC1 failure at the canonical
