@@ -1,5 +1,27 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `fa991768c8` (job `119add542fb0468e9dfa9455bd1e36d2`) — independent re-verification, hold unchanged
+
+Directive this round: do not trust the prior round's claims — re-check every
+acceptance criterion against reachable production behavior. The driver again
+supplied no `check-*.log` files, so the full battery was re-executed at the
+exact head and **every prior-round claim reproduced**: gate CI-exact reports
+ADMISSIBLE landed=9/9 (exit 0); pack 321 passed / 4 xfailed; vectors
+`--runxfail` 4 failed / 29 passed (same four strict requirement nodes);
+real-PG 13 passed / 1 xfailed / zero skipped with the multi-hop requirement
+failing strict; the DSNless leg fails loud with the exact RuntimeError; HITL
+regression 1074 passed / 76 skipped / 4 xfailed + Hive 169 passed; ruff and
+doc gates green. The three wiring gaps were re-derived from code rather than
+inherited (zero production consumers of `authenticate_external_principal` at
+oauth_login.py:632; process-local store wired at main.py:798 with the protocol
+and in-memory reference only at store.py:34/106; `gateway.py` `settle` has
+zero references to `submit_hitl_answer`/NodeRun). `git fetch origin` run:
+`origin/develop` still exactly `47fe63e7`, lane 130 ahead / 0 behind — no sync
+conflict. Verdict stays **NEEDS-DEEP-REVIEW**: the remaining gap is the
+slice-ownership decision on the glue plus hosted CI/UAT evidence, both above
+this lane's authority. Evidence:
+[issue-2724-validation-fa991768c8.md](issue-2724-validation-fa991768c8.md).
+
 ## Verifier/writer round — `97c98f37dd` (job `2f7248f432ad4ee185dc93fe3791e201`) — blocker premise resolved
 
 Directive this round: resolve the previous BLOCKED. It was **not** a develop
