@@ -606,6 +606,62 @@ async def _commit_reparked_frontier(
     )
 
 
+async def _commit_frontier_tail(
+    record: DurableRunRecord,
+    *,
+    prior_state: GraphExecutionState,
+    completed: tuple[traversal._FrontierItem, ...],
+    paused: tuple[traversal._FrontierItem, ...],
+    next_ids: tuple[str, ...],
+    decisions: tuple[GraphEdgeDecision, ...],
+    store: DurableRunStore,
+) -> DurableRunRecord:
+    """Route the failure-free tail of a fold: re-park, park, or advance.
+
+    ``failures`` is empty here by construction — the fold returned through
+    ``_fold_failures`` the moment the frontier carried one — so the re-park
+    guard only asks whether a pause parks and every ready successor is spent.
+    """
+    # #2724 AC1: a pause whose ready successors are all spent re-parks on the
+    # persisted pause entries — the fold owes the parked run a frontier and a
+    # status, never a completed Run with a person still waiting.
+    if not paused and not next_ids and traversal._parked_frontier_members(record):
+        return await _commit_reparked_frontier(
+            record,
+            prior_state,
+            completed,
+            decisions,
+            store=store,
+        )
+    if paused:
+        if completed or next_ids:
+            return await _commit_parked_frontier(
+                record,
+                prior_state,
+                completed,
+                paused,
+                next_ids,
+                decisions,
+                store=store,
+                progress_ready=True,
+            )
+        return await traversal._checkpoint_paused_frontier(
+            record,
+            paused,
+            next_ids,
+            decisions,
+            store=store,
+        )
+    return await _checkpoint_advancement(
+        record,
+        prior_state,
+        completed,
+        next_ids,
+        decisions,
+        store=store,
+    )
+
+
 async def fold_authoritative_frontier(
     record: DurableRunRecord,
     graph: Graph,
@@ -673,42 +729,13 @@ async def fold_authoritative_frontier(
         paused,
     )
     record = traversal._with_deferred_fanins(record, blocked_fanins)
-    # #2724 AC1: a pause whose ready successors are all spent re-parks on the
-    # persisted pause entries — the fold owes the parked run a frontier and a
-    # status, never a completed Run with a person still waiting.
-    if not paused and not failures and not next_ids and traversal._parked_frontier_members(record):
-        return await _commit_reparked_frontier(
-            record,
-            prior_state,
-            completed,
-            decisions,
-            store=store,
-        )
-    if paused:
-        if completed or next_ids:
-            return await _commit_parked_frontier(
-                record,
-                prior_state,
-                completed,
-                paused,
-                next_ids,
-                decisions,
-                store=store,
-                progress_ready=True,
-            )
-        return await traversal._checkpoint_paused_frontier(
-            record,
-            paused,
-            next_ids,
-            decisions,
-            store=store,
-        )
-    return await _checkpoint_advancement(
+    return await _commit_frontier_tail(
         record,
-        prior_state,
-        completed,
-        next_ids,
-        decisions,
+        prior_state=prior_state,
+        completed=completed,
+        paused=paused,
+        next_ids=next_ids,
+        decisions=decisions,
         store=store,
     )
 

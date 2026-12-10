@@ -539,6 +539,32 @@ def _parked_frontier_members(record: DurableRunRecord) -> tuple[str, ...]:
     )
 
 
+def _timer_resume_deadline(pause: object) -> datetime | None:
+    """The parsed tz-aware ``resume_at`` of one persisted pause entry, if wakeable.
+
+    A deadline is wakeable only when the pause's reason is timer-resumable —
+    the same rule ``_timer_resume_at`` applies to fold-time pauses — and the
+    stored ``resume_at`` parses to an aware datetime; a naive timestamp can
+    never be compared against an aware moment, so it parks forever.
+    """
+    if not isinstance(pause, Mapping):
+        return None
+    pause_metadata = pause.get("metadata")
+    reason = ""
+    if isinstance(pause_metadata, Mapping):
+        reason = str(pause_metadata.get("paused_reason") or "")
+    if reason not in TIMER_RESUMABLE_PAUSE_REASONS:
+        return None
+    raw = pause.get("resume_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        deadline = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return deadline if deadline.tzinfo is not None else None
+
+
 def _parked_wakeup_at(record: DurableRunRecord, parked: tuple[str, ...]) -> datetime | None:
     """The earliest timer waker among parked members' pause entries.
 
@@ -551,23 +577,8 @@ def _parked_wakeup_at(record: DurableRunRecord, parked: tuple[str, ...]) -> date
         return None
     wakeups: list[datetime] = []
     for node_id in parked:
-        pause = pauses_raw.get(node_id)
-        if not isinstance(pause, Mapping):
-            continue
-        pause_metadata = pause.get("metadata")
-        reason = ""
-        if isinstance(pause_metadata, Mapping):
-            reason = str(pause_metadata.get("paused_reason") or "")
-        if reason not in TIMER_RESUMABLE_PAUSE_REASONS:
-            continue
-        raw = pause.get("resume_at")
-        if not isinstance(raw, str):
-            continue
-        try:
-            deadline = datetime.fromisoformat(raw)
-        except ValueError:
-            continue
-        if deadline.tzinfo is not None:
+        deadline = _timer_resume_deadline(pauses_raw.get(node_id))
+        if deadline is not None:
             wakeups.append(deadline)
     return min(wakeups) if wakeups else None
 
@@ -600,16 +611,7 @@ def _reparked_frontier_state(
         isinstance(pauses_raw.get(node_id), Mapping) and pauses_raw[node_id].get("kind") == "hitl"
         for node_id in parked
     )
-    target = RunStatus.PAUSED if human else RunStatus.WAITING
-    if record.run.status is target:
-        # Identity re-park: this fold reloaded a record whose reactivation was
-        # never persisted (its frontier dispatched nothing), and the persisted
-        # status is already the parked one. The lifecycle table has no
-        # self-transition and none is owed.
-        run = record.run
-    else:
-        run = transition_run(_running_run(record.run), target)
-    return state, run, _parked_wakeup_at(record, parked)
+    return state, _parked_run(record, human), _parked_wakeup_at(record, parked)
 
 
 def _timer_due_pause(record: DurableRunRecord, node_id: str, moment: datetime) -> bool:
@@ -623,23 +625,8 @@ def _timer_due_pause(record: DurableRunRecord, node_id: str, moment: datetime) -
     pauses_raw = record.graph_state.metadata.get("pauses")
     if not isinstance(pauses_raw, Mapping):
         return False
-    pause = pauses_raw.get(node_id)
-    if not isinstance(pause, Mapping):
-        return False
-    pause_metadata = pause.get("metadata")
-    reason = ""
-    if isinstance(pause_metadata, Mapping):
-        reason = str(pause_metadata.get("paused_reason") or "")
-    if reason not in TIMER_RESUMABLE_PAUSE_REASONS:
-        return False
-    raw = pause.get("resume_at")
-    if not isinstance(raw, str):
-        return False
-    try:
-        deadline = datetime.fromisoformat(raw)
-    except ValueError:
-        return False
-    return deadline.tzinfo is not None and deadline <= moment
+    deadline = _timer_resume_deadline(pauses_raw.get(node_id))
+    return deadline is not None and deadline <= moment
 
 
 def _executable_frontier(
@@ -703,10 +690,7 @@ def _paused_frontier_state(
     """
     metadata = dict(record.graph_state.metadata)
     metadata.pop(RECOVERY_CLAIM_UNTIL_KEY, None)
-    pause_entries = {item.node_id: _pause_entry(item.result) for item in paused}
-    existing_pauses = metadata.get("pauses", {})
-    if isinstance(existing_pauses, Mapping):
-        pause_entries = {**dict(existing_pauses), **pause_entries}
+    pause_entries = _merged_pause_entries(metadata, paused)
     metadata["pauses"] = pause_entries
     metadata["pause"] = pause_entries[paused[0].node_id]
 
@@ -737,16 +721,38 @@ def _paused_frontier_state(
         metadata=metadata,
     )
     human = any(_is_human_pause(item.result) for item in paused)
+    resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
+    return state, _parked_run(record, human), resume_at
+
+
+def _merged_pause_entries(
+    metadata: Mapping[str, object],
+    paused: tuple[_FrontierItem, ...],
+) -> dict[str, object]:
+    """Persisted pause entries merged under the frontier's fresh pause entries.
+
+    Fresh entries win per node: a re-dispatched member's newest pause is the
+    one the settlement verbs must re-derive membership from.
+    """
+    entries: dict[str, object] = {item.node_id: _pause_entry(item.result) for item in paused}
+    existing = metadata.get("pauses", {})
+    if isinstance(existing, Mapping):
+        entries = {**dict(existing), **entries}
+    return entries
+
+
+def _parked_run(record: DurableRunRecord, human: bool) -> Run:
+    """The parked run transition: PAUSED when a human owns a pause, WAITING otherwise.
+
+    Identity re-park: a fold that reloaded a record whose reactivation was
+    never persisted (its frontier dispatched nothing) re-parks onto the same
+    status, and the persisted status is already the parked one — the lifecycle
+    table has no self-transition, and none is owed.
+    """
     target = RunStatus.PAUSED if human else RunStatus.WAITING
     if record.run.status is target:
-        # A fold that reloaded a pre-reactivation parked record (its walk
-        # dispatched nothing) re-parks onto the same status: an identity
-        # transition is not in the lifecycle table, and none is owed.
-        run = record.run
-    else:
-        run = transition_run(_running_run(record.run), target)
-    resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
-    return state, run, resume_at
+        return record.run
+    return transition_run(_running_run(record.run), target)
 
 
 async def _checkpoint_paused_frontier(
