@@ -784,9 +784,8 @@ async def _checkpoint_next_frontier(
     """Persist the next executable frontier and advance the traversal cycle."""
     metadata = dict(record.graph_state.metadata)
     combined_next = _dedupe(next_ids)
-    if not _parked_frontier_members(record):
-        metadata.pop("pause", None)
-        metadata.pop("pauses", None)
+    metadata.pop("pause", None)
+    metadata.pop("pauses", None)
     metadata.pop("deferred_frontier", None)
     state = _replace_state(
         record.graph_state,

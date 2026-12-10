@@ -1,5 +1,78 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Repair round — the hosted CI blocker repaired at this head (job `65fa616a32e44f16b6b21686f8fff870`, 2026-12-10)
+
+Hosted CI at PR #2751's head `6ecaf21140` was **read** (read-only API, no GitHub
+mutation) and is no longer an unknown: of the 88 checks on that SHA, 87 are
+successful (Quality/Radon, Quality/Xenon, Quality/Vulture, exact-debt-ledger,
+mypy strict, SAST, CodeQL, the pg17/pg18 and hive-conductor-e2e legs, and the
+whole `coverage (…)` producer family) and exactly one fails —
+`Coverage gate (publish-set floor + diff coverage)`, job `149526905212`, whose
+failing step is the **diff-coverage** one with the single finding
+
+```
+packages/maistro-core/src/maistro/graph/durable_runs/executor.py:
+89.5% of 86 changed lines (need 90%);
+uncovered 551, 560, 563, 564, 577, 627, 787, 788, 789
+```
+
+(diff-coverage scope: 13 changed file(s) measured; 16 exempt; nothing else
+named.) This round repairs exactly that evidence, per its own shape:
+
+- **551, 560, 563, 564, 577, 627** are the fail-safe guards of the
+  parked-frontier predicates (`_timer_resume_deadline`, `_parked_wakeup_at`,
+  `_timer_due_pause`) for pause metadata a recovered durable row can carry in a
+  shape the happy path never writes. The new
+  `packages/maistro-core/tests/graph/durable_runs/test_parked_pause_guards_2724.py`
+  (+7 nodes, inventory note `2724-a10-parked-pause-fail-safe-guards.md`) pins
+  the guards' specific promises end to end: a real park through
+  `run_durable_graph`, one persisted pause entry corrupted behind it, resume
+  after the original wakeup — the Run re-parks WAITING (never completes, which
+  would mean the walker forgot a person-owed pause; never fails, which would
+  mean one corrupt row downed the Run), the parked node body is never
+  re-entered (`calls` stays 1), the corrupt row survives unconsumed and no
+  wakeup is derived from it; plus the two direct-seam probes for the guards no
+  in-repo caller reaches (`_parked_wakeup_at`/`_timer_due_pause` with unreadable
+  `pauses`: `_parked_frontier_members` already returned empty on the same
+  metadata). Coverage proof: with the CI producers' source scope over the new
+  file alone, none of the six target lines is missing afterwards.
+- **787, 788, 789** were a three-line guard 57122b78e4 added inside
+  `executor.py::_checkpoint_next_frontier`, whose only in-file caller is
+  `executor.py::_fold_failures`, which itself has no callers anywhere
+  (repo-wide grep; CI's combined seven-producer coverage never executed line
+  787). The live advancing checkpoint (`authoritative_fold`
+  `_checkpoint_advancement`) already carries the identical parked-members guard
+  and is covered. The vacuous edit was reverted so the function is
+  byte-identical to the develop base — banking measured coverage for an
+  unreachable legacy fold is the defect shape the vulture/reachability gates
+  exist to name, not a repair.
+
+Executed battery at this head (fresh PG18 database `maistro_cert2724_r5`,
+`alembic upgrade head` → `077`): durable-runs + interactions + real-PG runs
+legs **1143 passed / 4 xfailed** (`MAISTRO_TEST_PG_DSN` on the scratch DB);
+real-PG invite-store + settlement-replica + human-branch legs **31 passed / 0
+skipped**; maistro-server suite **896 passed / 20 skipped**; certification +
+vectors **188 passed / 1 xfailed**; the diff-coverage gate reproduced locally
+with producer-equivalent coverage (core subset incl. real-PG legs + server
+suite + certification/vectors under their CI source scopes, combined xml,
+`scripts/check-diff-coverage.py …xml --base 47fe63e702…`) → **ok: all 13
+measured files at or above 90% lines / 80% branch arcs**; `ruff check .` and
+`ruff format --check .` clean; `mypy --strict packages/maistro-core/src` clean
+(918 files); radon ratchet at CI argv exit 0 (0 new/regressed, 124→124);
+vulture at CI argv exit 0 (1196→1196); suite inventory ok (+7 recorded);
+certification gate exit 0 (ADMISSIBLE 9/9, certified=False).
+
+Carried blockers, unchanged in kind: gap (1) —
+`OAuthLoginService.authenticate_external_principal` still has no shipped
+production consumer (re-grepped at this head: definition plus hive-conductor
+test callers only); UAT on a deployed Entra/Google environment; the HTTP →
+real-PG E2E node in the vectors pack. Carried preconditions, unchanged:
+commit `74cd849000`'s negated `close #2724` substring must be reworded before
+the PR merges (GitHub's closure matcher ignores negation; the PR body is
+clean, but a rebase or merge-commit landing that commit on the default branch
+would auto-close #2724 — squash-merge avoids it); `exit_ready` stays `false`
+by design.
+
 ## Independent re-validation round — full battery re-executed at `6ecaf21140` (job `1472e5d806694bda90797d57db8eaa25`, 2026-12-10) and stale prose reconciled (this round, job `7eda944120b74171871f17a6c66f3cef`)
 
 Two commits landed after the `eb0088520b` round without a recorded round:
