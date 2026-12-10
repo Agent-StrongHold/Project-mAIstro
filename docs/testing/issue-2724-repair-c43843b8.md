@@ -65,4 +65,14 @@ Final pre-commit validation: `uv run pytest tests/test_ci_quality_split.py -x -q
 - `docs/testing/issue-2724-current-attempt.md`: concise round entry linking this report.
 - This report: frozen scope, real command results, residual limitations.
 
-Checkpoint: assigned issue checked=1, partial repair done=1, skipped=0; validation construction/environment errors=3 (missing password source, initial incorrect getter, broad startup environment) plus one mutation-launcher import failure, all recorded and corrected. Regression mutation intentionally fails; workflow digest failure corrected. Next: commit locally and pin focused validation to that commit. No new issue or external item started.
+Checkpoint: assigned issue checked=1, partial repair done=1, skipped=0; validation construction/environment errors=3 (missing password source, initial incorrect getter, broad startup environment) plus one mutation-launcher import failure, all recorded and corrected. Regression mutation intentionally fails; workflow digest failure corrected. No new issue or external item started.
+
+## Committed handoff
+
+Implementation commit: **`1faba3d274f030bc76fe0fd6191071e62b8ec40f`** (8 files, production code unchanged). Worktree was clean immediately after commit. Re-executed at that exact SHA:
+
+- New real-PG HTTP probe: **2 passed, 0 skipped**.
+- Certification preflight: **ADMISSIBLE 9/9, certified=False**, prints exact candidate `1faba3d274f030bc76fe0fd6191071e62b8ec40f`.
+- Whole-tree `ruff check .` / `ruff format --check .`: clean (8012 files).
+
+This final report-only commit records evidence at its implementation ancestor; it does not invent CI/UAT evidence at either SHA. **NEEDS-REPAIR** for full issue acceptance: production still composes the refusing principal verifier, and deployed email/provider/signing/UI UAT and hosted CI at the repair are unverified. No push, PR mutation, merge, issue closure, grant or identity-ledger edit was performed. Preserve the prior commit-message closure hazard as an integration precondition. Next work is explicit production identity integration and deployed certification, not another no-artifact validation loop.
