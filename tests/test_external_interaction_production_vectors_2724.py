@@ -208,7 +208,10 @@ BLOCKED_VECTORS: dict[str, str] = {
         "build the in-memory reference invite store with no durable NodeRun, "
         "so no node here can exercise independent branch progress end to end "
         "through the shipped door — the remaining A8 (#2721) certification "
-        "evidence recorded under DOD"
+        "evidence recorded under DOD. The separate server-package probe "
+        "test_pg_external_continuation_2724.py now executes that HTTP/PG "
+        "boundary with a deterministic verifier, including three-hop progress "
+        "before answering and canonical recovery; it is not provider UAT"
     ),
     "restart": (
         "the durable PgInteractionInviteStore is composed at startup whenever "
@@ -220,7 +223,10 @@ BLOCKED_VECTORS: dict[str, str] = {
         "through the shipped door against a durable composition is not "
         "exercised here; the settlement's canonical continuation itself is "
         "composed and proven (6ecaf21140), so the remaining A8 (#2721) work "
-        "for restart is certification evidence only"
+        "for restart is certification evidence only. The separate "
+        "test_pg_external_continuation_2724.py reconstructs all pools, stores "
+        "and the shipped gateway before HTTP settlement, then recovers on a "
+        "third pool; this is not a full process restart or provider UAT"
     ),
     "cancellation": (
         "A1/A8 (#2705/#2721) typed-contract refusal after cancellation/timeout is "
@@ -228,7 +234,11 @@ BLOCKED_VECTORS: dict[str, str] = {
         "composed door forwards settlements to the canonical durable store "
         "since 6ecaf21140, but no node in this pack exercises a cancellation "
         "through the shipped HTTP door against a durable composition, so E2E "
-        "proof is missing"
+        "proof is missing here. The separate server-package probe "
+        "test_pg_external_continuation_2724.py[cancel] now exercises this "
+        "HTTP/PG refusal with a deterministic verifier: canonical state stays "
+        "cancelled, no answer/audit is written, recovery finds nothing. "
+        "Provider UAT remains missing"
     ),
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",

@@ -1,5 +1,41 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Repair round — shipped HTTP to canonical PostgreSQL regression (job `c43843b864dd4657ae09fe1d76d3c299`)
+
+Starting at `c31b616596df0918034fee462948aca24e438bfd`, the previously
+missing HTTP/PG boundary now has two executable server-package nodes:
+`test_pg_external_continuation_2724.py` (`answer`, `cancel`). Both use
+`_compose_interaction_gateway`, the shipped router, real canonical PG
+Run/NodeRun/Attempt and continuation stores, and a three-hop independent
+branch that must finish before any human answer. All pools and stores are
+reconstructed before HTTP settlement; a third pool reads committed evidence
+and runs the ordinary recovery tick. Scanner GET is inert; replay refuses;
+cancellation cannot write an answer/audit row or revive the Run. Removing
+only the composed canonical continuation makes the positive test fail
+(`PAUSED` instead of `QUEUED`) even though HTTP returned 201.
+
+Only the principal verifier is doubled: this is **not** provider UAT, email
+delivery, full-process restart, signing certification, or proof of the still
+missing shipped OIDC consumer. The PG coverage producer now explicitly runs
+these nodes; its evidence manifest and exact workflow contract digest are
+updated without removing any existing obligation. Inventory delta: server
+**+2**, no other count changes.
+
+Executed on fresh PG18.6 scratch DB `maistro_cert2724_c43843b8` migrated to
+077: server suite **917 passed / 1 skipped**; core durable-runs + interactions
++ external-settlement/human-branch PG suites **1143 passed / 4 xfailed**;
+certification + vectors **188 passed / 1 xfailed**; suite inventory **21 suites
+match, 41230 unique IDs**; ruff check/format clean; CI-exact vulture **1196=1196**;
+radon **124=124**; certification preflight **ADMISSIBLE 9/9, certified=False**.
+Detailed commands, initial launcher/environment failures, mutation proof and
+remaining acceptance limits:
+[`issue-2724-repair-c43843b8.md`](issue-2724-repair-c43843b8.md).
+
+`exit_ready` stays false and claims stay empty. Hosted CI at this repair and
+deployed Entra/Google UAT remain **UNVERIFIED**. The earlier commit-message
+closure hazard remains an integration precondition; no history rewriting,
+GitHub mutation or integration is performed in this lane.
+
 ## Repair round — the hosted CI blocker repaired at this head (job `65fa616a32e44f16b6b21686f8fff870`, 2026-12-10)
 
 Hosted CI at PR #2751's head `6ecaf21140` was **read** (read-only API, no GitHub
