@@ -1,5 +1,35 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `0e2487a9b2` (verifier/writer round, job `0047e55600f04d30a8df1b11ceb61a06`)
+
+Verifier/writer round at the exact lane head (docs-only increment over
+`920c17c135`). The incoming BLOCKED was re-diagnosed live as the standing
+upstream-dependency hold, **not a sync conflict**: `origin/develop` re-fetched
+and still `47fe63e702418cf271e00f80511f27ace619173c`, lane **117 ahead /
+0 behind**, merge-base equals the develop tip. Dispatch snapshot (01:28Z): issue
+open, all nine prerequisites open, no A2/A8 PR among 26 open PRs. Blocker sites
+re-read first-hand (`api/interactions.py:361,404` self-asserted
+`X-External-Identity`; `main.py:798` `InMemoryInteractionInviteStore`;
+`authoritative_fold.py:500-549` defers routed successors per its own docstring;
+`authenticate_external_principal` zero refs in `packages/*/src`; gateway
+settlement stays in the invite store). No driver `check-*.log` shipped, so the
+full battery was re-executed fresh by the writer (per-command results in
+[issue-2724-validation-0e2487a9b2.md](issue-2724-validation-0e2487a9b2.md)):
+gate default exit 0 ADMISSIBLE 9/9 `certified=False`, `--gate` **exit 1**;
+four-file pack **314 passed / 4 xfailed**; vectors `--runxfail` exactly
+**4 failed / 22 passed** (impersonation GET 200 / POST 201, reconstruction loss,
+suspending-store multi-settlement); real-PG combined **13 passed / 1 xfailed /
+zero skipped** at alembic **076** (`076_referral_attribution.py`, 90 public
+tables); requirement `--runxfail` **1 failed / 1 passed** with typed
+`_IndependentBranchBlocked: ['independent-2', 'independent-3']`; fail-loud
+no-DSN guard **2 errors** exit 1 for the requirement file; core HITL
+**1074 / 76 / 4**; hive **169 passed**; ruff/format and the six no-arg CI gates
+all exit 0; `quality/` untouched vs the develop base and `origin/develop`; worktree
+clean. No prior-claim drift: every figure matches the `920c17c135` round exactly.
+**BLOCKED unchanged** on A2 #2706 verified identity, A8 #2721 durable invite
+store + canonical settlement + multi-hop progress, and hosted CI/UAT evidence.
+No production, test, or ledger changes.
+
 ## Focused PG requirement — `920c17c135` (job `382c99ac07b140a2b07d12e5c957d651`)
 
 Added executable external-human branch evidence rather than another unchanged
