@@ -1,5 +1,39 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `49df364976` (verifier/writer round, job `69fba9dc615d45cd9b0fea566c4066ce`)
+
+Verifier/writer round at the exact lane head (docs-only increment over
+`368a2553d`). The incoming "worker requested attention: BLOCKED" was
+re-diagnosed live as the standing upstream-dependency hold, **not a sync
+conflict**: `origin/develop` re-fetched and still
+`47fe63e702418cf271e00f80511f27ace619173c`, lane **119 ahead / 0 behind**,
+merge-base equals the develop tip — no merge possible or needed. Dispatch
+snapshot (02:20Z): issue open, all nine prerequisites open, no A2/A8 PR among
+26 open PRs, `linked_pr_heads` empty, bot markers only. Blocker sites re-read
+first-hand (`api/interactions.py:63,357` self-asserted `X-External-Identity`;
+`main.py:798` `InMemoryInteractionInviteStore`, still the only implementation
+at `store.py:106`; `authenticate_external_principal` zero refs in
+`packages/*/src`; `authoritative_fold._commit_parked_frontier` defers routed
+successors). No driver `check-*.log` shipped, so the full battery was
+re-executed fresh by the writer (per-command results in
+[issue-2724-validation-49df364976.md](issue-2724-validation-49df364976.md)):
+gate `--json` exit 0 **ADMISSIBLE** 9/9 `certified=False` `missing=[]`
+`sha=49df3649…`, `--gate` **exit 1**; four-file pack **314 passed /
+4 xfailed**; vectors `--runxfail` exactly **4 failed / 22 passed**
+(impersonation GET 200 / POST 201, reconstruction loss, suspending-store
+multi-settlement); real-PG combined **13 passed / 1 xfailed / zero skipped**
+at alembic **076** (`076_referral_attribution.py`, 90 public tables);
+requirement `--runxfail` **1 failed / 1 passed** with typed
+`_IndependentBranchBlocked: ['independent-2', 'independent-3']`; fail-loud
+no-DSN guard re-proven in a clean env (`env -u MAISTRO_TEST_PG_DSN`):
+**2 errors**, pytest exit 1; core HITL **1074 / 76 / 4**; hive **169 passed**;
+ruff/format and the six no-arg CI gates all exit 0; `quality/` untouched vs
+the develop base and `origin/develop`; worktree clean. No prior-claim drift:
+every figure matches the `368a2553d` round exactly. **BLOCKED unchanged** on
+A2 #2706 verified identity, A8 #2721 durable invite store + canonical
+settlement + multi-hop progress, and hosted CI/UAT evidence. No production,
+test, or ledger changes.
+
 ## Round re-verification — `368a2553d` (verifier/writer round, job `ba7d3c6cc1df4b6394dfc5731f116dd9`)
 
 Verifier/writer round at the exact lane head (docs-only increment over
