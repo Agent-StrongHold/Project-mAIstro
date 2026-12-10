@@ -1,5 +1,49 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Verify round — independent re-execution at `ef97345d2c` (job `a7cf71c8223a4942b7dfad04496c4024`) — hold unchanged, hosted CI regressed
+
+Every decisive result was re-executed at this head (`ef97345d2c1b99f174ddc5dec84a9e9808396afa`,
+a docs-only commit over `bd7723a115`; `git diff bd7723a115..HEAD` touches only
+`docs/testing/`), on a fresh scratch database `maistro_verify_2724_v2` (dedicated scratch
+role, alembic `upgrade head` confirmed `077` by SQL): vectors **31 passed / 3 xfailed**,
+vectors `--runxfail` **3 failed / 31 passed** (exactly `TestInviteReconstructionBoundary`
+reconstruction and `test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]` +
+`[settlement]`), driver CI argv pack with `MAISTRO_REQUIRE_PG_LEGS=1` **80 passed / 1 xfailed**,
+`multi-hop-requirement --runxfail` on real PG **1 failed / 1 passed** with
+`_IndependentBranchBlocked: ['independent-2', 'independent-3'] completed only after the human
+answered` (`packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py:653`),
+certification+gateway **184 passed**, CI-quality split **145 passed**, migration pins
+**13 passed** on real PG, `check-external-interaction-certification.py --json --gate`
+exit 0 **ADMISSIBLE landed=9/9 `certified=false`** at this SHA, root suite inventory
+**ok (21 suites)**, human-pause reasons **21 passed**, CI-exact vulture
+(`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`)
+**1196 = 1196** base `47fe63e702` -> candidate `ef97345d2c1b` exit 0. Both wiring gaps
+re-derived from source again: the door binds the principal from the self-asserted
+`X-External-Identity` header (`packages/maistro-server/src/maistro_server/api/interactions.py:357,413`),
+`authenticate_external_principal` (`packages/hive-conductor/backend/services/oauth_login.py:632`)
+still has zero callers, and `gateway.py settle` still writes the invite store only with zero
+production callers of `settle_interaction` (grep-verified this round). Repair artifacts
+re-confirmed in-tree (quality.yml coverage-postgres invocation + stamp manifest include
+`packages/maistro-core/tests/interactions`; `tests/fixtures/ci_quality_obligations.json:561`
+digest `cdfdf85b…`; `quality/durable-table-retention.json` truthful on both tables;
+`main.py` composes `PgInteractionInviteStore`); `exit_ready` stays false, claims stay empty.
+
+Live hosted-CI rollup at this head **regressed vs the prior round**: `hive-conductor-e2e-ui`
+**FAILURE** (`tests/e2e/project-tabs.spec.ts:217` "two Projects in one Workspace switch
+independently under rapid alternation" — project creation returned **500** instead of 201;
+the branch touches nothing under `packages/hive-conductor/`, so this is not lane-attributable
+code, but it is unresolved), `integration-scope` **FAILURE** (its log is a pure cascade — it
+waits for required specialized evidence and reports `hive-conductor-e2e-ui is required by
+integration scope but concluded failure`), `test`, `coverage (PostgreSQL)` (now carrying the
+wired interactions suite), `hive-conductor-e2e`, `docker-build`, `coverage (no services)` and
+`coverage (root gates tree)` still IN_PROGRESS, `gates-ran` PENDING — no complete green
+battery exists. Closure-keyword hazard re-verified: `close #2724` matcher-matching
+substrings remain in the bodies of `74cd849000` (negated form), `0ac8059f44`,
+`f7a85c6ee8`, `d33ea55dd6` (quoted hazard documentation still matches); PR #2751 body
+stays refs-only and DRAFT. AC1 forwarded-link safety and `independent_branch_progress`
+remain unmet and slice-owned (#2706/#2719/#2721 open at the lane base); AC4 hosted CI/UAT
+remains unmet. Verdict **NEEDS-REPAIR stands** at issue level; this round is doc-only.
+
 ## Repair round — independent deep review at `bd7723a115` (job `de88a210b4074d65944240dca013a2f7`) — resolves the carried NEEDS-DEEP-REVIEW block; hold unchanged
 
 The verify round's findings were re-executed, not trusted: full battery on a fresh
