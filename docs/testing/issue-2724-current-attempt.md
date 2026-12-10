@@ -1,4 +1,85 @@
-# Issue #2724 — CI-repair: migration chain-tip pins repointed at 077; certification still unmet on identity door and canonical continuation
+# Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
+
+## CI-repair round — coverage-gate + ledger-truth repairs (head at commit; prior verify job `5d295f78531c4e17ad8a22a30d554c5f` reproduced first)
+
+**Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
+
+Starting SHA: `c6dc126575cf205c4504ee0aee6e9ac4953d33f0` (the exact head the prior
+verifier round judged). Its `check-*.log` files were inspected before any edit:
+uv sync ok, ruff check/format pass, DSN-less interaction pack 52 passed / 29 skipped,
+suite inventories core 20859 / server 911 ok. This round repairs the lane-owned
+hosted failure and corrects three recorded ledgers that stated false things; it
+does not claim certification, does not flip `exit_ready`, and does not touch the
+per-identity ratchets (no `packages/*/src` change).
+
+Repairs, each against a specific verifier finding:
+
+1. **Required check `Coverage gate` FAILURE (`pg_store.py: 31.7% of 63 changed
+   lines`)** — `packages/maistro-core/tests/interactions` appeared in no workflow,
+   so the coverage-postgres producer never executed the suite whose durable legs
+   cover `interactions/pg_store.py`. Fixed by the pattern quality.yml itself states
+   for every new PostgreSQL store: the suite joins the producer's
+   "Apply the chain, then the suites that need a schema" invocation (after `events`,
+   needing alembic `077` applied above it) and the stamp manifest's `suites:` list,
+   with a comment naming #2724. `tests/fixtures/ci_quality_obligations.json`
+   `coverage_jobs['coverage-postgres']` re-pinned to the recomputed digest
+   `cdfdf85b38e4…` — the single key the contract test pins.
+2. **False read-path claim** — `quality/durable-table-retention.json` cited
+   `store settlements_for_invite` as the read-back a restarted process performs;
+   that method exists nowhere in the tree. The `interaction_settlements` note now
+   states the write path (`record_settlement`), that no shipped read API exists,
+   and that read-back is proven in-suite with direct SQL. The `interaction_invites`
+   note now records the security-posture divergence (raw bearer credential at rest
+   + query-parameter carriage vs the sibling A4 door's digest-only, no-URL posture)
+   and delegates the digest/retention decision to #325.
+3. **Certification-ledger gap** — the raw-token-at-rest divergence and the missing
+   settlement read API are now recorded in
+   `docs/testing/issue-2724-certification-evidence.json`'s DOD note (previously
+   absent from the ledger's blocker list).
+4. **Vectors-file claim/behavior drift** — the module docstring,
+   `BLOCKED_VECTORS['restart']`, `BLOCKED_VECTORS['merged_production_path']`, the
+   race docstring and `TestInviteReconstructionBoundary` still asserted that
+   startup wires the process-local reference store, which has been false since
+   `2b58edd67e`. The texts now state the durable composition, where the real-PG
+   restart evidence lives, and why the reconstruction probe (in-memory by
+   construction) stays a strict expected failure until rewritten against a durable
+   composition. Keys, not wording, are what the harness vocabulary test pins; node
+   count is unchanged.
+
+The two slice-owned wiring gaps (verified identity at the door — A2 #2706/A6 #2719;
+canonical `DurableRunStore.submit_hitl_answer` continuation on settle — A8 #2721)
+remain open and remain recorded in the certification ledger; this round neither
+redesigns nor unilaterally wires them.
+
+### Executed evidence (local)
+
+| Command (after `uv run`) | Result |
+| --- | --- |
+| `pytest tests/test_ci_quality_split.py tests/test_coverage_execution_topology.py tests/test_unit_suite_execution_partition.py -q` | **145 passed** (workflow contract incl. re-pinned digest) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -q` | 31 passed / 3 xfailed (doc edits only; same blocker nodes fail under `--runxfail`) |
+| `pytest packages/maistro-core/tests/interactions -q` (DSN-less) | skip-safe: durable legs skip, in-memory gateway suite passes |
+| `python scripts/check-suite-inventory.py --suite tests` and `--suite packages/maistro-core/tests` | ok — node counts unchanged |
+| `python scripts/check-durable-table-inventory.py` | ok |
+| `python scripts/check-external-interaction-certification.py --json --gate` | exit 0 ADMISSIBLE landed=9/9, certified=false (no claim flipped); gate exits 1 as designed while `exit_ready` is false |
+| `ruff check .` / `ruff format --check .` | PASS / PASS |
+| vulture, CI-exact args (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) | 1196 → 1196 (no source change) |
+| coverage-postgres producer leg reproduced locally (real PG, alembic head 077, `MAISTRO_TEST_PG_DSN` set, coverage run over the interactions suite) | `interactions/pg_store.py` measured 100% (63 stmts / 14 branches) — the number the hosted diff gate needs |
+
+### Integration preconditions carried forward (recorded, not acted on)
+
+1. **Closure-keyword hazard — four commits, not one.** GitHub's matcher ignores
+   negation and quoting: every literal `close #2724` in a merged commit message
+   auto-closes the issue. Commits in `base..HEAD` containing the pattern:
+   `74cd849000db` ("does not close #2724"), `0ac8059f448f`, `f7a85c6ee841`,
+   `d33ea55dd667` (each quoting the hazard in its body). The branch ruleset allows
+   rebase as well as squash, so a non-squash integration pushes all four messages
+   to a protected branch. Reword (a history rewrite that moves descendant SHAs,
+   including ledger-cited ones) **before** PR #2751 integrates — not here, because
+   rewriting now would invalidate the exact-SHA evidence chain this lane publishes.
+2. Hosted CI must be re-run after this commit; the coverage wiring is local evidence
+   (the producer leg reproduced locally at 100%), not hosted proof.
+3. UAT / provider (Entra/Google) evidence remains UNVERIFIED from this lane.
+4. The two slice-owned wiring gaps above remain the certification blockers.
 
 ## Verifier/writer round — `d33ea55dd667` (job `0a5bef2cff904d888eff265c02314603`) — independent re-verification, hold unchanged
 

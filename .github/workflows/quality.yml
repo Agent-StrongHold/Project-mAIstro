@@ -515,6 +515,16 @@ jobs:
       # the store scores as untested code. The suite is self-contained (its
       # stores create their own schema tables on the migrated chain applied
       # above) and shares this job's service only.
+      #
+      # `interactions` joins by that same rule (#2724):
+      # `interactions/pg_store.py` is a new PostgreSQL store behind the
+      # InteractionInviteStore seam. Its suite gates its durable legs on
+      # MAISTRO_TEST_PG_DSN and on the migrated chain at revision 077
+      # (`interaction_invites` / `interaction_settlements`), applied above, so
+      # everywhere else the PostgreSQL half skips — at head c6dc126575 the
+      # diff gate scored the store at 31.7% of its 63 changed lines while its
+      # 15 durable-leg cases passed against a real server. A list of suites is
+      # a list of what gets measured, so the new store means an edit here.
       - name: Apply the chain, then the suites that need a schema (under coverage)
         run: |
           uv run alembic upgrade head
@@ -523,6 +533,7 @@ jobs:
             -m pytest packages/maistro-core/tests/persistence \
             packages/maistro-core/tests/test_container_postgres.py \
             packages/maistro-core/tests/events \
+            packages/maistro-core/tests/interactions \
             packages/maistro-core/tests/capabilities/test_backend_effect_context.py \
             packages/maistro-core/tests/runs \
             packages/maistro-core/tests/graph \
@@ -620,7 +631,7 @@ jobs:
             packages/hive-conductor/backend/services
           suites: |
             tests/migrations -v --tb=short
-            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/interactions packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
             packages/maistro-core/tests/backlog -v --tb=short
             packages/maistro-canvas/tests --timeout=30 -q
             packages/hive-conductor/backend/tests/test_evolution_restart_replay.py packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q

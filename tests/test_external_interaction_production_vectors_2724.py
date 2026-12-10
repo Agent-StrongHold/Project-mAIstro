@@ -25,11 +25,17 @@ What this deliberately does **not** do:
 
 * It never asserts that a gap is correct. The two known production gaps —
   ``X-External-Identity`` is a self-asserted claim rather than a verified one
-  (``packages/maistro-server/src/maistro_server/api/interactions.py``), and the
-  invite store wired at startup is process-local
-  (``packages/maistro-server/src/maistro_server/main.py``) — own the
+  (``packages/maistro-server/src/maistro_server/api/interactions.py``), and
+  the external door records a settlement without answering or resuming a
+  waiting NodeRun (``packages/maistro-core/src/maistro/interactions/gateway.py``
+  never reaches ``DurableRunStore.submit_hitl_answer``) — own the
   ``restart``/``weak_factor`` vectors, together with the half of ``race`` that
-  needs *two* processes sharing durable state. The blocked vectors are listed in
+  needs *two* processes sharing durable state. The durable invite store itself
+  landed (``PgInteractionInviteStore`` over the canonical spine pool,
+  alembic 077) and its restart/cross-replica evidence lives at the
+  ``InteractionInviteStore`` seam in
+  ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, not
+  here. The blocked vectors are listed in
   :data:`BLOCKED_VECTORS` with the owning slice, and no test here passes because
   of them. ``race`` is covered for what one shipped process can exhibit: the
   ``TestAC1RaceBoundary`` nodes deliver one credential concurrently and require
@@ -151,9 +157,14 @@ BLOCKED_VECTORS: dict[str, str] = {
         "resuming a waiting NodeRun; independent-branch E2E proof is still missing"
     ),
     "restart": (
-        "requires the durable invite store behind the InteractionInviteStore seam "
-        "(A8 #2721 canonical settlement, multi-replica proof in #2724); "
-        "main.py wires the process-local reference implementation"
+        "the durable PgInteractionInviteStore is composed at startup whenever "
+        "the spine has a pool (2b58edd67e, alembic 077) and its restart and "
+        "cross-replica evidence lives at the InteractionInviteStore seam "
+        "(packages/maistro-core/tests/interactions/test_pg_invite_store.py on "
+        "real PG); the reconstruction probe in this file still builds the "
+        "in-memory reference store by construction, so full restart "
+        "certification through the shipped door waits on A8 (#2721) canonical "
+        "settlement"
     ),
     "weak_factor": (
         "requires A3 (#2712) assurance policy enforcement and A2 (#2706) verified "
@@ -167,8 +178,9 @@ BLOCKED_VECTORS: dict[str, str] = {
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",
     "merged_production_path": (
-        "A2's (#2706) verifier is not wired to this door and invitations remain "
-        "process-local; merged A1/A5/A8 library seams and A9 (#2722) management "
+        "A2's (#2706) verifier is not wired to this door and external "
+        "settlement does not reach the canonical NodeRun continuation "
+        "(A8 #2721); merged A1/A5/A8 library seams and A9 (#2722) management "
         "do not constitute an end-to-end production path"
     ),
 }
@@ -482,10 +494,11 @@ class TestAC1RaceBoundary:
     These nodes drive the shipped door with simultaneous requests against the same
     invite, which is the interleaving one shipped process can actually exhibit.
     They deliberately do not stand in for two replicas sharing durable state: that
-    half of the vector is exercised on PostgreSQL at the canonical seam in
-    ``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py``,
-    and cannot be proven through this door while startup wires a process-local
-    store (A8 #2721). What they do prove is the door's own promise — one use
+    half of the vector is exercised on PostgreSQL at the canonical settlement seam
+    (``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py``)
+    and at the durable invite-store seam (``test_pg_invite_store.py``); this
+    file's door remains a single process. What they do prove is the door's own
+    promise — one use
     granted, every other offer answered as a forgery.
     """
 
@@ -722,12 +735,23 @@ class _OutstandingInviteLost(AssertionError):
 
 
 class TestInviteReconstructionBoundary:
-    """Known durability gap; not real-process restart or PostgreSQL evidence."""
+    """The in-memory reference store's reconstruction loss, kept as boundary evidence.
+
+    Shipped startup composes the durable ``PgInteractionInviteStore`` whenever the
+    spine has a pool, so this probe no longer describes the composition: it builds
+    the in-memory reference store by construction and documents that reference's
+    limitation. The shipped-path restart evidence is
+    ``packages/maistro-core/tests/interactions/test_pg_invite_store.py`` (fresh-pool
+    reconstruction on real PostgreSQL). It stays a strict expected failure here
+    until it is rewritten against a durable composition.
+    """
 
     @pytest.mark.xfail(
         strict=True,
         raises=_OutstandingInviteLost,
-        reason="A8 (#2721): startup's reference invite store loses outstanding tokens",
+        reason="the in-memory reference store loses outstanding tokens on "
+        "reconstruction; startup composes the durable store "
+        "(packages/maistro-core/tests/interactions/test_pg_invite_store.py)",
     )
     async def test_restart_store_reconstruction_preserves_outstanding_invite(
         self,

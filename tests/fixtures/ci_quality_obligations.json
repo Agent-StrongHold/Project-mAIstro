@@ -558,7 +558,7 @@
   "coverage_jobs": {
     "coverage-unit": "2b98491631bbef0e37be46d51ea9ad2986df8ad00a798c8042f31269112e9693",
     "coverage-archive": "b9df156b38335ecd8cd894c499bd25e02d6358611aec55f011745fff0fdc4fcb",
-    "coverage-postgres": "86b3f0b6e939651d515805b2299f964a13f4b14dc60ca2b9d613983c17c942af",
+    "coverage-postgres": "cdfdf85b38e4d99c191bda4f99e0f646c88281ad3ccd2626aa4dcf0b0fd61171",
     "coverage-services": "6e0fc8236fefd6e7b4370e9aced7e30814f899266b2882abbbda297e886abd14",
     "coverage-registry-ext": "72ae9b36b4faaca1f6487d61da34ccc2d1974e8476da7b819ddc50dd03c7ad2e",
     "coverage-hive": "bb46657cd454c0a853f7040854716f6cab7bc975431e8a1a2a2b5c883b341e77",
