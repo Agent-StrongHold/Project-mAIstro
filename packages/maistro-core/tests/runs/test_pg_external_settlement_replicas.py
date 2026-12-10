@@ -529,6 +529,97 @@ async def test_external_human_contract_cannot_revive_settled_work_on_peer(
         await peer.pool.close()
 
 
+async def test_external_human_independent_branch_progress_survives_peer_settlement(
+    replicas: tuple[_Replica, _Replica, str],
+) -> None:
+    """#2724 AC1: an unanswered external human cannot hold an independent branch.
+
+    Unlike the system-owned WAITING/retry case below, this parks a human NodeRun
+    PAUSED and derives A1's external-human request from committed PG state on a
+    peer. The sibling must already be complete before any answer is offered, and
+    settlement/recovery must finish that same Run without rerunning it. This is
+    canonical-seam evidence with fixture authorization, not HTTP/OIDC proof.
+    """
+    a, b, project_id = replicas
+    nodes = {"start": _Start(), "ask": _Ask(), "independent": _Start()}
+    graph = Graph(
+        workspace_id=_WORKSPACE,
+        project_id=project_id,
+        name="external human with independent work",
+        nodes=[Node(node_id=node_id, node_type=node.kind) for node_id, node in nodes.items()],
+        edges=[
+            Edge(edge_id="s-a", from_node="start", to_node="ask"),
+            Edge(
+                edge_id="s-i",
+                from_node="start",
+                to_node="independent",
+                metadata={"parallel": True},
+            ),
+        ],
+        metadata={"entry_node": "start"},
+    )
+    admitted = await a.run_store.create_run(
+        graph, initial_status=RunStatus.QUEUED, actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+    )
+    await run_durable_graph(
+        graph,
+        store=a.durable(),
+        run_store=a.run_store,
+        run_id=admitted.run_id,
+        node_resolver=lambda node_id, _graph: nodes[node_id],
+        actor_principal_id=DEFAULT_TEST_ACTOR_PRINCIPAL_ID,
+    )
+
+    # The walker has returned, the external human has not answered, and a peer
+    # that shares no locks or store objects sees completed independent work.
+    parked = await b.durable().get(admitted.run_id)
+    assert parked is not None and parked.run.status is RunStatus.PAUSED
+    assert parked.hitl_answers == {}
+    assert parked.graph_state.active_node_ids == ("ask",)
+    sibling_rows = tuple(n for n in parked.node_runs if n.node_id == "independent")
+    assert len(sibling_rows) == 1 and sibling_rows[0].status is RunStatus.COMPLETED
+    sibling_attempts = tuple(
+        attempt for attempt in parked.attempts if attempt.node_run_id == sibling_rows[0].node_run_id
+    )
+    assert len(sibling_attempts) == 1
+    canonical_sibling = await b.run_store.get_node_run(sibling_rows[0].node_run_id)
+    assert canonical_sibling == sibling_rows[0]
+    request = interaction_request_from_pause(
+        parked,
+        "ask",
+        recipient=ExternalHumanRecipient(subject_ref="external:certification-recipient"),
+        assurance=InteractionAssurance(floor=InteractionAssuranceFloor.AUTHENTICATED),
+    )
+    settled = await settle_interaction(
+        b.durable(), request, {"answer": "yes"}, at=_BEFORE, authorization=_authorization()
+    )
+    assert settled.run_id == admitted.run_id and settled.run.status is RunStatus.QUEUED
+
+    async def recover(replica: _Replica) -> int:
+        return await recover_queued_graph_runs(
+            store=replica.durable(),
+            run_store=replica.run_store,
+            node_resolver_factory=lambda _run: lambda node_id, _graph: nodes[node_id],
+            eligible=lambda run: run.run_id == admitted.run_id,
+        )
+
+    assert await recover(b) == 1
+    completed = await a.durable().get(admitted.run_id)
+    assert completed is not None and completed.run.status is RunStatus.COMPLETED
+    assert completed.hitl_answers["ask"]["answer"] == "yes"
+    assert tuple(n for n in completed.node_runs if n.node_id == "independent") == sibling_rows
+    assert (
+        tuple(
+            attempt
+            for attempt in completed.attempts
+            if attempt.node_run_id == sibling_rows[0].node_run_id
+        )
+        == sibling_attempts
+    )
+    assert await recover(a) == 0
+    assert await a.durable().get(admitted.run_id) == completed
+
+
 async def test_answer_and_cancel_race_across_replicas_has_one_winner(
     replicas: tuple[_Replica, _Replica, str],
 ) -> None:
