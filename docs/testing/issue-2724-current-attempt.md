@@ -1,4 +1,66 @@
-# Issue #2724 — durable invite store repair; certification still unmet on identity door and canonical continuation
+# Issue #2724 — CI-repair: migration chain-tip pins repointed at 077; certification still unmet on identity door and canonical continuation
+
+## CI-repair round — `e50ccd5d23` (verify job `b79edad5b2c1475a9241de1b9ec2606b` reproduced first)
+
+**Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
+
+Tested implementation SHA: `e50ccd5d23` (repair commit for this round).
+Starting SHA: `067f1844801cfdaa0916f3298b5f718c87913d77`.
+The prior verify result (job `b79edad5b2c1475a9241de1b9ec2606b`) was reproduced first,
+not assumed. No GitHub mutation and no per-identity ledger edit was performed;
+`exit_ready` stays false and `claims` stay empty in
+`docs/testing/issue-2724-certification-evidence.json`.
+
+The 2b58edd67e repair appended alembic `077` and updated
+`test_migration_chain.py`, but three sibling files that pin the chain tip were
+left at `076` — a regression this branch introduced, and the exact cause of the
+hosted CI failures the verify round fetched at 067f184480: `postgres (pg17)`,
+`postgres (pg18)`, `coverage (PostgreSQL)` (6 failed/162 passed) and
+`integration-scope` (waiting on the postgres leg). This round fixes only that
+regression:
+
+- `tests/migrations/test_goal_installed_base_upgrade.py`: `CHAIN_HEAD`
+  `'076'` → `'077'` with the 077 identity recorded, and its two parentage pins
+  (076←075, CHAIN_HEAD←076) — 8 failed locally before, all pass after.
+- `tests/migrations/test_legacy_principal_ownership_live.py`:
+  `_versions() == {'076'}` → `{'077'}` (3 failed locally before).
+- `tests/migrations/test_capability_invocation_effect_index_migration.py`:
+  `get_heads() == ['076']` → `['077']`, plus the `077 ← 076` parentage pin.
+
+No product code, no route, no ledger row, no workflow changed; the canonical
+`Goal -> Graph -> Run -> NodeRun -> Attempt` spine is untouched. The two wiring
+gaps the ledger honestly records stay open and stay owned by their slice issues:
+(1) the verified-principal door (A2 #2706 / A6 #2719 — the strict xfail
+`test_forwarded_link_cannot_impersonate_recipient_by_header` keeps failing under
+`--runxfail` on purpose, 3 failed / 31 passed re-run this round) and (3) the
+canonical DurableRunStore continuation on settle (A8 #2721 — real-PG multi-hop
+strict xfail, 1 failed / 13 passed re-run this round). Both require reconciling
+two landed-but-open slice contracts on live surfaces; a repair lane must not
+unilaterally redesign them.
+
+### Executed evidence (local, real PostgreSQL scratch database)
+
+| Command (after `uv run`) | Result |
+| --- | --- |
+| `pytest tests/migrations/{test_goal_installed_base_upgrade,test_legacy_principal_ownership_live,test_capability_invocation_effect_index_migration}.py -q` at 067f184480 (scratch DB `maistro_pin_2724`) | **11 failed / 2 passed** — baseline reproduced |
+| Same three files after the pin fix | **13 passed** |
+| `pytest tests/migrations -q` after the fix | **174 passed** (hosted coverage at 067f184480 was 6 failed / 162 passed) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py -q` | 31 passed / 3 xfailed (unchanged gaps) |
+| `pytest` interactions + PG invite-store + PG branch/settlement packs, `MAISTRO_TEST_DATABASE_URL`/`MAISTRO_TEST_PG_DSN` on the scratch DB at 077 | **80 passed / 1 xfailed** (multi-hop A8 xfail) |
+| `ruff check` (touched files) / `ruff format --check tests/migrations` | PASS / PASS |
+| `python scripts/check-suite-inventory.py --suite tests` | ok — matches recorded inventory (assertion edits only, node count unchanged) |
+| `python scripts/check-external-interaction-certification.py --json --gate` | exit 0, ADMISSIBLE, landed=9/9, certified=false (no claim flipped) |
+
+### Integration preconditions carried forward (recorded, not acted on)
+
+1. Commit `74cd849000`'s body still contains the negated `close #2724`; GitHub's
+   matcher ignores negation, so the message must be reworded (a history rewrite
+   that moves descendant SHAs, including the ledger-cited ones) **before** PR
+   #2751 integrates. Not done here: rewriting now would invalidate the exact-SHA
+   evidence chain this lane publishes.
+2. Hosted CI must be re-run at (or after) `e50ccd5d23`; the pin fix is local
+   evidence that the postgres jobs' cause is gone, not hosted proof.
+3. UAT / provider (Entra/Google) evidence remains UNVERIFIED from this lane.
 
 ## Bounded production repair — `2b58edd67e` (job `9305869fedc640d8a053fc7561e1fe73`)
 
