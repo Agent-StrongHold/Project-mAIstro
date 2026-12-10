@@ -1,5 +1,22 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Focused PG requirement — `920c17c135` (job `382c99ac07b140a2b07d12e5c957d651`)
+
+Added executable external-human branch evidence rather than another unchanged
+verification-only round. The single-hop control passes; the three-hop real-PG
+requirement proves independent successors wait until the human answers
+(`--runxfail`: **1 failed, 1 passed**). Combined PG run: **13 passed,
+1 xfailed, zero skipped**. The strict expected failure is not certification
+coverage. Its initial placement violated the positive-suite citation regression;
+requirement nodes now live separately and the unchanged four-file pack again
+passes **314 / 4 xfailed**. Existing HTTP blocker probes still fail exactly four
+requirements; local internal HITL remains **1074 / 76 skipped / 4 xfailed** and
+Hive **169 passed**. Strict gate exits 1; **BLOCKED** on actual production gaps,
+now including canonical multi-hop progress, plus hosted CI/UAT. Exact candidate,
+commands, mutation sensitivity check and AC-by-AC limits:
+[issue-2724-validation-920c17c135.md](issue-2724-validation-920c17c135.md).
+No production code, authority, quality/evidence ledger, grant or gate changed.
+
 ## Round re-verification — `de636e78dd` (verifier/writer round)
 
 Verifier/writer round at the exact lane head (docs-only increment over
