@@ -1,5 +1,30 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `2115172ce9`
+
+Sixth consecutive reproduction, unchanged hold. Tested candidate `2115172ce9`
+(docs-only increment over `52476e246f` — zero non-docs files differ). Incoming
+BLOCKED re-diagnosed live as the standing upstream-dependency hold, **not** a
+sync conflict: `git fetch origin` run this round, `origin/develop` still exactly
+`47fe63e7`, lane **123 ahead / 0 behind** — nothing to merge. Dispatch snapshot
+(2026-12-10T03:47Z): issue open, all nine prerequisites open, `linked_pr_heads`
+empty. No driver `check-*.log` shipped, so the full battery was re-executed
+fresh at this exact SHA: gate `--json` exit 0 ADMISSIBLE 9/9
+`certified=false missing=[]` at this SHA, `--gate` **exit 1**; four-file pack
+**314 passed / 4 xfailed**; vectors `--runxfail` exactly **4 failed / 22
+passed** (impersonation reveal+settlement, reconstruction, suspending-store
+race, node names captured); real-PG **13 passed / 1 xfailed / zero skipped** on
+the still-running `maistro-test-2721-pg`, alembic `076` = tree
+`076_referral_attribution.py`; multi-hop requirement `--runxfail` **1 failed**
+(single-hop control passes); core/server HITL **1074 / 76 / 4**; Hive **169**;
+ruff/format and six doc gates pass; `quality/` untouched vs develop (0 rows).
+Blocker sites re-read first-hand (self-asserted `X-External-Identity` in
+`interactions.py`; `main.py:798` `InMemoryInteractionInviteStore`;
+`authenticate_external_principal` zero consumers under `packages/*/src`).
+**BLOCKED unchanged on A2 #2706 verified identity, A8 #2721 durable invite
+store + multi-hop progress, and hosted CI/UAT evidence** — details in
+[issue-2724-validation-2115172ce9.md](issue-2724-validation-2115172ce9.md).
+
 ## Verifier/writer round — `52476e246f` (job `7079531675fe460e9c8c93f7dc2fa9ed`)
 
 Fifth consecutive reproduction, unchanged hold. Tested candidate `52476e246f`
