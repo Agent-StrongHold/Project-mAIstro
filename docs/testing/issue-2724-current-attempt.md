@@ -1,5 +1,36 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Round re-verification — `de636e78dd` (verifier/writer round)
+
+Verifier/writer round at the exact lane head (docs-only increment over
+`3b14a0de1a`). The incoming BLOCKED (prior job `2086948e86ab4b2ab216f9e7a6cc4f59`)
+was re-diagnosed live as the standing upstream-dependency hold, **not a sync
+conflict**: `origin/develop` re-fetched and still
+`47fe63e702418cf271e00f80511f27ace619173c`, lane **112 ahead / 0 behind**,
+merge-base equals the develop tip. Blocker sites re-read first-hand:
+`api/interactions.py` `external_view`/`external_settle` still trust the
+self-asserted `X-External-Identity` header (`:63`/`:357`) and
+`authenticate_external_principal` has zero references in `packages/*/src`;
+`main.py:798` still composes `InMemoryInteractionInviteStore`, the only
+`InteractionInviteStore` implementation is `store.py:106`; dispatch snapshot
+(00:29Z) shows issue open, 241 bot-only comments, all nine prerequisites open,
+`linked_pr_heads` empty, no A2/A8 PR among 26 open PRs. No driver `check-*.log`
+shipped, so the full battery was re-executed fresh by the writer (details and
+per-command results in
+[issue-2724-validation-de636e78dd.md](issue-2724-validation-de636e78dd.md)):
+gate `--gate` **exit 1** ADMISSIBLE `certified=false` 9/9 landed; four-file
+pack **314 passed / 4 xfailed**; vectors file `--runxfail` **exactly 4 failed /
+22 passed** (forwarded-contact impersonation GET 200 / POST 201 with forged
+control 404, reconstruction 404 vs fresh 200, race single-winner unsound on a
+suspending store); real-PG **12 passed / 0 skipped** on `maistro-test-2721-pg`
+at alembic **076** = tree `076_referral_attribution.py`, and the fail-loud
+guard (**12 errors** without DSN) holds; core HITL **1074 / 76 / 4**; hive
+**169 passed**; ruff/format and the six no-arg CI gates all exit 0; `quality/`
+untouched vs the develop base and `origin/develop`; worktree clean. No
+prior-claim drift: every figure matches the `3b14a0de1a` round exactly.
+**BLOCKED unchanged** on A2 #2706 verified identity, A8 #2721 durable invite
+store, hosted CI/UAT evidence. No production, test, or ledger changes.
+
 ## Round re-verification — `3b14a0de1a` (job `2086948e86ab4b2ab216f9e7a6cc4f59`)
 
 Verifier/writer round at the exact lane head (docs-only increment over
