@@ -198,11 +198,17 @@ BLOCKED_VECTORS: dict[str, str] = {
         "independent branch completes while the external human pause is "
         "unanswered, peer-replica readable, without replaying the sibling "
         "(test_pg_external_human_branch_requirements_2724.py, both parameters, "
-        "no xfail). What is still missing is the E2E leg through the shipped "
-        "door: the gateway records a settlement without answering or resuming "
-        "a waiting NodeRun, so no node in this HTTP pack can exercise the "
-        "vector end to end — the same A8 (#2721) canonical-settlement "
-        "composition blocker recorded for restart and cancellation"
+        "no xfail). Since 6ecaf21140 the shipped door also forwards every "
+        "settlement to the canonical durable store before recording it "
+        "(ExternalCanonicalSettlement over the Container's graph_run_store, "
+        "pinned by test_external_canonical_settlement_2724.py and "
+        "test_interaction_invite_store_composition.py), so no "
+        "canonical-settlement composition gap remains. What is still missing "
+        "is an E2E node in this HTTP pack on real PostgreSQL: its fixtures "
+        "build the in-memory reference invite store with no durable NodeRun, "
+        "so no node here can exercise independent branch progress end to end "
+        "through the shipped door — the remaining A8 (#2721) certification "
+        "evidence recorded under DOD"
     ),
     "restart": (
         "the durable PgInteractionInviteStore is composed at startup whenever "
@@ -210,22 +216,30 @@ BLOCKED_VECTORS: dict[str, str] = {
         "cross-replica evidence lives at the InteractionInviteStore seam "
         "(packages/maistro-core/tests/interactions/test_pg_invite_store.py on "
         "real PG); the reconstruction probe in this file still builds the "
-        "in-memory reference store by construction, so full restart "
-        "certification through the shipped door waits on A8 (#2721) canonical "
-        "settlement"
+        "in-memory reference store by construction, so an E2E restart node "
+        "through the shipped door against a durable composition is not "
+        "exercised here; the settlement's canonical continuation itself is "
+        "composed and proven (6ecaf21140), so the remaining A8 (#2721) work "
+        "for restart is certification evidence only"
     ),
     "cancellation": (
         "A1/A8 (#2705/#2721) typed-contract refusal after cancellation/timeout is "
-        "tested on real PG in test_pg_external_settlement_replicas.py; this HTTP "
-        "door still does not settle a canonical NodeRun, so E2E proof is missing"
+        "tested on real PG in test_pg_external_settlement_replicas.py; the "
+        "composed door forwards settlements to the canonical durable store "
+        "since 6ecaf21140, but no node in this pack exercises a cancellation "
+        "through the shipped HTTP door against a durable composition, so E2E "
+        "proof is missing"
     ),
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",
     "merged_production_path": (
         "A2's (#2706) OIDC producer is composed only as the refusing default at "
-        "startup and external settlement does not reach the canonical NodeRun "
-        "continuation (A8 #2721); landed library seams and A9 (#2722) management "
-        "do not constitute an end-to-end production path"
+        "startup — OAuthLoginService.authenticate_external_principal still has "
+        "no shipped production consumer, so a real OIDC-verified non-member "
+        "credential cannot yet be produced in production; landed library "
+        "seams, the composed canonical settlement continuation (6ecaf21140) "
+        "and A9 (#2722) management do not constitute an end-to-end production "
+        "path"
     ),
 }
 

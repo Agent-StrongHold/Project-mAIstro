@@ -1,4 +1,55 @@
-# Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
+# Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
+
+## Independent re-validation round — full battery re-executed at `6ecaf21140` (job `1472e5d806694bda90797d57db8eaa25`, 2026-12-10) and stale prose reconciled (this round, job `7eda944120b74171871f17a6c66f3cef`)
+
+Two commits landed after the `eb0088520b` round without a recorded round:
+`f060ba46c3` (radon/xenon C-rank fold-helper split, behavior unchanged) and
+`6ecaf21140` (**canonical settlement continuation**: external settlements now
+answer the waiting NodeRun through `settle_interaction` →
+`DurableRunStore.submit_hitl_answer`, composed in both branches of
+`_compose_interaction_gateway`, forwarded BEFORE the audit row). The verify
+job `1472e5d806694bda90797d57db8eaa25` re-executed the driver at
+`6ecaf21140` — all 6 checks green (`uv sync`, `ruff check .`,
+`ruff format --check .`, the 9-file verifier battery, suite inventory for
+both `packages/maistro-core/tests` and `packages/maistro-server/tests`).
+Its findings were documentation-only: the evidence ledger's DOD note still
+carried gap (3) as open, the vectors pack's `BLOCKED_VECTORS` prose retained
+the pre-`6ecaf21140` premises, and neither commit had a round entry here.
+This round re-derived the claims from code before editing (not inherited):
+`gateway.settle` calls `ExternalCanonicalSettlement.continue_settlement`
+before `record_settlement` (`packages/maistro-core/src/maistro/interactions/gateway.py`);
+the adapter routes through `settle_interaction`/`submit_hitl_answer`
+(`canonical_settlement.py`) with a `HitlAuthorization` re-derived from the
+invite's durable row; `maistro_server/main.py` composes the adapter over the
+Container's `graph_run_store` in both branches. All three stale-prose sites
+(evidence JSON AC1/AC2/DOD notes, `BLOCKED_VECTORS` reasons, this file's
+title) were reconciled with those facts — no test, gate, assertion or ledger
+row changed; no test added or removed, so suite counts are unchanged
+(see `inventory-notes/2724-a10-stale-prose-reconciliation.md`).
+Carried blockers, unchanged in kind: gap (1) —
+`OAuthLoginService.authenticate_external_principal` still has no shipped
+production consumer (grep: definition plus docs-only references only);
+hosted CI/UAT evidence (AC4); the HTTP → real-PG E2E node in the vectors
+pack. Carried preconditions, unchanged: (1) commit `74cd849000`'s negated
+`close #2724` substring must be reworded before any PR is opened (GitHub's
+closure matcher ignores negation; the PR body is clean but a rebase merge
+would auto-close #2724); (2) `exit_ready` stays `false` by design.
+
+Executed by this round at `6ecaf21140` (fresh real-PG database
+`maistro_cert2724_r4` migrated `alembic upgrade head` → `077`):
+
+| Command | Result |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | clean (8007 files) |
+| `pytest` vectors + forwarding contract + composition pins, `-q` | 45 passed, 1 xfailed |
+| vectors `--runxfail` | 1 failed (the strict reconstruction xfail, still failing as designed), 34 passed |
+| `tests/test_external_interaction_certification.py`, `-q` | 154 passed |
+| 9-file verifier battery (durable_runs / interactions / gateway / composition), `-q` | 114 passed, 31 skipped |
+| CI-exact `check-external-interaction-certification.py` (quality.yml:2578 argv) | exit 0, ADMISSIBLE 9/9 at `6ecaf21140`, `certified=False` |
+| CI-exact `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | 1196 = 1196 |
+| `check-suite-inventory.py` (all 21 suites) | ok |
+| real-PG `test_pg_invite_store.py` + `test_pg_external_settlement_replicas.py` + `test_pg_external_human_branch_requirements_2724.py`, `MAISTRO_REQUIRE_PG_LEGS=1` | 31 passed, 0 skipped |
+| real-PG `tests/migrations/test_migration_chain.py`, same env | 18 passed |
 
 ## Independent re-validation round — suite-inventory gate confirmed green at `eb0088520b` (job `6c2ac8e788444dd8be1b38afd300b581`, 2026-12-10)
 
