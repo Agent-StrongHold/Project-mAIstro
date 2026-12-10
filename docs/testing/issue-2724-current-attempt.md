@@ -1,6 +1,81 @@
-# Issue #2724 — partial race repair; production certification still unmet
+# Issue #2724 — durable invite store repair; certification still unmet on identity door and canonical continuation
 
-## Bounded production repair — `74cd849000` (job `b6702359bf5e49f5b3ca8f5ae980125f`)
+## Bounded production repair — `2b58edd67e` (job `9305869fedc640d8a053fc7561e1fe73`)
+
+**Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
+
+Tested implementation SHA: `2b58edd67ea6e0c3a151d065f8645bfad4fe7f27`.
+Starting SHA: `f7a85c6ee8417c35b678ac6c0880e8e330d8d0cc`.
+The prior verify result (job `076fff1269cc46a1acbb739654535c84`) was reproduced first,
+not assumed. No GitHub mutation or per-identity ledger edit was performed.
+
+Prior cycles re-verified three recorded wiring gaps without closing any. This round
+repairs **gap 2 of 3**: the invite store had exactly one implementation, the
+process-local `InMemoryInteractionInviteStore`, so an outstanding invite token lived
+in one process — a restart or a second replica answered it with the same uniform 404
+a forgery gets (`TestInviteReconstructionBoundary`; the cross-replica half of the
+race requirement). The repair lands the persistence backend the protocol and the
+shipped wiring both anticipated ("`InteractionInviteStore` is the seam a PostgreSQL
+implementation plugs into without touching a single route", `main.py`): a durable
+`PgInteractionInviteStore` over the canonical spine's pool, alembic revision `077`,
+and a startup composition that selects it whenever the spine has a database. No
+route changed, no second scheduler or authorization path was introduced, and the
+canonical Goal -> Graph -> Run -> NodeRun -> Attempt spine is untouched.
+
+Slice-ownership reconciliation: the previous round escalated which lane implements
+the durable store (the shipped wiring assigned it to #2721 slice 5); this round's
+repair assignment for #2724 is the owner decision that resolves the escalation. The
+store lands on the documented seam, and the ledger note records the same.
+
+Changed files:
+- `packages/maistro-core/src/maistro/interactions/pg_store.py` (new durable store;
+  `record_use` is one conditional UPDATE, the protocol's prescribed write boundary)
+- `alembic/versions/077_interaction_invites.py` (new tables; unique token index)
+- `packages/maistro-server/src/maistro_server/main.py` (`_compose_interaction_gateway`)
+- `tests/migrations/test_migration_chain.py` (`EXPECTED_TABLES` registration)
+- `quality/durable-table-retention.json` (retention rows the durable-table gate
+  requires for the two new tables; additive, gate-verified, not a per-identity ledger)
+- `packages/maistro-core/tests/interactions/test_pg_invite_store.py` (+15 real-PG cases)
+- `packages/maistro-server/tests/api/test_interaction_invite_store_composition.py` (+3)
+- `docs/testing/inventory-notes/2724-a10-durable-invite-store.md`
+
+### Executed evidence
+
+All Python commands used `uv run`, with long timeouts. PostgreSQL: the existing
+`maistro-test-2721-pg` container at `127.0.0.1:5434` through `MAISTRO_TEST_PG_DSN`
+(already migrated to `076`; `077` applied with `uv run alembic upgrade head` before
+the battery). No infrastructure configuration was changed.
+
+| Command | Outcome |
+| --- | --- |
+| `pytest packages/maistro-core/tests/interactions/test_pg_invite_store.py -q` with DSN | **15 passed** |
+| same module without DSN | **15 skipped** (convention-preserving) |
+| same module with `MAISTRO_REQUIRE_PG_LEGS=1`, no DSN | **15 errors** — the leg cannot be silently banked unexecuted |
+| interactions pack + server gateway + vectors + composition + PG store, with DSN | **129 passed / 3 xfailed** |
+| `pytest packages/maistro-server/tests/api -q` | **813 passed / 14 skipped** |
+| `pytest tests/migrations/test_migration_chain.py` with `MAISTRO_TEST_DATABASE_URL` | **18 passed** (upgrade/downgrade cycle over 077; initially failed on the two unregistered tables, then registered) |
+| `pytest packages/maistro-core/tests/graph packages/maistro-core/tests/interactions -q` | **2659 passed / 170 skipped / 4 xfailed** |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py test_pg_external_human_branch_requirements_2724.py -q` with DSN | **13 passed / 1 xfailed** (unchanged: the multi-hop strict xfail still cites A8 #2721) |
+| `pytest tests/test_external_interaction_production_vectors_2724.py --runxfail -q` | **3 failed / 31 passed** — unchanged honest exposure: copied-header impersonation `[reveal]`/`[settlement]` (identity door, A2/A6) and the in-memory reconstruction fixture |
+| `ruff check .`; `ruff format --check .` | pass; 7993 files formatted |
+| CI-exact vulture ratchet (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) | **1196 = 1196** — the first draft's dead `_is_unique_violation` helper and src-unused `settlements_for_invite` accessor were removed rather than banked; no ledger amendment |
+| `check-suite-inventory.py` | pass; +18 core, +3 server recorded in the new inventory note |
+| `check-durable-table-inventory.py` | pass; 136 durable tables with declared retention |
+| `check-external-interaction-certification.py` | exit 0; ADMISSIBLE, landed=9/9, `exit_ready` still false |
+| doc links; backlog consistency; merge markers; test duplicates; contract markers | pass |
+| `mypy packages/maistro-core/src packages/maistro-server/src` | only the pre-existing import-stub gaps in untouched canvas/bootstrap files; none in changed files |
+
+### Acceptance disposition at the implementation SHA
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1 no account / independent branches / restart-replay-race / revoked or forwarded fail safely | **Partially advanced**: restart reconstruction and the cross-replica use-budget race now have durable-seam positive evidence on real PostgreSQL (fresh-pool reconstruction, two-replica one-use race, revocation-beats-settlement). NOT MET overall: the identity-header door still trusts a self-asserted `X-External-Identity` (copied-contact impersonation `[reveal]`/`[settlement]` strict xfails), the vectors-file reconstruction fixture still exercises the process-local reference by construction, and multi-hop independent branch progress remains the A8 (#2721) strict xfail. |
+| AC2 adversarial vectors | **Partially advanced**: durable store adds no identity authority; cross-tenant, payload-change, scanner-GET, malicious-input, wrong-identity-non-oracle, CSRF refusal, revoked/expired/exhausted and collision refusals pass, now also against the durable backend. NOT MET: weak factor (A3 over A2) and end-to-end cancellation through the door (A8); the door still accepts the self-asserted header. |
+| AC3 internal HITL regression | **Held**: core graph+interactions 2659 passed / 170 skipped / 4 xfailed; server api 813 passed; vectors 49 passed / 3 xfailed non-strict; gateway parity tests assert the durable backend refuses what the reference refuses. |
+| AC4 exact SHA + CI/UAT evidence | Exact implementation SHA `2b58edd67e` recorded here with the itemized battery. Hosted CI results and deployed UAT remain UNVERIFIED from this lane (no GitHub mutation; no deployed provider test bed). |
+| DoD merged production path / no parallel authority | **Gap 2 of 3 closed** (durable store composed at startup on the documented seam). Remaining: gap 1 (A2/A6 verified-principal door — `authenticate_external_principal` still has zero production consumers) and gap 3 (gateway settle still records invite-store settlement only, no canonical `DurableRunStore.submit_hitl_answer` continuation); `certified` stays false. |
+
+## Prior round — partial race repair, `74cd849000` (job `b6702359bf5e49f5b3ca8f5ae980125f`)
 
 **Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
 
