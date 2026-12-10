@@ -1,5 +1,31 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `97c98f37dd` (job `2f7248f432ad4ee185dc93fe3791e201`) — blocker premise resolved
+
+Directive this round: resolve the previous BLOCKED. It was **not** a develop
+sync conflict (`origin/develop` still `47fe63e7`, lane ahead-only), so the
+resolution is evidence. The stale premise "A2 #2706 / A8 #2721 unlanded
+upstream, no implementing PR" is corrected in the certification ledger: the
+epic #2703 WIP merges (#2742 A2, #2744 A8, #2737 A4, plus A1/A3/A5/A7/A9) are
+**ancestors of the lane base** `47fe63e7`, and the gate reports **ADMISSIBLE
+landed=9/9** at this SHA with every criterion EXECUTABLE. What remains unlanded
+is three code-verified wiring points — no production consumer of
+`authenticate_external_principal` (oauth_login.py:632), no durable
+`InteractionInviteStore` (store.py:34/106; main.py:798 wires the process-local
+store), and a gateway `settle` that never reaches
+`DurableRunStore.submit_hitl_answer` — whose slice ownership the shipped wiring
+documents (main.py:786-791 assigns the durable store to #2721 slice 5 and
+gives #2724 the multi-replica proof). Full battery re-executed at the exact
+head: pack 321 passed / 4 xfailed; vectors `--runxfail` 4 failed / 29 passed
+(same four requirement nodes); real-PG 13 passed / 1 xfailed / zero skipped
+with the multi-hop requirement failing strict; HITL regression 1074 passed /
+76 skipped / 4 xfailed + Hive 169 passed; ruff and six doc gates green;
+quality/ ledgers untouched. **Verdict NEEDS-DEEP-REVIEW, not BLOCKED**: the
+remaining gap is a slice-ownership decision (who implements the glue) plus
+hosted CI/UAT evidence, both above this lane's authority. Evidence and
+re-entry condition:
+[issue-2724-validation-97c98f37dd.md](issue-2724-validation-97c98f37dd.md).
+
 ## Verifier/writer round — `c46b714d4d` (job `78e329340d4b4a9cb1d8c648339af630`)
 
 Eighth consecutive reproduction, unchanged hold. Tested candidate `c46b714d4d`
