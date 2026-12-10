@@ -1,5 +1,36 @@
 # Issue #2724 — production certification still BLOCKED
 
+## Verifier/writer round — `c46b714d4d` (job `78e329340d4b4a9cb1d8c648339af630`)
+
+Eighth consecutive reproduction, unchanged hold. Tested candidate `c46b714d4d`
+(head-commit vector increment: five request-refusal state-safety cases +
+inventory note; zero production source changes). Prior job
+(`764a62ea`) died instantly on a provider 404 with zero checks and no
+`check-*.log`; this round supplies the missing executed evidence at the exact
+lane head. Incoming failure re-diagnosed live as the standing upstream
+hold, **not** a sync conflict: `git fetch origin` run this round,
+`origin/develop` still exactly `47fe63e7`, lane **128 ahead / 0 behind** —
+nothing to merge. Dispatch snapshot (2026-12-10T06:35Z): issue open, all nine
+prerequisites open, no A2/A8 PR among 26 open PRs, `linked_pr_heads` empty.
+Full battery re-executed fresh at this exact SHA: gate `--json` exit 0
+ADMISSIBLE **9/9** `certified=false missing=[]`, `--gate` **exit 1**;
+head-commit focused vectors **5 passed**; four-file pack **321 passed /
+4 xfailed** (316 + 5, as the head commit claims); vectors `--runxfail`
+**4 failed / 29 passed** (impersonation reveal+settlement, reconstruction,
+suspending-store race; 5 new refusal-state controls pass); real-PG **13 passed
+/ 1 xfailed / zero skipped** on the restarted `maistro-test-2721-pg` at
+alembic 076; multi-hop requirement `--runxfail` **1 failed** (single-hop
+control passes); PG fail-loud without DSN errors at exit 1; core/server HITL
+**1150 / 4 / zero skipped** (= 1074 + 76 formerly-skipped PG legs executed
+with the DSN); Hive **169**; ruff/format 7981 files, inventory and six doc
+gates pass; `quality/` untouched. Blocker sites re-read first-hand
+(`api/interactions.py` self-asserted `X-External-Identity`; `main.py:798`
+`InMemoryInteractionInviteStore`; `authenticate_external_principal` zero
+consumers under `packages/*/src`). **BLOCKED unchanged on A2 #2706 verified
+identity, A8 #2721 durable invite store + multi-hop progress, and hosted
+CI/UAT evidence** — details in
+[issue-2724-validation-c46b714d4d.md](issue-2724-validation-c46b714d4d.md).
+
 ## Verifier/writer round — `388678a059` (job `6a6d9a6aa88941be9f61ca46ff4a6a62`)
 
 Seventh consecutive reproduction, unchanged hold. Tested candidate `388678a059`
