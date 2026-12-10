@@ -1,5 +1,69 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Repair round — verified principal at the shipped door, weak factor enforced (job `cf0a668b88ae4da3ae7d0fc4bed9fda5`)
+
+The verify round at `7c1f803fdd` re-confirmed the two executed-failure clusters
+that every earlier round had recorded as slice-owned: the forwarded-link
+impersonation probes (`[reveal]`+`[settlement]`, the shipped door authorized on
+the self-asserted `X-External-Identity` header) and the weak-factor vector with
+no executable node. This repair lands the composition rather than waiting on
+another slice:
+
+- `maistro.interactions.principal` — `VerifiedExternalPrincipal` with the
+canonical injective `(provider, subject)` binding (same length-prefixed form as
+the product invitation service's `RecipientIdentity.binding`), the
+`ExternalPrincipalVerifier` protocol, and the fail-closed
+`RefusingExternalPrincipalVerifier`.
+- `maistro_server.api.interactions` — the external routes resolve invites
+against the binding of a principal the composed verifier vouches
+(`X-External-Proof`); the retired identity header is gone from routes, OpenAPI
+and the CORS allow-list; an absent, malformed or untrusted credential answers
+401 with the uniform refusal detail; `create_invite` refuses a contact string
+as a binding identity (422); `configure_assurance_floor` enforces a
+deployment-composed minimum evidence level against the floor the verifier
+vouches (below-policy factors answer the same uniform 401 and never consume a
+use).
+- `maistro_server.main` composes the refusing verifier at startup — an
+uncomposed deployment fails closed instead of permissively. A host installs
+its OIDC-backed verifier through `configure_principal_verifier`; the product's
+`OAuthLoginService.authenticate_external_principal` remains the reviewed
+producer (not yet composed into any startup — recorded in the ledger's DOD
+note).
+- The certification harness's A2 detection excludes composition/consumption
+vocabulary (`RefusingExternalPrincipalVerifier`,
+`configure_principal_verifier`, `ExternalPrincipalVerifier`): the seam, the
+delegating door and the startup composition are not federated verification, so
+they cannot unlock AC1/AC2 the way the header-comparison gateway never could.
+- The impersonation probes are now real regression nodes (copied contact
+refused 401; a validly-verified different principal refused 404 exactly like a
+forgery; no settlement on refusal), citable for `forwarded_link`; the gate-rule
+pins in `tests/test_external_interaction_certification.py` were updated for
+both directions of that flip. The `weak_factor` vector moved out of
+`BLOCKED_VECTORS` into `COVERED_VECTORS`
+(`TestAC2WeakFactorBoundary::test_weak_factor_below_the_composed_policy_is_refused_and_inert`).
+- Doc-behavior correction: the gate script exits 1 unless `certified` is true
+(`check-external-interaction-certification.py`), so an `ADMISSIBLE landed=9/9
+certified=false` run has always exited 1; a validation note claiming `--gate
+exit 0` at `certified=false` recorded the pipeline's tail exit, not the gate's.
+Re-executed here: `--json --gate` exit 1, verdict ADMISSIBLE, all five
+criteria EXECUTABLE, `certified` false, claims empty (ledger waiting_on
+updated).
+
+Executed battery at `31e3be4f14`: vectors **34 passed / 1 xfailed** (was 31
+passed / 3 xfailed) — `--runxfail` **1 failed / 33 passed** (was 3 failed / 31
+passed; only the in-memory reconstruction probe remains, strict-xfail by
+construction); A6 suite **34 passed**; certification suite **154 passed**; core
+interactions + composition **52 passed / 17 skipped**; principal seam unit
+tests **10 passed**; suite inventory gate **ok (21 suites)** with delta note
+`docs/testing/inventory-notes/2724-a10-verified-principal-door.md` (tests/ +2,
+maistro-core +10, maistro-server +3); ruff check/format clean; mypy clean on
+touched files; CI-exact vulture **1196 = 1196**. Remaining blockers recorded
+in the ledger: A2's OIDC producer composition, A8 (#2721) canonical
+settlement continuation (settle_interaction still has zero production
+callers), independent-branch progress, restart E2E, cancellation E2E through
+the HTTP door, and AC4's hosted CI/UAT evidence (this lane cannot execute
+those).
+
 ## Verify round — independent re-execution at `a272b7270d` (job `2db0ed4b9577419d9bc2d752017eb150`) — digest repair verified, hold unchanged
 
 The repair job dispatched on this head (`46d3036fafda4cf592646b0c782744dc`) exited nonzero

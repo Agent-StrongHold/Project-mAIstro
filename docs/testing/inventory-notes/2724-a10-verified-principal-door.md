@@ -1,3 +1,4 @@
+---
 inventory-delta:
   tests/: +2
   packages/maistro-core/tests: +10
