@@ -1,5 +1,27 @@
 # Issue #2724 — CI-repair: migration chain-tip pins repointed at 077; certification still unmet on identity door and canonical continuation
 
+## Verifier/writer round — `d33ea55dd667` (job `0a5bef2cff904d888eff265c02314603`) — independent re-verification, hold unchanged
+
+This round resolved the prior block's "worker requested attention: NEEDS-DEEP-REVIEW"
+by executing the deep review: driver `check-*.log` files inspected (uv sync, ruff
+check/format, DSNless pack 52 passed / 29 skipped, suite inventories core 20859 and
+server 911 ok) and the full battery re-executed at the exact head on a scratch
+PostgreSQL (`maistro_verify_2724` on `maistro-test-2721-pg:5434`, alembic head `077`):
+migration pins 13 passed (11 failed / 2 passed baseline at `067f184480`), full
+`tests/migrations` 174 passed, vectors 31 passed / 3 xfailed with `--runxfail`
+failing exactly the three recorded blocker nodes, gateway+PG packs 80 passed /
+1 xfailed under `MAISTRO_REQUIRE_PG_LEGS=1`, certification+gateway 184 passed,
+certification gate exit 0 ADMISSIBLE landed=9/9 `certified=false`, tests inventory ok.
+The two open wiring gaps were re-derived from code (self-asserted `X-External-Identity`
+door at `api/interactions.py:351-413`; invite-store-only settle at
+`gateway.py:203-233`, no `submit_hitl_answer`), the durable invite-store composition
+confirmed closed at `main.py:117-124`, and the closure-keyword precondition re-checked
+(`74cd849000` negated `close #2724`, quoted repeats in `f7a85c6ee8`/`d33ea55dd6`;
+PR body refs-only). Verdict stays **NEEDS-REPAIR**: AC1 independent-branch-progress and
+forwarded-link safety, AC2 weak-factor and end-to-end cancellation, AC4 hosted CI/UAT,
+and the DoD merged production path are unmet and slice-owned (#2706, #2719, #2721).
+Evidence: [issue-2724-validation-d33ea55dd667.md](issue-2724-validation-d33ea55dd667.md).
+
 ## CI-repair round — `e50ccd5d23` (verify job `b79edad5b2c1475a9241de1b9ec2606b` reproduced first)
 
 **Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
