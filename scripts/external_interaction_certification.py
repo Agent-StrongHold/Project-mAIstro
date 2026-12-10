@@ -101,6 +101,13 @@ class Prerequisite:
     criteria: tuple[str, ...]
     source_markers: tuple[str, ...] = ()
     route_markers: tuple[str, ...] = ()
+    #: Source that names these markers only *consumes* or *composes* the slice's
+    #: seam rather than implementing it, and must never be counted as evidence:
+    #: a file matching any exclusion is skipped for this prerequisite even when
+    #: its ``source_markers`` hit. A2 needs this because #2724's verified-principal
+    #: composition put the seam's vocabulary into the HTTP door and startup, and a
+    #: door that delegates to a verifier is not itself federated verification.
+    exclude_markers: tuple[str, ...] = ()
     #: True when the slice is only real once it is reachable over HTTP; code
     #: without a shipped route is ``partial``, which does not unlock certification.
     requires_route: bool = False
@@ -111,6 +118,9 @@ class Prerequisite:
 
     def route_regexes(self) -> tuple[re.Pattern[str], ...]:
         return tuple(re.compile(pattern, re.IGNORECASE) for pattern in self.route_markers)
+
+    def exclude_regexes(self) -> tuple[re.Pattern[str], ...]:
+        return tuple(re.compile(pattern, re.IGNORECASE) for pattern in self.exclude_markers)
 
 
 @dataclass(frozen=True)
@@ -251,6 +261,18 @@ PREREQUISITES: tuple[Prerequisite, ...] = (
             r"external[\s_-]?principal",
             r"ExternalPrincipal\b",
             r"(?:entra|google)[\s_-]?(?:oidc|id[_ -]?token)[\s_-]*[:=]",
+        ),
+        # #2724's repair wired the verified-principal seam into the shipped door:
+        # the HTTP routes, the startup composition and the seam module all speak
+        # the vocabulary below. A door that delegates to a composed verifier —
+        # and a seam that defines the protocol — do not themselves perform
+        # federated verification, which still lives in the product's OIDC login
+        # service. Consumption vocabulary must therefore never count as A2
+        # evidence, or the header-comparison gateway would unlock AC1/AC2 again.
+        exclude_markers=(
+            r"RefusingExternalPrincipalVerifier",
+            r"configure_principal_verifier",
+            r"ExternalPrincipalVerifier\b",
         ),
         # A6's token gateway calls itself "non-member" but accepts an identity
         # string from a request header. That describes access scope, not A2's
@@ -444,9 +466,15 @@ def source_evidence(
     if not prereq.source_markers:
         return ()
     patterns = prereq.source_regexes()
+    exclusions = prereq.exclude_regexes()
     hits: list[str] = []
     for source in files:
         if _excluded(source.path):
+            continue
+        # Composition/consumption vocabulary is not implementation: a file that
+        # only delegates to (or defines the protocol of) this slice's seam is
+        # skipped before any marker can count it.
+        if any(pattern.search(source.text) for pattern in exclusions):
             continue
         for pattern in patterns:
             match = pattern.search(source.text)

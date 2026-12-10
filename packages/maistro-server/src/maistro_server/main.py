@@ -813,6 +813,16 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     # invite store this composes (durable PostgreSQL vs the process-local
     # reference) is decided in one place: _compose_interaction_gateway.
     interactions.configure_gateway(_compose_interaction_gateway(spine_pool))
+    # Verified external principals (#2724): the door resolves invites against
+    # a host-composed identity verifier, never a self-asserted header. The
+    # shipped composition is the refusing verifier — an external claim is
+    # answered with the uniform unverified refusal until a deployment composes
+    # its OIDC-backed verifier (the product's
+    # OAuthLoginService.authenticate_external_principal) through
+    # configure_principal_verifier. Fail closed, never permissive.
+    from maistro.interactions.principal import RefusingExternalPrincipalVerifier
+
+    interactions.configure_principal_verifier(RefusingExternalPrincipalVerifier())
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
@@ -1018,7 +1028,7 @@ app.add_middleware(
         # the header the routes actually parse; pinned by
         # TestCorsBoundary::test_external_headers_are_on_the_cors_allow_list and
         # the live preflight in test_a_browsers_settle_preflight_is_answered.
-        interactions.EXTERNAL_IDENTITY_HEADER,
+        interactions.EXTERNAL_PROOF_HEADER,
         interactions.EXTERNAL_CSRF_HEADER,
     ],
     # Response headers a browser client may actually read. Without this the

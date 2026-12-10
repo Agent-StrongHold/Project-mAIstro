@@ -23,25 +23,28 @@ runs that rule against this file rather than against a stub.
 
 What this deliberately does **not** do:
 
-* It never asserts that a gap is correct. The two known production gaps —
-  ``X-External-Identity`` is a self-asserted claim rather than a verified one
-  (``packages/maistro-server/src/maistro_server/api/interactions.py``), and
-  the external door records a settlement without answering or resuming a
-  waiting NodeRun (``packages/maistro-core/src/maistro/interactions/gateway.py``
-  never reaches ``DurableRunStore.submit_hitl_answer``) — own the
-  ``restart``/``weak_factor`` vectors, together with the half of ``race`` that
-  needs *two* processes sharing durable state. The durable invite store itself
-  landed (``PgInteractionInviteStore`` over the canonical spine pool,
-  alembic 077) and its restart/cross-replica evidence lives at the
-  ``InteractionInviteStore`` seam in
-  ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, not
-  here. The blocked vectors are listed in
-  :data:`BLOCKED_VECTORS` with the owning slice, and no test here passes because
-  of them. ``race`` is covered for what one shipped process can exhibit: the
-  ``TestAC1RaceBoundary`` nodes deliver one credential concurrently and require
-  exactly one winner, which is the interleaving this door owns. The cross-replica
-  half of that vector stays unproven through this door until a durable store backs
-  it, and is separately exercised on PostgreSQL at the canonical seam in
+* It never asserts that a gap is correct. The impersonation gap the older rounds
+  pinned — the door trusting a self-asserted ``X-External-Identity`` header — is
+  CLOSED here: the shipped door now resolves invites against a verified external
+  principal whose credential the composed verifier vouches
+  (``maistro.interactions.principal``), so a forwarded link plus a copied contact
+  string answers the uniform unverified refusal and a validly-verified different
+  principal cannot resolve someone else's invite. The remaining production gap —
+  the external door records a settlement without answering or resuming a waiting
+  NodeRun (``packages/maistro-core/src/maistro/interactions/gateway.py`` never
+  reaches ``DurableRunStore.submit_hitl_answer``) — owns the ``restart`` vector,
+  together with the half of ``race`` that needs *two* processes sharing durable
+  state. The durable invite store itself landed (``PgInteractionInviteStore`` over
+  the canonical spine pool, alembic 077) and its restart/cross-replica evidence
+  lives at the ``InteractionInviteStore`` seam in
+  ``packages/maistro-core/tests/interactions/test_pg_invite_store.py``, not here.
+  The blocked vectors are listed in :data:`BLOCKED_VECTORS` with the owning slice,
+  and no test here passes because of them. ``race`` is covered for what one shipped
+  process can exhibit: the ``TestAC1RaceBoundary`` nodes deliver one credential
+  concurrently and require exactly one winner, which is the interleaving this door
+  owns. The cross-replica half of that vector stays unproven through this door
+  until a durable store backs it, and is separately exercised on PostgreSQL at the
+  canonical seam in
   ``packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py``;
   neither that file nor this one is a closure claim. The store the process ships
   with never suspends inside the door's check-then-act window, and that is a
@@ -49,12 +52,9 @@ What this deliberately does **not** do:
   ``TestAC1DurableStoreRaceRequirement`` guards conditional consumption when
   a store does suspend before writing the same credential. That regression
   exercises the ``InteractionInviteStore`` seam through a double, so it is neither
-  shipped composition nor citable coverage. Strict expected-failure impersonation
-  probes below make the known
-  header-only bypass reproducible, but are not in COVERED_VECTORS and cannot
-  count as certification evidence. A strict expected-failure reconstruction
-  probe also reproduces invite loss; it is not a real process restart. Remaining
-  blocked vectors have no node.
+  shipped composition nor citable coverage. A strict expected-failure
+  reconstruction probe also reproduces invite loss; it is not a real process
+  restart. Remaining blocked vectors have no node.
 * It adds no authority. Every request goes through the routes and the canonical
   ``ExternalInteractionGateway``; nothing here mints a session, a ticket, an
   approval or a second store. ``maistro.interactions`` owns non-member access and
@@ -76,19 +76,29 @@ from collections.abc import AsyncIterator, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
+from typing import ClassVar
 
 import httpx
 import pytest
 
+from maistro.graph.durable_runs.interaction import InteractionAssuranceFloor
 from maistro.interactions import (
     ExternalInteractionGateway,
+    ExternalPrincipalUnverified,
     InMemoryInteractionInviteStore,
     InteractionGatewayError,
     InteractionInvite,
     InteractionInviteStatus,
     InteractionSettlement,
+    VerifiedExternalPrincipal,
+    canonical_binding,
 )
-from maistro_server.api.interactions import configure_gateway
+from maistro_server.api.interactions import (
+    EXTERNAL_PROOF_HEADER,
+    configure_assurance_floor,
+    configure_gateway,
+    configure_principal_verifier,
+)
 from maistro_server.main import app
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,12 +112,30 @@ FORWARD_IDENTITY = "someone-else@example.test"
 WORKSPACE = "ws-certification"
 INTERACTION = "int-certification"
 
+#: The identity keys invites are minted for. A binding is the canonical
+#: (provider, subject) key a verified principal resolves by — never the contact
+#: string, which is delivery metadata an attacker can copy out of a forwarded
+#: thread. The two contacts below name *which* principal a helper headers for;
+#: the authorization decision reads only the bindings.
+RECIPIENT_BINDING = canonical_binding("certification-provider", "certification-recipient")
+FORWARD_BINDING = canonical_binding("certification-provider", "certification-forwarded")
+
+#: The proof credentials the fixture verifier vouches. Production composes an
+#: OIDC-backed verifier at the same seam (``configure_principal_verifier``); the
+#: mapping here is deterministic so the vectors exercise the shipped door, not a
+#: fake door. The weak-factor vector composes a policy floor and proves a
+#: single-factor credential is refused where stronger evidence is required.
+RECIPIENT_PROOF = "proof-recipient"
+FORWARD_PROOF = "proof-forwarded"
+WEAK_PROOF = "proof-weak-factor"
+STEPUP_PROOF = "proof-step-up"
+
 #: Uniform refusal text: every gateway refusal answers with this and nothing else,
 #: so a refusal body is only evidence that a request was refused, never why.
 NOT_FOUND_DETAIL = "Interaction invite not found or not accessible"
 
 CSRF_HEADER = "X-External-Request"
-IDENTITY_HEADER = "X-External-Identity"
+PROOF_HEADER = EXTERNAL_PROOF_HEADER
 
 
 def _load_harness() -> ModuleType:
@@ -138,6 +166,7 @@ COVERED_VECTORS: dict[str, tuple[str, ...]] = {
     ),
     "AC2": (
         "cross_tenant",
+        "weak_factor",
         "payload_change",
         "wrong_identity",
         "scanner_get",
@@ -166,10 +195,6 @@ BLOCKED_VECTORS: dict[str, str] = {
         "certification through the shipped door waits on A8 (#2721) canonical "
         "settlement"
     ),
-    "weak_factor": (
-        "requires A3 (#2712) assurance policy enforcement and A2 (#2706) verified "
-        "principals; the shipped door accepts a self-asserted identity claim"
-    ),
     "cancellation": (
         "A1/A8 (#2705/#2721) typed-contract refusal after cancellation/timeout is "
         "tested on real PG in test_pg_external_settlement_replicas.py; this HTTP "
@@ -178,9 +203,9 @@ BLOCKED_VECTORS: dict[str, str] = {
     "ci_evidence": "requires hosted CI/UAT execution, which this lane cannot perform",
     "uat_evidence": "requires a deployed environment and a live provider test bed",
     "merged_production_path": (
-        "A2's (#2706) verifier is not wired to this door and external "
-        "settlement does not reach the canonical NodeRun continuation "
-        "(A8 #2721); merged A1/A5/A8 library seams and A9 (#2722) management "
+        "A2's (#2706) OIDC producer is composed only as the refusing default at "
+        "startup and external settlement does not reach the canonical NodeRun "
+        "continuation (A8 #2721); landed library seams and A9 (#2722) management "
         "do not constitute an end-to-end production path"
     ),
 }
@@ -188,22 +213,90 @@ BLOCKED_VECTORS: dict[str, str] = {
 
 @pytest.fixture()
 def shipped_gateway() -> Iterator[ExternalInteractionGateway]:
-    """Install a gateway the way startup does, and always remove it afterwards.
+    """Install a gateway and verifier the way a composing startup does, and remove them.
 
-    ``configure_gateway`` is process-global module state. Leaking it would make a
-    later test in the same worker see a configured door where the suite expects the
-    shipped 503, so teardown is unconditional.
+    ``configure_gateway``/``configure_principal_verifier`` are process-global
+    module state. Leaking either would make a later test in the same worker see a
+    configured door where the suite expects the shipped 503, so teardown is
+    unconditional.
     """
     gateway = ExternalInteractionGateway(InMemoryInteractionInviteStore())
     configure_gateway(gateway)
+    configure_principal_verifier(_TestVerifier())
     try:
         yield gateway
     finally:
         configure_gateway(None)
+        configure_principal_verifier(None)
+        configure_assurance_floor(None)
+
+
+class _TestVerifier:
+    """Deterministic credential → verified principal mapping, refusing the rest.
+
+    The composition seam the deployment owns (an OIDC code exchange against
+    Entra or Google); the routes under test are the shipped ones.
+    """
+
+    _MAPPINGS: ClassVar[dict[str, tuple[str, str, bool, InteractionAssuranceFloor]]] = {
+        RECIPIENT_PROOF: (
+            "certification-provider",
+            "certification-recipient",
+            True,
+            InteractionAssuranceFloor.AUTHENTICATED,
+        ),
+        FORWARD_PROOF: (
+            "certification-provider",
+            "certification-forwarded",
+            True,
+            InteractionAssuranceFloor.AUTHENTICATED,
+        ),
+        WEAK_PROOF: (
+            "certification-provider",
+            "certification-weak",
+            True,
+            InteractionAssuranceFloor.AUTHENTICATED,
+        ),
+        STEPUP_PROOF: (
+            "certification-provider",
+            "certification-recipient",
+            True,
+            InteractionAssuranceFloor.STEP_UP,
+        ),
+    }
+
+    async def verify_external_principal(self, credential: str | None) -> VerifiedExternalPrincipal:
+        entry = self._MAPPINGS.get(credential or "")
+        if entry is None:
+            raise ExternalPrincipalUnverified("no vouched principal for that credential")
+        provider, subject, email_verified, floor = entry
+        return VerifiedExternalPrincipal(
+            provider=provider,
+            subject=subject,
+            email=IDENTITY if email_verified else None,
+            email_verified=email_verified,
+            assurance_floor=floor,
+        )
 
 
 @pytest.fixture()
-async def client() -> AsyncIterator[httpx.AsyncClient]:
+def principal_verifier() -> Iterator[_TestVerifier]:
+    """Compose the verified-principal seam for tests that drive the door directly.
+
+    Some vectors manage the gateway themselves (the race and canonical-authority
+    nodes); this fixture is what their ``client`` depends on, so every request
+    they send is a verified one and teardown removes the seam unconditionally.
+    """
+    verifier = _TestVerifier()
+    configure_principal_verifier(verifier)
+    try:
+        yield verifier
+    finally:
+        configure_principal_verifier(None)
+
+
+@pytest.fixture()
+async def client(principal_verifier: _TestVerifier) -> AsyncIterator[httpx.AsyncClient]:
     """An ASGI client bound to the shipped application object."""
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
@@ -217,7 +310,7 @@ async def _mint(
     *,
     workspace_id: str = WORKSPACE,
     interaction_id: str = INTERACTION,
-    external_identity: str = IDENTITY,
+    external_identity: str = RECIPIENT_BINDING,
     max_uses: int = 1,
     expires_in: timedelta | None = None,
     metadata: dict[str, object] | None = None,
@@ -244,12 +337,33 @@ async def _mint(
     return invite
 
 
+def _proof_for(contact: str) -> str:
+    """The verified credential the fixture verifier vouches for ``contact``.
+
+    The contacts are selector names, not authorization material: the door
+    never sees them. An unknown contact maps to a credential the verifier
+    refuses, which is the forwarded-link attacker's position.
+    """
+    return {
+        IDENTITY: RECIPIENT_PROOF,
+        FORWARD_IDENTITY: FORWARD_PROOF,
+    }.get(contact, "proof-unrecognized")
+
+
 def _identity_headers(identity: str = IDENTITY) -> dict[str, str]:
-    return {IDENTITY_HEADER: identity}
+    """Headers carrying the verified principal credential for ``identity``.
+
+    The name is kept from the header-claim rounds so the vector call sites read
+    the same, but the header it names changed: ``X-External-Proof`` carries a
+    credential the composed verifier vouches, and the door resolves the invite
+    against the principal's canonical binding — never against the contact
+    string.
+    """
+    return {PROOF_HEADER: _proof_for(identity)}
 
 
 def _csrf_headers(identity: str = IDENTITY) -> dict[str, str]:
-    return {IDENTITY_HEADER: identity, CSRF_HEADER: "1"}
+    return {**_identity_headers(identity), CSRF_HEADER: "1"}
 
 
 def _leaks(body: str, *credentials: str) -> bool:
@@ -354,8 +468,9 @@ class TestAC1NoAccountRequired:
     ) -> None:
         """A non-member reaches exactly one interaction with only its token.
 
-        Positive half of the vector: no credential other than the invite token is
-        sent, nothing is remembered in a cookie, and no response mints a session.
+        Positive half of the vector: the invite token plus one verified-principal
+        credential is all that is sent — no mAIstro account exists, nothing is
+        remembered in a cookie, and no response mints a session or membership.
         """
         invite = await _mint(shipped_gateway)
 
@@ -801,22 +916,22 @@ class TestInviteReconstructionBoundary:
         assert after.json()["interaction_id"] == INTERACTION
 
 
-class _UnverifiedContactAccepted(AssertionError):
-    """The known identity-composition gap, not a setup or unrelated HTTP failure."""
-
-
 class TestUnverifiedContactBoundary:
-    """Known failures, excluded from COVERED_VECTORS until verified identity is wired."""
+    """The forwarded-link impersonation vectors, now real refusals (#2724).
+
+    These were strict expected failures while the shipped door trusted the
+    self-asserted ``X-External-Identity`` header. The door now resolves invites
+    against a verified external principal (``maistro.interactions.principal``),
+    so both halves are executable regression nodes and citable coverage for the
+    ``forwarded_link`` vector: a forwarded link with only a copied contact is
+    answered with the uniform unverified refusal, and a validly-verified
+    different principal cannot resolve — or settle — somebody else's invite.
+    """
 
     @pytest.mark.parametrize(
-        ("method", "path", "accepted_status"),
-        [("GET", VIEW_PATH, 200), ("POST", SETTLE_PATH, 201)],
+        ("method", "path"),
+        [("GET", VIEW_PATH), ("POST", SETTLE_PATH)],
         ids=["reveal", "settlement"],
-    )
-    @pytest.mark.xfail(
-        strict=True,
-        raises=_UnverifiedContactAccepted,
-        reason="A2/A6 (#2706/#2719): HTTP door trusts an unverified recipient contact header",
     )
     async def test_forwarded_link_cannot_impersonate_recipient_by_header(
         self,
@@ -824,41 +939,119 @@ class TestUnverifiedContactBoundary:
         client: httpx.AsyncClient,
         method: str,
         path: str,
-        accepted_status: int,
     ) -> None:
         """Knowing the intended contact is not OIDC authentication or signing proof.
 
         The older forwarded-link case changes the contact header to the attacker's
-        own address. This attacker instead copies the intended address. No member
-        session, federated exchange or approval assertion is supplied. Run with
-        --runxfail to see both refusal assertions fail on the shipped boundary.
-        Only the known successful HTTP status is an expected failure: broken
-        setup, an unrelated HTTP error or a write on refusal must fail normally.
+        own address; this attacker instead copies the intended address. No member
+        session, federated exchange or approval assertion is supplied, so the door
+        must answer the uniform unverified refusal — and even the attacker's own
+        *validly verified* principal must not resolve an invite minted for the
+        recipient. Broken setup, an unrelated HTTP error or a write on refusal
+        still fail normally.
         """
         invite = await _mint(shipped_gateway)
-        headers = _csrf_headers() if method == "POST" else _identity_headers()
+        # The attacker controls their own browser: the CSRF header is theirs to
+        # send, so the copied-contact attack isolates the identity refusal from
+        # the CSRF refusal rather than hiding behind it.
+        copied_contact_headers = {"X-External-Identity": IDENTITY}
+        if method == "POST":
+            copied_contact_headers[CSRF_HEADER] = "1"
         body = {"json": {"data": {"approved": True}}} if method == "POST" else {}
 
         # Anti-vacuity control: the route and gateway must refuse a forged token
         # before the copied-recipient attack can be interpreted as evidence.
         forged = await client.request(
-            method, path, params={"token": "0" * 16}, headers=headers, **body
+            method,
+            path,
+            params={"token": "0" * 16},
+            headers={**copied_contact_headers, **_csrf_headers()},
+            **body,
         )
         assert forged.status_code == 404
         assert _audit_store(shipped_gateway).settlements == []
 
+        # The attack itself: the whole forwarded thread, none of the recipient's
+        # verified identity. The contact string the attacker copied must be
+        # irrelevant — the door never reads it.
         response = await client.request(
-            method, path, params={"token": invite.token}, headers=headers, **body
+            method, path, params={"token": invite.token}, headers=copied_contact_headers, **body
         )
         assert not client.cookies
         assert "set-cookie" not in response.headers
-        if response.status_code == accepted_status:
-            raise _UnverifiedContactAccepted(
-                f"{method} {path} returned {response.status_code} for a forwarded-token "
-                "holder with only a copied contact header; verified identity is required"
-            )
-        assert response.status_code in {401, 403, 404}
+        assert response.status_code == 401, (
+            f"{method} {path} answered {response.status_code} to a forwarded-token "
+            "holder with only a copied contact header"
+        )
+        assert _refusal_message(response) == NOT_FOUND_DETAIL
         assert _audit_store(shipped_gateway).settlements == [], "a refused claim must not settle"
+
+        # The stronger half: the attacker holds a *valid* verified principal (their
+        # own). It must not resolve an invite minted for the recipient either, and
+        # the refusal must be indistinguishable from a forged token.
+        attacker_headers = (
+            _csrf_headers(FORWARD_IDENTITY)
+            if method == "POST"
+            else _identity_headers(FORWARD_IDENTITY)
+        )
+        verified_attacker = await client.request(
+            method, path, params={"token": invite.token}, headers=attacker_headers, **body
+        )
+        assert verified_attacker.status_code == 404
+        assert _refusal_message(verified_attacker) == NOT_FOUND_DETAIL
+        assert not _leaks(verified_attacker.text, INTERACTION, WORKSPACE, invite.token)
+        assert _audit_store(shipped_gateway).settlements == []
+
+
+class TestAC2WeakFactorBoundary:
+    """A factor below the composed policy cannot ride a valid invite through the door.
+
+    The verifier vouches the evidence level it actually checked; the deployment
+    composes the floor it requires. This is the door-level weak-factor refusal
+    A3's policy names: the credential is genuine (the verifier vouches it) but
+    its assurance is beneath the policy, so reveal and settlement both answer
+    the uniform unverified refusal and nothing is recorded.
+    """
+
+    async def test_weak_factor_below_the_composed_policy_is_refused_and_inert(
+        self,
+        shipped_gateway: ExternalInteractionGateway,
+        client: httpx.AsyncClient,
+    ) -> None:
+        invite = await _mint(shipped_gateway)
+        configure_assurance_floor(InteractionAssuranceFloor.STEP_UP)
+        try:
+            # The weak factor is a real, vouched principal — just not strong
+            # enough for the composed policy. The refusal must not leak whether
+            # the token under it was valid.
+            weak_view = await client.get(
+                VIEW_PATH, params={"token": invite.token}, headers=_identity_headers()
+            )
+            assert weak_view.status_code == 401
+            assert _refusal_message(weak_view) == NOT_FOUND_DETAIL
+
+            weak_settle = await client.post(
+                SETTLE_PATH,
+                params={"token": invite.token},
+                headers={PROOF_HEADER: WEAK_PROOF, CSRF_HEADER: "1"},
+                json={"data": {"approved": True}},
+            )
+            assert weak_settle.status_code == 401
+            assert _audit_store(shipped_gateway).settlements == [], (
+                "a below-floor claim must not settle"
+            )
+            assert (await _audit_store(shipped_gateway).get_by_id(invite.invite_id)).uses == 0
+
+            # Anti-vacuity: the same invite accepts a principal whose vouched
+            # evidence meets the policy, so the refusal is the floor's, not a
+            # closed door.
+            strong_view = await client.get(
+                VIEW_PATH, params={"token": invite.token}, headers={PROOF_HEADER: STEPUP_PROOF}
+            )
+            assert strong_view.status_code == 200
+            assert strong_view.json()["interaction_id"] == INTERACTION
+        finally:
+            configure_assurance_floor(None)
 
 
 class TestAC2AdversarialMatrix:
@@ -869,18 +1062,18 @@ class TestAC2AdversarialMatrix:
         shipped_gateway: ExternalInteractionGateway,
         client: httpx.AsyncClient,
     ) -> None:
+        """A verified principal other than the recipient is a forgery, in the same words."""
         invite = await _mint(shipped_gateway)
 
-        for claim in ("", "recipient@EXAMPLE.test", FORWARD_IDENTITY, "recipient@example.test."):
-            headers = _identity_headers(claim) if claim else {}
+        for headers in ({}, _identity_headers(FORWARD_IDENTITY)):
             response = await client.get(VIEW_PATH, params={"token": invite.token}, headers=headers)
-            expected = 400 if not claim else 404
-            assert response.status_code == expected, claim
+            expected = 401 if not headers else 404
+            assert response.status_code == expected, headers
             if expected == 404:
                 assert _refusal_message(response) == NOT_FOUND_DETAIL
             assert not _leaks(response.text, INTERACTION, invite.token)
 
-    async def test_scanner_get_without_the_identity_header_is_refused_and_inert(
+    async def test_scanner_get_without_a_verified_credential_is_refused_and_inert(
         self,
         shipped_gateway: ExternalInteractionGateway,
         client: httpx.AsyncClient,
@@ -888,9 +1081,9 @@ class TestAC2AdversarialMatrix:
         """A crawler that finds the URL in a link envelope learns nothing and changes nothing."""
         invite = await _mint(shipped_gateway)
 
-        no_identity = await client.get(VIEW_PATH, params={"token": invite.token})
-        assert no_identity.status_code == 400
-        assert not _leaks(no_identity.text, INTERACTION, WORKSPACE)
+        no_credential = await client.get(VIEW_PATH, params={"token": invite.token})
+        assert no_credential.status_code == 401
+        assert not _leaks(no_credential.text, INTERACTION, WORKSPACE)
 
         no_token = await client.get(VIEW_PATH)
         assert no_token.status_code == 422
@@ -963,7 +1156,7 @@ class TestAC2AdversarialMatrix:
         ("headers", "body", "expected_status"),
         [
             (_identity_headers(), {"data": {"approved": True}}, 403),
-            ({CSRF_HEADER: "1"}, {"data": {"approved": True}}, 400),
+            ({CSRF_HEADER: "1"}, {"data": {"approved": True}}, 401),
             (_csrf_headers(FORWARD_IDENTITY), {"data": {"approved": True}}, 404),
             (_csrf_headers(), {"data": ["not", "a", "mapping"]}, 422),
             (
@@ -972,7 +1165,7 @@ class TestAC2AdversarialMatrix:
                 422,
             ),
         ],
-        ids=["missing-csrf", "missing-identity", "wrong-identity", "malformed-data", "retarget"],
+        ids=["missing-csrf", "missing-proof", "wrong-identity", "malformed-data", "retarget"],
     )
     async def test_refused_submission_never_consumes_the_invite(
         self,
@@ -1220,7 +1413,7 @@ class TestAC3InternalHitlBoundary:
             parameters: set[str] = set()
             for operation in schema["paths"][path].values():
                 parameters |= {p["name"] for p in operation.get("parameters", [])}
-            assert parameters <= {"token", IDENTITY_HEADER.lower(), CSRF_HEADER.lower()}, path
+            assert parameters <= {"token", PROOF_HEADER.lower(), CSRF_HEADER.lower()}, path
             assert not {"run_id", "node_id", "ticket_id", "invite_id"} & parameters
 
         invite = await _mint(shipped_gateway)

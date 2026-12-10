@@ -326,14 +326,19 @@ class TestAdjacentProductionSources:
             "packages/maistro-core/src/maistro/interactions/__init__.py",
             "packages/maistro-core/src/maistro/interactions/gateway.py",
             "packages/maistro-core/src/maistro/interactions/model.py",
+            "packages/maistro-core/src/maistro/interactions/principal.py",
             "packages/maistro-server/src/maistro_server/api/interactions.py",
             "packages/maistro-server/src/maistro_server/main.py",
         ],
     )
     def test_non_member_gateway_is_not_federated_identity_evidence(self, model, path):
-        # These are the five actual A2 citations at 361c12e9e4. The HTTP
-        # gateway passes X-External-Identity to a string comparison; neither
-        # that binding nor prose saying "non-member" verifies an IdP identity.
+        # These are the five actual A2 citations at 361c12e9e4 — plus, since
+        # #2724's repair, the verified-principal seam itself. The door now
+        # delegates to a composed verifier instead of comparing a contact
+        # string, and the seam module defines the protocol; delegation and
+        # protocol are not federated verification, which still lives in the
+        # product's OIDC login service. Consuming or defining the A2 seam must
+        # not count as implementing it.
         source = _source(model, path, (ROOT / path).read_text(encoding="utf-8"))
         assert model.contract_landed((source,))
         report = report_for(model, files=(source,))
@@ -711,16 +716,16 @@ class TestCoverageNodeResolution:
     def test_shipped_strict_xfail_nodes_are_refused_as_coverage(self, model):
         """This lane's own expected failures reproduce blockers; citing them is not proof.
 
-        Both nodes exist in the tree and fail under ``--runxfail`` on the shipped
-        composition, so before this check a closure claim could name them for
-        ``forwarded_link`` and ``restart`` and the gate would accept it.
+        The reconstruction probe still exists in the tree and fails under
+        ``--runxfail`` on the shipped composition, so before this check a closure
+        claim could name it for ``restart`` and the gate would accept it. Its
+        sibling impersonation probes are deliberately on the other side of the
+        rule since #2724's repair wired verified identity: the same rule must
+        ACCEPT them now that they pass, which the accepted-coverage assertion
+        below pins so the flip cannot silently drift back.
         """
         path = "tests/test_external_interaction_production_vectors_2724.py"
         covers = {
-            "forwarded_link": (
-                f"{path}::TestUnverifiedContactBoundary"
-                "::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]"
-            ),
             "restart": (
                 f"{path}::TestInviteReconstructionBoundary"
                 "::test_restart_store_reconstruction_preserves_outstanding_invite"
@@ -733,11 +738,26 @@ class TestCoverageNodeResolution:
             read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
         )
         refused = [problem for problem in problems if "names no test" not in problem]
-        assert len(refused) == 2, problems
+        assert len(refused) == 1, problems
         for problem in refused:
             assert "is marked xfail/skip" in problem
-        assert any("forwarded_link" in problem for problem in refused)
         assert any("restart" in problem for problem in refused)
+
+        # The mirror: the repaired impersonation node is real coverage now. A
+        # regression that re-marked it xfail would flip this assertion.
+        accepted_node = (
+            f"{path}::TestUnverifiedContactBoundary"
+            "::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]"
+        )
+        accepted_problems = model._covers_problems(
+            "AC1",
+            {"covers": {"forwarded_link": accepted_node}},
+            exists=lambda name: (ROOT / name).is_file(),
+            read=lambda name: (ROOT / name).read_text(encoding="utf-8"),
+        )
+        assert not [problem for problem in accepted_problems if accepted_node in problem], (
+            accepted_problems
+        )
 
     def test_real_pg_suite_stays_citable_under_the_body_skip_rule(self, model):
         """The body-skip rule must not make the one real-PostgreSQL suite uncitable.
@@ -1873,21 +1893,27 @@ class TestLedgerGateRuns:
     def test_claim_citing_an_expected_failure_cannot_certify(
         self, fake_cli, model, tmp_path, monkeypatch, capsys
     ):
-        """The gate run refuses a vector whose cited test is expected to fail."""
+        """The gate run refuses a vector whose cited test is expected to fail.
+
+        The reconstruction probe is the shipped strict-xfail node since #2724's
+        repair turned its impersonation siblings into real coverage: a claim may
+        no longer lean on the xfail it retired, but the restart vector still has
+        no passing node, and citing the probe for it must be refused.
+        """
         routes, files = landed_corpus(model)
         monkeypatch.setattr(fake_cli, "resolve_composition", lambda _root=(): (routes, []))
         monkeypatch.setattr(fake_cli, "scan_sources", lambda _root=(): files)
         claims = self._blanket_claim(model)
-        claims["AC1"]["covers"]["forwarded_link"] = (
+        claims["AC1"]["covers"]["restart"] = (
             "tests/test_external_interaction_production_vectors_2724.py"
-            "::TestUnverifiedContactBoundary"
-            "::test_forwarded_link_cannot_impersonate_recipient_by_header[reveal]"
+            "::TestInviteReconstructionBoundary"
+            "::test_restart_store_reconstruction_preserves_outstanding_invite"
         )
         path = self._write(tmp_path, dict(_READY_LEDGER, claims=claims))
         assert fake_cli.main(["--gate", "--ledger", str(path)], repo_root=ROOT) == 1
         err = capsys.readouterr().err
         assert "is marked xfail/skip" in err
-        assert "forwarded_link" in err
+        assert "restart" in err
 
     def test_ready_ledger_over_an_unreachable_path_fails(
         self, fake_cli, model, tmp_path, monkeypatch
