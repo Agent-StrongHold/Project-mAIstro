@@ -18,7 +18,10 @@ without touching a single route"):
 - revocation and exhaustion cannot be overwritten by a losing settlement
   transition;
 - settlement audit evidence recorded before a reconstruction is readable
-  after it.
+  after it;
+- the committed invite row persists only a one-way digest of the token
+  (``token_digest``), never the raw bearer credential, and invite rows and
+  settlement audit rows share that one hashing convention.
 
 The store is otherwise behaviorally identical to the reference: the
 cross-implementation parity cases (revoked/expired rows still resolve with
@@ -60,6 +63,7 @@ from maistro.interactions.pg_store import PgInteractionInviteStore
 from maistro.interactions.store import (
     InteractionInviteNotFound,
     InteractionInviteStoreError,
+    token_digest,
 )
 
 pytestmark = [pytest.mark.contract("behavioral")]
@@ -447,3 +451,85 @@ class TestMintingCollisions:
         )
         with pytest.raises(InteractionInviteStoreError, match="token collision"):
             await store.create(collision)
+
+
+class TestTokenDigestAtRest:
+    """The durable row carries a one-way digest, never the raw credential.
+
+    The sibling A4 invitation door stores only a SHA-256 digest and this
+    store must meet the same posture: a leaked database — backup, replica,
+    stray ``SELECT *`` in a log — exposes no usable bearer token. The
+    token_digest contract lives in ``maistro.interactions.store`` so the
+    invite row and the settlement audit row share one hashing convention.
+    """
+
+    async def test_committed_invite_row_persists_only_the_token_digest(self, pool: Any) -> None:
+        """Raw token absent from the committed row; digest present and correct.
+
+        Anti-vacuity is structural: against the raw-token-at-rest shape this
+        assertion fails because the minted token appears verbatim in the row
+        (and against a renamed column it fails because ``token_hash`` goes
+        missing). Resolution still works from the raw value the holder keeps,
+        which pins that digest-at-rest costs nothing at the door.
+        """
+        store = await _fresh_store()
+        invite = await _mint(store)
+
+        columns = {
+            row["column_name"]
+            for row in await pool.fetch(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'interaction_invites'"
+            )
+        }
+        assert "token" not in columns, "the raw credential must have no column at all"
+        assert "token_hash" in columns
+
+        row = await pool.fetchrow(
+            "SELECT * FROM interaction_invites WHERE invite_id = $1",
+            invite.invite_id,
+        )
+        assert row is not None
+        assert row["token_hash"] == token_digest(invite.token)
+        # The whole committed row, every column: the minted value is nowhere
+        # in it, so no other column quietly became a second raw copy.
+        assert invite.token not in {str(value) for value in tuple(row.values())}
+
+        # Read-back carries no raw credential (mint-once delivery) ...
+        read_back = await store.get_by_token(invite.token)
+        assert read_back.token == ""
+        assert read_back.status is InteractionInviteStatus.ACTIVE
+        # ... yet the holder's raw token still resolves and settles, proving
+        # the digest lookup answers exactly the credential that was minted.
+        gateway = ExternalInteractionGateway(store)
+        settled = await gateway.settle(
+            invite.token,
+            _IDENTITY,
+            InteractionPayload(interaction_id=invite.interaction_id, data={"ok": True}),
+        )
+        assert settled.interaction_id == invite.interaction_id
+
+    async def test_settlement_audit_and_invite_row_share_one_digest(self, pool: Any) -> None:
+        """Invite rows and settlement audit rows hash the same way.
+
+        Two hashing conventions would let a correlate-then-audit query miss
+        rows written by the other convention, so both persisted token values
+        must be the ``token_digest`` of the same raw token.
+        """
+        store = await _fresh_store()
+        invite = await _mint(store)
+        await ExternalInteractionGateway(store).settle(
+            invite.token,
+            _IDENTITY,
+            InteractionPayload(interaction_id=invite.interaction_id, data={"ok": True}),
+        )
+
+        settlements = await _settlement_rows(pool, invite.invite_id)
+        assert settlements, "the settlement audit row must exist"
+        assert settlements[0]["token_hash"] == token_digest(invite.token)
+        invite_row = await pool.fetchrow(
+            "SELECT token_hash FROM interaction_invites WHERE invite_id = $1",
+            invite.invite_id,
+        )
+        assert invite_row is not None
+        assert invite_row["token_hash"] == settlements[0]["token_hash"]

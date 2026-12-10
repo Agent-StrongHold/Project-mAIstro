@@ -23,7 +23,6 @@ external party to see and settle one assigned interaction.
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -37,21 +36,12 @@ from maistro.interactions.model import (
 from maistro.interactions.store import (
     InteractionInviteNotFound,
     InteractionInviteStore,
+    token_digest,
 )
 
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
-
-
-def _token_hash(token: str) -> str:
-    """One-way hash of a token for audit records.
-
-    The raw token is never stored in settlement records. A SHA-256 hex
-    digest is sufficient to correlate settlements with an invite while
-    preventing token reconstruction from a leaked audit row.
-    """
-    return hashlib.sha256(token.encode()).hexdigest()
 
 
 class InteractionGatewayError(Exception):
@@ -217,7 +207,7 @@ class ExternalInteractionGateway:
             workspace_id=resolved.workspace_id,
             payload=dict(payload.data),
             settled_at=at,
-            token_hash=_token_hash(token),
+            token_hash=token_digest(token),
         )
         await self._store.record_settlement(settlement)
         return settlement

@@ -5,13 +5,18 @@ id, revoke, and record a use. Persistence backends (Postgres, SQLite) are
 expected to implement this protocol; the in-memory store is the reference
 implementation for tests and single-process deployments.
 
-Tokens are indexed by their raw value for O(1) lookup. The store does not
-hash tokens before indexing; token hashing is done at the gateway layer
-when recording settlements for audit.
+Tokens are looked up by the raw value the caller holds, resolved against a
+one-way SHA-256 digest (``token_digest``). Durable backends must persist
+only that digest — the raw credential is minted once, delivered once, and
+never stored at rest, the same posture the sibling A4 invitation door
+defines. The in-memory reference keeps the raw value in process memory
+only, which is not a durable surface; the gateway records the digest in
+every settlement audit row.
 """
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 
@@ -30,6 +35,18 @@ class InteractionInviteStoreError(RuntimeError):
     """Store-level failure that is not a not-found."""
 
 
+def token_digest(token: str) -> str:
+    """The one-way SHA-256 hex digest of an invite token.
+
+    One definition, shared by every writer of a persisted token value: the
+    durable invite store resolves lookups against it and the gateway stamps
+    settlement audit rows with it. A second hashing convention here would let
+    a writer and a reader disagree about which rows exist, so nobody gets to
+    re-implement it locally.
+    """
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 @runtime_checkable
 class InteractionInviteStore(Protocol):
     """The contract every invite store implements.
@@ -45,6 +62,8 @@ class InteractionInviteStore(Protocol):
     async def get_by_token(self, token: str) -> InteractionInvite:
         """Look up an invite by its opaque token.
 
+        The argument is always the raw token the caller holds; a durable
+        backend resolves it against the persisted ``token_digest`` value.
         Raises InteractionInviteNotFound if no active or settled invite
         carries this token. A revoked or expired invite still resolves (so
         the gateway can return the correct fail-closed reason) but is not
@@ -185,4 +204,5 @@ __all__ = [
     "InteractionInviteNotFound",
     "InteractionInviteStore",
     "InteractionInviteStoreError",
+    "token_digest",
 ]

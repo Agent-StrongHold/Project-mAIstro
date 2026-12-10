@@ -15,18 +15,22 @@ record.
 Two tables, mirroring the two models the gateway records:
 
 * ``interaction_invites`` — the invite lifecycle. The primary key enforces
-  one row per ``invite_id``; the unique index on ``token`` enforces one
+  one row per ``invite_id``; the unique index on ``token_hash`` enforces one
   credential per token and turns a minting collision into a store error.
   ``record_use`` consumes a use with a conditional update
   (``status = 'active' AND uses < max_uses``), so replicas share neither a
   lock nor a transaction and still settle a one-use invite exactly once.
+  Only the one-way SHA-256 digest of the token is stored (``token_digest``):
+  the raw bearer credential is minted once, delivered once through a trusted
+  channel, and never persisted, so a leaked database exposes nothing usable.
 * ``interaction_settlements`` — the audit record of an accepted payload,
   keyed by ``settlement_id``, indexed by ``invite_id`` so a restarted
   process can still show what was accepted against an invite.
 
 No PII beyond what the invite already carries (the external identity string
-the workspace bound, and the caller's payload), and the raw token is never
-stored in settlements — the gateway records its SHA-256 hash only.
+the workspace bound, and the caller's payload), and no raw token is stored
+in either table — invites persist the SHA-256 digest, and the gateway
+records the same digest in settlements.
 """
 
 from __future__ import annotations
@@ -47,7 +51,7 @@ def upgrade() -> None:
             workspace_id TEXT NOT NULL,
             interaction_id TEXT NOT NULL,
             external_identity TEXT NOT NULL,
-            token TEXT NOT NULL,
+            token_hash TEXT NOT NULL,
             created_at TIMESTAMPTZ NOT NULL,
             expires_at TIMESTAMPTZ NOT NULL,
             status TEXT NOT NULL,
@@ -61,7 +65,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_interaction_invites_token
-        ON interaction_invites (token)
+        ON interaction_invites (token_hash)
         """
     )
     op.execute(

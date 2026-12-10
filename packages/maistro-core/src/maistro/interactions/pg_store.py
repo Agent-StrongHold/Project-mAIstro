@@ -22,8 +22,15 @@ replicas share neither of:
   lands between the use consumption and the exhaustion transition is never
   overwritten (the same "never overwrite a closed status" rule the
   reference implements);
-* ``create`` relies on the primary key and the unique token index to turn a
-  duplicate id or a token collision into ``InteractionInviteStoreError``.
+* ``create`` relies on the primary key and the unique token-digest index to
+  turn a duplicate id or a token collision into ``InteractionInviteStoreError``.
+
+The raw token is never persisted. The row stores only the one-way SHA-256
+digest (``token_digest``) and resolves lookups against it, so a database
+leak — backup, replica, log — exposes no usable bearer credential. The
+credential exists exactly once, in the minting response the member
+delivers through a trusted channel; a read-back row therefore carries an
+empty ``token`` and no caller can reconstruct it from committed state.
 
 The row shape is the model: every invite column is read back into
 ``InteractionInvite``, so no caller can tell which store answered. Settlement
@@ -56,6 +63,7 @@ from maistro.interactions.model import (
 from maistro.interactions.store import (
     InteractionInviteNotFound,
     InteractionInviteStoreError,
+    token_digest,
 )
 from maistro.runs.evidence_json import decode_payload
 
@@ -64,7 +72,7 @@ _INVITE_COLUMNS = (
     "workspace_id",
     "interaction_id",
     "external_identity",
-    "token",
+    "token_hash",
     "created_at",
     "expires_at",
     "status",
@@ -81,7 +89,10 @@ def _invite_from_row(row: asyncpg.Record) -> InteractionInvite:
         workspace_id=row["workspace_id"],
         interaction_id=row["interaction_id"],
         external_identity=row["external_identity"],
-        token=row["token"],
+        # The raw credential was never persisted, so a read-back row cannot
+        # carry it: ``token`` is meaningful only at the minting boundary,
+        # which returns the object the member route received, never a row.
+        token="",
         created_at=row["created_at"],
         expires_at=row["expires_at"],
         status=InteractionInviteStatus(row["status"]),
@@ -113,7 +124,7 @@ class PgInteractionInviteStore:
                     """
                     INSERT INTO interaction_invites
                         (invite_id, workspace_id, interaction_id, external_identity,
-                         token, created_at, expires_at, status, created_by,
+                         token_hash, created_at, expires_at, status, created_by,
                          max_uses, uses, metadata)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::text::jsonb)
                     """,
@@ -121,7 +132,7 @@ class PgInteractionInviteStore:
                     invite.workspace_id,
                     invite.interaction_id,
                     invite.external_identity,
-                    invite.token,
+                    token_digest(invite.token),
                     invite.created_at,
                     invite.expires_at,
                     invite.status.value,
@@ -133,6 +144,9 @@ class PgInteractionInviteStore:
         except asyncpg.UniqueViolationError as exc:
             constraint = getattr(exc, "constraint_name", "") or ""
             if "token" in constraint:
+                # The unique index lives on ``token_hash`` but keeps ``token``
+                # in its name, so a digest collision and a raw-token collision
+                # refuse with the same error either schema would raise.
                 raise InteractionInviteStoreError("invite token collision") from exc
             raise InteractionInviteStoreError(
                 f"invite {invite.invite_id!r} already exists"
@@ -142,8 +156,9 @@ class PgInteractionInviteStore:
     async def get_by_token(self, token: str) -> InteractionInvite:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
-                f"SELECT {', '.join(_INVITE_COLUMNS)} FROM interaction_invites WHERE token = $1",
-                token,
+                f"SELECT {', '.join(_INVITE_COLUMNS)} FROM interaction_invites "
+                "WHERE token_hash = $1",
+                token_digest(token),
             )
         if row is None:
             raise InteractionInviteNotFound(token)

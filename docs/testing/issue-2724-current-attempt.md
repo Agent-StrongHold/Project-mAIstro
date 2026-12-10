@@ -1,5 +1,49 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Repair round — digest-at-rest invite store at this working tree (job `4a0e163f67e4464085ce5b8dbf98d663`)
+
+The verifier at 09caafafee (job 07cd137858404f0c84c91e2e3e7bd815) executed
+`is_credential_surface()` on the new durable invite store (`False`) while alembic 077
+persisted `interaction_invites.token TEXT NOT NULL` — a live one-time bearer credential
+at rest, diverging from the sibling A4 door's digest-only posture, and recorded in the
+certification ledger's DOD note since the 2026-12-10 verifier round. This repair closes
+the at-rest half of that divergence on the branch-owned, unmerged revision:
+
+- alembic 077 now persists `token_hash TEXT NOT NULL` (unique index on `token_hash`;
+  `idx_interaction_invites_token` keeps its name so the collision-refusal branch is
+  unchanged) — the raw credential has no column at all;
+- `maistro.interactions.store.token_digest` is the one SHA-256 definition every persisted
+  token value shares; the gateway's local `_token_hash` duplicate is gone and settlement
+  audit rows stamp the same digest (`packages/maistro-core/src/maistro/interactions/store.py`,
+  `gateway.py`, `pg_store.py`);
+- `PgInteractionInviteStore` resolves `get_by_token` against the digest and read-back rows
+  carry `token=""` — mint-once delivery, resolution, collision refusal, restart
+  reconstruction and the cross-replica race are unchanged;
+- new regression nodes `TestTokenDigestAtRest::test_committed_invite_row_persists_only_the_token_digest`
+  (structural anti-vacuity: `information_schema` must show no `token` column; the whole
+  committed row must not contain the raw value) and `…_share_one_digest`
+  (`packages/maistro-core/tests/interactions/test_pg_invite_store.py`, +2; inventory note
+  `docs/testing/inventory-notes/2724-a10-token-digest-at-rest.md`).
+
+Executed battery at this working tree (scratch database migrated 075 → 077 with this
+revision; dedicated lane role, credentials in the job environment only): interactions
+package + server composition **69 passed**; invite-store leg on real PG **17 passed**
+(was 15); migration chain on real PG **18 passed** (full upgrade/downgrade cycle);
+certification + gateway + settlement replicas + composition with
+`MAISTRO_REQUIRE_PG_LEGS=1` **234 passed**; multi-hop requirement **1 passed / 1 xfailed**
+(strict xfail reproducing the A8 blocker, unchanged); vectors **31 passed / 3 xfailed**,
+vectors `--runxfail` **3 failed / 31 passed** — exactly the three documented known
+failures (in-memory reconstruction probe, impersonation probes `[reveal]`+`[settlement]`).
+`ruff check .` and `ruff format --check .` clean; `mypy packages/maistro-core/src/maistro/interactions/`
+clean; CI-exact vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+**1196 = 1196** (base 47fe63e702, candidate this tree) exit 0 — no new debt, none eliminated;
+suite inventory gates `--suite packages/maistro-core/tests` and `--suite packages/maistro-server/tests`
+ok; `check-external-interaction-certification.py` **ADMISSIBLE landed=9/9** at this tree.
+The impersonation hole (`X-External-Identity` self-asserted), the missing canonical
+NodeRun continuation (`settle_interaction` still has zero production callers) and the
+URL-carriage divergence (`token` still a query parameter, unlike A4) remain open, each
+owned by A2/A8/#2706/#2721 composition work and recorded in the ledger's waiting_on notes.
+
 ## Verify round — independent re-execution at `ef97345d2c` (job `a7cf71c8223a4942b7dfad04496c4024`) — hold unchanged, hosted CI regressed
 
 Every decisive result was re-executed at this head (`ef97345d2c1b99f174ddc5dec84a9e9808396afa`,

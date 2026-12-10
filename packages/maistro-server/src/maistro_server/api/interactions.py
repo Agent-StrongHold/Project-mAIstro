@@ -430,7 +430,7 @@ async def external_settle(
     # that reproduced the query-string value would move it out of the request
     # and into every shipper the deployment runs. Pinned by
     # test_settlement_audit_log_names_hash_not_token.
-    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- the format string names the field `token_hash`, never a credential: the value logged is `sha256(token).hexdigest()` (maistro.interactions.gateway._token_hash), which is one-way and is the same digest the settlement record stores. Same reviewed-sink convention as `maistro/credentials/store.py:199`
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- the format string names the field `token_hash`, never a credential: the value logged is `sha256(token).hexdigest()` (maistro.interactions.store.token_digest), which is one-way and is the same digest the settlement record stores. Same reviewed-sink convention as `maistro/credentials/store.py:199`
     logger.info(
         "interaction settled invite_id=%s settlement_id=%s token_hash=%s",
         settlement.invite_id,
