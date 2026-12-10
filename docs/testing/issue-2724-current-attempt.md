@@ -1,4 +1,86 @@
-# Issue #2724 — production certification still BLOCKED
+# Issue #2724 — partial race repair; production certification still unmet
+
+## Bounded production repair — `74cd849000` (job `b6702359bf5e49f5b3ca8f5ae980125f`)
+
+**Verdict: NEEDS-REPAIR. Not production certification or integration approval.**
+
+Tested implementation SHA: `74cd849000db8224b752dcbbabaaf03d074c65f4`.
+Starting SHA: `c8c0e49697d7f237d68bdf812712a3849a5dd4c2`.
+All prior work was clean and preserved; no driver `check-*.log` files existed.
+The supplied prior result was read, not assumed true. No GitHub mutation,
+ledger/grant edit, new authority or develop merge was performed.
+
+Prior cycles repeatedly re-verified gaps without repairing production behavior.
+This round instead reproduced the smallest actionable failure before editing:
+eight concurrent HTTP offers produced **eight settlements for a one-use invite**.
+The existing `record_use` primitive now conditionally consumes only ACTIVE,
+unexhausted invites; a lost race becomes the gateway's uniform refusal. Delayed
+`mark_settled` cannot overwrite a winning revocation. This stays within the
+existing invite store/gateway authority, not a new authorization or execution
+path. Accepted ADR-081226-a66b and ADR-082526-237d retain canonical lifecycle
+ownership; ADR-120826-b7f4 is Proposed, not accepted.
+
+Changed implementation/test files:
+- `packages/maistro-core/src/maistro/interactions/store.py`
+- `packages/maistro-core/src/maistro/interactions/gateway.py`
+- `packages/maistro-core/tests/interactions/test_gateway_2719.py` (+8 cases)
+- `tests/test_external_interaction_production_vectors_2724.py` (+1 case;
+  promote the reproduced race requirement to an ordinary regression)
+- `docs/testing/inventory-notes/2724-a10-guarded-invite-consumption.md`
+
+### Executed evidence
+
+All Python commands used `uv run`, with long timeouts. Logs are retained in
+job `b6702359bf5e49f5b3ca8f5ae980125f` (outside the repository).
+
+| Command / log | Outcome |
+| --- | --- |
+| Starting-HEAD `pytest tests/test_external_interaction_production_vectors_2724.py -k suspending --runxfail -q` (`race-before.log`) | **1 failed**: eight settlements for one use |
+| Current ten guarded-consumption cases with the exact starting-HEAD `record_use`/`mark_settled` methods loaded in-process (`guard-mutation.log`; no source restoration) | **10 failed**, proving regression sensitivity |
+| Core interactions + server gateway + HTTP vectors (`targeted.log`) | **111 passed / 3 xfailed** |
+| At `74cd849000`: four-file certification/CI contract pack (`certification-pack-74cd849000.log`) | **323 passed / 3 xfailed** |
+| At `74cd849000`: core durable HITL, capability HITL, human verdict, interactions, server gateway, PG settlement/branch packs (`hitl-pg-74cd849000.log`) | **1171 passed / 5 xfailed / 0 skipped**, real PostgreSQL |
+| At `74cd849000`: `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction' -x -q` | **169 passed / 5250 deselected** |
+| At `74cd849000`: HTTP vectors `--runxfail` (`vectors-strict-74cd849000.log`) | **3 failed / 31 passed**: reconstruction loss, copied-header impersonation `[reveal]` and `[settlement]`; repaired race passes |
+| At `74cd849000`: PG human-branch requirements `--runxfail` (`pg-strict-74cd849000.log`) | **1 failed / 1 passed**: independent multi-hop successors complete only after the human answers |
+| At `74cd849000`: `python scripts/check-external-interaction-certification.py --json --gate` | **exit 1**, `admissible=true`, `certified=false`; default CI preflight exits 0, not a certification claim |
+| `ruff check .`; `ruff format --check .` (also rerun at committed SHA) | pass; 7986 files formatted |
+| `mypy --strict packages/maistro-core/src/maistro/interactions` at `74cd849000` | pass, five source files |
+| CI-exact radon and Vulture scans against `47fe63e702418cf271e00f80511f27ace619173c` | pass, no identity/debt changes |
+| Suite inventory; doc links; backlog consistency; merge markers; test duplicates; contract markers | pass; inventory initially rejected a trailing slash in the new core suite key, corrected to the existing recipe; 21 suites match |
+
+PG used the existing `maistro-test-2721-pg` at port 5434 through
+`MAISTRO_TEST_PG_DSN` (plain PostgreSQL URL); no infrastructure configuration
+was changed. Earlier DSNless HITL execution was **1082 passed / 76 skipped /
+4 xfailed**; the committed-SHA PG run above executed those formerly skipped legs.
+The unchanged legacy xfails are not treated as passing acceptance evidence.
+
+### Acceptance disposition at the implementation SHA
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1 no account, branches, restart/replay/race, revoked/forwarded safety | Local no-session/replay/revoked and guarded-budget cases pass. Forwarded-token copied-contact impersonation and invite reconstruction **fail strict**; PG independent multi-hop branch **fails strict**. Deployed no-account verified lifecycle, restart and cross-replica invitation consumption remain **UNVERIFIED**. |
+| AC2 cross-tenant, weak factor, payload change, wrong identity, scanner, malicious inputs, cancellation | Local tenant/interaction binding, wrong-header identity, scanner GET, malicious shape and refusal-state cases pass. Payload-binding checks are **not** exact-payload signing evidence. Verified principal/factor policy, signing and canonical cancellation through the HTTP door remain **UNVERIFIED**. |
+| AC3 preserve internal HITL | Core/server + PG **1171 passed / 5 xfailed / 0 skipped**, Hive **169 passed**. No hosted CI claim. |
+| AC4 exact SHA + CI/UAT | Exact implementation SHA and local commands recorded above. Hosted CI, deployed email, Entra/Google provider environments, signing ceremony and UAT remain **UNVERIFIED**. |
+| DOD production path and canonical authority | Existing authority preserved, but strict certification gate still exits 1. This bounded repair is not the complete merged/certifiable lifecycle. |
+
+The remaining gaps were checked in production source: the external API accepts
+self-asserted `X-External-Identity` (`api/interactions.py:352`); startup still wires
+`InMemoryInteractionInviteStore` (`main.py:798`); gateway settlement still records
+an invite audit without calling canonical NodeRun settlement. The Hive external
+principal verifier exists (`services/oauth_login.py:632`) but has no production
+consumer in the external server door. These are repair needs, not evidence that
+another validation-only cycle could certify the issue.
+
+Residual risks: this patch does not provide persistence, an atomic transaction
+across use consumption and settlement audit, or expiry revalidation at the write
+boundary. Persistent backends must implement the strengthened conditional-write
+contract. Next: wire verified principals, durable invitation/settlement and
+canonical continuation through existing seams, fix the independent-branch
+requirement, then execute provider/deployed CI/UAT at its exact candidate SHA.
+Progress: checked=1 issue, done=0 issues (one bounded repair committed), skipped=0,
+errors=1 unresolved acceptance item. No claim or issue closure action was taken.
 
 ## Verifier/writer round — `e1393a8f85` (job `4e180105f657480a8e297ea743264cc3`) — independent re-verification, hold unchanged
 
