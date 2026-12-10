@@ -1,5 +1,38 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on identity door and canonical continuation
 
+## Verify round — independent re-execution at `a272b7270d` (job `2db0ed4b9577419d9bc2d752017eb150`) — digest repair verified, hold unchanged
+
+The repair job dispatched on this head (`46d3036fafda4cf592646b0c782744dc`) exited nonzero
+before executing any check (`result.json`: `agent_exit: 1`, `checks: []`, ~1 s), so this
+round independently re-executed the digest-at-rest repair's battery at
+`a272b7270d088c211cbad794471a13795d25875e` (worktree clean before docs) on a fresh scratch
+pg18 database `maistro_verify_2724_a272b727` (dedicated lane role; alembic chain confirmed
+`077` by SQL; `information_schema` shows the committed `interaction_invites` row carries
+**only `token_hash text NOT NULL`** — no raw token column). Reproduced: vectors **31 passed /
+3 xfailed**; vectors `--runxfail` **3 failed / 31 passed** — exactly the reconstruction probe
+plus the impersonation probes `[reveal]`+`[settlement]`; driver CI argv pack (now including
+the server composition file) **82 passed / 1 xfailed** (+2 = the TokenDigestAtRest nodes);
+pg invite store **17 passed**; certification+gateway **184 passed**; ci-quality split
+**145 passed**; migration pins on real PG **13 passed**; settlement replicas **12 passed**;
+human pause reasons **21 passed**; hive HITL filter **169 passed** (AC3);
+multi-hop requirement `--runxfail` on real PG **1 failed / 1 passed** with
+`_IndependentBranchBlocked: ['independent-2', 'independent-3']` at
+`packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py:653` (A8 #2721);
+certification gate `--json --gate` exit 0 **ADMISSIBLE landed=9/9 `certified=false`** at sha
+`a272b7270d…`; ruff check/format clean (7997 files); CI-exact vulture **1196 = 1196** base
+`47fe63e702` → candidate `a272b7270d` exit 0; suite inventories ok ×3; mypy interactions
+clean. Both wiring gaps re-derived from source (self-asserted `X-External-Identity` door at
+`packages/maistro-server/src/maistro_server/api/interactions.py:353,361,391,404`; zero
+production callers of `authenticate_external_principal` and `settle_interaction`). The
+closure-keyword hazard persists in the ancestor messages of
+`74cd849000`/`0ac8059f44`/`f7a85c6ee8`/`d33ea55dd6` (history rewrite prohibited); PR #2751
+stays refs-only and DRAFT, so integration must use a merge commit. Hosted CI at this head
+remains **UNVERIFIED** from the worktree (frozen snapshot: IN_PROGRESS/pending at capture).
+AC1/AC2 stay slice-owned (#2705/#2706/#2712/#2719/#2721 open at the lane base); AC4 unmet.
+Verdict **NEEDS-REPAIR stands** (issue-level); this round is doc-only (this record plus
+[issue-2724-validation-a272b7270d.md](issue-2724-validation-a272b7270d.md)), no code,
+ledger, gate or test-count change, `exit_ready` stays false, claims stay empty.
+
 ## Repair round — digest-at-rest invite store at this working tree (job `4a0e163f67e4464085ce5b8dbf98d663`)
 
 The verifier at 09caafafee (job 07cd137858404f0c84c91e2e3e7bd815) executed
