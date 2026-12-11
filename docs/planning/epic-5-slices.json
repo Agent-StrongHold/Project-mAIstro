@@ -1,0 +1,9 @@
+[
+  {"slug": "m1-ownership-integrity", "title": "Canonical Workspace/Project/Template ownership integrity tails (#12)", "p": "P0"},
+  {"slug": "m1-execution-universe-closeout", "title": "Reopened execution closeout: claim fencing, physical recovery, schedule authority (#13)", "p": "P0"},
+  {"slug": "m1-recovery-event-plane", "title": "Persist-first canonical recovery/event plane as production authority (#16)", "p": "P0"},
+  {"slug": "m1-effect-door-egress-tails", "title": "Effect-door egress tails: Hive chat scope, evaluator egress, ledger ratchets (#15)", "p": "P1"},
+  {"slug": "m1-conductor-run-inspection", "title": "Conductor canonical Run inspection/control and cancel authorization (#1036)", "p": "P1"},
+  {"slug": "m1-product-truthful-execution", "title": "Product surfaces stop fabricating execution: Design, Evolve, retired authorities (#14)", "p": "P1"},
+  {"slug": "m1-strict-closeout-proof", "title": "Strict no-abstention closeout: #459 PG scenarios, #465 sweep, final authority census", "p": "P0"}
+]
