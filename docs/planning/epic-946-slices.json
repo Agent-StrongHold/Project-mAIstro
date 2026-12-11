@@ -1,6 +1,8 @@
 [
-  {"slug": "m9i1-extension-attribution-seams", "title": "Propagate extension attribution through tool, connector, and Agent delegation seams", "p": "P0"},
+  {"slug": "m9i-host-evidence-seam", "title": "Record extension health and usage evidence from the governed Invocation seam", "p": "P0"},
+  {"slug": "m9i-quota-admission-seam", "title": "Enforce extension quotas and rate limits before dispatch at the quota door", "p": "P0"},
   {"slug": "m9i3-extension-health-postgres-durability", "title": "Durable PostgreSQL extension health store with truthful backend selection", "p": "P1"},
-  {"slug": "m9i-epic-closeout-proof", "title": "Epic closeout proof: composed attribution, metering, health acceptance", "p": "P1"},
-  {"slug": "m9i2-extension-metering-postgres-parity", "title": "PostgreSQL backend parity for extension metering and quota enforcement", "p": "P2"}
+  {"slug": "m9i-attribution-remaining-hops", "title": "Host-stamped attribution on A2A delegation and connector run seams", "p": "P2"},
+  {"slug": "m9i2-extension-metering-postgres-parity", "title": "PostgreSQL backend parity for extension metering and quota enforcement", "p": "P2"},
+  {"slug": "m9i-epic-closeout-proof", "title": "Epic closeout proof: composed attribution, metering, health acceptance", "p": "P1"}
 ]
