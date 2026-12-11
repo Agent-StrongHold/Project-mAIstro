@@ -1,0 +1,9 @@
+[
+  {"slug":"epic-18-supported-backend-policy","title":"Prove supported backend and effective policy configuration","p":"P0"},
+  {"slug":"epic-18-consumer-convergence","title":"Converge reachable code execution on one sandbox authority","p":"P0"},
+  {"slug":"epic-18-network-credentials-test-tools","title":"Verify default-deny network credentials and Builder test tools","p":"P0"},
+  {"slug":"epic-18-output-filesystem-boundaries","title":"Prove bounded output and authorized host filesystem access","p":"P0"},
+  {"slug":"epic-18-attempt-fenced-publication","title":"Fence sandbox publication with canonical Attempt authority","p":"P0"},
+  {"slug":"epic-18-live-conformance-lifecycle","title":"Run production-backend conformance and shutdown cleanup","p":"P0"},
+  {"slug":"epic-18-deployment-closeout","title":"Align deployment preflight and reconcile epic acceptance","p":"P1"}
+]
