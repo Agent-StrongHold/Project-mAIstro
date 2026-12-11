@@ -76,7 +76,8 @@ Verified against the tree at `47fe63e7`, not assumed from issue or PR state.
   numeric closure on a nonpositive gap, deleted-after-the-fact sections, and
   a manifest whose metering reports unresolved security violations.
   Published from the cycle at `cycle.py:471-512`, one directory per
-  evaluation, verified before write, never overwriting an earlier run.
+  evaluation *within an instance* (the cross-instance case is gap 7),
+  verified before write.
 - **Second-domain ARC-AGI adapter.**
   `packages/maistro-evolve/src/maistro_evolve/benchmarks/arc_agi.py` grades
   the official ARC-AGI *grid task format* by exact structural match (the
@@ -121,8 +122,10 @@ Each gap below was confirmed by reading the tree at `47fe63e7`.
    canonical adapter exists and is real: the `harness_runner` capability slot
    (SPEC-208 / ADR-101) with the `HarnessRunner` protocol
    (`packages/maistro-core/src/maistro/capabilities/slots/harness_runner.py:41`,
-   `start_session(agent_spec, *, workdir)` at `:44`), shipped providers
-   (`pi`, `openclaw`, `opencode`, `codex_app_server`, `subprocess_harness`),
+   `start_session(agent_spec, *, workdir)` at `:44`), four registered providers
+   (`pi`, `openclaw`, `opencode`, `codex_app_server`), each a
+   `SubprocessHarnessRunner` (`capabilities/providers/subprocess_harness.py:87`)
+   subclass,
    `resolve_harness_runner(registry, *, scan_message, allow_action) ->
    GuardedHarnessRunner | Unavailable` (`capabilities/slots/harness.py:148`)
    — whose docstring is explicit that "a resolved provider is always returned
@@ -159,7 +162,9 @@ Each gap below was confirmed by reading the tree at `47fe63e7`.
    `benchmarks/third_party/arc_agi/tasks`, which does not exist — that
    directory holds only `README.md`. So `available()` (`:92-102`) returns
    `(False, "corpus not vendored at … ")`, the `real` harness never registers
-   `arc_agi`, and the adapter is exercised only by its 38 unit tests. The
+   `arc_agi`, and the adapter is exercised only by its 41 collected tests in
+   `tests/test_arc_agi_benchmark.py` (the #2528 inventory note recorded 38
+   before its repair rounds). The
    README also requires the corpus **provenance** (source URL, version,
    download date, licence review) to be recorded in it; none is. Separately,
    ARC-AGI-3 is *agentic/interactive* while the landed adapter grades static
@@ -181,23 +186,39 @@ Each gap below was confirmed by reading the tree at `47fe63e7`.
    point of the exercise ("a manifest of only the successes is curation, not
    evidence") is always empty in production.
 5. **Fresh-workspace controls do not exist.** A tree-wide grep for
-   `fresh.workspace|fresh_workspace|FRESH_WORKSPACE` returns no code at all —
-   only the two lines in
-   `docs/testing/inventory-notes/104-m4g-external-harness-evidence.md` that
-   list it as remaining scope. No evaluation arm proves that a sample ran in
-   a workspace uncontaminated by earlier samples, and no control measures the
-   difference.
-6. **Two DEAD-END adapters are unresolved against the epic.**
-   `benchmarks/osworld.py:28` still raises `NotImplementedError` (deliberately
-   unregistered — there is no honest way to score a desktop-OS benchmark
-   without a VM, and the previous implementation scored a *description* of
-   clicks), and the vendored IFEval instruction stubs still raise at
-   `benchmarks/third_party/ifeval/instructions.py:114,117,120,123`. #2651 was
-   closed as `[DEAD-END]` naming both, and it explicitly ties them to this
-   epic ("M4's evidence loop (#21/#104 external harness benchmarks) needs
-   real benchmark implementations … or mark explicitly deferred with owner
-   ruling"). The owner ruling is not recorded anywhere in the tree.
-7. **Evidence run identity collides across instances.** `cycle.py:505` builds
+   `fresh.workspace|fresh_workspace|FRESH_WORKSPACE` finds no identifier,
+   function, flag or config: the only remaining-scope mentions are the two
+   lines in
+   `docs/testing/inventory-notes/104-m4g-external-harness-evidence.md`
+   (`:147`, `:265`), and the remaining hits are prose docstrings/comments
+   about an empty workspace *entity*, unrelated to per-sample evaluation
+   isolation (`formal/models/test_execution_lifecycle_state.py:451`,
+   `packages/hive-conductor/backend/tests/test_evolve_domain_store.py:313`,
+   `packages/maistro-core/tests/events/test_container_pg_durable_events.py:189`).
+   No evaluation arm proves that a sample ran in a workspace uncontaminated
+   by earlier samples, and no control measures the difference.
+6. **The deferred external benchmark has no disposition recorded against
+   this epic.** `benchmarks/osworld.py:28` raises `NotImplementedError` by
+   design, and that deferral *is* recorded in the tree: the module's own
+   rationale cites SPEC-202 §3; `docs/specs/SPEC-202-evolve-fitness-fidelity.md`
+   rows `:73` and `:159` record it as unregistered until desktop-VM
+   infrastructure exists; `docs/issue-2628-dead-ends-inventory.md` (row 8)
+   classes it `DORMANT-MARKED`; and `tests/benchmarks/test_osworld.py` pins
+   it. The IFEval half of #2651 is **not** a gap: the raising lines at
+   `benchmarks/third_party/ifeval/instructions.py:114,117,120,123` are the
+   vendored `Instruction` *abstract base*, every registered family overrides
+   all four methods, `tests/benchmarks/test_ifeval_registry_contract.py` pins
+   that no registered family is a dead end, and #2651 was closed 2026-12-03
+   as "Implemented and merged — reconciled close" (PR #2655). What no
+   document records is the epic-level answer to #2651's own question — it
+   ties these adapters to this epic ("M4's evidence loop (#21/#104 external
+   harness benchmarks) needs real benchmark implementations … or mark
+   explicitly deferred with owner ruling") — i.e. whether OSWorld is inside
+   #104's "external tasks" or deferred from it. An epic that publishes an
+   evidence set must say which named external benchmarks it deliberately did
+   not run; that is a closeout-record item (Slice 7), not code.
+7. **Evidence run identity collides across instances.** `cycle.py:505-506`
+   builds
    `f"{genome.id}-cycle-{self._cycle_count}-eval-{self._evaluation_seq}"`;
    the ordinal fixes the *within-instance* collision (first eval vs #854
    reconfirmation) but restarts per `EvolutionCycle`, so two fresh instances
@@ -399,25 +420,29 @@ published artifact that is currently always empty.
 3. A producer cannot silently drop a refusal it observed — an observed-but-
    unpublished refusal fails verification.
 
-### Slice 6 — `m4g-evidence-identity-and-disposition` (P2) — independent
+### Slice 6 — `m4g-evidence-run-identity` (P2) — independent
 
-**Why:** two recorded truthfulness defects that do not need the other slices:
-evidence identity can collide across instances, and two DEAD-END adapters have
-no owner ruling. Both are exactly the class of thing that makes published
-evidence untrustworthy.
+**Why:** a recorded truthfulness defect that needs none of the other slices:
+evidence identity can collide across `EvolutionCycle` instances (gap 7). The
+inventory note already carries it as a standing limitation; a published
+artifact whose directory can be silently replaced by another instance's run
+is exactly the class of thing that makes evidence untrustworthy.
 
 **Scope**
 
 - Make the evidence run identity collision-free across `EvolutionCycle`
   instances (content-addressed or instance-namespaced), preserving the
   one-evaluation-one-identity property the `-eval-N` ordinal already
-  established and the never-overwrite guarantee.
-- Record the #2651 owner ruling for `osworld.py` and the vendored IFEval
-  instruction stubs against this epic: implement behind the Slice-1 seam, or
-  explicitly defer with a named owner and a reason in the tree. Either
-  disposition is acceptable; an unrecorded one is not.
-- Keep the honesty posture: a deferred adapter stays unregistered and raising,
-  never proxy-scored.
+  established (`cycle.py:501-506`) and the never-overwrite guarantee.
+- Bind the identity to the artifact: `publish_evidence_manifest`
+  (`evidence_manifest.py:601`) currently `os.replace`s into
+  `<evidence_dir>/<run_id>/manifest.json` after `mkdir(exist_ok=True)`, and
+  the manifest checksum already covers `run_id` (`:357-361`, `:403-413`) — so
+  a reader can detect an edited run id but not a manifest parked in another
+  run's directory. Close that with the same checksum machinery; no new
+  artifact format.
+- No change to the published schema otherwise: existing manifests must still
+  verify through `load_evidence_manifest`.
 
 **Acceptance** (verifiable against the tree)
 
@@ -425,9 +450,10 @@ evidence untrustworthy.
    cycle count write two distinct manifest directories and neither manifest is
    lost — a deterministic structural test, not a timing assertion.
 2. Existing within-instance behaviour (first eval vs #854 reconfirmation get
-   distinct identities) is unchanged.
-3. A recorded disposition exists in the tree for both DEAD-END items, naming
-   implement-or-defer, the owner, and the reason.
+   distinct identities, pinned by `tests/test_cycle.py`) is unchanged.
+3. A manifest read back from a directory whose name is not its recorded
+   `run_id` is detected on load, and a manifest published before the change
+   still verifies.
 
 ### Slice 7 — `m4g-epic-closeout-published-evidence` (P1) — depends on Slices 1–6
 
@@ -453,7 +479,9 @@ results to publish.
   matched comparisons, correctness-first/two-stage fitness, fresh-workspace
   controls, metered cost/security tax/RHAE, public trace/manifest/refused-diff
   artifacts) to a named proof step, with anything uncovered recorded as
-  residual rather than absorbed.
+  residual rather than absorbed — including the epic-level disposition of the
+  deferred external benchmark (`osworld`, SPEC-202 §3; gap 6), which the
+  closeout must name as deliberately not run rather than leave implicit.
 - Feed nothing into M4 fitness/promotion that the composed proof does not
   cover; the epic's ordering ("before results are published or fed into M4
   fitness/promotion") is a gate, not a preference.
@@ -467,7 +495,8 @@ results to publish.
    accepted, every mutant killed, and the report reaches the published
    manifest.
 3. Every epic scope bullet maps to a named proof step or an explicitly
-   recorded residual — no bullet is silently dropped.
+   recorded residual — no bullet is silently dropped — and the deferred
+   `osworld` adapter (gap 6) is named in that record with its owner.
 4. No score produced by this epic enters fitness or promotion without its
    conformance and provenance attached; a promotion attempt on an
    unprovenanced score is refused.
