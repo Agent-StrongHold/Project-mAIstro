@@ -15,6 +15,13 @@ differs from that head only by three `docs/planning/**` commits — no product
 divergence). Every file/issue cited below was resolved on this tree or in the
 snapshot, not assumed.
 
+Re-verified 2026-12-11 against the fresh dispatch re-snapshot (captured
+2026-12-11T14:42Z, 81 sources) at implementing head `a8cb7f8760` (develop base
+`444e6f4a5d`): all child/sub-issue states unchanged (#62 and #2310 still the
+only opens), every code anchor below re-read at that head, and the nine
+develop-ahead commits (`3d56461f..444e6f4a`) touch only `docs/planning/**` and
+attempt retros — no product-code drift.
+
 Direct children of #16 and their state at snapshot:
 
 | Child | State | Note |
@@ -118,6 +125,10 @@ Scope:
   frontier/checkpoint, terminal-continuation mirroring, successful-Attempt
   persistence, early-resume) and the crash between Attempt-terminal and
   logical Run writes.
+- Respect #232's internal staging: R1 is READY now, but R4 is marked
+  DEPENDENCY_BLOCKED until R2 (core design review) and R3 (#1621 activation
+  lane) integrate — this slice inherits that sequencing rather than jumping
+  the queue.
 - Prove the settled invariants (ADR-082526-b36a / ADR-082826-08f0 /
   ADR-083026-6e2a): lapsed ownership reclaims CANCELLED + reconciles
   RECOVERED, parks WAITING per the legal parking table, no error-text
