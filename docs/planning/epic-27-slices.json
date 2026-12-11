@@ -1,0 +1,8 @@
+[
+  {"slug": "turing-canonical-goal-persistence", "title": "Turing cognitive persistence on the canonical Goal/root-Agent model with verified temporal self-context", "p": "P0"},
+  {"slug": "turing-canonical-event-sensing", "title": "Turing senses canonical Events through authorized subscription with no owned bus", "p": "P1"},
+  {"slug": "turing-governed-capability-egress", "title": "Turing model/tool actions route through governed Capability/Binding/Invocation egress", "p": "P1"},
+  {"slug": "turing-endogenous-task-proposals", "title": "Endogenous task proposals as ordinary authorized work through the M3 control plane", "p": "P2"},
+  {"slug": "turing-activation-budget-sandbox-controls", "title": "Explicit operator activation, budget, sandbox and reversibility envelope for Turing", "p": "P1"},
+  {"slug": "turing-gate-c-acceptance-certification", "title": "Gate C certification: bounded optional extension with no second runtime", "p": "P2"}
+]
