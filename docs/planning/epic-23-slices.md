@@ -5,14 +5,18 @@ Epic: [#23](https://github.com/Agent-StrongHold/Project-mAIstro/issues/23) —
 (milestone M4, priority P2, area evolve, epic label `epic:M4-C`, parent
 initiative #450, tracker #8).
 
-Status: plan, revision 2 (dispatch lane `auto-23-23-decomposition`). Revision 1
-was written at base `47fe63e702`; this revision re-executes every code-state
-claim below against this lane's exact starting head `09171ff01c` and records
-the evidence in [Re-verification at `09171ff01c`](#re-verification-at-09171ff01c-revision-2).
-No product code in a cited path changed between `47fe63e702`, `09171ff01c`, and
-the develop base `358e845776` (the intervening develop commits are other epics'
-`docs(planning)` files), so line references below are valid at all three.
-Slice slugs, titles, and priorities are unchanged from revision 1.
+Status: plan, revision 3 (dispatch lane `auto-23-23-decomposition`). Revision 1
+was written at base `47fe63e702`; revision 2 re-executed every code-state claim
+below against `09171ff01c` (see
+[Re-verification at `09171ff01c`](#re-verification-at-09171ff01c-revision-2));
+revision 3 resolves the preserved develop-sync conflict, merges develop tips
+`358e845776` and `d24d159c8b` (branch tip `4ef26366e5`), and re-executes the
+evidence at the synced head. No product code in a cited path changed between
+`47fe63e702`, `09171ff01c`, `358e845776`, `d24d159c8b`, and `4ef26366e5` (the
+intervening develop commits are other epics' `docs(planning)` files and lane
+retros; `git diff --name-status 1e247d0180 4ef26366e5 -- packages/ scripts/`
+is empty), so line references below are valid at all five. Slice slugs, titles,
+and priorities are unchanged from revision 1.
 
 This plan was produced at base `47fe63e702` by reading the epic, its two
 direct children (#384, #853 — both closed), the merged M4-C WIP PR #1739
@@ -383,3 +387,28 @@ revision 1. Evidence, as run:
 - **Contract gates.** `scripts/check-doc-links.py` → 3974 files, 0 broken
   links. `epic-23-slices.json`: 7 items, exact key set, kebab slugs, `p` ∈
   P0–P3, slugs and priorities identical to the `### Slice N` headings.
+
+### Revision 3 — re-verification at the synced head `4ef26366e5` (develop `d24d159c8b`)
+
+- **Develop sync.** The worktree carried an in-progress merge of `358e845776`
+  with an `ATTEMPT-RETRO.md` both-added conflict (vs the L905 lane's retro
+  merged to develop in `98ed831603`). Resolved to this lane's retro, merge
+  committed (`26ad62c919`), then `origin/develop` `d24d159c8b` merged
+  (`4ef26366e5`; brings epic-880 slices and the epic-948 revision-2 plan).
+- **Zero cited-code drift.** `git diff --name-status 1e247d0180 4ef26366e5 --
+  packages/ scripts/` is empty; the full diff vs develop tip is exactly this
+  plan, its JSON, and the lane retro. Spot-checked at the tip: `fitness.py:126`
+  (`if score < threshold:`), `diversity.py:73` (`def population_diversity`),
+  `archive.py:414` (`def branch`), `cycle.py:572` (ledger write before the
+  `:588` raise), zero `novelty` hits and zero `.branch(` production callers.
+- **NaN gate re-executed live at `4ef26366e5`.**
+  `_external_gate_failures({"proxy_ifeval": ...})`: `0.9` → `[]` (pass); `NaN`
+  → `[]` (**pass**); `+inf` → `[]` (**pass**); `-inf` → fails (`score -inf
+  below gate 0.25`); `0.0` → fails. Slice 1's premise still holds at this head.
+- **Gates re-run at `4ef26366e5`.** `check-doc-links.py` exit 0 (0 broken);
+  `check-backlog-consistency.py` exit 0 (167 items); `ruff check .` exit 0;
+  `ruff format --check .` exit 0 (7932 files); `pytest
+  packages/maistro-evolve/tests/test_fitness_ownership.py
+  packages/maistro-evolve/tests/test_cycle.py -q` → 56 passed. JSON contract
+  re-validated: 7 items, exact `{slug,title,p}` keys, kebab slugs, P0–P3,
+  slugs/priorities identical to the md headings.

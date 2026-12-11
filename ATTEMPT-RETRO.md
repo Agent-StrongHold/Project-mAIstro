@@ -1,43 +1,50 @@
 ## What I tried
-- Attempt 5 on lane L23 (epic #23 decomposition), starting head `09171ff01c`. Both deliverables
-  were already committed (`18f7428611`); the tree was clean, so this round was re-verification,
-  not re-authoring. Prior attempts died on infra/output-contract, never on content.
-- Re-executed every code-state claim in `docs/planning/epic-23-slices.md` against the real tree:
-  ran production `passes_hard_gate` with NaN/+inf/-inf/0.0 scores; grepped callers of
-  `population_diversity`, `.branch(`, `emergency_spawn(`; read `cycle.py`, `fitness.py`,
-  `local_loop.py`; checked ADR/SPEC status; pulled PR #1739 Codex findings from
-  `dispatch-context.json`.
-- Ran gates with CI args: `scripts/check-doc-links.py`, `scripts/check-backlog-consistency.py`,
-  `uv run ruff check .`, `uv run ruff format --check .`, `pytest test_fitness_ownership.py
-  test_cycle.py` (56 passed).
-- Edited only `docs/planning/epic-23-slices.md` (revision 2): fixed 3 factual errors, added an
-  omitted unfixed Codex finding to Slice 1, added explicit `Depends on:` lines, added a
-  re-verification evidence section. JSON untouched (slugs/priorities unchanged).
+- Attempt 6 on lane L23 (epic #23 decomposition), starting head `1e247d0180` with a
+  preserved develop-sync conflict (in-progress merge of `358e845776`, `ATTEMPT-RETRO.md`
+  both-added). Both deliverables existed from prior attempts; this round resolved the sync
+  and re-verified, per the running consensus to build on prior work.
+- Resolved the preserved conflict to this lane's retro (develop-side L905 retro stays in
+  history at `98ed831603`; precedent `d24d159c8b`), committed merge `26ad62c919`, then
+  merged `origin/develop` `d24d159c8b` (conflict on `ATTEMPT-RETRO.md` again, resolved
+  same way) → tip `4ef26366e5`, tree clean.
+- Re-verified the plan against the synced head: `git diff --name-status 1e247d0180
+  4ef26366e5 -- packages/ scripts/` empty; spot-checked `fitness.py:126`,
+  `diversity.py:73`, `archive.py:414`, `cycle.py:572/:588`; zero `novelty`/`.branch(`
+  production hits; live `_external_gate_failures` repro (`NaN`/`+inf` pass, `-inf`/`0.0`
+  fail) at the tip.
+- Ran gates: `check-doc-links.py` (0 broken), `check-backlog-consistency.py` (167 items),
+  `ruff check .`, `ruff format --check .` (7932 files), `pytest test_fitness_ownership.py
+  test_cycle.py -q` (56 passed). Re-validated `epic-23-slices.json` (7 items, exact
+  `{slug,title,p}` keys, kebab slugs, P0–P3, matches md headings).
+- Edited only `docs/planning/epic-23-slices.md` (revision 3: status line + a
+  "Revision 3" re-verification block) and this retro. JSON untouched — slugs and
+  priorities unchanged, so backlog seeding from earlier rounds remains valid.
 
 ## What worked
-- JSON contract check passed: 7 items, exact `{slug,title,p}` keys, kebab slugs, p ∈ P0–P3.
-- Live repro proves the P0 premise: `NaN` and `+inf` scores return `passes_hard_gate=True`
-  with zero failures (`fitness.py:126`), while `-inf`/`0.0` fail — Slice 1 is real, not guessed.
-- Branch diff vs merge-base `47fe63e702` is only the two docs + this retro; develop's 8 newer
-  commits touch no cited code, so line refs hold at `358e845776` too.
-- House-style match: sibling plans on develop (e.g. `epic-942-slices.md`) use a revision
-  status line + "Re-verification at `<head>`" section; this revision follows it.
+- The merge-conflict block was resolvable exactly per lane precedent; both merges committed
+  non-destructively, nothing reset or discarded.
+- All cited line refs survive the develop sync verbatim — the 10 develop commits since
+  `1e247d0180` touch only `docs/planning/*` and lane retros, zero product code.
+- The live gate repro re-proved Slice 1's P0 premise at the new tip (`NaN` score → `[]`
+  failures → passes the hard gate).
+- Branch diff vs `origin/develop` is exactly `ATTEMPT-RETRO.md` + the two `epic-23-slices.*`
+  docs — the lane's "no product code" contract holds.
 
 ## What didn't
-- Prior attempt's exact failure: `ValueError: expected one MAISTRO_RESULT JSON line in final
-  assistant message` — it wrote prose ("**Verdict:** ...") instead of the literal
-  `MAISTRO_RESULT={...}` line. The content was fine; the output contract was violated.
-- Revision 1 inaccuracies found and fixed: "21 tests" (actually 28 functions / 30 collected);
-  "line ~130" (actually `fitness.py:126`); "`local_loop.py` calls `emergency_spawn`" (it never
-  does — `rsi_local_emergency_spawn` at `local_loop.py:1785` is a servability fallback, so the
-  RSI host has no anti-collapse path at all).
-- Omission fixed: Codex P2 "Preserve the trusted ledger record when drift is rejected" is still
-  unfixed (`cycle.py:572` writes the ledger before the raise at `:588`); added to Slice 1.
+- `uv run python -c "import maistro_evolve"` fails with `ModuleNotFoundError` from the repo
+  root (workspace package not on root sys.path); fixed by running with
+  `PYTHONPATH=packages/maistro-evolve/src` — pytest resolves it via workspace config.
+- No `check-*.log` driver files exist in the job dir (verified: none), so driver-side
+  deterministic checks were UNVERIFIED; every gate was executed directly instead.
+- Nothing else blocked; no content-level problem found in the deliverables this round.
 
 ## What might work next
-- Supervisor: validate `epic-23-slices.json` and seed the 7 slices; owner reviews the docs PR.
-  Emitting the final line as literal `MAISTRO_RESULT={...}` (no fences, nothing after) is the
-  only thing that blocked four prior attempts — verify it before ending the run.
-- Implementers: start with Slice 1 (`finite-scores-fail-closed`, P0) — now 4 scope items incl.
-  the ledger-retry guard; then Slice 3's shared fixtures before Slices 4–6.
-- When implementing Slice 5, note the RSI host needs a diversity path built from scratch.
+- Supervisor: validate `docs/planning/epic-23-slices.json` (7 slices, unchanged since
+  revision 1) and seed the slices; owner reviews the docs PR. The final-line output contract
+  (`MAISTRO_RESULT={...}` literal, nothing after) is what killed attempts 1–4 — it is
+  honored here.
+- Implementers: start with Slice 1 (`finite-scores-fail-closed`, P0) — the NaN/inf gate
+  bypass is live-reproducible at this head in one command; then Slice 3's shared fixtures
+  before Slices 4–6.
+- When implementing Slice 5, note the RSI host needs a diversity path built from scratch
+  (`rsi_local_emergency_spawn` is a servability fallback, not a diversity mechanism).
