@@ -1,17 +1,21 @@
 ## What I tried
-- Read the full issue #944 context, dispatch-context.json, and existing deliverables `docs/planning/epic-944-slices.md` and `docs/planning/epic-944-slices.json` already present at HEAD (commit 6d22c97100, PR #2577).
-- Inspected the epic: [EPIC M9-G] Enforce extension isolation, permissions, tenancy, and policy governance, with 4 closed child issues #969-#972.
-- Ground-truthed the slice plan against the tree: 4 slices in dependency order (P1/P1/P2/P1), matching the JSON array exact contract {slug, title, p}.
-- Verified JSON schema: 4 items, exact keys {slug, title, p}, p in {P0..P3}. MD has required sections: epic header, child issues, slices with dependency order, per-slice scope+acceptance, evidence basis, residual gaps, non-goals.
+- Froze #944 scope at 76aeb9d641; preserved incoming merge changes in ../incoming-944.patch and ../incoming-944-index.patch.
+- Read AGENTS.md, frozen dispatch epic/children #969–#972, existing #944 slice plan, and accepted ADRs 104, 093, 081226-6e34, 081226-6b46, 082426-6201.
+- Resolved the inherited add/add retrospective conflict; preserved incoming #2703/#905/#911 planning files unchanged. Both prior retrospective versions remain in the salvage patch and merge parents.
+- Continue the already-committed four-slice plan rather than reimplement the epic; no product/test/ledger changes.
 
 ## What worked
-- Both required deliverables exist and satisfy the stated contract (4-item JSON array with exact {slug,title,p}; human-readable md with 4 slices, dependency order, per-slice scope+acceptance, evidence basis, residual gaps, non-goals).
-- No product code changes needed — the only diff is the two planning docs, as required by the lane special deliverable.
-- Grounding checks: slice titles and priorities map directly to the 4 residual-gap claims (governance admission wiring, delegation escalation guard, security evidence seam, epic closeout proof).
+- Existing JSON has four slices with exact slug/title/p fields; existing Markdown supplies scopes and acceptance.
+- Read production dispatch in extensions/tool_skill/execution.py: credential routing checks a handler declaration, with no governance service admission call at that seam.
+- Frozen dispatch evidence and progress notes saved in the assigned job directory (944-frozen-evidence.json, 944-work-notes.md).
 
 ## What didn't
-- No new decomposition authored because the deliverable was already committed at HEAD (6d22c97100). This attempt's scope is strictly the two planning doc files per lane instructions; no product code changes or pytest/ruff runs were performed since the scope is docs-only.
+- Initial git status: "both added:      ATTEMPT-RETRO.md"; an inherited merge was unfinished, with six unrelated planning files already staged.
+- No check-*.log files were supplied in this job directory; earlier verification claims require fresh execution.
+- Prior job result reports: "Step 5 Preview has been retired. Switch to Step 5 (stepfun/Step-5), its successor at the same price."
+- Existing plan calls bubblewrap the minimum real tier without the ADR-093 autonomous floor and contradicts its independent Slice 2 dependency. These need focused planning corrections.
 
 ## What might work next
-- Owner reviews the slice plan; supervisor validates `docs/planning/epic-944-slices.json` and seeds the 4 slices into the backlog.
-- Implementation could start at `m9g-governance-admission-wiring` (P1) per the dependency order in the md; keep each slice as a focused PR proving the named acceptance.
+- Refresh only #944 planning evidence, explicitly reconcile ADR-093 isolation floors, and map every epic acceptance bullet to a slice proof.
+- Execute JSON/Markdown contract checks, relevant documentation gates and focused existing extension tests; record actual outcomes before final handoff.
+- Supervisor seeds slices only after owner review; no GitHub mutations or product implementation belong in this lane.
