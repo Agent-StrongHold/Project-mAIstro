@@ -5,12 +5,13 @@ Epic: [#452](https://github.com/Agent-StrongHold/Project-mAIstro/issues/452) —
 earlier milestones" (milestone M6, priority P2, area foundation; milestone
 tracker #415, parent program #453).
 
-This plan was produced at base `47fe63e702` by reading the epic, its 41
-comments/timeline, all declared direct deferred children captured in the
-dispatch context (2026-12-11), and the reachable code at that head. It does
-not re-open any closed child's scope; it decomposes the **epic's own exit
-contract** — the seven steering checkpoints and the child-chain closure rule —
-into sequenced slices the backlog can carry.
+This plan was produced at base `47fe63e702` and re-verified at develop base
+`321354779f` (product code unchanged between `47fe63e702` and `321354779f`) by
+reading the epic, its 63 comments/timeline, all declared direct deferred
+children captured in the dispatch context (2026-12-11), and the reachable code
+at that head. It does not re-open any closed child's scope; it decomposes the
+**epic's own exit contract** — the seven steering checkpoints and the
+child-chain closure rule — into sequenced slices the backlog can carry.
 
 ## State at the decomposition base (evidence, not assumptions)
 
@@ -61,11 +62,13 @@ Code spot-checks at `47fe63e702` confirm the closures landed:
 
 What actually keeps #452 open:
 
-1. **The epic body is stale.** All 18 child checkboxes and all 7 steering
-   checkpoints render unchecked, while the underlying issues are closed and
-   the code has moved. The closeout audit reopened #452 on 2026-10-24 with
-   the rule "trackers close only when their child chain closes"; the children
-   have since closed, but no re-audit has reconciled the epic record.
+1. **The epic body is stale.** 18 of 19 body child checkboxes (`#441` is
+   checked) and all 7 steering checkpoints render unchecked — and four
+   additional children (`#1115`/`#1116`/`#1117`/`#1333`) are omitted from the
+   body checklist — while every underlying issue is closed and the code has
+   moved. The closeout audit reopened #452 on 2026-10-24 with the rule
+   "trackers close only when their child chain closes"; the children have
+   since closed, but no re-audit has reconciled the epic record.
 2. **Closure labels are not evidence.** Per the verification discipline, each
    child's acceptance contract must be checked against reachable code before
    the epic may claim "no deferred issue still misrepresents a
@@ -226,9 +229,10 @@ close issues; this slice produces the evidence that lets the owner do it.
 Scope:
 
 - map each of the epic's seven steering checkpoints to its evidence: child
-  dispositions (S1), no-second-quota-authority (S2), advisory judge (S3),
-  #1206/#1195 consistency (S4), #863/#860 (S5), #415 closed (dispatch
-  evidence), #415 closure already recorded;
+  dispositions (S1), no deferred issue misrepresenting a security/release/
+  product contract (S1), no-second-quota-authority (S2), advisory judge (S3),
+  #1206/#1195 consistency (S4), #863/#860 (S5), and #415 closed (dispatch
+  evidence);
 - produce the corrected epic-body text: child checkboxes and steering
   checkpoints updated to match reality, stale prose fixed, no acceptance
   language weakened;
