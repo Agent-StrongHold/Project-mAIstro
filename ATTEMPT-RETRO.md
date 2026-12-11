@@ -1,19 +1,25 @@
 ## What I tried
-- Read lane assignment: epic #908 decomposition only; deliverables are `docs/planning/epic-908-slices.md` and `docs/planning/epic-908-slices.json` (no product code).
-- Inspected job dir and prior result artifacts; verified worktree state: HEAD on `auto-908-908-decomposition`, clean status; both deliverable files already present from prior commits.
-- Validated deliverables: confirmed JSON is a 6-item array with exact keys `{slug,title,p}` and P1/P2/P3 values; confirmed md is 273 lines with 6 slices in dependency order, per-slice scope + acceptance criteria.
-- Ran validation: `uv run ruff check .` => "All checks passed!", `uv run ruff format --check .` => "7929 files already formatted", JSON schema assertion OK. No product code diff vs base.
+- Salvaged the six-slice plan at `42056cb79f`; inspected `git log --oneline -20`, `git diff --stat`, repository instructions, frozen dispatch context and prior result artifacts. No GitHub operations.
+- Backed up tracked diff to `../incoming-908.patch`; preserved the pre-existing untracked `MAISTRO_RESULT.json` in the job directory rather than treating its claims as current evidence.
+- Changed only `docs/planning/epic-908-slices.md`, `docs/planning/epic-908-slices.json`, and this mandatory retrospective (the developer-required exception to the two-doc user scope).
+- Kept all six slugs/priorities; added missing failure-pattern family C, explicit A-H accountability, research acceptance requirements and an unambiguous dependency table; shortened JSON titles.
+- Read accepted ADR-057/013/100126-a9c4, proposed self-model ADRs/SPEC-278, production stores/adapter/optimizer and adjacent tests; separated shared promotion decisions from family-owned activation and absent self-write wiring.
+- Ran `uv sync --locked --extra dev`, Ruff lint/format, doc-links, schema/parity/absence/diff assertions, and focused existing pytest suites with long timeouts.
 
 ## What worked
-- Both required deliverables exist and satisfy the stated contract: `docs/planning/epic-908-slices.json` (6 items, exact schema) and `docs/planning/epic-908-slices.md` (6 slices, dependency order, scope + acceptance criteria per slice, covers leaf families A-H with GRADUATE/INCUBATE/REJECT/WATCH closeout).
-- `uv run ruff check .` -> "All checks passed!" (exit 0). `uv run ruff format --check .` -> "7929 files already formatted".
-- JSON schema check passed: `OK 6 items` with only `slug,title,p` keys and valid P-values.
-- No product code diff vs base (`git diff --name-only ... -- '*.py'...` empty).
+- JSON/Markdown checks: six unique kebab-case slugs, exact `slug,title,p` schema, valid priorities, per-slice scope/acceptance/dependencies, eight-family mapping, matching order; absence probes confirmed proposed profile/store/calibration remain unimplemented.
+- `uv run ruff check .`: "All checks passed!"; `uv run ruff format --check .`: "7930 files already formatted"; `uv run python scripts/check-doc-links.py`: "broken relative links: 0".
+- Core exposure/outcome/gauntlet/lifecycle/promotion suites: "205 passed"; failure-context suite: "38 passed"; M8-E calibration harness: "42 passed". These prove substrate behavior, not self-model benefit.
+- No tests or product code added; no inventory delta or ledger edits. Base merge-diff has only the two epic docs plus the pre-existing retrospective.
+- Evidence is in `/home/dev/maistro/jobs/32e20cc4f25146f69c7f90daf11e9ed4/local-*.log` and `implementation-notes.md`.
 
 ## What didn't
-- Prior attempt note claimed "Ruff reports B018 ... on the JSON file" when running `uv run ruff check .`; this could not be reproduced. Actual result: `uv run ruff check .` => "All checks passed!".
-- `ruff format --check` on the two docs files reported 1 file would be reformatted; reformatting was not performed as it would be churn within the two-doc constraint and is not a correctness issue.
+- Prior result reported `"failure_kind": "rate_limited"` with `"insufficient_credits_for_paid_model"`; repeated earlier attempts verified shape without catching missing family C or the activation-authority mismatch.
+- Existing plan claimed "It decomposes the epic's eight leaf families (A–H)" but assigned no experiment to C. Repaired in Slice 2; no cosmetic scanner-driven repair.
+- No `check-*.log` files were supplied in this job directory; ran fresh local validation instead.
+- Existing pytest tooling warns: "The configuration option \"asyncio_default_fixture_loop_scope\" is unset." No test failed; unrelated configuration left unchanged.
 
 ## What might work next
-- If a reviewer wants the JSON ruff-formatted, run `uv run ruff format docs/planning/epic-908-slices.json` and commit that single formatting change (still within the two-doc constraint).
-- Supervisor can validate the JSON and seed the 6 slices into the backlog; owner reviews the PR. No further implementation work is in scope for this lane.
+- Supervisor validates/seeds the six stable slice IDs; owner reviews this decomposition. No issue closure or integration approval is implied.
+- Execute S1's applicable boundary checks and G1-G18 gap matrix, then S2/S3/S5 research; S4 needs S2 priors; S6 records eight separate terminal dispositions.
+- Keep absent self-write invariants blocked until corresponding production APIs and owner-reviewed guardrails land; never claim decision-record tests prove activation wiring.
