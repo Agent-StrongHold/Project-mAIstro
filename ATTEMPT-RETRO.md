@@ -1,22 +1,24 @@
-# ATTEMPT-RETRO — epic #552 decomposition lane (L552)
+# ATTEMPT-RETRO — lane L878, epic decomposition for #878 (develop-sync repair round)
 
 ## What I tried
-- Resolved the preserved develop-sync block in place: completed the in-progress merge of `321354779f` (only conflict: `ATTEMPT-RETRO.md` both-added vs sibling lane L27's retro; resolved to this lane's retro, commit `2510a0445d`), then `git fetch origin` and merged `origin/develop` (`28e0b3ed4f`, declared base), resolving the same `ATTEMPT-RETRO.md` content conflict in place and committing (`ae1d039abf`). No destructive git commands; both resolutions wrote the committed ours-side content back explicitly.
-- Re-derived the epic child set from `/home/dev/maistro/jobs/3d68aac4040d434c9e91df82e3c5f03b/dispatch-context.json` instead of trusting prior receipts: epic body `Child work` lists exactly 20 children {#50, #108, #109, #111, #114, #302-#309, #342, #347, #356, #359, #392, #509, #820}; #50 open, 19 closed — matches the plan's statement.
-- Programmatic manifest checks at the synced head: JSON array of 7, exact {slug,title,p} keys, unique kebab slugs, priorities P0/P0/P1/P1/P1/P1/P2, MD/JSON heading-order + priority parity, all 20 children covered exactly once across slices 1–7, all 4 ADR links and 37 cited evidence paths resolve in-tree — PASS.
-- Verified the plan's five production-behavior claims in code: `routes/rsi.py:197` `require_isolation()`; `rsi_execution_policy.py:269-288` delegates availability to the Docker backend; `rsi_container_dispatch.py:57-73` documents deploying Tier 3 despite ADR-093 (names #509/#552); `canonical_wiring.py:123` `wire_canonical_rsi` accepts separate `state_db`/`backlog_md`; `test_rsi_container_dispatch.py:17` "Docker is never contacted" — all hold.
-- Re-ran gates at the synced head: `uv run ruff check .` (0), `uv run ruff format --check .` (7,936 files), `scripts/check-doc-links.py` (3,982 md files, 0 broken), `scripts/check-backlog-consistency.py` (OK, 167 items); focused pytest: six RSI receipt files 114 passed, Conductor containment+dispatch 113 passed.
+- Found the worktree mid-merge (MERGE_HEAD = declared develop base `28e0b3ed4f`, the lane's assigned base) with the recurring `ATTEMPT-RETRO.md` both-modified conflict (HEAD = my L878 retro, incoming = sibling lane L20's retro, merge base = old tip `321354779f` = lane L27's retro); resolved to my lane's retro per the established per-lane pattern and committed (`eae4ff3731`).
+- `origin/develop` advanced again mid-round (lane L552, PR #2800); merged the new tip `f53fbc9612`, resolving the same root-filename retro conflict to my side, and committed (`34f9467e88`).
+- Proved `git merge-base --is-ancestor origin/develop HEAD` → develop tip is an ancestor; PR #2763's CONFLICTING status is resolved.
+- Verified the net branch diff vs `origin/develop` is exactly `docs/planning/epic-878-slices.md`, `docs/planning/epic-878-slices.json`, `ATTEMPT-RETRO.md`; `git diff origin/develop HEAD -- packages/ scripts/ .github/ pyproject.toml uv.lock alembic/ docs/adr/` is empty (0 lines — no product code).
+- Re-validated `docs/planning/epic-878-slices.json`: 6 items (3–10 allowed), exact `{"slug","title","p"}` keys, unique kebab-case slugs, priorities P1/P1/P2/P2/P2/P3; all 6 slugs present in the MD; MD has Scope + Acceptance criteria per slice and a dependency graph (S1 → S2–S5 parallel → S6).
+- Spot-checked the MD's evidence at the merged head: `docs/research/README.md` disposition table + 8-element contract (README:63), GRADUATE rows #882/#893, INCUBATE rows (#881/#894/#896/#914/#916/#928/#929), `packages/maistro-rsi/tests/test_m8*_research.py`, `formal/`, and `docs/planning/epic-908-slices.md` (Slice 5 reference) all exist; issue #878 title matches the dispatch capture verbatim.
+- Ran CI gates: `uv run ruff check .` (passed), `uv run ruff format --check .` (7937 files clean), `scripts/check-doc-links.py` (0 broken), `scripts/check-backlog-consistency.py` (OK, 167 items), `scripts/check-adr-index.py` (OK), `scripts/verify-monorepo-layout.sh` (ok).
 
 ## What worked
-- Two-step in-place merge resolution cleanly eliminated the develop-sync block while preserving all prior lane work; net diff vs `origin/develop` is strictly `docs/planning/epic-552-slices.json` (+9), `docs/planning/epic-552-slices.md` (+306), and `ATTEMPT-RETRO.md` — verified with `git diff --stat origin/develop..HEAD`.
-- The decomposition deliverable needed no repair: contract-exact JSON, dependency-ordered MD with per-slice scope + acceptance criteria, honest UNVERIFIED boundaries, and every cited path/ADR/production claim real.
+- Two develop-sync merges committed cleanly; the only conflict in both was the shared root `ATTEMPT-RETRO.md` (every decomposition lane ships one) — resolved to my lane's version each time; sibling retros remain in develop history, nothing discarded.
+- The two planning docs survived every develop sync untouched and remain contract-valid; no edits to them were needed this round.
+- All six CI gates reproduced green at the synced head with zero product-code delta.
 
 ## What didn't
-- No `check-*.log` files exist in the job directory despite the dispatch naming them (same as the prior round); deterministic verifier output was unavailable, so all validation was re-executed locally.
-- `ATTEMPT-RETRO.md` conflicts on every sibling-lane merge because all decomposition lanes write the same root filename (third occurrence across lanes).
-- The MD's frozen-inputs section still cites the authoring attempt's snapshot (head `47fe63e702`, 2026-12-11T10:30:55Z) rather than this lane's head/base; the epic body is identical in the current capture, so no substantive drift — supervisor awareness only.
+- Nothing failed this round. Prior attempts died on provider quota/429 errors, not code. Recurring noise: develop tip keeps moving during the run (2 new lane commits landed mid-round), each re-conflicting only on `ATTEMPT-RETRO.md`.
 
 ## What might work next
-- Supervisor: validate `epic-552-slices.json` (7 items, priorities P0/P0/P1/P1/P1/P1/P2) and seed the seven slices into the backlog; owner reviews `epic-552-slices.md`. This commit is handoff, not activation approval; RSI stays disabled until slice 7's owner-reviewed evidence.
-- Slice implementations must deliver the plan's production-path negative tests (real Tier 2+ backend, HTTP entry refusal, image secret canary, restart/fencing) with `inventory-delta:` notes; the 114+113 unit/static receipts prove seams only, not epic exit criteria.
-- Consider per-lane retro filenames (e.g. `ATTEMPT-RETRO-<lane>.md`) to stop the recurring cross-lane conflict.
+- Supervisor validates `docs/planning/epic-878-slices.json` (6 slices, contract-valid) and seeds them into the backlog; owner reviews the MD.
+- Slice 1 (`m8-research-contract-compliance-audit`) is the keystone — later slices' terminal-disposition evidence depends on the 8-point contract audit.
+- M8-I (#908) already has its own slice plan (`docs/planning/epic-908-slices.md`); keep it consistent with slice 5 during execution.
+- Expect one more `ATTEMPT-RETRO.md` conflict per future develop sync; resolve to the active lane's retro each time.
