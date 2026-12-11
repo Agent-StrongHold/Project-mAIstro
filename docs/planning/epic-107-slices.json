@@ -1,0 +1,8 @@
+[
+  {"slug": "epic-107-s1-backend-lifecycle-contract", "title": "Define backend lifecycle contract and ADR compatibility", "p": "P0"},
+  {"slug": "epic-107-s2-durable-store-atomic-ownership", "title": "Persist workspace records with atomic Attempt ownership", "p": "P0"},
+  {"slug": "epic-107-s3-environment-identity-integrity", "title": "Verify immutable environment and fixture identity", "p": "P0"},
+  {"slug": "epic-107-s4-real-environment-lifecycle", "title": "Implement contained backend snapshot and fork lifecycle", "p": "P0"},
+  {"slug": "epic-107-s5-warm-pool-and-fork-governance", "title": "Govern warm reuse, fencing and fork scope", "p": "P1"},
+  {"slug": "epic-107-s6-conformance-and-acceptance-evidence", "title": "Prove supported-backend conformance and epic acceptance", "p": "P0"}
+]
