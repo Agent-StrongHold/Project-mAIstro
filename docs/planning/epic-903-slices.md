@@ -9,19 +9,17 @@ not an implementation: it splits the epic's remaining work into seeded,
 independently verifiable slices. It does not implement the research and it
 does not re-open the five closed children.
 
-## Baseline evidence (observed at lane head `47fe63e702`, 2026-12-11)
+## Baseline evidence (re-verified at lane head `10db0a6dda`, 2026-12-11)
 
-The lane head is an ancestor of the develop base `dd522528d26` (0 commits
-ahead), and every path this plan cites is byte-identical at both (checked with
-`git diff --stat dd522528d26 47fe63e702 -- <paths>`). Claims below were
-re-verified at that head rather than taken from the research notes.
-Re-verified after the develop sync to `5d9a3e73b1d`: that delta touches
-only `docs/planning/` and a retro file, and every cited path is
-byte-identical across `47fe63e702..5d9a3e73b1d` (`git diff --stat` over the
-cited paths is empty), so the line references below are current.
+Scope is frozen to epic #903, parent initiative #879 and children #925–#929
+from the supplied dispatch snapshot (captured 2026-12-11T09:39:40Z). Closed
+tracker states below come from that snapshot, not fresh GitHub requests.
+Production seams and research artifacts were inspected locally, and the
+listed tests were executed again; earlier verification claims are not proof.
 
 The five direct children are **closed** and their artifacts are in-tree and
-green. Do not re-implement them:
+green. Green lab tests establish the bounded seams below, not satisfaction of
+the epic's representative-workload contract. Do not re-implement the children:
 
 | Child | Landed artifact | Canonical seams it actually drives | Disposition (leaf note) |
 |---|---|---|---|
@@ -39,6 +37,11 @@ Executed at this head:
 - `uv run pytest packages/maistro-core/tests/graph/test_m8d2_graph_synthesis_research.py packages/maistro-core/tests/research/planning_benchmark -q`
   → 69 passed.
 - `uv run pytest tests/test_bench_graph_pattern_reuse.py -q` → 44 passed.
+- Additional production-seam validation:
+  `uv run pytest packages/maistro-core/tests/goals/test_goal_reconciliation_production.py packages/maistro-core/tests/goals/test_goal_container_wiring.py packages/maistro-core/tests/orchestrator/test_plan_validation.py -x -q`
+  → 44 passed (executed together with the 44 reuse tests: 88 passed).
+  This exercises composed-container Goal admission and the plan validation
+  gate, not a provider-backed planning experiment.
 
 ### What the epic's own contract still lacks (verified, not assumed)
 
@@ -82,10 +85,15 @@ Executed at this head:
    and an advisory decomposition-proportionality critic
    (`security/dag_shape/proportionality.py`). None has been compared with the
    Graph or plan-and-execute arms.
-5. **Two harnesses are off canonical semantics.** #927 and the epic harness
-   execute candidates on private executors and validate with private
-   validators. "Use canonical Goal/Graph/Run semantics" holds for D1, D2 and
-   D5, partly for D4, and not for D3.
+5. **Canonical-seam evidence is not full execution-spine evidence.** #927 and
+   the epic harness execute candidates on private executors and validate with
+   private validators. D1 drives shipped machinery, but its ReAct and
+   plan-and-execute arms call strategies directly (`_harness.py:249`, `:278`,
+   `:291`), without canonical Run/NodeRun/Attempt admission; only its Graph arm
+   drives `GraphRun`. D2 checks legality without executing candidates; D4's
+   success is a fixture oracle; D5 constructs canonical records rather than
+   executing Runs. None proves the complete epic contract for every arm.
+   Slices 3–6 must supply execution evidence, not inherit it from green labs.
 6. **The disposition records disagree.** `docs/research/903-…md` records D1–D5
    as WATCH. The leaf notes — authoritative under the index's own rule
    ("update the note first, then this table") — hold #925, #928 and #929 at
@@ -176,16 +184,22 @@ Measure the two strategies the epic names and no leaf measured.
   canonical Run with lineage carried by the `runs/goal_context.py` keys.
   Decomposition-quality measures: coverage of the reference decomposition,
   needless or overlapping Subgoals, depth, and the advisory proportionality
-  judgment. Invariants: every arm executes through `GraphRun` / `NodeRun` /
-  `Attempt`; a split is recorded as Goal rows, never as a second scheduler;
-  the lab's cannot-ship boundary test
-  (`test_benchmark_machinery_inert.py`) keeps covering the new arms.
-- **Acceptance:** both arms run the same corpus Goals at the same budget as
-  the three existing arms, scored from the shared ledger and never from arm
-  self-report; at least one new test fails against a mutant (for example, a
-  split that drops a required Subgoal); findings are recorded in the #925 note
-  as structural, explicitly not model evidence; new tests carry an inventory
-  note with an `inventory-delta:` block.
+  judgment. Add canonical admission/execution adapters for the existing loop
+  arms too: standalone strategy calls are not Run evidence. Preserve those
+  older measurements as historical structural controls, not equivalent runtime
+  comparisons. Invariants: every measured arm produces canonical
+  Run/NodeRun/Attempt evidence; a split is recorded as Goal rows, never as a
+  second scheduler. Update `test_benchmark_machinery_inert.py` to permit
+  imports of existing canonical stores needed by the adapters while still
+  rejecting lab-defined stores/schedulers and production imports of the lab.
+- **Acceptance:** both new arms and the three adapted existing arms run the
+  same corpus Goals at the same budget, scored from the shared ledger and
+  never from arm self-report; every measured cell names its Goal revision,
+  Graph snapshot, Run, NodeRuns and physical Attempts, with Subgoal lineage
+  recoverable from canonical Goal rows; at least one new test fails against a
+  mutant (for example, a split that drops a required Subgoal); findings are
+  recorded in the #925 note as structural, explicitly not model evidence;
+  new tests carry an inventory note with an `inventory-delta:` block.
 - **Depends on:** slice 2 (reference decompositions are what quality is scored
   against).
 
@@ -289,10 +303,23 @@ S6 m8d-reuse-over-real-runs             -> S7
 S7 m8d-epic-disposition-closeout        (depends on S1-S6)
 ```
 
-S2 is the hard prerequisite for every evidence-producing slice (S3–S6). S3 and
-S4 need neither's results (S4 only reuses S3's lab scaffolding); S5 needs
-both. S6 needs S2 and reads S5's planning costs. S1 is independent and can land first. S7 is the sequential
-closeout.
+S2 is the hard prerequisite for every evidence-producing slice (S3–S6).
+S4 reuses S3's canonical lab adapters, not its strategy findings; S5 needs
+both. S6 needs S2 and reads S5's planning costs. S1 is independent and can
+land first. S7 is the sequential closeout.
+
+### Architecture reconciliation
+
+The Accepted SPEC-062126-a05f explicitly distinguishes SuperPlanner's
+builder-WorkItem DAG from `maistro.graph` workflow execution; it does not
+justify transplanting `MasterOrchestrator` into this benchmark as another
+executor. Hierarchical research may use planning output as input, but its
+execution evidence must come from the existing canonical admission/consumer
+path. ADR-052 is Deprecated and is not adoption authority. ADR-017 remains
+Accepted for Outcome evidence; the Proposed ADR-082926-65bf is context for
+candidate lifecycle, not adoption permission (the existing `require_template`
+refusal is independently verified in production code). No ADR status is
+changed by this plan.
 
 ## What this plan deliberately does not do
 
