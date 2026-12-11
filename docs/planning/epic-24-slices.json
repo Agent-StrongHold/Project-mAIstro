@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "curriculum-domain-contract",
+    "title": "Decide initial curriculum domain",
+    "p": "P2"
+  },
+  {
+    "slug": "independent-challenge-validation",
+    "title": "Enforce protected challenge validity",
+    "p": "P2"
+  },
+  {
+    "slug": "canonical-curriculum-evidence",
+    "title": "Execute bounded curriculum on canonical Runs",
+    "p": "P2"
+  },
+  {
+    "slug": "curriculum-feedback-isolation",
+    "title": "Protect references and evaluation feedback",
+    "p": "P2"
+  },
+  {
+    "slug": "curriculum-governed-promotion",
+    "title": "Fence reusable changes behind external evidence",
+    "p": "P2"
+  },
+  {
+    "slug": "curriculum-paired-evaluation",
+    "title": "Measure curriculum against external-only control",
+    "p": "P2"
+  }
+]
