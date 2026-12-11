@@ -1,0 +1,37 @@
+[
+  {
+    "slug": "candidate-lineage-retention",
+    "title": "Bind candidate lineage and retention to durable Run evidence",
+    "p": "P2"
+  },
+  {
+    "slug": "independent-evaluation-eligibility",
+    "title": "Enforce repeated independent evaluation and incumbent eligibility",
+    "p": "P2"
+  },
+  {
+    "slug": "mechanical-judgment-policy",
+    "title": "Resolve mechanical versus canonical judgment policy",
+    "p": "P2"
+  },
+  {
+    "slug": "durable-promotion-adoption",
+    "title": "Adopt durable shared promotion records across artifact families",
+    "p": "P2"
+  },
+  {
+    "slug": "optimizer-promotion-proof",
+    "title": "Certify optimizer staging-to-promotion on the production store",
+    "p": "P2"
+  },
+  {
+    "slug": "retrodiction-calibration",
+    "title": "Persist and calibrate retrodiction before expensive evaluation",
+    "p": "P2"
+  },
+  {
+    "slug": "producer-credit-future-effects",
+    "title": "Attribute verified producer gains and measure future Run effects",
+    "p": "P2"
+  }
+]

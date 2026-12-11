@@ -1,20 +1,23 @@
-# ATTEMPT RETRO — lane L948 (epic #948 decomposition, repair round)
-
 ## What I tried
-- Resolved the preserved develop-sync conflict in this worktree: `ATTEMPT-RETRO.md` (both added — mine vs the L905 lane's retro already in develop history) resolved to my lane's version; committed merge of `5d9a3e73b1`, then merged origin/develop tip `358e845776` (the declared develop base, #942 re-verify) — clean, ort strategy.
-- Confirmed zero product-code diff from the MD's verified baseline `47fe63e702` → current head (`git diff 47fe63e702...HEAD -- packages/ scripts/ .github/ pyproject.toml` is empty); only sibling planning docs changed on develop.
-- Re-checked every line ref named in `docs/planning/epic-948-slices.md` at the synced head (`catalog_service.py:31/52/151/167`, `store.py:18`, proof `:912/:941/:1072/:1221/:1368/:1563/:1628/:1854/:1936/:1946`, `lifecycle-proof.md:63-64/:71/:83-84/:95/:105`, `ci.yml:166-168`, `formal-conformance.yml:160`, `pyproject.toml:100/:591`, `tool_skill/registration.py:271-290/:290`, `tool_skill/execution.py:20/:608`) — all exact except two citation imprecisions, fixed.
-- Re-executed all evidence at the synced head: proof → `PROVED: 13/13 stages, 62/62 checks`; extensions suite → 1351 passed, 5 skipped; attribution → 16 passed; catalog suites → 44 passed; gallery → 20 passed. After `uv sync --locked --extra dev` (venv was already complete here).
-- Ran gates with CI's arguments: `check-doc-links.py` 0 broken; `check-adr-index.py` OK; `check-backlog-consistency.py` OK (167 items); `ruff check`/`format --check` clean; JSON contract re-validated (6 slices, exact keys, unique slugs, P1–P3).
+- Salvage first: `git log --oneline -20`, `git status`, `git diff --cached --stat`. The prior L21 run had committed the plan (`85d5e79905`); a later develop sync (`git merge 358e845776`) was left mid-merge with `ATTEMPT-RETRO.md` "both added" (develop carries other lanes' retros).
+- Backed up both retro sides plus staged/unstaged patches to `~/Git/worktrees/incoming-backups/auto-21/`, resolved to this lane's copy, committed the merge (`237689d736`), then merged the declared base `574e7ddd04` (`426cd0966f`) after `git ls-remote` confirmed remote develop equals that base.
+- Re-verified the plan instead of trusting revision 1: inline JSON-contract + MD parity check; all 28 cited paths; 4 ADR statuses; the `file:line` anchors `optimizer_candidates.py:660`, `test_optimizer_promotion_gate.py:20`, `population.py:440`; route ordering/params (`routes/optimizer.py:64-141`); the six-family follow-up table (`SPEC-100126-a9c4:194-203`); the asserted gaps (`promotion.py:159-163`, `population.py:22/415`, `cycle.py:229`, `attribution.py:36-38`); child-issue mapping from `dispatch-context.json`.
+- Re-ran every gate and test the plan cites; updated only the MD's evidence and validation sections to revision 2. Slice structure, titles and the JSON are unchanged.
 
 ## What worked
-- The merge-resolution path: conflict resolved in place, both merges committed, tree clean; net diff vs origin/develop is exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-948-slices.md`.
-- Every headline claim in the revision-2 MD reproduced at the new head; product-code identity made the old line refs structurally valid, and the ref sweep caught the two real imprecisions.
+- Merge-resolution path: tree clean; net diff vs `origin/develop` is `ATTEMPT-RETRO.md` plus the two epic-21 docs; product code identical to `47fe63e702`.
+- Gates: `uv sync --locked --extra dev` in lockstep; `ruff check .` "All checks passed!"; `ruff format --check .` 7,933 files; `check-doc-links.py` 3,979 files, 0 broken; `check-backlog-consistency.py` 167 items; `git diff --check` clean.
+- Tests at the synced head: core `test_promotion_contract.py` 32 passed; Evolve four suites 112 passed (+`test_eval_ema.py` 6); Conductor `test_optimizer_promotion_gate.py` + two Evolve domain suites 58 passed/4 skipped without a DSN, and 17 passed/0 skipped with `MAISTRO_TEST_PG_DSN` against local pgvector `maistro_test`.
 
 ## What didn't
-- Two citation errors found in revision 2 and fixed: the public-catalog quote sits at `docs/extensions/lifecycle-proof.md:81-82` (was cited `:80`), and `test_catalog_service.py`/`test_catalog_json.py` live under `packages/maistro-core/tests/extensions/` (MD had all three suites under `maistro-server/tests/api/`). The "44 passed" aggregate was correct once run with real paths.
-- No driver check-*.log files exist in the job dir (prior attempt died on a 429 quota error in ~2s per result.json) — so all validation here was run locally, by hand.
+- Canonical `.env` `DB_PASSWORD` is not the running container's credential: `password authentication failed for user "maistro"`. Used the container's own `POSTGRES_PASSWORD` via `docker inspect` in-process instead (never printed); `maistro_test` already existed.
+- No `check-*.log` in the job directory (manifest `checks: []`), so there were no driver-run checks to inspect.
+- Revision 1's recorded values were stale at the new head: `ruff format` counted 7,929 files (now 7,933) and reported "invalid `# noqa`" warnings that no longer appear. Corrected in the MD.
+- Campaign-wide: `ATTEMPT-RETRO.md` collides across lanes on develop (L905 and L948 copies landed there), and three retro comments posted on #21 contain raw `<<<<<<< HEAD` markers. Every lane merge will conflict on this path.
+- UNVERIFIED by design: every slice acceptance criterion. They describe runtime behavior on a supported deployment and are planning, not proof.
 
 ## What might work next
-- Supervisor: validate `epic-948-slices.json` (unchanged vs develop; contract-valid) and seed/refresh the six slices into the backlog; owner reviews the MD (revision 2 + citation repair, re-verified at `358e845776`).
-- Slice implementers: start with Slices 1–4 (independent, parallelizable); run `uv sync --locked --extra dev` first (Slice 1's environment note).
+- Owner reviews `docs/planning/epic-21-slices.md` (revision 2); supervisor validates `epic-21-slices.json` (7 items) and seeds under #21. Planning handoff only; not integration or closure approval.
+- Execute S1–S4 before optimizer certification (S5); S6 after S4 alongside S5; S7 proves future effects. Pin SHAs and reproduce each claimed gap before repairing it.
+- Supervisor: give retros a per-lane filename (or keep the root file out of develop) to end the add/add collisions.
+- The eventual PR body must say "Part of #21"/"Refs #21", never "Closes" (`scripts/check-closure-targets.py`).
