@@ -15,6 +15,10 @@ The lane head is an ancestor of the develop base `dd522528d26` (0 commits
 ahead), and every path this plan cites is byte-identical at both (checked with
 `git diff --stat dd522528d26 47fe63e702 -- <paths>`). Claims below were
 re-verified at that head rather than taken from the research notes.
+Re-verified after the develop sync to `5d9a3e73b1d`: that delta touches
+only `docs/planning/` and a retro file, and every cited path is
+byte-identical across `47fe63e702..5d9a3e73b1d` (`git diff --stat` over the
+cited paths is empty), so the line references below are current.
 
 The five direct children are **closed** and their artifacts are in-tree and
 green. Do not re-implement them:
@@ -42,9 +46,11 @@ Executed at this head:
    and initiative guardrail 5 requires "representative MAIstro
    code/workloads". Every leaf used a pinned or synthetic corpus and names a
    real Goal corpus as its shared blocker (#926: "the M8-D epic's shared
-   corpus need"; #929: "A real corpus"). No Goal corpus exists in-tree:
-   `goal_family` / `GoalSpec` occur only in the #929 note and bench, never
-   under `packages/*/src`.
+   corpus need"; #929: "A real corpus"). No shared Goal corpus exists
+   in-tree: `GoalSpec` is a private type that the #925 lab (`_world.py:56`)
+   and the #928 test (`:262`) each define for their own synthetic corpus,
+   `goal_family` occurs only in the #929 note, bench and its test, and
+   neither name occurs under `packages/*/src`.
 2. **No real-model evidence, and no place to produce it.** All numbers are
    policy-shape or fixture results. Every `scripts/bench_*.py` is offline (none
    reads `os.environ` or credentials), and pytest runs `--strict-markers` with
@@ -55,14 +61,15 @@ Executed at this head:
    question names *hierarchical decomposition*; the candidate list names
    *hierarchical planners* and *specialist delegation and subgoal decomposition
    quality*. Across all six artifacts there is no hierarchical or delegation
-   arm (`parent_goal_id`: 0 hits, `hierarch`: 0, `SuperPlanner`: 0,
-   `proportionality`: 0). #925's note itself lists "hierarchical decomposition"
+   arm (`parent_goal_id`: 0 hits, `SuperPlanner`: 0, `proportionality`: 0;
+   `hierarch` once, and only as the epic note restates the research
+   question, `903-…md:9`). #925's note itself lists "hierarchical decomposition"
    among "the remaining M8-D arms", and the epic harness pins "the Goal's step
    list IS its decomposition".
 4. **The canonical seams for those strategies exist and are unbenchmarked.**
    Production pursues every Goal as **one single-node delegation Run**:
    `FactDrivenReconciliationPolicy.decide`
-   (`packages/maistro-core/src/maistro/goals/reconciliation/production.py:121`)
+   (`packages/maistro-core/src/maistro/goals/reconciliation/production.py:130`)
    admits one `run` per canonical change and `GoalRunAdmitter` (`:197`) fulfils
    it through `admit_direct_work(..., node_type=DELEGATE_NODE_KIND)`. Its
    docstring is explicit that Goal → Subgoal decomposition "stays with the
@@ -275,7 +282,7 @@ Epic exit.
 ```
 S1 m8d-record-reconciliation            -> S7
 S2 m8d-goal-corpus                      -> S3, S4, S6
-S3 m8d-missing-arms-hierarchy-delegation -> S5
+S3 m8d-missing-arms-hierarchy-delegation -> S4 (soft: lab scaffolding), S5
 S4 m8d-replanning-on-canonical-executor  -> S5
 S5 m8d-provider-backed-benchmark        -> S6 (soft: recorded planning costs), S7
 S6 m8d-reuse-over-real-runs             -> S7
@@ -283,8 +290,8 @@ S7 m8d-epic-disposition-closeout        (depends on S1-S6)
 ```
 
 S2 is the hard prerequisite for every evidence-producing slice (S3–S6). S3 and
-S4 are independent of each other; S5 needs both. S6 needs S2 and reads S5's
-planning costs. S1 is independent and can land first. S7 is the sequential
+S4 need neither's results (S4 only reuses S3's lab scaffolding); S5 needs
+both. S6 needs S2 and reads S5's planning costs. S1 is independent and can land first. S7 is the sequential
 closeout.
 
 ## What this plan deliberately does not do
