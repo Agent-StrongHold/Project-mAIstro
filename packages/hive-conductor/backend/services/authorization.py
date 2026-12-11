@@ -57,6 +57,13 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
         "/v1/audit": "audit.write",
         "/v1/harness": "harness.execute",
         "/v1/rsi": "rsi.execute",
+        # Scoring a Run is an evaluated-effect mutation, not a read (#2470):
+        # the trigger launches a billed model call and writes the shared
+        # improvement evidence the optimizer ranks on. It must never ride the
+        # read permission Workspace membership grants, so POST carries its own
+        # capability here while the verdict reads stay the #1174 in-route
+        # Workspace-scoped read (the GET carve-out in required_permission).
+        "/v1/eval-judge": "eval.score",
         # Resolution of a capability approval is an authority-bearing
         # decision with its own approver scope (develop); discovery and
         # provider configuration stay config writes. The more specific
@@ -74,6 +81,14 @@ PROTECTED_OPS: dict[str, dict[str, str]] = {
         # webhook is carved out in required_permission — it authenticates via
         # EXTERNAL_BUILD_CALLBACK_TOKEN, not projects.write.
         "/v1/projects": "projects.write",
+        # Referral credit settlement (#2723) is the engine-side commercial
+        # ledger adapter: POST /settle mints a reward and POST /reverse debits
+        # a settled balance from billing facts the caller posts, so only a
+        # trusted billing operator may drive either mutation. The balance and
+        # settlement-history GETs stay off this table and enforce owner-or-
+        # operator in-route (routes/referrals.py), so a referrer can read
+        # their own balance without holding billing.write.
+        "/v1/referrals": "billing.write",
     },
     "PUT": {
         "/v1/settings": "config.write",
@@ -105,6 +120,72 @@ SURFACE_POLICY: dict[str, dict[str, str | None]] = {
 }
 
 
+def _per_member_presentation_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this PUT/POST targets a per-member presentation surface.
+
+    Home (#1048) and Project composition (#2556) are presentation surfaces
+    whose routes re-resolve membership, the viewer write line and (for
+    Projects) the canonical scope themselves. The app-level workspaces.write
+    gate would refuse sessions that can already compose these surfaces and
+    would let an app-level permission override the member boundary the
+    services enforce, so both are carved out here — Attention dismiss (#1049)
+    for the same posture.
+    """
+    if method not in {"PUT", "POST"} or len(parts) < 5 or parts[1] != "v1":
+        return False
+    if parts[2] != "workspaces":
+        return False
+    return parts[4] == "home" or (
+        len(parts) >= 7 and parts[4] == "projects" and parts[6] == "composition"
+    )
+
+
+def _interaction_remind_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this POST targets the idempotent interaction-reminder door.
+
+    The route re-checks Workspace membership and Project `hitl.inspect`
+    authority and re-reads canonical pending state before writing evidence, so
+    the app-level workspaces.write gate would refuse sessions the interaction
+    contract already authorizes — the same posture as Attention dismiss. No
+    other interactions route is carved out: settlement/reassign/cancel stay
+    on their canonical doors.
+    """
+    return (
+        method == "POST"
+        and len(parts) >= 8
+        and parts[1] == "v1"
+        and parts[2] == "workspaces"
+        and parts[4] == "interactions"
+        and parts[7] == "remind"
+    )
+
+
+def _attention_dismiss_carveout(method: str, parts: list[str]) -> bool:
+    """Whether this POST/DELETE targets Attention's defer/dismiss preference."""
+    return (
+        method in {"POST", "DELETE"}
+        and len(parts) >= 6
+        and parts[1] == "v1"
+        and parts[2] == "workspaces"
+        and parts[4] == "attention"
+        and parts[5] == "dismiss"
+    )
+
+
+def _in_route_member_carveout(method: str, parts: list[str]) -> bool:
+    """POST carve-outs whose route re-checks membership/authority itself.
+
+    Attention dismiss (#1049) is preference evidence gated by live membership;
+    interaction reminders (#2722 A9) re-check Workspace membership and Project
+    `hitl.inspect` authority and re-read canonical pending state before writing
+    evidence. The app-level workspaces.write gate would refuse sessions those
+    in-route gates already authorize, so both ride this carve-out — and no
+    other interactions route does: settlement/reassign/cancel stay on their
+    canonical doors.
+    """
+    return _attention_dismiss_carveout(method, parts) or _interaction_remind_carveout(method, parts)
+
+
 def required_permission(method: str, path: str) -> str | None:
     """Return the permission enforced for an HTTP method/path pair."""
     method = method.upper()
@@ -117,30 +198,13 @@ def required_permission(method: str, path: str) -> str | None:
     # exceptions below; a path's spelling grants no authority.
     if path.endswith("/feedback"):
         return None
-    # Workspace Home (#1048): per-member presentation surface carve-out.
+    # Per-member presentation surfaces: Home (#1048), Project composition
+    # (#2556), and Attention dismiss (#1049) — see the helper. Attention
+    # dismiss additionally covers POST/DELETE on its dismiss suffix.
     _parts = path.split("/")
-    if (
-        method in {"PUT", "POST"}
-        and len(_parts) >= 5
-        and _parts[1] == "v1"
-        and _parts[2] == "workspaces"
-        and _parts[4] == "home"
-    ):
+    if _per_member_presentation_carveout(method, _parts):
         return None
-    # Workspace Attention (#1049): defer/dismiss is preference evidence on
-    # the read projection — same posture as Home adaptive dismiss. Routes
-    # require dags.write (matching GET /attention and /v1/hitl) and
-    # membership themselves; a workspaces.write gate here would refuse
-    # sessions that can already read Attention and answer HITL, and would
-    # leave the route-level scope check unreachable.
-    if (
-        method in {"POST", "DELETE"}
-        and len(_parts) >= 6
-        and _parts[1] == "v1"
-        and _parts[2] == "workspaces"
-        and _parts[4] == "attention"
-        and _parts[5] == "dismiss"
-    ):
+    if _in_route_member_carveout(method, _parts):
         return None
     if method == "GET" and (path == "/v1/dag-runs" or path.startswith("/v1/dag-runs/")):
         return None

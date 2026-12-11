@@ -5,6 +5,8 @@ Evidence: public health endpoints expose only probe status, not operational deta
 
 from __future__ import annotations
 
+import asyncio
+import os
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -48,6 +50,53 @@ class TestLivenessEndpoint:
         response = client.get("/health/live")
         assert response.status_code == 200
         assert response.json() == {"status": "ok"}
+
+
+class TestBuildProvenanceEndpoint:
+    """Evidence: /health/version cites what this stack was built from (#2673).
+
+    The staging defect: UAT ran for days against a build context 110 commits
+    behind trunk and no UAT session could name what it was testing. The
+    endpoint is public (provenance, not operational detail) and reports
+    "unknown" when the deployer never stamped MAISTRO_BUILD_SHA — honest
+    absence, never a fabricated identity (#367).
+    """
+
+    @staticmethod
+    def _without_stamp() -> dict[str, str]:
+        env = dict(os.environ)
+        env.pop("MAISTRO_BUILD_SHA", None)
+        return env
+
+    def test_reports_the_deployer_stamp(self, client: TestClient) -> None:
+        with patch.dict(os.environ, {"MAISTRO_BUILD_SHA": "3d5b2d5af1f"}):
+            response = client.get("/health/version")
+        assert response.status_code == 200
+        assert response.json() == {
+            "service": "maistro-server",
+            "version": app.version,
+            "build_sha": "3d5b2d5af1f",
+        }
+
+    def test_without_a_stamp_reports_unknown_not_an_empty_identity(
+        self, client: TestClient
+    ) -> None:
+        with patch.dict(os.environ, self._without_stamp(), clear=True):
+            response = client.get("/health/version")
+        assert response.status_code == 200
+        assert response.json()["build_sha"] == "unknown"
+
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_blank_stamp_is_unknown(self, client: TestClient, blank: str) -> None:
+        with patch.dict(os.environ, {"MAISTRO_BUILD_SHA": blank}):
+            response = client.get("/health/version")
+        assert response.json()["build_sha"] == "unknown"
+
+    def test_provenance_is_public_but_names_nothing_operational(self, client: TestClient) -> None:
+        """No credentials presented, and the payload carries no topology."""
+        with patch.dict(os.environ, self._without_stamp(), clear=True):
+            data = client.get("/health/version").json()
+        assert set(data) == {"service", "version", "build_sha"}
 
 
 class TestStartupEndpoint:
@@ -442,7 +491,7 @@ class TestAdminDiagnosticsAuthorized:
             admin_api_keys=["ops:secret"],
         )
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="secret")
-        assert _admin_diagnostics_authorized(creds, settings) is True
+        assert asyncio.run(_admin_diagnostics_authorized(creds, settings)) is True
 
     def test_admin_only_invalid_token_not_authorized(self) -> None:
         settings = Settings(
@@ -451,8 +500,8 @@ class TestAdminDiagnosticsAuthorized:
             admin_api_keys=["ops:secret"],
         )
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials="wrong")
-        assert _admin_diagnostics_authorized(creds, settings) is False
+        assert asyncio.run(_admin_diagnostics_authorized(creds, settings)) is False
 
     def test_auth_disabled_not_authorized(self) -> None:
         settings = Settings(require_auth=False, api_keys=[], admin_api_keys=[])
-        assert _admin_diagnostics_authorized(None, settings) is False
+        assert asyncio.run(_admin_diagnostics_authorized(None, settings)) is False

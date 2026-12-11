@@ -112,10 +112,12 @@ class DeliveryTarget:
     address: str
     config_ref: str | None = None
 
+
 @dataclass(frozen=True)
 class DeliveryPayload:
     text: str
     metadata: dict[str, str] = field(default_factory=dict)
+
 
 @dataclass(frozen=True)
 class DeliveryResult:
@@ -125,22 +127,27 @@ class DeliveryResult:
     error: str | None
     attempts: int
 
+
 # maistro/delivery/protocols.py
 @dataclass(frozen=True)
 class ChannelHealth:
     healthy: bool
     detail: str = ""
 
+
 class Channel(Protocol):
     name: str
+
     async def send(self, target: DeliveryTarget, payload: DeliveryPayload) -> DeliveryResult: ...
     async def health(self) -> ChannelHealth: ...
+
 
 # maistro/delivery/registry.py
 class ChannelRegistry:
     def register(self, channel: Channel) -> None: ...
     def get(self, name: str) -> Channel: ...
     def list_channels(self) -> list[str]: ...
+
 
 # maistro/delivery/dispatch.py
 async def dispatch(
@@ -185,6 +192,46 @@ async def dispatch(
   runner needs persistence across process restarts — deferred; an in-memory `set` is sufficient
   for this SPEC's scope and the caller can swap it later without changing `dispatch()`'s shape
   (any `MutableSet`-like object satisfies `in`/`.add()`).
+
+## Amendment (2026-12-08): governed channel tranche (#2707)
+
+The deferred follow-ups this SPEC named ("real channel adapters ... each is a
+follow-up PR against the `Channel` protocol", "a durable idempotency store is
+follow-up infra", "`seen_keys` should become a Pluggable durable store") are now
+partly answered, and one documented behaviour was wrong. This section records
+both; it does not change `status:` above, which stays `Proposed` because ADR-047
+itself remains `Deprecated` and the lifecycle note about shipped authority still
+applies.
+
+**A channel's own verdict is authoritative.** `dispatch()` previously treated any
+non-raising `Channel.send()` return as success and rewrote it to `status="sent"`.
+For an adapter that reports rather than raises, that reported a delivery the
+channel had refused as a completed one. The rule is now: `sent` succeeds,
+`failed` consumes the retry budget (an effect was attempted and did not land), and
+`dropped` passes straight through with the channel's reason (a structural refusal
+-- no stable identity, an unsafe prior effect, a revoked or disabled Binding --
+which repeating cannot fix). Existing exception semantics are unchanged.
+
+**Durable idempotency lives in the canonical effect ledger, not here.** The
+follow-up `seen_keys` store was *not* built: `maistro.delivery` now has
+`GovernedChannel`, whose sends are canonical Invocations keyed by a stable
+delivery id (`maistro.capabilities.email.stable_delivery_id`), recorded in the
+Container's `capability_invocations` store with its database-level unique claim.
+That is a stronger guarantee than a delivery-side table would have been and adds
+no second authority: a restart replays the recorded outcome instead of sending
+again, a provably-absent effect (`EffectNotApplied` -> `FAILED`) stays retryable,
+and an unknowable one (`UNKNOWN`) is refused until reconciliation.
+`DeliveryLedger` projects those rows; it cannot dispatch.
+
+**Email is the first governed adapter.** `communication.email` resolves an SMTP
+provider only beneath the Binding/Invocation boundary, and the invitation link is
+substituted inside the transport path from an opaque reference -- so an
+outstanding invitation token never enters a request model, a receipt, an event, or
+a log line. SMS/Slack/Teams extend `GovernedChannel` and are not built here.
+
+Evidence: `packages/maistro-core/tests/delivery/` (`test_email_adapter.py`,
+`test_email_smtp_loopback.py`, `test_email_durability.py`,
+`test_invitation_replies.py`, `test_governed_wiring.py`).
 
 ## References
 

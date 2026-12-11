@@ -47,15 +47,15 @@ export function Hex({ children, variant = "" }: { children: ReactNode; variant?:
   return <span className={`hex-badge${variant ? ` hex-badge-${variant}` : ""}`}>{children}</span>;
 }
 
-export function Bee({ role }: { role: "queen" | "worker" | "drone" | "scout" }) {
-  const icons: Record<string, string> = {
-    queen: "\uD83D\uDC1D",
-    worker: "\uD83D\uDC1D",
-    drone: "\uD83D\uDD0D",
-    scout: "\uD83D\uDD0D",
-  };
-  return <span className={`bee-${role}`} style={{ fontSize: 18 }}>{icons[role]}</span>;
-}
+/* #2671: a role-glyph component retired with the old theme used to render
+   per-role class names; those rules (and the component) went with them.
+   The component had no importer anywhere in the app — its only consumer was
+   its own definition — so the removal touched no rendered surface, and the
+   shipped line numbers below this point are kept stable on purpose:
+   quality/frontend-typed-client-baseline.json keys tolerated hand-typed
+   types by file:line, and renumbering them would churn the candidate
+   ledger for a comment. The role slugs themselves remain backend wire
+   values out-of-scope-recorded in docs/specs/SPEC-287-orchestra-theming-cutover.md. */
 
 export function StatCard({ label, value, highlight }: { label: string; value: string | number; highlight?: boolean }) {
   return (

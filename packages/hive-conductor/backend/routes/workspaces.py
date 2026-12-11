@@ -24,6 +24,7 @@ from services.agent_materialization import (
     materialize_workspace_agents,
 )
 from services.default_workspace import DefaultWorkspaceUnavailable, resolve_default_workspace
+from services.optional_modules import picker_hidden_template_ids
 from services.persona_authoring import (
     PersonaTemplateIdConflict,
     all_persona_templates,
@@ -31,6 +32,11 @@ from services.persona_authoring import (
 )
 from services.persona_feedback import PersonaFeedbackSummary, summarize
 from services.request_principal import optional_actor_id, require_actor_id
+from services.tenant_branding import (
+    BrandingDeclarationRejected,
+    apply_branding_declaration,
+    resolve_branding_policy,
+)
 from services.themes import THEME_CATALOG, ThemeOption, is_valid_theme_id
 from services.workspace_agent import (
     WorkspaceAgentConflict,
@@ -50,6 +56,7 @@ from services.workspace_authority import (
     visible_view,
 )
 
+from maistro.branding import TenantBrandingPolicy
 from maistro.personas.checklist import CapabilityItem, capability_checklist, default_checklist_ids
 from maistro.personas.schema import InterviewQuestionSpec, SpawnSpec
 from maistro.workspaces.authorization import WorkspaceAuthorizationDenied
@@ -99,7 +106,16 @@ class PersonaTemplateOption(BaseModel):
 
 @router.get("/persona-templates", response_model=list[PersonaTemplateOption])
 def list_persona_templates() -> list[PersonaTemplateOption]:
-    """Every persona a workspace-creation picker can offer."""
+    """Every persona a workspace-creation picker can offer.
+
+    #2549: templates gated by a disabled optional module (pm_fleet under
+    `pm_tooling`) are absent from this listing, so the standard first-run
+    workspace dialog never advertises the PM-demo preset. The per-template
+    routes below (agents/checklist/feedback) and workspace creation itself
+    stay template-agnostic: an existing pm_fleet Workspace keeps resolving,
+    and the setup wizard re-enables the persona by selecting `pm_tooling`.
+    """
+    hidden = picker_hidden_template_ids()
     return [
         PersonaTemplateOption(
             id=template.id,
@@ -107,6 +123,7 @@ def list_persona_templates() -> list[PersonaTemplateOption]:
             tagline=template.brand.tagline,
         )
         for template in all_persona_templates().values()
+        if template.id not in hidden
     ]
 
 
@@ -417,6 +434,85 @@ async def update_tool_bindings(
     if await member_role(requester, workspace_id) != "owner":
         raise HTTPException(status_code=403, detail="only an owner can update tool bindings")
     return await update_presentation(workspace_id, tool_bindings=body.bindings)
+
+
+class WorkspaceBrandingBody(BaseModel):
+    """What a tenant may ask its outward surfaces to look like (#2716).
+
+    ``extra="forbid"`` is deliberate: a body naming a knob this contract does
+    not have -- ``gate_answer_on_trial``, ``approver_display_name`` -- is
+    refused at the door instead of being stored and interpreted later.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: str
+    display_name: str | None = None
+    logo_url: str | None = None
+    adoption_offers_enabled: bool | None = None
+
+
+class WorkspaceBrandingResponse(BaseModel):
+    """The *effective* policy the server will enforce, not what was requested.
+
+    The difference is the product: ``promotion_on_restricted_surface`` is
+    ``false`` for every Workspace in every mode (AC-2), and a ``standard``
+    tenant sees the canonical name even when it asked for an alias, because
+    the mode decides identity claims (AC-3).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: str
+    mode: str
+    tenant_display_name: str
+    logo_url: str | None = None
+    shows_platform_mark: bool
+    adoption_offers_allowed: bool
+    promotion_on_restricted_surface: bool
+
+
+def _branding_response(policy: TenantBrandingPolicy) -> WorkspaceBrandingResponse:
+    return WorkspaceBrandingResponse(
+        workspace_id=policy.tenant_id,
+        mode=policy.mode.value,
+        tenant_display_name=policy.tenant_display_name,
+        logo_url=policy.logo_url,
+        shows_platform_mark=policy.shows_platform_mark,
+        adoption_offers_allowed=policy.adoption_offers_allowed,
+        promotion_on_restricted_surface=policy.allows_promotion_on_restricted_surface,
+    )
+
+
+@router.get("/{workspace_id}/branding", response_model=WorkspaceBrandingResponse)
+async def get_workspace_branding(workspace_id: str, request: Request) -> WorkspaceBrandingResponse:
+    """The branding policy this Workspace's surfaces are rendered under."""
+    requester = _user_id(request)
+    if await visible_view(requester, workspace_id) is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    return _branding_response(await resolve_branding_policy(workspace_id))
+
+
+@router.put("/{workspace_id}/branding", response_model=WorkspaceBrandingResponse)
+async def put_workspace_branding(
+    workspace_id: str, body: WorkspaceBrandingBody, request: Request
+) -> WorkspaceBrandingResponse:
+    """Declare a Workspace's branding posture; the server decides what it means.
+
+    Owner-only, like every other presentation mutation here. The response is
+    the resolved policy: a declaration that a mode cannot honour is a 422 with
+    the reason, never a silently narrowed record.
+    """
+    requester = _user_id(request)
+    if await visible_view(requester, workspace_id) is None:
+        raise HTTPException(status_code=404, detail="workspace not found")
+    if await member_role(requester, workspace_id) != "owner":
+        raise HTTPException(status_code=403, detail="only an owner can set workspace branding")
+    try:
+        policy = await apply_branding_declaration(workspace_id, body.model_dump(exclude_unset=True))
+    except BrandingDeclarationRejected as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return _branding_response(policy)
 
 
 class WorkspaceAgentPersonaResponse(BaseModel):

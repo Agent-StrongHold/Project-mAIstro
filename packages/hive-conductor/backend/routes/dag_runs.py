@@ -5,6 +5,9 @@ page) consumes:
   GET /v1/dag-runs               — list recent runs + summary node states
   GET /v1/dag-runs/{id}          — single run with full event log
   GET /v1/dag-runs/{id}/events   — SSE stream of live events
+  GET /v1/dag-runs/{id}/time-travel            — durable event-sequence timeline (#1615)
+  GET /v1/dag-runs/{id}/time-travel/{n}        — inspect-only view at position n (#1615)
+  POST /v1/dag-runs/{id}/time-travel/{n}/fork  — fork a child Run at n with a reason (#1615)
 
 SSE is the live-update path. Frontend opens the stream when the user
 clicks "View live run" on the Fleet pulse page; updates the react-flow
@@ -19,9 +22,12 @@ Authentication happens in AuthMiddleware; it is not authorization.
 
 The routes hold no import of the projection storage at all (#65, the
 `Conductor canonical inspection plane` parity dependency): the list, the
-detail, the cancel control, the retention bounds, and the SSE subscription
-all go through the inspection seam, so there is exactly one authorization
-door and no second path a future handler could take around it.
+detail, the retention bounds, and the SSE subscription all go through the
+inspection seam, so there is exactly one authorization door and no second
+path a future handler could take around it. The cancel control additionally
+clears the canonical mutation boundary (`RunStoreBoundary.require_run_mutation`)
+over the same store triple: read visibility admits members, never lifecycle
+writes (#1152, #2466).
 """
 
 from __future__ import annotations
@@ -32,6 +38,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
 from services.dag_run_inspection import (
     can_inspect_run,
     close_event_subscription,
@@ -40,7 +47,19 @@ from services.dag_run_inspection import (
     retention_bounds,
     visible_run_detail,
 )
+from services.dag_run_time_travel import (
+    TimeTravelSpineUnavailable,
+    fork_at_sequence,
+    time_travel_inspection,
+    time_travel_timeline,
+)
 from services.request_principal import require_actor_id
+
+from maistro.graph.durable_runs.time_travel import (
+    SequenceOutOfRangeError,
+    StateHistoryIntegrityError,
+    UnknownGraphRunError,
+)
 
 router = APIRouter(tags=["dag-runs"])
 
@@ -86,31 +105,114 @@ def retention() -> dict[str, Any]:
 
 @router.post("/{run_id}/cancel")
 async def cancel_run(run_id: str, request: Request) -> dict[str, Any]:
-    """Cancel through the canonical Run/Attempt execution seam."""
+    """Cancel through the canonical Run/Attempt execution seam.
+
+    Read visibility never admits a lifecycle write (#1152, #2466): before any
+    cancellation state change or physical work, the canonical target Run is
+    resolved through the shared `RunStoreBoundary` mutation gate -- the same
+    initiator/administrator rule maistro-server's cancel route applies -- so
+    only the Run's initiating principal or a Workspace administrator gets
+    through, and a projection row cannot delegate write authority across
+    Workspaces (its canonical link is honoured only when the Run is filed in
+    the row's own Workspace, the same attribution rule the read overlay
+    applies). The gate resolves through the wired reader triple the
+    inspection reads answer from; without a wired scoped reader it degrades
+    to the embedded Workspace authority, whose refusals stay fail-closed.
+    Absent, foreign, unadministered and mismatched-link targets all answer
+    the seam's one non-disclosing 404 with no Run/NodeRun/Attempt write and
+    no provider stop signal; an unreachable canonical authority answers the
+    spine-unavailable 503 instead.
+
+    The response separates two facts that used to be collapsed into
+    ``cancelled`` (#1242). ``cancelled``/``status`` are the canonical logical
+    fence -- the authority that refuses a late provider success --
+    ``stop_confirmed`` is the physical one, and it is False whenever the
+    Attempt is live under a worker this replica cannot signal: Conductor then
+    reports ``stop_pending`` with a diagnosis instead of a stop nobody
+    observed. The mutation gate above is #2466's contract; the receipt below
+    reports truthfully about what the fence did and did not stop.
+    """
     uid = _user_id(request)
     detail = await visible_run_detail(uid, run_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="run not found")
 
     from services.engine import get_engine
+    from services.workspace_authority import EmbeddedRuntimeUnavailable, canonical_workspace_store
 
+    from maistro.runs.scoped_reads import RunNotVisible
     from maistro.runs.service import RunExecutionService
+    from maistro.runs.store_boundary import RunStoreBoundary
     from maistro.runtime import PythonExecutionRuntime
 
-    store = get_engine().run_store
+    try:
+        engine = get_engine()
+    except RuntimeError:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    store = getattr(engine, "run_store", None)
+    reader = getattr(engine, "run_reader", None)
     if store is None:
         raise HTTPException(status_code=503, detail="canonical execution spine unavailable")
+    canonical_run_id = str(detail.get("canonical_run_id") or run_id)
     try:
-        updated = await RunExecutionService(
+        if reader is None:
+            # Degraded bridge: a run store without its wired scoped reader.
+            # There is no wired truth to diverge from, so the #2466 mutation
+            # gate runs over the embedded fallback Workspace authority; its
+            # refusals stay fail-closed 404s (a projection row naming no
+            # canonical Run is not cancellable, and must not read as 503).
+            workspace_store = await canonical_workspace_store()
+            boundary = RunStoreBoundary(store, workspace_store, workspace_store.project_store)
+        else:
+            # The mutation gate resolves the target through exactly the wired
+            # stores the inspection read above answered from: the engine
+            # bridge's reader triple -- the same objects the Container wires
+            # (and maistro-server hands `RunStoreBoundary` directly).
+            # Re-deriving a second authority when a reader IS wired -- e.g.
+            # the embedded fallback Workspace store's default Project store,
+            # which has never heard of the spine-wired Projects -- would
+            # refuse an initiator the route had just authorized to read
+            # (#2466; pinned by the cross-product parity scenario, where the
+            # gate's re-derived Project store answered RunNotVisible for the
+            # producer's own Run).
+            boundary = RunStoreBoundary(
+                reader.run_store, reader.workspace_store, reader.project_store
+            )
+        run = await boundary.require_run_mutation(canonical_run_id, principal_id=uid)
+    except RunNotVisible as exc:
+        # Absent, foreign, and initiator/admin-refused targets are the same
+        # non-disclosing 404 the read seam answers with (#1152).
+        raise HTTPException(status_code=404, detail="run not found") from exc
+    except EmbeddedRuntimeUnavailable as exc:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from exc
+    # Projection-to-Run association (#2466): a row filed in one Workspace
+    # cannot delegate mutation of a canonical Run filed in another, even when
+    # the caller is authorized against that Run's own Workspace -- the read
+    # seam already refuses to attribute a cross-link's lifecycle to this row,
+    # so the control route must not act on it either. The direct canonical
+    # route remains open to whoever the mutation gate admits.
+    if run.workspace_id != str(detail.get("workspace_id") or ""):
+        raise HTTPException(status_code=404, detail="run not found")
+    try:
+        cancellation = await RunExecutionService(
             store=store,
             runtime=PythonExecutionRuntime(),
-        ).cancel_run(str(detail.get("canonical_run_id") or run_id))
+        ).cancel_run_receipt(run.run_id)
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="run not found") from exc
     return {
-        "run_id": updated.run_id,
-        "status": updated.status.value,
-        "cancelled": updated.status.value == "cancelled",
+        "run_id": cancellation.run_id,
+        "status": cancellation.run_status.value,
+        "cancelled": cancellation.fenced,
+        "stop_confirmed": cancellation.stop_confirmed,
+        "disposition": cancellation.disposition.value,
+        "cause": cancellation.cause.value,
+        "diagnosis": cancellation.diagnosis,
+        "attempts": [row.model_dump(mode="json") for row in cancellation.attempts],
     }
 
 
@@ -123,6 +225,108 @@ async def get_run(run_id: str, request: Request) -> dict[str, Any]:
         # a scoped refusal must not confirm that an out-of-scope run exists.
         raise HTTPException(status_code=404, detail="run not found")
     return detail
+
+
+class TimeTravelForkRequest(BaseModel):
+    """The reason a fork exists -- required, and durable on the child Run."""
+
+    reason: str = Field(min_length=1)
+
+
+def _time_travel_read_error(exc: Exception) -> HTTPException:
+    """Map the #1612 fail-closed refusals to honest HTTP answers.
+
+    The caller already passed the scoped read seam, so these refusals are
+    about the Run's durable history, not its existence: an unknown or
+    out-of-range position is a 404 naming the recorded bounds, and tampered
+    or pruned evidence is a 409 -- never a reconstructed state nobody
+    persisted.
+    """
+    if isinstance(exc, UnknownGraphRunError):
+        return HTTPException(status_code=404, detail="no durable Graph timeline for run")
+    if isinstance(exc, SequenceOutOfRangeError):
+        return HTTPException(status_code=404, detail=str(exc))
+    if isinstance(exc, StateHistoryIntegrityError):
+        return HTTPException(status_code=409, detail=str(exc))
+    raise exc  # pragma: no cover - unexpected errors stay unexpected
+
+
+@router.get("/{run_id}/time-travel")
+async def get_time_travel_timeline(run_id: str, request: Request) -> dict[str, Any]:
+    """Lineage timeline keyed by the Run's durable event sequence (#1615).
+
+    Read-only projection of the #1612 timeline: one row per recorded state
+    position, plus the fence decisions the current state carries and the fork
+    provenance when this Run is itself a fork. Scoped like every run-bearing
+    read (#1174); a bridge-less deployment answers 503, never a fabricated
+    history from the projection.
+    """
+    uid = _user_id(request)
+    try:
+        timeline = await time_travel_timeline(uid, run_id)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    if timeline is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return timeline
+
+
+@router.get("/{run_id}/time-travel/{sequence}")
+async def get_time_travel_inspection(
+    run_id: str, sequence: int, request: Request
+) -> dict[str, Any]:
+    """Inspect-only view at event position ``sequence`` (#1615, via #1612).
+
+    Goal/Rubric revisions, the eval-on-Run score rows recorded at or before
+    the epoch, artifact refs from the loaded state's blackboard, and the
+    fence decisions that state carries. Writes nothing, claims no lease,
+    starts no work.
+    """
+    uid = _user_id(request)
+    try:
+        inspection = await time_travel_inspection(uid, run_id, sequence)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    except (UnknownGraphRunError, SequenceOutOfRangeError, StateHistoryIntegrityError) as exc:
+        raise _time_travel_read_error(exc) from exc
+    if inspection is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return inspection
+
+
+@router.post("/{run_id}/time-travel/{sequence}/fork")
+async def fork_time_travel(
+    run_id: str, sequence: int, payload: TimeTravelForkRequest, request: Request
+) -> dict[str, Any]:
+    """Fork a child Run at ``sequence`` with a reason (#1615, via #1612).
+
+    A lifecycle mutation, so read visibility never admits it: the same
+    ``RunStoreBoundary.require_run_mutation`` gate the cancel control clears
+    (initiator or Workspace administrator, #2466), plus the projection-to-Run
+    Workspace attribution check. The fork creates a QUEUED child carrying the
+    historical state and the fork provenance fact; the source Run is never
+    written and no work starts -- resuming the child is a separate, explicit
+    act through the ordinary durable executor.
+    """
+    uid = _user_id(request)
+    try:
+        receipt = await fork_at_sequence(uid, run_id, sequence, payload.reason)
+    except TimeTravelSpineUnavailable:
+        raise HTTPException(
+            status_code=503, detail="canonical execution spine unavailable"
+        ) from None
+    except (UnknownGraphRunError, SequenceOutOfRangeError, StateHistoryIntegrityError) as exc:
+        raise _time_travel_read_error(exc) from exc
+    except ValueError as exc:
+        # A blank reason is a refused fork, not a server error (#1612).
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if receipt is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    return receipt
 
 
 def _resync_frame(run_id: str, last_seq: int, current_seq: int) -> str:

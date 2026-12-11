@@ -145,19 +145,21 @@ docstring for what it cannot check):
 | `find_relevant` result cap | 10 results (default) | `memory/learnings/store.py` (`max_results: int = 10`) | Context-overflow protection |
 | Learning `list_all` page cap | 200 entries (default) | `memory/learnings/store.py` (`limit: int = 200`) | Bounds a single audit/listing call |
 | Tool-result truncation | 4,000 chars | `security/sentinel/token_optimizer.py` (`MAX_RESULT_LENGTH`) | Token-budget / context-stuffing protection on oversized tool results |
-| Task-spec description length | 50,000 chars | `constants.py` (`PERMISSION_MAX_INPUT`), enforced in `security/trust_boundary.py` (`TaskSpec.validate_spec`) | Prompt-stuffing prevention on cross-trust-boundary task specs |
-| Permission grant TTL | 3,600 s | `constants.py` (`PERMISSION_TTL`) | Time-boxes a `PermissionGrant` |
+| Task-spec description length | 50,000 chars | `security/trust_boundary.py` (`MAX_TASK_DESCRIPTION_CHARS`), enforced in `TaskSpec.validate_spec` | Prompt-stuffing prevention on cross-trust-boundary task specs |
+| Permission grant TTL | 3,600 s | `security/trust_boundary.py` (`DEFAULT_GRANT_TTL_SECONDS`) | Time-boxes a `PermissionGrant` |
 | Self-elevation grant TTL | 300 s | `security/sentinel/elevation.py` (`DEFAULT_SELF_ELEVATION_TTL_SECONDS`) | Bounds a sudo-style re-auth grant (ADR-068 §D). **Not yet in force:** no surface issues grants, so nothing is bounded by this today (#346) |
 | Scoped-2FA grant TTL | 120 s | `security/sentinel/elevation.py` (`DEFAULT_SCOPED_2FA_TTL_SECONDS`) | Bounds an agent's owner-signed elevation request. **Not yet in force** — same reason |
 | Rate limiter window / burst window | 60 s / 1 s | `security/rate_limiter.py` (`self._window`, `self._burst_window`) | Sliding-window + burst limiting per key |
 | Rate limiter key eviction age | 300 s | `security/rate_limiter.py` (`_KEY_EVICTION_AGE_S`) | Bounds in-memory key table growth |
 | Circuit breaker defaults | N=5 failures / W=60s window / T=30s cooldown | ADR-038 §2 (implemented in `resilience/`) | Per-upstream-dependency failure isolation |
+| Active root Runs per principal / per Workspace | 8 / 32 | `security/resource_policy.py` (`BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL` / `BASELINE_MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE`), enforced by `runs/concurrency.py` (`RunConcurrencyLimits.check` inside every `RunStore.create_run`) (#1182) | One principal or Workspace cannot hold all execution capacity; WAITING/PAUSED hold no slot and a refused admission is backpressure, not a failure |
 | Secret-redaction entropy fallback | 4.0 bits/char, over runs of 32 chars or more | `security/redact.py` (`_ENTROPY_BITS_PER_CHAR_THRESHOLD`, `_MIN_SECRET_LENGTH`), ADR-064, installed by `security/log_redaction.py` | 30+ named patterns plus this fallback for unknown key formats, merged in a single span pass. Scrubs API keys, JWTs, private-key blocks, connection strings, etc. **Operative on both log pipelines** — every stdlib handler (Conductor + uvicorn) and the structlog processor chain (`maistro-server`), covering `%`-args and exception tracebacks. `/health` reports `log_redaction_active`. It does **not** cover anything that bypasses logging — `print()`, an HTTP response body, or a value written straight to disk |
 
 ### Configurable limits and their enforced floors
 
-Six of the caps above are deployment policy rather than code constants
-(`SPEC-082226-2a10`, `security/resource_policy.py`). **The shipped default and the
+Eight of the caps above are deployment policy rather than code constants
+(`SPEC-082226-2a10`, `security/resource_policy.py`; the governed values live in
+`quality/security-resource-floors.json`). **The shipped default and the
 enforced floor are the same number** — the value the engine has always shipped is
 also the weakest one it will accept. Tightening is always allowed; crossing the
 floor in the weakening direction fails `Settings` validation at startup, naming
@@ -171,6 +173,15 @@ the setting and the override that would permit it.
 | `RATE_LIMIT_BURST` | 10 | smaller | `security/rate_limiter.py` |
 | `CIRCUIT_BREAKER_FAILURE_THRESHOLD` | 5 | smaller | `agents/circuit_breaker.py` (LLM provider) |
 | `CIRCUIT_BREAKER_RECOVERY_TIMEOUT_S` | 60.0 | **larger** | `agents/circuit_breaker.py` (LLM provider) |
+| `MAX_ACTIVE_ROOT_RUNS_PER_PRINCIPAL` | 8 | smaller | `runs/concurrency.py`, at `RunStore.create_run` (#1182) |
+| `MAX_ACTIVE_ROOT_RUNS_PER_WORKSPACE` | 32 | smaller | `runs/concurrency.py`, at `RunStore.create_run` (#1182) |
+
+`MAX_ACTIVE_ROOT_RUNS_SYSTEM` is the opt-in system-wide admission ceiling beside
+the two governed per-principal and per-Workspace floors: unset is the baseline,
+so configuring it can only tighten admission and it is not a floor. The
+ceilings are *admission* limits — they bound how much concurrent root-Run
+work one tenant may hold — and they compose with the *runtime* limits above
+and the *deployment* ceilings below rather than replacing either.
 
 Recovery timeout is the one that inverts: a shorter cooldown reopens the circuit
 to a failing provider sooner, so *larger* is the safer direction.
@@ -194,6 +205,35 @@ its floor, and it exists for development and deliberate unsafe deployments.
 not a flag another subsystem might set for unrelated reasons. Non-positive values
 are rejected in every mode, unsafe included.
 
+#### Defaults, enforced minima, and what no override grants
+
+The three layers are told apart by what an operator may do to each:
+
+- **Application defaults** (request/webhook body, rate limit and burst, LLM
+  circuit breaker): tighten freely; loosen only with the explicit unsafe override
+  above, which is a development posture and must not certify a release.
+- **Admission ceilings** (active root Runs per principal and per Workspace): the
+  same rule — lower freely, raise only with the override. The system-wide ceiling
+  is opt-in and can only tighten.
+- **Deployment ceilings** (`mem_limit`, `memswap_limit`, `pids_limit`, `cpus` on
+  every service of the supported Compose profiles, #862): tuned only within the
+  checked safety ranges of `scripts/check-compose-resources.py`. **No supported
+  profile offers an override that removes a container ceiling or makes it
+  effectively unbounded**; an operator who wants that is outside the support
+  contract, not configuring a flag. See
+  [`docs/install/resource-containment.md`](docs/install/resource-containment.md)
+  for the per-role values, the OOM/restart semantics, and the distinction between
+  a security containment ceiling and performance tuning.
+
+The release soak record (`scripts/soak-compose-pressure.py --output`, run by the
+`soak-pressure` workflow for #860) carries all three: the replayed deployment
+`ceiling`, plus `resource_floors.application` and `resource_floors.admission`
+resolved from the same profile's environment through the engine's own
+`Settings` defaults and startup validation, so the evidence states what the
+stack enforces rather than only what the Compose text says. A profile whose
+environment would run below a floor without the override, or would be refused
+at startup, fails that driver closed.
+
 The anonymous health endpoints intentionally return only liveness/readiness
 status. The secured metrics interface and deployment policy are documented in
 [`docs/security/metrics-endpoint.md`](docs/security/metrics-endpoint.md); do
@@ -216,17 +256,21 @@ carries a valid admin-scoped bearer token against an auth-enabled deployment.
 Every other caller gets the status-only minimal contract, because `/health`
 is unauthenticated and exempt from rate limiting, and dependency/policy/backend
 detail helps an attacker size an attack.
-The same admin-gated response carries `container_limits`: the cgroup v2 memory,
+The same admin-gated response carries `run_concurrency_limits` (the effective
+per-principal, per-Workspace and opt-in system admission ceilings beside the
+governed floors) and `container_limits`: the cgroup v2 memory,
 PID and CPU ceilings set at the hierarchy root. Under a private cgroup
 namespace, which is the Docker/containerd default on v2 hosts, that root is the
 container's own cgroup. `"unbounded"` means no limit is set at that level,
 though an enclosing cgroup may still impose one. `"unknown"` means nothing
 readable is there: cgroup v1, a non-namespaced host-root view, or unparseable
 content. Deployment capacity helps an attacker size a resource-exhaustion
-attempt, so `container_limits` — like the rest of the detailed payload — is
+attempt, so both — like the rest of the detailed payload — are
 withheld from non-admin callers, and an auth-disabled deployment serves the
 minimal contract to everyone. The engine reports these values but does not
-enforce them, and the supported Compose profiles do not set them yet (#862).
+enforce them; the supported Compose profiles set them (#862), and
+`container_limits` is how an operator confirms the running container actually
+received them.
 
 ### Gaps against Stronghold's inventory
 
@@ -269,7 +313,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
 
    It used to be a function each call site had to remember to call. That is still visible in the
    code and is worth stating, because it is the thing this change makes *stop* mattering:
-   measured (`measured-outbound-http`), of the **33** modules in `maistro-core` that can open an
+   measured (`measured-outbound-http`), of the **35** modules in `maistro-core` that can open an
    outbound connection, **5** call the guard directly. Read as a coverage figure that number is
    wrong now, and it was the honest figure before — which is the whole argument for moving the
    control. The fifth call site is not a call site at all but a second enforcement seam:
@@ -279,7 +323,7 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
 
    What replaced it: `security/outbound.py` applies the policy at the transport `maistro.http`
    hands to every pooled client (ADR-082326-5386), so a module is covered by routing through the
-   shared pool. Measured (`measured-outbound-seam`) — **33** of the census route through the pool
+   shared pool. Measured (`measured-outbound-seam`) — **35** of the census route through the pool
    and **0** build their own client. Redirect hops are validated per hop, because httpx re-enters
    the transport for each one; the browser seam re-validates per hop the same way, because
    Chromium consults the route handler for every navigation, redirect and subresource before the
@@ -287,7 +331,13 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    clients and were moved onto the pool so the seam actually reaches them. The connector/source
    SDK joins the census the same way: `connectors/sync.py` imports `httpx` to normalize upstream
    failures at the engine boundary, and every request it drives rides the pooled session the
-   host hands the connector, so the seam reaches it without its own client.
+   host hands the connector, so the seam reaches it without its own client. The proactive-
+   discovery fetch (#1051) joins it the same way: `capabilities/providers/discovery_source.py`
+   imports `httpx` to classify connect failures, and its governed feed fetch rides
+   `shared_client` from `maistro.http`, so the seam reaches it without its own client. Google
+   OIDC verification (#2706) joins it the same way: `auth/google.py` imports `httpx` for the
+   verifier transport contract, and its JWKS fetch rides the pooled client the OAuth core hands
+   it, so the seam reaches it without its own client.
 
    The last private client was `cli/_approvals.py`, a *synchronous* `httpx.Client` the async-only
    pool had nothing to lend. It now builds through `maistro.http::sync_client`, whose transports
@@ -313,10 +363,32 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    lookups is not caught; and a transport that fabricates responses (`httpx.MockTransport`, which
    is how the test suite avoids the network) is not wrapped, because it opens no socket.
 
-2. **Sentinel decision signing is unimplemented.** ADR-073 specifies every Sentinel decision as a
-   signed VC; the current `InMemoryAuditLog` (`security/sentinel/audit.py`) records decisions but
-   does not sign them. A compromised process with write access to the audit store could forge
-   history.
+2. **No dedicated tool-argument size cap.** Sentinel validates schema and permissions
+   (`security/sentinel/validator.py`) but a JSON-bomb-sized tool-call argument is not rejected by
+   a specific byte-size gate the way skill bodies (50 KB) and tool results (4,000 chars) are.
+3. **Sentinel decision signing is process-local unless the deployment supplies a durable seed.**
+   Sentinel signs every decision (allow, deny, elevate, and the gate outcomes) with Ed25519 over a
+   canonical payload covering identity, scope, timestamp, policy snapshot, decision payload, the
+   `inputs_hash` of the call, and the violations list. The record stores only public material —
+   signature, `key_id`, algorithm, public key — and the audit table has no column for private keys
+   (`security/sentinel/integrity.py`). Verification has two modes: resolving the record's own
+   public key proves the row was not edited in place, while pinning an independently held
+   verification-key reference (`inspect_decision(..., trusted_keys=...)`, published by
+   `DecisionSigner.keyring` / `Sentinel.verification_keyring`) is what rejects a store-writing
+   attacker who swaps the public key and re-signs — so production verifiers must pin. Retired public
+   keys are retained for verification history and retired private keys are dropped at rotation.
+   Records written before signing landed resolve to `IntegrityStatus.UNSIGNED` and are reported as
+   unverifiable, never as signed. `MAISTRO_SENTINEL_SIGNING_KEY` (base64url raw 32-byte Ed25519
+   seed) is read by the container at composition time to keep the same `key_id` across restarts; it
+   is not persisted, and a malformed value fails startup rather than silently falling back to a
+   fresh process-ephemeral key. Without that variable the default signer is still generated per
+   process, so embedded verification works after restart but a pinned verifier has no stable
+   reference to trust. `policy.decision` events are appended to the existing ADR-086 durable event
+   log with the same public verification material; an event-log failure is logged but does not
+   discard the signed audit record. Arguments rejected as non-JSON or over the resource ceiling
+   have no available `inputs_hash` (empty string); the signed violation documents the refusal.
+   Hashing a rejected JSON bomb must not bypass the resource gate. The existing store-level audit
+   proof remains separate from the Sentinel decision envelope (`decision_signature` in SQL).
 4. **InMemory stores are the default.** Learning store, audit log, quota tracker, and session
    store all default to in-memory implementations; data is lost on restart. PostgreSQL
    implementations exist under `persistence/` but require explicit `database_url` configuration —
@@ -396,8 +468,9 @@ Stronghold's `SECURITY.md` carries several caps the engine does not (yet) have a
    [`docs/security/SANDBOX-SUPPORT-MATRIX.md`](docs/security/SANDBOX-SUPPORT-MATRIX.md); the
    M2-B1 reconciliation of this lane is recorded in
    [`docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md`](docs/testing/inventory-notes/cr1450-develop-sync-m2b1-reconciliation.md).
-9. **The configurable floors cover six limits, not every cap in the inventory.** Request/webhook
-   body size, rate limit and burst, and the LLM circuit breaker's threshold and recovery timeout
+9. **The configurable floors cover eight limits, not every cap in the inventory.** Request/webhook
+   body size, rate limit and burst, the LLM circuit breaker's threshold and recovery timeout,
+   and the per-principal/per-Workspace active-root-Run ceilings
    are deployment policy with an enforced floor (see *Configurable limits and their enforced
    floors* above). Everything else in the inventory — the Warden scan window and pattern timeout,
    skill body size, the learning-store caps, tool-result truncation, the grant TTLs, ADR-038's

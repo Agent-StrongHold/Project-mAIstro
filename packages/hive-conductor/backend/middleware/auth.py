@@ -1,6 +1,8 @@
 """Auth middleware — session cookies, role-based access, task-scoped elevation.
 
-Public paths (setup, login, health, static) bypass auth.
+Public paths (login, health, static) bypass auth; the setup wizard API is
+public only inside the pre-setup window (#313), and the bootstrap status
+and preset reads the SPA needs on both sides of that line stay public.
 Admin role is blocked from /v1/chat/ routes (break-glass only).
 Protected ops require elevation bound to a task — permissions die with the task.
 """
@@ -24,9 +26,14 @@ from maistro.identity import Principal
 
 logger = logging.getLogger("hive.auth_middleware")
 
-_PUBLIC_PREFIXES = (
+_PUBLIC_PREFIXES = ("/health",)
+
+#: Wizard APIs that are public only inside the pre-setup window (#313): the
+#: wizard runs when no account exists yet to authenticate with, and normal
+#: auth applies once setup goes terminal. Same fail-closed boundary for both.
+_PRE_SETUP_PUBLIC_PREFIXES = (
+    "/v1/install/",
     "/v1/setup/",
-    "/health",
 )
 
 #: Authenticated like everything else, but by a device credential rather than a
@@ -42,7 +49,14 @@ _PUBLIC_PREFIXES_LOOSE = (
     "/openapi",
     "/redoc",
 )
-_OAUTH_PUBLIC_GET_RE = re.compile(r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?:start|callback)$")
+_OAUTH_PUBLIC_RE = re.compile(
+    r"^/v1/auth/oauth/(?P<provider>[^/]{1,128})/(?P<route>start|callback|convert)$"
+)
+# Each public OAuth route answers exactly one method. GET start/callback begin
+# and finish a login; POST convert is the explicit progressive-conversion
+# consent step (M7/B1 #2714), authenticated by the server-side conversion
+# ticket the callback issued rather than by a session the principal lacks.
+_OAUTH_PUBLIC_METHODS = {"start": "GET", "callback": "GET", "convert": "POST"}
 
 _PUBLIC_EXACT = frozenset(
     {
@@ -56,11 +70,15 @@ _PUBLIC_EXACT = frozenset(
     }
 )
 
+# Admin break-glass separation (#336): the admin account is deliberately
+# blocked from chat so it can never become the daily driver.
 _ADMIN_CHAT_BLOCKED = ("/v1/chat/",)
 
 # Compatibility export for tests and callers that inspect the policy table.
 # scripts/check_enumerations.py imports this alias; the single table lives in
-# services/authorization.py beside the UI contract it feeds.
+# services/authorization.py beside the UI contract it feeds. Issue #336's
+# services/permission_policy.py must generate this exact table —
+# scripts/check-conductor-permission-matrix.py fails when the two drift.
 _PROTECTED_OPS = authorization.PROTECTED_OPS
 
 
@@ -76,12 +94,10 @@ def _matches_public_prefix(path: str, prefix: str) -> bool:
     return path == stripped or path.startswith(stripped + "/")
 
 
-def _is_public_oauth_get(method: str, path: str) -> bool:
-    """Expose only exact GET routes for providers enabled in typed settings."""
-    if method != "GET":
-        return False
-    match = _OAUTH_PUBLIC_GET_RE.fullmatch(path)
-    if match is None:
+def _is_public_oauth_route(method: str, path: str) -> bool:
+    """Expose only exact OAuth routes for providers enabled in typed settings."""
+    match = _OAUTH_PUBLIC_RE.fullmatch(path)
+    if match is None or _OAUTH_PUBLIC_METHODS.get(match.group("route")) != method:
         return False
     provider = match.group("provider")
     if not is_valid_oauth_provider_name(provider):
@@ -159,17 +175,23 @@ class AuthMiddleware(BaseHTTPMiddleware):
 
         if (
             path in _PUBLIC_EXACT
-            or _is_public_oauth_get(request.method, path)
+            or _is_public_oauth_route(request.method, path)
             or any(_matches_public_prefix(path, p) for p in _PUBLIC_PREFIXES)
             or any(path.startswith(p) for p in _PUBLIC_PREFIXES_LOOSE)
         ):
             return await call_next(request)
 
-        # The install wizard API is only useful before first-run provisioning,
-        # when no account exists yet to authenticate with. Public pre-setup;
-        # normal auth applies once setup completes (same one-shot boundary as
-        # /v1/setup/complete's 409 guard).
-        if _matches_public_prefix(path, "/v1/install/") and not self._setup_complete():
+        # The install wizard and setup wizard APIs are only useful before
+        # first-run provisioning, when no account exists yet to authenticate
+        # with (#313). Public pre-setup; normal auth applies once setup goes
+        # terminal (same one-shot boundary as /v1/setup/complete's 409
+        # guard). The status and preset reads the SPA needs on both sides of
+        # that line stay public via _PUBLIC_EXACT, and _setup_complete fails
+        # closed, so an unreadable setup state requires auth.
+        if (
+            any(_matches_public_prefix(path, p) for p in _PRE_SETUP_PUBLIC_PREFIXES)
+            and not self._setup_complete()
+        ):
             return await call_next(request)
 
         if request.method == "OPTIONS":

@@ -37,6 +37,31 @@ The shared Python runtime — and the consolidation monorepo — behind the Mais
 - Not, by itself, multi-tenant. Tenant isolation is the Stronghold layer on top of `maistro-core`, not part of core. Core carries the *soft* scope axes (`global → org → team → user → agent → session`), including `org_id`; only the **hard** `tenant` boundary is Stronghold-specific (see [`ADR-019`](docs/adr/ADR-019-canonical-source-split.md) and root `CLAUDE.md` decision 7, which supersedes the older "no `org_id` in core" shorthand).
 - Not the place for product-specific UX. Homelab/personal features live in Agent Conductor; the enterprise hardening lives in Stronghold.
 
+## The loop is the product
+
+The engine's central claim ([#1616]): the canonical
+**Goal → Rubric → Explore → Execute → Evaluate → Refine** loop — one Goal,
+one Graph, one Run (`Goal → Graph → Run → NodeRun → Attempt`) — is the
+product: a **process OS for any imagined work that can name a Goal and a
+Rubric**. A board game, a website, a training program, a novel, a chatbot
+game, a small-business operating cadence — all run the same loop when — and
+only when — they can state a Goal and a scored Rubric.
+
+- **No rubric, no loop.** A domain that cannot name a rubric is not a pack
+  yet — it is a prompt, and the loop refuses to start. Every public proof and
+  README example shows the Goal and its Rubric before it names a tool. The
+  reference proof is [`docs/product/M7-A6-DESIGN-LOOP-PROOF.md`](docs/product/M7-A6-DESIGN-LOOP-PROOF.md);
+  the contract is [`SPEC-093026-7a90`](docs/specs/SPEC-093026-7a90-closed-loop-design-process-contract.md).
+- **Execution backends are nodes, not the product.** Canvas, Builders, Deck,
+  and foreign harnesses (Pi, OpenClaw, Claude Code — wrapped as governed
+  graph nodes per #1613) are reached through `Capability → Provider →
+  Binding → Invocation`. The loop is not Canvas and not a personal-assistant
+  chat channel.
+- **Non-goals:** not a messaging claw, not a coding harness, not Stronghold,
+  not an Atelier app (#990 forbids a second design product in CI). The pack
+  cohort is **open** — product, game, and book are the founding packs, and
+  the extension rule admits any domain that can name a rubric (#1614).
+
 ## Products
 
 **Shipped in this repo:**
@@ -73,6 +98,16 @@ Migration runners serialize through a PostgreSQL advisory lock, so multiple
 replicas cannot race the schema. A migration failure keeps readiness down and
 terminates the container with a non-zero status. Do not shell-source `.env`:
 Compose reads it directly, preserving the JSON representation of `API_KEYS`.
+
+**Building under a restrictive umask (issue #2546):** `COPY` in a Dockerfile
+preserves the host files' permission modes. A repo checkout made under e.g.
+`umask 077` carries mode-600 files into the build context; the shipped images
+normalize their `/app` trees (`RUN chmod -R a+rX`) before dropping to the
+non-root runtime user, so the image itself is unaffected. Bind-mounted files
+keep their host modes regardless — if you bind-mount repo files (e.g.
+`./init-db.sql` into the Postgres first-boot init, or a `maistro.yaml`
+override), make them readable on the host (`chmod a+r init-db.sql`) or the
+container's runtime user cannot open them.
 
 Alembic and the application resolve that URL through the same function
 (`require_database_url`, [#187](https://github.com/Agent-StrongHold/Project-mAIstro/issues/187)),

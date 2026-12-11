@@ -212,6 +212,7 @@ async def test_demo_backend_failure_unwinds_recovery_cadences(
     import services.engine as engine_mod
 
     stopped: list[bool] = []
+    queue_kwargs: dict[str, Any] = {}
 
     class _Runner:
         async def start(self) -> None:
@@ -221,9 +222,17 @@ async def test_demo_backend_failure_unwinds_recovery_cadences(
             stopped.append(True)
 
     class _Queue:
-        def __init__(self, *, admitter: Any = None, idempotency_store: Any = None) -> None:
+        def __init__(
+            self,
+            *,
+            admitter: Any = None,
+            idempotency_store: Any = None,
+            acceptance_policy: Any = None,
+        ) -> None:
             self.admitter = admitter
             self.idempotency_store = idempotency_store
+            self.acceptance_policy = acceptance_policy
+            queue_kwargs["acceptance_policy"] = acceptance_policy
 
     queue_mod = types.ModuleType("maistro.tasks.queue")
     queue_mod.TaskQueue = _Queue  # type: ignore[attr-defined]
@@ -250,6 +259,11 @@ async def test_demo_backend_failure_unwinds_recovery_cadences(
     assert failed.state == "startup_failed"
     assert failed._backend is None
     assert stopped == [True], "the half-started backend was stopped"
+    # #2315: even a stub-port demo boot forwards the task-acceptance policy
+    # to its queue, so the admission gate reaches queue construction on every
+    # backend shape (the fake records it because the failed backend is
+    # unwound to None before the assertions run).
+    assert queue_kwargs["acceptance_policy"] is not None
 
 
 async def test_cancelled_boot_unwinds_cadences_and_reraises(

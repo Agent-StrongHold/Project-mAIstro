@@ -204,9 +204,27 @@ class PgProjectScopeStore:
         let two concurrent callers both find no root and both try to create
         one — the loser gets a unique violation rather than the root that now
         exists.
+
+        The Workspace itself is verified on this connection first, under its
+        own row lock (#37): `SELECT ... FOR UPDATE` is the serialization point
+        `PgWorkspaceStore.delete` also takes, so a delete and an admission
+        order against each other instead of racing — an admission either
+        commits while the Workspace row still exists (the delete then purges
+        the root with everything else) or finds the row gone and refuses
+        before the insert, leaving zero rows. The `canonical_projects` →
+        `canonical_workspaces` foreign key backs the same fence for any
+        write that bypasses this method.
         """
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
+        from maistro.workspaces.model import WorkspaceNotFound
+
+        exists = await conn.fetchval(
+            "SELECT 1 FROM canonical_workspaces WHERE workspace_id = $1 FOR UPDATE",
+            workspace_id,
+        )
+        if exists is None:
+            raise WorkspaceNotFound(workspace_id)
         root = Project(
             workspace_id=workspace_id,
             name="Root",
@@ -368,6 +386,41 @@ class PgProjectScopeStore:
                     "parent_project_id": parent_project_id,
                     "updated_at": datetime.now(UTC),
                 }
+            )
+            await self._update_project(updated, conn=conn)
+        return updated
+
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project and persist the renamed payload.
+
+        Authorization is checked on the pre-transaction read (a rename cannot
+        change what ADMINISTER keys on), but the row is then locked and
+        re-read so the payload written is the one that committed last: a
+        concurrent move or defaults update can commit between authorization
+        and the write, and persisting a payload built from the earlier
+        snapshot would silently revert it (#2553).
+        """
+
+        project = await self._authorize_administer(project_id, principal_id)
+        if project.is_root:
+            raise ProjectIntegrityError("Root Project cannot be renamed")
+        async with self._pool.acquire() as conn, conn.transaction():
+            current = await self._payload(
+                "SELECT payload FROM canonical_projects WHERE project_id = $1 FOR UPDATE",
+                project_id,
+                conn=conn,
+            )
+            if current is None:
+                raise ProjectNotFound(project_id)
+            updated = model_of(Project, current).model_copy(
+                deep=True,
+                update={"name": name, "updated_at": datetime.now(UTC)},
             )
             await self._update_project(updated, conn=conn)
         return updated

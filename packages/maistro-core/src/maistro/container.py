@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import time
+import os
 import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -35,12 +35,15 @@ from maistro.capabilities.effect_context import (
 from maistro.capabilities.invocation import InvocationStore as CapabilityInvocationStore
 from maistro.classifier.engine import ClassifierEngine
 from maistro.credentials.router import CredentialRouter
-from maistro.events.consumer_cursor import (
-    DEFAULT_HOLE_GRACE_SECONDS,
-    LEGACY_BRIDGE_CONSUMER_ID,
-)
+from maistro.events.consumer_cursor import LEGACY_BRIDGE_CONSUMER_ID
 from maistro.events.publisher import CanonicalEventPublisher
+from maistro.events.wiring import CanonicalProjection
 from maistro.goals.authorization import ScopedGoalStore
+from maistro.goals.reconciliation.discovery import CanonicalGoalChangeBridge
+from maistro.goals.reconciliation.production import (
+    FactDrivenReconciliationPolicy,
+    GoalRunAdmitter,
+)
 from maistro.goals.reconciliation.wiring import wire_goal_reconciliation
 from maistro.goals.store import GoalStore
 from maistro.goals.wiring import wire_goal_store
@@ -64,10 +67,7 @@ from maistro.memory.working.manager import (
     WorkingMemoryManager as HotWorkingMemoryManager,
 )
 from maistro.memory.working.projection import WorkingMemoryManager
-from maistro.memory.working.wiring import (
-    wire_in_memory_working_memory,
-    wire_working_memory,
-)
+from maistro.memory.working.wiring import wire_working_memory
 from maistro.memory.working_graph.manager import WorkspaceWorkingMemoryManager
 from maistro.memory.working_graph.wiring import (
     build_workspace_working_memory,
@@ -94,6 +94,7 @@ from maistro.runs.chat_execution import (
 )
 from maistro.runs.chat_refusal import ChatTurnRefused
 from maistro.runs.concurrency import RunConcurrencyExceeded
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.runs.lifecycle import RUN_TRANSITIONS, InvalidLifecycleTransition
 from maistro.runs.model import (
     TERMINAL_RUN_STATUSES,
@@ -102,6 +103,7 @@ from maistro.runs.model import (
     Run,
     RunStatus,
 )
+from maistro.runs.recovery_events import RecoveryEventSink
 from maistro.runs.scoped_reads import ScopedRunReader
 from maistro.runs.store import RunIntegrityError, RunNotFound, RunStore
 from maistro.runs.wiring import (
@@ -116,6 +118,7 @@ from maistro.security._types import ANONYMOUS_AUTH
 from maistro.security.gate import Gate
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
 from maistro.security.sentinel.authz_types import Principal
+from maistro.security.task_policy import InMemoryTaskAcceptancePolicy, apply_configured_denials
 from maistro.security.warden.detector import Warden
 from maistro.sessions.store import InMemorySessionStore
 from maistro.tasks.admission import WorkspaceRoutingAdmitter
@@ -131,6 +134,9 @@ from maistro.workspaces.campaigns.wiring import (
     wire_campaign_store,
     wire_in_memory_campaign_store,
 )
+from maistro.workspaces.referral_attribution.service import ReferralAttributionService
+from maistro.workspaces.referral_attribution.store import ReferralAttributionStore
+from maistro.workspaces.referral_attribution.wiring import wire_referral_attribution_store
 from maistro.workspaces.store import WorkspaceStore
 from maistro.workspaces.wiring import (
     DEFAULT_WORKSPACE_OWNER,
@@ -166,7 +172,10 @@ if TYPE_CHECKING:
     from maistro.extensions.sqlite_health_store import SqliteExtensionHealthStore
     from maistro.extensions.store import ExtensionStore
     from maistro.extensions.tenancy import TenantScopedExtensionState
-    from maistro.goals.reconciliation.reconciler import ReconciliationPolicy
+    from maistro.goals.reconciliation.reconciler import (
+        PhysicalAdmitter,
+        ReconciliationPolicy,
+    )
     from maistro.goals.reconciliation.store import GoalReconciliationStore
     from maistro.graph.harness import HarnessAdapter
     from maistro.identity.lifecycle import (
@@ -244,6 +253,15 @@ DEFAULT_STRANDED_ADMISSION_AGE = timedelta(minutes=5)
 _CHAT_SLOT_RECLAIM_LIMIT = 100
 
 
+def _bare_discovery_context() -> Any:
+    """The contributes-nothing discovery context (#1051), lazily imported so
+    the Container's module import never pulls the node package earlier than
+    it already does."""
+    from maistro.graph.nodes.discovery_context import default_discovery_context
+
+    return default_discovery_context()
+
+
 @dataclass
 class Container:
     """Holds all wired dependencies."""
@@ -294,6 +312,13 @@ class Container:
     #: it lives in the `goal_reader` seam below, over the canonical Workspace
     #: authorization path (#1150).
     goal_store: GoalStore = None  # type: ignore[assignment]  # wired in create_container
+    #: Durable referral provenance/attribution records (#2717, M7-B5), on the
+    #: deployment's selected backend. Raw store on purpose: the acceptance
+    #: rules (one attribution per customer, no self-referral, expiry) live in
+    #: `ReferralAttributionService`, reached through the `referral_attribution`
+    #: seam below — or constructed directly by a consumer that publishes its
+    #: own tenant policy over this same store.
+    referral_attribution_store: ReferralAttributionStore = None  # type: ignore[assignment]  # wired in create_container
     #: Workspace/Project-scoped BacklogItems (#98), on the Project store's backend.
     backlog_store: BacklogItemStore = None  # type: ignore[assignment]
 
@@ -309,6 +334,21 @@ class Container:
         """
 
         return ScopedGoalStore(self.goal_store, self.workspace_store)
+
+    @property
+    def referral_attribution(self) -> ReferralAttributionService:
+        """The referral acceptance authority over `referral_attribution_store`.
+
+        Derived rather than stored, the same way `goal_reader` is over
+        `goal_store`: it wraps a store this Container already wires with the
+        policy version this build publishes, so "did this referral become one
+        eligible attribution" has a single answer instead of one per caller
+        (#2717). A caller that publishes a different tenant policy constructs
+        `ReferralAttributionService` over the same store with that policy —
+        the store, not the service, is the durable thing here.
+        """
+
+        return ReferralAttributionService(self.referral_attribution_store)
 
     #: Durable log-as-context for repeated autonomous work (#301, M4-H): the
     #: append-only per-Workspace observation log and the disposable working
@@ -351,6 +391,13 @@ class Container:
     #: `list_by_status` like every other Run. Optional the same way the rest of
     #: the spine is -- a Container built directly still routes requests.
     graph_run_store: DurableRunStore | None = None
+    #: Per-cycle bounded-discovery context (#1051). The host product supplies
+    #: its own implementation (Hive's Workspace config, budgets and fresh
+    #: Persona/user-model/Goal reads); the default provides nothing, so
+    #: discovery nodes then run context-free — Bindings still gate every
+    #: fetch. A Container-owned field so the resolver hands the node the same
+    #: instance every other authority comes from.
+    discovery_context: Any = field(default_factory=lambda: None)
     #: Durable home for Schedule definitions and their fire cursors (#231).
     #: The live scheduler reads it, so an occurrence claim survives a restart
     #: and two replicas share one cursor instead of keeping private ones.
@@ -368,6 +415,12 @@ class Container:
     #: a Container built by hand that never wired it — submission then behaves
     #: exactly as before, minting a receipt per call.
     task_idempotency: TaskIdempotencyStore | None = None
+    #: Task acceptance policy (#2315). Consulted by ``TaskQueue.submit`` before
+    #: any claim, receipt or Run exists; ``deny_agent`` is how an operator
+    #: names a (user, agent) pair that may not submit work. Wired as the
+    #: in-memory policy so the control is live on the admission path; a
+    #: deployment swaps in a durable backend at this one field.
+    task_acceptance_policy: Any = field(default_factory=lambda: None)
     #: Delegation dependencies (#147). Read by `build_node_resolver`, which is
     #: what makes them admissible under ADR-082426-6201 — that ADR retired
     #: `a2a_broker` for having no reader, and check-wiring-reads.py enforces the
@@ -481,7 +534,23 @@ class Container:
     # projects each inserted Event onto `event_bus`, so the durable log bridge
     # and legacy triggers/subscribers keep observing recovery facts.
     canonical_event_publisher: CanonicalEventPublisher = None  # type: ignore[assignment]
+    # Recovery dispositions (#2468) announce through the same canonical
+    # authority: the sink `create_container` builds over
+    # `canonical_event_publisher`, injected into the abandoned-Attempt and
+    # terminal-Attempt replay reconcilers so their dispositions persist
+    # through the backend-selected EventEnvelope store before the legacy bus
+    # observes them as a downstream projection. `None` only on a hand-built
+    # Container with no canonical publisher; those sweeps keep the
+    # legacy-only projection (`_recovery_events`), never a second authority.
+    recovery_event_sink: RecoveryEventSink | None = None
     durable_event_log: EventLogStore = None  # type: ignore[assignment]
+    # Replayable canonical-Envelope -> durable-log projection (#2506): the
+    # per-stream replay cursor (registered at the canonical watermark,
+    # claimed under a lease, advanced under a fence) and the poison
+    # bookkeeping for events whose log append keeps failing. `None` only on
+    # a hand-built Container; then `process_durable_events` keeps the
+    # bridge-only ingress and cannot heal a failed bridge append.
+    canonical_projection: CanonicalProjection | None = None
     trigger_store: TriggerStore = None  # type: ignore[assignment]
     invocation_store: Any = None
     handler_invocation_store: InvocationStore = None  # type: ignore[assignment]
@@ -493,20 +562,18 @@ class Container:
     # a lease holder across repeated ticks/renewals.
     consumer_cursor_store: ConsumerCursorStore = None  # type: ignore[assignment]
     _durable_events_holder: str = field(default_factory=lambda: uuid.uuid4().hex)
-    # Ids the durable log skipped over below the settled cursor, keyed to
-    # when this holder first saw each missing. PostgreSQL allocates ids
-    # before commit, so a hole is an append that has not committed yet (or
-    # never will); the durable position stays below it for
-    # `durable_event_hole_grace_s` seconds, then treats it as aborted.
-    _durable_event_holes: dict[int, float] = field(default_factory=dict)
-    durable_event_hole_grace_s: float = DEFAULT_HOLE_GRACE_SECONDS
     # Goal reconciliation control plane (M3 #806): the one durable store of
     # Goal rows, claim/lease fences, wake facts and admissions, plus the
-    # #805-owned decision policy. `None` until #805 composes one: without a
-    # policy the Container still reclaims lapsed leases (`sweep_goal_leases`)
-    # but never decides, so no admission semantics are invented here.
+    # #805-owned decision policy. ``create_container`` composes the production
+    # decide-half: the fact-driven policy consults a claimed Goal and the
+    # ``GoalRunAdmitter`` fulfils a run admission as one canonical QUEUED Run
+    # bound to the Goal (``goal_reconciliation_admitter``). ``None`` only on a
+    # hand-built Container: without a policy the Container still reclaims
+    # lapsed leases (``sweep_goal_leases``) but never decides, so no admission
+    # semantics are invented here.
     goal_reconciliation_store: GoalReconciliationStore = None  # type: ignore[assignment]
     goal_reconciliation_policy: ReconciliationPolicy | None = None
+    goal_reconciliation_admitter: PhysicalAdmitter | None = None
     # LLM provider registry + cost-aware router (SPEC-070226-cb8d).
     provider_registry: LLMProviderRegistry = None  # type: ignore[assignment]
     llm_router: LLMRouter = None  # type: ignore[assignment]
@@ -854,6 +921,22 @@ class Container:
             # window treats it as the stall it is.
             self._release_chat_dispatch(run)
             result = exc.response
+        except ExecutionLeaseLapsed:
+            # The heartbeat stopped the turn at the lapse bound (#2678): the
+            # Attempt stays active on its lapsed lease for the reclaimer, so
+            # the generic net below would terminalize a Run recovery must
+            # own -- FAILED for an ordinary exception, CANCELLED for the
+            # cancellation it is deliberately not. Leave the Run open, and
+            # unshield it like the unrecorded-answer path: the dispatch gap
+            # is past, and once the lease is lapsed the retention window
+            # should treat the stalled Run as reclaimable. The typed failure
+            # travels; recovery owns the outcome.
+            self._release_chat_dispatch(run)
+            logger.warning(
+                "chat turn %s stopped at the lease lapse bound; its Run is left open for recovery",
+                run.run_id,
+            )
+            raise
         except BaseException as exc:
             # Attempt reconciliation already owns cancellation, so a client
             # disconnect observes CANCELLED rather than being reinterpreted as
@@ -1214,6 +1297,14 @@ class Container:
         call repeatedly (idempotent invocations dedupe redelivery) and safe
         to call from more than one replica at once.
 
+        The tick first replays the canonical-Envelope -> durable-log
+        projection (#2506): canonical Events a bridge append failed after
+        their canonical commit become durable log rows here, through the
+        log's source-`event_id` dedupe, before the legacy pass below
+        dispatches them. Healing is therefore reachable only through this
+        ordinary production tick — never a direct bus emit or a test-only
+        repair call.
+
         The cursor is a resume optimisation, not the correctness backstop --
         that is `InvocationStore.claim` (ADR-082426-82c7: "the occurrence is
         the claim, not the cursor"). What `consumer_cursor_store.claim` adds
@@ -1225,11 +1316,26 @@ class Container:
         crash between "processed" and "cursor written" costs at most a replay
         of already-settled, already-idempotent work; it never skips an event
         still in flight. Nor does it skip an event whose id the log handed
-        out but has not committed yet: see `_gap_safe_position`. The same
+        out but has not committed yet: the position stops just below the
+        first hole the log has not proven terminally absent -- see
+        `_gap_safe_position`. The same
         settled position is also acknowledged on the log itself
         (`EventLogStore.acknowledge_replay`, #836), so the per-consumer
         replay cursor stored beside the events stays truthful for readers
         of the log.
+
+        Both writes are fenced through the primary cursor (#2511): the
+        acknowledgement on the log is written only after `advance` accepted
+        this holder's token, and its position is re-read from the cursor
+        store rather than assumed from this tick's batch -- so a lease taken
+        over between the two writes can only ever publish a position the
+        authoritative cursor already accepted, never this holder's rejected
+        or stale one. A rejected `advance` (the lease lapsed and was
+        reclaimed mid-tick) acknowledges nothing and claims no progress: the
+        tick reports the authoritative position instead. Both writes remain
+        monotonic and neither is the correctness backstop -- that is
+        `InvocationStore.claim` -- so a crash between them costs a replay of
+        already-settled, idempotent work, never a skip.
         """
         lease = await self.consumer_cursor_store.claim(
             LEGACY_BRIDGE_CONSUMER_ID, holder=self._durable_events_holder
@@ -1238,6 +1344,35 @@ class Container:
             # Another replica currently holds the tick lease; ticking anyway
             # would only repeat work its lease already covers this round.
             return self.durable_event_cursor
+
+        from maistro.events.processing import project_canonical_events
+
+        # Projection pass first (#2506): canonical Events the bridge failed to
+        # append become log rows now, so the legacy pass below dispatches the
+        # healed occurrence in the same tick. Its own per-stream leases make
+        # the pass shared across replicas, and the log's source-id dedupe
+        # makes a row the bridge did write come back unchanged — never a
+        # second occurrence.
+        if self.canonical_projection is not None:
+            from maistro.events.publisher import canonical_log_append_kwargs
+
+            outcome = await project_canonical_events(
+                projection_store=self.canonical_projection.projection_store,
+                event_store=self.capability_effects.event_store,
+                event_log=self.durable_event_log,
+                failure_store=self.canonical_projection.failure_store,
+                append_kwargs=canonical_log_append_kwargs,
+                holder=self._durable_events_holder,
+                limit=limit,
+            )
+            if outcome.projected or outcome.dead_lettered:
+                logger.info(
+                    "Canonical-log projection healed %d event(s), dead-lettered %d, "
+                    "across %d stream(s) this tick",
+                    outcome.projected,
+                    outcome.dead_lettered,
+                    outcome.streams_scanned,
+                )
 
         from maistro.events.processing import process_events_batch
 
@@ -1249,46 +1384,84 @@ class Container:
             after_id=lease.position,
             limit=limit,
         )
-        new_cursor = self._gap_safe_position(batch.cursor, batch.holes, now=time.time())
+        new_cursor = await self._gap_safe_position(batch.cursor, batch.holes)
         if new_cursor > lease.position:
-            await self.consumer_cursor_store.advance(
+            advanced = await self.consumer_cursor_store.advance(
                 LEGACY_BRIDGE_CONSUMER_ID,
                 fencing_token=lease.fencing_token,
                 position=new_cursor,
             )
-            # The log's own replay acknowledgement (#836) records the same
-            # settlement keyed to this consumer, so `get_replay_cursor`
-            # answers from the store the events live in rather than only
-            # from the bridge's separate cursor store. Both writes are
-            # monotonic and neither is the correctness backstop -- that is
-            # `InvocationStore.claim` -- so a crash between them costs a
-            # replay of already-settled, idempotent work, never a skip. The
-            # gap-safe position is acknowledged, not the raw batch cursor:
-            # a hole is not settled yet, and this acknowledgement must not
+            if not advanced:
+                # The lease lapsed mid-tick and another replica took it over
+                # (#2511): the canonical cursor refused this holder's write.
+                # Acknowledging the rejected position on the log -- whose
+                # `event_replay_cursors` row carries no fencing token of its
+                # own -- or reporting it as local progress would publish a
+                # cursor position the authority explicitly declined. The
+                # truthful answer is the authoritative position, whatever the
+                # new holder has made it; the events this tick settled stay
+                # settled in the InvocationStore and the new holder re-derives
+                # them idempotently from there.
+                settled = await self.consumer_cursor_store.current_position(
+                    LEGACY_BRIDGE_CONSUMER_ID
+                )
+                logger.warning(
+                    "durable-event cursor advance rejected: fencing token stale; "
+                    "reporting authoritative position %s instead of attempted %s",
+                    settled,
+                    new_cursor,
+                )
+                self.durable_event_cursor = settled
+                return settled
+            # The primary advance accepted this holder's token, so the stored
+            # position is at least `new_cursor` (the write is monotonic).
+            # Re-read it rather than assuming `new_cursor`: a lease takeover
+            # between this advance and the acknowledgement below must not let
+            # an obsolete holder publish its own position onto the log (#2511)
+            # -- the log's `event_replay_cursors` row has no fencing token, so
+            # deriving the acknowledged position from the authoritative cursor
+            # is what keeps the secondary view inside what the primary
+            # explicitly accepted. The log's own replay acknowledgement (#836)
+            # records the same settlement keyed to this consumer, so
+            # `get_replay_cursor` answers from the store the events live in
+            # rather than only from the bridge's separate cursor store. The
+            # gap-safe position is what was advanced, not the raw batch
+            # cursor: a hole is not settled yet, and no acknowledgement may
             # claim otherwise.
-            await self.durable_event_log.acknowledge_replay(LEGACY_BRIDGE_CONSUMER_ID, new_cursor)
+            settled = await self.consumer_cursor_store.current_position(LEGACY_BRIDGE_CONSUMER_ID)
+            await self.durable_event_log.acknowledge_replay(LEGACY_BRIDGE_CONSUMER_ID, settled)
+            self.durable_event_cursor = settled
+            return settled
         self.durable_event_cursor = new_cursor
         return new_cursor
 
-    def _gap_safe_position(self, cursor: int, holes: tuple[int, ...], *, now: float) -> int:
+    async def _gap_safe_position(self, cursor: int, holes: tuple[int, ...]) -> int:
         """The highest position this tick may persist without skipping an event.
 
         `holes` are ids below `cursor` that the log did not return (see
-        `ProcessedBatch`). On PostgreSQL an id can be allocated by an append
-        that has not committed yet; persisting past it would drop that event
-        from every later ``id > position`` read. So the durable position is
-        capped just below the first hole this holder has known for less than
-        `durable_event_hole_grace_s`. A hole that outlives the grace is an
-        append that aborted (or is slower than any healthy one), and the
-        position moves past it. A hole that fills is simply not reported
-        next tick, so the event is read and dispatched then; every event
-        above the cap was already dispatched this tick and is redelivered
-        idempotently until the cap lifts.
+        `ProcessedBatch` — every missing id of a run, not just its first). On
+        PostgreSQL an id can be allocated by an append that has not committed
+        yet; persisting past it would drop that event from every later
+        ``id > position`` read. The position therefore stops just below the
+        first hole the log has not **proven terminally absent**
+        (`EventLogStore.prove_holes_absent`): durable database evidence that
+        the allocating transaction ended without committing and that no
+        future transaction can ever make the id visible. Each missing id is
+        proven on its own — proof that one id of a run rolled back says
+        nothing about its neighbours, which may still be in flight. Elapsed
+        time never authorizes crossing a hole — a transaction can hold an
+        allocated id past any timeout and still commit (#2509) — so a hole
+        without evidence pins the cursor for as long as it is unproven. A
+        hole that fills is simply not reported next tick, so the event is
+        read and dispatched then; every event above the cap was already
+        dispatched this tick and is redelivered idempotently until the cap
+        lifts.
         """
-        seen = {hole: self._durable_event_holes.get(hole, now) for hole in holes}
-        self._durable_event_holes = seen
+        if not holes:
+            return cursor
+        absent = await self.durable_event_log.prove_holes_absent(holes)
         for hole in holes:
-            if now - seen[hole] < self.durable_event_hole_grace_s:
+            if hole not in absent:
                 return hole - 1
         return cursor
 
@@ -1319,6 +1492,13 @@ class Container:
             graph_run_store=self.graph_run_store,
             provider_registry=self.provider_registry,
             llm_router=self.llm_router,
+            discovery_context=self.discovery_context,
+            # The Container-owned capability slot registry (#2405): required
+            # by the reconstructible `infra.approval_gated_action` node, which
+            # re-resolves its infra_action provider live on resume instead of
+            # trusting an admission-time closure. Unwired containers keep the
+            # registry the Container itself lazily boots.
+            capability_registry=self.capabilities,
         )
 
     async def recover_abandoned_attempts(
@@ -1343,7 +1523,11 @@ class Container:
         NodeRun stayed ``RUNNING`` forever was durable state still claiming
         work was in flight. Both halves are idempotent, so a crash between
         them heals on any later reconcile of the same Attempt rather than
-        needing this tick to be atomic.
+        needing this tick to be atomic — including a crash between the
+        physical reclaim and that first reconciliation (#1863 / #232 P5a): the
+        replay half re-finds a typed RECOVERED Attempt its NodeRun still shows
+        ``RUNNING`` for, so the stranded Run is parked on the next tick
+        instead of waiting for a reconcile that would never come.
 
         The tick also refreshes the recovery-visibility gauges (#338): how
         many Runs are non-terminal, and how old the oldest one is.
@@ -1386,10 +1570,13 @@ class Container:
         """Tick the Goal reconciliation sweep (M3 #806). Returns passes decided.
 
         Runs the bounded sweep — lapsed leases, missed wakes, due sleeps —
-        under the #805-owned `goal_reconciliation_policy`. Without a policy
-        this returns 0 and decides nothing: the mechanics never invent what a
-        reconciliation decision means, so activation is composition, not a
-        default. Wakes recorded meanwhile stay durable pending facts, and
+        under the #805-owned `goal_reconciliation_policy`. ``create_container``
+        composes the production policy and the `GoalRunAdmitter`, so a
+        production decision is fulfilled as one canonical QUEUED Run bound to
+        the Goal; a hand-built Container without a policy returns 0 and
+        decides nothing — the mechanics never invent what a reconciliation
+        decision means, so activation is composition, not a default. Wakes
+        recorded meanwhile stay durable pending facts, and
         `sweep_goal_leases` keeps the fences honest regardless.
         """
         if self.goal_reconciliation_policy is None:
@@ -1402,6 +1589,7 @@ class Container:
             # The same process identity that holds the durable-event cursor
             # lease: one identity per Container for every cross-process fence.
             holder=self._durable_events_holder,
+            admitter=self.goal_reconciliation_admitter,
         )
         outcomes = await reconciler.sweep(
             now if now is not None else datetime.now(UTC), limit=limit
@@ -1412,24 +1600,30 @@ class Container:
         """Settle Attempts whose lease lapsed; the recovery half of the tick."""
         from maistro.observability.metrics import recovered_attempts_total
         from maistro.runs.reconciliation import AttemptLifecycleReconciler
+        from maistro.runs.recovered_disposition import RecoveredDispositionRefused
+        from maistro.runs.store import RunIntegrityError
 
         reclaimed = await self.run_store.reclaim_expired_attempts(now=now, limit=limit)
         if reclaimed:
-            # The Container's bus, so the sweep's dispositions land on the
-            # canonical Event stream rather than only in Run state (#462). A
-            # Container built without one still sweeps; the events are how the
-            # decision becomes inspectable, not how it is made.
+            # The canonical sink `create_container` wired (#2468): the sweep's
+            # dispositions persist through the backend-selected EventEnvelope
+            # store first and only then reach the legacy bus as a downstream
+            # projection of the persist-first publisher. A Container built
+            # without a canonical publisher still sweeps, projecting on its
+            # bare bus; the events are how the decision becomes inspectable,
+            # not how it is made.
             reconciler = AttemptLifecycleReconciler(
                 self.run_store,
-                events=self.event_bus,
+                events=self._recovery_events(),
                 source="maistro.container.recover_abandoned_attempts",
             )
             for attempt in reclaimed:
                 try:
                     await reconciler.reconcile(attempt)
-                except RunIntegrityError:
-                    # The Attempt is already settled; a NodeRun another path
-                    # terminalized concurrently is not this sweep's to rewrite.
+                except (RunIntegrityError, RecoveredDispositionRefused):
+                    # The Attempt is already settled; a NodeRun that never left
+                    # CREATED/QUEUED (or another path terminalized concurrently)
+                    # is not this sweep's to rewrite (#232 P4a refusal table).
                     logger.warning(
                         "reclaimed Attempt %s could not be reconciled",
                         attempt.attempt_id,
@@ -1439,6 +1633,36 @@ class Container:
             logger.info("recovered %d abandoned Attempt(s)", len(reclaimed))
         return len(reclaimed)
 
+    def _recovery_events(self) -> RecoveryEventSink | None:
+        """The authority the recovery reconcilers announce dispositions through (#2468).
+
+        The composition root's `CanonicalRecoveryEventSink` persists each
+        disposition through the one backend-selected EventEnvelope store and
+        only then projects it onto the legacy bus, so repeated sweeps cannot
+        mint a second canonical identity for the same logical recovery fact.
+        A hand-built Container with no canonical publisher keeps its
+        legacy-only projection: there is no canonical store behind it to
+        persist through, and none is invented here.
+        """
+        sink = self.recovery_event_sink
+        # A sink captured at composition time can go stale when a recovery
+        # replica swaps ``run_store`` (crash-window harnesses do this to model
+        # a restart on an independent pool). Re-bind to the live store through
+        # the canonical publisher when that happens, so the Run lookup and the
+        # persisted disposition agree with the store being recovered. The
+        # publisher is the one durable authority; the sink is only its adapter.
+        if sink is not None:
+            runs = getattr(sink, "_runs", None)
+            if runs is None or runs is self.run_store:
+                return sink
+        if self.canonical_event_publisher is not None:
+            from maistro.runs.recovery_events import CanonicalRecoveryEventSink
+
+            return CanonicalRecoveryEventSink(self.run_store, self.canonical_event_publisher)
+        if sink is not None:
+            return sink
+        return self.event_bus
+
     async def _latest_reconcilable_completed_attempt(
         self, node_run_id: str, *, moment: datetime
     ) -> Attempt | None:
@@ -1447,7 +1671,10 @@ class Container:
         A terminal Attempt a crash interrupted is recoverable only when no
         sibling Attempt still executes the NodeRun under an unexpired lease --
         otherwise this sweep would overwrite an outcome a live walker is about
-        to write itself.
+        to write itself. Reclaimed (``CANCELLED`` + ``RECOVERED``) Attempts do
+        not ride this arm: they are selected by the stranded check below,
+        whose RUNNING/WAITING NodeRun gate is what keeps the #232 P4a refusal
+        table (prelaunch CREATED/QUEUED leaves) out of the replay (#1621).
         """
         from maistro.runs.lifecycle import has_live_execution_lease
 
@@ -1476,30 +1703,109 @@ class Container:
         ``remaining`` bounds this Run's share of the sweep's ``limit``: the
         caller passes the room it has left, so a Run early in the page cannot
         spend the whole budget a second time. Only observed persisted progress
-        (an accepted outcome or a Run settlement) charges the budget (#1850).
+        (an accepted outcome, or a parent Run status change with no NodeRun
+        disposition — the #1621 parent-only heal) charges the budget (#1850):
+        parking is not a settlement.
         """
+        from maistro.runs.model import RunStatus
+        from maistro.runs.recovered_disposition import RecoveredDispositionRefused
         from maistro.runs.store import RunIntegrityError
 
         done = 0
         for node_run in await self.run_store.list_node_runs(run_id):
             if done >= remaining:
                 break
-            completed = await self._latest_reconcilable_completed_attempt(
-                node_run.node_run_id, moment=moment
+            # P5a rediscovery is for mid-flight RUNNING NodeRuns only; a
+            # CREATED/QUEUED leaf under a typed RECOVERED Attempt is the
+            # reclaim half's refusal table (#232 P4a), not rediscovery scope.
+            attempt = await self._replayable_terminal_attempt(
+                node_run.node_run_id,
+                moment=moment,
+                allow_stranded_recovered=node_run.status is RunStatus.RUNNING,
             )
-            if completed is None:
+            if attempt is None:
                 continue
             try:
-                if await self._reconcile_terminal_attempt_progress(completed, reconciler):
+                if await self._reconcile_terminal_attempt_progress(attempt, reconciler):
                     done += 1
-            except RunIntegrityError:
+            except (RunIntegrityError, RecoveredDispositionRefused):
+                # Same catch as `_reclaim_abandoned_attempts`: a refusal from
+                # the disposition planner must not abort the tick after the
+                # physical Attempt is already settled.
                 logger.warning(
                     "terminal Attempt %s could not be reconciled",
-                    completed.attempt_id,
+                    attempt.attempt_id,
                     exc_info=True,
                 )
                 continue
         return done
+
+    async def _stranded_recovered_attempt(
+        self, node_run_id: str, *, moment: datetime
+    ) -> Attempt | None:
+        """A typed RECOVERED Attempt whose reconciliation a crash interrupted (#232 P5a).
+
+        The lease sweep commits the physical ``CANCELLED``+``RECOVERED`` before
+        the Container reconciles it; a process lost in between leaves the
+        NodeRun and its Run ``RUNNING`` with no live work behind them.
+        Rediscovery is deliberately narrow: only when the typed RECOVERED
+        Attempt is still the *newest* row under the NodeRun — a newer Attempt
+        means the window already healed. FAILED, TIMED_OUT, requested /
+        unknown CANCELLED, and spoofed reclaim-looking error text stay with
+        their owners; no string parsing selects rediscovery.
+        """
+        from maistro.runs.lifecycle import has_live_execution_lease
+        from maistro.runs.recovered_disposition import is_typed_recovered_attempt
+
+        attempts = await self.run_store.list_attempts(node_run_id)
+        if not attempts or has_live_execution_lease(attempts, moment):
+            return None
+        latest = max(attempts, key=lambda item: item.ordinal)
+        return latest if is_typed_recovered_attempt(latest) else None
+
+    async def _replayable_terminal_attempt(
+        self,
+        node_run_id: str,
+        *,
+        moment: datetime,
+        allow_stranded_recovered: bool = True,
+    ) -> Attempt | None:
+        """The one Attempt this sweep may replay for a NodeRun, if any.
+
+        A persisted completion keeps its existing priority — replaying it is
+        the older half of this sweep (#804) and must not lose a selection race
+        against rediscovery (#1863 / #232 P5a). Only a NodeRun with no
+        replayable completion falls to the stranded typed-RECOVERED check, and
+        only when ``allow_stranded_recovered`` is true (RUNNING NodeRuns —
+        prelaunch CREATED/QUEUED leaves stay with the reclaim refusal path).
+
+        One exception to that gate (#1621): a WAITING NodeRun takes the
+        stranded check regardless. WAITING is the crash seam between the
+        heal's two writes — the NodeRun parked while its Run is still
+        RUNNING — so the newest typed RECOVERED Attempt there is an unfinished
+        half of this sweep's own heal, and replaying it is a NodeRun no-op
+        while the parent-only park lands. CREATED/QUEUED leaves never reach
+        it: the planner's refusal table (#232 P4a) is their disposition, so
+        they stay unselected unless a caller deliberately opens the gate.
+
+        Existence is checked first because the caller lists a Run's NodeRuns
+        and then selects per NodeRun: a retention purge deleting the Run in
+        between must land here as a quiet "nothing to replay", not as a
+        `NodeRunNotFound` from the Attempt queries that aborts the tick
+        mid-page. `get_node_run` answers None for a purged NodeRun on every
+        backend; `list_attempts` raises for one.
+        """
+        from maistro.runs.model import RunStatus
+
+        node_run = await self.run_store.get_node_run(node_run_id)
+        if node_run is None:
+            return None
+        completed = await self._latest_reconcilable_completed_attempt(node_run_id, moment=moment)
+        if completed is not None:
+            return completed
+        if node_run.status is RunStatus.WAITING or allow_stranded_recovered:
+            return await self._stranded_recovered_attempt(node_run_id, moment=moment)
+        return None
 
     async def _reconcile_unreconciled_terminal_attempts(
         self, *, now: datetime | None, limit: int
@@ -1512,7 +1818,7 @@ class Container:
         moment = now if now is not None else datetime.now(UTC)
         reconciler = AttemptLifecycleReconciler(
             self.run_store,
-            events=self.event_bus,
+            events=self._recovery_events(),
             source="maistro.container.recover_abandoned_attempts",
         )
         reconciled = 0
@@ -1558,12 +1864,15 @@ class Container:
         reconciled = await reconciler.reconcile(attempt)
         after_run = await self.run_store.get_run(before_node.run_id)
         accepted = before_node.accepted_outcome is None and reconciled.accepted_outcome is not None
-        settled = (
-            before_run.status not in TERMINAL_RUN_STATUSES
-            and after_run is not None
-            and after_run.status in TERMINAL_RUN_STATUSES
-        )
-        return accepted or settled
+        node_disposition = before_node.status is not reconciled.status
+        run_disposition = after_run is not None and before_run.status is not after_run.status
+        # A park alongside a NodeRun disposition is the reclaim half's logical
+        # completion replayed: parking is not a settlement (#1850), and the
+        # reclaim already reported that Attempt. The parent Run moving while
+        # every NodeRun record stays put is progress only this half can make —
+        # the #1621 crash seam between parking the NodeRun and parking its Run
+        # — so that, and only that, joins the accepted outcome.
+        return accepted or (run_disposition and not node_disposition)
 
     async def recover_stranded_chat_admissions(
         self, *, now: datetime | None = None, limit: int = 100
@@ -2430,13 +2739,14 @@ async def _wire_campaign_backend(db_pool: Any) -> CampaignStore:
     return wire_in_memory_campaign_store()
 
 
-async def _wire_working_memory_backend(db_pool: Any) -> WorkingMemoryManager:
-    """Working memory follows the SQLite pool for the same reason campaigns
-    do (#301): the observation log is only lossless if it outlives the
-    process, and the in-memory fallback says so loudly when there is no pool."""
-    if db_pool is not None:
-        return await wire_working_memory(db_pool)
-    return wire_in_memory_working_memory()
+async def _wire_working_memory_backend(
+    db_pool: Any, *, pg_pool: Any = None
+) -> WorkingMemoryManager:
+    """Working memory follows the pool the deployment selected, PostgreSQL
+    first, for the same reason campaigns and Goals do (#301, #105): the
+    observation log is only lossless if it outlives the process, and the
+    in-memory fallback says so loudly when there is no database at all."""
+    return await wire_working_memory(db_pool, pg_pool=pg_pool)
 
 
 async def _provision_configured_workspace(
@@ -2467,6 +2777,90 @@ async def _provision_configured_workspace(
                 raise
 
 
+@dataclass
+class _BackendStores:
+    """What one database-URL decision wires, before the Container composes it.
+
+    Kept out of ``create_container`` so adding a backend does not grow the
+    composition function's branch count — the same reasoning #122 applied to
+    ``_wire_prompt_manager``. ``holds_*`` and ``usage_log`` carry the SQLite
+    branch's ownership/restoration decisions exactly as the inline branch
+    used to set them; ``create_container`` still resolves the caller-supplied
+    pool afterwards and re-derives the usage log from the chosen pool.
+    """
+
+    db_pool: Any = None
+    session_conn: Any = None
+    schedule_conn: Any = None
+    history_conn: Any = None
+    pg_pool: Any = None
+    quota_tracker: Any = None
+    learning_store: Any = None
+    outcome_store: Any = None
+    session_store: Any = None
+    stores_memory_backed: bool = False
+    holds_db_pool: bool = False
+    holds_pg_pool: bool = False
+    usage_log: Any = None
+    usage_log_persistence: Any = None
+
+
+async def _wire_backend_stores(
+    config: AgentConfig,
+    *,
+    embeddings: EmbeddingClient | None,
+    supplied_pg_pool: Any,
+    exposure_mode: MemoryExposureMode,
+) -> _BackendStores:
+    """Select and open the store backend ``config.database_url`` names."""
+    backend = _BackendStores()
+    if config.database_url.startswith("sqlite:"):
+        # A pathless `sqlite://` selects SQLite's in-memory database: the
+        # store classes are the durable twins, but nothing survives restart.
+        # Recorded so health reports the real disposition (#72).
+        backend.stores_memory_backed = _sqlite_database_path(config.database_url) == ":memory:"
+        (
+            backend.db_pool,
+            backend.session_conn,
+            backend.schedule_conn,
+            backend.history_conn,
+            backend.quota_tracker,
+            backend.learning_store,
+            backend.outcome_store,
+            backend.session_store,
+        ) = await _wire_sqlite_backend(config.database_url, exposure_mode=exposure_mode)
+        # All four connections were opened for this container (#1161);
+        # `aclose` closes them. The pg branch below sets its flag for the same
+        # reason.
+        backend.holds_db_pool = True
+        from maistro.quota.sqlite_usage_log import SqliteUsageLog
+
+        backend.usage_log_persistence = SqliteUsageLog(backend.db_pool)
+        await backend.usage_log_persistence.ensure_schema()
+        backend.usage_log = await backend.usage_log_persistence.restore()
+    elif config.database_url.startswith(POSTGRES_SCHEMES):
+        (
+            backend.pg_pool,
+            backend.quota_tracker,
+            backend.learning_store,
+            backend.outcome_store,
+            backend.session_store,
+        ) = await _wire_postgres_backend(
+            config.database_url,
+            embeddings,
+            supplied_pool=supplied_pg_pool,
+            exposure_mode=exposure_mode,
+        )
+        backend.holds_pg_pool = supplied_pg_pool is None
+    else:
+        _require_ephemeral_is_deliberate(config.database_url)
+        backend.quota_tracker = InMemoryQuotaTracker()
+        backend.learning_store = InMemoryLearningStore(exposure_mode=exposure_mode)
+        backend.outcome_store = InMemoryOutcomeStore(exposure_mode=exposure_mode)
+        backend.session_store = InMemorySessionStore()
+    return backend
+
+
 async def create_container(
     config: AgentConfig,
     *,
@@ -2477,6 +2871,7 @@ async def create_container(
     capability_bindings: Iterable[Binding] = (),
     capability_credentials: CredentialRouter | None = None,
     provider_adapter_catalog: ProviderAdapterCatalog | None = None,
+    discovery_context: Any | None = None,
 ) -> Container:
     """Wire all dependencies and create the container.
 
@@ -2569,50 +2964,26 @@ async def create_container(
     usage_log_persistence: Any = None
     stores_memory_backed = False
     try:
-        if config.database_url.startswith("sqlite:"):
-            # A pathless `sqlite://` selects SQLite's in-memory database: the
-            # store classes are the durable twins, but nothing survives restart.
-            # Recorded so health reports the real disposition (#72).
-            stores_memory_backed = _sqlite_database_path(config.database_url) == ":memory:"
-            (
-                db_pool,
-                session_conn,
-                schedule_conn,
-                history_conn,
-                quota_tracker,
-                learning_store,
-                outcome_store,
-                session_store,
-            ) = await _wire_sqlite_backend(config.database_url, exposure_mode=exposure_mode)
-            # All four connections were opened for this container (#1161);
-            # `aclose` closes them. The pg branch below sets its flag for the same
-            # reason.
-            holds_db_pool = True
-            from maistro.quota.sqlite_usage_log import SqliteUsageLog
-
-            usage_log_persistence = SqliteUsageLog(db_pool)
-            await usage_log_persistence.ensure_schema()
-            usage_log = await usage_log_persistence.restore()
-        elif config.database_url.startswith(POSTGRES_SCHEMES):
-            (
-                pg_pool,
-                quota_tracker,
-                learning_store,
-                outcome_store,
-                session_store,
-            ) = await _wire_postgres_backend(
-                config.database_url,
-                embeddings,
-                supplied_pool=supplied_pg_pool,
-                exposure_mode=exposure_mode,
-            )
-            holds_pg_pool = supplied_pg_pool is None
-        else:
-            _require_ephemeral_is_deliberate(config.database_url)
-            quota_tracker = InMemoryQuotaTracker()
-            learning_store = InMemoryLearningStore(exposure_mode=exposure_mode)
-            outcome_store = InMemoryOutcomeStore(exposure_mode=exposure_mode)
-            session_store = InMemorySessionStore()
+        stores = await _wire_backend_stores(
+            config,
+            embeddings=embeddings,
+            supplied_pg_pool=supplied_pg_pool,
+            exposure_mode=exposure_mode,
+        )
+        db_pool = stores.db_pool
+        session_conn = stores.session_conn
+        schedule_conn = stores.schedule_conn
+        history_conn = stores.history_conn
+        pg_pool = stores.pg_pool
+        quota_tracker = stores.quota_tracker
+        learning_store = stores.learning_store
+        outcome_store = stores.outcome_store
+        session_store = stores.session_store
+        stores_memory_backed = stores.stores_memory_backed
+        holds_db_pool = stores.holds_db_pool
+        holds_pg_pool = stores.holds_pg_pool
+        usage_log = stores.usage_log
+        usage_log_persistence = stores.usage_log_persistence
         pg_pool = _resolve_pg_pool(supplied=supplied_pg_pool, from_url=pg_pool)
 
         usage_log, usage_log_persistence = await _wire_usage_log(db_pool)
@@ -2652,6 +3023,13 @@ async def create_container(
             # `quality/wiring-reads-baseline.json` recorded as "Retirement or a
             # reader is its own issue". This is the reader.
             archive_store=archive_store,
+            # Not primed here: the Root Project is minted only after the
+            # canonical Workspace authority exists (#37). Priming used to run
+            # inside this call, before `wire_workspace_store` had provisioned
+            # the configured Workspace — exactly the "admitter mints a Root
+            # for a Workspace no canonical row owns" hole the admission fence
+            # now refuses. The priming call moved below the provisioning.
+            prime=False,
         )
         # The same `project_scope_store` object the spine just selected, not a
         # second resolution of the same question: a Workspace whose Root Project is
@@ -2669,7 +3047,16 @@ async def create_container(
         )
         # The configured Workspace is provisioned at composition, not left to
         # the first operator action (#1152 review) — why is on the helper.
+        # This now runs BEFORE the spine is primed (#37): provisioning is what
+        # gives the admission fence a Workspace row to verify against, so the
+        # eager Root below proves the authority rather than bypassing it.
         await _provision_configured_workspace(workspace_store, config.workspace_id)
+        # The eager-Root guarantee, kept: the default Workspace's Root exists
+        # before the first request, so a misconfigured scope store fails at
+        # startup rather than on somebody's first task. Resolving it through
+        # the admitter is itself verified — an id the canonical store does not
+        # own refuses here, loudly, instead of minting an orphan Root.
+        await task_admitter.admitter_for(config.workspace_id)
         backlog_store = await wire_backlog_store(
             db_pool,
             project_store=project_scope_store,
@@ -2692,13 +3079,32 @@ async def create_container(
         # Without a PG pool, SQLite selects its twin and no database selects memory
         # with a warning.
         # The authorized `goal_reader` seam is derived on
-        # the Container from this store and the Workspace store.
+        # the Container from this store and the Workspace store. Later in this
+        # composition the store is wrapped by `CanonicalGoalChangeBridge` (the
+        # #804 activation seam) so committed changes reach the reconciliation
+        # control plane; the admitter below keeps the raw authority on purpose.
         goal_store = await wire_goal_store(db_pool, pg_pool=pg_pool)
-        working_log = await _wire_working_memory_backend(db_pool)
+        # Referral attribution rides the same backend decision (#2717, M7-B5):
+        # a PostgreSQL pool selects the durable PgReferralAttributionStore,
+        # creating the migration-076 table at wiring when the chain has not
+        # run yet; SQLite selects its twin; no database selects memory with a
+        # warning, because referral provenance that dies with the process is
+        # not the durable attribution the M7 epic asks for.
+        referral_attribution_store = await wire_referral_attribution_store(db_pool, pg_pool=pg_pool)
+        working_log = await _wire_working_memory_backend(db_pool, pg_pool=pg_pool)
         node_template_store = await wire_node_template_store(db_pool, pg_pool=pg_pool)
         # Same backend the spine just chose (#1176): claims beside the Runs they
         # reconcile, or the tiers cannot answer a restart the same way.
         task_idempotency = await wire_task_idempotency(db_pool, pg_pool=pg_pool)
+        # Task acceptance policy (#2315): the in-memory policy ships live on
+        # the admission path — every submission consults it — and an operator
+        # denies a (user, agent) pair by configuration
+        # (``TASK_POLICY_DENIED_PAIRS``), installed here from the same Settings
+        # the auth selector reads. A hand-built field mutation is the second
+        # way in, not the only one: a deployed process that could never say no
+        # would be a gate with the shape of a gate.
+        task_acceptance_policy = InMemoryTaskAcceptancePolicy()
+        apply_configured_denials(task_acceptance_policy, get_settings().task_policy_denied_pairs)
         schedule_admitter = _wire_schedule_admission(
             run_store, graph_template_store, schedule_store
         )
@@ -2706,6 +3112,15 @@ async def create_container(
         # plane lives beside the Runs it reconciles, so a restart answers from
         # the same database the Runs do (M3 #806).
         goal_reconciliation_store = await wire_goal_reconciliation(pg_pool=pg_pool, db_pool=db_pool)
+        # The #805 decide-half, production composition: the fact-driven policy
+        # answers each claimed Goal's consultation from durable facts, and the
+        # admitter fulfils a run admission through the same admission seam as
+        # tasks and schedules — one canonical QUEUED Run bound to the Goal and
+        # the revision it was admitted against, which the consumer tick then
+        # claims, executes and settles under the canonical lineage. Both read
+        # the same stores wired above; neither is a second authority.
+        goal_reconciliation_policy = FactDrivenReconciliationPolicy()
+        goal_reconciliation_admitter = GoalRunAdmitter(run_store, goal_store)
         chat_admitter = wire_chat_admission(
             run_store,
             project_scope_store,
@@ -2803,6 +3218,7 @@ async def create_container(
             audit_log=audit_log,
             tier_policy=tier_policy,
             elevation_store=elevation_store,
+            integrity_signer=_wire_sentinel_signer(),
             delegation_authority=delegation_authority,
         )
         strike_recovery = _wire_strike_recovery(
@@ -2830,6 +3246,13 @@ async def create_container(
             consumer_cursor_store,
         ) = await _wire_durable_events(pg_pool, db_pool)
         handler_caller = HTTPHandlerCaller(handler_invocation_store)
+        sentinel.attach_event_log(durable_event_log)
+        # Publish the decision verification-key references at composition time
+        # (ids only, never key bytes): this startup line is the out-of-band
+        # record operators pin verifiers against (ADR-073 amendment, #69).
+        logger.info(
+            "Sentinel decision verification keyring: %s", sorted(sentinel.verification_keyring)
+        )
 
         event_bus = EventBus()
 
@@ -2854,7 +3277,10 @@ async def create_container(
         event_bus.subscribe(_persist_bus_event, before_handlers=True)
 
         # --- LLM provider registry + cost-aware router (SPEC-070226-cb8d) ----
-        from maistro.providers.config import load_provider_registry
+        from maistro.providers.config import (
+            load_provider_registry,
+            load_quota_allocations,
+        )
         from maistro.providers.registry import InMemoryProviderRegistry
         from maistro.providers.router import CostAwareRouter
 
@@ -2863,6 +3289,16 @@ async def create_container(
             if config.provider_config_path
             else InMemoryProviderRegistry()
         )
+        if config.provider_config_path:
+            # Declared quota allocations (#2614) are validated at boot like
+            # the rest of the file: malformed numbers must stop startup, not
+            # surface as a mid-cycle parse error when a deployment finally
+            # registers the budgets. Registration itself stays the
+            # deployment's explicit act — no config file self-authorizes
+            # enforcement (the quota slice is opt-in pending audited opening
+            # balances, so a boot-time auto-register would also reset spend
+            # accounting on every restart).
+            load_quota_allocations(config.provider_config_path)
         llm_router = CostAwareRouter(provider_registry)
 
         # --- Observability record/replay + PII tiers (ADR-055) ---------------
@@ -2920,6 +3356,17 @@ async def create_container(
             provider_registry=provider_registry,
         )
 
+        # --- Governed communication adapters (#2707) -----------------------------
+        # An operator-declared ``communication.email`` Binding becomes a real
+        # Channel on the process delivery registry, so an external-interaction
+        # invitation leaves through the same Binding/Invocation authority every
+        # other capability effect uses -- and through no other path. With no such
+        # Binding nothing is registered: the gateway keeps its log default rather
+        # than opening a relay beside the effect boundary.
+        from maistro.delivery.wiring import register_governed_channels
+
+        register_governed_channels(capability_effects, capability_bindings)
+
         # One active model Binding per container, composed over the container's
         # own governed effect context. Compatibility callers may derive a scoped
         # copy, but they register it in this same BindingStore before the
@@ -2935,6 +3382,27 @@ async def create_container(
             GatewayEndpoint,
         )
         from maistro.credentials.types import CredentialRecord
+
+        # The replayable canonical-Envelope -> durable-log projection (#2506),
+        # composed beside the canonical EventStore the container actually
+        # publishes through. That store decides the projection's backend and
+        # connection — pool, SQLite connection, or in-memory — because a
+        # caller may inject a composed `effect_context` whose event authority
+        # is not the container's own database (#2506 review): an injected
+        # context skips `wire_canonical_events`' schema work, so selecting the
+        # projection from the container's pools could build the registry on a
+        # database that has no `canonical_event_stream_watermarks` table
+        # (every publisher emission then fails at registration), or read
+        # another database's watermark. The publisher registers streams here
+        # before appending, and `process_durable_events` scans them, so a
+        # bridge append that fails after the canonical commit heals on the
+        # ordinary processing tick instead of leaving a persisted Event
+        # permanently invisible to its only durable trigger processor.
+        from maistro.events.wiring import wire_canonical_projection
+
+        canonical_projection = await wire_canonical_projection(
+            event_store=capability_effects.event_store,
+        )
 
         model_chat_binding = Binding(
             workspace_id=config.workspace_id,
@@ -2974,12 +3442,33 @@ async def create_container(
         # sequencing authority. It projects each inserted Event onto `event_bus`
         # so the durable-log bridge and legacy trigger/notification fan-out keep
         # firing on recovery facts, as the pre-canonical path delivered them.
+        # The projection registry (#2506) makes the durable trigger-log ingress
+        # replayable: the legacy bridge stays at-most-once compatibility
+        # delivery, never the only path a committed Event can reach the log by.
         canonical_event_publisher = CanonicalEventPublisher(
-            capability_effects.event_store, legacy_bus=event_bus
+            capability_effects.event_store,
+            legacy_bus=event_bus,
+            projection_registry=canonical_projection.projection_store,
         )
         from maistro.runs.recovery_events import CanonicalRecoveryEventSink
 
         recovery_event_sink = CanonicalRecoveryEventSink(run_store, canonical_event_publisher)
+        # The #804 activation seam: wrap the canonical Goal store so every
+        # committed Goal change — any creator, chat or not, all flowing
+        # through the authorized `goal_reader` derived below — enrolls its
+        # reconciliation control row, records the durable wake, and persists
+        # the canonical `goal.changed` Event. Without this composition the
+        # control plane is dormant: the sweep has no Goal rows to claim, so
+        # the persistent Workspace Agent discovers nothing (the gap the
+        # milestone-3 handoff recorded — "the first canonical event producer
+        # for those types"). The wrapper adds no authority: the canonical
+        # store stays the Goal ontology owner, authorization still happens in
+        # `ScopedGoalStore` above it, and the control row is derived metadata
+        # the #806 store already defines. `GoalRunAdmitter` keeps the raw
+        # store on purpose — it reads the authority, not the projection.
+        goal_store = CanonicalGoalChangeBridge(
+            goal_store, goal_reconciliation_store, canonical_event_publisher
+        )
         # Operator-declared model.chat Bindings (#1079/#1522) load into the same
         # canonical Binding authority the provisioning seam above built, so model
         # egress and PM polling egress share one fail-closed door.
@@ -3058,6 +3547,7 @@ async def create_container(
             backlog_history_store=backlog_history_store,
             campaign_store=campaign_store,
             goal_store=goal_store,
+            referral_attribution_store=referral_attribution_store,
             working_log=working_log,
             run_store=run_store,
             run_reader=ScopedRunReader(run_store, workspace_store, project_scope_store),
@@ -3073,6 +3563,7 @@ async def create_container(
             schedule_store=schedule_store,
             schedule_admitter=schedule_admitter,
             task_idempotency=task_idempotency,
+            task_acceptance_policy=task_acceptance_policy,
             context_assembly_policy=context_assembly_policy,
             working_memory=working_memory,
             agents=agents,
@@ -3091,18 +3582,23 @@ async def create_container(
             resilience_policies=resilience_policies,
             event_bus=event_bus,
             canonical_event_publisher=canonical_event_publisher,
+            recovery_event_sink=recovery_event_sink,
             durable_event_log=durable_event_log,
+            canonical_projection=canonical_projection,
             trigger_store=trigger_store,
             invocation_store=capability_effects.invocation_store,
             handler_invocation_store=handler_invocation_store,
             handler_caller=handler_caller,
             consumer_cursor_store=consumer_cursor_store,
             goal_reconciliation_store=goal_reconciliation_store,
+            goal_reconciliation_policy=goal_reconciliation_policy,
+            goal_reconciliation_admitter=goal_reconciliation_admitter,
             provider_registry=provider_registry,
             llm_router=llm_router,
             model_chat_binding=model_chat_binding,
             model_chat_egress=model_chat_egress,
             model_chat_client=model_chat_client,
+            discovery_context=discovery_context or _bare_discovery_context(),
             record_store=record_store,
             pii_detector=pii_detector,
             identity_store=identity_store,
@@ -3247,6 +3743,29 @@ async def _wire_prompt_manager(*, pg_pool: Any, db_pool: Any) -> PromptManager:
     return InMemoryPromptManager()
 
 
+def _wire_sentinel_signer() -> Any:
+    """Build the Sentinel signer from the deployment's durable-key seam.
+
+    `MAISTRO_SENTINEL_SIGNING_KEY` is a base64url raw 32-byte Ed25519 seed.
+    It is read here, not persisted, and a malformed value fails container
+    construction instead of silently falling back to a process-ephemeral key
+    whose `key_id` a pinned verifier cannot know in advance.
+    """
+    from maistro.security.sentinel.integrity import DecisionSigner
+
+    seed = os.environ.get("MAISTRO_SENTINEL_SIGNING_KEY", "").strip()
+    if not seed:
+        return DecisionSigner()
+    try:
+        signer = DecisionSigner.from_seed_b64(seed)
+    except ValueError as exc:
+        raise ConfigError(
+            "MAISTRO_SENTINEL_SIGNING_KEY must be base64url encoding of a 32-byte Ed25519 seed"
+        ) from exc
+    logger.info("Sentinel signing key: %s", signer.active_key_id)
+    return signer
+
+
 async def _wire_extension_health_store(*, db_pool: Any) -> Any:
     """Select the extension health store from the configured backend (#978).
 
@@ -3338,12 +3857,8 @@ def _sqlite_database_path(database_url: str) -> str:
 
 def _configure_strike_recovery_policy() -> dict[tuple[str, str], Any]:
     """Register recovery as an admin-only Sentinel tier policy."""
-    import importlib
-
     from maistro.security.sentinel.authz_types import Tier
-
-    strike_recovery = importlib.import_module("maistro.security.strike_recovery")
-    StrikeRecoveryService = strike_recovery.StrikeRecoveryService
+    from maistro.security.strike_recovery import StrikeRecoveryService
 
     actions = tuple(
         f"{StrikeRecoveryService.ACTION}.{operation}"
@@ -3356,10 +3871,9 @@ def _wire_strike_recovery(*, tracker: Any, sentinel: Any, audit_log: Any) -> Any
     """Build the authorized recovery layer beside the canonical tracker."""
     if tracker is None:
         return None
-    import importlib
+    from maistro.security.strike_recovery import StrikeRecoveryService
 
-    strike_recovery = importlib.import_module("maistro.security.strike_recovery")
-    return strike_recovery.StrikeRecoveryService(
+    return StrikeRecoveryService(
         tracker=tracker,
         sentinel=sentinel,
         audit_log=audit_log,
@@ -4221,6 +4735,8 @@ def build_node_resolver(
     provider_registry: LLMProviderRegistry | None = None,
     llm_router: LLMRouter | None = None,
     graph_run_store: DurableRunStore | None = None,
+    discovery_context: Any | None = None,
+    capability_registry: Any = None,
 ) -> Callable[[str, Any], Any]:
     """Build the production durable-executor node resolver.
 
@@ -4304,5 +4820,15 @@ def build_node_resolver(
         "provider_registry": provider_registry,
         "llm_router": llm_router,
         "node_resolver": _resolver,
+        # Per-cycle discovery context (#1051): the host's bounded-discovery
+        # provider, when the deployment wires one. Bare callers keep None and
+        # discovery nodes run context-free (Binding-gated fetches still
+        # refuse without a Binding) — the authority never widens execution.
+        "discovery_context": discovery_context,
+        # Capability slot registry (#2405): required by the reconstructible
+        # `infra.approval_gated_action` node; None (bare callers) fails that
+        # kind's composition closed rather than resolving providers from
+        # nothing.
+        "capability_registry": capability_registry,
     }
     return _resolver

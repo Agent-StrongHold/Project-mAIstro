@@ -10,7 +10,7 @@
     "test": "vitest run",
     "test:ci": "vitest run --exclude '**/node_modules/**' --exclude 'tests/renderingPipeline.test.js'",
     "test:watch": "vitest",
-    "lint": "eslint . --max-warnings 13",
+    "lint": "node ../../../scripts/lint-frontend.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -19,8 +19,8 @@
     "@dnd-kit/utilities": "^3.2.2",
     "cors": "^2.8.6",
     "express": "^5.2.1",
-    "express-rate-limit": "^8.2.1",
-    "konva": "^10.2.5",
+    "express-rate-limit": "^8.7.5",
+    "konva": "^10.11.0",
     "pg": "^8.20.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
@@ -28,15 +28,18 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
-    "@types/react": "^19.2.14",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.1",
-    "eslint": "^10.2.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-no-unsanitized": "^4.1.5",
+    "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.5.0",
-    "jsdom": "^29.1.0",
+    "jsdom": "^31.0.1",
     "vite": "^8.1.6",
-    "vitest": "^5.0.0"
+    "vitest": "^5.1.2"
   }
 }

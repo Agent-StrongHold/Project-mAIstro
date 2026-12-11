@@ -21,11 +21,6 @@ def airtable_cache_ttl_seconds() -> float:
         return 60.0
 
 
-def clear_airtable_cache() -> None:
-    """Clear Airtable cached responses for tests or explicit refresh workflows."""
-    _AIRTABLE_CACHE.clear()
-
-
 #: Per-process salt for the cache key derived from a token. The cache is
 #: process-local, so the derivation only has to be stable within one process;
 #: keying it means the fingerprint cannot be matched against a token offline.

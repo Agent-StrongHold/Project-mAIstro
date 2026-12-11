@@ -41,7 +41,6 @@ import pytest
 from hypothesis import settings as hyp_settings
 from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, rule
 from hypothesis.strategies import sampled_from
-
 from maistro.graph import Graph, Node
 from maistro.runs.lifecycle import ATTEMPT_TRANSITIONS
 from maistro.runs.model import AttemptStatus
@@ -86,7 +85,6 @@ class _Server:
         the pre-3.12 ambient-loop behavior.
         """
         import asyncpg
-
         from maistro.persistence import _register_json_codecs
 
         return await asyncpg.create_pool(
@@ -139,9 +137,16 @@ class RunLeaseFenceMachine(RuleBasedStateMachine):
 
         from maistro.projects.pg_scope_store import PgProjectScopeStore
         from maistro.runs.pg_store import PgRunStore
+        from maistro.testing.postgres import provision_workspace
 
         workspace = f"formal-i29-{uuid.uuid4().hex}"
         projects = PgProjectScopeStore(server.pool)
+        # The admission fence (#37) refuses a Root Project for a Workspace id
+        # nothing canonical owns, and every scratch id this machine mints is
+        # exactly that until provisioned. Provision through
+        # `PgWorkspaceStore.create` — the composition path itself — so the
+        # model exercises the store, not the fence.
+        server.run(provision_workspace(server.pool, workspace))
         root = server.run(projects.create_root(workspace))
         project = server.run(
             projects.create(

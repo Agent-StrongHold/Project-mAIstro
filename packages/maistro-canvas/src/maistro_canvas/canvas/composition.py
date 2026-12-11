@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from typing import TYPE_CHECKING, Any, Protocol
 
 from maistro.runs.store import RunStore
 from maistro_canvas.canvas.asset_compositor import plan_render as plan_asset_render
@@ -120,8 +120,12 @@ def build_canvas_runtime(
     executor = CanvasExecutor(
         store=store,
         image_client=image_client,
-        model_registry=cast(Any, model_registry),
-        warden=cast(Any, warden),
+        # No cast: the executor's parameters are structural Protocols, so
+        # mypy checks this seam — the CanvasModelRegistry/CanvasWarden
+        # annotations above must keep satisfying the executor's contract, and
+        # an `Any` cast here would hide drift from the type checker (#2647).
+        model_registry=model_registry,
+        warden=warden,
         canonical_execution=canonical,
         execution_timeout_s=max_execution_seconds,
     )

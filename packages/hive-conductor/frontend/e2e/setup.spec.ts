@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// The live wizard is five steps (Hive -> Hardware -> Accounts -> Modules ->
+// The live wizard is five steps (Workspace -> Hardware -> Accounts -> Modules ->
 // Confirm). The Accounts step requires admin + daily-user credentials before
 // "next" enables, so every flow that reaches Optional modules walks it here.
 // #287: when no gateway answers, the wizard keeps "next" locked until the
@@ -18,7 +18,7 @@ async function acknowledgeUnverifiedModels(page: Page) {
 
 async function reachModulesStep(page: Page) {
   await page.goto("/");
-  await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+  await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
   await acknowledgeUnverifiedModels(page);
   await page.locator("button", { hasText: "next" }).click();
   await page.getByText("Beast", { exact: true }).click();
@@ -33,26 +33,26 @@ async function reachModulesStep(page: Page) {
 test.describe("Setup Wizard", () => {
   test("shows setup wizard on first boot", async ({ page }) => {
     await page.goto("/");
-    await expect(page.getByText("🐝 Hive Conductor")).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText("🎼 Maistro Conductor")).toBeVisible({ timeout: 10000 });
     await expect(page.getByText(/First boot/)).toBeVisible();
   });
 
   test("step indicators show the wizard steps", async ({ page }) => {
     await page.goto("/");
     // The step strip is the only wizard-surface element with a 1px bottom rule;
-    // its labels render as "1Hive…5Confirm", so assert on the strip's text.
+    // its labels render as "1Workspace…5Confirm", so assert on the strip's text.
     const strip = page.locator('div[style*="border-bottom: 1px solid var(--rule)"]');
     await expect(strip).toHaveCount(1);
-    for (const label of ["Hive", "Hardware", "Accounts", "Modules", "Confirm"]) {
+    for (const label of ["Workspace", "Hardware", "Accounts", "Modules", "Confirm"]) {
       await expect(strip).toContainText(label);
     }
   });
 
   test("can type conductor name and proceed", async ({ page }) => {
     await page.goto("/");
-    const input = page.locator('input[placeholder="Hive Conductor"]');
+    const input = page.locator('input[placeholder="Maistro Conductor"]');
     await expect(input).toBeVisible();
-    await input.fill("Test Hive");
+    await input.fill("Test Workspace");
     await acknowledgeUnverifiedModels(page);
     await page.locator("button", { hasText: "next" }).click();
     await expect(page.getByText("Pick your hardware tier")).toBeVisible();
@@ -60,7 +60,7 @@ test.describe("Setup Wizard", () => {
 
   test("can select hardware preset", async ({ page }) => {
     await page.goto("/");
-    await page.locator('input[placeholder="Hive Conductor"]').fill("Test Hive");
+    await page.locator('input[placeholder="Maistro Conductor"]').fill("Test Workspace");
     await acknowledgeUnverifiedModels(page);
     await page.locator("button", { hasText: "next" }).click();
     await page.getByText("Beast", { exact: true }).click();
@@ -85,7 +85,12 @@ test.describe("Setup Wizard", () => {
 
     const cryptoCard = page.locator(".card").filter({ hasText: "Crypto Identity" });
     await expect(cryptoCard).toContainText("unavailable in this deployment; no action offered");
-    await expect(cryptoCard.getByRole("button", { name: "Toggle Crypto Identity" })).toBeDisabled();
+    // #2530 re-roled the module toggle from a "Toggle <name>" button to a
+    // role="switch" labelled with the bare module name; this spec kept
+    // querying the retired accessible name and could only ever fail (no CI
+    // workflow collects frontend/e2e/). Assert the shipped control: the
+    // switch itself, disabled while the deployment offers no action.
+    await expect(cryptoCard.getByRole("switch", { name: "Crypto Identity" })).toBeDisabled();
   });
 
   test("does not offer crypto identity when the deployment is misconfigured", async ({ page }) => {
@@ -98,14 +103,14 @@ test.describe("Setup Wizard", () => {
 
     const cryptoCard = page.locator(".card").filter({ hasText: "Crypto Identity" });
     await expect(cryptoCard).toContainText("unavailable in this deployment; no action offered");
-    await expect(cryptoCard.getByRole("button", { name: "Toggle Crypto Identity" })).toBeDisabled();
+    await expect(cryptoCard.getByRole("switch", { name: "Crypto Identity" })).toBeDisabled();
   });
 
-  test("can complete setup and unlock the hive", async ({ page }) => {
+  test("can complete setup and unlock the workspace", async ({ page }) => {
     await reachModulesStep(page);
     await page.locator("button", { hasText: "next" }).click();
     await expect(page.getByText("Confirm configuration")).toBeVisible();
-    await page.locator("button", { hasText: "launch the hive" }).click();
+    await page.locator("button", { hasText: "launch your workspace" }).click();
     // The wizard seeds the declared module default (crypto identity), so when
     // the deployment can serve an identity root, completing setup shows the
     // once-only recovery phrase first (#443). With identity unavailable the
@@ -114,10 +119,12 @@ test.describe("Setup Wizard", () => {
     try {
       await expect(seed).toBeVisible({ timeout: 5000 });
       await page.getByLabel("I have written these words down and stored them safely").check();
-      await page.locator("button", { hasText: "enter the hive" }).click();
+      await page.locator("button", { hasText: "enter your workspace" }).click();
     } catch {
       // No identity root on this deployment — no mnemonic screen.
     }
-    await expect(page.getByText("Live Operations")).toBeVisible({ timeout: 20000 });
+    await expect(page.getByRole("heading", { name: "Home", exact: true })).toBeVisible({
+      timeout: 20000,
+    });
   });
 });

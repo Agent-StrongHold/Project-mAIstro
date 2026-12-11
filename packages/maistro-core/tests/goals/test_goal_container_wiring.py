@@ -14,8 +14,10 @@ import pytest
 
 from maistro.container import Container, create_container
 from maistro.goals.reconciliation import (
+    FactDrivenReconciliationPolicy,
     Goal,
     GoalFacts,
+    GoalRunAdmitter,
     PlannedAdmission,
     PolicyDecision,
     WakeReason,
@@ -41,12 +43,14 @@ class StubPolicy:
 # --- backend selection -------------------------------------------------------
 
 
-async def test_container_wires_the_goal_reconciliation_control_plane() -> None:
+async def test_container_composes_the_production_decide_half() -> None:
     container = await _container()
+    # #805's decision semantics arrive as composition, not invention: the
+    # production fact-driven policy and the physical admitter that fulfils a
+    # run admission as one canonical QUEUED Run.
+    assert type(container.goal_reconciliation_policy) is FactDrivenReconciliationPolicy
+    assert type(container.goal_reconciliation_admitter) is GoalRunAdmitter
     assert type(container.goal_reconciliation_store).__name__ == "InMemoryGoalStore"
-    assert container.goal_reconciliation_policy is None, (
-        "the Container never invents #805's decision semantics"
-    )
 
 
 async def test_sqlite_backend_wires_the_durable_goal_store() -> None:
@@ -104,6 +108,10 @@ async def test_sweep_goal_leases_reclaims_only_lapsed_claims() -> None:
 async def test_reconcile_goals_without_a_policy_decides_nothing() -> None:
     container = await _container()
     store = container.goal_reconciliation_store
+    # The hand-built-Container contract: create_container composes the
+    # production decide-half, but a Container without a policy still never
+    # invents one — the mechanics decide nothing and stay fence-safe.
+    container.goal_reconciliation_policy = None  # type: ignore[assignment]
     await store.create_goal(Goal(goal_id="g-inert", workspace_id="ws", project_id="p"))
     assert await container.reconcile_goals() == 0
     view = await store.reconciliation_view("g-inert")
@@ -123,6 +131,9 @@ async def test_reconcile_goals_repairs_a_missed_wake_under_a_policy() -> None:
         unblocks=True,
     )
     container.goal_reconciliation_policy = StubPolicy()  # type: ignore[assignment]
+    # Mechanics-only: no admitter, so the decision records an admission and
+    # nothing more. The production-admission path has its own suite.
+    container.goal_reconciliation_admitter = None
 
     assert await container.reconcile_goals() == 1
 
@@ -139,6 +150,9 @@ async def test_composed_policy_admission_is_fenced_and_idempotent() -> None:
     store = container.goal_reconciliation_store
     await store.create_goal(Goal(goal_id="g-fence", workspace_id="ws", project_id="p"))
     container.goal_reconciliation_policy = StubPolicy()  # type: ignore[assignment]
+    # Mechanics-only (see the repair test above): the fencing/idempotence
+    # contract under test is the store's, not the physical admitter's.
+    container.goal_reconciliation_admitter = None
     # Crash boundary "after Goal commit, before notification": the Goal row
     # is committed but no wake fact was ever recorded — the bounded tick
     # alone must discover it (no re-delivery exists).
@@ -161,3 +175,44 @@ async def test_composed_policy_admission_is_fenced_and_idempotent() -> None:
     assert await container.reconcile_goals() == 0
     view = await store.reconciliation_view("g-fence")
     assert view is not None and view["admissions_total"] == 1
+
+
+# --- the #804 activation seam --------------------------------------------------
+
+
+async def test_create_container_activates_the_goal_change_seam() -> None:
+    """The #804 activation composition, pinned at the wiring level.
+
+    The canonical Goal store the Container serves is the discovery bridge, so
+    a Goal committed through the production seam — no chat session, no
+    test-written control row — enrolls the reconciliation control plane,
+    records the durable wake, and persists the canonical ``goal.changed``
+    Event. Without this composition the control plane is dormant and the
+    persistent Agent discovers nothing.
+    """
+    from maistro.goals.model import GoalRevisionDraft
+    from maistro.goals.reconciliation import CanonicalGoalChangeBridge
+
+    container = await _container()
+    assert isinstance(container.goal_store, CanonicalGoalChangeBridge)
+
+    goal = await container.goal_store.create_goal(
+        workspace_id="ws",
+        project_id="p",
+        agent_id="goal-agent",
+        draft=GoalRevisionDraft(desired_state="Ship the milestone notes", author="goal-agent"),
+        goal_id="g-seam",
+    )
+    store = container.goal_reconciliation_store
+    row = await store.get_goal(goal.goal_id)
+    assert row is not None
+    assert row.owning_agent_id == "goal-agent"
+
+    wakes = await store.pending_wakes(goal.goal_id)
+    assert len(wakes) == 1
+    assert wakes[0].correlation_id.startswith("goal-")
+
+    stored = await container.canonical_event_publisher.store.get(wakes[0].correlation_id)
+    assert stored is not None
+    assert stored.type == "goal.changed"
+    assert stored.payload["goal_id"] == goal.goal_id

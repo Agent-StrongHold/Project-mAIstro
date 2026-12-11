@@ -93,13 +93,17 @@ the existing pipeline, and every M7 seam extends one shared surface:
    `rubric_id`/`rubric_version` it scored against. Evaluation never writes a
    parallel truth: Run success/failure remains evidence and never silently
    completes a Goal (interop ontology rule 5). There is no second eval store.
-3. **Domain packs select shape; they are not identities.** Product, game, and
-   book packs are interchangeable selectors over the same
-   `Goal → Graph → Run` pipeline at the pack boundary. A pack adds no identity,
-   lifecycle, ownership, or private registry. Canvas, Deck, Builders, and later
+3. **Domain packs select shape; they are not identities.** Packs are
+   interchangeable selectors over the same `Goal → Graph → Run` pipeline at
+   the pack boundary. Product, game, and book are the founding cohort (#793);
+   the cohort is open under the extension rule (M7-A15, #1614/#1616): any
+   work that can name a Goal and a Rubric runs this loop, and a domain that
+   cannot name a rubric is a prompt the loop refuses to start — no rubric,
+   no loop. A pack adds no identity, lifecycle, ownership, or private
+   registry. Canvas, Deck, Builders, foreign harnesses (#1613), and later
    media are backends reached through `Capability → Provider → Binding →
-   Invocation` — never pack identities and never product identities (extending
-   the #990 contract).
+   Invocation` — never pack identities and never product identities
+   (extending the #990 contract).
 4. **park / redirect / accept is a HITL fence on waiting NodeRuns.** The fence
    operates on a NodeRun in `RunStatus.WAITING`: **park** holds the node with a
    recorded reason and resume path; **redirect** discards the waiting attempt's
@@ -122,8 +126,11 @@ the existing pipeline, and every M7 seam extends one shared surface:
    park/redirect/accept at a fence, and point at the refine Attempt's lineage.
 
 **Stop condition (from the epic, restated as contract):** no Design-Studio-
-private Goal, Rubric, Run, eval, fence, pack registry, or demo app. The
-extension points are `maistro.ontology`, `maistro.runs`, `maistro.projects`
+private Goal, Rubric, Run, eval, fence, pack registry, or demo app. Nor is
+the loop a second product: this is not a messaging claw, not a coding
+harness, not Stronghold, and not an Atelier app (#1616 non-goals) — harnesses
+and backends are nodes, and the loop itself is the product. The extension
+points are `maistro.ontology`, `maistro.runs`, `maistro.projects`
 and the Goal owner `maistro.goals` it names, HITL NodeRuns, and Design Studio.
 
 ## Interface (proposed)

@@ -56,40 +56,65 @@ WORKFLOW_GLOB = ".github/workflows/*.yml"
 _EXCLUDED_PACKAGE_PYTHON = frozenset(
     {
         # Inactive contract leaves (not yet wired into any process entry point).
-        # `packages/maistro-core/src/maistro/runs/admission_identity.py` is an
-        # intentionally unreachable contract leaf (#1851): nothing imports it
-        # yet and a later, separately reviewed integration lands the runtime
-        # consumer. It is classified here rather than dispositioned unreachable
-        # because the reachability baseline may grow only behind a prior landed
-        # reachability authorization (two-merge rule); classifying it keeps the
-        # source-universe honest without expanding the ratchet baseline.
-        "packages/maistro-core/src/maistro/runs/admission_identity.py",
         # `packages/maistro-core/src/maistro/tasks/admission_codec.py` is an
         # intentionally unreachable contract leaf (#1893): nothing imports it
         # yet and a later, separately reviewed integration (the C consumer
-        # leaf) lands the runtime consumer. Classified here rather than
-        # dispositioned unreachable for the same two-merge-rule reason as
-        # admission_identity.py above.
-        "packages/maistro-core/src/maistro/tasks/admission_codec.py",
-        # `packages/maistro-core/src/maistro/tasks/admission_generation.py` is an
-        # intentionally unreachable contract leaf (#1852, parent #1845): the pure
-        # replay-generation classifier `_assess`, which nothing imports by design
-        # until the separately reviewed #1845 backend integration lands the
-        # runtime consumer. Classified here for the same two-merge-rule reason as
-        # admission_identity.py (#1851) and admission_codec.py (#1893) above —
-        # the two sibling leaves of the same parent, which merged with exactly
-        # this classification.
+        # leaf) lands the runtime consumer. It is classified here rather than
+        # dispositioned unreachable because the reachability baseline may grow
+        # only behind a prior landed reachability authorization (two-merge
+        # rule); classifying it keeps the source-universe honest without
+        # expanding the ratchet baseline.
         #
-        # This is a source-universe classification, not an activation claim and
-        # not a ratchet edit: no caller, re-export, whitelist row, baseline row
-        # or authorization is added, quality/*.json is untouched, and the module
-        # docstring, its suite and the #1852 staging note all still state the
-        # leaf is unwired. #1852's ban on suppressions added "to make this leaf
-        # independently green" is honoured in substance — nothing here asserts
-        # the classifier runs, and every *unclassified* new module still fails
-        # this gate closed. When the #1845 integration lands the consumer, that
-        # change should prune this entry so the graph reports the module again.
-        "packages/maistro-core/src/maistro/tasks/admission_generation.py",
+        # The sibling #1851 vocabulary leaf
+        # `packages/maistro-core/src/maistro/runs/admission_identity.py` was
+        # pruned from this set when the #41 stage-1 consumption wiring landed
+        # its first runtime consumer (the claim loop's read side imports the
+        # published names through `maistro.runs`), exactly as #1852's
+        # `admission_generation.py` was at the same commit; the entry returns
+        # here only if that consumer is reverted.
+        "packages/maistro-core/src/maistro/tasks/admission_codec.py",
+        # maistro-factory contract leaves (#2625): the productized build-system
+        # contracts (certification, dependency gates, completion measurement,
+        # provider-binding provisioning, ledger reconciliation) land as pure
+        # predicates first; the runtime consumer is a separately reviewed
+        # Factory product slice that imports them through `maistro.factory`
+        # (the #41 stage-1 pruning precedent above applies on that day).
+        # Classified per the #1893 inactive-contract-leaf precedent;
+        # classification keeps the source universe honest without expanding
+        # the reachability ratchet baseline.
+        "packages/maistro-core/src/maistro/factory/__init__.py",
+        "packages/maistro-core/src/maistro/factory/bindings.py",
+        "packages/maistro-core/src/maistro/factory/certification.py",
+        "packages/maistro-core/src/maistro/factory/completion.py",
+        "packages/maistro-core/src/maistro/factory/dependency_gates.py",
+        "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
+        "packages/maistro-core/src/maistro/factory/verdicts.py",
+        # Referral paid-membership qualification contract leaf (#2718, M7-B6):
+        # the deterministic evaluator over authoritative billing events ships
+        # first; the runtime consumers are separately reviewed lanes (attribution
+        # #2717, settlement #2723) that import it through `maistro.referral`.
+        # Classified per the #1893/#2625 inactive-contract-leaf precedent;
+        # classification keeps the source universe honest without expanding the
+        # reachability ratchet baseline.
+        "packages/maistro-core/src/maistro/referral/__init__.py",
+        "packages/maistro-core/src/maistro/referral/qualification.py",
+        # Trial / promotional entitlement contract leaves (#2715, M7-B2): the
+        # idempotent allocation-and-authorization mechanism over the canonical
+        # quota contracts ships dormant, because the commercial values it
+        # enforces are still owner-ratified (#2708) and `EntitlementPolicy`
+        # refuses to encode an unratified decision. Nothing imports it from a
+        # process entry point yet; the runtime consumers are separately reviewed
+        # lanes (the offer/decision surface and the conversion wiring) that will
+        # import it by module path, on the same footing as #2718's qualification
+        # leaf above. It is deliberately NOT re-exported through
+        # `maistro.quota.__init__`: that initializer sits on the promotion-path
+        # import closure, so a re-export would smuggle a containment-surface raise
+        # into a commercial slice (the #783 remedy for that is its own escalation
+        # change, not this one). Classified per the #1893/#2625/#2718
+        # inactive-contract-leaf precedent; classification keeps the source
+        # universe honest without expanding the reachability ratchet baseline.
+        "packages/maistro-core/src/maistro/quota/entitlements.py",
+        "packages/maistro-core/src/maistro/quota/sqlite_entitlements.py",
         # Developer utilities.
         "packages/hive-conductor/run_hill_climb.py",
         "packages/maistro-evolve/examples/builders_swebench_live.py",
@@ -167,7 +192,8 @@ _IMMUTABLE_VENDORED_TREES = frozenset(
 #: declaration stays a segment — `node_modules` — that authored code never
 #: occupies, because the next `npm ci` deletes whatever a person puts there.
 #: What lands in these trees is governed where dependencies are governed: the
-#: lockfiles, the `npm audit --audit-level=high` CI step, and Dependabot.
+#: lockfiles, the js-supply-chain job's npm audit + GuardDog + policy gate
+#: (#344), and Dependabot.
 _THIRD_PARTY_INSTALL_DIRS = frozenset({"node_modules"})
 
 
@@ -259,6 +285,14 @@ STATIC_ROOTS = (
     # invocation a third-party CI performs, so the runner is the harness's
     # in-graph root, not unreachable library debt.
     "maistro_ext_harness.cli",
+    # The in-repo cosmic-ray operator provider (PR #1994): loaded only by the
+    # stevedore entry point [cosmic_ray.operator_providers] in
+    # packages/maistro-core/pyproject.toml, inside the dev-only mutation
+    # toolchain — the maistro_registry.cli precedent for a module whose only
+    # consumer is its own entry point. It lives at maistro/ top level rather
+    # than under maistro.testing so that rooting it does not execute that
+    # package's __init__ and reclassify its test-support imports.
+    "maistro.mutation_operator_provider",
 )
 
 # Package modules reached only through runtime strings or external launchers.
@@ -272,6 +306,13 @@ DYNAMIC_ROOTS = (
     # precedent for an external launcher naming the package. __main__ imports
     # cli.main, so this root also carries the console-script surface.
     "maistro_ext_harness.__main__",
+    # SPEC-286's fleet-comms batch driver (#2627): `python -m
+    # maistro.fleet_comms` reads a JSON command envelope and prints the daily
+    # digest — the maistro_rsi.__main__ precedent for an external launcher
+    # naming the package. __main__ imports cli.main, and cli wires every
+    # channel module through the FleetComms composition root, so this one
+    # root carries the whole layer.
+    "maistro.fleet_comms.__main__",
     # The built-in Canvas worker service (#93/SPEC-203): the `maistro-canvas-worker`
     # console script (packages/maistro-canvas pyproject [project.scripts]) that a
     # supported deployment runs as its own process — compose service, systemd

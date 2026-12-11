@@ -252,9 +252,11 @@ async def test_start_in_demo_mode_uses_local_backend(
             *,
             admitter: Any = None,
             idempotency_store: Any = None,
+            acceptance_policy: Any = None,
         ) -> None:
             self.admitter = admitter
             queue_args["idempotency_store"] = idempotency_store
+            queue_args["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:
@@ -368,9 +370,16 @@ async def test_demo_mode_task_backend_executes_through_the_governed_egress(
     captured: dict[str, Any] = {}
 
     class _Q:
-        def __init__(self, *, admitter: Any = None, idempotency_store: Any = None) -> None:
+        def __init__(
+            self,
+            *,
+            admitter: Any = None,
+            idempotency_store: Any = None,
+            acceptance_policy: Any = None,
+        ) -> None:
             self.admitter = admitter
             captured["idempotency_store"] = idempotency_store
+            captured["acceptance_policy"] = acceptance_policy
 
     class _R:
         def __init__(self, q: Any, executor: Any, attempts: Any = None) -> None:
@@ -1030,3 +1039,19 @@ async def test_local_task_backend_get_async_scopes_to_the_owner() -> None:
     assert got is not None and got.id == rec.id
     assert await backend.get_async(rec.id, user_id="intruder") is None
     assert await backend.get_async("missing") is None
+
+
+def test_project_scope_store_reads_through_the_agent_port_container() -> None:
+    """#52: Design admission resolves scope via EngineService.project_scope_store."""
+    from services.engine import EngineService
+
+    scope = object()
+    service = EngineService()
+    service._agent_port = SimpleNamespace(container=SimpleNamespace(project_scope_store=scope))
+    assert service.project_scope_store is scope
+
+    service._agent_port = SimpleNamespace(container=None)
+    assert service.project_scope_store is None
+
+    service._agent_port = SimpleNamespace()
+    assert service.project_scope_store is None

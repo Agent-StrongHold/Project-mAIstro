@@ -23,6 +23,26 @@
 # Digest-pinned (#349): a tag move must not change what installs every
 # dependency without a repository diff. Refresh via Dependabot's docker
 # ecosystem and record the new digest in quality/image-pins.json.
+#
+# #2430 evaluated Dependabot's 3.13.18 -> 3.15.2 index bump and rejected it,
+# re-confirming the #2136 wheel ceiling on 2026-11-21 against the committed
+# lock AND first-hand in-container (python:3.15.2@96599df8 + pinned uv):
+# with the venv line left at --python 3.13, uv cannot use the 3.15 base
+# interpreter and silently downloads an un-pinned managed CPython 3.13.15
+# into the build — the copied venv then dangles on the fresh 3.15 runtime
+# stage and /app/venv/bin/python exits 127 (dead image, demonstrated); with
+# the venv line bumped to match, `uv pip install --require-hashes` fails
+# closed instead: psycopg-binary 3.3.4 ships no cp315 wheel and no sdist at
+# all (the research and RSI-runner installs select the same artifact);
+# coincurve 21.0.0 (still latest upstream per PyPI) stops at cp313; cffi
+# 2.0.0 stops at cp314 and its sdist needs libffi headers no builder
+# installs. The static guard tests/test_root_image_interpreter_lines.py
+# names 20 cp315-unservable lock entries vs zero on this line and pins the
+# venv line to the FROM line so the download path cannot slip through. The
+# 3.15.2 index itself is real (`docker manifest inspect` resolves,
+# linux/amd64 present) — the images are simply unbuildable/unshippable on
+# it. Re-attempt only when every linux-relevant locked distribution ships a
+# cp315 binary artifact.
 FROM python:3.13.18-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72 AS builder
 WORKDIR /app
 # uv is the installer tool image — digest-pinned to the 0.12.21 release
@@ -147,9 +167,17 @@ RUN python /tmp/prune-dependency-namespaces.py \
 # alone cannot close the second advisory: x/net is patched onto the pinned
 # tag below the way the agebuild stage patches x/crypto, and `go mod vendor`
 # re-syncs the vendored tree to the renamed go.mod before the build.
+# The #2059 round raises one more module on the same seam: the vendored
+# module set also carries github.com/klauspost/compress v1.20.1 (GO-2026-6865
+# High, fixed 1.20.2 — reported by the Grype cross-check's `--fail-on high`
+# against the same binary, security.yml run 43878205511 job 133336745388,
+# 2026-11-16); it is patched onto the pinned tag below alongside x/net so
+# neither the Trivy gate (HIGH, exit-code 1) nor Grype fails on
+# /usr/local/bin/docker.
 # Digest-pinned (#349); re-pinned 2026-11-19 (#2375 container-gate repair) to
-# golang:1.27.4-alpine (index created 2026-11-10; verified live: `go version`
-# in the pinned image reads go1.27.4 linux/amd64 on Alpine 3.24.4).
+# golang:1.27.4-alpine for CVE-2026-97054 (stdlib MaxBytesReader HTTP/1 hang,
+# HIGH, fixed 1.26.11/1.27.4; index created 2026-11-10; verified live:
+# `go version` reads go1.27.4 linux/amd64 on Alpine 3.24.4).
 # #2120 note: the earlier v29.9.1 repair round pinned go-jose/v4 4.1.6 and
 # klauspost/compress 1.20.2 onto the tag; v29.9.3 vendors both fix versions
 # upstream (go-jose 4.1.7, compress 1.20.2 — verified in its vendor.sum), so
@@ -157,24 +185,31 @@ RUN python /tmp/prune-dependency-namespaces.py \
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS dockerclibuild
 ARG DOCKER_CLI_VERSION=29.9.3
 ARG DOCKER_CLI_COMMIT_SHORT=5457199
-# The grype DB additionally flags the vendored github.com/klauspost/compress
-# v1.20.1 (GO-2026-6865 HIGH, fixed v1.20.2; security.yml run 43812084107 job
-# 133115778563, #1450 CI repair 2026-11-16). No upstream docker/cli tag ships
-# it fixed — the same scans read v29.9.3's vendored tree — and the gate
-# policy upgrades when a fix exists rather than ignores, so the tag bump
-# above (which already carries go-jose 4.1.7 upstream, closing trivy's
-# CVE-2026-116587 without a downgrade patch) is combined with patching that
-# vendored module onto the advisory fix version the same way x/net is
-# patched below. `go get` edits only go.mod/go.sum; `go mod vendor` rewrites
-# vendor/ from them, so the build stays in vendor mode with content-hash-
-# pinned replacements. Module versions on the Go module proxy are immutable.
+# 2026-11-16 (#2110 CI-repair round): the v29.9.1 vendored tree carried three
+# HIGH findings in the docker binary. The trivy leg (security.yml
+# `Container scan + SBOM + cosign`, HIGH/CRITICAL, exit 1) flagged
+# CVE-2026-78661 (x/net/html DoS via crafted HTML input, fixed in v0.62.0)
+# and CVE-2026-116587 (go-jose DoS via crafted RSA parameters in JWKs,
+# fixed in v4.1.6); the grype cross-check leg then added GO-2026-6865
+# (klauspost/compress, fixed in v1.20.2) on a v29.9.1 build that had cleared
+# the trivy pair. Tag bumped to v29.9.3, which vendors go-jose v4.1.7 (≥ the
+# fix) and klauspost/compress v1.20.2 (vendor.sum verified 2026-11-16). No
+# docker/cli tag ships x/net ≥ v0.62.0 yet (v29.9.3 still vendors v0.60.0),
+# so the build upgrades that module in place, with develop's belt-and-braces
+# klauspost/compress pin beside it holding the module at the fix version the
+# tag already vendors — this tree already compiles
+# in module mode (vendor.mod -> go.mod above), and vendor.mod's own header
+# names `go mod vendor` as the way it is managed. Both pins below are exact,
+# and the commit assert still fails the build if the tag moves under us.
+# Exact module pin for the vendored upgrade; keep in sync with the comment
+# block above and with Dockerfile.research's identical stage.
+ARG X_NET_MODULE_UPGRADE=golang.org/x/net@v0.62.0
 RUN apk add --no-cache git && \
     git clone --branch "v${DOCKER_CLI_VERSION}" --depth 1 https://github.com/docker/cli.git /src/docker-cli && \
     cd /src/docker-cli && \
     test "$(git rev-parse --short=7 HEAD)" = "${DOCKER_CLI_COMMIT_SHORT}" && \
     cp vendor.mod go.mod && cp vendor.sum go.sum && \
-    go get golang.org/x/net@v0.62.0 github.com/klauspost/compress@v1.20.2 && \
-    go mod vendor && \
+    go get "${X_NET_MODULE_UPGRADE}" github.com/klauspost/compress@v1.20.2 && go mod vendor && \
     mkdir -p /out && \
     # -mod=mod: the tag ships a vendor/ directory; the patched go.mod above
     # supersedes it, so build from the module set, not the vendored tree.
@@ -203,7 +238,8 @@ RUN apk add --no-cache git && \
 # `--no-cache-filter runtime-apt` so every candidate re-consults the security
 # mirror; release.yml builds cold and needs no flag. The 2026-10-22
 # base-digest bump (#1152) additionally invalidated the previously cached
-# apt layer.
+# apt layer. Same base as the builder — see the #2430 rejection note above:
+# 3.15.2 is unbuildable for this image's locked install set.
 FROM python:3.13.18-slim-bookworm@sha256:a5a7017efc5969e00ae2b91c8eb0631049a569652aa4ffc4501769049ae45c72 AS runtime-apt
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git \
@@ -246,6 +282,20 @@ RUN rm -rf /app/venv/lib/python3.13/site-packages/pip* \
            /app/venv/bin/pip* \
            /usr/local/lib/python3.13/site-packages/pip* \
            /usr/local/bin/pip*
+# #2546: COPY preserves the host files' modes. A build context checked out
+# under a restrictive umask (e.g. 077) lands every host-copied file
+# root-owned -rw------- — alembic.ini, alembic/, config/ and the two
+# packages' on-disk assets (agent YAML, prompts, migrations) included — and
+# the runtime user below cannot read any of them: maistro_server.entrypoint
+# then dies in run_migrations with "No 'script_location' key found in
+# configuration" because Config() sees no keys in an unreadable alembic.ini
+# (reproduced: image with -rw------- /app/alembic.ini, uid 65532 cat ->
+# Permission denied; same context + the chmod line -> readable, exit 0).
+# Normalize in one step before dropping privileges, independent of the
+# builder's umask: a+rX grants read everywhere and the execute bit only where
+# one already exists, so directories stay traversable and venv/bin + the
+# static docker CLI keep running; nothing becomes group/world-writable.
+RUN chmod -R a+rX /app
 EXPOSE 8000
 STOPSIGNAL SIGTERM
 # Drop to an unprivileged numeric uid for runtime.

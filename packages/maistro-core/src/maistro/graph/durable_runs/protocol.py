@@ -178,6 +178,24 @@ class DurableRunStore(Protocol):
         """Record a park decision on a waiting fence; the Run stays waiting."""
         ...
 
+    async def reassign_hitl(
+        self,
+        run_id: str,
+        node_id: str,
+        *,
+        reviewer_id: str,
+        authorization: HitlAuthorization,
+        at: datetime | None = None,
+        workspace_id: str | None = None,
+    ) -> DurableRunRecord:
+        """Rebind a live human pause to a new reviewer.
+
+        The pause, its deadline and the Run's execution state are untouched;
+        the previous reviewer binding is revoked in the same durable write, so
+        an answer attempt under the stale binding fails at the store boundary.
+        """
+        ...
+
     async def redirect_hitl(
         self,
         run_id: str,

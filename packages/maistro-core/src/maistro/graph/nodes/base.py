@@ -17,7 +17,8 @@ import contextlib
 import hashlib
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any, ClassVar, Generic, Literal, NoReturn, Protocol, TypeVar, runtime_checkable
@@ -247,7 +248,15 @@ class BaseNode(Generic[InputT, OutputT]):
                 latency_ms=latency_ms,
                 status="paused",
                 resume_at=exc.resume_at,
-                metadata={"paused_reason": exc.reason, **exc.metadata},
+                # The runtime's classification is stamped last, over the node's
+                # own metadata, not under it. ``paused_reason`` decides whether
+                # the NodeRun parks PAUSED (a person owes an answer) or WAITING
+                # (the system owes a retry) and which waker may re-enter it, so
+                # a key the node carried -- including a ``resumed_pause`` dict
+                # re-emitted verbatim on a second pause -- must not be able to
+                # relabel the pause it is inside. The capability adapter already
+                # refuses these keys for exactly this reason.
+                metadata={**exc.metadata, "paused_reason": exc.reason},
             )
         except Exception as exc:
             latency_ms = int((time.perf_counter() - start) * 1000)
@@ -367,12 +376,48 @@ PAUSE_REASON_OWNERS: dict[str, str] = {
     PAUSE_AWAITING_DELEGATION_RECONCILIATION: "system",
 }
 
+
+class _ClassifiedPauseReasons(AbstractSet[str]):
+    """A read-only set view over a pause table, computed when it is read.
+
+    Deliberately not a ``frozenset`` snapshot taken at import time. The tables
+    above are the single classification authority, and an extension that adds a
+    pausing node classifies its reason at *registration* time -- which is after
+    this module has already been imported by every reader. A snapshot is a
+    second copy of the answer, and the way a second copy fails is quietly: the
+    executor keeps reading ``WAITING`` for a reason the table already calls
+    human-owned, and nothing says so. Reading the table is what makes the two
+    unable to disagree, which is the promise this comment has always made.
+    """
+
+    __slots__ = ("_expected", "_label", "_table")
+
+    def __init__(self, table: dict[str, str], expected: str, label: str) -> None:
+        self._table = table
+        self._expected = expected
+        self._label = label
+
+    def __contains__(self, reason: object) -> bool:
+        return self._table.get(str(reason)) == self._expected
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(sorted(key for key, value in self._table.items() if value == self._expected))
+
+    def __len__(self) -> int:
+        return sum(1 for _ in self)
+
+    def __repr__(self) -> str:
+        return f"<{self._label} pause reasons: {sorted(self)!r}>"
+
+
 #: The reasons a *person* is owed an action, derived from the table above so
 #: the two can never disagree. Both readers -- the durable graph executor's
 #: `_is_human_pause` and the schedule consumer's yield disposition -- import
-#: this rather than spelling the set themselves.
-HUMAN_PAUSE_REASONS = frozenset(
-    reason for reason, owner in PAUSE_REASON_OWNERS.items() if owner == "human"
+#: this rather than spelling the set themselves. It is a view over the table
+#: rather than a copy of it so `register_pause_reason` below takes effect for
+#: those readers the moment it is called.
+HUMAN_PAUSE_REASONS: AbstractSet[str] = _ClassifiedPauseReasons(
+    PAUSE_REASON_OWNERS, "human", "human-owned"
 )
 
 #: The two things that can make a pause resumable, named rather than inferred.
@@ -423,11 +468,58 @@ PAUSE_RESUME_CONDITIONS: dict[str, str] = {
 }
 
 #: The reasons a timer alone may re-enter, derived so the two cannot disagree.
-TIMER_RESUMABLE_PAUSE_REASONS = frozenset(
-    reason
-    for reason, condition in PAUSE_RESUME_CONDITIONS.items()
-    if condition == RESUME_ON_ELAPSED
+#: The same live view, for the same reason: a reason classified after import
+#: must be woken the way the table now says, not the way a snapshot taken
+#: before the registration said.
+TIMER_RESUMABLE_PAUSE_REASONS: AbstractSet[str] = _ClassifiedPauseReasons(
+    PAUSE_RESUME_CONDITIONS, RESUME_ON_ELAPSED, "timer-resumable"
 )
+
+
+def register_pause_reason(
+    reason: str,
+    *,
+    owner: Literal["human", "system"],
+    resume_condition: Literal["answer", "elapsed"],
+) -> None:
+    """Classify a new pause reason in the tables every reader consults.
+
+    This is the seam a pausing extension node uses instead of writing into the
+    module dicts by hand: one call states who owes the next action and what
+    wakes the pause, and both derived views -- the human-pause decision that
+    parks a NodeRun PAUSED rather than WAITING, and the timer-waker decision --
+    read the same tables the durable executor reads, immediately.
+
+    Guarded rather than permissive, because a wrong entry fails silently: an
+    unclassified reason parks as a system wait nobody can answer. Blanks refuse,
+    an already-classified reason refuses to be reclassified (that is a
+    migration over persisted records, not a registration), and a human-owned
+    poll refuses outright -- re-entering a pause a person owes without their
+    answer repeats whatever the node already dispatched.
+    """
+    if not reason.strip():
+        raise ValueError("a pause reason cannot be blank")
+    if owner not in ("human", "system"):
+        raise ValueError(f"pause reason owner must be 'human' or 'system', got {owner!r}")
+    if resume_condition not in (RESUME_ON_ANSWER, RESUME_ON_ELAPSED):
+        raise ValueError(
+            f"pause reason {reason!r} must name a waker, got resume condition {resume_condition!r}"
+        )
+    if reason in PAUSE_REASON_OWNERS or reason in PAUSE_RESUME_CONDITIONS:
+        raise ValueError(
+            f"pause reason {reason!r} is already classified; reclassifying it would change "
+            "what an existing durable pause means, which is a migration rather than a "
+            "registration"
+        )
+    if owner == "human" and resume_condition == RESUME_ON_ELAPSED:
+        raise ValueError(
+            f"pause reason {reason!r} cannot be both human-owned and timer-resumable: a "
+            "person owes it an answer, and a timer re-entering without that answer "
+            "repeats whatever the node already dispatched"
+        )
+    PAUSE_REASON_OWNERS[reason] = owner
+    PAUSE_RESUME_CONDITIONS[reason] = resume_condition
+
 
 #: Where a resumed execution finds what its own previous pause recorded.
 #:

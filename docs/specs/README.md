@@ -28,6 +28,7 @@ Frozen **reference** trees that specs ported from (hyperagent bundle, gateway sn
 | SPEC-194 | [Ultra Think — tiered parallel diverse generation](SPEC-194-ultra-think-parallel-generation.md) |
 | SPEC-195 | [Operational training data collection](SPEC-195-operational-training-data.md) |
 | SPEC-285 | [Incremental streaming through the governed model Invocation](SPEC-285-model-egress-incremental-streaming.md) |
+| SPEC-286 | [Fleet communication layer — owner relay, alerts, escalation, agent-to-agent](SPEC-286-fleet-communication-layer.md) |
 | SPEC-091226-1341 | [Gates Ran path-scoped execution evidence](SPEC-091226-1341-gates-ran-path-scope-evaluator.md) |
 | SPEC-092626-1831 | [Workspace work campaigns (Proposed)](SPEC-092626-1831-workspace-work-campaigns.md) |
 | SPEC-093026-7a90 | [Closed-loop design process contract (Proposed)](SPEC-093026-7a90-closed-loop-design-process-contract.md) |

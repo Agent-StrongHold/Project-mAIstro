@@ -30,6 +30,7 @@ import json
 from collections import OrderedDict
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -43,8 +44,11 @@ from maistro.observability.metrics import (
     tasks_failed_total,
     tasks_submitted_total,
 )
+from maistro.runs.cancellation import CancellationDisposition, CancellationReceipt
 from maistro.runs.model import RunStatus
 from maistro.runs.sources import ADMISSION_SOURCE
+from maistro.runs.task_kinds import resolve_direct_work
+from maistro.security.task_policy import TaskAcceptancePolicy, TaskPolicyDenied
 from maistro.tasks.admission import (
     TASK_ID_KEY,
     TASK_PAYLOAD_KEY,
@@ -217,6 +221,118 @@ _TERMINAL_TASK_STATUS_BY_RUN: dict[RunStatus, TaskStatus] = {
 #: cancelling them. Generous: these are single-row upserts, and shutdown only
 #: reaches the drain after in-flight tasks have already been settled.
 PERSIST_DRAIN_TIMEOUT = 10.0
+
+
+@dataclass(frozen=True)
+class TaskCancellationReceipt:
+    """What a task cancellation proved, in the Run spine's own vocabulary.
+
+    ``cancelled`` is the accept/refuse answer :meth:`TaskQueue.cancel_shared`
+    already gave: the canonical Run is durably fenced CANCELLED. It is not, and
+    with this field beside it can no longer be read as, "the provider stopped".
+    ``disposition`` carries that separate fact so a task receipt agrees with
+    the Run and Conductor receipts instead of implying more than it knows
+    (#1242).
+
+    ``disposition`` is typed ``CancellationDisposition`` rather than a
+    status-shaped Literal on purpose: it names evidence, not a work state, and
+    reusing the Run spine's enum is what keeps the three receipts in one
+    vocabulary instead of three.
+    """
+
+    task_id: str
+    cancelled: bool
+    disposition: CancellationDisposition
+    diagnosis: str
+    run_id: str | None = None
+
+    @property
+    def stop_confirmed(self) -> bool:
+        """True only when no physical try is left unaccounted for."""
+        return self.disposition is CancellationDisposition.STOP_CONFIRMED
+
+
+def _refusal_receipt(
+    task_id: str, run_id: str | None, status: TaskStatus
+) -> TaskCancellationReceipt:
+    """A cancellation that was refused, reported with its actual winner.
+
+    The route renders a 400 for these and never the disposition, so the
+    vocabulary here exists for logs and for callers that read the receipt
+    directly: a refusal is not a stop, and saying `COMPLETION_WON` is how the
+    receipt avoids implying one.
+    """
+    return TaskCancellationReceipt(
+        task_id=task_id,
+        cancelled=False,
+        disposition=CancellationDisposition.COMPLETION_WON,
+        run_id=run_id,
+        diagnosis=(
+            f"the receipt was already {status.value} when cancellation arrived; a repeat "
+            "cancellation is refused and no stop is claimed"
+        ),
+    )
+
+
+def _unevidenced_receipt(
+    task_id: str, run_id: str | None, cancelled: bool, *, dispatched: bool = False
+) -> TaskCancellationReceipt:
+    """The bool path's honest reading, for an admitter with no receipt member.
+
+    A refusal is reported as the refusal it is. An acceptance with no canonical
+    Run behind it stopped everything *only if the work never dispatched*: an
+    admitter-less queue paired with a :class:`TaskRunner` still executes — the
+    runner calls the injected executor directly — so a dispatched task's
+    cancellation fenced the receipt without signalling that coroutine, and
+    this says `UNCERTAIN` instead of claiming a stop nobody can prove.
+    An acceptance *with* a Run is only the fence: the wired admitter cannot say
+    what happened to the provider, so this says `UNCERTAIN` there too, rather
+    than inheriting the confidence the older response implied.
+    """
+    if not cancelled:
+        return TaskCancellationReceipt(
+            task_id=task_id,
+            cancelled=False,
+            disposition=CancellationDisposition.COMPLETION_WON,
+            run_id=run_id,
+            diagnosis="the canonical Run refused cancellation; its own outcome is the winner",
+        )
+    if not run_id:
+        if dispatched:
+            # Direct-executor tier, work already running: terminalizing the
+            # receipt is not a signal the executor ever received, so the one
+            # honest answer is that the stop is unproven.
+            return TaskCancellationReceipt(
+                task_id=task_id,
+                cancelled=True,
+                disposition=CancellationDisposition.UNCERTAIN,
+                run_id=None,
+                diagnosis=(
+                    "the receipt had no canonical Run behind it, but the runner was "
+                    "already executing it directly and this cancellation never "
+                    "signalled that executor, so the stop is not proven"
+                ),
+            )
+        return TaskCancellationReceipt(
+            task_id=task_id,
+            cancelled=True,
+            disposition=CancellationDisposition.STOP_CONFIRMED,
+            run_id=None,
+            diagnosis=(
+                "the receipt had no canonical Run behind it, so no physical invocation "
+                "existed to stop"
+            ),
+        )
+    return TaskCancellationReceipt(
+        task_id=task_id,
+        cancelled=True,
+        disposition=CancellationDisposition.UNCERTAIN,
+        run_id=run_id,
+        diagnosis=(
+            "the wired admitter reports no physical cancellation evidence, so only the "
+            "canonical fence is proven and the stop is uncertain"
+        ),
+    )
 
 
 def _apply_status_effects(task: TaskResponse, status: TaskStatus) -> None:
@@ -411,6 +527,31 @@ def _task_from_run(run: Any) -> tuple[TaskResponse | None, str | None]:
     return task.model_copy(update={"run_id": run.run_id, "status": TaskStatus.QUEUED}), None
 
 
+def _reread_refused(
+    row: AdmissionRecord,
+    own_token: str,
+    atomic: tuple[PgRootAdmissionCoordinator, Any] | None,
+) -> bool:
+    """Whether the post-claim reread row must be refused outright.
+
+    The reread is evidence of the row's current state, never this caller's
+    proof of ownership (#1845): ownership is the token
+    ``_claim_until_resolved`` handed back. An unbound row under a different
+    token is a successor's live claim — its stamps would happily verify
+    against themselves in the coordinator's fences, letting this caller bind
+    onto (or, on a preparation failure, release) a claim it never won. On
+    the atomic tier any such substitution is refused. On the legacy tier
+    only a *fresh* unbound takeover is refused: a begun row is the
+    ambiguous window the queue waits out (or resolves by discovery) below,
+    and its ``begin`` refuses a foreign token anyway, so it keeps the
+    designed wait-out path.
+    """
+    foreign = not row.admitted and row.claim_token != own_token
+    if atomic is not None:
+        return foreign
+    return foreign and not row.begun
+
+
 async def _has_attempt_evidence(run_store: Any, node_runs: list[Any]) -> bool:
     """Whether any physical Attempt exists under these NodeRuns.
 
@@ -435,6 +576,7 @@ class TaskQueue:
         *,
         admitter: TaskAdmitter | None = None,
         idempotency_store: TaskIdempotencyStore | None = None,
+        acceptance_policy: TaskAcceptancePolicy | None = None,
     ) -> None:
         # Canonical execution identity (#41). When an admitter is wired every
         # submission creates a Run before the task is queued, and the task row
@@ -447,6 +589,11 @@ class TaskQueue:
         # wired) — which is the documented behaviour for a deployment that has
         # not grown the claim tier yet.
         self._idempotency = idempotency_store
+        # Task acceptance policy (#2315). When wired, ``submit`` consults it
+        # BEFORE any claim, receipt or Run exists: a denied submission leaves
+        # nothing behind to reconcile. Unwired, admission is unconditional —
+        # the deployment has declined enforcement, not failed a check.
+        self._acceptance_policy = acceptance_policy
         self._tasks: OrderedDict[str, TaskResponse] = OrderedDict()
         self._pending: asyncio.Queue[str] = asyncio.Queue()
         self._lock = asyncio.Lock()
@@ -588,7 +735,11 @@ class TaskQueue:
         reconciles to the original receipt and Run instead of minting a second
         one. With no idempotency store wired, the key is accepted and echoed
         but reconciles nothing — the deployment's own durability tier.
+
+        Raises :class:`TaskPolicyDenied` before anything is minted when the
+        wired acceptance policy refuses the (user, agent) pair (#2315).
         """
+        self._enforce_acceptance_policy(request, user_id=user_id)
         key = normalize_idempotency_key(idempotency_key, request.idempotency_key)
         if self._idempotency is None:
             return await self._submit_once(
@@ -609,6 +760,31 @@ class TaskQueue:
             delegation_id=delegation_id,
             actor_kind=actor_kind,
         )
+
+    def _enforce_acceptance_policy(self, request: TaskCreate, *, user_id: str) -> None:
+        """Consult the wired acceptance policy before any admission state exists.
+
+        The check runs ahead of claim/receipt/Run creation, so a refusal is
+        not an admission failure to clean up — nothing was created. The owner
+        follows the same precedence the receipt records (the authenticated
+        caller, then the request's own user field). The agent name is the
+        canonical execution target — ``resolve_direct_work`` with the same
+        registry admission uses — not the raw request field: policy must
+        judge what will run, or ``" artificer "`` and a ``task_type`` alone
+        would route around a denial that names ``artificer``.
+        """
+        if self._acceptance_policy is None:
+            return
+        owner = user_id or request.user_id or ""
+        intents = getattr(self._admitter, "_intents", None)
+        work = resolve_direct_work(
+            description=request.description,
+            task_type=request.task_type,
+            agent_id=request.agent_id,
+            registry=intents,
+        )
+        if not self._acceptance_policy.check_task_creation(owner, work.agent_name):
+            raise TaskPolicyDenied(owner, work.agent_name)
 
     async def _scope_binding(self, workspace_id: str | None) -> tuple[str, str]:
         """Return the effective Workspace and Project for key scoping.
@@ -641,6 +817,51 @@ class TaskQueue:
         project = getattr(admitter, "project_id", "")
         return workspace, project.strip() if isinstance(project, str) else ""
 
+    async def _admission_inputs(
+        self,
+        request: TaskCreate,
+        key: str | None,
+        *,
+        user_id: str,
+        workspace_id: str | None,
+        service_principal_id: str | None,
+        delegation_id: str | None,
+        actor_kind: TaskActorKind,
+    ) -> tuple[str, str, str, str]:
+        """Derive the stable identity a submission is admitted under.
+
+        Returns the owner, the payload fingerprint, the scoped claim key and
+        the request JSON the claim row persists. The scope must name the
+        binding a Run will actually use (``_scope_binding``), so two Project
+        bindings in one Workspace cannot reconcile one another's Runs; a key
+        absent from the request is derived from the fingerprint so a
+        byte-identical retry inside the replay window lands on the same key.
+        """
+        owner = user_id or request.user_id or ""
+        fingerprint = request_fingerprint(request)
+        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
+        effective_workspace, _ = await self._scope_binding(workspace_id)
+        scope_key = admission_scope_key(
+            principal=owner,
+            workspace_id=effective_workspace,
+            action=TASK_SUBMIT_ACTION,
+            key=textual,
+        )
+        # The request as admitted: the owner, principal evidence and explicit
+        # key are persisted so restart replay reconstructs the same receipt.
+        request_json = json.dumps(
+            request.model_copy(
+                update={
+                    "user_id": owner,
+                    "idempotency_key": key,
+                    "service_principal_id": service_principal_id,
+                    "delegation_id": delegation_id,
+                    "actor_kind": actor_kind,
+                }
+            ).model_dump(mode="json")
+        )
+        return owner, fingerprint, scope_key, request_json
+
     async def _submit_idempotent(
         self,
         request: TaskCreate,
@@ -667,28 +888,14 @@ class TaskQueue:
         store = self._idempotency
         if store is None:  # pragma: no cover - guarded by the only caller
             raise RuntimeError("_submit_idempotent called without an idempotency store")
-        owner = user_id or request.user_id or ""
-        fingerprint = request_fingerprint(request)
-        textual = key if key is not None else f"{DERIVED_KEY_PREFIX}{fingerprint}"
-        effective_workspace, _ = await self._scope_binding(workspace_id)
-        scope_key = admission_scope_key(
-            principal=owner,
-            workspace_id=effective_workspace,
-            action=TASK_SUBMIT_ACTION,
-            key=textual,
-        )
-        # The request as admitted: the owner, principal evidence and explicit
-        # key are persisted so restart replay reconstructs the same receipt.
-        request_json = json.dumps(
-            request.model_copy(
-                update={
-                    "user_id": owner,
-                    "idempotency_key": key,
-                    "service_principal_id": service_principal_id,
-                    "delegation_id": delegation_id,
-                    "actor_kind": actor_kind,
-                }
-            ).model_dump(mode="json")
+        owner, fingerprint, scope_key, request_json = await self._admission_inputs(
+            request,
+            key,
+            user_id=user_id,
+            workspace_id=workspace_id,
+            service_principal_id=service_principal_id,
+            delegation_id=delegation_id,
+            actor_kind=actor_kind,
         )
         for _ in range(ADMISSION_REACQUIRE_ROUNDS):
             outcome = await self._claim_until_resolved(
@@ -723,13 +930,28 @@ class TaskQueue:
                     actor_kind=actor_kind,
                 )
             atomic = await self._atomic_admission(workspace_id)
+            if _reread_refused(claim, outcome.token, atomic):
+                # The reread is evidence of the row's current state, never
+                # this caller's proof of ownership (#1845): ownership is the
+                # token ``_claim_until_resolved`` handed back. An unbound row
+                # under a different token is a successor's live claim — its
+                # stamps would happily verify against themselves in the
+                # coordinator's fences, letting this caller bind onto (or, on
+                # a preparation failure, release) a claim it never won. Bind
+                # nothing, release nothing, re-claim bounded.
+                await logger.awarning(
+                    "task_admission_row_changed",
+                    scope="task_idempotency",
+                    missing=False,
+                )
+                continue
             if atomic is None:
                 return await self._submit_legacy(
                     request,
                     key,
                     store=store,
                     scope_key=scope_key,
-                    claim_token=claim.claim_token,
+                    claim_token=outcome.token,
                     user_id=user_id,
                     workspace_id=workspace_id,
                     service_principal_id=service_principal_id,
@@ -1953,6 +2175,98 @@ class TaskQueue:
             return False
         return await self._admitter.cancel_run(receipt.run_id)
 
+    async def cancel_receipt(
+        self, task_id: str, *, user_id: str | None = None
+    ) -> TaskCancellationReceipt | None:
+        """:meth:`cancel_shared` with the physical evidence attached (#1242).
+
+        ``cancel_shared`` answers "was the cancellation accepted". That is the
+        logical half, and it is the half the task route used to render as
+        ``cancelled: true`` — which a caller reads as "the work stopped". This
+        returns the same accept/refuse/unknown trichotomy (``None`` is still
+        the route's 404) plus what was actually *proven* about the physical
+        try, so a task receipt, a Run receipt and a Conductor receipt can all
+        say requested-vs-confirmed in the same vocabulary.
+        """
+        task = self.get(task_id, user_id=user_id)
+        if task is not None:
+            return await self._local_cancel_receipt(task)
+        shared = await self._shared_receipt(task_id, user_id=user_id)
+        if shared is None:
+            return None
+        if shared.status in _TERMINAL:
+            return _refusal_receipt(task_id, shared.run_id, shared.status)
+        evidence = await self._run_cancel_receipt(task_id, shared.run_id)
+        if evidence is not None:
+            return evidence
+        # No receipt capability on the wired admitter: keep the accept/refuse
+        # contract byte-for-byte by falling back to the bool path, and say
+        # plainly that the physical half was not established rather than
+        # borrowing a confidence this process has no evidence for.
+        return _unevidenced_receipt(
+            task_id,
+            shared.run_id,
+            await self.cancel_shared(task_id, user_id=user_id) is True,
+        )
+
+    async def _local_cancel_receipt(self, task: TaskResponse) -> TaskCancellationReceipt:
+        """Cancel a locally held receipt, reporting the Run's own evidence.
+
+        Accept/refuse follows :meth:`cancel` exactly: a receipt that arrived
+        terminal is still the route's 400, a Run that refused is still a
+        refusal, and an accepted cancellation still terminalizes the projection
+        through the one path that owns metrics and persistence. Only the
+        reporting is new (#1242).
+        """
+        if task.status in _TERMINAL:
+            return _refusal_receipt(task.task_id, task.run_id, task.status)
+        # Dispatched work on the receipt-only tier is the reviewer's hole
+        # (#1242): `run_id is None` plus a non-QUEUED status means the local
+        # runner already called the executor, and `cancel` below never joins
+        # it. Only never-dispatched work may claim no invocation existed.
+        dispatched = task.status is not TaskStatus.QUEUED
+        evidence = (
+            await self._run_cancel_receipt(task.task_id, task.run_id) if task.run_id else None
+        )
+        if evidence is not None:
+            if evidence.cancelled:
+                # The fence is durable and `cancel` is idempotent over it, so
+                # the receipt still terminalizes on its ordinary path instead
+                # of a second one written here.
+                await self.cancel(task.task_id)
+            return evidence
+        return _unevidenced_receipt(
+            task.task_id,
+            task.run_id,
+            await self.cancel(task.task_id),
+            dispatched=dispatched,
+        )
+
+    async def _run_cancel_receipt(
+        self, task_id: str, run_id: str | None
+    ) -> TaskCancellationReceipt | None:
+        """Cancel through the admitter's receipt capability when it has one."""
+        if not run_id or self._admitter is None:
+            return None
+        cancel_receipt = getattr(self._admitter, "cancel_run_receipt", None)
+        if cancel_receipt is None:
+            # Probed with ``getattr`` for the same reason ``cancel_run`` is
+            # (#1338): the Protocol is structural, so a downstream adapter
+            # compiled against the older shape has no visible absence to
+            # isinstance. Absence degrades to UNCERTAIN, never to a borrowed
+            # confidence.
+            return None
+        receipt: CancellationReceipt | None = await cancel_receipt(run_id)
+        if receipt is None:
+            return None
+        return TaskCancellationReceipt(
+            task_id=task_id,
+            cancelled=receipt.fenced,
+            disposition=receipt.disposition,
+            run_id=receipt.run_id,
+            diagnosis=receipt.diagnosis,
+        )
+
     def remove(self, task_id: str) -> bool:
         """Drop a terminal task from the in-memory store (POC cleanup)."""
         task = self._tasks.get(task_id)
@@ -2096,6 +2410,7 @@ def configure_task_queue(
     *,
     admitter: TaskAdmitter | None,
     idempotency_store: TaskIdempotencyStore | None = None,
+    acceptance_policy: TaskAcceptancePolicy | None = None,
 ) -> TaskQueue:
     """Install the process singleton with a Run admitter wired (#41).
 
@@ -2106,6 +2421,9 @@ def configure_task_queue(
     afterwards without inventing its execution history. The idempotency store
     rides along for the same reason (#1176): a claim tier chosen after the
     first submission would leave those first submissions unreconcilable.
+    The acceptance policy (#2315) is installed here too, for the same
+    before-the-first-submission reason: a policy that arrives after traffic
+    would split admissions into a pre-policy and post-policy regime.
     """
     global _queue
     if _queue is not None and _queue._tasks:
@@ -2113,5 +2431,9 @@ def configure_task_queue(
             "configure_task_queue() called after tasks were submitted; the "
             "already-queued tasks have no Run and cannot be given one"
         )
-    _queue = TaskQueue(admitter=admitter, idempotency_store=idempotency_store)
+    _queue = TaskQueue(
+        admitter=admitter,
+        idempotency_store=idempotency_store,
+        acceptance_policy=acceptance_policy,
+    )
     return _queue

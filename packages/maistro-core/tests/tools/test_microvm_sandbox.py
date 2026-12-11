@@ -184,3 +184,92 @@ def test_from_settings_carries_the_output_bound():
     config = MicroVMConfig.from_settings(SandboxSettings(max_output_bytes=2048))
     assert config.max_output_bytes == 2048
     assert MicroVMConfig().max_output_bytes == DEFAULT_MAX_OUTPUT_BYTES
+
+
+# --- trust boundary (#2315) --------------------------------------------------
+
+
+async def test_expired_grant_refuses_execution_fail_closed():
+    """An expired PermissionGrant must deny before reaching the launcher.
+
+    The sandbox's grant is time-bounded (TTL = config.timeout).  When the
+    grant expires, ``check_permission`` returns False and ``exec()`` returns
+    the blocked exit code without calling the VMM.  This is the same
+    fail-closed contract the MCP sandbox server applies.
+    """
+    import time
+
+    from maistro.security.trust_boundary import create_grant_for_task
+
+    launcher = _FakeLauncher(result=(0, "should not run"))
+    # Mint a grant that is already expired.
+    expired = create_grant_for_task(
+        grantee="microvm:test",
+        workspace="/tmp/maistro-workspace/t1",
+        ttl_seconds=0,
+        allowed_commands=[],
+    )
+    # Ensure the grant is in the past (time granularity).
+    expired.expires_at = time.time() - 1
+    sandbox = MicroVMSandbox(
+        launcher,
+        workspace="/tmp/maistro-workspace/t1",
+        grant=expired,
+    )
+    code, out = await sandbox.exec("echo hi")
+    assert code == 126
+    assert "permission grant refused" in out.lower() or "blocked" in out.lower()
+    assert launcher.specs == []  # never reached the VMM
+
+
+async def test_default_grant_is_minted_via_the_factory():
+    """Construction without an explicit grant mints through create_grant_for_task.
+
+    The auto-minted grant is scoped to the validated workspace and the
+    config timeout, with an open command allowlist (the VMM is the real
+    isolation boundary).  A non-expired grant allows the command through.
+    """
+    launcher = _FakeLauncher(result=(0, "hello from vm"))
+    sandbox = MicroVMSandbox(
+        launcher,
+        config=MicroVMConfig(timeout=300),
+        workspace="/tmp/maistro-workspace/t1",
+    )
+    # The grant exists and was minted by the factory.
+    assert sandbox._grant is not None
+    assert sandbox._grant.grantee.startswith("microvm:")
+    assert sandbox._grant.can_execute is True
+    # Open allowlist: any non-dangerous command passes.
+    assert sandbox._grant.allowed_commands == []
+    code, _ = await sandbox.exec("echo hi")
+    assert code == 0  # grant is live and not expired
+
+
+async def test_explicit_grant_with_command_allowlist_is_enforced():
+    """A deployment that passes a grant with a command allowlist gets it enforced.
+
+    The factory accepts ``allowed_commands``; the sandbox checks every exec
+    against the grant.  A command outside the allowlist is refused.
+    """
+    from maistro.security.trust_boundary import create_grant_for_task
+
+    launcher = _FakeLauncher()
+    restricted = create_grant_for_task(
+        grantee="microvm:test",
+        workspace="/tmp/maistro-workspace/t1",
+        ttl_seconds=300,
+        allowed_commands=[r"^(python|pytest)\b"],
+    )
+    sandbox = MicroVMSandbox(
+        launcher,
+        workspace="/tmp/maistro-workspace/t1",
+        grant=restricted,
+    )
+    # Allowed command passes.
+    code, _ = await sandbox.exec("python script.py")
+    assert code == 0
+    assert len(launcher.specs) == 1
+    # Disallowed command is refused by the grant.
+    code, _ = await sandbox.exec("curl http://example.com")
+    assert code == 126
+    assert len(launcher.specs) == 1  # not reached

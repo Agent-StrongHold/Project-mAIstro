@@ -35,7 +35,12 @@ if str(_BACKEND) not in sys.path:
 def _reset_singleton():
     import services.foundation as f
     import stores
-    from services import profile_store, registration_policy, settings_store
+    from services import (
+        interaction_invitations,
+        profile_store,
+        registration_policy,
+        settings_store,
+    )
 
     prev = f._singleton
     f._singleton = None
@@ -51,6 +56,7 @@ def _reset_singleton():
     settings_store.reset()
     profile_store.reset()
     registration_policy.reset()
+    interaction_invitations.reset()
     yield
     f._singleton = prev
     # Restore persistence binding so subsequent tests see in-memory stores.
@@ -67,6 +73,7 @@ def _reset_singleton():
     settings_store.reset()
     profile_store.reset()
     registration_policy.reset()
+    interaction_invitations.reset()
 
 
 # --- singleton lifecycle -------------------------------------------------
@@ -272,6 +279,17 @@ def test_init_state_success_wires_persisted_store(
     fnd._init_state(_StubSettings(tmp_path), tmp_path)
     assert fnd.state_available is True
     assert _state_flush_count[0] == 1
+    # #2713: the one-time invitation ledger rides this same acknowledged-write
+    # backend, so a completed initialization must have wired it. A "single-use"
+    # token that only lived in process memory would leave the feature silently
+    # undone.
+    from services import interaction_invitations
+
+    assert interaction_invitations.durable() is True
+    assert isinstance(
+        interaction_invitations._store,
+        interaction_invitations.PersistedInvitationRecordStore,
+    )
 
 
 def test_init_state_database_open_failure_fails_closed_without_memory_fallback(
@@ -282,7 +300,7 @@ def test_init_state_database_open_failure_fails_closed_without_memory_fallback(
     import logging
 
     import stores
-    from models.schemas import HiveUser
+    from models.schemas import HiveAccount
     from services.foundation import Foundation
     from services.model_store import ModelStore
 
@@ -298,7 +316,7 @@ def test_init_state_database_open_failure_fails_closed_without_memory_fallback(
 
     monkeypatch.setattr(state_mod.State, "close", fail_close)
     monkeypatch.setattr(stores, "_persisted", None)
-    monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
+    monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
 
     initialize_calls: list[None] = []
     monkeypatch.setattr(stores, "initialize_stores", lambda: initialize_calls.append(None))
@@ -324,7 +342,7 @@ def test_init_state_constructor_failure_fails_closed_without_state(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import stores
-    from models.schemas import HiveUser
+    from models.schemas import HiveAccount
     from services.foundation import Foundation
     from services.model_store import ModelStore
 
@@ -337,7 +355,7 @@ def test_init_state_constructor_failure_fails_closed_without_state(
     settings = _StubSettings(tmp_path)
     monkeypatch.setattr(state_mod, "State", _FailingState)
     monkeypatch.setattr(stores, "_persisted", None)
-    monkeypatch.setattr(stores, "users", ModelStore("users", HiveUser))
+    monkeypatch.setattr(stores, "users", ModelStore("users", HiveAccount))
 
     initialize_calls: list[None] = []
     monkeypatch.setattr(stores, "initialize_stores", lambda: initialize_calls.append(None))
@@ -354,6 +372,12 @@ def test_init_state_constructor_failure_fails_closed_without_state(
     assert stores._persisted is None
     assert len(stores.users) == 0
     assert initialize_calls == []
+    # The failed initialization rolled the invitation ledger back too (#2713):
+    # a store left bound to a State that never came up would report a durability
+    # it does not have.
+    from services import interaction_invitations
+
+    assert interaction_invitations.durable() is False
 
 
 async def test_lifespan_does_not_replace_failed_state_with_memory(

@@ -3,8 +3,10 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "./components/AppShell";
 import { DefaultLandingRedirect } from "./components/DefaultLandingRedirect";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ElevationProvider } from "./components/Elevation";
 import { PermissionBoundary } from "./components/Authorization";
 import { AuthorizationProvider } from "./context/AuthorizationContext";
+import { ProjectProvider } from "./context/ProjectContext";
 import { Onboarding } from "./components/Onboarding";
 import { ToastProvider } from "./components/shared";
 import { claimUiState } from "./lib/uiState";
@@ -29,7 +31,6 @@ const CLI = lazy(() => import("./pages/CLI"));
 const Containers = lazy(() => import("./pages/Containers"));
 const DagBuilder = lazy(() => import("./pages/DagBuilder"));
 const DagRuns = lazy(() => import("./pages/DagRuns"));
-const Dashboard = lazy(() => import("./pages/Dashboard"));
 const DesignStudio = lazy(() => import("./pages/DesignStudio"));
 const DeckBuilder = lazy(() => import("./pages/DeckBuilder"));
 const Docs = lazy(() => import("./pages/Docs"));
@@ -45,6 +46,9 @@ const Profile = lazy(() => import("./pages/Profile"));
 const Credentials = lazy(() => import("./pages/Credentials"));
 const WorkItems = lazy(() => import("./pages/WorkItems"));
 const KnowledgeBase = lazy(() => import("./pages/KnowledgeBase"));
+// #2553: the canonical Project host — deep links /w/:workspaceId/p/:projectId
+// resolve against the canonical Project store or refuse.
+const ProjectHost = lazy(() => import("./pages/ProjectHost"));
 
 type UserInfo = {
   id: string;
@@ -66,7 +70,7 @@ export const useUser = () => useContext(UserCtx);
  * so it never claims to be data the fetch hasn't answered yet. */
 function AppShellSkeleton() {
   return (
-    <div className="app-shell" aria-busy="true" aria-label="Loading Hive Conductor">
+    <div className="app-shell" aria-busy="true" aria-label="Loading Maistro Conductor">
       <div className="icon-sidebar">
         {Array.from({ length: 6 }, (_, i) => (
           <div key={i} className="skeleton-nav-icon" />
@@ -155,8 +159,13 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     <UserCtx.Provider value={user}>
       <AuthorizationProvider>
         <WorkspaceProvider>
-          <OnboardingGate />
-          {children}
+          {/* #2553: canonical Project tabs. The tree belongs to the active
+              Workspace, so it mounts inside the Workspace context and is
+              never a second Workspace selector. */}
+          <ProjectProvider>
+            <OnboardingGate />
+            {children}
+          </ProjectProvider>
         </WorkspaceProvider>
       </AuthorizationProvider>
     </UserCtx.Provider>
@@ -186,11 +195,11 @@ function AppRoutes() {
                 <Route path="/" element={<AppShell />}>
                   {/* #1048 / #1050: default landing is Workspace Home unless
                       the user set preferences.workspace_default_landing on
-                      the canonical profile. Dashboard stays registered until
-                      retirement burn-down (#2274) deletes it. */}
+                      the canonical profile. #2274: legacy Dashboard page is
+                      deleted — /dashboard redirects to Home. */}
                   <Route index element={<DefaultLandingRedirect />} />
                   <Route path="home" element={<Home />} />
-                  <Route path="dashboard" element={<Dashboard />} />
+                  <Route path="dashboard" element={<Navigate to="/home" replace />} />
                   <Route path="chat" element={<Chat />} />
                   {/* #1049: Attention is the Workspace orchestration inbox
                       (read-only projection). Home links default here. */}
@@ -253,6 +262,11 @@ function AppRoutes() {
                   <Route path="settings" element={<Settings />} />
                   <Route path="profile" element={<Profile />} />
                   <Route path="credentials" element={<Credentials />} />
+                  {/* #2553: canonical Project deep link. The host resolves
+                      the (workspace, project) pair against the canonical
+                      store before rendering, and refuses honestly when the
+                      pair is unknown, foreign, or revoked. */}
+                  <Route path="w/:workspaceId/p/:projectId" element={<ProjectHost />} />
                 </Route>
               </Routes>
             </Suspense>
@@ -267,7 +281,9 @@ export default function App() {
   return (
     <ErrorBoundary>
       <ToastProvider>
-        <AppRoutes />
+        <ElevationProvider>
+          <AppRoutes />
+        </ElevationProvider>
       </ToastProvider>
     </ErrorBoundary>
   );

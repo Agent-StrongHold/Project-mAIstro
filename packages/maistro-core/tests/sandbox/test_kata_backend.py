@@ -50,6 +50,54 @@ def test_kata_launch_has_vm_runtime_and_no_host_socket(tmp_path: Path) -> None:
     assert f"{tmp_path}:/workspace:rw" in argv
 
 
+def test_kata_launch_pins_the_containment_flags_behind_the_root_contract(
+    tmp_path: Path,
+) -> None:
+    """Kata guests run as root by contract, so the pin is what makes that
+    acceptable (#80 privilege surface, "narrowly justified backend contract
+    ... and equivalent containment is demonstrated").
+
+    There is no `--user` below on purpose, and this test is where that stays
+    true: Kata's virtiofs share enforces the host's mode bits against the
+    guest's id mapping, so a non-root guest could not use the /workspace
+    transfer contract at all (the justification lives in kata.py's spawn).
+    What stands in place of a non-root uid is every capability dropped,
+    no-new-privileges on spawn (re-asserted on exec by
+    test_exec_enforces_no_new_privileges_on_guest_processes), a read-only
+    rootfs, deny-all egress, and the memory/cpu/file/process budgets — plus
+    the VM boundary itself. If any of those flags is ever dropped or loosened,
+    the root contract loses its justification and this test must fail first.
+    """
+    argv = _backend().build_run_argv(
+        SandboxConfig(
+            memory_mb=256,
+            cpu_cores=0.5,
+            timeout_s=30,
+            max_processes=64,
+            max_file_mb=32,
+            workspace_host=str(tmp_path),
+        ),
+        "kata-test",
+        tmp_path,
+    )
+
+    assert "--read-only" in argv
+    assert "--security-opt=no-new-privileges" in argv
+    assert "--cap-drop=ALL" in argv
+    assert "--network=none" in argv
+    assert "--tmpfs=/tmp:rw,noexec,nosuid,size=64m" in argv
+    assert "--memory=256m" in argv
+    assert "--cpus=0.5" in argv
+    assert "--pids-limit=64" in argv
+    assert "--ulimit=fsize=33554432:33554432" in argv
+    assert "--ulimit=cpu=15:15" in argv
+    assert "--ulimit=nproc=64:64" in argv
+    # The root contract itself, stated as a negative: no identity is passed,
+    # so a future flag edit cannot quietly re-introduce one either direction
+    # without this test noticing.
+    assert not [flag for flag in argv if flag.startswith("--user")]
+
+
 def test_kata_host_network_requires_explicit_reason() -> None:
     config = SandboxConfig(
         egress=EgressGrant(mode=EgressMode.HOST, reason="approved first-party API")

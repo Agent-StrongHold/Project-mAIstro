@@ -4,6 +4,13 @@ Da Vinci and Fabulist agents call this via ToolDispatcher. The executor manages
 Canvas-domain job receipts while physical generation is correlated to canonical
 Run/NodeRun/Attempt evidence when a canonical execution binding is configured.
 
+The job-execution half of this module (receipts, claims, canonical stage
+correlation) is the SPEC-203 execution path and stays authoritative until
+#735 converges it; its LayerRecord layer-update surface (variant acceptance
+writing ``layers`` rows) is the TRANSITIONAL COMPATIBILITY WINDOW (ADR-045,
+#2311): new layer-model work belongs on the AssetInstance path
+(``asset_executor``/``asset_tool``) only and cannot regress onto LayerRecord.
+
 Error wrapping contract: raw provider exceptions never surface to callers.
 _sanitise_error() strips stack traces and internal details, preserving only a
 safe, actionable message.
@@ -18,8 +25,9 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
 
+from maistro.capabilities.binding_store import BindingResolutionError
 from maistro.runs.store import RunIntegrityError
 from maistro_canvas.canvas.canonical_execution import (
     CanvasCanonicalExecution,
@@ -58,17 +66,39 @@ _T = TypeVar("_T")
 _JOB_DEADLINE: ContextVar[float | None] = ContextVar("canvas_job_deadline", default=None)
 
 
-class _WardenProtocol:
-    async def scan_prompt(self, prompt: str) -> str:
-        raise NotImplementedError
+@runtime_checkable
+class _WardenProtocol(Protocol):
+    """Prompt-safety dependency of admission — a structural contract, not an
+    implementation (#2647).
+
+    Never instantiated: production wires `WardenPromptScan`
+    (maistro_server.canvas_runtime) over the canonical Warden detector through
+    `composition.build_canvas_runtime`; tests wire fakes. The `...` body is the
+    Protocol convention — signature documentation whose code never runs, the
+    same shape as `composition.CanvasWarden`, which the #2628 dead-end sweep
+    correctly excluded. An object satisfies this contract structurally, by
+    having the method — no subclassing, no registration.
+    """
+
+    async def scan_prompt(self, prompt: str) -> str: ...
 
 
-class _ModelRegistryProtocol:
-    def is_registered(self, model_id: str) -> bool:
-        raise NotImplementedError
+@runtime_checkable
+class _ModelRegistryProtocol(Protocol):
+    """Model-admission dependency of the executor — a structural contract,
+    not an implementation (#2647).
 
-    def get_default_draft(self) -> str:
-        raise NotImplementedError
+    Never instantiated: production wires `GatewayModelRegistry`
+    (maistro_server.canvas_runtime), which answers `is_registered` from the
+    gateway's model list and `get_default_draft` from
+    `MAISTRO_CANVAS_DEFAULT_DRAFT_MODEL` (fail-closed when unset), through
+    `composition.build_canvas_runtime`; tests wire fakes. Same Protocol
+    convention as `composition.CanvasModelRegistry`.
+    """
+
+    def is_registered(self, model_id: str) -> bool: ...
+
+    def get_default_draft(self) -> str: ...
 
 
 def _admission_fingerprint(
@@ -155,6 +185,19 @@ def _sanitise_error(exc: Exception) -> str:
     """Return a safe error message — strips stack traces and raw provider bodies."""
     if isinstance(exc, PreclassifiedJobFailure):
         return str(exc)
+    if isinstance(exc, BindingResolutionError):
+        # A Binding that cannot authorize the executing Run's scope (#2464) is
+        # governed-boundary machinery, not a provider fault: folding it into
+        # the generic "provider error" message would misreport an authorization
+        # refusal as a provider outage (the same reason PreclassifiedJobFailure
+        # exists). The fixed message carries no provider or user data — not
+        # even the scope ids. classify_failure sees no auth keyword, so the
+        # refusal stays retryable: on a shared receipt queue, the runner that
+        # owns the Run's scope can still win a later claim.
+        return (
+            "Generation refused: the image Binding is not authorized for this "
+            "Run's Workspace/Project scope."
+        )
     if isinstance(exc, TimeoutError):
         # Includes the canonical Runtime's RuntimeDeadlineExceeded, whose text
         # is an execution id rather than anything the keyword match can see.
@@ -531,7 +574,8 @@ class CanvasExecutor:
                 return await operation()
             except Exception as exc:
                 # Canonical Attempt evidence is durable and inspectable, so it
-                # must receive the same safe provider message as the receipt.
+                # must receive the same safe message as the receipt — including
+                # the Binding-scope refusal `_sanitise_error` names as such.
                 raise RuntimeError(_sanitise_error(exc)) from None
 
         return await self._canonical_execution.execute_stage(

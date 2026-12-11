@@ -33,8 +33,15 @@ from models.workspace import (
     WorkspaceRole,
 )
 
+from maistro.branding.policy import TenantBrandingDeclaration
 from maistro.config.database import resolve_database_url
-from maistro.workspaces.model import WorkspaceRole as CanonicalWorkspaceRole
+from maistro.workspaces.model import (
+    WorkspaceDeleted,
+    WorkspaceNotFound,
+)
+from maistro.workspaces.model import (
+    WorkspaceRole as CanonicalWorkspaceRole,
+)
 from maistro.workspaces.store import InMemoryWorkspaceStore, WorkspaceStore
 from services.model_store import JsonStore, ModelStore
 
@@ -336,13 +343,27 @@ async def _migrate_one(
     if canonical is None:
         owner = _validate_import_source(legacy)
         _write_journal(legacy.id, status="importing", mode="legacy_import")
-        canonical = await store.create(
-            creator_user_id=owner.user_id,
-            name=legacy.name,
-            workspace_id=legacy.id,
-            created_at=legacy.created_at,
-            updated_at=legacy.updated_at,
-        )
+        try:
+            canonical = await store.create(
+                creator_user_id=owner.user_id,
+                name=legacy.name,
+                workspace_id=legacy.id,
+                created_at=legacy.created_at,
+                updated_at=legacy.updated_at,
+                initial_memberships={
+                    member.user_id: _canonical_role(member.role) for member in legacy.members
+                },
+            )
+        except WorkspaceDeleted as exc:
+            # The canonical store tombstones deleted ids (#37): this id was a
+            # Workspace once, its delete committed, and no journal state can
+            # change that — not a lost journal, not a corrupt one, not one a
+            # concurrent client deleted the Workspace through. Quarantine the
+            # source for the recovery owner instead of minting authority.
+            raise LegacyWorkspaceQuarantined(
+                "canonical store refuses a deleted Workspace id; "
+                "legacy source is held out rather than resurrecting deleted authority"
+            ) from exc
         managed_import = True
         created = True
     elif managed_import:
@@ -351,8 +372,20 @@ async def _migrate_one(
     # Only an import started by this adapter owns the right to replay source
     # membership. A canonical Workspace that pre-dated the migration remains
     # authoritative and stale legacy membership is ignored.
-    if managed_import:
-        await _copy_import_roster(store, legacy)
+    if managed_import and not created:
+        # Only ephemeral interrupted imports resume. Fresh imports committed
+        # the complete roster with identity/Root; replaying even one upsert
+        # after that commit could undo another client's canonical revocation.
+        try:
+            await _copy_import_roster(store, legacy)
+        except WorkspaceNotFound as exc:
+            # The Workspace was deleted by another client while this import
+            # was in flight. The canonical deletion outranks this journal;
+            # replaying the roster would revive revoked membership against a
+            # Workspace that no longer exists (#37).
+            raise LegacyWorkspaceQuarantined(
+                "canonical Workspace vanished during import; deletion outranks the journal"
+            ) from exc
 
     if legacy.id not in _presentations:
         _presentations[legacy.id] = _presentation_from_legacy(legacy)
@@ -569,7 +602,17 @@ async def update_presentation(
     *,
     active: bool | None = None,
     tool_bindings: list[AgentToolBinding] | None = None,
+    branding: TenantBrandingDeclaration | None = None,
 ) -> Workspace:
+    """Persist Hive presentation choices for one canonical Workspace.
+
+    ``branding`` is the tenant's outward branding declaration (#2716). It is
+    written here and nowhere else: the presentation record already owns theme
+    and tone choices, and a second branding document would be a second
+    settings authority. ``None`` means "leave the stored declaration alone"
+    -- this seam can set a posture but not erase one, which is deliberate: an
+    erasure is a policy change and belongs behind its own reviewed door.
+    """
     store = await _ensure_ready()
     presentation = _presentations.get(workspace_id)
     if presentation is None:
@@ -579,6 +622,8 @@ async def update_presentation(
         updates["active"] = active
     if tool_bindings is not None:
         updates["tool_bindings"] = list(tool_bindings)
+    if branding is not None:
+        updates["branding"] = branding
     _presentations[workspace_id] = presentation.model_copy(update=updates)
     await _sync_fallback_recovery_evidence(store, workspace_id)
     view = await get_view(workspace_id)

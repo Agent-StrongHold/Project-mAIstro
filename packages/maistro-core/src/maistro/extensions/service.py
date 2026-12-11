@@ -21,7 +21,9 @@ One service owns every transition. The contract, in order:
    only after authorization — and swaps the scope's active pointer once, after
    every check has passed. Failure is recorded truthfully (``FAILED`` with the
    reason) and the same bound artifact can be presented again to recover.
-   Retries never duplicate install records and never widen the grant.
+   Retries never duplicate install records and never widen the grant. Task
+   cancellation during the loader is recorded as ``FAILED`` before propagating
+   cancellation; it does not strand the record in ``INSTALLING``.
 4. The post-install lifecycle (#954) operates on live records without ever
    re-granting authority by side door:
 
@@ -164,6 +166,21 @@ class ExtensionCodeLoader(Protocol):
     async def load(self, record: ExtensionInstallRecord, payload: bytes) -> LoadedExtension: ...
 
 
+class LoaderNotWiredError(ExtensionLifecycleError):
+    """The host did not wire any activation loader — the only code-execution seam.
+
+    Raised by :class:`UnwiredExtensionLoader`, which is the fail-closed default
+    installed when a deployment has no activation substrate. The service records
+    the install as ``FAILED`` and wraps this error as its cause inside an
+    :class:`~maistro.extensions.types.ExtensionLifecycleError` on the call site,
+    but callers that inspect the inner exception will see this typed marker
+    instead of a generic ``NotImplementedError``.
+
+    A platform that cannot activate extensions must say so at the activation
+    step, never improvise an import at authorization time.
+    """
+
+
 class UnwiredExtensionLoader(ExtensionCodeLoader):
     """Fail-closed default loader for deployments without an activation substrate.
 
@@ -173,7 +190,7 @@ class UnwiredExtensionLoader(ExtensionCodeLoader):
     """
 
     async def load(self, record: ExtensionInstallRecord, payload: bytes) -> LoadedExtension:
-        raise NotImplementedError(
+        raise LoaderNotWiredError(
             f"no activation loader is wired for {record.extension_id} "
             f"{record.version}; extension code cannot run without one"
         )
@@ -943,6 +960,18 @@ class ExtensionInstallService:
 
         try:
             loaded = await self._loader.load(record, payload)
+        except asyncio.CancelledError:
+            # Cancellation belongs to the caller's task/runtime. Record the
+            # interrupted activation without swallowing that delivery or
+            # changing the prior active pointer; the same grant can be retried.
+            await self._transition(
+                record,
+                ExtensionState.FAILED,
+                actor=actor,
+                reason="activation cancelled during loading",
+                now=self._clock(),
+            )
+            raise
         except Exception as exc:
             await self._transition(
                 record,

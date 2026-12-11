@@ -1,13 +1,11 @@
 import { useEffect, useState, type FormEvent } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import { apiGet } from "../lib/api";
+import { isProjectPath } from "../lib/projects";
+import { type PersonaTemplateOption } from "../lib/workspacePersonas";
 import { useToast } from "./shared";
+import { useAuthorizedAction } from "./Elevation";
 import { useWorkspaces } from "../context/WorkspaceContext";
-
-type PersonaTemplateOption = {
-  id: string;
-  display_name: string;
-  tagline: string;
-};
 
 /** Persona/Workspace system: the live tab strip a user switches between.
  * Each tab is one adopted persona's Workspace; switching applies that
@@ -16,6 +14,9 @@ type PersonaTemplateOption = {
  * whatever YAML files exist on disk, not a hardcoded list here. */
 export function WorkspaceTabs() {
   const toast = useToast();
+  const authorizedAction = useAuthorizedAction();
+  const navigate = useNavigate();
+  const location = useLocation();
   const {
     workspaces,
     activeWorkspaceId,
@@ -38,6 +39,19 @@ export function WorkspaceTabs() {
   const [templatesPending, setTemplatesPending] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // An explicit Workspace switch must leave the previous Project context:
+  // a Project deep link carries its Workspace in the URL
+  // (/w/:workspaceId/p/:projectId), so switching the active Workspace while
+  // one is open would otherwise leave the route naming a Workspace the
+  // selection no longer agrees with — and the Project host, which adopts
+  // its route's Workspace on arrival, would snap the selection back.
+  // Navigating to Home (the Workspace-level surface) keeps both axes
+  // consistent and lets the switch stand.
+  function switchToWorkspace(id: string) {
+    selectWorkspace(id);
+    if (isProjectPath(location.pathname)) navigate("/home");
+  }
 
   useEffect(() => {
     if (!creating) return;
@@ -124,6 +138,9 @@ export function WorkspaceTabs() {
       });
       setName("");
       setCreating(false);
+      // Creation selects the new Workspace; if a Project route was open it
+      // must leave that context for the same reason a tab click does.
+      if (isProjectPath(location.pathname)) navigate("/home");
       toast(`Created workspace "${created.name}"`, "ok");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create workspace");
@@ -143,8 +160,11 @@ export function WorkspaceTabs() {
     setRestoring(id);
     setError(null);
     try {
-      await archiveWorkspace(id, true);
-      selectWorkspace(id);
+      // Restore hits the same protected PATCH as archive, so it goes through
+      // the same canonical elevation affordance (#336): a fresh session gets
+      // one explicit password confirmation instead of a guaranteed 403.
+      await authorizedAction("workspaces.write", () => archiveWorkspace(id, true));
+      switchToWorkspace(id);
       toast(`Restored workspace "${wsName}"`, "ok");
       if (archived.length === 1) setShowArchived(false);
     } catch (err) {
@@ -236,7 +256,7 @@ export function WorkspaceTabs() {
               role="tab"
               aria-selected={w.id === activeWorkspaceId}
               className={`workspace-tab${w.id === activeWorkspaceId ? " active" : ""}`}
-              onClick={() => selectWorkspace(w.id)}
+              onClick={() => switchToWorkspace(w.id)}
               title={`${w.name} (${w.persona_template_id})`}
             >
               {w.name}

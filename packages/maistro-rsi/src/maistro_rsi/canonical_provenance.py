@@ -28,6 +28,7 @@ caller still owns when (and whether) a cycle runs.
 from __future__ import annotations
 
 import asyncio
+import inspect
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
@@ -35,6 +36,7 @@ from typing import Any
 import structlog
 
 from maistro.graph.definitions import Graph, Node
+from maistro.runs.execution import AttemptContextFactory
 from maistro.runs.lifecycle import transition_path
 from maistro.runs.model import (
     TERMINAL_RUN_STATUSES,
@@ -252,9 +254,10 @@ class RsiCycleProvenance:
     async def run_cycle(
         self,
         run: Run,
-        cycle: Callable[[], Awaitable[Any]],
+        cycle: Callable[..., Awaitable[Any]],
         *,
         timeout_s: float | None = None,
+        context_factory: AttemptContextFactory | None = None,
     ) -> CanonicalCycleRecord:
         """Execute one already-admitted cycle through the canonical spine.
 
@@ -264,11 +267,27 @@ class RsiCycleProvenance:
         the RunStore, and the Run is closed explicitly afterwards (the spine
         settles the single NodeRun, and this seam — the domain here — owns
         the Run's disposition, exactly as Canvas's stage adapter does).
+
+        ``context_factory`` is the spine's own seam for work that must name
+        the ``node_run_id`` / ``attempt_id`` it is executing under *while* it
+        executes (an Invocation filed against the Attempt, say): it is called
+        once the Attempt is persisted and its result is what the cycle's
+        executor receives as context. A cycle that wants that context declares
+        it — a one-argument callable receives the factory's result as its
+        single argument; a zero-argument cycle keeps working unchanged. A
+        cycle that files nothing needs neither.
         """
         node_id = run.graph.materialize().nodes[0].node_id
         await self._resume_for_execution(run)
 
+        # A context-aware cycle (one declared parameter) gets the factory's
+        # materialized result — the Attempt identity it exists to carry — not
+        # just the factory's side effects; zero-argument cycles are untouched.
+        cycle_takes_context = len(inspect.signature(cycle).parameters) > 0
+
         async def _execute(_work_item: object, _context: object) -> Any:
+            if cycle_takes_context:
+                return await cycle(_context)
             return await cycle()
 
         context = {
@@ -285,6 +304,7 @@ class RsiCycleProvenance:
                 executor=_execute,
                 executor_id=RSI_CYCLE_EXECUTOR_ID,
                 timeout_s=timeout_s,
+                context_factory=context_factory,
             )
         except BaseException as exc:
             # The spine terminalized the Attempt (the physical evidence) but
@@ -427,6 +447,10 @@ class RsiCycleProvenance:
         budget: dict[str, Any] | None = None,
         records: list[CanonicalCycleRecord] | None = None,
         timeout_s: float | None = None,
+        work_item_id: str | None = None,
+        goal_id: str | None = None,
+        goal_revision: int | None = None,
+        bind_if: Callable[[Any], bool] | None = None,
     ) -> Callable[..., Awaitable[Any]]:
         """Wrap one campaign executor so every call is one canonical cycle.
 
@@ -437,15 +461,35 @@ class RsiCycleProvenance:
         driver keeps its behavior and gains canonical provenance. The wrapped
         executor's report is returned unchanged: canonical ids travel on the
         records, not by mutating the report.
+
+        ``work_item_id`` and the ``goal_id``/``goal_revision`` pair are the
+        claimed BacklogItem's identity and its canonical Goal binding, copied
+        by reference from the claim onto the campaign's Runs: the Run alone
+        then says which authorized work it was, and which Goal (at which
+        revision) that work was linked to — retained, never re-resolved or
+        reassigned here (#458).
+
+        ``bind_if`` scopes that copying to the cycles it accepts: a campaign
+        also executes nodes outside the claimed item's lineage (the tree's
+        root hypothesis, configured seeds, stall-review reseeds), and stamping
+        the claimed identity onto those Runs would file durable evidence
+        attributed to work the item never produced — the same attribution rule
+        settlement applies when it refuses to close on a best candidate from
+        another lineage. ``None`` (no claim, or the driver has no lineage
+        predicate) keeps the old bind-everything behavior.
         """
 
         async def _canonical(context: Any) -> Any:
+            bind = bind_if is None or bool(bind_if(context))
             run = await self.admit_cycle(
                 campaign_id=campaign_id,
                 cycle_id=_cycle_identity(context),
                 objective=_cycle_objective(context),
                 actor_principal_id=actor_principal_id,
                 budget=budget,
+                work_item_id=work_item_id if bind else None,
+                goal_id=goal_id if bind else None,
+                goal_revision=goal_revision if bind else None,
             )
             produced: list[Any] = []
 

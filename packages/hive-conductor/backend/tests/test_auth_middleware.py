@@ -38,6 +38,10 @@ from middleware.auth import (
     _PUBLIC_PREFIXES_LOOSE,
     _matches_public_prefix,
 )
+from services.authorization import (
+    _per_member_presentation_carveout,
+    required_permission,
+)
 
 
 def _login(username: str = "testuser", password: str = "testpass") -> TestClient:
@@ -330,6 +334,74 @@ class TestProtectedOpsPermissionMatrix:
         assert r.status_code == 403
 
 
+class TestPerMemberPresentationCarveout:
+    """Regression lock for the per-member presentation surfaces' app-gate
+    carve-out (#1048 Home, #1049 Attention dismiss, #2556 Project
+    composition).
+
+    The carve-out defers only the app-level ``workspaces.write`` gate for
+    PUT/POST on the exact presentation-surface path shapes; enforcement is
+    the routes' own re-resolved membership + viewer-write + canonical scope
+    (proven in test_project_widget_routes.py). What this lock pins is the
+    boundary itself: every real composition write shape is deferred, and
+    every path shape that is NOT one of those writes still hits the app
+    gate, so the carve-out cannot widen into a general Project-write
+    bypass.
+    """
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # Home (#1048): the pre-existing posture, now via the helper.
+            ("PUT", "/v1/workspaces/ws-1/home"),
+            ("POST", "/v1/workspaces/ws-1/home/adaptive"),
+            # Project composition (#2556): every write route the router has.
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/adaptive"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/regions/r-1/pin"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/composition/preferences"),
+        ],
+    )
+    def test_presentation_writes_are_carved_out(self, method: str, path: str) -> None:
+        assert _per_member_presentation_carveout(method, path.split("/")) is True
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            # Reads and deletes are never carved: the helper is PUT/POST only.
+            ("GET", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("GET", "/v1/workspaces/ws-1/home"),
+            ("DELETE", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            # A sibling Project write must keep the app gate.
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/backlog"),
+            # A sibling directory of the composition surface must keep it.
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/compositionX"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/compositionary"),
+            # Too short to name a presentation surface.
+            ("PUT", "/v1/workspaces/ws-1"),
+            ("POST", "/v1/agents/agent-1/invoke"),
+        ],
+    )
+    def test_everything_else_keeps_the_app_gate(self, method: str, path: str) -> None:
+        assert _per_member_presentation_carveout(method, path.split("/")) is False
+
+    @pytest.mark.parametrize(
+        ("method", "path"),
+        [
+            ("DELETE", "/v1/workspaces/ws-1/projects/p-1/composition"),
+            ("POST", "/v1/workspaces/ws-1/projects/p-1/backlog"),
+            ("PUT", "/v1/workspaces/ws-1/projects/p-1/compositionX"),
+            ("PUT", "/v1/workspaces/ws-1/agent"),
+        ],
+    )
+    def test_non_carved_writes_still_require_workspaces_write(self, method: str, path: str) -> None:
+        """End-to-end through ``required_permission``: the paths the helper
+        refuses fall through to the ``/v1/workspaces`` prefix gate, so the
+        carve-out defer is the *only* thing that removed the gate for the
+        presentation writes above."""
+        assert required_permission(method, path) == "workspaces.write"
+
+
 class TestRumReadBackScope:
     """#1420: the RUM ring's read-back GETs follow the persona-wide-feedback
     posture — an instance-wide aggregate of every principal's navigation
@@ -469,3 +541,75 @@ class TestInstallPreSetupWindow:
         c = TestClient(app)
         r = c.get("/v1/installers-catalog")
         assert r.status_code == 401
+
+
+class TestSetupPreSetupWindow:
+    """#313: the /v1/setup/ wizard prefix is public only inside the pre-setup
+    window — the wizard runs when no account exists yet to authenticate with
+    — and reverts to normal auth once setup goes terminal. The same fail-closed
+    boundary the /v1/install/ prefix uses; the status and preset reads the SPA
+    needs on both sides of the line stay public via _PUBLIC_EXACT.
+    """
+
+    def test_setup_prefix_requires_auth_once_setup_complete(self) -> None:
+        # conftest seeds users, so setup is complete in the test app.
+        c = TestClient(app)
+        r = c.get("/v1/setup/questions")
+        assert r.status_code == 401
+        # The one-shot completion endpoint too — pre-narrowing, the handler's
+        # 409 guard was the only thing between a stranger and re-provisioning.
+        r = c.post("/v1/setup/complete", json={})
+        assert r.status_code == 401
+
+    def test_setup_prefix_public_before_setup(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import routes.setup as setup_routes
+
+        monkeypatch.setattr(setup_routes, "_is_setup_complete", lambda: False)
+        c = TestClient(app)
+        r = c.get("/v1/setup/questions")
+        assert r.status_code == 200
+        assert r.json()["kind"] == "first_run_questions"
+
+    def test_setup_status_and_presets_survive_the_narrowing(self) -> None:
+        """The SPA reads these before login even on a provisioned instance —
+        they decide between wizard and login form. Never 401, pre- or
+        post-setup."""
+        c = TestClient(app)
+        for path in ("/v1/setup/status", "/v1/setup/presets"):
+            r = c.get(path)
+            assert r.status_code != 401, f"{path} must stay public: {r.status_code}"
+
+    def test_setup_prefix_fails_closed_when_setup_state_unreadable(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """If setup state cannot be read at all, require auth — the boundary
+        must not default to open."""
+        import routes.setup as setup_routes
+
+        def _unreadable() -> bool:
+            raise RuntimeError("setup state unavailable")
+
+        monkeypatch.setattr(setup_routes, "_is_setup_complete", _unreadable)
+        c = TestClient(app)
+        r = c.get("/v1/setup/questions")
+        assert r.status_code == 401
+
+    def test_setup_sibling_prefix_not_public_pre_setup(
+        self, monkeypatch: pytest.MonkeyPatch, temp_route
+    ) -> None:
+        """Boundary-safe matching: a sibling route that merely shares the
+        "/v1/setup" spelling gets nothing from the pre-setup window."""
+        import routes.setup as setup_routes
+
+        monkeypatch.setattr(setup_routes, "_is_setup_complete", lambda: False)
+        temp_route("/v1/setuptools")
+        c = TestClient(app)
+        r = c.get("/v1/setuptools")
+        assert r.status_code == 401
+
+    def test_setup_prefix_not_in_boundary_prefix_list(self) -> None:
+        """Lock the narrowing in: no unguarded _PUBLIC_PREFIXES entry may
+        silently reintroduce the always-public setup window."""
+        assert "/v1/setup/" not in _PUBLIC_PREFIXES
+        assert "/v1/setup/status" in _PUBLIC_EXACT
+        assert "/v1/setup/presets" in _PUBLIC_EXACT

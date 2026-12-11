@@ -1,0 +1,311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>maistro — Fleet Run Overview</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+--bg:#0f1117;--surface:#1a1d27;--surface-raised:#232733;--border:#2e3345;
+--text:#e8eaed;--text-muted:#9aa0a6;--text-dim:#6b7280;
+--accent:#4d9fff;--accent-hover:#7ab8ff;
+--actor-platform:#4d9fff;--actor-agent:#a78bfa;--actor-human:#34d399;--actor-system:#f87171;
+--status-created:#6b7280;--status-queued:#9aa0a6;--status-running:#4d9fff;
+--status-waiting:#a78bfa;--status-paused:#fbbf24;--status-completed:#34d399;
+--status-failed:#f87171;--status-cancelled:#6b7280;--status-timed-out:#fb923c;
+--radius:6px;--mono:'JetBrains Mono','Fira Code','SF Mono',Consolas,monospace;
+--sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;
+}
+html{font-size:16px}
+body{font-family:var(--sans);background:var(--bg);color:var(--text);line-height:1.5;min-height:100vh;padding:0}
+a{color:var(--accent);text-decoration:none}
+a:hover{color:var(--accent-hover);text-decoration:underline}
+a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:var(--radius)}
+button{font-family:var(--sans);font-size:1rem;cursor:pointer;border:1px solid var(--border);background:var(--surface-raised);color:var(--text);border-radius:var(--radius);padding:0.5rem 1rem;min-height:44px;min-width:44px;display:inline-flex;align-items:center;gap:0.5rem}
+button:hover{background:var(--border)}
+header{padding:1rem 1.5rem;border-bottom:1px solid var(--border);background:var(--surface)}
+header h1{font-size:1.25rem;font-weight:700;letter-spacing:-0.02em}
+header h1 span{color:var(--accent);font-family:var(--mono);font-size:1rem}
+header p{font-size:0.875rem;color:var(--text-muted);margin-top:0.25rem}
+.controls{padding:0.75rem 1.5rem;border-bottom:1px solid var(--border);background:var(--surface);display:flex;flex-wrap:wrap;gap:0.5rem;align-items:center}
+.controls label{font-size:0.875rem;color:var(--text-muted)}
+.controls select,.controls input[type="search"]{font-family:var(--sans);font-size:1rem;background:var(--surface-raised);border:1px solid var(--border);color:var(--text);border-radius:var(--radius);padding:0.5rem 0.75rem;min-height:44px}
+.controls select:focus-visible,.controls input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+main{padding:1rem 1.5rem;max-width:1400px;margin:0 auto}
+.section-title{font-size:1rem;font-weight:600;margin-bottom:0.75rem;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.05em;font-size:0.75rem}
+.state-faces{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:1rem;margin-bottom:2rem}
+.state-face{border:1px solid var(--border);border-radius:var(--radius);padding:1rem;background:var(--surface);min-height:120px;display:flex;flex-direction:column;gap:0.5rem}
+.state-face h3{font-size:0.875rem;font-weight:600;color:var(--text-muted)}
+.state-face .face-content{flex:1;display:flex;align-items:center;justify-content:center;font-size:0.875rem;color:var(--text-dim)}
+.skeleton{width:100%;height:14px;background:var(--surface-raised);border-radius:4px;position:relative;overflow:hidden}
+.skeleton::after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,0.04),transparent)}
+.error-face{color:var(--actor-system);font-size:0.875rem}
+.empty-face{color:var(--text-dim);font-size:0.875rem;font-style:italic}
+.data-face{color:var(--status-completed);font-size:0.875rem}
+.legend{display:flex;flex-wrap:wrap;gap:0.75rem;margin-bottom:1.5rem;padding:0.75rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius)}
+.legend-item{display:flex;align-items:center;gap:0.375rem;font-size:0.75rem;color:var(--text-muted)}
+.legend-dot{width:10px;height:10px;border-radius:50%;flex-shrink:0}
+.table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+table{width:100%;border-collapse:collapse;font-size:1rem}
+thead{background:var(--surface)}
+th{text-align:left;padding:0.625rem 0.75rem;font-size:0.75rem;font-weight:600;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.04em;border-bottom:1px solid var(--border);white-space:nowrap}
+td{padding:0.625rem 0.75rem;border-bottom:1px solid var(--border);vertical-align:top;font-size:1rem}
+tr:hover td{background:var(--surface-raised)}
+.mono{font-family:var(--mono);font-size:0.875rem;letter-spacing:-0.01em}
+.status-chip{display:inline-flex;align-items:center;gap:0.375rem;padding:0.25rem 0.625rem;border-radius:999px;font-size:0.75rem;font-weight:600;white-space:nowrap;min-height:28px}
+.status-chip::before{content:'';width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.status-created{background:rgba(107,114,128,0.15);color:var(--status-created)}.status-created::before{background:var(--status-created)}
+.status-queued{background:rgba(154,160,166,0.12);color:var(--status-queued)}.status-queued::before{background:var(--status-queued)}
+.status-running{background:rgba(77,159,255,0.12);color:var(--status-running)}.status-running::before{background:var(--status-running)}
+.status-waiting{background:rgba(167,139,250,0.12);color:var(--status-waiting)}.status-waiting::before{background:var(--status-waiting)}
+.status-paused{background:rgba(251,191,36,0.12);color:var(--status-paused)}.status-paused::before{background:var(--status-paused)}
+.status-completed{background:rgba(52,211,153,0.12);color:var(--status-completed)}.status-completed::before{background:var(--status-completed)}
+.status-failed{background:rgba(248,113,113,0.12);color:var(--status-failed)}.status-failed::before{background:var(--status-failed)}
+.status-cancelled{background:rgba(107,114,128,0.12);color:var(--status-cancelled)}.status-cancelled::before{background:var(--status-cancelled)}
+.status-timed-out{background:rgba(251,146,60,0.12);color:var(--status-timed-out)}.status-timed-out::before{background:var(--status-timed-out)}
+.status-missing{font-size:0.875rem;color:var(--text-dim);font-style:italic}
+.age{font-size:0.875rem;color:var(--text-muted);white-space:nowrap}
+.age-warn{color:var(--status-paused)}
+.goal-link{font-size:0.875rem;color:var(--accent);display:block;margin-top:0.125rem}
+.workspace{font-size:0.875rem;color:var(--text-muted);display:block}
+.progress-bar{display:flex;align-items:center;gap:0.5rem;margin-top:0.25rem}
+.progress-track{flex:1;height:6px;background:var(--surface-raised);border-radius:3px;overflow:hidden;min-width:60px}
+.progress-fill{height:100%;border-radius:3px;background:var(--accent)}
+.progress-text{font-size:0.75rem;color:var(--text-muted);white-space:nowrap;font-family:var(--mono)}
+.failed-anchor{display:inline-flex;align-items:center;gap:0.25rem;font-size:0.75rem;color:var(--actor-system);margin-top:0.25rem;text-decoration:underline;cursor:pointer}
+.failed-anchor:focus-visible{outline:2px solid var(--actor-system);outline-offset:2px;border-radius:var(--radius)}
+.stale-badge{display:inline-flex;align-items:center;gap:0.25rem;font-size:0.6875rem;color:var(--status-paused);background:rgba(251,191,36,0.1);padding:0.125rem 0.5rem;border-radius:var(--radius);margin-top:0.25rem;font-weight:600}
+details.why-panel{margin-top:0.375rem}
+details.why-panel summary{font-size:0.8125rem;color:var(--accent);cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:0.25rem;min-height:44px;padding:0.25rem 0}
+details.why-panel summary::-webkit-details-marker{display:none}
+details.why-panel summary::before{content:'▸';font-size:0.75rem;transition:transform 0.1s}
+details.why-panel[open] summary::before{content:'▾'}
+details.why-panel .why-content{font-size:0.875rem;color:var(--text-muted);padding:0.5rem;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);margin-top:0.25rem;line-height:1.6}
+details.why-panel .why-content strong{color:var(--text)}
+.actor-tag{font-size:0.75rem;font-weight:600;padding:0.125rem 0.375rem;border-radius:3px}
+.actor-platform{color:var(--actor-platform);background:rgba(77,159,255,0.1)}
+.actor-agent{color:var(--actor-agent);background:rgba(167,139,250,0.1)}
+.actor-human{color:var(--actor-human);background:rgba(52,211,153,0.1)}
+.actor-system{color:var(--actor-system);background:rgba(248,113,113,0.1)}
+footer{padding:1rem 1.5rem;border-top:1px solid var(--border);font-size:0.75rem;color:var(--text-dim);margin-top:2rem}
+@media(max-width:768px){
+main{padding:0.75rem 1rem}
+header{padding:0.75rem 1rem}
+.controls{padding:0.75rem 1rem}
+table,thead,tbody,tr,th,td{display:block}
+thead{display:none}
+tr{margin-bottom:1rem;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface);padding:0.75rem}
+td{border:none;padding:0.25rem 0;display:flex;flex-wrap:wrap;gap:0.25rem;align-items:baseline}
+td::before{content:attr(data-label);font-size:0.6875rem;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:0.04em;min-width:80px;flex-shrink:0}
+.state-faces{grid-template-columns:1fr}
+}
+@media(max-width:480px){
+.legend{flex-direction:column;gap:0.5rem}
+}
+</style>
+</head>
+<body>
+<header>
+<h1>maistro <span>fleet</span></h1>
+<p>Operator Console — Fleet Run Overview</p>
+</header>
+
+<nav class="controls" aria-label="Filters">
+<label for="ws-filter">Workspace:</label>
+<select id="ws-filter">
+<option value="all">All workspaces</option>
+<option value="payments-svc">payments-svc</option>
+<option value="content-gen">content-gen</option>
+<option value="data-sync">data-sync</option>
+<option value="ml-pipeline">ml-pipeline</option>
+</select>
+<label for="status-filter">Status:</label>
+<select id="status-filter">
+<option value="all">All statuses</option>
+<option value="nonterminal">Nonterminal only</option>
+<option value="terminal">Terminal only</option>
+</select>
+<button type="button" aria-label="Refresh fleet data">Refresh</button>
+</nav>
+
+<main>
+<section aria-labelledby="legend-heading">
+<h2 class="section-title" id="legend-heading">Actor Colour Legend</h2>
+<div class="legend">
+<span class="legend-item"><span class="legend-dot" style="background:var(--actor-platform)"></span>Platform (orchestrator)</span>
+<span class="legend-item"><span class="legend-dot" style="background:var(--actor-agent)"></span>Agent (AI worker)</span>
+<span class="legend-item"><span class="legend-dot" style="background:var(--actor-human)"></span>Human (operator)</span>
+<span class="legend-item"><span class="legend-dot" style="background:var(--actor-system)"></span>System (infrastructure)</span>
+</div>
+</section>
+
+<section aria-labelledby="faces-heading">
+<h2 class="section-title" id="faces-heading">State Faces</h2>
+<div class="state-faces">
+<div class="state-face" role="region" aria-label="Loading state example">
+<h3>Loading</h3>
+<div class="face-content"><div class="skeleton"></div></div>
+</div>
+<div class="state-face" role="region" aria-label="Empty state example">
+<h3>Empty</h3>
+<div class="face-content"><span class="empty-face">No runs match current filters.</span></div>
+</div>
+<div class="state-face" role="region" aria-label="Error state example">
+<h3>Error</h3>
+<div class="face-content"><span class="error-face">⚠ Connection to fleet gateway timed out. Retry in 30s.</span></div>
+</div>
+<div class="state-face" role="region" aria-label="Data state example">
+<h3>Data</h3>
+<div class="face-content"><span class="data-face">✓ 10 runs loaded. Last poll: 4s ago.</span></div>
+</div>
+</div>
+</section>
+
+<section aria-labelledby="fleet-heading">
+<h2 class="section-title" id="fleet-heading">Fleet Runs</h2>
+<div class="table-wrap">
+<table aria-label="Fleet run overview">
+<thead>
+<tr>
+<th scope="col">Run</th>
+<th scope="col">Workspace</th>
+<th scope="col">Goal</th>
+<th scope="col">Status</th>
+<th scope="col">Age</th>
+<th scope="col">Progress</th>
+<th scope="col">Why / Detail</th>
+</tr>
+</thead>
+<tbody>
+
+<tr>
+<td data-label="Run"><span class="mono">a3f9c1</span></td>
+<td data-label="Workspace"><span class="workspace">payments-svc</span></td>
+<td data-label="Goal"><a href="/goals/batch-refunds" class="goal-link">Process batch refunds</a></td>
+<td data-label="Status"><span class="status-chip status-running">running</span></td>
+<td data-label="Age"><span class="age">2m ago</span></td>
+<td data-label="Progress">
+<div class="progress-bar">
+<div class="progress-track"><div class="progress-fill" style="width:58%"></div></div>
+<span class="progress-text">7/12</span>
+</div>
+<a href="/runs/a3f9c1/nodes/validate-refund/attempt-3" class="failed-anchor" aria-label="Failed node: validate-refund, view attempt evidence">⚠ validate-refund failed (attempt 3)</a>
+</td>
+<td data-label="Why / Detail">—</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">b7e2d4</span></td>
+<td data-label="Workspace"><span class="workspace">content-gen</span></td>
+<td data-label="Goal"><a href="/goals/weekly-digest" class="goal-link">Generate weekly digest</a></td>
+<td data-label="Status"><span class="status-chip status-waiting">waiting</span></td>
+<td data-label="Age"><span class="age age-warn">14m ago</span></td>
+<td data-label="Progress"><span class="progress-text">5/9</span></td>
+<td data-label="Why / Detail">
+<details class="why-panel">
+<summary>Why waiting?</summary>
+<div class="why-content">
+Blocked on node <strong>human-review</strong>. Awaiting approval from <span class="actor-tag actor-human">Human</span> operator <strong>j.miller</strong>. Decision required: approve or reject generated summary. Evidence: <a href="/runs/b7e2d4/nodes/human-review/wait-since">wait-since 14m</a>
+</div>
+</details>
+</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">c1a8f3</span></td>
+<td data-label="Workspace"><span class="workspace">data-sync</span></td>
+<td data-label="Goal"><a href="/goals/crm-sync" class="goal-link">Sync CRM records</a></td>
+<td data-label="Status"><span class="status-chip status-paused">paused</span></td>
+<td data-label="Age"><span class="age age-warn">1h 23m ago</span></td>
+<td data-label="Progress"><span class="progress-text">3/8</span></td>
+<td data-label="Why / Detail">
+<details class="why-panel">
+<summary>Why paused?</summary>
+<div class="why-content">
+Paused by <span class="actor-tag actor-human">Human</span> operator <strong>j.miller</strong> citing upstream rate limit on CRM API. Next decision: resume or abort. Evidence: <a href="/runs/c1a8f3/events/pause-evt">pause event #4471</a>
+</div>
+</details>
+</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">d4b6e2</span></td>
+<td data-label="Workspace"><span class="workspace">payments-svc</span></td>
+<td data-label="Goal"><a href="/goals/retry-charges" class="goal-link">Retry failed charges</a></td>
+<td data-label="Status"><span class="status-chip status-completed">completed</span></td>
+<td data-label="Age"><span class="age">—</span></td>
+<td data-label="Progress"><span class="progress-text">12/12</span></td>
+<td data-label="Why / Detail">—</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">e9c3a7</span></td>
+<td data-label="Workspace"><span class="workspace">ml-pipeline</span></td>
+<td data-label="Goal"><a href="/goals/fraud-model-v3" class="goal-link">Train fraud model v3</a></td>
+<td data-label="Status"><span class="status-chip status-failed">failed</span></td>
+<td data-label="Age"><span class="age">—</span></td>
+<td data-label="Progress">
+<span class="progress-text">4/11</span>
+<a href="/runs/e9c3a7/nodes/feature-encode/attempt-1" class="failed-anchor" aria-label="Failed node: feature-encode, view attempt evidence">⚠ feature-encode failed</a>
+</td>
+<td data-label="Why / Detail">
+<details class="why-panel">
+<summary>Failure detail</summary>
+<div class="why-content">
+<span class="actor-tag actor-system">System</span> OOM kill on GPU worker <strong>gpu-node-07</strong>. Node <strong>feature-encode</strong> exceeded 16GB VRAM budget. Evidence: <a href="/runs/e9c3a7/nodes/feature-encode/attempt-1/logs">attempt-1 stderr</a>
+</div>
+</details>
+</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">f2d8b1</span></td>
+<td data-label="Workspace"><span class="workspace">content-gen</span></td>
+<td data-label="Goal"><a href="/goals/publish-blog" class="goal-link">Publish blog post</a></td>
+<td data-label="Status"><span class="status-chip status-cancelled">cancelled</span></td>
+<td data-label="Age"><span class="age">—</span></td>
+<td data-label="Progress"><span class="progress-text">2/7</span></td>
+<td data-label="Why / Detail">
+<details class="why-panel">
+<summary>Cancel detail</summary>
+<div class="why-content">
+Cancelled by <span class="actor-tag actor-human">Human</span> operator <strong>a.chen</strong>. Reason: duplicate submission detected. Evidence: <a href="/runs/f2d8b1/events/cancel-evt">cancel event #4489</a>
+</div>
+</details>
+</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">a1b2c3</span></td>
+<td data-label="Workspace"><span class="workspace">data-sync</span></td>
+<td data-label="Goal"><a href="/goals/q4-export" class="goal-link">Export quarterly report</a></td>
+<td data-label="Status"><span class="status-chip status-timed-out">timed_out</span></td>
+<td data-label="Age"><span class="age">—</span></td>
+<td data-label="Progress"><span class="progress-text">6/10</span></td>
+<td data-label="Why / Detail">
+<details class="why-panel">
+<summary>Timeout detail</summary>
+<div class="why-content">
+<span class="actor-tag actor-platform">Platform</span> enforced wall-clock limit (30m). Node <strong>aggregate-records</strong> did not complete within budget. Evidence: <a href="/runs/a1b2c3/events/timeout-evt">timeout event #4502</a>
+</div>
+</details>
+</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">b3c4d5</span></td>
+<td data-label="Workspace"><span class="workspace">ml-pipeline</span></td>
+<td data-label="Goal"><a href="/goals/ab-test-14" class="goal-link">Run A/B test #14</a></td>
+<td data-label="Status"><span class="status-chip status-queued">queued</span></td>
+<td data-label="Age"><span class="age">3m ago</span></td>
+<td data-label="Progress"><span class="progress-text">0/15</span></td>
+<td data-label="Why / Detail">—</td>
+</tr>
+
+<tr>
+<td data-label="Run"><span class="mono">c5d6e7</span></td>
+<td data-label="Workspace"><span class="workspace">payments-svc</span></td>
+<td data-label="Goal"><a href="/goals/reconcile-ledger" class="goal-link">Reconcile ledger</a></td>
+<td data-label="Status"><span class="status-chip status-created">created</span></td>
+<td data-label="Age"><span class="age

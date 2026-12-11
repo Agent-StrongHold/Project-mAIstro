@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { apiGet, apiPatch } from "../lib/api";
+import type { ElevateBody } from "../api/entities";
+import { apiGet, apiPatch, apiPost } from "../lib/api";
 import { AuthorizationNotice } from "../components/Authorization";
 import { useAuthorization } from "../context/AuthorizationContext";
 import { PageHeader, SecretField } from "../components/shared";
@@ -44,14 +45,12 @@ export default function Settings() {
 
   async function elevateAndSave(key: string) {
     try {
-      // frontend-typed-client: allow pre-existing banked raw fetch (was :33); line shifted by the #2283 authorization import/guard lines above.
-      const response = await fetch("/v1/auth/elevate", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ password: elevPassword, permissions: [configPermission], task_id: `settings-edit-${key}` }),
-      });
-      if (!response.ok) throw new Error("Elevation failed");
+      const body: ElevateBody = {
+        password: elevPassword,
+        permissions: [configPermission],
+        task_id: `settings-edit-${key}`,
+      };
+      await apiPost("/v1/auth/elevate", body);
       await authorization.refresh();
       setElevating(false);
       setElevPassword("");
@@ -141,7 +140,7 @@ export default function Settings() {
                   <button className="btn" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setEditing(null)}>cancel</button>
                 </div>
               ) : (
-                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)", cursor: "pointer" }} onClick={() => startEdit(key)} title="click to edit">
+                <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--ink)" }}>
                   {typeof value === "boolean" ? (
                     <span style={{ color: value ? "var(--ok)" : "var(--pencil)" }}>{value ? "true" : "false"}</span>
                   ) : typeof value === "number" ? (
@@ -154,7 +153,7 @@ export default function Settings() {
                 </div>
               )}
               {editing !== key && (
-                <button className="btn" disabled={!authorization.can(configPermission)} style={{ fontSize: 12, padding: "1px 6px", opacity: authorization.can(configPermission) ? 0.6 : 0.35 }} onClick={() => startEdit(key)}>edit</button>
+                <button className="btn" disabled={!authorization.can(configPermission)} style={{ fontSize: 12, padding: "1px 6px", opacity: authorization.can(configPermission) ? 0.6 : 0.35 }} onClick={() => startEdit(key)} title={authorization.can(configPermission) ? "Edit setting" : "Config write permission required — elevation or an admin role is required to edit system settings"}>edit</button>
               )}
             </div>
           ))}

@@ -7,7 +7,7 @@
 # Base: shell-docker = Docker's arbitrary-code sandbox template WITH a private
 # Docker daemon inside the microVM — required because RSI's nested test
 # sandbox (maistro.tools.sandbox.docker) shells out to `docker run`.
-FROM docker/sandbox-templates:shell-docker@sha256:1560168ac5fb9ce23d413c878349334c5845c07e264cd675d7867f0c78ad1761
+FROM docker/sandbox-templates:shell-docker@sha256:b178ca62ec2e79af2a044e3ec321bdb72188690e1c15d573ea5524b397554d3d
 
 USER root
 
@@ -85,5 +85,12 @@ RUN cd /opt/maistro-engine \
 COPY deploy/sbx/template/preseed/ /opt/preseed/
 COPY deploy/sbx/kit/sbx-setup.sh /opt/maistro/sbx-setup.sh
 RUN chmod +x /opt/maistro/sbx-setup.sh
+# #2546: host-context COPYs preserve the builder's file modes; a checkout
+# under a restrictive umask (e.g. 077) lands the /opt workspace root-owned
+# -rw-------, so the `agent` user could not read the engine sources or run
+# first-boot setup (a lone chmod +x leaves the script 700 root-owned). Same
+# normalization as the shipped images: a+rX adds read everywhere and keeps
+# execute only where it already exists; owner/write bits are untouched.
+RUN chmod -R a+rX /opt
 
 USER agent

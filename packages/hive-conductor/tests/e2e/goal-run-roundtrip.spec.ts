@@ -227,7 +227,7 @@ test.afterAll(async () => {
 });
 
 async function openGoalFromNav(p: Page) {
-  await p.goto("/dashboard", { waitUntil: "domcontentloaded" });
+  await p.goto("/home", { waitUntil: "domcontentloaded" });
   await p.locator(".icon-sidebar").getByRole("link", { name: "Goals", exact: true }).click();
   await p.waitForURL("**/goals");
   await expect(p.getByRole("heading", { name: "Goals", exact: true })).toBeVisible();
@@ -277,8 +277,13 @@ test("Graph → Run navigation opens the graph's canonical run evidence", async 
 test("Goal → Run → Goal round trip keeps the seam's identities", async () => {
   await openGoalFromNav(page);
   await page.getByRole("button", { name: /goal-alpha-e2e/ }).click();
-  // Click the completed run's row: the run surface opens on THAT run.
-  await page.getByRole("row", { name: new RegExp(RUN_ID) }).click();
+  // Click the completed run's Run button (#2555 extracted the run history
+  // into GoalRunInspector: the interactive element is now the semantic Run
+  // button, not the whole row).
+  await page
+    .getByRole("row", { name: new RegExp(RUN_ID) })
+    .getByRole("button", { name: new RegExp(RUN_ID) })
+    .click();
   await expect(page).toHaveURL(new RegExp(`/dag-runs\\?run=${RUN_ID}$`));
   // The execution evidence panel is the NodeRun/Attempt tree, verbatim.
   const evidence = page.getByLabel("Canonical execution evidence");

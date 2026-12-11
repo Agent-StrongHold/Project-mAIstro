@@ -33,6 +33,7 @@ ceilings:
 |---|---:|---:|---:|
 | nginx load balancer | 256 MiB | 128 | 0.5 CPU |
 | API replica | 2 GiB | 512 | 2 CPUs |
+| Hive Conductor | 2 GiB | 512 | 2 CPUs |
 | PostgreSQL primary or replica | 2 GiB | 512 | 2 CPUs |
 | Redis | 512 MiB | 256 | 0.5 CPU |
 
@@ -87,11 +88,28 @@ count, and host liveness as JSON (`--output`). The RC soak for #860 runs it
 against the release candidate stack and keeps the JSON artifact with the
 release evidence.
 
+The same record carries the other two layers of the resource floors (#75), so
+the evidence says what the stack *enforces*, not only what the Compose text
+says. Beside the replayed deployment `ceiling`, `resource_floors.application`
+and `resource_floors.admission` hold the engine's request-body, rate-limit,
+circuit-breaker, and active-root-Run ceilings, resolved from the same
+service's `environment` through the engine's own `Settings` defaults and
+startup validation (`SECURITY.md`, *Configurable limits and their enforced
+floors*). A policy knob the profile leaves unset is the shipped default. A
+profile whose environment would be refused at startup — a value below a
+declared floor without `ALLOW_UNSAFE_RESOURCE_OVERRIDES=true`, or an incoherent
+one in any mode — fails the driver closed before any pressure run. A knob
+written as a `${...}` reference, a bare host pass-through, or read from
+`env_file` cannot be resolved from the profile and is refused for the same
+reason the gate refuses an interpolated `mem_limit`: the driver will not
+ certify a value it cannot read.
+
 ## References
 
 - `deploy/docker-compose.prod.yml` - production reference topology
 - `docker-compose.yml` - default full stack
 - `scripts/check-compose-resources.py` - rendered-profile policy gate
-- `scripts/soak-compose-pressure.py` - executable memory/PID pressure case for the release soak (#860)
+- `scripts/soak-compose-pressure.py` - executable memory/PID pressure case for the release soak (#860); its evidence JSON records the deployment ceiling beside the application and admission floors (#75)
+- [security floors in SECURITY.md](../../SECURITY.md#configurable-limits-and-their-enforced-floors) - defaults, enforced minima, and the one explicit unsafe override
 - [deployment topology](deployment-topology.md)
 - [sizing guidance](sizing.md)

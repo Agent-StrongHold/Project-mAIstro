@@ -12,9 +12,16 @@ import structlog
 from maistro.agents.types import ConductorOutput
 from maistro.constants import WORKER_POLL_TIMEOUT
 from maistro.runs.consumer_claim import ConsumerClaimLost
+from maistro.runs.execution import ExecutionLeaseLapsed
 from maistro.tasks.execution import TaskAttemptExecutor, TaskExecutionFailed
 from maistro.tasks.lanes import Lane, LaneGate
-from maistro.tasks.models import TaskCreate, TaskProgress, TaskResult, TaskStatus
+from maistro.tasks.models import (
+    TaskCreate,
+    TaskProgress,
+    TaskResponse,
+    TaskResult,
+    TaskStatus,
+)
 from maistro.tasks.progress_webhook import ProgressWebhookSink, payload_from_task
 from maistro.tasks.queue import TaskQueue
 
@@ -254,6 +261,24 @@ class TaskRunner:
             if accepted:
                 self._queue.set_result(task_id, TaskResult(error="Task cancelled during shutdown"))
             await self._emit_progress_webhook(task_id)
+        except ExecutionLeaseLapsed as exc:
+            # The heartbeat stopped this task at the lapse bound: renewals
+            # failed for a full TTL, so the lease is provably lapsed and this
+            # process no longer holds the authority an orderly terminalization
+            # would exercise (#2678). The generic handler's
+            # `update_status(FAILED)` would terminalize the Run through the
+            # admitter and cascade its NodeRun -- an outcome recovery must
+            # own -- so neither the receipt nor the Run moves: the reclaimer
+            # settles the Attempt CANCELLED + RECOVERED and parks the NodeRun
+            # for the retry policy, and the Run's truth reaches this
+            # projection through the ordinary reconciliation (#849). The
+            # lane permit releases in `finally`.
+            await logger.awarning(
+                "task_execution_lease_lapsed",
+                task_id=task_id,
+                attempt_id=exc.attempt_id,
+                consecutive_failures=exc.consecutive_failures,
+            )
         except Exception as exc:
             await logger.aexception("task_execution_failed", task_id=task_id)
             await self._queue.update_status(task_id, TaskStatus.FAILED, error=str(exc))
@@ -338,64 +363,97 @@ class TaskRunner:
             )
             await self._emit_progress_webhook(task_id)
 
-            request = TaskCreate(
-                description=task.description,
-                workspace=task.workspace,
-                tier=task.tier,
-                task_type=task.task_type,
-                agent_id=task.agent_id,
-                capability=task.capability,
-                program_context=task.program_context,
-                branch=task.branch,
-                constraints=list(task.constraints),
-                user_id=task.user_id or None,
-                session_id=task.session_id,
-                lane=task.lane,
-                priority_tier=task.priority_tier,
-            )
-
-            # Run conductor (single-pass: plan + code in one LLM call)
-            if not await self._queue.update_status(task_id, TaskStatus.CODING):
-                await logger.awarning("task_abandoned_run_refused", task_id=task_id)
-                return
-            self._queue.update_progress(
-                task_id, TaskProgress(current="Generating implementation...")
-            )
-            await self._emit_progress_webhook(task_id)
-
-            # Unset until the try/except below produces an outcome; the
-            # claim-lost branch intentionally leaves it unset.
-            result: ConductorOutput | None = None
-            try:
-                result = await self._execute_work(task.run_id, request)
-            except ConsumerClaimLost:
-                # Another dispatcher won the atomic claim (#1114). No work ran
-                # here, so there is nothing to fail: recording a failure would
-                # terminalize the winner's Run out from under it. Same
-                # disposition as a refused Run — put the receipt down and let
-                # the claim's owner finish the work. The claim-lost flag keeps
-                # this worker from writing any outcome of its own; once the
-                # local claim releases, the receipt itself is dropped so this
-                # process's reads project the winner's Run instead of a stale
-                # non-terminal copy (#1690).
-                claim_lost = True
-                await logger.awarning("task_abandoned_claim_lost", task_id=task_id)
-            except TaskExecutionFailed as exc:
-                # The Attempt already recorded the failure. The receipt's own
-                # failure branch below is unchanged, so a `/tasks` caller reads
-                # what it always read.
-                result = exc.output
-
-            if not claim_lost:
-                # Only the claim-lost branch leaves no outcome behind.
-                assert result is not None
-                await self._settle_outcome(task_id, result)
+            claim_lost = await self._conduct_claimed(task_id, task)
 
         if claim_lost:
             # Past the local claim's release, so `abandon_local_receipt` sees
             # the task as unclaimed. The durable projection takes over the
             # reads; the winner's worker owns every further write.
             self._queue.abandon_local_receipt(task_id)
+
+    async def _conduct_claimed(self, task_id: str, task: TaskResponse) -> bool:
+        """Run one claimed task's conductor work and settle its outcome.
+
+        Extracted verbatim from `_execute_task` so the dispatcher stays a
+        readable claim/plan/abandon skeleton. Returns True only when another
+        dispatcher won the canonical claim (#1114): the caller then drops the
+        local receipt once the claim releases, so this process's reads
+        project the winner's Run truth (#1690). Returns False — having
+        written nothing — when no outcome may be recorded: the canonical Run
+        refused the CODING transition, or the heartbeat stopped the task at
+        the lease-lapse bound (#2678) and its truth belongs to recovery and
+        reconciliation, not to this worker.
+        """
+        # Run conductor (single-pass: plan + code in one LLM call)
+        if not await self._queue.update_status(task_id, TaskStatus.CODING):
+            await logger.awarning("task_abandoned_run_refused", task_id=task_id)
+            return False
+        self._queue.update_progress(task_id, TaskProgress(current="Generating implementation..."))
+        await self._emit_progress_webhook(task_id)
+
+        request = TaskCreate(
+            description=task.description,
+            workspace=task.workspace,
+            tier=task.tier,
+            task_type=task.task_type,
+            agent_id=task.agent_id,
+            capability=task.capability,
+            program_context=task.program_context,
+            branch=task.branch,
+            constraints=list(task.constraints),
+            user_id=task.user_id or None,
+            session_id=task.session_id,
+            lane=task.lane,
+            priority_tier=task.priority_tier,
+        )
+
+        # Unset until the try/except below produces an outcome; the
+        # claim-lost branch intentionally leaves it unset.
+        result: ConductorOutput | None = None
+        try:
+            result = await self._execute_work(task.run_id, request)
+        except ExecutionLeaseLapsed as exc:
+            # The heartbeat stopped this task at the lapse bound (#2678):
+            # renewals failed for a full TTL, so the lease is provably
+            # lapsed and this process no longer holds the authority an
+            # orderly terminalization would exercise. The claim context's
+            # fail-fast disposition and the generic handler's
+            # `update_status(FAILED)` would both terminalize the Run
+            # through the admitter and cascade its NodeRun -- an outcome
+            # recovery must own -- so neither the receipt nor the Run
+            # moves: the reclaimer settles the Attempt CANCELLED +
+            # RECOVERED and parks the NodeRun for the retry policy, and
+            # the Run's truth reaches the projection by reconciliation
+            # (#849).
+            await logger.awarning(
+                "task_execution_lease_lapsed",
+                task_id=task_id,
+                attempt_id=exc.attempt_id,
+                consecutive_failures=exc.consecutive_failures,
+            )
+            return False
+        except ConsumerClaimLost:
+            # Another dispatcher won the atomic claim (#1114). No work ran
+            # here, so there is nothing to fail: recording a failure would
+            # terminalize the winner's Run out from under it. Same
+            # disposition as a refused Run — put the receipt down and let
+            # the claim's owner finish the work. Returning True keeps this
+            # worker from writing any outcome of its own; once the local
+            # claim releases, the receipt itself is dropped so this
+            # process's reads project the winner's Run instead of a stale
+            # non-terminal copy (#1690).
+            await logger.awarning("task_abandoned_claim_lost", task_id=task_id)
+            return True
+        except TaskExecutionFailed as exc:
+            # The Attempt already recorded the failure. The receipt's own
+            # failure branch below is unchanged, so a `/tasks` caller reads
+            # what it always read.
+            result = exc.output
+
+        # Only the claim-lost and lease-lapse branches leave no outcome behind.
+        assert result is not None
+        await self._settle_outcome(task_id, result)
+        return False
 
     async def _settle_outcome(self, task_id: str, result: ConductorOutput) -> None:
         """Write one finished execution's outcome to the Run and the receipt.

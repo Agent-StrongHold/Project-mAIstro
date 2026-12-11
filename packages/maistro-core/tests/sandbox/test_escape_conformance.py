@@ -382,9 +382,38 @@ async def test_setuid_binaries_are_visible_but_cannot_escalate(sandbox) -> None:
     assert text.split()[-1] == "1"
 
 
+@requires_bwrap
+async def test_the_workload_runs_as_the_caller_not_a_fabricated_root(sandbox) -> None:
+    """Identity, measured (#80 privilege surface).
+
+    The sandbox neither drops the workload to a fixed account nor hands it a
+    fresh one: uid and gid inside are the caller's own. On a non-root host —
+    CI's conformance lane is one — that is exactly the "untrusted work does
+    not run as container root" property: the caller is not root, so nothing
+    inside can be. On a host that runs as root the honest claim is the one the
+    two tests above make — the caller's identity with every capability dropped
+    and no-new-privs set — which is also what pins *why* the Kata backend's
+    root-in-guest contract is acceptable there: not the uid, the vanished
+    capabilities (see test_kata_backend.py's launch pin).
+
+    Asserted as equality with the caller rather than `!= 0` so the test stays
+    true on both kinds of host and still fails if a `--user`-style flag ever
+    hard-codes an identity the caller did not choose.
+    """
+    lines = (await output(sandbox, "id -u; id -g")).splitlines()
+    assert len(lines) == 2, f"unexpected id output: {lines!r}"
+    uid, gid = (int(line) for line in lines)
+
+    assert uid == os.geteuid()
+    assert gid == os.getegid()
+    if os.geteuid() != 0:
+        assert uid != 0
+
+
 # --- host-side file boundary -------------------------------------------------
 
 
+@requires_bwrap
 async def test_host_side_file_transfer_keeps_symlinked_results_beneath_workdir(
     tmp_path: Path,
 ) -> None:

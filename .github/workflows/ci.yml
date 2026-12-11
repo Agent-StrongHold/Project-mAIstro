@@ -191,6 +191,16 @@ jobs:
       # quality.yml beside the other Phase 0 debt gates.
       - name: Frontend typed-client debt (raw fetch + hand-typed — ratchet)
         run: uv run python scripts/check-frontend-typed-client.py
+      # AC-1 of the orchestra-theme cutover (#2671): the owner retired the bee
+      # theme — "we went full orchestra theme" — so no user-facing bee/hive
+      # copy ships in the frontend, in ANY textual form. The gate is
+      # escape-aware because most of the emoji sites it retired stored
+      # \uD83D\uDC1D, which a plain emoji grep cannot see; identifier forms
+      # recorded out of scope (storage keys, slugs, wire contracts) are
+      # allowlisted by shape, with the record in
+      # docs/specs/SPEC-287-orchestra-theming-cutover.md.
+      - name: Frontend ships no bee/hive branding (escape-aware)
+        run: python3 scripts/check-frontend-no-bee-theme.py
       # One lie further: a route that answers 200 without doing the operation
       # it names. `/v1/settings/reload` said "reloaded" for years without
       # reloading anything, and `fetch` never rejects on a canned payload
@@ -428,6 +438,19 @@ jobs:
         env:
           MAISTRO_REQUIRE_PG_LEGS: "1"
         run: uv run pytest packages/maistro-core/tests/goals -v --tb=short
+      # The per-Workspace working log (#301, M4-H/#105). Same contract as the
+      # Goal step above: the conformance suite's PostgreSQL leg and the
+      # migration-072 schema agreement must not silently skip in the one job
+      # that owns a real server — before 072 a `postgresql://` deployment's
+      # observation log was the in-process store, so a skip here is exactly
+      # how that would come back.
+      - name: Working-memory log conforms across memory, SQLite and PostgreSQL
+        env:
+          MAISTRO_REQUIRE_PG_LEGS: "1"
+        run: |
+          uv run pytest packages/maistro-core/tests/memory/test_working_log_store_conformance.py \
+            packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py \
+            packages/maistro-core/tests/memory/test_working_memory.py -v --tb=short
       # The #851 Canvas supported-path E2E lives under maistro-server/tests,
       # whose only CI invocations (`test` here, the coverage combine job in
       # quality.yml) have no PostgreSQL service — so without this step the
@@ -461,6 +484,13 @@ jobs:
         run: |
           uv run pytest packages/maistro-core/tests/scheduling -v --tb=short
           uv run pytest packages/hive-conductor/backend/tests/test_scheduler_canonical_due.py -v --tb=short
+          # #2467's startup reconciliation is a policy over the canonical
+          # ScheduleStore, and its crash windows are only real against the
+          # production PgScheduleStore: the projection-authority suite's pg
+          # leg runs the same scenarios over the migrated server that the
+          # steps above migrated. Same contract: under MAISTRO_REQUIRE_PG_LEGS
+          # a missing DSN is a red job, not a silent skip.
+          uv run pytest packages/hive-conductor/backend/tests/test_schedule_projection_authority.py -v --tb=short
 
   object-storage:
     needs: workflow-lint
@@ -556,6 +586,15 @@ jobs:
 
   test:
     runs-on: ubuntu-latest
+    # #2315: this job once ran 12 hours. Its hive-conductor step has no
+    # per-test ceiling (the system-python install of backend/requirements.txt
+    # carries no pytest-timeout), so a test awaiting an event nothing sets
+    # holds the job until something outside it stops it. Run 47403546121:
+    # `test` started 18:59Z, the step sat on one test from 19:26Z, the job was
+    # cancelled 01:00Z, and `gates-ran` reported the evidence missing. The job
+    # normally finishes in ~50 minutes; every sibling job here names its
+    # ceiling. 120 is ~2.4x the observed maximum.
+    timeout-minutes: 120
     env:
       # The root suite includes the shipped-state `check-*` self-checks, which
       # run a full ratchet against THIS repository. On a push to `develop` the
@@ -681,7 +720,11 @@ jobs:
           cache-dependency-path: |
             packages/hive-conductor/frontend/package-lock.json
             packages/maistro-canvas/frontend/package-lock.json
-      - run: npm ci && npm run lint && npm run build
+      # #376: deterministic source floors (12px text minimum, declared a11y
+      # tokens) and the raw-HTML sink allowlist before the ESLint ratchets run.
+      - name: Frontend accessibility floors and reviewed HTML sinks
+        run: python3 scripts/check-frontend-accessibility.py
+      - run: npm config set audit-level=high && npm ci && npm run lint && npm run build
         working-directory: packages/hive-conductor/frontend
       # Frontend entity types are generated from the backend's OpenAPI document
       # and committed (#1048). Regenerating both and diffing makes a backend
@@ -693,7 +736,7 @@ jobs:
           uv run python scripts/dump-hive-openapi.py
           npm --prefix packages/hive-conductor/frontend run gen:api
           git diff --exit-code -- packages/hive-conductor/frontend/src/api/types.gen.ts
-      - run: npm ci && npm run test:ci
+      - run: npm config set audit-level=high && npm ci && npm run test:ci
         working-directory: packages/maistro-canvas/frontend
       - run: npm run lint
         working-directory: packages/maistro-canvas/frontend
@@ -711,6 +754,14 @@ jobs:
       # any high/critical advisory outside its ALLOWED list fails the job —
       # including future advisories on the same packages — and a waiver whose
       # advisory stops being reported fails as stale.
+      #
+      # Reconciliation with #344's merge over this exact step: the surface is
+      # now judged twice, deliberately. security.yml's js-supply-chain job
+      # audits every tracked npm surface (any severity, expiring
+      # version-pinned exceptions plus GuardDog/license/typosquat/provenance)
+      # while this step keeps the in-tree high/critical verdict behind its
+      # no-fix-only waiver ratchet. Both fail closed, so their verdicts can
+      # only ever disagree by one of them going red — never a silent pass.
       - run: npm audit --json > /tmp/npm-audit.json || true
         working-directory: packages/maistro-canvas/frontend
       - run: python scripts/npm_audit_gate.py /tmp/npm-audit.json
@@ -1348,11 +1399,13 @@ jobs:
       # nothing every time. `docker-build` is the longest job in the suite --
       # the wall-clock floor under how fast any candidate can go green -- and
       # every build below ran with zero cache before this. Scopes are per
-      # image (`engine`, `hive-conductor`, `engine-research`, `rsi-runner`) so
+      # image (`engine`, `hive-conductor`, `engine-research-r2`,
+      # `rsi-runner-r2` -- the `-r2` suffixes mark scopes rotated off stale
+      # cached vertices, #2283 and the krb5 replay above) so
       # one Dockerfile's cache cannot evict another's, and security.yml's
       # `containers` job uses the SAME scope names so a main-targeted PR can
       # warm-start from whatever a develop-targeted run already built.
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@v4.4.1
 
       # `docker/build-push-action` exposes GitHub's runtime cache-auth
       # variables (ACTIONS_RUNTIME_TOKEN, ACTIONS_CACHE_URL) internally
@@ -1566,23 +1619,67 @@ jobs:
       # build under a second tag. A tag alias proves exactly as much as a
       # second `docker build` would and costs nothing.
       - run: docker tag maistro-engine:test maistro-engine:ci
+      # Scope rotated with security.yml's identical step (CI runs 45129507410
+      # and 45191845177): the old scope's cached vertices predate the krb5
+      # 1.21.3-5+deb13u2 security update, and a stale read out of it is the
+      # only state source that can put the pre-advisory 1.21.3-5+deb13u1 dpkg
+      # layer into a freshly built image (the build's own apt log unpacked
+      # deb13u2; the scan read deb13u1). A cache miss just rebuilds cold.
+      # Rotation alone cannot survive the next advisory (#1629 repair:
+      # rsi-runner-r2 replayed linux-libc-dev 6.12.117-1 while its own apt
+      # fetched 6.12.118-1, and the #1152 pin bump had no headroom — the tag
+      # still resolved to sha256:5e2bdb1b…), so the image's apt stage key is
+      # mutated per run via OS_REFRESH (see Dockerfile.research); the cached
+      # builder stage keeps the venv warm because it hangs off the pinned
+      # base directly.
       - name: Build maistro-engine-research (cached)
         run: >-
           scripts/buildx-build-retry.sh --
           -f Dockerfile.research -t maistro-engine-research:ci
-          --load --cache-from type=gha,scope=engine-research
-          --cache-to type=gha,scope=engine-research,mode=max .
+          --build-arg OS_REFRESH="${{ github.run_id }}-${{ github.run_attempt }}"
+          --load --cache-from type=gha,scope=engine-research-r2
+          --cache-to type=gha,scope=engine-research-r2,mode=max .
+      # #346 gap (b): the research image's whole purpose is the browser
+      # surface, and a green build says the layers assemble, not that Chromium
+      # is present or loadable. The smoke resolves the browser through
+      # Playwright — the same resolution the RESEARCH web tool performs — and
+      # executes it, on image contents alone; a browser-less control image
+      # must fail the same probe. Ported from the validated dead-lane probes
+      # (docs/testing/inventory-notes/claude-issue-346-smoke-tests.md) onto
+      # the evolved Dockerfile.research.
+      - name: Smoke the research image's Chromium surface (#346)
+        shell: bash
+        run: scripts/smoke-research-chromium.sh maistro-engine-research:ci
       # Scope rotated with security.yml's identical step (PR #2283, CI run
       # 40091186336): the old scope's week of cached results predates the
       # libbrotli1 deb13u1 security update, and a stale read out of it is the
       # only state source that can put the pre-advisory 1.1.0-2+b7 layer into a
-      # freshly built image. A cache miss just rebuilds cold.
+      # freshly built image. A cache miss just rebuilds cold. The #1629 repair
+      # extends that remedy: rotation cannot survive the next advisory
+      # (rsi-runner-r2 itself replayed linux-libc-dev 6.12.117-1 at security
+      # run 45208690976 while the same run's apt fetched 6.12.118-1), so the
+      # apt stage's key is mutated per run via OS_REFRESH and the final image
+      # assembles fresh-OS + the cached workspace branch.
       - name: Build maistro-rsi-runner (cached)
         run: >-
           scripts/buildx-build-retry.sh --
           -f Dockerfile.rsi-runner -t maistro-rsi-runner:ci
+          --build-arg OS_REFRESH="${{ github.run_id }}-${{ github.run_attempt }}"
+          --no-cache-filter runtime-apt
           --load --cache-from type=gha,scope=rsi-runner-r2
           --cache-to type=gha,scope=rsi-runner-r2,mode=max .
+      # #346 gap (b): the rsi-runner image's runtime contract is the one
+      # tools/run_rsi_isolated.sh operates — venv plus the source trees on
+      # PYTHONPATH (the root meta-package does not install maistro-rsi or
+      # maistro-evolve). The smoke mirrors that exact contract and imports
+      # the `python -m maistro_rsi run|evolve` entrypoints' own modules, on
+      # image contents alone; a workspace-less control image must fail the
+      # same probe. Ported from the validated dead-lane probes
+      # (docs/testing/inventory-notes/claude-issue-346-smoke-tests.md) onto
+      # the evolved Dockerfile.rsi-runner.
+      - name: Smoke the rsi-runner image's RSI runtime imports (#346)
+        shell: bash
+        run: scripts/smoke-rsi-runner-imports.sh maistro-rsi-runner:ci
 
   # #348: "CI rebuilds twice and compares dependency manifests". The maistro
   # engine image installs its entire Python set from `uv export --locked` +
@@ -1598,7 +1695,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-buildx-action@v4
+      - uses: docker/setup-buildx-action@v4.4.1
       - uses: crazy-max/ghaction-github-runtime@v4
       - name: Rebuild maistro-engine (1st, no cache)
         run: >-

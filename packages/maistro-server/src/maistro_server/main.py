@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -34,7 +35,7 @@ from maistro.observability.logging import configure_logging
 from maistro.observability.middleware import RequestIDMiddleware
 from maistro.runs.store_boundary import RunStoreBoundary
 from maistro.security.outbound import configure_outbound_policy, configured_endpoints
-from maistro.tasks.execution import TaskAttemptExecutor
+from maistro.tasks.execution import DEFAULT_TASK_LEASE_TTL, TaskAttemptExecutor
 from maistro.tasks.http_contract import (
     IDEMPOTENCY_KEY_HEADER,
     WORKSPACE_ID_HEADER,
@@ -45,16 +46,23 @@ from maistro.tasks.progress_webhook import ProgressWebhookNotifier
 from maistro.tasks.queue import configure_task_queue, get_task_queue, reset_task_queue
 from maistro.tasks.runner import TaskRunner
 from maistro.types.config import AgentConfig, ModelBindingConfig, SecurityConfig
+from maistro_server.abandoned_attempt_recovery import (
+    start_abandoned_attempt_recovery,
+    stop_abandoned_attempt_recovery,
+)
 from maistro_server.api import (
     a2a,
+    adoption,
     canvas,
     catalog,
     chat_completions,
     extensions,
     health,
+    interactions,
     metrics,
     models,
     runs,
+    strikes,
     tasks,
     user_model,
     webhooks,
@@ -63,7 +71,9 @@ from maistro_server.api import (
 )
 from maistro_server.api.auth import (
     API_KEY_ENTRY_DOC,
+    CSRF_HEADER_NAME,
     ambiguous_api_key_entries,
+    auth_enabled,
     invalid_api_key_entries,
 )
 from maistro_server.api.chat_completions import RUN_ID_HEADER
@@ -122,10 +132,44 @@ except importlib.metadata.PackageNotFoundError:
 # Graceful shutdown drain timeout (seconds)
 SHUTDOWN_DRAIN_TIMEOUT = 30.0
 
+#: Upper bound on one lifespan-teardown phase that owns no internal deadline
+#: (#2249). Sandbox destroys (one bounded docker call each, but the loop over
+#: many containers is not), the shared-client close, the container release and
+#: the engine disposal each awaited as long as their dependency pleased — and
+#: on a host whose docker daemon or database is wedged, which is exactly the
+#: drain-window condition the soak harness runs under, that is forever. One
+#: stuck phase held the whole shutdown open until the container's grace
+#: deadline ended in SIGKILL. A phase the deadline cancels is logged and
+#: shutdown proceeds: the process is exiting anyway, so abandoning its
+#: cleanup is strictly better than never exiting.
+TEARDOWN_PHASE_TIMEOUT = 10.0
+
+
+async def _teardown_phase(phase: str, step: Callable[[], Awaitable[object]]) -> None:
+    """Run one shutdown step under a hard deadline; never let it stop shutdown.
+
+    `wait_for` cancels the step at the deadline — the honest disposition for
+    a cleanup that will not finish — and every other failure is logged and
+    swallowed: shutdown must proceed even when a phase fails or hangs, the
+    same best-effort contract `_drain_queue_singleton` already follows.
+    """
+    try:
+        await asyncio.wait_for(step(), TEARDOWN_PHASE_TIMEOUT)
+    except asyncio.CancelledError:
+        raise
+    except TimeoutError:
+        await logger.awarning(
+            "lifespan_teardown_phase_timeout",
+            phase=phase,
+            timeout_s=TEARDOWN_PHASE_TIMEOUT,
+        )
+    except Exception:
+        await logger.aerror("lifespan_teardown_phase_failed", phase=phase, exc_info=True)
+
 
 def _validate_startup(settings: Settings) -> None:
     """Fail-fast startup checks. Raises RuntimeError if critical config is missing."""
-    if settings.require_auth and not settings.api_keys and not settings.admin_api_keys:
+    if settings.require_auth and not auth_enabled(settings):
         raise RuntimeError(
             "CRITICAL: No API keys configured and REQUIRE_AUTH is true. "
             "Set API_KEYS or ADMIN_API_KEYS env var, or set REQUIRE_AUTH=false "
@@ -295,19 +339,112 @@ def _router_api_key() -> str:
 def _gateway_credential(settings: Settings) -> str:
     """The credential the deployment's gateway actually authenticates (#1824).
 
-    The bundled proxy authenticates with its master key; an external gateway
-    (LITELLM_BASE_URL pointed off-stack) authenticates with the key the
-    operator states for it, `LITELLM_API_KEY` — the same derivation the
-    shipped compose file applies when it fills the containers' environment:
-    `LITELLM_API_KEY=${LITELLM_API_KEY:-${LITELLM_MASTER_KEY}}`. Server
-    construction used to read only the bundled `LITELLM_MASTER_KEY` setting,
-    so a stack switched to an external gateway kept presenting the bundled
-    proxy's key to it and every governed call came back 401. The physical key
-    registered as the scoped `model.chat` gateway credential and the one the
-    roster-facing endpoint carries are resolved here, once, together — the
-    two doors cannot disagree (and neither value is ever logged).
+    Resolved through the one effective-key precedence matrix
+    (`maistro.config.gateway_key.effective_gateway_key`, #2247) — the same
+    contract Hive's `effective_llm_gateway_key` resolves through — so a
+    deployment that states both `MAISTRO_LLM_API_KEY` and `LITELLM_API_KEY`
+    cannot end up with the engine authenticating as one caller and Hive as
+    another. This composition has no vault, so its legs are: env
+    `MAISTRO_LLM_API_KEY` → env `LITELLM_API_KEY` → env `LITELLM_PROXY_KEY`
+    → the bundled master key (`LITELLM_MASTER_KEY`, what `LiteLLMSettings`
+    reads). The bundled proxy authenticates with its master key; an external
+    gateway (`LITELLM_BASE_URL` pointed off-stack) authenticates with the key
+    the operator states for it. Server construction used to read only the
+    bundled `LITELLM_MASTER_KEY` setting, so a stack switched to an external
+    gateway kept presenting the bundled proxy's key to it and every governed
+    call came back 401. Nothing here synthesizes a credential: an unconfigured
+    deployment resolves to `""`, which the scoped credential bootstrap treats
+    as no credential at all — fail-closed, never a placeholder. The physical
+    key registered as the scoped `model.chat` gateway credential and the one
+    the roster-facing endpoint carries are resolved here, once, together —
+    the two doors cannot disagree (and neither value is ever logged).
     """
-    return os.getenv("LITELLM_API_KEY") or settings.litellm.master_key
+    from maistro.config.gateway_key import effective_gateway_key
+
+    return (
+        effective_gateway_key(
+            maistro_key=os.getenv("MAISTRO_LLM_API_KEY"),
+            litellm_key=os.getenv("LITELLM_API_KEY"),
+            proxy_alias=os.getenv("LITELLM_PROXY_KEY"),
+            master_alias=settings.litellm.master_key,
+        )
+        or ""
+    )
+
+
+async def _stop_canvas_job_runner(handle: Any) -> None:
+    """Stop the Canvas runner boundedly, or no-op when none was started."""
+    if handle is None:
+        return
+    from maistro_server.canvas_runtime import stop_canvas_job_runner
+
+    await stop_canvas_job_runner(handle)
+
+
+async def _start_canvas_job_runner(
+    app: FastAPI, settings: Settings, container: Any, spine_pool: Any
+) -> Any:
+    """Start the Canvas job runner on this process, or skip truthfully (#2311).
+
+    Start conditions are exactly the two the issue's composition owes: a
+    wired Canvas store (PostgreSQL configured — the same resolver the spine
+    reads) and a durable spine (``spine_pool`` is not None). Anything else is
+    a logged skip, not a degraded start: a runner claiming against an
+    in-process spine cannot see admitted Runs, and the worker service refuses
+    the same situation for the same reason.
+
+    An explicit opt-out precedes all of that: a deployment running the
+    supported ``maistro-canvas-worker`` service sets
+    ``CANVAS_SERVER_CONSUMER_ENABLED=false`` so this process never competes
+    for the shared ``generation_jobs`` queue. The server's governed image
+    egress cannot execute ``refine``, so a claim it wins against the external
+    worker would burn the job's attempts and terminalize it as failed —
+    supplying the external adapter alone does not prevent that race.
+
+    Returns the runner handle for the lifespan's shutdown, or None.
+    """
+    if not settings.canvas_server_consumer_enabled:
+        await logger.ainfo(
+            "canvas_runner_not_started",
+            detail="disabled by configuration (CANVAS_SERVER_CONSUMER_ENABLED=false); "
+            "an externally managed maistro-canvas-worker owns the queue",
+        )
+        return None
+    store = getattr(app.state, "canvas_store", None)
+    if spine_pool is None:
+        await logger.ainfo(
+            "canvas_runner_not_started",
+            detail="no durable PostgreSQL spine; Canvas jobs cannot be claimed in-process",
+        )
+        return None
+    if store is None:
+        await logger.ainfo(
+            "canvas_runner_not_started",
+            detail="no Canvas store wired; /v2/canvas answers 503",
+        )
+        return None
+    from maistro.capabilities.providers.llm_gateway import GatewayEndpoint
+    from maistro_server.canvas_runtime import start_canvas_job_runner
+
+    try:
+        return await start_canvas_job_runner(
+            store=store,
+            container=container,
+            endpoint=GatewayEndpoint(
+                base_url=settings.litellm.base_url,
+                api_key=_gateway_credential(settings),
+            ),
+            workspace_id=settings.workspace_id,
+        )
+    except ImportError as exc:  # pragma: no cover - shipped envs always have it
+        # Same contract as `_wire_canvas_ability`: a leaner environment
+        # without maistro-canvas keeps a truthful no-runner log rather than
+        # failing startup — the Canvas surface there already answers 503.
+        await logger.awarning(
+            "canvas_runner_not_started",
+            detail=f"maistro-canvas is not installed ({exc})",
+        )
+        return None
 
 
 def _agents_dir() -> str:
@@ -334,6 +471,10 @@ def _agent_config(settings: Settings) -> AgentConfig:
     server that changed its default Workspace and a core that did not would
     then disagree about where unscoped Runs live, with nothing saying so.
     """
+    yaml_config = settings_module.get_yaml_config()
+    catalog_path, provider_gateway_keys = (
+        ("", {}) if yaml_config is None else _provider_catalog_seam(yaml_config)
+    )
     return AgentConfig(
         router_api_key=_router_api_key(),
         litellm_url=settings.litellm.base_url,
@@ -341,6 +482,13 @@ def _agent_config(settings: Settings) -> AgentConfig:
         agents_dir=_agents_dir(),
         database_url=resolve_database_url(),
         workspace_id=settings.workspace_id,
+        # The provider catalog + per-pool gateway credentials (#2614), read
+        # from the same operator YAML as the bindings below: without this
+        # mapping a declared `provider_config_path` never reached the config
+        # the Container is built from, so the cost-aware router (ADR-079)
+        # always composed against an empty registry.
+        provider_config_path=catalog_path,
+        provider_gateway_keys=provider_gateway_keys,
         # The Sentinel permission table is fail-closed (#1165): an empty table
         # denies every tool, so the grants an operator states in
         # `security.permission_preset` / `security.permissions` must reach the
@@ -386,6 +534,16 @@ def _model_bindings() -> list[ModelBindingConfig]:
     if yaml_config is None:
         return []
     return list(yaml_config.model_bindings)
+
+
+def _provider_catalog_seam(yaml_config: Any) -> tuple[str, dict[str, str]]:
+    """The provider-catalog wiring (#2614): catalog path + per-pool keys.
+
+    Read from the loaded YAML config the same way `_model_bindings` is: this
+    is operator-declared wiring, and a server started without a YAML file
+    keeps the empty fail-closed defaults (no catalog, no per-pool keys).
+    """
+    return yaml_config.provider_config_path, dict(yaml_config.provider_gateway_keys)
 
 
 def _load_operator_yaml() -> None:
@@ -482,6 +640,8 @@ async def _build_container(settings: Settings, pg_pool: Any) -> tuple[Any, Model
                 governed_egress=governed_egress,
                 workspace_id=settings.workspace_id,
                 router=container.llm_router,
+                warden=container.warden,
+                sentinel=container.sentinel,
             )
         },
     )
@@ -591,6 +751,10 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         # a restart or a replica handoff exactly as far as the Runs it names
         # are durable.
         idempotency_store=container.task_idempotency,
+        # Task acceptance policy (#2315): the Container's policy is the one
+        # admission gate, installed before the first submission reaches the
+        # singleton so no task is ever admitted under a pre-policy regime.
+        acceptance_policy=container.task_acceptance_policy,
     )
     # Rebuild receipts from canonical QUEUED task Runs before starting workers.
     # This is the restart-safe handoff for both admission/receipt gaps; the Run
@@ -613,6 +777,25 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
+    # External interaction gateway: scoped non-member access (#2719).
+    #
+    # The store here is the reference in-memory implementation, and that is the
+    # scope #2719 was cut to: its acceptance criteria are the reveal/settlement
+    # boundary (scoping, fail-closed refusals, CSRF/rate-limit/token-leakage
+    # defenses, no new session or membership), while durable invite and
+    # settlement state across restart and replicas belongs to the canonical
+    # settlement slice (#2721, epic #2703 slice 5) with the multi-replica proof
+    # in #2724 (slice 7). Until that store lands, an outstanding invite token
+    # lives only in this process: a restart or a second replica answers it with
+    # the same uniform 404 a forgery gets, so the failure is fail-closed rather
+    # than permissive. `InteractionInviteStore` is the seam a PostgreSQL
+    # implementation plugs into without touching a single route.
+    from maistro.interactions import (
+        ExternalInteractionGateway,
+        InMemoryInteractionInviteStore,
+    )
+
+    interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
@@ -646,9 +829,30 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         progress_webhook=progress_wh,
         # Same store the admitter files Runs in, so a task's NodeRun and
         # Attempt land under the Run `POST /tasks` already returned (#143).
-        attempts=TaskAttemptExecutor(run_store),
+        # The TTL is collectable because this lifespan also ticks
+        # `recover_abandoned_attempts` (#232). Without the tick a leased
+        # Attempt whose worker died would stay RUNNING forever.
+        attempts=TaskAttemptExecutor(run_store, lease_ttl=DEFAULT_TASK_LEASE_TTL),
     )
     await _runner.start()
+    # Fail fast when the sweep cannot start (#2677): this process writes
+    # leased Attempts, and a cadence that silently failed to register would
+    # leave every lapsed lease orphaned in RUNNING forever — the exact
+    # 2026-12-04 outage. ADR-019 keeps maistro-core from asserting about its
+    # own scheduling, so the deployment asserts here instead.
+    if not start_abandoned_attempt_recovery(container):
+        raise RuntimeError(
+            "abandoned-Attempt recovery cadence failed to start; lapsed "
+            "leases would orphan RUNNING Attempts forever (#2677)"
+        )
+    # ADR-045 / #2311: start CanvasJobRunner in the default composition. The
+    # shipped server process owns a live claim/lease/reap loop over the same
+    # durable generation_jobs queue the Canvas surfaces write to, so admitted
+    # jobs have a reachable consumer with no external runner. Truthful skip
+    # (logged) when the deployment has no durable spine or no Canvas store —
+    # an in-process spine cannot see admitted Runs, the same refusal the
+    # maistro-canvas-worker service makes for the same reason.
+    canvas_runner = await _start_canvas_job_runner(app, settings, container, spine_pool)
     await logger.ainfo("maistro_engine_started", version=APP_VERSION)
 
     # No signal handler is installed here. Uvicorn owns SIGTERM/SIGINT for the
@@ -665,19 +869,26 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     try:
         yield
     finally:
+        # Stop before draining the runner and dropping the spine, so a tick
+        # cannot reclaim against a store this process is tearing down.
+        await stop_abandoned_attempt_recovery()
         # Graceful shutdown: drain tasks → flush quota snapshots → cleanup.
         # Reached via Uvicorn's SIGTERM/SIGINT handling — the drain is bounded
         # (`SHUTDOWN_DRAIN_TIMEOUT`), tasks the deadline cancels are marked
         # FAILED, and shutdown continues to process exit either way.
         if _runner:
             await _runner.stop(drain_timeout=SHUTDOWN_DRAIN_TIMEOUT)
+        # The Canvas runner stops before the container closes: its poll loop
+        # holds no provider calls while idle, and a stuck tick gets the same
+        # bounded cancel-and-abandon ladder the composition seam uses.
+        await _stop_canvas_job_runner(canvas_runner)
         container = getattr(app.state, "container", None)
         if container is not None:
-            try:
-                await container.flush_usage_log()
-            except Exception:
-                await logger.aerror("usage_log_flush_failed", exc_info=True)
-            await container.aclose()
+            # Best-effort and bounded (#2249): a wedged usage-log flush or a
+            # container release stuck on a draining store connection must not
+            # hold the shutdown open past the process's grace period.
+            await _teardown_phase("usage_log_flush", container.flush_usage_log)
+            await _teardown_phase("container_aclose", container.aclose)
 
         # Drop the queue singleton after draining, so a later lifespan in the same
         # interpreter can install a fresh one. Startup refuses to replace a queue
@@ -689,6 +900,8 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         runs.configure_run_boundary(None)
         a2a.configure_a2a_admission(None, None)
         workspaces.configure_workspace_store(None)
+        # External interaction gateway cleanup (#2719)
+        interactions.configure_gateway(None)
 
         # Imported here, not at module scope: the sandbox MCP server is the
         # one import in this module's graph that pulls the optional fastmcp
@@ -703,16 +916,20 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         except ImportError:
             pass
         else:
-            await cleanup_all_containers()
+            # Bounded as a whole (#2249): each destroy is a bounded docker
+            # call, but the loop over many containers is not, and a docker
+            # daemon that stopped answering during the drain window must not
+            # stop the process from exiting.
+            await _teardown_phase("sandbox_cleanup", cleanup_all_containers)
 
         # Release pooled outbound connections. After the runner has drained, so
         # in-flight tasks still have their client.
-        await aclose_shared_clients()
+        await _teardown_phase("shared_clients_close", aclose_shared_clients)
 
         # Dispose database engine
         engine = memory_store.get_engine()
         if engine:
-            await engine.dispose()
+            await _teardown_phase("engine_dispose", engine.dispose)
         memory_store.reset_engine_cache()
 
         await logger.ainfo("maistro_engine_stopped")
@@ -767,6 +984,25 @@ app.add_middleware(
         IDEMPOTENCY_KEY_HEADER,
         WORKSPACE_ID_HEADER,
         WORKSPACE_SCOPE_SIGNATURE_HEADER,
+        # The cookie-session CSRF contract (ADR-113026-c5ef): a legitimate
+        # cross-origin browser client must be able to preflight the header the
+        # CSRF gate requires, or a trusted-origin SPA gets 403 from its own
+        # mutating calls. Untrusted origins still fail the allow_origins check
+        # above, so preflighting this header grants nobody a bypass.
+        CSRF_HEADER_NAME,
+        # The external interaction surface (#2719): a non-member's only
+        # credentials are the invite token in the query string plus these two
+        # headers, and the settle route *refuses* without `X-External-Request`.
+        # Leaving either out of the allow-list makes every browser client dead
+        # on arrival — a preflight carrying a disallowed header is a 400
+        # "Disallowed CORS headers" that never reaches the handler, so the
+        # external party cannot even view its assigned interaction. Naming the
+        # constants rather than repeating literals keeps the allow-list bound to
+        # the header the routes actually parse; pinned by
+        # TestCorsBoundary::test_external_headers_are_on_the_cors_allow_list and
+        # the live preflight in test_a_browsers_settle_preflight_is_answered.
+        interactions.EXTERNAL_IDENTITY_HEADER,
+        interactions.EXTERNAL_CSRF_HEADER,
     ],
     # Response headers a browser client may actually read. Without this the
     # header is sent and then hidden: `response.headers` in browser JS only
@@ -867,6 +1103,19 @@ app.include_router(a2a.router)
 API_V1_PREFIX = "/v1"
 app.include_router(tasks.router, prefix=API_V1_PREFIX)
 app.include_router(runs.router, prefix=API_V1_PREFIX)
+app.include_router(strikes.router, prefix=API_V1_PREFIX)
+# Keep the admin handlers reachable for static analysis: include_router alone
+# does not count as a use of the decorated callables (#2315). Same for the
+# adoption surface's handlers (#2725).
+_ = (
+    strikes.unlock_strikes,
+    strikes.enable_strikes,
+    strikes.remove_strikes,
+    adoption.register_settlement,
+    adoption.get_receipt,
+    adoption.get_offer,
+    adoption.post_decision,
+)
 app.include_router(workspaces.router, prefix=API_V1_PREFIX)
 # Governed extension install lifecycle (#953): inspect → authorize → install.
 # Every route is authenticated; Workspace-scoped writes require ADMINISTER.
@@ -877,6 +1126,15 @@ app.include_router(models.router, prefix=API_V1_PREFIX)
 app.include_router(webhooks.router, prefix=API_V1_PREFIX)
 app.include_router(ws.router, prefix=API_V1_PREFIX)
 app.include_router(user_model.router, prefix=API_V1_PREFIX)
+# External interaction gateway: scoped non-member access (#2719).
+# Member routes (workspace-scoped) and external routes (token-gated).
+app.include_router(interactions.router, prefix=API_V1_PREFIX)
+
+# Post-settlement adoption surface (#2725): receipt + optional trial opt-in
+# for external participants, authenticated by receipt-token capability (no
+# Workspace principal exists for the participant and none is granted here).
+# Unconfigured deployments fail closed with 503 on every adoption route.
+app.include_router(adoption.router, prefix=API_V1_PREFIX)
 
 # API v2 — canvas ability boundary (ADR-045 / SPEC-070226-8239 Phase 1).
 # The router carries its own /v2/canvas prefix (ADR-042 mount). Deployments

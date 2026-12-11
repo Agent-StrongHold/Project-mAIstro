@@ -79,6 +79,10 @@
         {
           "name": "enumeration coverage (derived control lists \u2014 ratchet)",
           "sha256": "ec68bc63673dd0dae83ddf763d099bb6154acf7c947aaa0201c46c221f1c24c1"
+        },
+        {
+          "name": "Conductor API/UI permission matrix",
+          "sha256": "ca0a407d9c18712e47f1a85a2392850a0da2d735a739035411df460d0b7d6132"
         }
       ]
     },
@@ -162,7 +166,7 @@
       "steps": [
         {
           "name": "xenon (per-function \u2264 B; per-module \u2264 B; project avg \u2264 A \u2014 ratchet)",
-          "sha256": "579e9c345159a574f691072e784a11e46dbc15b46184d93ccabf2859dcadcfeb"
+          "sha256": "117adc0f920e7239a341b84c7a14f84f9d6d122ca8cd6572ffd5a2d97cf9acc8"
         }
       ]
     },
@@ -174,7 +178,7 @@
       "steps": [
         {
           "name": "vulture (dead-code; confidence \u2265 60 \u2014 per-identity ledger)",
-          "sha256": "c6bdf3569718a2577fa947caa279fd21c28ca9757e9ac25c861a12f89e19d9d2"
+          "sha256": "9886cf602b8a5662d0d442446aef3f6b069d6759213d54ce318414c93a67792c"
         }
       ]
     },
@@ -271,6 +275,10 @@
         {
           "name": "convergence matrix (subsystem ownership stays current)",
           "sha256": "bf82daf817274140ca0da7d1467813210c95b9f7d9b8d61aa374514e97bbbcca"
+        },
+        {
+          "name": "M3-E conformance exit gate (#2557; closure claims verified against the tree)",
+          "sha256": "1792c597238b9cfc422f828b79d7e29032da13d413d47ace3783f1ff4db4b992"
         }
       ]
     },
@@ -544,9 +552,13 @@
   },
   "age_step_sha256": "0d31883f5ff7314c52dbfafb7334dcdfbe07190894cd2b96234b6209ab163875",
   "coverage_jobs": {
-    "coverage-unit": "81c343adca11aa9e82f74aa6c891a4707a9e6a64109194f83fe274c23a0cbe9e",
-    "coverage-archive": "c2e6d0aecd422d0456f6e8c42aa00afd6797099d1cef810f1fc725b61f688a09",
-    "coverage-postgres": "4640a42df2bf206ed62586d2ca8fb1b14ffefb84b1e07052933b95fee817a809",
-    "coverage-gate": "7211a89d2b91b3de6d79187c0ae4a1a7f1a96087e3310e5859a602abd89e1cf2"
+    "coverage-unit": "2b98491631bbef0e37be46d51ea9ad2986df8ad00a798c8042f31269112e9693",
+    "coverage-archive": "b9df156b38335ecd8cd894c499bd25e02d6358611aec55f011745fff0fdc4fcb",
+    "coverage-postgres": "86b3f0b6e939651d515805b2299f964a13f4b14dc60ca2b9d613983c17c942af",
+    "coverage-services": "6e0fc8236fefd6e7b4370e9aced7e30814f899266b2882abbbda297e886abd14",
+    "coverage-registry-ext": "72ae9b36b4faaca1f6487d61da34ccc2d1974e8476da7b819ddc50dd03c7ad2e",
+    "coverage-hive": "bb46657cd454c0a853f7040854716f6cab7bc975431e8a1a2a2b5c883b341e77",
+    "coverage-scripts": "70f3b2dedc985bfcd63c197ce5c343b07fd7440c153120dbe9b51179d58d6f8c",
+    "coverage-gate": "4f6ef17dfdb9aa7266d3eab80b700bf4789e1156b797d14e2fd24f93b01746a1"
   }
 }

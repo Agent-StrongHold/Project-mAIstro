@@ -40,6 +40,26 @@ def validate_permission_preset(value: str) -> str:
     return value
 
 
+def validate_task_policy_denials(entries: list[str]) -> list[str]:
+    """Reject a task-acceptance denial entry that names no (user, agent) pair.
+
+    ``TASK_POLICY_DENIED_PAIRS`` is a security control, so an entry that cannot
+    be parsed must fail the boot rather than be dropped: a denial list that
+    silently ignored ``artificer`` would read as enforced while admitting every
+    submission. The syntax lives with the policy that reads it (#2315).
+    """
+    from maistro.security.task_policy import DENIED_PAIR_ENTRY_DOC, parse_denied_pair
+
+    for position, entry in enumerate(entries, start=1):
+        if parse_denied_pair(str(entry)) is None:
+            msg = (
+                f"TASK_POLICY_DENIED_PAIRS entry {position} is not a "
+                f"{DENIED_PAIR_ENTRY_DOC.split(', e.g.', 1)[0]} pair"
+            )
+            raise ValueError(msg)
+    return entries
+
+
 def _has_http_origin_authority(parsed: SplitResult) -> bool:
     """Require a plain HTTP authority, without userinfo or URL components."""
     port = parsed.port  # May raise for malformed/out-of-range ports.
@@ -299,13 +319,89 @@ class Settings(BaseSettings):
         default=True,
         description="Refuse to start without API keys. Set REQUIRE_AUTH=false for local dev only.",
     )
+    # OIDC bearer-token backend (#2315). When all three are configured the
+    # server's canonical auth dependency validates JWTs through
+    # ``maistro.security.auth_jwt.JWTAuthProvider`` (optionally via the
+    # HttpOnly session cookie wrapper). The API-key index classifies its own
+    # credentials first; every other bearer is judged by the issuer, and a
+    # credential the issuer rejects fails its request. The demo cookie
+    # backend is NOT selectable here: a session cookie names a browser BFF
+    # deployment, and this server ships none.
+    auth_jwks_url: str = Field(
+        default="",
+        description="JWKS endpoint of the OIDC issuer whose JWTs authenticate API callers",
+    )
+    auth_jwt_issuer: str = Field(default="", description="Expected JWT `iss` claim")
+    auth_jwt_audience: str = Field(default="", description="Expected JWT `aud` claim")
+    auth_jwt_role_claim: str = Field(
+        default="realm_access.roles",
+        description="Claim (dotted path) carrying the caller's roles",
+    )
+    auth_session_cookie: str = Field(
+        default="",
+        description=(
+            "HttpOnly session cookie carrying the OIDC JWT (BFF deployments). "
+            "Empty keeps auth bearer-only; the demo cookie backend is never selected."
+        ),
+    )
+    # Task acceptance policy (#2315). The admission gate runs on every
+    # ``TaskQueue.submit``; this is what lets it say no in a deployed process.
+    # The Container installs these pairs on the policy instance it hands the
+    # queue, so a denial needs no code change and no caller holding the object.
+    task_policy_denied_pairs: list[str] = Field(
+        default_factory=list,
+        description=(
+            "'user:agent' pairs whose task submissions the acceptance policy "
+            "refuses at admission (403 from /tasks, no receipt minted). Empty "
+            "means the gate is wired and admits everything it is not told to deny."
+        ),
+    )
     github_webhook_secret: str = ""
     ci_webhook_secret: str = ""
+    # Post-settlement adoption surface (#2725). All three fail closed when
+    # empty: the participant routes answer 503 instead of deriving unkeyed
+    # (guessable) receipt tokens, and settlement registration rejects every
+    # request. The pseudonym salt additionally gates conversion-event
+    # pseudonyms: without it, events carry no participant identifier at all.
+    adoption_receipt_token_secret: str = Field(
+        default="",
+        description="HMAC key for adoption receipt capability tokens (#2725).",
+    )
+    adoption_settlement_secret: str = Field(
+        default="",
+        description=(
+            "Shared secret for adopting settlements from the canonical "
+            "settlement path (#2725; the webhook-secret precedent)."
+        ),
+    )
+    adoption_pseudonym_salt: str = Field(
+        default="",
+        description=(
+            "Salt for the HMAC pseudonym in adoption conversion events. Empty "
+            "means conversion events carry no participant identifier."
+        ),
+    )
     require_webhook_secrets: bool = Field(
         default=False,
         description="Refuse to start unless both webhook secrets are set. Off by "
         "default because the webhook routes already reject unsigned requests; "
         "turn it on to convert a runtime 503 into a boot failure.",
+    )
+    # The shipped server starts a built-in Canvas job consumer when a durable
+    # spine and Canvas store exist (#2311). A deployment that runs the
+    # supported ``maistro-canvas-worker`` service instead must be able to turn
+    # that in-process consumer off: the server's governed image egress cannot
+    # execute ``refine``, so a competing claim would burn attempts and
+    # terminalize jobs the external worker could have completed.
+    canvas_server_consumer_enabled: bool = Field(
+        default=True,
+        description=(
+            "Start the built-in Canvas job consumer in the server process "
+            "(#2311). Set CANVAS_SERVER_CONSUMER_ENABLED=false when a "
+            "maistro-canvas-worker service owns the generation_jobs queue, so "
+            "the server never claims (and cannot execute, e.g. refine) jobs "
+            "destined for the external worker."
+        ),
     )
 
     cors_origins: list[str] = Field(
@@ -321,6 +417,10 @@ class Settings(BaseSettings):
 
     _check_circuit_max_domains = field_validator("circuit_breaker_max_domains")(
         validate_circuit_max_domains
+    )
+
+    _check_task_policy_denials = field_validator("task_policy_denied_pairs")(
+        validate_task_policy_denials
     )
 
     default_model: str = "anthropic/claude-sonnet-4-20250514"
@@ -545,6 +645,16 @@ class MaistroYamlConfig(BaseModel):
     # -- see `maistro.types.config.ModelBindingConfig` for the shape and the
     # fail-closed default (empty authorizes nothing).
     model_bindings: list[ModelBindingConfig] = Field(default_factory=list)
+    # Where the provider catalog (tiers, fallback chains, cost rates, declared
+    # quota allocations) is loaded from (#2614). Empty keeps the shipped
+    # fail-closed default: an empty InMemoryProviderRegistry and a router
+    # with nothing to select. Threaded onto `AgentConfig.provider_config_path`
+    # by whoever builds that config from this loaded YAML.
+    provider_config_path: str = ""
+    # Per-pool gateway credentials (#2614): credential reference id -> key,
+    # threaded onto `AgentConfig.provider_gateway_keys` (see the loader's
+    # MAISTRO_PROVIDER_GATEWAY_KEYS override for the env form).
+    provider_gateway_keys: dict[str, str] = Field(default_factory=dict)
     database_url: str = ""
     redis_url: str = ""
     agents_dir: str = ""

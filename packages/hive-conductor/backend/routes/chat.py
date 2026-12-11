@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Any, Literal
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -15,7 +16,7 @@ from models.schemas import (
 )
 from pydantic import BaseModel, ConfigDict
 from services import conversation_sessions
-from services.brief_chat import brief_turn
+from services.brief_chat import BriefTurn, brief_turn
 from services.chat_completion import _execute_workflow_with_approval, build_llm_port
 from services.chat_completion import conversation_only as _conversation_only
 from services.chat_gate import (
@@ -32,6 +33,8 @@ from services.request_principal import require_actor_id
 from maistro.capabilities.model_chat import model_execution_context
 
 router = APIRouter(tags=["chat"])
+
+logger = logging.getLogger(__name__)
 
 # The input half of #315 has landed: every conversational message crosses the
 # Warden boundary (`_gate_messages` -> `services.chat_gate`) before the model is
@@ -226,6 +229,62 @@ async def _interview_turn(req: ChatCompletionRequest, request: Request):
     return await brief_turn(user_id_from_request(request), workspace_id, last_user)
 
 
+async def _persist_brief_exchange(
+    req: ChatCompletionRequest, request: Request, turn: BriefTurn
+) -> None:
+    """Land the interview exchange in the session transcript.
+
+    The interview answers before admission, so `execute_turn`'s transcript
+    append never runs for these turns: they existed only in the client's
+    in-memory `turns` state, and a closed Workspace Agent dock (which rehydrates
+    from the SessionStore) lost them on reopen — including the commit
+    confirmation. The same seam, Workspace scoping, and idempotence-key
+    discipline as the admitted path (`chat_runs._owned_session`) keeps the
+    dock's durable session the one transcript: a session named from another
+    Workspace is refused here exactly as `execute_turn` would refuse it, so an
+    interview answered in one Workspace can never land in another Workspace's
+    transcript. Best-effort, like the admitted path: a transcript failure
+    must not turn a decided interview answer into an error the user never sees.
+    """
+    extra = req.model_extra or {}
+    session_id = extra.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        return
+    # Both call sites run behind `_interview_turn`, which returns None — so
+    # neither route reaches this seam at all — for any turn whose last user
+    # content is not a str. The extraction below therefore always lands on
+    # that str; re-guarding here would be an unreachable branch (the
+    # diff-coverage gate refuses exactly that), not defense.
+    last_user = next(
+        (m.get("content") for m in reversed(req.messages) if m.get("role") == "user"), None
+    )
+    batch = [
+        {"role": "user", "content": str(last_user)},
+        {"role": "assistant", "content": turn.text},
+    ]
+    key = extra.get("turn_id")
+    turn_id = key if isinstance(key, str) and key else str(uuid4())
+    # Same Workspace scoping as the admitted path's `_owned_session`: the
+    # session must belong to the Workspace the turn names, or it is refused
+    # (same 404 as list/get). Ownership alone is not enough — without this,
+    # an interview answered in wsA could append into a wsB session's
+    # transcript, a cross-Workspace write no admitted turn can perform.
+    raw_workspace = extra.get("workspace_id")
+    workspace_id = raw_workspace if isinstance(raw_workspace, str) and raw_workspace else None
+    try:
+        conversation_sessions.require_owned(
+            user_id_from_request(request), session_id, workspace_id=workspace_id
+        )
+        await conversation_sessions.append_turn(session_id, batch, turn_id=turn_id)
+    except Exception:
+        logger.warning(
+            "brief transcript append failed for session %s turn %s",
+            session_id,
+            turn_id,
+            exc_info=True,
+        )
+
+
 def _conversation_messages(req: ChatCompletionRequest) -> list[dict]:
     messages = list(req.messages)
     if not any(message.get("role") == "system" for message in messages):
@@ -235,13 +294,64 @@ def _conversation_messages(req: ChatCompletionRequest) -> list[dict]:
 
 async def _admit(req: ChatCompletionRequest, request: Request, messages: list[dict]):
     extra = req.model_extra or {}
-    return await admit_turn(
+    turn = await admit_turn(
         request,
         messages,
         workspace_id=extra.get("workspace_id"),
         session_id=extra.get("session_id"),
         turn_id=extra.get("turn_id"),
     )
+    # Record the session's current Project scope (#2556) once the turn is
+    # admitted. Fail closed: a Project the caller cannot compose leaves the
+    # prior scope untouched (`set_project_scope` returns False) — the same
+    # refusal the composition routes give, so a session can never end up
+    # attached to a Project its owner cannot see. Quick chat and full
+    # conversation both pass through here, so both surfaces record scope in
+    # the same durable session row. The scope set runs only when the caller
+    # named a Workspace the session actually lives in: admission may have
+    # resolved the named Workspace to the caller's default, and scope-setting
+    # must not turn an admitted turn into a 404.
+    raw_project = extra.get("project_id")
+    raw_workspace = extra.get("workspace_id")
+    if (
+        turn.session_id
+        and isinstance(raw_project, str)
+        and raw_project.strip()
+        and isinstance(raw_workspace, str)
+        and raw_workspace.strip()
+        and (await conversation_sessions.get_session_workspace(turn.session_id))
+        == raw_workspace.strip()
+    ):
+        await conversation_sessions.set_project_scope(
+            user_id_from_request(request),
+            turn.session_id,
+            raw_workspace.strip(),
+            raw_project.strip(),
+        )
+    return turn
+
+
+def _turn_project_id(req: ChatCompletionRequest) -> str | None:
+    """The Project this streaming turn was admitted under (#2556).
+
+    Stamped into every frame of the stream, so a client that switches Projects
+    mid-stream can identify — and drop — late frames that belong to the
+    Project just left. The binding is fixed before the stream starts: a
+    switch cannot reattribute the in-flight turn.
+    """
+    extra = req.model_extra or {}
+    raw = extra.get("project_id")
+    if isinstance(raw, str) and raw.strip() and ":" not in raw:
+        return raw.strip()
+    return None
+
+
+def _done_event_data(content: str, run_id: str, project_id: str | None) -> dict[str, Any]:
+    """One final frame's payload, carrying the turn's Project binding."""
+    data: dict[str, Any] = {"type": "done", "content": content, "run_id": run_id}
+    if project_id:
+        data["project_id"] = project_id
+    return data
 
 
 def _model_call(turn: AdmittedTurn, req: ChatCompletionRequest, messages: list[dict]):
@@ -279,6 +389,7 @@ async def complete(req: ChatCompletionRequest, request: Request) -> dict:
         return refusal
     turn = await _interview_turn(req, request)
     if turn is not None:
+        await _persist_brief_exchange(req, request, turn)
         return {
             "choices": [{"message": {"role": "assistant", "content": turn.text}}],
             "brief": turn.payload(),
@@ -317,6 +428,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
 
     turn = await _interview_turn(req, request)
     if turn is not None:
+        await _persist_brief_exchange(req, request, turn)
         return StreamingResponse(
             _brief_events(turn),
             media_type="text/event-stream",
@@ -328,6 +440,7 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
     messages = _conversation_messages(req)
     turn = await _admit(req, request, messages)
     run_id = turn.run.run_id
+    project_binding = _turn_project_id(req)
 
     started = False
 
@@ -338,10 +451,10 @@ async def stream_complete(req: ChatCompletionRequest, request: Request):
             result = await execute_turn(turn, messages, _model_call(turn, req, messages))
             choice = (result.get("choices") or [{}])[0]
             content = (choice.get("message") or {}).get("content") or ""
-            yield f"data: {json.dumps({'type': 'done', 'content': content, 'run_id': run_id})}\n\n"
+            yield f"data: {json.dumps(_done_event_data(content, run_id, project_binding))}\n\n"
         except Exception as exc:
             content = f"Error: {type(exc).__name__}"
-            yield f"data: {json.dumps({'type': 'done', 'content': content, 'run_id': run_id})}\n\n"
+            yield f"data: {json.dumps(_done_event_data(content, run_id, project_binding))}\n\n"
 
     async def on_finished() -> None:
         if not started:

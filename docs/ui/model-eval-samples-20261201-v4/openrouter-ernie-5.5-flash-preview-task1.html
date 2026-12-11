@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>maistro — Fleet run overview</title>
+<style>
+  :root{
+    --bg:#0d1117;
+    --surface:#161b22;
+    --surface-2:#1c2531;
+    --line:#33404f;
+    --ctl-border:#7c8ba0;
+    --text:#e6edf3;
+    --muted:#9aa4b1;
+    /* single accent (interactive emphasis only) */
+    --accent:#58a6ff;
+    /* four fixed actor colours — colour answers "who decided" */
+    --actor-orch:#c9d1d9;
+    --actor-agent:#3fb950;
+    --actor-op:#db61a2;
+    --actor-ext:#d29922;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+
+  *,*::before,*::after{box-sizing:border-box;}
+  html{-webkit-text-size-adjust:100%;}
+  body{
+    margin:0;
+    background:var(--bg);
+    color:var(--text);
+    font-family:var(--sans);
+    font-size:16px;
+    line-height:1.5;
+  }
+  .wrap{width:min(100%,1440px);margin-inline:auto;padding:16px;}
+
+  /* ---------- typography floors: body 16px, metadata >=12px ---------- */
+  h1{font-size:20px;line-height:1.25;margin:0;}
+  h2{font-size:15px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);font-weight:700;margin:0 0 6px;}
+  .sub{font-size:13px;color:var(--muted);margin:2px 0 0;}
+  .meta{font-size:13px;color:var(--muted);}
+  .micro{font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);}
+  .lab{display:inline-block;min-width:104px;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);}
+  .mono{font-family:var(--mono);overflow-wrap:anywhere;}
+
+  a{color:var(--accent);}
+
+  .sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;}
+
+  :focus-visible{outline:3px solid var(--accent);outline-offset:2px;border-radius:6px;}
+
+  /* skip link */
+  .skip{
+    position:absolute;left:12px;top:-60px;z-index:10;
+    display:inline-flex;align-items:center;min-height:44px;padding:0 16px;
+    background:var(--accent);color:#0b1220;font-weight:600;border-radius:10px;text-decoration:none;
+  }
+  .skip:focus{top:12px;}
+
+  /* ---------- top bar ---------- */
+  .topbar{
+    display:flex;flex-wrap:wrap;align-items:center;gap:12px 22px;
+    padding-bottom:14px;border-bottom:1px solid var(--line);
+  }
+  .brand{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:18px;letter-spacing:.02em;}
+  .brand .logo{
+    width:22px;height:22px;border-radius:7px;background:var(--accent);
+    display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;
+  }
+  .brand .logo::before{content:"";width:8px;height:8px;border-radius:50%;background:#0b1220;}
+  .titles{flex:1 1 260px;min-width:0;}
+  .toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;}
+
+  .fld{display:flex;flex-direction:column;gap:6px;font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);}
+  select{
+    min-height:44px;max-width:100%;border:1px solid var(--ctl-border);border-radius:10px;
+    background:var(--surface-2);color:var(--text);padding:0 12px;font-size:15px;font-family:var(--sans);
+  }
+
+  /* ---------- controls (all >=44px block) ---------- */
+  .ctl{
+    display:inline-flex;align-items:center;justify-content:center;
+    min-height:44px;min-width:44px;padding:0 16px;
+    border:1px solid var(--ctl-border);border-radius:10px;
+    background:var(--surface-2);color:var(--text);
+    font-family:var(--sans);font-size:15px;text-decoration:none;cursor:pointer;
+    transition:background .12s ease,border-color .12s ease;
+  }
+  .ctl:hover{background:#243040;border-color:var(--accent);}
+  .ctl-primary{background:var(--accent);border-color:var(--accent);color:#0b1220;font-weight:600;}
+  .ctl-primary:hover{filter:brightness(1.06);}
+
+  .link{
+    display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 10px;
+    color:var(--accent);text-decoration:underline;text-underline-offset:2px;
+    border-radius:8px;font-size:15px;font-family:var(--sans);
+    transition:background .12s ease;
+  }
+  .link:hover{background:rgba(88,166,255,.14);}
+
+  /* ---------- actor key ---------- */
+  .actors{margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);}
+  .legend{display:flex;flex-wrap:wrap;gap:10px 20px;list-style:none;padding:0;margin:10px 0 4px;}
+  .legend li{display:flex;}
+  .actor{display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--text);}
+  .dot{width:11px;height:11px;border-radius:50%;flex:0 0 auto;box-shadow:0 0 0 1px rgba(0,0,0,.45);}
+  .dot-orch{background:var(--actor-orch);}
+  .dot-agent{background:var(--actor-agent);}
+  .dot-op{background:var(--actor-op);}
+  .dot-ext{background:var(--actor-ext);}
+
+  /* ---------- state faces ---------- */
+  .faces{margin:16px 0;}
+  .face-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:12px;}
+  .face{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:14px;}
+  .face .micro{display:block;margin-bottom:10px;}
+  .face .facebody{display:flex;flex-direction:column;gap:12px;align-items:flex-start;}
+  .face .facebody p{margin:0;}
+  .mini{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:6px;}
+  .mini li{font-size:14px;}
+  .skel{height:12px;border-radius:6px;background:var(--surface-2);margin:10px 0;}
+  .skel.s1{width:82%;} .skel.s2{width:58%;} .skel.s3{width:40%;}
+
+  /* ---------- fleet table (data face) ---------- */
+  main{margin:16px 0;}
+  .table-wrap{width:100%;overflow-x:auto;}
+  table{width:100%;border-collapse:collapse;}
+  caption{text-align:left;}
+  thead th{
+    font-size:12px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);
+    text-align:left;font-weight:700;padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:bottom;
+  }
+  tbody th,tbody td{padding:12px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line);overflow-wrap:anywhere;}
+  tbody th{font-weight:400;}
+  tbody tr:hover{background:#12181f;}
+
+  .runid{font-size:14px;color:var(--text);}
+  .wname{font-size:16px;}
+  .wsg{display:flex;flex-direction:column;gap:2px;}
+
+  /* status chip — neutral, colour never encodes status */
+  .chip{
+    display:inline-flex;align-items:center;gap:7px;padding:5px 11px;border-radius:999px;
+    background:var(--surface-2);border:1px solid var(--ctl-border);font-size:13px;color:var(--text);
+  }
+  .chip .ico{font-size:12px;color:var(--muted);}
+  .chip-terminal{background:transparent;}
+  .none{color:var(--muted);font-size:13px;text-decoration:underline dotted;text-underline-offset:3px;}
+
+  .meta-line{display:block;margin-top:6px;font-size:13px;color:var(--muted);}
+
+  /* age */
+  .age{display:inline-flex;align-items:center;gap:6px;font-size:14px;color:var(--text);}
+  .age .ico{color:var(--muted);}
+  .age-strong{font-weight:700;}
+
+  /* nodes + failed-attempt anchor */
+  .nodes{display:flex;flex-direction:column;gap:6px;align-items:flex-start;}
+  .fail .flabel{display:block;font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin-bottom:4px;}
+
+  /* stale read label */
+  .stale{color:var(--muted);font-size:12px;border-left:3px solid var(--ctl-border);padding-left:8px;margin-top:8px;}
+
+  /* why affordance */
+  .why>summary{
+    display:flex;align-items:center;justify-content:space-between;gap:10px;
+    min-height:44px;padding:0 12px;cursor:pointer;list-style:none;
+    border:1px solid var(--ctl-border);border-radius:10px;background:var(--surface-2);
+    font-size:14px;color:var(--text);transition:background .12s ease,border-color .12s ease;
+  }
+  .why>summary::-webkit-details-marker{display:none;}
+  .why>summary::after{content:"\25B8";color:var(--muted);}
+  .why[open]>summary::after{content:"\25BE";}
+  .why>summary:hover{border-color:var(--accent);}
+  .why .panel{margin-top:10px;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-size:14px;}
+  .why .panel p{margin:0 0 8px;}
+  .why .panel .link{margin-top:2px;}
+
+  .foot{margin:20px 0 8px;padding-top:14px;border-top:1px solid var(--line);}
+  .foot p{margin:0;font-size:13px;color:var(--muted);}
+
+  /* ---------- responsive: stack the real table into cards, no h-scroll ---------- */
+  @media (max-width:760px){
+    .wrap{padding:12px;}
+    .table-wrap{overflow:visible;}
+    table, thead, tbody, tr, th, td{display:block;}
+    thead{
+      position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;
+      clip:rect(0 0 0 0);white-space:nowrap;border:0;
+    }
+    tbody tr{
+      border:1px solid var(--line);border-radius:12px;background:var(--surface);
+      padding:6px 14px;margin:0 0 14px;
+    }
+    tbody th, tbody td{border:0;padding:10px 0;}
+    tbody th::before, tbody td::before{
+      content:attr(data-label);display:block;font-size:12px;letter-spacing:.05em;
+      text-transform:uppercase;color:var(--muted);margin-bottom:4px;
+    }
+    tbody th:hover, tbody tr:hover{background:var(--surface);}
+  }
+  @media (max-width:560px){
+    .face-grid{grid-template-columns:1fr;}
+  }
+</style>
+</head>
+<body>
+<a class="skip" href="#fleet">Skip to fleet runs</a>
+
+<div class="wrap">
+
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true"></span>maistro</div>
+    <div class="titles">
+      <h1>Fleet run overview</h1>
+      <p class="sub">Live workflow runs across 3 workspaces · <span class="mono">region=us-east-1</span></p>
+    </div>
+    <div class="toolbar">
+      <label class="fld" for="ws">Workspace
+        <select id="ws" name="ws">
+          <option>All workspaces</option>
+          <option>atlas-core</option>
+          <option>harbor-eu</option>
+          <option>relay-us</option>
+        </select>
+      </label>
+      <button type="button" class="ctl">Refresh</button>
+    </div>
+  </header>
+
+  <section class="actors" aria-labelledby="actors-h">
+    <h2 id="actors-h">Actor key — who decided</h2>
+    <ul class="legend">
+      <li><span class="actor"><span class="dot dot-orch" aria-hidden="true"></span>Orchestrator <span class="meta">· platform</span></span></li>
+      <li><span class="actor"><span class="dot dot-agent" aria-hidden="true"></span>Agent <span class="meta">· AI worker</span></span></li>
+      <li><span class="actor"><span class="dot dot-op" aria-hidden="true"></span>Operator <span class="meta">· human</span></span></li>
+      <li><span class="actor"><span class="dot dot-ext" aria-hidden="true"></span>External <span class="meta">· third-party</span></span></li>
+    </ul>
+    <p class="sub">Colour marks <strong>who decided</strong> the next step. Ages appear on every nonterminal row; every pause and wait cites its blocking node, the deciding actor, and the evidence.</p>
+  </section>
+
+  <section class="faces" aria-labelledby="faces-h">
+    <h2 id="faces-h">Region state faces</h2>
+    <p class="sub">A data region wears exactly one face. Faces are never blended.</p>
+    <div class="face-grid">
+
+      <article class="face">
+        <span class="micro">Face · Data</span>
+        <ul class="mini">
+          <li><span class="mono">a1f4c9</span> running · atlas-core</li>
+          <li><span class="mono">0a9d44</span> completed · atlas-core</li>
+        </ul>
+        <p class="meta" style="margin-top:10px;">Populated region: real rows, verbatim statuses.</p>
+      </article>
+
+      <article class="face" aria-busy="true">
+        <span class="micro">Face · Loading</span>
+        <span class="sr-only">Loading fleet runs…</span>
+        <div class="skel s1"></div>
+        <div class="skel s2"></div>
+        <div class="skel s3"></div>
+        <p class="meta" style="margin-top:10px;">Loading… static skeleton, no motion.</p>
+      </article>
+
+      <article class="face">
+        <span class="micro">Face · Empty</span>
+        <div class="facebody">
+          <p>No runs match this filter.</p>
+          <button type="button" class="ctl">Clear filters</button>
+        </div>
+      </article>
+
+      <article class="face">
+        <span class="micro">Face · Error</span>
+        <div class="facebody">
+          <p>Couldn’t load runs — upstream <span class="mono">GET /v1/runs</span> returned HTTP 503.</p>
+          <button type="button" class="ctl ctl-primary">Retry</button>
+        </div>
+      </article>
+
+    </div>
+  </section>
+
+  <main id="fleet" aria-labelledby="fleet-h">
+    <h2 id="fleet-h">Fleet runs</h2>
+    <p class="sub">Data face · <span class="mono">128</span> runs · updated just now · age = time since last transition</p>
+
+    <div class="table-wrap">
+      <table>
+        <caption class="sr-only">Workflow runs across workspaces with status, age, node progress and why panels</caption>
+        <thead>
+          <tr>
+            <th scope="col" role="columnheader">Run</th>
+            <th scope="col" role="columnheader">Workspace · goal</th>
+            <th scope="col" role="columnheader">Status</th>
+            <th scope="col" role="columnheader">Age · since last transition</th>
+            <th scope="col" role="columnheader">Nodes</th>
+            <th scope="col" role="columnheader">Why</th>
+          </tr>
+        </thead>
+        <tbody>
+
+          <!-- running + failed-attempt anchor + stale read (labelled, not hidden) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">a1f4c9</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">atlas-core</span>
+                <a class="link" href="/goals/reconcile-inventory"><span class="mono">goal=reconcile-inventory</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="chip"><span class="ico" aria-hidden="true"></span>running</span>
+              <span class="stale">▲ Run evidence may be stale — last heartbeat 20m ago; current node count unverified.</span>
+            </td>
+            <td role="cell" data-label="Age · since last transition">
+              <span class="age"><span class="ico" aria-hidden="true">⏱</span><time datetime="PT20M">20m</time></span>
+            </td>
+            <td role="cell" data-label="Nodes">
+              <div class="nodes">
+                <div><span class="mono">7/12</span> nodes done</div>
+                <div class="fail">
+                  <span class="flabel">Failed attempt</span>
+                  <span class="actor"><span class="dot dot-ext" aria-hidden="true"></span>External</span>
+                  <span class="mono">price-sync@acme</span> failed <span class="mono">attempt=2 retry=1</span>
+                  <br><a class="link" href="/runs/a1f4c9/attempts/2">attempt evidence ↗</a>
+                </div>
+              </div>
+            </td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- waiting + why (Operator decides) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">b72e01</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">atlas-core</span>
+                <a class="link" href="/goals/deploy-checkout"><span class="mono">goal=deploy-checkout</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status"><span class="chip"><span class="ico" aria-hidden="true"></span>waiting</span></td>
+            <td role="cell" data-label="Age · since last transition">
+              <span class="age age-strong"><span class="ico" aria-hidden="true">⏱</span><time datetime="PT18M">18m</time></span>
+            </td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why">
+              <details class="why">
+                <summary>Why it’s waiting</summary>
+                <div class="panel">
+                  <p><span class="lab">Blocked node</span><span class="mono">checkout-approval</span> <span class="meta">(approval gate)</span></p>
+                  <p><span class="lab">Next decides</span><span class="actor"><span class="dot dot-op" aria-hidden="true"></span>Operator · Maya Chen — approve or deny rollout</span></p>
+                  <a class="link" href="/runs/b72e01/evidence/CR-4821"><span class="mono">CR-4821</span> · view evidence ↗</a>
+                </div>
+              </details>
+            </td>
+          </tr>
+
+          <!-- paused + why (External decides) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">c93d55</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">harbor-eu</span>
+                <a class="link" href="/goals/fraud-screen"><span class="mono">goal=fraud-screen</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status"><span class="chip"><span class="ico" aria-hidden="true"></span>paused</span></td>
+            <td role="cell" data-label="Age · since last transition">
+              <span class="age age-strong"><span class="ico" aria-hidden="true">⏱</span><time datetime="PT2H4M">2h 04m</time></span>
+            </td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why">
+              <details class="why">
+                <summary>Why it’s paused</summary>
+                <div class="panel">
+                  <p><span class="lab">Blocked node</span><span class="mono">kyc-verify</span></p>
+                  <p><span class="lab">Next decides</span><span class="actor"><span class="dot dot-ext" aria-hidden="true"></span>External · Northbank KYC provider (async callback pending)</span></p>
+                  <a class="link" href="/runs/c93d55/evidence/NKB-77213"><span class="mono">NKB-77213</span> · view evidence ↗</a>
+                </div>
+              </details>
+            </td>
+          </tr>
+
+          <!-- queued (Orchestrator) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">d14a7b</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">harbor-eu</span>
+                <a class="link" href="/goals/settle-ledger"><span class="mono">goal=settle-ledger</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="chip"><span class="ico" aria-hidden="true"></span>queued</span>
+              <span class="meta-line"><span class="actor"><span class="dot dot-orch" aria-hidden="true"></span>Orchestrator</span> · awaiting node slot</span>
+            </td>
+            <td role="cell" data-label="Age · since last transition">
+              <span class="age"><span class="ico" aria-hidden="true">⏱</span><time datetime="PT45S">45s</time></span>
+            </td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- created (Orchestrator) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">e08b3f</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">relay-us</span>
+                <a class="link" href="/goals/index-docs"><span class="mono">goal=index-docs</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="chip"><span class="ico" aria-hidden="true"></span>created</span>
+              <span class="meta-line"><span class="actor"><span class="dot dot-orch" aria-hidden="true"></span>Orchestrator</span> · not yet scheduled</span>
+            </td>
+            <td role="cell" data-label="Age · since last transition">
+              <span class="age"><span class="ico" aria-hidden="true">⏱</span><time datetime="PT8S">8s</time></span>
+            </td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- completed (terminal) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">0a9d44</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">atlas-core</span>
+                <a class="link" href="/goals/night-recon"><span class="mono">goal=night-recon</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status"><span class="chip chip-terminal"><span class="ico" aria-hidden="true">✓</span>completed</span></td>
+            <td role="cell" data-label="Age · since last transition"><span class="meta">—</span></td>
+            <td role="cell" data-label="Nodes"><span class="mono">12/12</span> nodes done</td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- failed (terminal) + failed-attempt anchor (Agent) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">1b6e90</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">harbor-eu</span>
+                <a class="link" href="/goals/card-auth"><span class="mono">goal=card-auth</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status"><span class="chip chip-terminal"><span class="ico" aria-hidden="true">✕</span>failed</span></td>
+            <td role="cell" data-label="Age · since last transition"><span class="meta">—</span></td>
+            <td role="cell" data-label="Nodes">
+              <div class="fail">
+                <span class="flabel">Failed at</span>
+                <span class="actor"><span class="dot dot-agent" aria-hidden="true"></span>Agent</span>
+                <span class="mono">review@kb</span> failed <span class="mono">attempt=3 retry=0</span> — invalid schema, retries exhausted
+                <br><a class="link" href="/runs/1b6e90/attempts/3">attempt evidence ↗</a>
+              </div>
+            </td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- cancelled (terminal, Operator) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">2c7f18</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">relay-us</span>
+                <a class="link" href="/goals/purge-cache"><span class="mono">goal=purge-cache</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="chip chip-terminal"><span class="ico" aria-hidden="true">⊘</span>cancelled</span>
+              <span class="meta-line"><span class="actor"><span class="dot dot-op" aria-hidden="true"></span>Operator · Ravi</span> at node <span class="mono">manual-confirm</span></span>
+            </td>
+            <td role="cell" data-label="Age · since last transition"><span class="meta">—</span></td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- timed_out (terminal, Orchestrator watchdog) -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">3d80a6</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">atlas-core</span>
+                <a class="link" href="/goals/bulk-migrate"><span class="mono">goal=bulk-migrate</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="chip chip-terminal"><span class="ico" aria-hidden="true">◷</span>timed_out</span>
+              <span class="meta-line">exceeded <span class="mono">budget=30m</span> · killed by <span class="actor"><span class="dot dot-orch" aria-hidden="true"></span>Orchestrator</span> watchdog</span>
+            </td>
+            <td role="cell" data-label="Age · since last transition"><span class="meta">—</span></td>
+            <td role="cell" data-label="Nodes"><span class="mono">6/20</span> nodes done when killed</td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+          <!-- missing / unknown status — never inferred -->
+          <tr>
+            <th scope="row" role="rowheader" data-label="Run"><span class="mono runid">4e91b2</span></th>
+            <td role="cell" data-label="Workspace · goal">
+              <div class="wsg">
+                <span class="wname">harbor-eu</span>
+                <a class="link" href="/goals/reindex-search"><span class="mono">goal=reindex-search</span></a>
+              </div>
+            </td>
+            <td role="cell" data-label="Status">
+              <span class="none">Status not recorded</span>
+              <span class="meta-line">no status field returned by the run record</span>
+            </td>
+            <td role="cell" data-label="Age · since last transition"><span class="meta">—</span></td>
+            <td role="cell" data-label="Nodes"><span class="meta">—</span></td>
+            <td role="cell" data-label="Why"><span class="meta">—</span></td>
+          </tr>
+
+        </tbody>
+      </table>
+    </div>
+
+    <footer class="foot">
+      <p>Statuses are shown verbatim from run records — never derived or inferred client-side. A missing or unknown status reads “Status not recorded”. Ages are time since the last recorded transition and appear on every nonterminal row (especially waits and pauses). Rows flagged “Run evidence may be stale” are labelled, not corrected or hidden. Colour marks who decided the next step (see the actor key). The “why” affordance on every paused or waiting run cites the blocking node, the deciding actor, and its evidence.</p>
+    </footer>
+  </main>
+
+</div>
+</body>
+</html>

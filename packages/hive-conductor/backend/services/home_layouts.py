@@ -7,6 +7,28 @@ or design surface that its canonical service already owns. Pinning changes
 presentation only; saving a layout never copies or forks the referenced
 resource, and two regions (or two surfaces) may reference the same resource.
 
+#2554 generalizes this service into the **shared persistent adaptive
+composition runtime** for Home *and* Projects. The generalization keeps one
+durable store, one lock, one revision contract and one authority split:
+
+- A region may name the first-party ``module@version`` it renders (resolved
+  against ``services.composition_modules``), the representation it wants, and
+  a typed, closed configuration. Kind-only payloads keep working: they
+  resolve to the kind's default module at write time, so legacy rows and
+  legacy clients render without migration and every newly written row is
+  self-describing.
+- A ``CompositionScope`` keys a composition to its canonical host: the
+  Workspace-wide Home, or one canonical Project (#38's scope tree). Project
+  compositions live beside Home in this same store under their own durable
+  keys — no parallel authoritative store, no per-principal copy. Composition
+  is host-shared by contract: personal-vs-shared layout ownership is #2551's
+  undecided call, and until it lands the runtime does not invent a second,
+  principal-keyed composition authority.
+- The granular controls (add / configure / move / resize / remove / pin /
+  adaptive compose) are all revisions-checked writes through the same lock
+  and the same read-back discipline as a full-layout save, so two editors
+  conflict loudly instead of silently overwriting.
+
 This module holds the durable half of that contract, keyed by the canonical
 Workspace ID — not the principal, which is what `services/dashboard_layouts.py`
 keys the per-principal dashboard on. The properties it exists to hold are the
@@ -38,12 +60,15 @@ import json
 import logging
 import re
 import threading
+import uuid
 from datetime import UTC, datetime
+from itertools import count
 from typing import Any, Literal
 
 import stores
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from services import composition_modules
 from services.dashboard_layouts import (
     LayoutConflictError,
     LayoutPersistenceError,
@@ -91,12 +116,23 @@ RESOURCE_TYPES: frozenset[str] = frozenset(
     {"goal", "backlog_item", "run", "chat_session", "design_surface", "attention_item", "none"}
 )
 
+#: The resize vocabulary. A size is a relative width in the responsive grid
+#: ("1" = one cell, "2" = two cells wide); the closed set keeps a layout from
+#: carrying a size no renderer knows how to honor.
+REGION_SIZES: tuple[str, ...] = ("1", "2")
+
+#: Typed widget-instance ids minted by the runtime (`add_region`). An instance
+#: id is a presentation identity and never a resource identity: the minted
+#: shape keeps the two visually distinct in every durable row and log line.
+INSTANCE_ID_PREFIX = "wi-"
+
 #: Presentation instances are cheap and bounded. A layout that needs more
 #: regions than this is not a layout, it is a data set; refuse rather than
 #: store an unbounded array under one workspace key.
 MAX_REGIONS = 48
 
 _REGION_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+_MODULE_ID = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 _RESOURCE_ID = re.compile(r"^.{1,256}$", re.DOTALL)
 
 
@@ -138,6 +174,28 @@ class HomeRegion(BaseModel):
     #: space ("this lens fills the focal-range gap you planned"); a pinned
     #: region's reason is the user's, and is never rewritten by a compose.
     reason: str | None = None
+    #: The first-party module this instance renders, resolved against
+    #: `services.composition_modules`. `None` on a stored row means the row
+    #: was written before modules existed (#1048 shape): it still loads and
+    #: renders by kind, and the next write resolves and persists the identity.
+    #: Both hosts (#1048 Home, #2554/#2556 Project) store this one vocabulary:
+    #: the module registry is the authority, not a per-host manifest.
+    module: str | None = None
+    module_version: str | None = None
+    #: Which of the module's hosted representations to render. `None` on a
+    #: stored legacy row; resolved to the module default on the next write.
+    representation: str | None = None
+    #: The instance's own configuration, validated against the module's
+    #: typed, closed schema on every write. Two instances of one module keep
+    #: two configs; a config never names a destination — display only.
+    config: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("config")
+    @classmethod
+    def _shape_config(cls, value: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(value, dict):
+            raise ValueError("config must be an object")
+        return value
 
     @field_validator("id")
     @classmethod
@@ -162,6 +220,15 @@ class HomeRegion(BaseModel):
             raise ValueError("resource_id must be 1-256 characters")
         return value
 
+    @field_validator("module")
+    @classmethod
+    def _shape_module(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not _MODULE_ID.fullmatch(value):
+            raise ValueError(f"module {value!r} is not a module id")
+        return value
+
     @field_validator("reason")
     @classmethod
     def _shape_reason(cls, value: str | None) -> str | None:
@@ -169,6 +236,15 @@ class HomeRegion(BaseModel):
             return None
         value = value.strip()
         return value[:512] if value else None
+
+    @field_validator("size")
+    @classmethod
+    def _shape_size(cls, value: str) -> str:
+        if value not in REGION_SIZES:
+            raise ValueError(
+                f"size {value!r} is not a known size; known sizes: {', '.join(REGION_SIZES)}"
+            )
+        return value
 
 
 class HomeLayout(BaseModel):
@@ -196,7 +272,7 @@ class HomeLayout(BaseModel):
 
 
 class HomeLayoutRecord(BaseModel):
-    """What is stored for one Workspace. Same envelope as the dashboard's."""
+    """What is stored for one composition host. Same envelope as the dashboard's."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -204,6 +280,44 @@ class HomeLayoutRecord(BaseModel):
     revision: int = 0
     updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     layout: HomeLayout = Field(default_factory=HomeLayout)
+
+
+class CompositionScope(BaseModel):
+    """Which canonical host a composition belongs to (#2554).
+
+    `home` is the Workspace-wide surface (#1048) and keys the durable row
+    exactly as it always has — the bare Workspace id — so rows written before
+    this generalization keep loading with no migration. `project` is one
+    canonical Project (#38's scope tree) inside that Workspace, keyed in its
+    own namespace. Either way the composition is *host-shared*: every member
+    of the host sees and (role permitting) edits the one composition. A
+    per-principal layout ownership is #2551's call, not this runtime's —
+    until that contract lands there is deliberately no principal dimension
+    here to keep two competing authorities from appearing.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: Literal["home", "project"]
+    workspace_id: str
+    project_id: str | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> CompositionScope:
+        if not self.workspace_id.strip():
+            raise ValueError("workspace_id must be a non-empty canonical id")
+        if self.host == "project":
+            if not (self.project_id or "").strip():
+                raise ValueError("a project composition names its canonical project")
+        elif self.project_id is not None:
+            raise ValueError("the home host is workspace-scoped: project_id must be omitted")
+        return self
+
+    def durable_key(self) -> str:
+        """The one durable row this scope reads and writes."""
+        if self.host == "home":
+            return self.workspace_id
+        return f"project:{self.workspace_id}:{self.project_id}"
 
 
 #: Serializes read-modify-write, exactly like the dashboard's lock: the
@@ -228,6 +342,90 @@ layout_store: JsonStore = stores.register_json_store(JsonStore(STORE_NAME))
 
 def _store() -> Any:
     return layout_store
+
+
+def _mint_instance_id(module_id: str) -> str:
+    """A fresh typed widget-instance id: `wi-<module>-<random>`.
+
+    Random on purpose: the id is a presentation identity the runtime mints,
+    never derived from the bound resource (a resource may be shown by two
+    instances at once and may later be deleted without either id meaning
+    anything about the other).
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", module_id.lower()).strip("-")
+    return f"{INSTANCE_ID_PREFIX}{slug}-{uuid.uuid4().hex[:12]}"
+
+
+def _resolve_regions(regions: list[HomeRegion]) -> list[HomeRegion]:
+    """Resolve every region's module identity, or refuse the write.
+
+    One resolution pass for every write path. For each region:
+
+    - resolve the module — the named one, else the kind's default (the legacy
+      shape, resolved lazily and then persisted so the row becomes
+      self-describing);
+    - refuse an unknown module, an unknown version, or an unsupported
+      representation (fail closed — `ModuleUnavailable` becomes a
+      `LayoutError`, so every door answers 422, never a 500);
+    - refuse a module whose kind differs from the region's (a goal card does
+      not masquerade in the chat section) and a binding outside the module's
+      closed resource-type set;
+    - validate the config against the module's typed schema and store the
+      normalized result (defaults filled, nothing unknown).
+    """
+    resolved: list[HomeRegion] = []
+    for region in regions:
+        try:
+            if region.module is None:
+                spec = composition_modules.default_module_for_kind(region.kind)
+            else:
+                spec = composition_modules.resolve(region.module, version=region.module_version)
+                if spec.kind != region.kind:
+                    raise LayoutError(
+                        f"module {spec.module_id!r} projects kind {spec.kind!r}, "
+                        f"not the region's kind {region.kind!r}"
+                    )
+            representation = composition_modules.resolve_representation(spec, region.representation)
+            composition_modules.validate_binding(spec, region.resource_type, region.resource_id)
+            config = composition_modules.validate_config(spec, region.config)
+        except (
+            composition_modules.ModuleUnavailable,
+            composition_modules.ConfigInvalid,
+        ) as exc:
+            # The module table's refusals join the layout's own vocabulary so
+            # every door — route, Agent tool, direct service call — answers
+            # the same 422-shaped error for the same reason.
+            raise LayoutError(str(exc)) from exc
+        resolved.append(
+            region.model_copy(
+                update={
+                    "module": spec.module_id,
+                    "module_version": spec.version,
+                    "representation": representation,
+                    "config": config,
+                }
+            )
+        )
+    return resolved
+
+
+def _normalize_positions(regions: list[HomeRegion]) -> list[HomeRegion]:
+    """Re-rank positions to a dense 0..n-1 ordinal, preserving visual order.
+
+    Order is (position, id) — the same sort `HomeLayout` already applies — so
+    re-ranking never reorders anything; it only closes the gaps that add and
+    remove leave behind, which is what makes `move_region`'s ordinal insert
+    and "reorder" the same operation.
+    """
+    ordered = sorted(regions, key=lambda r: (r.position, r.id))
+    return [region.model_copy(update={"position": index}) for index, region in enumerate(ordered)]
+
+
+def _resolved_layout(layout: HomeLayout) -> HomeLayout:
+    """The stored form of a submitted layout: pairs checked, identity resolved,
+    positions dense."""
+    _validate_resource_pairs(layout.regions)
+    return HomeLayout(regions=_normalize_positions(_resolve_regions(layout.regions)))
 
 
 def _empty() -> HomeLayoutRecord:
@@ -259,6 +457,20 @@ def default_layout() -> HomeLayout:
     )
 
 
+def default_layout_for(scope: CompositionScope) -> HomeLayout:
+    """The composition a host that never saved starts from.
+
+    Home is the Workspace-wide surface, so its default is product-defined.
+    A Project tab is composed for it — by the user or by the Agent — from the
+    one module registry, so an untouched Project starts empty rather than
+    inheriting Home's default regions. Both hosts read the same durable rows
+    and the same default rule; only the host's empty state differs.
+    """
+    if scope.host == "project":
+        return HomeLayout(regions=[])
+    return default_layout()
+
+
 def load(workspace_id: str) -> HomeLayoutRecord:
     """This Workspace's stored record, or an empty one if it never saved."""
     raw = _store().get(workspace_id)
@@ -280,6 +492,25 @@ def effective(workspace_id: str) -> HomeLayoutRecord:
     if record.revision:
         return record
     return record.model_copy(update={"layout": default_layout()})
+
+
+def _validate_module_kinds(regions: list[HomeRegion]) -> None:
+    """The module registry (#2552) governs which compositions may be stored.
+
+    A region kind must map to a registered first-party module representation,
+    that module must be currently available (release/optional-module gate and
+    dependencies), and the region's resource reference must be of a type that
+    representation binds. The catalog refuses ungoverned kinds and
+    unavailable modules for the user route and the Agent tool alike — this
+    function is the one seam both doors share. Refusals surface as
+    `LayoutError` (the route's 422), never as a bare registry exception.
+    """
+    from services import module_registry
+
+    try:
+        module_registry.default_registry().validate_regions(regions)
+    except module_registry.ModuleRegistryError as exc:
+        raise LayoutError(f"the module registry refused this composition: {exc}") from exc
 
 
 def _validate_resource_pairs(regions: list[HomeRegion]) -> None:
@@ -360,7 +591,8 @@ def save_layout(
     `expected_revision` absent means last-write-wins, exactly the dashboard's
     contract, so both surfaces behave the same way under two editors.
     """
-    _validate_resource_pairs(layout.regions)
+    resolved = _resolved_layout(layout)
+    _validate_module_kinds(layout.regions)
     with _save_lock:
         stored = load(workspace_id)
         if expected_revision is not None and expected_revision != stored.revision:
@@ -369,7 +601,7 @@ def save_layout(
             schema_version=SCHEMA_VERSION,
             revision=stored.revision + 1,
             updated_at=datetime.now(UTC),
-            layout=layout,
+            layout=resolved,
         )
         _write(workspace_id, written)
         return _read_back(workspace_id, written)
@@ -382,6 +614,84 @@ def set_region_pinned(
     pinned: bool,
     expected_revision: int | None = None,
 ) -> HomeLayoutRecord:
+    """The Home host's pin control — see `set_region_pinned_scope`."""
+    return set_region_pinned_scope(
+        CompositionScope(host="home", workspace_id=workspace_id),
+        region_id,
+        pinned=pinned,
+        expected_revision=expected_revision,
+    )
+
+
+def compose_adaptive(
+    workspace_id: str,
+    adaptive_regions: list[HomeRegion],
+    *,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """The Home host's Agent path — see `compose_adaptive_scope`."""
+    return compose_adaptive_scope(
+        CompositionScope(host="home", workspace_id=workspace_id),
+        adaptive_regions,
+        expected_revision=expected_revision,
+    )
+
+
+def _visible_for_write(scope: CompositionScope) -> HomeLayoutRecord:
+    """What the caller is looking at, as the base a write applies to.
+
+    A host that never saved shows its default composition, so a first pin or
+    a first add persists the layout the user can see — not an empty one that
+    would silently drop the rest. Home starts from its product default;
+    a Project starts empty.
+    """
+    stored = load(scope.durable_key())
+    if stored.revision:
+        return stored
+    return stored.model_copy(update={"layout": default_layout_for(scope)})
+
+
+def _conflict_check(stored: HomeLayoutRecord, expected_revision: int | None) -> None:
+    if expected_revision is not None and expected_revision != stored.revision:
+        raise LayoutConflictError(expected_revision, stored)
+
+
+# ---------------------------------------------------------------------------
+# The shared runtime's scope-keyed operations (#2554)
+# ---------------------------------------------------------------------------
+
+
+def load_scope(scope: CompositionScope) -> HomeLayoutRecord:
+    """This host's stored record, or an empty one if it never saved."""
+    return load(scope.durable_key())
+
+
+def effective_scope(scope: CompositionScope) -> HomeLayoutRecord:
+    """What the host renders: the stored record, else its host default."""
+    record = load(scope.durable_key())
+    if record.revision:
+        return record
+    return record.model_copy(update={"layout": default_layout_for(scope)})
+
+
+def save_composition(
+    scope: CompositionScope,
+    layout: HomeLayout,
+    *,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Store a host's full layout — the same user authority `save_layout` is,
+    addressed by scope."""
+    return save_layout(scope.durable_key(), layout, expected_revision=expected_revision)
+
+
+def set_region_pinned_scope(
+    scope: CompositionScope,
+    region_id: str,
+    *,
+    pinned: bool,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
     """Pin or unpin one region — the smallest user-authority operation.
 
     One operation, one door: the route, the Agent tool and any future client
@@ -389,29 +699,247 @@ def set_region_pinned(
     enforced (and tested) once. The region must already exist in the stored
     or default layout: pinning is not creation.
     """
+    scope_key = scope.durable_key()
     with _save_lock:
-        stored = load(workspace_id)
-        if stored.revision == 0:
-            # Pinning into a Workspace that never saved persists the default
-            # composition with the one pin applied — the layout the user is
-            # looking at, not an empty one that would silently drop the rest.
-            stored = stored.model_copy(update={"layout": default_layout()})
-        if expected_revision is not None and expected_revision != stored.revision:
-            raise LayoutConflictError(expected_revision, stored)
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
         regions = [r.model_copy() for r in stored.layout.regions]
         target = next((r for r in regions if r.id == region_id), None)
         if target is None:
             raise LayoutError(f"no region {region_id!r} in the layout")
         target.pinned = pinned
         return save_layout(
-            workspace_id,
+            scope_key,
             HomeLayout(regions=regions),
             expected_revision=stored.revision,
         )
 
 
-def compose_adaptive(
-    workspace_id: str,
+def add_region(
+    scope: CompositionScope,
+    *,
+    module: str,
+    representation: str | None = None,
+    config: dict[str, Any] | None = None,
+    resource_type: str = "none",
+    resource_id: str | None = None,
+    pinned: bool = False,
+    position: int | None = None,
+    reason: str | None = None,
+    instance_id: str | None = None,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Add one widget instance to a host's composition — the runtime's add control.
+
+    The instance id is minted (`wi-<module>-<random>`) unless the caller
+    supplies one, so instance ids are typed and never derived from the bound
+    resource. Everything about the module is resolved here — version,
+    representation, config — so what lands in the store is what every later
+    reader (renderer, Agent tool, API) sees, with no re-resolution drift.
+    Position `None` appends; a position past the end is refused rather than
+    silently clamped.
+    """
+    spec: composition_modules.ModuleSpec
+    chosen_representation: str
+    normalized_config: dict[str, Any]
+    try:
+        spec = composition_modules.resolve(module)
+        chosen_representation = composition_modules.resolve_representation(spec, representation)
+        normalized_config = composition_modules.validate_config(spec, config)
+        composition_modules.validate_binding(spec, resource_type, resource_id)
+    except (
+        composition_modules.ModuleUnavailable,
+        composition_modules.ConfigInvalid,
+    ) as exc:
+        raise LayoutError(str(exc)) from exc
+    scope_key = scope.durable_key()
+    region = HomeRegion(
+        id=instance_id or _mint_instance_id(spec.module_id),
+        kind=spec.kind,
+        pinned=pinned,
+        resource_type=resource_type,
+        resource_id=resource_id,
+        position=0,
+        size="1",
+        reason=reason,
+        module=spec.module_id,
+        module_version=spec.version,
+        representation=chosen_representation,
+        config=normalized_config,
+    )
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
+        regions = [r.model_copy() for r in stored.layout.regions]
+        # Capacity is an ordinary refusal, not a crash: check here, before the
+        # one added instance would push the layout past `MAX_REGIONS`, so the
+        # add routes answer the existing 422 contract (`LayoutError`) instead
+        # of leaking the model validator's ValidationError as a 500.
+        if len(regions) >= MAX_REGIONS:
+            raise LayoutError(
+                f"the composition holds at most {MAX_REGIONS} regions; remove one first"
+            )
+        if region.id in {r.id for r in regions}:
+            raise LayoutError(f"duplicate region id {region.id!r}")
+        if position is None:
+            region.position = len(regions)
+            regions.append(region)
+        else:
+            if position < 0 or position > len(regions):
+                raise LayoutError(f"position {position} is outside the layout (0..{len(regions)})")
+            # An in-range position is an insert index: the instance takes that
+            # ordinal and the later instances shift down one.
+            regions.insert(position, region)
+        # Re-rank by list order so the stored dense ordinal matches the
+        # insert semantics: save_layout re-sorts by (position, id), so stale
+        # positions on the untouched regions would reorder the insert away.
+        regions = [r.model_copy(update={"position": i}) for i, r in enumerate(regions)]
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=regions),
+            expected_revision=stored.revision,
+        )
+
+
+def configure_region(
+    scope: CompositionScope,
+    region_id: str,
+    *,
+    config: dict[str, Any],
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Replace one instance's configuration — the runtime's configure control.
+
+    The config is validated against the instance's own module. A legacy row
+    without stored module identity resolves to its kind's default first, so
+    configuring it persists that identity too. This is a *user* door: nothing
+    restricts which region may be configured here, because the Agent's only
+    write path is `compose_adaptive_scope`, which can never touch a pinned
+    instance at all.
+    """
+    scope_key = scope.durable_key()
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
+        regions = [r.model_copy() for r in stored.layout.regions]
+        target = next((r for r in regions if r.id == region_id), None)
+        if target is None:
+            raise LayoutError(f"no region {region_id!r} in the layout")
+        try:
+            if target.module is None:
+                spec = composition_modules.default_module_for_kind(target.kind)
+            else:
+                spec = composition_modules.resolve(target.module, version=target.module_version)
+            normalized = composition_modules.validate_config(spec, config)
+        except (
+            composition_modules.ModuleUnavailable,
+            composition_modules.ConfigInvalid,
+        ) as exc:
+            raise LayoutError(str(exc)) from exc
+        target.config = normalized
+        target.module = spec.module_id
+        target.module_version = spec.version
+        target.representation = composition_modules.resolve_representation(
+            spec, target.representation
+        )
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=regions),
+            expected_revision=stored.revision,
+        )
+
+
+def move_region(
+    scope: CompositionScope,
+    region_id: str,
+    *,
+    position: int,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Move (reorder) one instance to a new ordinal position.
+
+    Positions are a dense ordinal, so "move" is insert-at-index and
+    "reorder" is a sequence of moves — one operation, not two. Pinned and
+    unpinned alike may be moved by the *user*; the Agent has no door here
+    (its compose path cannot rewrite pinned instances, and its unpinned
+    payload fills only the slots the pinned ones leave free, never instead
+    of them).
+    """
+    scope_key = scope.durable_key()
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
+        regions = [r.model_copy() for r in stored.layout.regions]
+        index = next((i for i, r in enumerate(regions) if r.id == region_id), None)
+        if index is None:
+            raise LayoutError(f"no region {region_id!r} in the layout")
+        if position < 0 or position >= len(regions):
+            raise LayoutError(f"position {position} is outside the layout (0..{len(regions) - 1})")
+        target = regions.pop(index)
+        regions.insert(position, target)
+        # Re-rank by list order (see `add_region`): the save re-sorts by
+        # (position, id), so the moved list must carry fresh dense positions.
+        regions = [r.model_copy(update={"position": i}) for i, r in enumerate(regions)]
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=regions),
+            expected_revision=stored.revision,
+        )
+
+
+def resize_region(
+    scope: CompositionScope,
+    region_id: str,
+    *,
+    size: str,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Resize one instance within the responsive grid's closed size set."""
+    scope_key = scope.durable_key()
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
+        regions = [r.model_copy() for r in stored.layout.regions]
+        target = next((r for r in regions if r.id == region_id), None)
+        if target is None:
+            raise LayoutError(f"no region {region_id!r} in the layout")
+        if size not in REGION_SIZES:
+            raise LayoutError(
+                f"size {size!r} is not a known size; known sizes: {', '.join(REGION_SIZES)}"
+            )
+        target.size = size
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=regions),
+            expected_revision=stored.revision,
+        )
+
+
+def remove_region(
+    scope: CompositionScope,
+    region_id: str,
+    *,
+    expected_revision: int | None = None,
+) -> HomeLayoutRecord:
+    """Remove one instance from the composition. The bound canonical resource
+    is untouched: removal drops a presentation instance, never a domain row."""
+    scope_key = scope.durable_key()
+    with _save_lock:
+        stored = _visible_for_write(scope)
+        _conflict_check(stored, expected_revision)
+        regions = [r.model_copy() for r in stored.layout.regions]
+        remaining = [r for r in regions if r.id != region_id]
+        if len(remaining) == len(regions):
+            raise LayoutError(f"no region {region_id!r} in the layout")
+        return save_layout(
+            scope_key,
+            HomeLayout(regions=remaining),
+            expected_revision=stored.revision,
+        )
+
+
+def compose_adaptive_scope(
+    scope: CompositionScope,
     adaptive_regions: list[HomeRegion],
     *,
     expected_revision: int | None = None,
@@ -421,18 +949,21 @@ def compose_adaptive(
     This is the *Agent* authority, and its whole boundary in one function: the
     payload may only contain unpinned regions, and the stored pinned regions
     must survive the compose exactly as they are — same id, kind, pin state,
-    resource reference, position, size and reason. Anything else raises
-    `PinnedRegionWriteError` and changes nothing. A user who pinned 100% of
-    Home therefore cannot have their layout rewritten by the Agent no matter
-    what the Agent's model decided, and the Agent never needs browser/UI
-    automation to fill its share: this function is the whole mechanism.
+    resource reference, position, size, config and reason. Anything else
+    raises `PinnedRegionWriteError` and changes nothing. A user who pinned
+    100% of the host therefore cannot have their layout rewritten by the
+    Agent no matter what the Agent's model decided, and the Agent never needs
+    browser/UI automation to fill its share: this function is the whole
+    mechanism. The payload is module-resolved before the pinned-space check,
+    so an unknown module is refused the same way a pinned overwrite is: an
+    invalid compose must not half-apply.
 
     Unpinned regions absent from the payload are dropped: the Agent owns the
     unpinned space's *composition*, including what it removes. The unpinned
     space itself is whatever the user left unpinned — a layout with no
-    unpinned region (pin 100%, or an explicitly emptied Home) leaves the Agent
-    nothing to compose, and a non-empty payload for one is refused rather
-    than grown into the user's fixed layout.
+    unpinned region (pin 100%, or an explicitly emptied host) leaves the
+    Agent nothing to compose, and a non-empty payload for one is refused
+    rather than grown into the user's fixed layout.
     """
     for region in adaptive_regions:
         if region.pinned:
@@ -440,31 +971,45 @@ def compose_adaptive(
                 f"region {region.id!r} is pinned: the Agent composes only unpinned space"
             )
     _validate_resource_pairs(adaptive_regions)
+    _validate_module_kinds(adaptive_regions)
+    resolved = _resolve_regions(adaptive_regions)
+    scope_key = scope.durable_key()
     with _save_lock:
-        stored = load(workspace_id)
+        stored = load(scope_key)
         if expected_revision is not None and expected_revision != stored.revision:
             raise LayoutConflictError(expected_revision, stored)
-        # What the user is actually looking at: a never-saved Workspace shows
+        # What the user is actually looking at: a never-saved host shows
         # the default composition, so that is the space being composed.
-        visible = stored.layout if stored.revision else default_layout()
-        if not any(not r.pinned for r in visible.regions) and adaptive_regions:
+        visible = stored.layout if stored.revision else default_layout_for(scope)
+        if stored.revision and not any(not r.pinned for r in visible.regions) and adaptive_regions:
             raise PinnedRegionWriteError(
-                "the user left no unpinned space: every region of Home is pinned "
-                "or explicitly empty, so there is nothing for the Agent to compose"
+                "the user left no unpinned space: every region of the composition is "
+                "pinned or explicitly empty, so there is nothing for the Agent to compose"
             )
         pinned = [r for r in visible.regions if r.pinned]
         pinned_ids = {r.id for r in pinned}
-        overlap = pinned_ids & {r.id for r in adaptive_regions}
+        overlap = pinned_ids & {r.id for r in resolved}
         if overlap:
             raise PinnedRegionWriteError(
                 f"the compose payload rewrites pinned region(s) {sorted(overlap)}"
             )
-        layout = HomeLayout(regions=[*pinned, *adaptive_regions])
+        # Pinned positions survive byte-for-byte: re-ranking the combined list
+        # would let a compose move pinned space the payload never named (an
+        # empty compose over a pinned region at position 2 would drag it to 0).
+        # Only the adaptive regions are re-ranked, into the ascending slots the
+        # pinned positions leave free, in the payload's own visual order.
+        taken = {r.position for r in pinned}
+        free_slots = (slot for slot in count() if slot not in taken)
+        adaptive = [
+            region.model_copy(update={"position": next(free_slots)})
+            for region in sorted(resolved, key=lambda r: (r.position, r.id))
+        ]
+        layout = HomeLayout(regions=[*pinned, *adaptive])
         written = HomeLayoutRecord(
             schema_version=SCHEMA_VERSION,
             revision=stored.revision + 1,
             updated_at=datetime.now(UTC),
             layout=layout,
         )
-        _write(workspace_id, written)
-        return _read_back(workspace_id, written)
+        _write(scope_key, written)
+        return _read_back(scope_key, written)

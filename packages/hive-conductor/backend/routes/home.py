@@ -72,6 +72,14 @@ class HomeRegionBody(BaseModel):
     position: int = 0
     size: str = "1"
     reason: str | None = None
+    #: Module identity and configuration, persisted per instance since the
+    #: module runtime (#2554). Optional so legacy kind-only payloads keep
+    #: working; accepted on every write so a GET's regions round-trip
+    #: through PUT and adaptive compose can submit module configs.
+    module: str | None = None
+    module_version: str | None = None
+    representation: str | None = None
+    config: dict[str, Any] = Field(default_factory=dict)
 
 
 class HomeLayoutBody(BaseModel):

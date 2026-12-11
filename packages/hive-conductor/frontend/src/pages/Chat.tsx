@@ -28,12 +28,41 @@ const SOURCE_LABEL: Record<BriefField["source"], string> = {
 };
 
 function BriefSoFar({ brief }: { brief: BriefView }) {
+  const commit = brief.commit;
+  if (commit && (commit.status === "committed" || commit.status === "already_committed")) {
+    return (
+      <aside className="brief-panel card" aria-label="Committed brief">
+        <div className="brief-panel-head">
+          <span>Committed</span>
+          <span className="brief-panel-meta">
+            {commit.status === "already_committed" ? "same commit — no duplicate" : "durable"}
+          </span>
+        </div>
+        <div className="brief-row">
+          <span className="brief-row-label">Goal</span>
+          <span className="brief-row-value">{commit.goal_id}</span>
+          <span className="brief-tag">r{commit.goal_revision}</span>
+        </div>
+        <div className="brief-row">
+          <span className="brief-row-label">Brief</span>
+          <span className="brief-row-value">{commit.brief_id}</span>
+          <span className="brief-tag">v{commit.brief_version}</span>
+        </div>
+        <a className="brief-panel-meta" href="/goals">
+          Open on the Goals board →
+        </a>
+      </aside>
+    );
+  }
   if (brief.draft) {
+    const retrying = commit && (commit.status === "failed" || commit.status === "unavailable");
     return (
       <aside className="brief-panel card" aria-label="Brief draft">
         <div className="brief-panel-head">
           <span>Draft ready</span>
-          <span className="brief-panel-meta">nothing written yet</span>
+          <span className="brief-panel-meta">
+            {retrying ? `commit ${commit.status} — say "commit it" to retry` : "nothing written yet"}
+          </span>
         </div>
         {Object.entries(brief.draft.fields).map(([key, value]) => (
           <div key={key} className={`brief-row${brief.draft?.assumed.includes(key) ? " brief-row--assumed" : ""}`}>
@@ -245,11 +274,14 @@ export default function ChatPage() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeId, setActiveId] = useState<string>("");
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
   const [model, setModel] = useState("");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loadingSessions, setLoadingSessions] = useState(false);
+  /** Bumped by Retry to re-run Workspace session hydrate (#1822 AC-7). */
+  const [sessionReloadToken, setSessionReloadToken] = useState(0);
   const [modelOpen, setModelOpen] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const listEndRef = useRef<HTMLDivElement>(null);
@@ -284,6 +316,28 @@ export default function ChatPage() {
       })
       .catch(() => {});
   }, []);
+  const modelButtonRef = useRef<HTMLButtonElement>(null);
+  const modelDropdownRef = useRef<HTMLUListElement>(null);
+
+  // A menu that closes without returning focus strands the keyboard user on
+  // <body>, so the next Tab restarts at the top of the page instead of where
+  // they were (#370). Selecting an option or pressing Escape both land back on
+  // the trigger.
+  const closeModelMenu = useCallback(() => {
+    setModelOpen(false);
+    modelButtonRef.current?.focus();
+  }, []);
+
+  // Opening the listbox moves focus onto the selected option so Arrow/Enter
+  // operate it without a pointer.
+  useEffect(() => {
+    if (!modelOpen) return;
+    const dropdown = modelDropdownRef.current;
+    const option =
+      dropdown?.querySelector<HTMLButtonElement>(".model-option--active") ??
+      dropdown?.querySelector<HTMLButtonElement>("button");
+    option?.focus();
+  }, [modelOpen]);
 
   const activeSession =
     sessions.find((s) => s.id === activeId) ??
@@ -349,10 +403,12 @@ export default function ChatPage() {
     setStreaming(false);
     setInput("");
     setLoadError(null);
+    // #1822 AC-3: drop the prior Workspace transcript immediately so a switch
+    // never paints Workspace A's messages while B is hydrating.
+    setSessions([]);
+    setActiveId("");
 
     if (!activeWorkspaceId) {
-      setSessions([]);
-      setActiveId("");
       setLoadingSessions(false);
       return;
     }
@@ -410,7 +466,13 @@ export default function ChatPage() {
     };
     // searchParams / setSearchParams are read only to consume ?session= once;
     // listing them would re-hydrate when the param is cleared.
-  }, [activeWorkspaceId, workspacesReady, createServerSession, openSession]);
+  }, [
+    activeWorkspaceId,
+    workspacesReady,
+    createServerSession,
+    openSession,
+    sessionReloadToken,
+  ]);
 
   const sendMessage = useCallback(
     async (text: string) => {
@@ -647,6 +709,14 @@ export default function ChatPage() {
     })();
   };
 
+  useEffect(() => {
+    const media = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+
   const canCompose = Boolean(activeWorkspaceId && activeId && !loadingSessions && !loadError);
   const isEmpty = canCompose && activeSession.messages.length === 0;
 
@@ -671,7 +741,12 @@ export default function ChatPage() {
   return (
     <div className="chat-layout">
       {drawerOpen && <div className="drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />}
-      <aside className={`drawer${drawerOpen ? " drawer--open" : ""}`} aria-label="Chat sessions">
+      <aside
+        className={`drawer${drawerOpen ? " drawer--open" : ""}`}
+        aria-label="Chat sessions"
+        aria-hidden={isMobile && !drawerOpen}
+        inert={isMobile && !drawerOpen ? true : undefined}
+      >
         <div className="drawer-header">
           <span className="drawer-title">Sessions</span>
           <button
@@ -710,8 +785,15 @@ export default function ChatPage() {
           <span className="chat-header-title">AI Assistant</span>
           <div className="model-selector">
             <button
+              ref={modelButtonRef}
               className="btn-model"
               onClick={() => setModelOpen((o) => !o)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && modelOpen) {
+                  event.preventDefault();
+                  closeModelMenu();
+                }
+              }}
               aria-haspopup="listbox"
               aria-expanded={modelOpen}
               aria-label={`Current model: ${model}`}
@@ -719,19 +801,40 @@ export default function ChatPage() {
               {model} <span aria-hidden="true">▾</span>
             </button>
             {modelOpen && (
-              <ul className="model-dropdown" role="listbox" aria-label="Select model">
+              <ul
+                ref={modelDropdownRef}
+                className="model-dropdown"
+                role="listbox"
+                aria-label="Select model"
+                onKeyDown={(event) => {
+                  const options = Array.from(
+                    event.currentTarget.querySelectorAll<HTMLButtonElement>("button"),
+                  );
+                  const index = options.indexOf(document.activeElement as HTMLButtonElement);
+                  if (event.key === "ArrowDown") {
+                    event.preventDefault();
+                    options[Math.min(index + 1, options.length - 1)]?.focus();
+                  } else if (event.key === "ArrowUp") {
+                    event.preventDefault();
+                    options[Math.max(index - 1, 0)]?.focus();
+                  } else if (event.key === "Escape") {
+                    event.preventDefault();
+                    closeModelMenu();
+                  }
+                }}
+              >
                 {MODELS.map((m) => (
-                  <li
-                    key={m}
-                    role="option"
-                    aria-selected={m === model}
-                    className={`model-option${m === model ? " model-option--active" : ""}`}
-                    onClick={() => {
-                      setModel(m);
-                      setModelOpen(false);
-                    }}
-                  >
-                    {m}
+                  <li key={m} role="option" aria-selected={m === model}>
+                    <button
+                      type="button"
+                      className={`model-option${m === model ? " model-option--active" : ""}`}
+                      onClick={() => {
+                        setModel(m);
+                        closeModelMenu();
+                      }}
+                    >
+                      {m}
+                    </button>
                   </li>
                 ))}
               </ul>
@@ -750,6 +853,14 @@ export default function ChatPage() {
               <div className="empty-state" role="alert">
                 <p className="empty-title">Chat unavailable</p>
                 <p className="empty-subtitle">{loadError}</p>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  data-testid="chat-retry-load"
+                  onClick={() => setSessionReloadToken((n) => n + 1)}
+                >
+                  Retry
+                </button>
               </div>
             )}
             {isEmpty && (
@@ -770,7 +881,9 @@ export default function ChatPage() {
                 </div>
               </div>
             )}
-            {activeSession.messages.map((msg) => (
+            {!loadingSessions &&
+              !loadError &&
+              activeSession.messages.map((msg) => (
               <div key={msg.id} className={`message message--${msg.role}`}>
                 {msg.role === "assistant" && msg.reasoning && (
                   <details className="chat-reasoning">

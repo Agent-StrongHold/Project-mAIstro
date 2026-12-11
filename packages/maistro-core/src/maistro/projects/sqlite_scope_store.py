@@ -14,7 +14,6 @@ of their own.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -29,7 +28,11 @@ from maistro.projects.scope import (
     ProjectScopeDenied,
     ProjectScopedResource,
 )
-from maistro.sqlite_schema import execute_schema_script, serialized_schema_upgrade
+from maistro.sqlite_schema import (
+    connection_transaction_lock,
+    execute_schema_script,
+    serialized_schema_upgrade,
+)
 
 if TYPE_CHECKING:
     from maistro.workspaces.store import WorkspaceStore
@@ -110,8 +113,12 @@ class SqliteProjectScopeStore:
         # connection's first DML statement even without an explicit `BEGIN`,
         # so an unlocked writer left mid-statement would make a locked one's
         # `BEGIN IMMEDIATE` raise "cannot start a transaction within a
-        # transaction" the moment their awaits interleaved.
-        self._write_lock = asyncio.Lock()
+        # transaction" the moment their awaits interleaved. Keyed by the
+        # connection rather than minted per store (#38): the Run store on this
+        # same connection takes the identical lock, so its `create_run` scope
+        # validation cannot interleave with this store's `delete` ownership
+        # check -- the orphaned-Run window the M1-A2 review found.
+        self._write_lock = connection_transaction_lock(conn)
 
     def bind_workspace_store(self, workspace_store: WorkspaceStore) -> None:
         self._workspace_store = workspace_store
@@ -329,10 +336,28 @@ class SqliteProjectScopeStore:
         `INSERT OR IGNORE` against the partial unique index and a read back on
         the same connection, both under the caller's `BEGIN IMMEDIATE`, so the
         existence check cannot race a second writer.
+
+        The Workspace itself is verified on this connection first (#37). Under
+        `BEGIN IMMEDIATE` SQLite has one writer, so the answer is the
+        transaction's own: a Workspace deleted by a committed transaction is
+        already gone when this one begins, and one deleted concurrently waits
+        for this transaction to commit first. A database where the Workspace
+        authority was never provisioned — no `canonical_workspaces` table —
+        keeps the pre-#37 behaviour: there is no authority to ask yet, and the
+        container provisions it before the first admission. Once provisioned,
+        the table exists forever, so the fence covers every deployment that
+        has ever created a Workspace.
         """
 
         if not workspace_id.strip():
             raise ValueError("workspace_id must be a non-empty string")
+        if await self._workspace_row(conn, workspace_id) is False:
+            # False, not None: None means the authority was never provisioned
+            # on this database (keep the pre-#37 behaviour); False means it
+            # was provisioned and the row is genuinely absent — refuse.
+            from maistro.workspaces.model import WorkspaceNotFound
+
+            raise WorkspaceNotFound(workspace_id)
         root = Project(
             workspace_id=workspace_id,
             name="Root",
@@ -346,6 +371,29 @@ class SqliteProjectScopeStore:
             (root.project_id, root.workspace_id, root.model_dump_json()),
         )
         return await self.root_for_workspace(workspace_id)
+
+    @staticmethod
+    async def _workspace_row(conn: aiosqlite.Connection, workspace_id: str) -> bool | None:
+        """Whether the canonical Workspace row exists, or None while unknown.
+
+        None is the not-provisioned answer: the `canonical_workspaces` table
+        itself is absent, so this database has never owned a Workspace and
+        there is no authority to consult. A missing *row* on a provisioned
+        database is a real negative and refuses the write.
+        """
+        import sqlite3
+
+        try:
+            async with conn.execute(
+                "SELECT 1 FROM canonical_workspaces WHERE workspace_id = ?",
+                (workspace_id,),
+            ) as cursor:
+                row = await cursor.fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table: canonical_workspaces" in str(exc):
+                return None
+            raise
+        return row is not None
 
     async def root_for_workspace(
         self, workspace_id: str, *, principal_id: str | None = None
@@ -482,6 +530,38 @@ class SqliteProjectScopeStore:
             )
         return updated
 
+    async def rename_project(
+        self,
+        project_id: str,
+        *,
+        name: str,
+        principal_id: str | None = None,
+    ) -> Project:
+        """Rename a non-root Project, writing the renamed payload atomically.
+
+        Authorization is resolved before the write section, matching
+        `move_project`; the rename itself is a single-row payload update, so
+        the write-critical section keeps it serialized against the tree
+        mutations that share this connection's lock (#1147).
+        """
+
+        await self._authorize_administer(project_id, principal_id)
+        async with self._serialized_write():
+            project = await self._require(project_id)
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be renamed")
+            updated = project.model_copy(
+                deep=True,
+                update={"name": name, "updated_at": datetime.now(UTC)},
+            )
+            await self._conn.execute(
+                """UPDATE canonical_projects
+                   SET payload = ?
+                   WHERE project_id = ?""",
+                (updated.model_dump_json(), updated.project_id),
+            )
+        return updated
+
     async def update_defaults(
         self,
         project_id: str,
@@ -500,33 +580,45 @@ class SqliteProjectScopeStore:
         return updated
 
     async def delete(self, project_id: str, *, principal_id: str | None = None) -> None:
-        """Delete an empty non-root Project while retaining integrity checks."""
+        """Delete an empty non-root Project while retaining integrity checks.
+
+        Every refusal shares the write-critical section with the DELETE, the
+        Run-ownership one included (#38): the check and the deletion are one
+        check-then-act pair over tables another store on this connection
+        writes, and a `create_run` committing between an unlocked check and a
+        locked DELETE left a Run filed under a Project that no longer existed
+        -- the M1-A2 review's orphaned-Run interleaving. Inside the section the
+        pair is atomic against every writer that takes the same per-connection
+        lock; `BEGIN IMMEDIATE` holds SQLite's write lock before the reads, so
+        a second process's `create_run` -- which opens its own transaction
+        before its scope validation -- serializes the same way.
+        """
 
         project = await self._authorize_administer(project_id, principal_id)
-        if project.is_root:
-            raise ProjectIntegrityError("Root Project cannot be deleted")
-        if await self._exists(
-            "SELECT 1 FROM canonical_projects WHERE parent_project_id = ? LIMIT 1",
-            (project_id,),
-        ):
-            raise ProjectNotEmpty("Project has child Projects")
-        if await self._exists(
-            "SELECT 1 FROM canonical_project_resources WHERE project_id = ? LIMIT 1",
-            (project_id,),
-        ):
-            raise ProjectNotEmpty("Project has scoped resources")
-        if await self._exists(
-            "SELECT 1 FROM canonical_project_memberships WHERE project_id = ? LIMIT 1",
-            (project_id,),
-        ):
-            raise ProjectNotEmpty("Project has ProjectMembership records")
-        # The Run tables belong to `runs.sqlite_store`, so this store asks
-        # rather than joining: deleting a Project out from under its Run history
-        # is the rule, and only the Run store can answer whether it applies.
-        # PostgreSQL expresses the same rule as a foreign key.
-        if self._owns_runs is not None and await self._owns_runs(project_id):
-            raise ProjectNotEmpty("Project has canonical Runs")
         async with self._serialized_write():
+            if project.is_root:
+                raise ProjectIntegrityError("Root Project cannot be deleted")
+            if await self._exists(
+                "SELECT 1 FROM canonical_projects WHERE parent_project_id = ? LIMIT 1",
+                (project_id,),
+            ):
+                raise ProjectNotEmpty("Project has child Projects")
+            if await self._exists(
+                "SELECT 1 FROM canonical_project_resources WHERE project_id = ? LIMIT 1",
+                (project_id,),
+            ):
+                raise ProjectNotEmpty("Project has scoped resources")
+            if await self._exists(
+                "SELECT 1 FROM canonical_project_memberships WHERE project_id = ? LIMIT 1",
+                (project_id,),
+            ):
+                raise ProjectNotEmpty("Project has ProjectMembership records")
+            # The Run tables belong to `runs.sqlite_store`, so this store asks
+            # rather than joining: deleting a Project out from under its Run
+            # history is the rule, and only the Run store can answer whether it
+            # applies. PostgreSQL expresses the same rule as a foreign key.
+            if self._owns_runs is not None and await self._owns_runs(project_id):
+                raise ProjectNotEmpty("Project has canonical Runs")
             await self._conn.execute(
                 "DELETE FROM canonical_projects WHERE project_id = ?",
                 (project_id,),

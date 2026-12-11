@@ -401,6 +401,42 @@ async def _collect_run_candidates(user_id: str, workspace_id: str) -> list[dict[
     return candidates
 
 
+async def _collect_discovery_candidates(user_id: str, workspace_id: str) -> list[dict[str, Any]]:
+    """Curated discoveries as unpinned Home candidates (#1051).
+
+    The intentionally small surfaced set — the discovery service already
+    caps it against the cycle's candidate count — each carrying the
+    inspectable `explain` evidence the curator recorded, so "why are you
+    showing me this?" is answerable without exposing hidden reasoning.
+    """
+    from services import discovery as discovery_service
+
+    try:
+        body = await discovery_service.surfaced_items(user_id, workspace_id)
+    except Exception as exc:
+        logger.warning("adaptive discovery candidates unavailable: %s", exc)
+        return []
+    candidates: list[dict[str, Any]] = []
+    for row in body.get("items", []):
+        if not isinstance(row, dict):
+            continue
+        fingerprint = str(row.get("fingerprint") or "")
+        if not fingerprint:
+            continue
+        title = str(row.get("title") or "")[:120]
+        candidates.append(
+            {
+                "key": f"discovery_item:{fingerprint}",
+                "item_type": "discovery_item",
+                "resource_id": fingerprint,
+                "title": title,
+                "explain": str(row.get("explain") or "discovered for this Workspace"),
+                "href": str(row.get("url") or "") or "/home",
+            }
+        )
+    return candidates
+
+
 async def adaptive_items(user_id: str, workspace_id: str) -> dict[str, Any]:
     """What the unpinned space could show now, with the evidence for each choice.
 
@@ -415,17 +451,153 @@ async def adaptive_items(user_id: str, workspace_id: str) -> dict[str, Any]:
     if await workspace_authority.visible_view(user_id, workspace_id) is None:
         raise WorkspaceNotVisible(workspace_id)
 
-    backlog_candidates, run_candidates = await asyncio.gather(
+    backlog_candidates, run_candidates, discovery_candidates = await asyncio.gather(
         _collect_backlog_candidates(user_id, workspace_id),
         _collect_run_candidates(user_id, workspace_id),
+        _collect_discovery_candidates(user_id, workspace_id),
     )
     counts = dismissal_counts(workspace_id)
     candidates = sorted(
-        (c for c in [*backlog_candidates, *run_candidates] if c["key"] not in counts),
+        (
+            c
+            for c in [*backlog_candidates, *run_candidates, *discovery_candidates]
+            if c["key"] not in counts
+        ),
         key=lambda c: c["key"],
     )
     return {
         "workspace_id": workspace_id,
         "candidates": candidates,
         "dismissed": counts,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Bound widget-instance data (#2554) — one named canonical read per type
+# ---------------------------------------------------------------------------
+
+
+async def _goal_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import goal_inspection
+
+    return await goal_inspection.goal_view(user_id, resource_id, workspace_id=workspace_id)
+
+
+async def _backlog_item_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import backlog as backlog_service
+
+    try:
+        detail = await backlog_service.get_detail(user_id, resource_id)
+    except backlog_service.BacklogNotFoundError:
+        return None
+    if str(detail.get("item", {}).get("workspace_id") or "") != workspace_id:
+        # get_detail only checks visibility in the item's own Workspace, so an
+        # item from another Workspace (or a personal item, which has none) the
+        # caller happens to see would otherwise come back `ok`. The widget is
+        # bound to this Workspace, so the answer is the same refusal a foreign
+        # id gets, matching the run reader below.
+        return None
+    return detail
+
+
+async def _run_widget(user_id: str, workspace_id: str, resource_id: str) -> dict | None:
+    from services import dag_run_inspection
+
+    detail = await dag_run_inspection.visible_run_detail(user_id, resource_id)
+    if detail is None:
+        return None
+    if str(detail.get("workspace_id") or "") != workspace_id:
+        # A run the caller can see in another Workspace is not this
+        # Workspace's widget's content; the answer is the same refusal a
+        # foreign id gets, so the route is not a cross-Workspace oracle.
+        return None
+    return detail
+
+
+#: The closed dispatch table. A widget instance binds a canonical resource
+#: TYPE, and this table — not a URL from the instance's config, not a
+#: model-selected endpoint — decides which canonical service answers. Adding
+#: a type means adding one named reader that already exists; there is no
+#: path here that can reach an arbitrary destination.
+_WIDGET_READERS = {
+    "goal": _goal_widget,
+    "backlog_item": _backlog_item_widget,
+    "run": _run_widget,
+}
+
+
+async def widget_data(
+    user_id: str,
+    workspace_id: str,
+    *,
+    resource_type: str,
+    resource_id: str,
+) -> dict[str, Any]:
+    """One bound widget instance's data, read from its canonical service.
+
+    Statuses are honest and closed:
+
+    - `ok` — the canonical read answered; the payload is that answer, shaped
+      by the owning service, never re-shaped into plausibility here;
+    - `denied` — the canonical read refused (missing, foreign, or beyond the
+      caller's boundary answer identically, the #1174 no-oracle shape), or
+      the caller is not a member of this Workspace;
+    - `unavailable` — the owning service raised; the reason names the
+      exception kind only, the way every other projection here does;
+    - `unsupported` — no compact read exists for that resource type yet
+      (#2555 extracts those widgets); honest, not a stand-in row.
+
+    Membership is checked before any read, like `list_projections`.
+    """
+    if await workspace_authority.visible_view(user_id, workspace_id) is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "denied",
+            "reason": "missing or not visible to this caller",
+            "data": None,
+        }
+    reader = _WIDGET_READERS.get(resource_type)
+    if reader is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "unsupported",
+            "reason": f"no compact read for resource_type {resource_type!r} yet",
+            "data": None,
+        }
+    try:
+        data = await reader(user_id, workspace_id, resource_id)
+    except PermissionError:
+        data = None
+    except LookupError:
+        data = None
+    except Exception as exc:
+        logger.warning("widget data %s/%s failed: %s", resource_type, resource_id, exc)
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "unavailable",
+            "reason": f"{type(exc).__name__} while reading {resource_type}",
+            "data": None,
+        }
+    if data is None:
+        return {
+            "workspace_id": workspace_id,
+            "resource_type": resource_type,
+            "resource_id": resource_id,
+            "status": "denied",
+            "reason": "missing or not visible to this caller",
+            "data": None,
+        }
+    return {
+        "workspace_id": workspace_id,
+        "resource_type": resource_type,
+        "resource_id": resource_id,
+        "status": "ok",
+        "reason": None,
+        "data": data,
     }

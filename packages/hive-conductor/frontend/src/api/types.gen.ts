@@ -315,6 +315,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/interaction-access/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Invitation
+         * @description Non-consuming inspection of the invitation named by the header.
+         *
+         *     Returns `pending`, `redeemed` (only to the identity that spent it), or
+         *     `unavailable` for everything else — expired, revoked, superseded, answered,
+         *     unknown, or bound to someone else. No tenant, recipient, contact or paused
+         *     payload is disclosed.
+         */
+        get: operations["preview_invitation_v1_auth_interaction_access_preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/interaction-access/redeem": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Redeem Invitation
+         * @description Spend the presented invitation for this session's verified identity.
+         *
+         *     Atomic (one conflict-safe insert decides the winner), idempotent for the
+         *     same recipient (a retried redemption returns the same receipt), refused
+         *     for a different recipient, and refused without spending anything when the
+         *     identity does not match — so a forwarded link cannot use or burn the
+         *     invitation it does not own.
+         */
+        post: operations["redeem_invitation_v1_auth_interaction_access_redeem_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/login": {
         parameters: {
             query?: never;
@@ -363,6 +414,35 @@ export interface paths {
         get: operations["oauth_callback_v1_auth_oauth__provider__callback_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oauth/{provider}/convert": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Convert External Principal
+         * @description Explicit progressive account conversion for an external principal.
+         *
+         *     Consents to a new isolated account for the identity a callback verified
+         *     and held server-side (M7/B1 #2714). The request proves both halves of the
+         *     browser binding — the ticket in the body and the same value in the HttpOnly
+         *     cookie the callback set — and admission is the durable registration
+         *     policy. On success the account is ``role="user"`` with no permissions, the
+         *     identity is linked to it, it owns one isolated personal default Workspace,
+         *     and an ordinary ``hive_session`` is issued. Declining (never calling this)
+         *     leaves the callback's refusal in place and nothing else.
+         */
+        post: operations["convert_external_principal_v1_auth_oauth__provider__convert_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1480,6 +1560,31 @@ export interface paths {
         /**
          * Cancel Run
          * @description Cancel through the canonical Run/Attempt execution seam.
+         *
+         *     Read visibility never admits a lifecycle write (#1152, #2466): before any
+         *     cancellation state change or physical work, the canonical target Run is
+         *     resolved through the shared `RunStoreBoundary` mutation gate -- the same
+         *     initiator/administrator rule maistro-server's cancel route applies -- so
+         *     only the Run's initiating principal or a Workspace administrator gets
+         *     through, and a projection row cannot delegate write authority across
+         *     Workspaces (its canonical link is honoured only when the Run is filed in
+         *     the row's own Workspace, the same attribution rule the read overlay
+         *     applies). The gate resolves through the wired reader triple the
+         *     inspection reads answer from; without a wired scoped reader it degrades
+         *     to the embedded Workspace authority, whose refusals stay fail-closed.
+         *     Absent, foreign, unadministered and mismatched-link targets all answer
+         *     the seam's one non-disclosing 404 with no Run/NodeRun/Attempt write and
+         *     no provider stop signal; an unreachable canonical authority answers the
+         *     spine-unavailable 503 instead.
+         *
+         *     The response separates two facts that used to be collapsed into
+         *     ``cancelled`` (#1242). ``cancelled``/``status`` are the canonical logical
+         *     fence -- the authority that refuses a late provider success --
+         *     ``stop_confirmed`` is the physical one, and it is False whenever the
+         *     Attempt is live under a worker this replica cannot signal: Conductor then
+         *     reports ``stop_pending`` with a diagnosis instead of a stop nobody
+         *     observed. The mutation gate above is #2466's contract; the receipt below
+         *     reports truthfully about what the fence did and did not stop.
          */
         post: operations["cancel_run_v1_dag_runs__run_id__cancel_post"];
         delete?: never;
@@ -1547,6 +1652,85 @@ export interface paths {
          *     mutations.
          */
         post: operations["submit_node_feedback_v1_dag_runs__run_id__nodes__node_id__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/time-travel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Time Travel Timeline
+         * @description Lineage timeline keyed by the Run's durable event sequence (#1615).
+         *
+         *     Read-only projection of the #1612 timeline: one row per recorded state
+         *     position, plus the fence decisions the current state carries and the fork
+         *     provenance when this Run is itself a fork. Scoped like every run-bearing
+         *     read (#1174); a bridge-less deployment answers 503, never a fabricated
+         *     history from the projection.
+         */
+        get: operations["get_time_travel_timeline_v1_dag_runs__run_id__time_travel_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/time-travel/{sequence}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Time Travel Inspection
+         * @description Inspect-only view at event position ``sequence`` (#1615, via #1612).
+         *
+         *     Goal/Rubric revisions, the eval-on-Run score rows recorded at or before
+         *     the epoch, artifact refs from the loaded state's blackboard, and the
+         *     fence decisions that state carries. Writes nothing, claims no lease,
+         *     starts no work.
+         */
+        get: operations["get_time_travel_inspection_v1_dag_runs__run_id__time_travel__sequence__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dag-runs/{run_id}/time-travel/{sequence}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Time Travel
+         * @description Fork a child Run at ``sequence`` with a reason (#1615, via #1612).
+         *
+         *     A lifecycle mutation, so read visibility never admits it: the same
+         *     ``RunStoreBoundary.require_run_mutation`` gate the cancel control clears
+         *     (initiator or Workspace administrator, #2466), plus the projection-to-Run
+         *     Workspace attribution check. The fork creates a QUEUED child carrying the
+         *     historical state and the fork provenance fact; the source Run is never
+         *     written and no work starts -- resuming the child is a separate, explicit
+         *     act through the ordinary durable executor.
+         */
+        post: operations["fork_time_travel_v1_dag_runs__run_id__time_travel__sequence__fork_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2181,15 +2365,17 @@ export interface paths {
         put?: never;
         /**
          * Trigger Score
-         * @description Score the run captured in dag_run_store. For Phase 5 we score off
-         *     the dag_run_store's run-record-shaped summary (DurableRunRecord
-         *     integration lands when the executor publishes the durable record
-         *     into dag_run_store; until then, this endpoint accepts whatever
-         *     dag_run_store returns and gracefully scores it).
+         * @description Score a terminal canonical Run.
          *
-         *     Scoped like every other run reader (#1174): the projection is read
-         *     through the inspection service, so an out-of-scope run gets the same
-         *     404 a missing one gets — and is never scored.
+         *     Read visibility never admits a scoring effect (#2470): the POST first
+         *     resolves the canonical target through the mutation gate (initiator or
+         *     Workspace administrator — membership alone refuses like a missing run),
+         *     then requires terminality, then honors the evidence contract — an
+         *     existing valid verdict IS the score and is returned verbatim without a
+         *     second model effect. Only then does the governed scorer run, writing the
+         *     verdict under the canonical Run id with its canonical actor/scope
+         *     provenance; a successful score is audited. Every refusal above happens
+         *     before any model call, verdict write, proposal, usage or audit mutation.
          */
         post: operations["trigger_score_v1_eval_judge__run_id__post"];
         delete?: never;
@@ -2463,6 +2649,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/hitl/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Interaction Invitations
+         * @description Invitations issued for one Run, narrowed to a scope the caller holds.
+         *
+         *     `run_id` is required: an instance-wide listing would be a cross-tenant
+         *     disclosure surface, and there is no product question it answers. Metadata
+         *     only — never a token, digest, or paused payload.
+         */
+        get: operations["list_interaction_invitations_v1_hitl_invitations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/invitations/{invitation_id}/reissue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reissue Interaction Invitation
+         * @description Revoke the named invitation and return its successor's one-time token.
+         */
+        post: operations["reissue_interaction_invitation_v1_hitl_invitations__invitation_id__reissue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/invitations/{invitation_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke Interaction Invitation
+         * @description Revoke one outstanding invitation. Idempotent; never re-stamps the end.
+         */
+        post: operations["revoke_interaction_invitation_v1_hitl_invitations__invitation_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/hitl/pending": {
         parameters: {
             query?: never;
@@ -2535,6 +2785,10 @@ export interface paths {
          *     not to re-decide the answer — the store is called regardless and its verdict
          *     is final, so a race between the read and the call surfaces as its error
          *     rather than as a wrong code.
+         *
+         *     Capability-approval pauses additionally settle the selected DurableApproval
+         *     before the Graph answer is queued (#55 / #1192): resolve, then
+         *     ``submit_hitl_answer``. Ordinary human pauses are unchanged.
          */
         post: operations["answer_human_work_v1_hitl__run_id___node_id__answer_post"];
         delete?: never;
@@ -2557,6 +2811,62 @@ export interface paths {
          * @description Request canonical cancellation of one durable human pause.
          */
         post: operations["cancel_human_work_v1_hitl__run_id___node_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/{run_id}/{node_id}/invitations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Issue Interaction Invitation
+         * @description Issue one single-use invitation for the pause this caller may answer.
+         *
+         *     Requires `HITL_ANSWER` over the Run's Project (and the pause's intended
+         *     reviewer, when one is stamped): delegating an answer to an external person
+         *     is exactly as authority-bearing as answering it here. The token is
+         *     returned in this response only, and this response is `no-store` /
+         *     `no-referrer`.
+         */
+        post: operations["issue_interaction_invitation_v1_hitl__run_id___node_id__invitations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/hitl/{run_id}/{node_id}/reassign": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reassign Human Work
+         * @description Rebind one pending interaction to a new reviewer (#2722 A9).
+         *
+         *     The store is the only revocation authority: the rebinding replaces the
+         *     pause's ``reviewer_id`` in the same durable write, so the previous
+         *     reviewer's access is stale the moment this returns — the answer door
+         *     reads the same canonical metadata and refuses them. The intended-reviewer
+         *     gate is deliberately not applied here: reassignment exists to move the
+         *     binding away from whoever holds it (an unavailable reviewer cannot be a
+         *     precondition for removing their binding), so the caller needs the same
+         *     Project mutation authority a cancellation takes, and the store revalidates
+         *     live membership inside the write.
+         */
+        post: operations["reassign_human_work_v1_hitl__run_id___node_id__reassign_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2981,7 +3291,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List All Proposals */
+        /**
+         * List All Proposals
+         * @description Proposals across the caller's Workspace universe, newest first.
+         *
+         *     Membership scopes before the page limit, so a foreign tenant's newer
+         *     pending rows cannot push the caller's own proposals out of the page.
+         */
         get: operations["list_all_proposals_v1_optimizer_proposals_get"];
         put?: never;
         post?: never;
@@ -3032,7 +3348,14 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List For Dag */
+        /**
+         * List For Dag
+         * @description One DAG's proposals, scoped to the caller's canonical Workspaces.
+         *
+         *     Authentication happens in AuthMiddleware; it is not authorization
+         *     (#2469). A DAG claimed by another tenant shares the non-disclosing 404
+         *     with an unknown one, so the list cannot become a tenant oracle.
+         */
         get: operations["list_for_dag_v1_optimizer__dag_id__proposals_get"];
         put?: never;
         post?: never;
@@ -3053,9 +3376,11 @@ export interface paths {
         put?: never;
         /**
          * Trigger Optimizer
-         * @description Run optimizer. When validate=True (default), proposals are tested
-         *     against the actual DAG before being surfaced. Only strictly-improving
-         *     mutations are proposed.
+         * @description Run optimizer. When validate=True (default), the incumbent and every
+         *     candidate are measured against the actual DAG and each proposal is
+         *     returned with its verdict; with apply_auto=true nothing is promoted
+         *     unless its own evaluation completed and strictly improved on the
+         *     incumbent.
          */
         post: operations["trigger_optimizer_v1_optimizer__dag_id__run_post"];
         delete?: never;
@@ -3523,6 +3848,95 @@ export interface paths {
          *     invented 0%. See `provider_panel` for the request-count provenance.
          */
         get: operations["list_providers_v1_quotas_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/balance/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Balance
+         * @description Derived balance snapshot for a referrer (AC3) — owner or operator only.
+         */
+        get: operations["get_balance_v1_referrals_balance__referrer_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reverse Credit
+         * @description Reverse a settled credit for a post-vesting refund/chargeback (AC2).
+         *
+         *     Append-only: the original settlement row stays and a reversal record is
+         *     appended for the full credited amount. A replayed reversal event returns
+         *     the original receipt; a different reversal event against an already
+         *     reversed settlement is refused (409) — no second correction identity.
+         */
+        post: operations["reverse_credit_v1_referrals_reverse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Credit
+         * @description Settle a qualified referral exactly once (AC1).
+         *
+         *     The ledger re-derives qualification from the posted billing events; only
+         *     a conversion whose full paid month elapsed unreversed is rewarded. A
+         *     replay — concurrent or after a restart — returns the original receipt.
+         */
+        post: operations["settle_credit_v1_referrals_settle_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/referrals/settlements/{referrer_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Settlements
+         * @description Settlement history for a referrer — owner or operator only.
+         */
+        get: operations["list_settlements_v1_referrals_settlements__referrer_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -4794,6 +5208,13 @@ export interface paths {
         /**
          * List Persona Templates
          * @description Every persona a workspace-creation picker can offer.
+         *
+         *     #2549: templates gated by a disabled optional module (pm_fleet under
+         *     `pm_tooling`) are absent from this listing, so the standard first-run
+         *     workspace dialog never advertises the PM-demo preset. The per-template
+         *     routes below (agents/checklist/feedback) and workspace creation itself
+         *     stay template-agnostic: an existing pm_fleet Workspace keeps resolving,
+         *     and the setup wizard re-enables the persona by selecting `pm_tooling`.
          */
         get: operations["list_persona_templates_v1_workspaces_persona_templates_get"];
         put?: never;
@@ -4972,6 +5393,142 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/branding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Branding
+         * @description The branding policy this Workspace's surfaces are rendered under.
+         */
+        get: operations["get_workspace_branding_v1_workspaces__workspace_id__branding_get"];
+        /**
+         * Put Workspace Branding
+         * @description Declare a Workspace's branding posture; the server decides what it means.
+         *
+         *     Owner-only, like every other presentation mutation here. The response is
+         *     the resolved policy: a declaration that a mode cannot honour is a 422 with
+         *     the reason, never a silently narrowed record.
+         */
+        put: operations["put_workspace_branding_v1_workspaces__workspace_id__branding_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/composition/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Composition Modules
+         * @description The hosted module catalog: identity, supported representations and
+         *     config schemas. Discovery for the renderer — never dispatch targets, and
+         *     never a second capability registry (#2552 owns governed actions).
+         */
+        get: operations["list_composition_modules_v1_workspaces__workspace_id__composition_modules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Config */
+        get: operations["get_discovery_config_v1_workspaces__workspace_id__discovery_config_get"];
+        /** Put Discovery Config */
+        put: operations["put_discovery_config_v1_workspaces__workspace_id__discovery_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Items */
+        get: operations["get_discovery_items_v1_workspaces__workspace_id__discovery_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/items/{fingerprint}/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Discovery Feedback */
+        post: operations["post_discovery_feedback_v1_workspaces__workspace_id__discovery_items__fingerprint__feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Discovery */
+        post: operations["trigger_discovery_v1_workspaces__workspace_id__discovery_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/discovery/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Discovery Status */
+        get: operations["get_discovery_status_v1_workspaces__workspace_id__discovery_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/feedback": {
         parameters: {
             query?: never;
@@ -5141,6 +5698,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/workspaces/{workspace_id}/home/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Home Region
+         * @description Add one widget instance to the Workspace Home composition.
+         */
+        post: operations["add_home_region_v1_workspaces__workspace_id__home_regions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Home Region
+         * @description Remove one Home instance. The bound canonical resource is untouched.
+         */
+        delete: operations["remove_home_region_v1_workspaces__workspace_id__home_regions__region_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/configure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Configure Home Region
+         * @description Replace one Home instance's configuration (validated by its module).
+         */
+        post: operations["configure_home_region_v1_workspaces__workspace_id__home_regions__region_id__configure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Home Region
+         * @description Move one Home instance to a new ordinal position (reorder).
+         */
+        post: operations["move_home_region_v1_workspaces__workspace_id__home_regions__region_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspaces/{workspace_id}/home/regions/{region_id}/pin": {
         parameters: {
             query?: never;
@@ -5157,6 +5794,94 @@ export interface paths {
          *     serves the UI, the direct API and the Workspace Agent tool.
          */
         post: operations["pin_home_region_v1_workspaces__workspace_id__home_regions__region_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/regions/{region_id}/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resize Home Region
+         * @description Resize one Home instance within the closed size set.
+         */
+        post: operations["resize_home_region_v1_workspaces__workspace_id__home_regions__region_id__resize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/home/widget-data/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Widget Data
+         * @description One Home instance's bound data, read through its canonical service.
+         *
+         *     The instance's binding comes from the stored composition — a client
+         *     cannot aim this route at an arbitrary `(type, id)` pair, because the pair
+         *     must already be a region of *its* Workspace's composition.
+         */
+        get: operations["home_widget_data_v1_workspaces__workspace_id__home_widget_data__instance_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/interactions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Workspace Interactions */
+        get: operations["get_workspace_interactions_v1_workspaces__workspace_id__interactions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/interactions/{run_id}/{node_id}/remind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remind Workspace Interaction
+         * @description Request one reminder for a pending interaction (idempotent).
+         *
+         *     Repeated requests inside the dedupe window return the same logical
+         *     reminder with ``deduplicated`` true — the answer an idempotent client
+         *     (and a double-clicked button) needs, without ever minting a second
+         *     delivery or touching canonical pause state. A caller-supplied project_id
+         *     is only ever a selector: without it, Project authorization falls back to
+         *     the pause's canonical Project.
+         */
+        post: operations["remind_workspace_interaction_v1_workspaces__workspace_id__interactions__run_id___node_id__remind_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5192,6 +5917,374 @@ export interface paths {
         post?: never;
         /** Remove Workspace Member */
         delete: operations["remove_workspace_member_v1_workspaces__workspace_id__members__user_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Project
+         * @description Create a generic nested Project under an existing parent (#2553).
+         *
+         *     The parent must live in this Workspace; the canonical tree rules decide
+         *     everything else. No type field exists to get wrong.
+         */
+        post: operations["create_project_v1_workspaces__workspace_id__projects_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/root": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Root Project
+         * @description The Workspace's canonical Root Project — the tab strip's anchor.
+         */
+        get: operations["get_root_project_v1_workspaces__workspace_id__projects_root_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project
+         * @description Resolve one deep-linked Project id against canonical identity.
+         *
+         *     A foreign Workspace's id answers the same 404 as an unknown one: tabs
+         *     reflect canonical identity, never whatever a URL carries (#2553).
+         */
+        get: operations["get_project_v1_workspaces__workspace_id__projects__project_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Project
+         * @description Delete an empty non-root Project; the tree rules refuse everything else.
+         */
+        delete: operations["delete_project_v1_workspaces__workspace_id__projects__project_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename Project
+         * @description Rename a Project in place. Tabs re-read the canonical name; links keep working.
+         */
+        patch: operations["rename_project_v1_workspaces__workspace_id__projects__project_id__patch"];
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/children": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Project Children
+         * @description The direct children of one Project — the next level of the tab tree.
+         */
+        get: operations["list_project_children_v1_workspaces__workspace_id__projects__project_id__children_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Composition
+         * @description This Project's durable composition plus the module manifest.
+         */
+        get: operations["get_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_get"];
+        /**
+         * Put Project Composition
+         * @description The user's write: pin anything, move anything, replace the composition.
+         */
+        put: operations["put_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/adaptive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compose Project Adaptive
+         * @description The Agent's write path for this Project — unpinned space only.
+         *
+         *     The same service function the Workspace Agent's chat tool calls, so a
+         *     composition made in chat and one made over the API land in the same
+         *     durable row under the same authority rule.
+         */
+        post: operations["compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/adaptive/compose": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Compose Project Adaptive
+         * @description The Agent's write path for a Project composition: fill the unpinned
+         *     space, leave pinned space alone. The same service function the Home
+         *     route serves — one authority split for both hosts.
+         */
+        post: operations["compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Composition Context
+         * @description The Agent's composition context: authorized Project state and nothing else.
+         */
+        get: operations["get_project_composition_context_v1_workspaces__workspace_id__projects__project_id__composition_context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Project Module Preference
+         * @description Record a module preference — the shared door for UI and Agent.
+         */
+        post: operations["record_project_module_preference_v1_workspaces__workspace_id__projects__project_id__composition_preferences_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Project Region
+         * @description Add one widget instance to the Project composition.
+         */
+        post: operations["add_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Project Region
+         * @description Remove one Project instance. The bound canonical resource is untouched.
+         */
+        delete: operations["remove_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/configure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Configure Project Region
+         * @description Replace one Project instance's configuration (validated by its module).
+         */
+        post: operations["configure_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__configure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Move Project Region
+         * @description Move one Project instance to a new ordinal position (reorder).
+         */
+        post: operations["move_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/pin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pin Project Region
+         * @description Pin or unpin one region. Presentation only: no resource is copied.
+         */
+        post: operations["pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/regions/{region_id}/resize": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resize Project Region
+         * @description Resize one Project instance within the closed size set.
+         */
+        post: operations["resize_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__resize_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/composition/widget-data/{instance_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Project Widget Data
+         * @description One Project instance's bound data, read through its canonical service.
+         *
+         *     The instance must belong to *this Project's stored composition*, and the
+         *     read is the caller's own authorized Workspace view — stale client state
+         *     cannot aim the route at a resource the composition does not hold.
+         */
+        get: operations["project_widget_data_v1_workspaces__workspace_id__projects__project_id__composition_widget_data__instance_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/workspaces/{workspace_id}/projects/{project_id}/lineage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Project Lineage
+         * @description Root-first ancestry for the Project host's context breadcrumb.
+         */
+        get: operations["get_project_lineage_v1_workspaces__workspace_id__projects__project_id__lineage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5291,6 +6384,41 @@ export interface components {
              * @enum {string}
              */
             strategy: "react" | "plan_execute" | "direct" | "delegate";
+        };
+        /**
+         * AddRegionBody
+         * @description One new widget instance. The runtime mints the instance id unless the
+         *     caller names one; the module must be hosted by this build.
+         */
+        AddRegionBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Instanceid */
+            instanceId?: string | null;
+            /** Module */
+            module: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Position */
+            position?: number | null;
+            /** Reason */
+            reason?: string | null;
+            /** Representation */
+            representation?: string | null;
+            /** Resourceid */
+            resourceId?: string | null;
+            /**
+             * Resourcetype
+             * @default none
+             */
+            resourceType: string;
         };
         /** Agent */
         Agent: {
@@ -5604,6 +6732,37 @@ export interface components {
             /** Expected Version */
             expected_version: number;
         };
+        /**
+         * BillingEventIn
+         * @description One authoritative billing event for the referred customer (B6 contract).
+         *
+         *     Mirrors ``maistro.referral.qualification.BillingEvent``; the ledger builds
+         *     the contract dataclass, so the closed event vocabulary, the timezone-aware
+         *     datetime requirement and the per-kind field rules are enforced there.
+         */
+        BillingEventIn: {
+            /** Amount Paid Minor */
+            amount_paid_minor?: number | null;
+            /** Currency */
+            currency?: string | null;
+            /** Event Id */
+            event_id: string;
+            /** Kind */
+            kind: string;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /** Payment Id */
+            payment_id?: string | null;
+            /** Period End */
+            period_end?: string | null;
+            /** Period Start */
+            period_start?: string | null;
+            /** Reverses Payment Id */
+            reverses_payment_id?: string | null;
+        };
         /** BriefAnswerBody */
         BriefAnswerBody: {
             /** Answer */
@@ -5891,6 +7050,15 @@ export interface components {
             /** Session Id */
             session_id?: string | null;
         };
+        /** ConfigureRegionBody */
+        ConfigureRegionBody: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+        };
         /** Container */
         Container: {
             /**
@@ -5968,6 +7136,13 @@ export interface components {
             pattern_b: string;
             /** Rule Id */
             rule_id: string;
+        };
+        /** ConvertExternalPrincipalBody */
+        ConvertExternalPrincipalBody: {
+            /** Invitation Token */
+            invitation_token?: string | null;
+            /** Ticket */
+            ticket: string;
         };
         /** CreateAgentBody */
         CreateAgentBody: {
@@ -6104,6 +7279,16 @@ export interface components {
             tone: string;
             /** Ui Scope */
             ui_scope?: string[];
+        };
+        /**
+         * CreateProjectBody
+         * @description A generic named Project. No type, template, or persona is required.
+         */
+        CreateProjectBody: {
+            /** Name */
+            name: string;
+            /** Parent Project Id */
+            parent_project_id: string;
         };
         /** CreateScheduleBody */
         CreateScheduleBody: {
@@ -6360,6 +7545,42 @@ export interface components {
             slug: string;
         };
         /**
+         * DiscoveryConfigBody
+         * @description A partial config update. Only provided fields change.
+         */
+        DiscoveryConfigBody: {
+            /** Curator Binding Id */
+            curator_binding_id?: string | null;
+            /** Curator Model */
+            curator_model?: string | null;
+            /** Daily Curate Budget */
+            daily_curate_budget?: number | null;
+            /** Daily Fetch Budget */
+            daily_fetch_budget?: number | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Max Candidates Per Cycle */
+            max_candidates_per_cycle?: number | null;
+            /** Max Surfaced */
+            max_surfaced?: number | null;
+            /** Min Scout Score */
+            min_scout_score?: number | null;
+            /** Source Binding Id */
+            source_binding_id?: string | null;
+            /** Sources Count */
+            sources_count?: number | null;
+            /** Watch Topics */
+            watch_topics?: string[] | null;
+        };
+        /** DiscoveryFeedbackBody */
+        DiscoveryFeedbackBody: {
+            /**
+             * Action
+             * @description keep | dismiss
+             */
+            action: string;
+        };
+        /**
          * DiscoveryResult
          * @description Collected responses from a skill's discovery form.
          */
@@ -6382,6 +7603,15 @@ export interface components {
             skill_slug: string;
             /** @default t3 */
             trust_tier: components["schemas"]["TrustTier"];
+        };
+        /** DiscoveryTriggerBody */
+        DiscoveryTriggerBody: {
+            /**
+             * Project Id
+             * @description Parent Project for the Run; defaults to the Workspace root
+             * @default
+             */
+            project_id: string;
         };
         /** ElevateBody */
         ElevateBody: {
@@ -6635,10 +7865,18 @@ export interface components {
          * @description One region on the wire. Mirrors `services.home_layouts.HomeRegion`.
          */
         HomeRegionBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
             /** Id */
             id: string;
             /** Kind */
             kind: string;
+            /** Module */
+            module?: string | null;
+            /** Module Version */
+            module_version?: string | null;
             /**
              * Pinned
              * @default false
@@ -6651,6 +7889,8 @@ export interface components {
             position: number;
             /** Reason */
             reason?: string | null;
+            /** Representation */
+            representation?: string | null;
             /** Resource Id */
             resource_id?: string | null;
             /**
@@ -6664,9 +7904,37 @@ export interface components {
              */
             size: string;
         };
-        /** HumanAnswer */
+        /**
+         * HumanAnswer
+         * @description Answer body for a paused node.
+         *
+         *     Ordinary human pauses accept free-form extras. Capability-approval pauses
+         *     (``awaiting_human_approval``) additionally require a strict boolean
+         *     ``approved`` and ``expected_approval_request_id`` matching the
+         *     server-stamped pause receipt (#55 / #1192).
+         */
         HumanAnswer: {
+            /** Approved */
+            approved?: boolean | null;
+            /** Expected Approval Request Id */
+            expected_approval_request_id?: string | null;
+        } & {
             [key: string]: unknown;
+        };
+        /**
+         * HumanReassignment
+         * @description Rebind one pending interaction to a new reviewer (#2722 A9).
+         *
+         *     The reviewer is a principal id, not an address: the pause's binding is
+         *     what the durable answer door enforces. Delivery addressing for external
+         *     recipients is derived canonical evidence, never supplied here, so a
+         *     caller cannot teach the host to egress anywhere through a reassignment.
+         */
+        HumanReassignment: {
+            /** Note */
+            note?: string | null;
+            /** Reviewer Id */
+            reviewer_id: string;
         };
         /** InterviewAnswerBody */
         InterviewAnswerBody: {
@@ -6689,6 +7957,25 @@ export interface components {
         InvitationBody: {
             /** Note */
             note?: string | null;
+            /** Ttl Seconds */
+            ttl_seconds?: number | null;
+        };
+        /**
+         * InvitationIssueRequest
+         * @description Who a one-time interaction invitation is issued to (#2713).
+         *
+         *     ``provider``/``subject`` name the recipient's *verified* stable identity
+         *     (an Entra tenant / Google issuer provider and its immutable subject), not
+         *     an email address. ``delivery_contact`` is where A5 delivers the link; it
+         *     is never consulted for authorization.
+         */
+        InvitationIssueRequest: {
+            /** Delivery Contact */
+            delivery_contact?: string | null;
+            /** Provider */
+            provider: string;
+            /** Subject */
+            subject: string;
             /** Ttl Seconds */
             ttl_seconds?: number | null;
         };
@@ -6963,6 +8250,13 @@ export interface components {
              */
             user_id: string;
         };
+        /** MoveRegionBody */
+        MoveRegionBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Position */
+            position: number;
+        };
         /** PatchCapabilityBody */
         PatchCapabilityBody: {
             /** Active Provider */
@@ -7150,6 +8444,43 @@ export interface components {
             /** Value */
             value?: unknown;
         };
+        /**
+         * Project
+         * @description One durable scope in a Workspace Project tree.
+         */
+        Project: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at?: string;
+            /** Defaults */
+            defaults?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Is Root
+             * @default false
+             */
+            is_root: boolean;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Name */
+            name: string;
+            /** Parent Project Id */
+            parent_project_id: string | null;
+            /** Project Id */
+            project_id?: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at?: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
         /** ProjectCreate */
         ProjectCreate: {
             /**
@@ -7166,6 +8497,15 @@ export interface components {
             name?: string | null;
             /** Repo Url */
             repo_url: string;
+        };
+        /** ProjectModulePreferenceBody */
+        ProjectModulePreferenceBody: {
+            /** Module */
+            module: string;
+            /** Preference */
+            preference: string;
+            /** Reason */
+            reason?: string | null;
         };
         /** PulseBody */
         PulseBody: {
@@ -7206,6 +8546,14 @@ export interface components {
              */
             warnings: string[];
         };
+        /**
+         * RedemptionRequest
+         * @description Body for a redemption; the header wins when both are present.
+         */
+        RedemptionRequest: {
+            /** Token */
+            token?: string | null;
+        };
         /** RegionPinBody */
         RegionPinBody: {
             /** Expectedrevision */
@@ -7229,6 +8577,11 @@ export interface components {
             /** Mode */
             mode: string;
         };
+        /** RenameProjectBody */
+        RenameProjectBody: {
+            /** Name */
+            name: string;
+        };
         /**
          * RequiredMessage
          * @description A message/CTA that must appear in the artifacts the brief names.
@@ -7246,6 +8599,13 @@ export interface components {
              */
             required_in: string[];
         };
+        /** ResizeRegionBody */
+        ResizeRegionBody: {
+            /** Expectedrevision */
+            expectedRevision?: number | null;
+            /** Size */
+            size: string;
+        };
         /** ResolveApprovalBody */
         ResolveApprovalBody: {
             /**
@@ -7255,6 +8615,19 @@ export interface components {
             actor: string;
             /** Approved */
             approved: boolean;
+        };
+        /** ReverseRequest */
+        ReverseRequest: {
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Reason */
+            reason: string;
+            /** Reversal Event Id */
+            reversal_event_id: string;
+            /** Settlement Id */
+            settlement_id: string;
         };
         /** ReviewDecisionBody */
         ReviewDecisionBody: {
@@ -7456,6 +8829,21 @@ export interface components {
              */
             theme: "dark" | "light" | "system";
         };
+        /** SettleRequest */
+        SettleRequest: {
+            /** Billing Events */
+            billing_events: components["schemas"]["BillingEventIn"][];
+            /** Evidence */
+            evidence?: {
+                [key: string]: unknown;
+            };
+            /** Referee Id */
+            referee_id: string;
+            /** Referrer Id */
+            referrer_id: string;
+            /** Request Id */
+            request_id?: string | null;
+        };
         /**
          * SetupCompleteBody
          * @description Validated payload for the one-shot first-run provisioning endpoint.
@@ -7476,7 +8864,7 @@ export interface components {
             admin_username: string;
             /**
              * Conductor Name
-             * @default Hive Conductor
+             * @default Maistro Conductor
              */
             conductor_name: string;
             /** Default Model */
@@ -7700,6 +9088,14 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+        };
+        /**
+         * TimeTravelForkRequest
+         * @description The reason a fork exists -- required, and durable on the child Run.
+         */
+        TimeTravelForkRequest: {
+            /** Reason */
+            reason: string;
         };
         /**
          * TrustTier
@@ -7978,6 +9374,49 @@ export interface components {
             persona_template_id: string;
             /** Workspace Agent Id */
             workspace_agent_id: string;
+            /** Workspace Id */
+            workspace_id: string;
+        };
+        /**
+         * WorkspaceBrandingBody
+         * @description What a tenant may ask its outward surfaces to look like (#2716).
+         *
+         *     ``extra="forbid"`` is deliberate: a body naming a knob this contract does
+         *     not have -- ``gate_answer_on_trial``, ``approver_display_name`` -- is
+         *     refused at the door instead of being stored and interpreted later.
+         */
+        WorkspaceBrandingBody: {
+            /** Adoption Offers Enabled */
+            adoption_offers_enabled?: boolean | null;
+            /** Display Name */
+            display_name?: string | null;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+        };
+        /**
+         * WorkspaceBrandingResponse
+         * @description The *effective* policy the server will enforce, not what was requested.
+         *
+         *     The difference is the product: ``promotion_on_restricted_surface`` is
+         *     ``false`` for every Workspace in every mode (AC-2), and a ``standard``
+         *     tenant sees the canonical name even when it asked for an alias, because
+         *     the mode decides identity claims (AC-3).
+         */
+        WorkspaceBrandingResponse: {
+            /** Adoption Offers Allowed */
+            adoption_offers_allowed: boolean;
+            /** Logo Url */
+            logo_url?: string | null;
+            /** Mode */
+            mode: string;
+            /** Promotion On Restricted Surface */
+            promotion_on_restricted_surface: boolean;
+            /** Shows Platform Mark */
+            shows_platform_mark: boolean;
+            /** Tenant Display Name */
+            tenant_display_name: string;
             /** Workspace Id */
             workspace_id: string;
         };
@@ -8592,6 +10031,63 @@ export interface operations {
             };
         };
     };
+    preview_invitation_v1_auth_interaction_access_preview_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    redeem_invitation_v1_auth_interaction_access_redeem_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RedemptionRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     login_v1_auth_login_post: {
         parameters: {
             query?: never;
@@ -8678,6 +10174,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    convert_external_principal_v1_auth_oauth__provider__convert_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConvertExternalPrincipalBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -10969,6 +12502,111 @@ export interface operations {
             };
         };
     };
+    get_time_travel_timeline_v1_dag_runs__run_id__time_travel_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_time_travel_inspection_v1_dag_runs__run_id__time_travel__sequence__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                sequence: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_time_travel_v1_dag_runs__run_id__time_travel__sequence__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                sequence: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TimeTravelForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_dags_v1_dags_get: {
         parameters: {
             query?: never;
@@ -12456,6 +14094,108 @@ export interface operations {
             };
         };
     };
+    list_interaction_invitations_v1_hitl_invitations_get: {
+        parameters: {
+            query: {
+                run_id: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reissue_interaction_invitation_v1_hitl_invitations__invitation_id__reissue_post: {
+        parameters: {
+            query?: {
+                ttl_seconds?: number | null;
+            };
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_interaction_invitation_v1_hitl_invitations__invitation_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_pending_human_work_v1_hitl_pending_get: {
         parameters: {
             query?: {
@@ -12569,6 +14309,82 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_interaction_invitation_v1_hitl__run_id___node_id__invitations_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationIssueRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reassign_human_work_v1_hitl__run_id___node_id__reassign_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HumanReassignment"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -13566,6 +15382,7 @@ export interface operations {
                 apply_auto?: boolean;
                 validate?: boolean;
                 workspace_id?: string | null;
+                project_id?: string | null;
             };
             header?: never;
             path: {
@@ -14478,6 +16295,142 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+        };
+    };
+    get_balance_v1_referrals_balance__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reverse_credit_v1_referrals_reverse_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReverseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    settle_credit_v1_referrals_settle_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_settlements_v1_referrals_settlements__referrer_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                referrer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -17236,6 +19189,316 @@ export interface operations {
             };
         };
     };
+    get_workspace_branding_v1_workspaces__workspace_id__branding_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_workspace_branding_v1_workspaces__workspace_id__branding_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceBrandingBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceBrandingResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_composition_modules_v1_workspaces__workspace_id__composition_modules_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_config_v1_workspaces__workspace_id__discovery_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_discovery_config_v1_workspaces__workspace_id__discovery_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryConfigBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_items_v1_workspaces__workspace_id__discovery_items_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_discovery_feedback_v1_workspaces__workspace_id__discovery_items__fingerprint__feedback_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                fingerprint: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryFeedbackBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_discovery_v1_workspaces__workspace_id__discovery_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoveryTriggerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_discovery_status_v1_workspaces__workspace_id__discovery_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     submit_workspace_feedback_v1_workspaces__workspace_id__feedback_post: {
         parameters: {
             query?: never;
@@ -17546,6 +19809,153 @@ export interface operations {
             };
         };
     };
+    add_home_region_v1_workspaces__workspace_id__home_regions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_home_region_v1_workspaces__workspace_id__home_regions__region_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_home_region_v1_workspaces__workspace_id__home_regions__region_id__configure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigureRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_home_region_v1_workspaces__workspace_id__home_regions__region_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     pin_home_region_v1_workspaces__workspace_id__home_regions__region_id__pin_post: {
         parameters: {
             query?: never;
@@ -17561,6 +19971,152 @@ export interface operations {
                 "application/json": components["schemas"]["RegionPinBody"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resize_home_region_v1_workspaces__workspace_id__home_regions__region_id__resize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizeRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_widget_data_v1_workspaces__workspace_id__home_widget_data__instance_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_interactions_v1_workspaces__workspace_id__interactions_get: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+                include_resolved?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remind_workspace_interaction_v1_workspaces__workspace_id__interactions__run_id___node_id__remind_post: {
+        parameters: {
+            query?: {
+                project_id?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+                run_id: string;
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -17638,6 +20194,718 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Workspace"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_project_v1_workspaces__workspace_id__projects_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_root_project_v1_workspaces__workspace_id__projects_root_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_v1_workspaces__workspace_id__projects__project_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_project_v1_workspaces__workspace_id__projects__project_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_project_v1_workspaces__workspace_id__projects__project_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameProjectBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_project_children_v1_workspaces__workspace_id__projects__project_id__children_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_project_composition_v1_workspaces__workspace_id__projects__project_id__composition_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HomeLayoutBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compose_project_adaptive_v1_workspaces__workspace_id__projects__project_id__composition_adaptive_compose_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdaptiveComposeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_composition_context_v1_workspaces__workspace_id__projects__project_id__composition_context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_project_module_preference_v1_workspaces__workspace_id__projects__project_id__composition_preferences_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectModulePreferenceBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    configure_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__configure_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigureRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__move_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MoveRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pin_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__pin_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RegionPinBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resize_project_region_v1_workspaces__workspace_id__projects__project_id__composition_regions__region_id__resize_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                region_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResizeRegionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    project_widget_data_v1_workspaces__workspace_id__projects__project_id__composition_widget_data__instance_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+                instance_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_lineage_v1_workspaces__workspace_id__projects__project_id__lineage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                project_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Project"][];
                 };
             };
             /** @description Validation Error */

@@ -110,7 +110,11 @@ def test_entra_only_route_rejects_password_login_before_password_lookup(monkeypa
         "get_settings",
         lambda: SimpleNamespace(human_auth_mode="entra"),
     )
-    monkeypatch.setattr(auth, "_users", lambda: pytest.fail("password lookup must not run"))
+    monkeypatch.setattr(
+        auth.username_registry,
+        "resolve",
+        lambda *_a, **_k: pytest.fail("password lookup must not run"),
+    )
 
     with pytest.raises(HTTPException) as exc:
         auth.login(
@@ -132,7 +136,9 @@ async def test_local_mode_blocks_oauth_before_service_state_allocation(monkeypat
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="local"),
+        # oauth_providers: the cookie-name canonicalizer reads the configured
+        # provider allowlist even on this refusal path.
+        lambda: SimpleNamespace(human_auth_mode="local", oauth_providers={"entra": {}}),
     )
     monkeypatch.setattr(
         auth,
@@ -155,7 +161,7 @@ async def test_entra_mode_blocks_non_entra_provider_before_service(monkeypatch) 
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="entra"),
+        lambda: SimpleNamespace(human_auth_mode="entra", oauth_providers={"entra": {}}),
     )
     monkeypatch.setattr(
         auth,
@@ -182,7 +188,7 @@ async def test_hybrid_mode_preserves_generic_oauth_start(monkeypatch) -> None:
     monkeypatch.setattr(
         auth,
         "get_settings",
-        lambda: SimpleNamespace(human_auth_mode="hybrid"),
+        lambda: SimpleNamespace(human_auth_mode="hybrid", oauth_providers={"oidc": {}}),
     )
     monkeypatch.setattr(auth, "get_oauth_login_service", lambda: Service())
 

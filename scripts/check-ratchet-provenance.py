@@ -137,6 +137,13 @@ CANDIDATE_AUTHORED: dict[tuple[str, str], str] = {
         "against a prior-tree oracle would compare against a matrix that predates the "
         "surfaces this tree ships"
     ),
+    ("check-m3e-conformance-exit.py", "quality/m3e-conformance-evidence.json"): (
+        "the M3-E evidence ledger is the candidate-authored closure-claim specification "
+        "that issue #2557 itself edits (it does not exist at the base revision): the gate "
+        "reads the candidate tree's own claims to validate them against the candidate tree, "
+        "so there is no prior-state oracle to resolve against a base — a closure claim is "
+        "the substantive change reviewers read"
+    ),
     ("check-api-route-contracts.py", "quality/api-route-contracts.json"): (
         "the route-contract inventory is the reviewed per-route specification being "
         "changed: every entry must resolve to a live handler in this tree's route table, "

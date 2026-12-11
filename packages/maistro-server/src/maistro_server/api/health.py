@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Annotated, Any, Literal
 
@@ -16,7 +17,7 @@ import maistro.agents.circuit_breaker as circuit_breaker
 from maistro.config.settings import Settings, get_settings
 from maistro.http import shared_client_stats
 from maistro.security.container_limits import CGROUP_V2_ROOT, read_effective_container_limits
-from maistro_server.api.auth import resolve_token_principal, security_scheme
+from maistro_server.api.auth import auth_enabled, resolve_principal, security_scheme
 from maistro_server.startup import StartupPhase, get_startup_phase
 
 router = APIRouter(tags=["health"])
@@ -67,7 +68,7 @@ def _run_concurrency_ceilings(settings: Settings) -> dict[str, int | None]:
     }
 
 
-def _admin_diagnostics_authorized(
+async def _admin_diagnostics_authorized(
     credentials: HTTPAuthorizationCredentials | None, settings: Settings
 ) -> bool:
     """Detailed readiness diagnostics are operational configuration (#365).
@@ -79,20 +80,20 @@ def _admin_diagnostics_authorized(
     facts (backend/durable per store family) ride the same gate: they are
     operator diagnostics, not public surface.
     """
-    if not settings.api_keys and not settings.admin_api_keys:
+    if not auth_enabled(settings):
         return False
     token = credentials.credentials if credentials is not None else ""
-    principal = resolve_token_principal(token, settings)
+    principal = await resolve_principal(token, settings)
     return principal is not None and principal.is_admin
 
 
-def _container_limits_for(
+async def _container_limits_for(
     credentials: HTTPAuthorizationCredentials | None, settings: Settings
 ) -> dict[str, int | float | str] | None:
     """Deployment capacity helps size a resource-exhaustion attack, and the
     `/health` prefix is public and rate-limit exempt, so only an admin sees it."""
     token = credentials.credentials if credentials is not None else ""
-    principal = resolve_token_principal(token, settings)
+    principal = await resolve_principal(token, settings)
     if principal is None or not principal.is_admin:
         return None
     return read_effective_container_limits(CGROUP_ROOT).as_dict()
@@ -202,6 +203,38 @@ async def liveness() -> dict[str, str]:
     return {"status": "ok"}
 
 
+class BuildProvenanceResponse(BaseModel):
+    """What this process was built and deployed from (#2673 AC-3)."""
+
+    service: str
+    version: str
+    build_sha: str
+
+
+# V103, not ledger debt: FastAPI's decorator registers the handler for
+# dispatch, which import scanning cannot see — the same disposition as this
+# package's backlog route handlers (api/backlog.py, #2673 exact-debt-ledger).
+@router.get("/health/version", response_model=BuildProvenanceResponse)  # noqa: V103
+async def build_provenance(request: Request) -> BuildProvenanceResponse:
+    """Report the build provenance a UAT session can cite (#2673).
+
+    The staging defect: UAT ran for days against a build context 110 commits
+    behind trunk because nothing could answer "which code am I testing?".
+    The deployer stamps ``MAISTRO_BUILD_SHA`` with the pinned build context's
+    HEAD at deploy time; a process started without that stamp reports
+    ``"unknown"`` — honest absence, not a fabricated identity. This is
+    provenance, not operational detail: no paths, no topology, no dependency
+    state, which is why it is public while the diagnostic payload above stays
+    admin-scoped.
+    """
+    build_sha = os.environ.get("MAISTRO_BUILD_SHA", "").strip()
+    return BuildProvenanceResponse(
+        service="maistro-server",
+        version=request.app.version,
+        build_sha=build_sha or "unknown",
+    )
+
+
 @router.get(
     "/health/startup",
     response_model=StartupHealthResponse,
@@ -286,8 +319,8 @@ async def readiness(
         "http_pool": http_pool_result,
     }
     all_ok = all(c.status == "ok" for c in checks.values())
-    detailed = _admin_diagnostics_authorized(credentials, settings)
-    container_limits = _container_limits_for(credentials, settings) if detailed else None
+    detailed = await _admin_diagnostics_authorized(credentials, settings)
+    container_limits = await _container_limits_for(credentials, settings) if detailed else None
     result = (
         DetailedHealthResponse(
             status="ok" if all_ok else "degraded",

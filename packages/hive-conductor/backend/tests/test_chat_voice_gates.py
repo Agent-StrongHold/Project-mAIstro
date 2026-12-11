@@ -47,6 +47,19 @@ class FakeRequest:
         self.state = SimpleNamespace(principal=Principal(user_id="user-1"))
 
 
+class _RecordingWarden:
+    """A detector that records what it was asked to judge."""
+
+    def __init__(self, *, seen: list[tuple[str, str]]) -> None:
+        self.seen = seen
+
+    async def scan(self, content: str, boundary: str, **_context: Any) -> Any:
+        from maistro.security._types import WardenVerdict
+
+        self.seen.append((content, boundary))
+        return WardenVerdict(clean=True)
+
+
 async def _stream_text(response: Any) -> str:
     chunks = [chunk async for chunk in response.body_iterator]
     return b"".join(c if isinstance(c, bytes) else c.encode() for c in chunks).decode()
@@ -563,6 +576,24 @@ async def test_tool_result_gate_scans_exact_serialized_mapping_keys(
     assert isinstance(serialized, str)
     assert json.loads(serialized) == result
     assert '"Account Owner"' in serialized
+
+
+def test_project_composition_tools_effects_pass_the_dispatch_gate() -> None:
+    """#2556: the three composition tools are registered by effect class.
+
+    Without a TOOL_EFFECTS entry a tool defaults to destroy and
+    gate_tool_dispatch refuses it, which would leave the Agent unable to read
+    the composition context it is instructed to consult before composing.
+    """
+    _reset_audit()
+    assert chat_gate.tool_effect("project_composition_context") == chat_gate.TOOL_EFFECT_READ
+    assert chat_gate.tool_effect("compose_project_adaptive") == chat_gate.TOOL_EFFECT_MUTATE
+    assert chat_gate.tool_effect("record_project_module_preference") == chat_gate.TOOL_EFFECT_MUTATE
+    assert chat_gate.gate_tool_dispatch("project_composition_context", "user-1") is None
+    for tool in ("compose_project_adaptive", "record_project_module_preference"):
+        refused = chat_gate.gate_tool_dispatch(tool, "user-1")
+        assert refused is not None
+        assert refused.reason == "approval_required"
 
 
 def test_run_workflow_is_privileged_and_requires_scoped_approval() -> None:
@@ -1420,3 +1451,38 @@ async def test_approved_destructive_tool_is_authorized_and_audited() -> None:
         e for e in stores.audit_log.values() if e["action"] == "chat_tool_privilege_approved"
     ]
     assert approved_rows, "the approval must be recorded in audit"
+
+
+# --------------------------------------------------------------------------- #
+# The boundary judges with the process's one detector (#66/#1171)
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.asyncio
+async def test_chat_boundary_judges_with_the_canonical_warden(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Chat must be scanned by the Warden canonical composition supplies.
+
+    The gate's guarantee is that a turn is judged by the *same* pipeline as
+    every other Conductor surface. A detector constructed beside the gate
+    satisfies "scanned" while making that guarantee false, so this asserts the
+    Container's detector is the one consulted — not merely that a scan ran.
+    """
+    import services.agent_materialization as materialization
+    import services.engine as engine_mod
+
+    seen: list[tuple[str, str]] = []
+    canonical = _RecordingWarden(seen=seen)
+    monkeypatch.setattr(
+        engine_mod,
+        "_singleton",
+        SimpleNamespace(agent_port=SimpleNamespace(container=SimpleNamespace(warden=canonical))),
+    )
+    monkeypatch.setattr(materialization, "_warden_instance", None)
+
+    req = ChatCompletionRequest(messages=[{"role": "user", "content": "what is on my board"}])
+    refusal = await chat._gate_messages(req, FakeRequest(), "chat_complete")
+
+    assert refusal is None, "a clean turn must pass the boundary"
+    assert ("what is on my board", "user_input") in seen

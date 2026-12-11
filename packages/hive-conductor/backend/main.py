@@ -29,11 +29,13 @@ from routes import (
     capabilities,
     chat,
     cli,
+    composition,
     containers,
     credentials,
     dag_runs,
     dags,
     dashboard_layout,
+    discovery,
     eval_judge,
     feedback,
     goals,
@@ -42,15 +44,19 @@ from routes import (
     hitl,
     home,
     install,
+    interaction_access,
+    interactions,
     mcp,
     memory,
     messages,
     missions,
     profile,
     program,
+    project_widgets,
     projects,
     providers,
     quotas,
+    referrals,
     rum,
     schedules,
     setup,
@@ -60,6 +66,7 @@ from routes import (
     voice,
     widgets,
     work_items,
+    workspace_projects,
     workspaces,
     ws,
 )
@@ -253,6 +260,22 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         _lifespan_log.warning("scheduler_start_failed: %s", exc, exc_info=True)
     try:
+        # #1823: a crash between the Goal and brief writes (or after the
+        # durable commit but before its response) leaves a resumable commit
+        # record behind. Recovery is deterministic — the record carries the
+        # pre-minted identities — so startup completes each interrupted pair
+        # instead of leaving a half-complete intake behind.
+        from services.brief_commit import recover_pending_commits
+
+        recovered = await recover_pending_commits()
+        if recovered:
+            _lifespan_log.info(
+                "brief_commit_recovery: %d interrupted commit(s) resumed",
+                len(recovered),
+            )
+    except Exception as exc:
+        _lifespan_log.warning("brief_commit_recovery_failed: %s", exc, exc_info=True)
+    try:
         # SPEC-080126-9e42: the episodic decay cadence. A process-lifetime task,
         # not a /v1/schedules record — decay is a system cadence and should live
         # exactly as long as the process does.
@@ -306,7 +329,10 @@ def create_app() -> FastAPI:
     # enforced CSP, leaving a blank page full of violations (#1425).
     # routes/api_docs serves the reference from vendored first-party assets
     # under the unchanged policy instead; `/redoc` keeps FastAPI's default.
-    app = FastAPI(title="Hive Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
+    # #2671: the OpenAPI title is the product's self-declared name (served at
+    # /openapi.json and baked into the frontend's generated client) — it ships
+    # the owner-ratified orchestra vocabulary, not the retired bee branding.
+    app = FastAPI(title="Maistro Conductor", version="0.9.0", lifespan=lifespan, docs_url=None)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=get_settings().cors_origins,
@@ -383,6 +409,16 @@ def create_app() -> FastAPI:
     app.include_router(providers.router, prefix="/v1/providers")
     app.include_router(chat.router, prefix="/v1/chat")
     app.include_router(hitl.router, prefix="/v1/hitl")
+    # The invitee's own door onto an external interaction invitation (#2713).
+    # Authenticated like every other /v1/ route; the invitation token is a
+    # header/body credential, never a URL segment. Mounted under the
+    # already-reviewed /v1/auth identity surface rather than its own top-level
+    # prefix: a new authenticated-only /v1/{segment} mount needs an exemption
+    # whose grant must land before the prefix ships (#53 AC-P2), and the door
+    # is exactly the verified-identity, no-elevation class /v1/auth already
+    # carries (invitees hold no platform permission by design). Its POST is
+    # named by its own scripts/check_enumerations.ROUTE_EXEMPT entry.
+    app.include_router(interaction_access.router, prefix="/v1/auth/interaction-access")
     app.include_router(missions.router, prefix="/v1/tasks")
     app.include_router(schedules.router, prefix="/v1/schedules")
     app.include_router(skills.router, prefix="/v1/skills")
@@ -395,11 +431,33 @@ def create_app() -> FastAPI:
     app.include_router(work_items.router, prefix="/v1/work-items")
     app.include_router(backlog.router)
     app.include_router(workspaces.router, prefix="/v1/workspaces")
+    # Canonical Project tabs (#2553): the same /v1/workspaces prefix keeps the
+    # route-permissions ledger row (workspaces.write mutations) authoritative;
+    # router declares the rest of the path itself.
+    app.include_router(workspace_projects.router)
     app.include_router(attention.router, prefix="/v1/workspaces")
+    # Interaction management (#2722 A9): the same /v1/workspaces prefix as
+    # Attention, so no new route-permissions prefix is introduced. Reads are
+    # the HITL walk's authorization; the only mutation here is an idempotent
+    # reminder request — settlement/reassign/cancel stay on their canonical
+    # doors.
+    app.include_router(interactions.router, prefix="/v1/workspaces")
+    app.include_router(discovery.router, prefix="/v1/workspaces")
     # Workspace Home (#1048): same /v1/workspaces prefix as Attention, so the
     # route-permissions registry's existing entry covers it — no new prefix,
     # no new exemption.
     app.include_router(home.router, prefix="/v1/workspaces")
+    # Shared composition runtime (#2554): Home granular controls and Project
+    # host compositions. Same /v1/workspaces prefix and membership gates as
+    # the Home router — no new prefix, no new exemption. Both routers write
+    # through the ONE `services.home_layouts` authority: project_widgets
+    # (#2556) owns the Project composition GET/PUT/pin and the Agent's
+    # /adaptive + preferences doors, while this router adds the granular
+    # Project controls (add/configure/move/resize/remove/widget-data), the
+    # Home granular controls and the /adaptive/compose alias. Neither router
+    # registers a path the other does.
+    app.include_router(project_widgets.router, prefix="/v1/workspaces")
+    app.include_router(composition.router, prefix="/v1/workspaces")
     app.include_router(mcp.router, prefix="/v1/mcp")
     app.include_router(cli.router, prefix="/v1/cli")
     app.include_router(containers.router, prefix="/v1/containers")
@@ -448,6 +506,9 @@ def create_app() -> FastAPI:
     attention_service.set_message_rows_provider(messages.list_messages)
     app.include_router(audit.router, prefix="/v1/audit")
     app.include_router(quotas.router, prefix="/v1/quotas")
+    # Referral credit settlement — authoritative commercial ledger (#2723).
+    # Distinct from the provider quota panel; kept outside core graph runtime.
+    app.include_router(referrals.router, prefix="/v1/referrals")
     # Perceived-load telemetry collector (#1420). The route exists even when
     # ingest is disabled so an enabled client gets a bounded 202 instead of a
     # 404 churn loop; services/rum_store.py decides whether anything is kept.

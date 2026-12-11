@@ -468,6 +468,53 @@ async def test_pg_service_deduplicates_logical_effect_across_node_run_visits() -
     assert replay.attempt_id == "attempt-1"
 
 
+def _event_schema_catalogue_rows(query: str) -> list[dict[str, Any]]:
+    """Catalogue answers for the composition fixture's migrated Event table."""
+    if "FROM pg_attribute a" in query:
+        return [{"attname": "event_id", "data_type": "text", "can_insert": True}]
+    return [{"columns": ["event_id"]}, {"columns": ["stream_id", "sequence"]}]
+
+
+class _SchemaConnection:
+    """Every read the composition preflight issues, answered without a server."""
+
+    def __init__(self, executed: list[str]) -> None:
+        self._executed = executed
+
+    async def execute(self, query: str, *args: Any) -> str:
+        # The live path ensures all three effect schemas, not only the
+        # ledger's, so asserting that every statement names
+        # `capability_invocations` was a property of the helper this test
+        # used to call rather than of the composition it stands for.
+        self._executed.append(query)
+        return "OK"
+
+    async def fetch(self, query: str, *args: Any) -> list[dict[str, Any]]:
+        self._executed.append(query)
+        return _event_schema_catalogue_rows(query)
+
+    async def fetchval(self, query: str, *args: Any) -> Any:
+        # The readiness preflight asks the watermark (075) privilege
+        # questions through fetchval; the double answers granted. The
+        # approval schema reconciliation (#2405) reads the live constraint
+        # catalog through the same method -- this double answers "not the
+        # legacy shape" so the wiring test stays about wiring, not about
+        # DDL state.
+        if "has_table_privilege" in query:
+            return True
+        return None
+
+    def transaction(self) -> Any:
+        class _Transaction:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *args: Any) -> None:
+                return None
+
+        return _Transaction()
+
+
 async def test_container_selects_the_pg_invocation_ledger_when_a_pool_is_wired() -> None:
     """The container's durable-backend precedence picks the canonical ledger.
 
@@ -475,31 +522,11 @@ async def test_container_selects_the_pg_invocation_ledger_when_a_pool_is_wired()
     ``PgInvocationStore`` (schema ensured), not the SQLite or in-memory
     fallback -- the ledger the replay contract reconciles against.
     """
-
-    class _Transaction:
-        async def __aenter__(self) -> None:
-            return None
-
-        async def __aexit__(self, *args: Any) -> None:
-            return None
-
     executed: list[str] = []
-
-    class _SchemaConnection:
-        async def execute(self, query: str, *args: Any) -> str:
-            # The live path ensures all three effect schemas, not only the
-            # ledger's, so asserting that every statement names
-            # `capability_invocations` was a property of the helper this test
-            # used to call rather than of the composition it stands for.
-            executed.append(query)
-            return "OK"
-
-        def transaction(self) -> _Transaction:
-            return _Transaction()
 
     class _Acquire:
         def __init__(self) -> None:
-            self._conn = _SchemaConnection()
+            self._conn = _SchemaConnection(executed)
 
         async def __aenter__(self) -> _SchemaConnection:
             return self._conn

@@ -25,6 +25,13 @@ from typing import Any
 from maistro.capabilities.approval_store import (
     ApprovalStatus,
     DurableApproval,
+    approval_policy_violation,
+)
+from maistro.capabilities.authority import (
+    ApprovalEvidence,
+    approval_evidence_authority,
+    approval_signing_secret,
+    sign_approval_authority,
 )
 from maistro.capabilities.slots.approval import ApprovalRequest
 
@@ -43,7 +50,7 @@ def _request(ns: str, request_id: str, effect_key: str) -> ApprovalRequest:
 
 
 def _approval(
-    ns: str, request_id: str, effect_key: str, node_run_id: str = "node-run-1"
+    ns: str, request_id: str, effect_key: str, node_run_id: str = "node-run-1", **terms: Any
 ) -> DurableApproval:
     return DurableApproval(
         request=_request(ns, request_id, effect_key),
@@ -54,7 +61,21 @@ def _approval(
         attempt_id="attempt-1",
         binding_id=f"binding-{ns}",
         effect_key=effect_key,
+        **terms,
     )
+
+
+def _signature(approval: DurableApproval, *, principal: str, assurance: str) -> str:
+    """Mint an assurance claim the way the step-up ceremony seam does."""
+
+    evidence = ApprovalEvidence(
+        principal=principal,
+        assurance=assurance,
+        request_id=approval.request.request_id,
+        request_digest=approval.request_digest,
+        evidence_id=f"assertion-{assurance}",
+    )
+    return sign_approval_authority(approval_evidence_authority(evidence), approval_signing_secret())
 
 
 def _fail(text: str) -> ConformanceViolation:
@@ -183,6 +204,153 @@ async def a_resolved_approval_survives_a_restart(store: Any, leg: Any) -> None:
         raise _fail("resolved_at was lost across a restart")
 
 
+async def resolve_refuses_an_unmet_assurance_floor(store: Any, leg: Any) -> None:
+    """A floor recorded on the request is enforced by the store, not by the UI.
+
+    #2712: an approval that could never authorize the effect must not settle, so
+    every backend refuses the same three shapes — no claim, a claim below the
+    floor, and a claim whose signature does not verify.
+    """
+
+    ns = uuid.uuid4().hex
+    await store.create(_approval(ns, f"req-{ns}", "gate:write", required_assurance="webauthn"))
+    for kwargs in (
+        {},
+        {"assurance": "password", "evidence_id": "a", "evidence_signature": "b"},
+        {
+            "assurance": "webauthn",
+            "evidence_id": "assertion-webauthn",
+            "evidence_signature": "forged",
+        },
+    ):
+        try:
+            await store.resolve(f"req-{ns}", approved=True, actor="alice", **kwargs)
+        except ValueError:
+            continue
+        raise _fail(f"resolve() accepted {kwargs!r} against a 'webauthn' floor")
+    if (await store.get(f"req-{ns}")).status is not ApprovalStatus.PENDING:
+        raise _fail("a refused resolution changed the pending approval")
+
+
+async def verified_assurance_evidence_round_trips(store: Any, leg: Any) -> None:
+    """A signed claim is persisted verbatim and survives the backend's own store."""
+
+    ns = uuid.uuid4().hex
+    approval = await store.create(
+        _approval(ns, f"req-{ns}", "gate:write", required_assurance="webauthn")
+    )
+    resolved = await store.resolve(
+        f"req-{ns}",
+        approved=True,
+        actor="alice",
+        assurance="webauthn",
+        evidence_id="assertion-webauthn",
+        evidence_signature=_signature(approval, principal="alice", assurance="webauthn"),
+    )
+    if resolved.assurance != "webauthn" or resolved.evidence_id != "assertion-webauthn":
+        raise _fail("the verified assurance claim was not recorded")
+    readback = await (await leg.restart()).get(f"req-{ns}")
+    if readback is None:
+        raise _fail("the approval vanished across a restart")
+    if readback.evidence_signature != resolved.evidence_signature:
+        raise _fail("the assurance signature drifted across the store")
+    if readback.required_assurance != "webauthn":
+        raise _fail("the policy floor was lost across the store")
+
+
+async def a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor(
+    store: Any, leg: Any
+) -> None:
+    """Separation of duties is enforced from the *persisted* demand (#2712 AC-1/AC-4).
+
+    The resume gate can only refuse on a demand it can read back. If a backend
+    dropped ``require_distinct_approver`` the gate would see ``False`` and release
+    an effect its own policy forbade, so each store must round-trip the flag and
+    the canonical gate must then refuse an unattributed spend of it while still
+    honoring a named, distinct executor.
+    """
+
+    ns = uuid.uuid4().hex
+    await store.create(_approval(ns, f"req-{ns}", "gate:write", require_distinct_approver=True))
+    resolved = await store.resolve(f"req-{ns}", approved=True, actor="alice")
+    if not resolved.require_distinct_approver:
+        raise _fail("resolve() dropped the distinct-approver demand")
+
+    readback = await (await leg.restart()).get(f"req-{ns}")
+    if readback is None:
+        raise _fail("the approval vanished across a restart")
+    if not readback.require_distinct_approver:
+        raise _fail("the distinct-approver demand was lost across the store")
+
+    unattributed = approval_policy_violation(
+        readback, request_digest=readback.request_digest, invoking_actor=""
+    )
+    if unattributed is None or "no attributable executing principal" not in unattributed:
+        raise _fail(f"an unattributed executor spent a distinct-approver demand: {unattributed!r}")
+    if (
+        approval_policy_violation(
+            readback, request_digest=readback.request_digest, invoking_actor="alice"
+        )
+        is None
+    ):
+        raise _fail("the approver was allowed to execute its own approval")
+    if (
+        approval_policy_violation(
+            readback, request_digest=readback.request_digest, invoking_actor="agent-1"
+        )
+        is not None
+    ):
+        raise _fail("a named distinct executor was refused for a demand it satisfies")
+
+
+async def a_requester_cannot_approve_its_own_effect(store: Any, leg: Any) -> None:
+    """Separation of duties is a store invariant, not a route's courtesy."""
+
+    ns = uuid.uuid4().hex
+    await store.create(_approval(ns, f"req-{ns}", "gate:write"))
+    try:
+        await store.resolve(f"req-{ns}", approved=True, actor="conformance")
+    except ValueError:
+        return
+    raise _fail("resolve() let the requester settle its own approval")
+
+
+async def revocation_withdraws_and_survives(store: Any, leg: Any) -> None:
+    """revoke() withdraws without settling, names its author, and persists.
+
+    #2712 AC-2: the resume gate can only honor a revocation the backends actually
+    record, so an anonymous withdrawal, a invented one, and a lost one are each a
+    contract violation.
+    """
+
+    ns = uuid.uuid4().hex
+    await store.create(_approval(ns, f"req-{ns}", "gate:write"))
+    for blank in ("", "   "):
+        try:
+            await store.revoke(f"req-{ns}", actor=blank)
+        except ValueError:
+            continue
+        raise _fail(f"revoke() accepted the unattributable actor {blank!r}")
+    try:
+        await store.revoke(f"req-{ns}-missing", actor="operator-1")
+    except KeyError:
+        pass
+    else:
+        raise _fail("revoke() of a missing approval did not raise KeyError")
+
+    revoked = await store.revoke(f"req-{ns}", actor="operator-1")
+    if revoked.revoked_at is None or revoked.revoked_by != "operator-1":
+        raise _fail("revoke() did not record the withdrawal")
+    if revoked.status is not ApprovalStatus.PENDING or revoked.actor:
+        raise _fail("revoking a pending request settled it")
+    again = await store.revoke(f"req-{ns}", actor="operator-2")
+    if again.revoked_by != "operator-1" or again.revoked_at != revoked.revoked_at:
+        raise _fail("a second revocation overwrote the first")
+    readback = await (await leg.restart()).get(f"req-{ns}")
+    if readback is None or readback.revoked_by != "operator-1":
+        raise _fail("the revocation did not survive a restart")
+
+
 APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
     check.__name__: check
     for check in (
@@ -193,6 +361,11 @@ APPROVAL_CHECKS: dict[str, Callable[[Any, Any], Awaitable[None]]] = {
         resolve_requires_a_verified_actor,
         resolve_is_idempotent_and_first_decision_wins,
         a_resolved_approval_survives_a_restart,
+        resolve_refuses_an_unmet_assurance_floor,
+        verified_assurance_evidence_round_trips,
+        a_requester_cannot_approve_its_own_effect,
+        revocation_withdraws_and_survives,
+        a_distinct_approver_demand_survives_the_store_and_binds_an_unknown_executor,
     )
 }
 

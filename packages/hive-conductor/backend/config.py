@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from functools import lru_cache
@@ -50,6 +51,36 @@ _ENV_FILES: tuple[str, ...] = tuple(
 _OAUTH_PROVIDER_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _OAUTH_SCOPE_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
 
+# MAIstro permission tokens as routed through `principal_has_permission`:
+# lowercase dotted names like `dags.write`, `approvals.resolve`, `hitl.answer`.
+_JIT_PERMISSION_RE = re.compile(r"^[a-z0-9][a-z0-9._:-]{0,127}$")
+
+
+def parse_provider_gateway_keys(raw: str) -> dict[str, str]:
+    """Decode ``MAISTRO_PROVIDER_GATEWAY_KEYS`` (#2614).
+
+    The variable is JSON (credential reference id -> pool key) but reaches
+    this backend as a raw string, because compose must hand it over
+    optional-and-empty (#367) and pydantic-settings cannot json-decode an
+    empty value into a dict field. Empty means no pools configured; anything
+    else must parse as an object of strings or startup stops -- a typo'd
+    credential blob fails here, never per call.
+    """
+
+    if not raw.strip():
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        msg = f"MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object: {exc}"
+        raise ValueError(msg) from exc
+    if not isinstance(parsed, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in parsed.items()
+    ):
+        msg = "MAISTRO_PROVIDER_GATEWAY_KEYS must be a JSON object of string to string"
+        raise ValueError(msg)
+    return parsed
+
 
 def is_valid_oauth_provider_name(value: str) -> bool:
     """Return whether ``value`` is the canonical provider URL slug."""
@@ -80,10 +111,14 @@ class OAuthProviderSettings(BaseModel):
     """Validated non-secret configuration for one OIDC login provider.
 
     A provider either names its four endpoint URLs explicitly (the generic
-    OIDC contract) or names exactly one ``entra_tenant_id`` and derives every
-    endpoint from Microsoft's tenant-specific v2 endpoints. Mixing the two
-    would let a drifted URL quietly disagree with the tenant the verifier
-    admits, so the combination is refused rather than resolved.
+    OIDC contract), names exactly one ``entra_tenant_id`` and derives every
+    endpoint from Microsoft's tenant-specific v2 endpoints, or marks itself as
+    Google (``google_provider`` / ``google_allowed_hosted_domain``) and derives
+    every endpoint from Google's canonical OIDC endpoints. Mixing a derived
+    form with explicit URLs would let a drifted URL quietly disagree with the
+    identity the verifier admits, so the combination is refused rather than
+    resolved. The Google specialization is selected by these flags only, never
+    by the provider's name.
     """
 
     # SECURITY-REVIEW: Environment JSON is an external deserialization
@@ -105,6 +140,13 @@ class OAuthProviderSettings(BaseModel):
     # every other multi-tenant alias are non-UUID strings and are rejected
     # here, before any token is accepted (#491 tenant admission).
     entra_tenant_id: str | None = None
+    # Optional Google Workspace hosted-domain admission (bare domain, e.g. example.com).
+    # When set, the verified Google id_token must carry a matching `hd` claim.
+    google_allowed_hosted_domain: str | None = Field(default=None, max_length=255)
+    # Explicitly mark this provider as Google OIDC (canonical endpoints derived).
+    # Required when using the Google specialization without a hosted-domain constraint.
+    # The provider's name never selects the specialization.
+    google_provider: bool = False
 
     @field_validator("authorization_url", "token_url", "jwks_url", "issuer", "userinfo_url")
     @classmethod
@@ -148,22 +190,71 @@ class OAuthProviderSettings(BaseModel):
                 "aliases such as 'common' or 'organizations' are not admitted"
             ) from exc
 
+    @field_validator("google_allowed_hosted_domain")
+    @classmethod
+    def validate_google_allowed_hosted_domain(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        hd = value.strip().lower()
+        if not hd or " " in hd or "/" in hd or "@" in hd or "." not in hd:
+            raise ValueError("google_allowed_hosted_domain must be a bare domain")
+        return hd
+
     @model_validator(mode="after")
     def endpoints_are_explicit_or_entra_derived(self) -> OAuthProviderSettings:
         explicit = (self.authorization_url, self.token_url, self.jwks_url, self.issuer)
+        google = self.google_provider or self.google_allowed_hosted_domain is not None
         if self.entra_tenant_id is not None:
-            if any(url is not None for url in explicit):
+            if google:
+                raise ValueError("Google provider options are not valid for Entra providers")
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
                 raise ValueError(
                     "entra_tenant_id derives all endpoints; do not also set "
-                    "authorization_url, token_url, jwks_url, or issuer"
+                    "authorization_url, token_url, jwks_url, issuer, or userinfo_url"
+                )
+            return self
+        if google:
+            if any(url is not None for url in explicit) or self.userinfo_url is not None:
+                raise ValueError(
+                    "Google provider uses canonical Google endpoints; "
+                    "do not also set authorization_url, token_url, jwks_url, issuer, or userinfo_url"
                 )
             return self
         if any(url is None for url in explicit):
             raise ValueError(
                 "authorization_url, token_url, jwks_url, and issuer are required "
-                "unless entra_tenant_id derives them"
+                "unless entra_tenant_id, google_provider, or google_allowed_hosted_domain derives them"
             )
         return self
+
+
+class EntraJitGroupSettings(BaseModel):
+    """One administrator-configured JIT-eligible Entra group mapping (#492).
+
+    Keys are immutable Entra group object IDs, validated where the field is
+    declared; the grant itself is validated again by ``EntraJitPolicy`` at
+    activation so the ceilings and the mapping can never disagree.
+    """
+
+    # SECURITY-REVIEW: Environment JSON is an external deserialization
+    # boundary; unknown fields and input-bearing validation errors are refused.
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    role: Literal["user"] = "user"
+    permissions: tuple[str, ...] = ()
+
+    @field_validator("permissions")
+    @classmethod
+    def validate_permissions(cls, value: tuple[str, ...]) -> tuple[str, ...]:
+        if len(value) > 64 or len(set(value)) != len(value):
+            raise ValueError("permissions must be at most 64 unique entries")
+        for permission in value:
+            if not _JIT_PERMISSION_RE.fullmatch(permission):
+                raise ValueError(
+                    "permissions must be lowercase tokens like 'dags.write' "
+                    "(letters, digits, and one of . _ : -)"
+                )
+        return value
 
 
 class Settings(BaseSettings):
@@ -219,6 +310,14 @@ class Settings(BaseSettings):
     # `maistro_model_bindings` below -- one canonical list, shared by Canvas
     # and every other `model.chat`-consuming node, not a second competing one.
     provider_config_path: str = ""
+    # Per-pool gateway credentials (#2614): credential reference id -> key,
+    # JSON in MAISTRO_PROVIDER_GATEWAY_KEYS. Compose hands the variable over
+    # optional-and-empty (#367: a secret-shaped name never carries a non-empty
+    # fallback), so this field is the raw string -- a `dict` field would make
+    # pydantic-settings json.loads("") and refuse every unconfigured boot.
+    # `parse_provider_gateway_keys` decodes it for the embedded Container's
+    # `AgentConfig.provider_gateway_keys`; empty stays fail-closed.
+    maistro_provider_gateway_keys: str = ""
     # Optional explicit binding selector for the server-side Canvas quality
     # route. If omitted, exactly one matching model binding is required.
     canvas_model_binding_id: str = ""
@@ -341,6 +440,17 @@ class Settings(BaseSettings):
     oauth_providers: dict[str, OAuthProviderSettings] = Field(default_factory=dict)
     oauth_public_origin: str | None = None
     oauth_success_path: str = "/"
+
+    # Entra group-gated JIT account provisioning (#492). Fail-closed: the
+    # default is off, and an unlinked Entra identity stays refused exactly as
+    # before. Turning it on states *which* immutable group object IDs may be
+    # admitted, under a named policy version, with an optional permission
+    # ceiling; membership is resolved authoritatively per login, and only the
+    # configured permissions are ever granted to the created account.
+    entra_jit_enabled: bool = False
+    entra_jit_policy_version: str = ""
+    entra_jit_groups: dict[str, EntraJitGroupSettings] = Field(default_factory=dict)
+    entra_jit_allowed_permissions: tuple[str, ...] | None = None
 
     # The single, explicit, greppable local-development escape. Startup refuses
     # a Secure-disabled session cookie unless this is set — see
@@ -513,6 +623,54 @@ class Settings(BaseSettings):
                 )
             if self.oauth_public_origin is None:
                 raise ValueError("human_auth_mode=entra requires oauth_public_origin")
+        return self
+
+    @field_validator("entra_jit_groups", mode="before")
+    @classmethod
+    def canonicalize_entra_jit_group_ids(cls, value: object) -> object:
+        if not isinstance(value, dict):
+            return value
+        canonical: dict[str, object] = {}
+        for raw_group_id, grant in value.items():
+            try:
+                group_id = str(uuid.UUID(str(raw_group_id).strip()))
+            except ValueError as exc:
+                raise ValueError(
+                    "entra_jit_groups keys must be immutable Entra group object UUIDs, "
+                    "never display names"
+                ) from exc
+            if group_id in canonical:
+                raise ValueError("duplicate Entra group object ID in entra_jit_groups")
+            canonical[group_id] = grant
+        return canonical
+
+    @model_validator(mode="after")
+    def validate_entra_jit_wiring(self) -> Settings:
+        if not self.entra_jit_enabled:
+            return self
+        entra = self.oauth_providers.get("entra")
+        if entra is None or entra.entra_tenant_id is None:
+            raise ValueError(
+                "entra_jit_enabled requires the provider named entra with an entra_tenant_id"
+            )
+        if not self.entra_jit_groups or not self.entra_jit_policy_version.strip():
+            raise ValueError(
+                "entra_jit_enabled requires entra_jit_groups and entra_jit_policy_version"
+            )
+        # Validate the whole mapping through the real policy engine at load
+        # time, so a mapping above the ceiling or outside the admitted roles
+        # fails configuration -- not the first login that tries to use it.
+        from services.entra_entitlements import EntraGroupGrant, jit_policy_from_config
+
+        jit_policy_from_config(
+            enabled=True,
+            policy_version=self.entra_jit_policy_version,
+            groups={
+                group_id: EntraGroupGrant(role=grant.role, permissions=frozenset(grant.permissions))
+                for group_id, grant in self.entra_jit_groups.items()
+            },
+            allowed_permissions=self.entra_jit_allowed_permissions,
+        )
         return self
 
     @property

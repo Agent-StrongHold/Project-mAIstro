@@ -14,9 +14,11 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
+from math import ceil
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 from maistro.observability.correlation import bind_execution_context
+from maistro.observability.metrics import heartbeat_lease_lapses_total
 from maistro.runs.lifecycle import InvalidLifecycleTransition, StaleLeaseRenewal
 from maistro.runs.model import (
     PAUSE_AWAITS_HUMAN,
@@ -78,6 +80,46 @@ class ExecutionYielded(ExecutionPaused):
         elif self.evidence is not None:
             record["evidence"] = self.evidence
         return record
+
+
+class ExecutionLeaseLapsed(RuntimeError):
+    """The heartbeat stopped this execution: renewals failed for a full TTL.
+
+    The Attempt's lease has lapsed (ADR-082526-b36a), so this process no longer
+    holds the execution authority; it cancelled the runtime task rather than
+    keep running unleased -- the double-execution window #2678 closes. The
+    durable record is deliberately left active on its lapsed lease for the
+    reclaimer, which owns the RECOVERED leaf (#232 P3c). Callers must not
+    terminalize the Attempt themselves.
+
+    Deliberately not `asyncio.CancelledError`: callers read that as a requested
+    cancellation, and the durable Graph walk answers it by persisting a
+    cancelled Run -- a disposition recovery must own for a lapsed lease.
+    """
+
+    def __init__(self, attempt_id: str, consecutive_failures: int) -> None:
+        self.attempt_id = attempt_id
+        self.consecutive_failures = consecutive_failures
+        super().__init__(
+            f"Attempt {attempt_id!r} lease lapsed: {consecutive_failures} consecutive lease "
+            "renewals failed for a full TTL; the executor stopped rather than run unleased"
+        )
+
+
+class _LeaseLapse:
+    """One-shot flag the heartbeat sets when it stops the work at the bound.
+
+    `Task.cancel` carries no payload, so the executor cannot read the reason a
+    cancelled runtime task was cancelled off the exception. The heartbeat
+    writes this cell instead, and `execute_claimed` reads it once the cancelled
+    task unwinds.
+    """
+
+    __slots__ = ("consecutive_failures", "triggered")
+
+    def __init__(self) -> None:
+        self.triggered = False
+        self.consecutive_failures = 0
 
 
 @runtime_checkable
@@ -171,6 +213,7 @@ class AttemptExecutionStore(AttemptLifecycleStore, Protocol):
         error: str | None = None,
         metrics: dict[str, object] | None = None,
         fencing_token: str | None = None,
+        cancellation_cause: CancellationCause | None = None,
     ) -> Attempt: ...
 
     async def compensate_unlaunched_attempt(
@@ -191,6 +234,22 @@ async def _active_run_attempts(store: AttemptExecutionStore, run_id: str) -> lis
         for node_run in await store.list_node_runs(run_id)
         for attempt in await store.list_attempts(node_run.node_run_id)
         if attempt.status not in TERMINAL_ATTEMPT_STATUSES
+    ]
+
+
+async def _all_run_attempts(store: AttemptExecutionStore, run_id: str) -> list[Attempt]:
+    """Every Attempt row under one Run, terminal or not.
+
+    Cancellation receipts read this rather than `_active_run_attempts` because
+    the honest answer needs the *settled* rows too: an Attempt that reached
+    `COMPLETED` inside the cancellation race is the race's actual winner, and a
+    receipt that only looked at live rows would report `STOP_CONFIRMED` for it
+    (#1242).
+    """
+    return [
+        attempt
+        for node_run in await store.list_node_runs(run_id)
+        for attempt in await store.list_attempts(node_run.node_run_id)
     ]
 
 
@@ -250,7 +309,13 @@ class AttemptExecutionService:
         # never blocks cancellation while provider work is running.
         self._launch_lock = asyncio.Lock()
 
-    def _start_heartbeat(self, attempt_id: str, token: str) -> asyncio.Task[None] | None:
+    def _start_heartbeat(
+        self,
+        attempt_id: str,
+        token: str,
+        runtime_task: asyncio.Task[Any],
+        lapse: _LeaseLapse,
+    ) -> asyncio.Task[None] | None:
         """Renew this Attempt's lease from this process while the executor runs.
 
         Returns None when no TTL was configured, which is the default and means
@@ -263,6 +328,15 @@ class AttemptExecutionService:
         Liveness is exactly what this proves: the task runs *in* this process,
         so if the process dies the heartbeat dies with it and the lease lapses
         on its own. Nothing has to notice the death.
+
+        The transient tolerance is bounded (#2678): once renewals have failed
+        consecutively for a full TTL — `ceil(TTL / interval)` ticks, three at
+        this cadence — the lease is provably lapsed, and an executor still
+        running past its own lapse is the double-execution window. At the
+        bound the heartbeat cancels ``runtime_task`` (the same cancel a
+        requested stop uses), raises the flag ``lapse`` so the executor reads
+        the stop's reason, counts `maistro_heartbeat_lease_lapses_total` so a
+        store outage that outlives a lease is visible, and returns.
         """
         ttl = self._lease_ttl
         if ttl is None:
@@ -270,6 +344,8 @@ class AttemptExecutionService:
 
         async def _beat() -> None:
             interval = ttl.total_seconds() / 3
+            lapse_bound = max(1, ceil(ttl.total_seconds() / interval))
+            consecutive_failures = 0
             while True:
                 await asyncio.sleep(interval)
                 try:
@@ -282,18 +358,35 @@ class AttemptExecutionService:
                     # its fencing token, so there is nothing left to prove.
                     return
                 except Exception:
-                    # Transient: the store may be briefly unreachable, but the
-                    # executor is alive *in this process* and keeps running.
-                    # Quitting here would fake death -- the lease would lapse
-                    # and a live Attempt would become reclaimable while its
-                    # work continues, which is the double-execution window.
-                    # One failed tick does not lapse the lease (the cadence is
-                    # a third of the TTL), so keep proving liveness on the next
-                    # tick. A store that stays unreachable past the TTL lapses
-                    # the lease on its own -- that is the genuine-death outcome
-                    # reclamation exists for (ADR-082526-b36a), and it falls
-                    # out of renewal failing, not from this loop quitting.
-                    continue
+                    consecutive_failures += 1
+                    if consecutive_failures < lapse_bound:
+                        # Transient: the store may be briefly unreachable, but
+                        # the executor is alive *in this process* and keeps
+                        # running. Quitting here would fake death -- the lease
+                        # would lapse and a live Attempt would become
+                        # reclaimable while its work continues, which is the
+                        # double-execution window. One failed tick does not
+                        # lapse the lease (the cadence is a third of the
+                        # TTL), so keep proving liveness on the next tick.
+                        continue
+                    # The bound: renewals have now failed consecutively for a
+                    # full TTL, so the lease is provably lapsed and this
+                    # process no longer holds the execution authority. Keep
+                    # running unleased is precisely the double-execution
+                    # window (#2678): the reclaimer can hand the Attempt to a
+                    # second executor while this one still drives its work,
+                    # and side effects are not fenced. Stop the work instead
+                    # -- the same cancel a requested stop delivers -- flag the
+                    # reason, make the outage visible, and leave the durable
+                    # record to the reclaimer, which owns the RECOVERED leaf
+                    # (ADR-082526-b36a; generic writers cannot stamp it,
+                    # #232 P3c).
+                    heartbeat_lease_lapses_total.inc()
+                    lapse.consecutive_failures = consecutive_failures
+                    lapse.triggered = True
+                    runtime_task.cancel()
+                    return
+                consecutive_failures = 0
 
         return asyncio.create_task(_beat())
 
@@ -451,6 +544,7 @@ class AttemptExecutionService:
             correlation.enter_context(bind_execution_context(attempt_id=attempt.attempt_id))
             heartbeat: asyncio.Task[None] | None = None
             runtime_task: asyncio.Task[Any] | None = None
+            lapse = _LeaseLapse()
             self._active_services[attempt.attempt_id] = self
             try:
                 attempt, runtime_task, heartbeat = await self._launch_claimed(
@@ -461,6 +555,7 @@ class AttemptExecutionService:
                     timeout_s=timeout_s,
                     context_factory=context_factory,
                     token=token,
+                    lapse=lapse,
                 )
                 result = await runtime_task
             except ExecutionYielded as exc:
@@ -478,16 +573,12 @@ class AttemptExecutionService:
                     runtime_task.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await runtime_task
-                status, cause, error = _failure_disposition(exc)
-                terminal, settled = await self._terminalize_if_open(
-                    attempt.attempt_id,
-                    status,
+                await self._settle_failed_runtime(
+                    attempt,
                     fencing_token=token,
-                    result=attempt_evidence_of(exc),
-                    error=error,
+                    exc=exc,
+                    lapse=lapse,
                 )
-                if settled:
-                    await self._reconcile(terminal, cancellation=cause)
                 raise
             else:
                 return await self._settle_provider_success(
@@ -499,6 +590,50 @@ class AttemptExecutionService:
             finally:
                 await self._stop_heartbeat(heartbeat)
                 self._active_services.pop(attempt.attempt_id, None)
+
+    async def _settle_failed_runtime(
+        self,
+        attempt: Attempt,
+        *,
+        fencing_token: str,
+        exc: BaseException,
+        lapse: _LeaseLapse,
+    ) -> None:
+        """Settle one failed or cancelled runtime task; never returns a stop.
+
+        Either records the failure disposition (and reconciles it when this
+        call settled the Attempt), or — when the heartbeat stopped the work at
+        the lapse bound — raises `ExecutionLeaseLapsed` for the caller to
+        propagate. A normal return means the caller's own `raise` re-raises
+        the original exception.
+        """
+        if lapse.triggered and isinstance(exc, asyncio.CancelledError):
+            # The heartbeat stopped this work: renewals failed for a full
+            # TTL, so the lease is provably lapsed and this process no longer
+            # holds the authority an orderly terminalization would exercise
+            # (#2678). Terminalizing here would invent an outcome -- generic
+            # writers cannot stamp RECOVERED (#232 P3c), and a CANCELLED
+            # write would hide the lapse from recovery -- so the Attempt is
+            # left active on its lapsed lease for the reclaimer, which
+            # settles it as CANCELLED + RECOVERED and parks the NodeRun for
+            # the retry policy. Surface the stop as the typed failure, not
+            # CancelledError: callers read that as a requested cancellation,
+            # and the durable Graph walk would persist a cancelled Run that
+            # recovery must own.
+            raise ExecutionLeaseLapsed(
+                attempt.attempt_id,
+                lapse.consecutive_failures,
+            ) from exc
+        status, cause, error = _failure_disposition(exc)
+        terminal, settled = await self._terminalize_if_open(
+            attempt.attempt_id,
+            status,
+            fencing_token=fencing_token,
+            result=attempt_evidence_of(exc),
+            error=error,
+        )
+        if settled:
+            await self._reconcile(terminal, cancellation=cause)
 
     async def _settle_provider_success(
         self,
@@ -583,6 +718,7 @@ class AttemptExecutionService:
         timeout_s: float | None,
         context_factory: AttemptContextFactory | None,
         token: str,
+        lapse: _LeaseLapse,
     ) -> tuple[Attempt, asyncio.Task[Any], asyncio.Task[None] | None]:
         """Claim and start Runtime without crossing a cancellation fence."""
         heartbeat: asyncio.Task[None] | None = None
@@ -596,7 +732,6 @@ class AttemptExecutionService:
                     execution_context,
                     context_factory,
                 )
-                heartbeat = self._start_heartbeat(attempt.attempt_id, token)
                 runtime_task = asyncio.create_task(
                     self._runtime.execute(
                         work_item,
@@ -606,6 +741,10 @@ class AttemptExecutionService:
                         timeout_s=timeout_s,
                     )
                 )
+                # Neither task runs until the yield below, so the heartbeat
+                # can take the runtime task it must be able to stop at the
+                # lapse bound (#2678) without changing the launch ordering.
+                heartbeat = self._start_heartbeat(attempt.attempt_id, token, runtime_task, lapse)
                 # Runtime registers its execution before its first await.
                 # Yield once while holding the launch lock so cancellation
                 # either sees that owner or waits for this launch to finish.
@@ -658,6 +797,23 @@ class AttemptExecutionService:
             return False
         return await service._cancel_local_attempt(attempt_id)
 
+    @classmethod
+    async def cancel_registered_evidence(cls, attempt_id: str) -> bool | None:
+        """Like :meth:`cancel_registered`, but ``None`` means "not ours".
+
+        The bool return of `cancel_registered` collapses two very different
+        facts — "this process owns no Runtime handle for that Attempt" and
+        "this process owns it and the cancel did not take" — into one False.
+        A truthful cancellation receipt has to tell them apart: only the first
+        leaves a live try that some *other* worker may still be running
+        (#1242). `False` here keeps its old meaning, so callers that only ask
+        "did this process stop it" are unaffected.
+        """
+        service = cls._active_services.get(attempt_id)
+        if service is None:
+            return None
+        return await service._cancel_local_attempt(attempt_id)
+
     async def cancel(self, attempt_id: str) -> bool:
         return await self.cancel_registered(attempt_id)
 
@@ -684,18 +840,25 @@ class AttemptExecutionService:
         return True
 
     @classmethod
-    async def cancel_registered_run(cls, run_id: str) -> bool:
-        """Cancel the local owner of a Run, including its durable projection."""
+    async def cancel_registered_run_evidence(cls, run_id: str) -> tuple[bool, dict[str, bool]]:
+        """Cancel locally and report per-Attempt evidence of what this process did.
+
+        Returns ``(owner_found, {attempt_id: runtime_answer})``. The mapping is
+        only this process's own signal results — it is never a claim about a
+        worker in another replica, which is the confusion #1242 removes.
+        """
         owners: set[AttemptExecutionService] = set()
         for service in set(cls._active_services.values()):
             run = await service._store.get_run(run_id)
             if run is not None:
                 owners.add(service)
+        evidence: dict[str, bool] = {}
         for service in owners:
-            await service._cancel_local_run(run_id)
-        return bool(owners)
+            evidence.update(await service._cancel_local_run(run_id))
+        return bool(owners), evidence
 
-    async def _cancel_local_run(self, run_id: str) -> None:
+    async def _cancel_local_run(self, run_id: str) -> dict[str, bool]:
+        """Cancel this service's live tries for a Run; map each to its answer."""
         async with self._launch_lock:
             active = await _active_run_attempts(self._store, run_id)
             current_run = await self._store.get_run(run_id)
@@ -705,8 +868,11 @@ class AttemptExecutionService:
                 await self._store.transition_run(
                     run_id, RunStatus.CANCELLED, error="execution cancelled"
                 )
-            await asyncio.gather(*(self._runtime.cancel(attempt.attempt_id) for attempt in active))
+            answers = await asyncio.gather(
+                *(self._runtime.cancel(attempt.attempt_id) for attempt in active)
+            )
             await _cancel_settled_node_runs(self._store, run_id)
+        return {attempt.attempt_id: answer for attempt, answer in zip(active, answers, strict=True)}
 
     async def _terminalize_if_open(
         self,
@@ -808,6 +974,7 @@ __all__ = [
     "AttemptExecutionStore",
     "AttemptReconciler",
     "CarriesAttemptEvidence",
+    "ExecutionLeaseLapsed",
     "ExecutionYielded",
     "attempt_evidence_of",
 ]

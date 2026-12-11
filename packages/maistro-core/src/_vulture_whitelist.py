@@ -9,6 +9,7 @@ Invocation execution API.
 
 from maistro import identity as identity_package
 from maistro.a2a.external import ExternalAgentRegistry
+from maistro.agents.self_edit import SelfEditGate, UserConfirmation
 from maistro.agents.spec.agent_spec import AgentRole
 from maistro.backlog.markdown_io import ParsedItem
 from maistro.backlog.model import (
@@ -103,11 +104,21 @@ from maistro.goals.reconciliation.store import (
     SqliteGoalStore,
 )
 from maistro.governance.promotion import PromotionContract, PromotionLedger
+from maistro.graph.durable_runs.canonical_store import CanonicalDurableRunStore
 from maistro.graph.durable_runs.execution_store import DurableRunExecutionStore
+from maistro.graph.durable_runs.protocol import DurableRunStore
+from maistro.graph.durable_runs.stores import InMemoryDurableRunStore, SqliteDurableRunStore
+from maistro.graph.editing import GraphEditor, InMemoryGraphVersionStore
 from maistro.graph.harness_targets import HarnessEvolutionProposal, HarnessTargetKind
 from maistro.identity import __getattr__ as identity_getattr
 from maistro.identity._crypto import ConductorSeed, DerivedKey
 from maistro.identity.principal import Principal
+from maistro.interactions.external_surface import (
+    ExternalSubmissionCall,
+    InteractionSurface,
+    SurfaceDocument,
+    ValidatedResponse,
+)
 from maistro.memory.learnings.approval import LearningApprovalGate
 from maistro.memory.learnings.gauntlet import ChainedGauntlet, IndependentTrialsGauntlet
 from maistro.memory.learnings.lifecycle import InMemoryLearningLifecycle
@@ -122,8 +133,21 @@ from maistro.ontology.rubric import (
 )
 from maistro.persistence.pg_audit import PgAuditLog
 from maistro.persistence.sqlite_audit import SqliteAuditLog
+from maistro.policy import TrialPolicyConfig
 from maistro.projects.rubric_store import RubricStore
 from maistro.protocols.memory import AuditLog
+from maistro.quota.entitlements import (
+    ElevatedLimit,
+    EntitlementDecision,
+    EntitlementEvidenceConflict,
+    EntitlementGrant,
+    EntitlementKind,
+    EntitlementPolicy,
+    EntitlementState,
+    GrantReceipt,
+    budgets_for_grant,
+)
+from maistro.quota.sqlite_entitlements import SqliteEntitlementStore
 from maistro.runs import AdmissionAssessment  # published surface, not the submodule
 from maistro.runs.model import EvalJudge, EvalMethod, RunEvalScore
 from maistro.runs.pg_store import PgRunStore
@@ -148,6 +172,8 @@ from maistro.workspaces.campaigns.model import (
 )
 from maistro.workspaces.campaigns.sqlite_store import SqliteCampaignStore
 from maistro.workspaces.campaigns.store import CampaignSelector
+from maistro.workspaces.referral_attribution.model import AttributionPolicy
+from maistro.workspaces.referral_attribution.service import ReferralAttributionService
 
 # OpenTelemetry API keywords mirrored by the Protocol signature in
 # maistro.observability.telemetry_safety.TelemetryTracer. The keywords are
@@ -158,6 +184,17 @@ record_exception = "record_exception"
 set_status_on_exception = "set_status_on_exception"
 
 _VULTURE_REFERENCES = (record_exception, set_status_on_exception)
+
+# TrialEntitlement's frozen-dataclass instance fields (#2708, consumer #2715).
+# Frozen-dataclass instance attributes like latest_by_dimension below: a
+# class-object reference would not typecheck, so they are named through these
+# module variables instead. Unlike the snapshots below these are common
+# vocabulary, so name the scope honestly: no other packages/*/src module
+# declares either name unreferenced today (if one did, this row could not
+# have been needed), and if a future banked identity shares the name, the
+# gate fails loudly on the stale ledger row rather than silently clearing it.
+identity_id = "identity_id"
+deactivation_reason = "deactivation_reason"
 
 # EvalSummary's projection field (#792). A frozen-dataclass instance attribute:
 # a class-object reference would not typecheck, so the whitelist below names it
@@ -372,6 +409,19 @@ _VULTURE_WHITELIST = (
     SqliteRunStore.compensate_unlaunched_attempt,
     PgRunStore.compensate_unlaunched_attempt,
     DurableRunExecutionStore.compensate_unlaunched_attempt,
+    # Recovered logical parking (#232 P4a). Protocol + three backends; parked
+    # from the reconciler wire (P4b) and the durable adapter mirror.
+    RunStore.apply_recovered_attempt_disposition,
+    InMemoryRunStore.apply_recovered_attempt_disposition,
+    SqliteRunStore.apply_recovered_attempt_disposition,
+    PgRunStore.apply_recovered_attempt_disposition,
+    # Graph orphan recovery (#2417 / #232 P3b). Wired from attempt_executor;
+    # protocol + backends still need naming for the packages/*/src scan.
+    RunStore.recover_orphaned_attempt,
+    InMemoryRunStore.recover_orphaned_attempt,
+    SqliteRunStore.recover_orphaned_attempt,
+    PgRunStore.recover_orphaned_attempt,
+    DurableRunExecutionStore.recover_orphaned_attempt,
     EvalMethod.MODEL_JUDGE,
     EvalMethod.HUMAN,
     EvalJudge._validate_judge,
@@ -658,6 +708,26 @@ _VULTURE_WHITELIST = (
     RenderedComponent.sandbox_csp,  # type: ignore[misc]
     GovernedActionCall.permissions_required,  # type: ignore[misc]
     UiProjectionService.render_component,
+    # Schema-driven external interaction surfaces (M3/A7, #2720). The surface
+    # contract ships ahead of its external host: #2719 lands the scoped
+    # non-member gateway that calls `validate_response` and `resolve_submission`,
+    # and until that PR exists the consumers of these serialized projection
+    # fields are the gateway's own request handling and audit path, outside this
+    # packages/*/src scan. Same contract-first posture as the #967 governed UI
+    # entries above — the fields are the published shape a host reads, not dead
+    # vocabulary: `descriptor` is the versioned surface document, `visible_fields`
+    # and `ignored_fields` are what a host logs to show that a submission could
+    # not widen the surface, and `permissions_required`/`surface_sha256` are the
+    # governed seam's own declaration and the anchored schema digest.
+    SurfaceDocument.descriptor,  # type: ignore[misc]
+    SurfaceDocument.surface_sha256,  # type: ignore[misc]
+    # `is_expired` is a real method on the class rather than a declared field, so
+    # this reference type-checks: no ignore belongs here.
+    InteractionSurface.is_expired,
+    ValidatedResponse.visible_fields,  # type: ignore[misc]
+    ValidatedResponse.ignored_fields,  # type: ignore[misc]
+    ExternalSubmissionCall.permissions_required,  # type: ignore[misc]
+    ExternalSubmissionCall.surface_sha256,  # type: ignore[misc]
     # Extension sandbox boundary evidence (M9-G2, #970). The bounded,
     # per-identity query is the operational half of "violations are
     # attributable and visible": the M9-G4 disable/quarantine flow consumes
@@ -775,4 +845,136 @@ _VULTURE_WHITELIST = (
     # which this packages/*/src scan does not walk. Whitelist the identity, not
     # a stub -- the route names the rule set a `clean` verdict was judged by.
     SKILL_SECURITY_SCAN_VERSION,
+    # M4 #783's root-Agent self-edit surface. The GraphEditor's three modes
+    # and the promotion door are the canonical mutation boundary the #804
+    # root Agent (or a human editor) calls; the in-tree consumers today are
+    # the behavioral suite
+    # (packages/maistro-core/tests/graph/test_graph_editing.py), with the
+    # agent-runtime wiring that invokes them per turn landing in later M4
+    # work — the same ship-contract-first posture the M9 pack registry rows
+    # above record. `current_reusable` is the fence that keeps Goal-scoped
+    # tactical versions from resolving as reusable production material;
+    # both the protocol and the reference store carry it.
+    GraphEditor.apply_direct,
+    GraphEditor.apply_evolve,
+    GraphEditor.apply_hill_climb,
+    GraphEditor.to_promotion_candidate,
+    InMemoryGraphVersionStore.current_reusable,
+    # The SelfEditGate's per-domain checks are the acceptance gates #783
+    # names (prompt sections, tool authorization, memory contract, Warden
+    # -scanned Skills, Persona confirmation); their in-tree consumers are
+    # packages/maistro-core/tests/agents/test_self_edit.py plus the Turing
+    # expansion suite, with per-turn tool dispatch wiring following in M4.
+    # `confirmed_at` is the recorded timestamp of an explicit Persona
+    # confirmation — data the audit trail reads, not dead structure.
+    SelfEditGate.check_prompt,
+    SelfEditGate.check_tool,
+    SelfEditGate.check_memory_retrieval,
+    SelfEditGate.check_skill_activation,
+    SelfEditGate.check_persona,
+    UserConfirmation.confirmed_at,
+    # Trial and promotional entitlement policy (#2708, ADR-120726-a70e /
+    # SPEC-120726-a70f). The configuration model is the decision record's
+    # shipped contract: its in-tree consumers are the acceptance suite
+    # (packages/maistro-core/tests/policy/test_trial_policy.py) and the
+    # downstream enforcement wiring (#2715). The validator methods fire
+    # through Pydantic decorator dispatch (same shape as
+    # BacklogClosure._require_non_blank_summary above); the Pydantic model
+    # fields are declarative configuration surface #2715 enforces at charge
+    # time (same shape as BacklogItem.created_by above); the two bare names
+    # are TrialEntitlement's frozen-dataclass instance fields, named through
+    # the module variables above (same shape as latest_by_dimension). Named
+    # here as reviewed retained surface, not banked as new vulture debt (a
+    # ledger floor-raise needs a separately landed grant).
+    TrialPolicyConfig._credits_positive,
+    TrialPolicyConfig._per_run_cap_le_total,
+    TrialPolicyConfig._coerce_tiers,
+    TrialPolicyConfig.complimentary_credits,
+    TrialPolicyConfig.conversion_window_days,
+    TrialPolicyConfig.per_run_cap,
+    TrialPolicyConfig.restricted_model_tiers,
+    deactivation_reason,
+    identity_id,
+    # --- Trial & promotional entitlements (#2715) --------------------------
+    # --- Trial & promotional entitlements (#2715) --------------------------
+    # The allocation/authorization surface is the production path the
+    # importing product (Stronghold signup/conversion) and the behavioral
+    # suite (packages/maistro-core/tests/quota/) consume; no scanned src call
+    # site exists yet, the same ship-contract-first posture as the M9 pack
+    # registry rows above. `register_policy` installs a ratified
+    # parameterization; `allocate`/`authorize`/`expire_due` are the
+    # idempotent allocation, independent authorization and bookkeeping
+    # expiry; `apply_paid_upgrade`/`apply_cancellation` are the lifecycle
+    # transitions the acceptance criteria name; `grants_for` is the audit
+    # read. `policy` is the ratified-parameterization read-back.
+    SqliteEntitlementStore.ensure_schema,
+    SqliteEntitlementStore.register_policy,
+    SqliteEntitlementStore.policy,
+    SqliteEntitlementStore.allocate,
+    SqliteEntitlementStore.authorize,
+    SqliteEntitlementStore.expire_due,
+    SqliteEntitlementStore.apply_paid_upgrade,
+    SqliteEntitlementStore.apply_cancellation,
+    SqliteEntitlementStore.grants_for,
+    budgets_for_grant,
+    # The state/kind vocabularies are serialized verbatim into the grants
+    # table and read back by audit tooling outside this scan (same posture
+    # as the schema-enum-member rows above); the top-of-file imports are the
+    # scanner-visible name references.
+    EntitlementState,
+    EntitlementKind,
+    # Evidence conflict and receipts are the contract's error/receipt face;
+    # the behavioral suite asserts them by name.
+    EntitlementEvidenceConflict,
+    GrantReceipt.created,  # type: ignore[misc]
+    EntitlementDecision.allowed,
+    EntitlementDecision.credits_microchips,
+    EntitlementDecision.reason,
+    EntitlementDecision.evaluated_at,  # type: ignore[misc]
+    EntitlementGrant.live_at,
+    EntitlementGrant.decided_at,
+    EntitlementGrant.superseded_by,
+    EntitlementPolicy.term_seconds,  # type: ignore[misc]
+    EntitlementPolicy.credits_microchips,  # type: ignore[misc]
+    EntitlementPolicy.elevated_limits,
+    EntitlementPolicy.source_decision,
+    ElevatedLimit.unit,  # type: ignore[misc]
+    ElevatedLimit.limit,  # type: ignore[misc]
+    # Durable privacy-safe referral attribution (M7-B5, #2717). The service
+    # is the acceptance authority for turning interaction provenance into
+    # one eligible attribution; its in-tree consumers today are the
+    # acceptance suite
+    # (packages/maistro-core/tests/workspaces/referral_attribution/), and
+    # the production call sites — interaction ingestion (#2707 delivery) and
+    # downstream settlement (#2723) — are separately scoped M7 work. Same
+    # ship-contract-first posture as the eval-score seam above; the durable
+    # stores themselves are referenced by the Container wiring
+    # (maistro.workspaces.referral_attribution.wiring), so only the service
+    # verbs need naming here.
+    ReferralAttributionService.record_interaction,
+    ReferralAttributionService.record_acquisition,
+    # The policy validator is invoked implicitly by pydantic at construction
+    # time — the same posture as HarnessEvolutionProposal's and the Rubric
+    # validators named above.
+    AttributionPolicy._require_supported_tie_breaker,
+    # The derived acceptance seam over the wired store, in the same shape as
+    # `Container.goal_reader` / `Container.run_reader` above: the Container
+    # exposes one authority for "did this referral become one eligible
+    # attribution" instead of leaving every consumer to build its own service
+    # over the raw store. Its production readers are the separately scoped M7
+    # deliveries — interaction ingestion (#2707) and settlement (#2723) — so
+    # nothing under `packages/*/src` calls it yet; the acceptance suite
+    # exercises it through `create_container`.
+    Container.referral_attribution,
+    # Canonical HITL reassignment (#2722 A9): one reviewer-binding rebind per
+    # store port. The production caller is the Hive backend's HITL management
+    # door (packages/hive-conductor/backend/routes/hitl.py), which this
+    # packages/*/src scan does not walk — the same scan-surface provenance as
+    # SKILL_SECURITY_SCAN_VERSION above — and the durable acceptance suite
+    # (packages/maistro-core/tests/graph/durable_runs/test_hitl_reassign.py)
+    # exercises each port directly. Whitelist the identity, not a stub.
+    DurableRunStore.reassign_hitl,
+    InMemoryDurableRunStore.reassign_hitl,
+    SqliteDurableRunStore.reassign_hitl,
+    CanonicalDurableRunStore.reassign_hitl,
 )

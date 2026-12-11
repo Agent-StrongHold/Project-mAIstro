@@ -1,18 +1,23 @@
 """Pure replay-generation classifier for root admissions (#1852, parent #1845).
 
-This module is an **inactive contract leaf**: nothing in production imports
-it, and it must not be wired into the live claim loop by anything except a
-later, separately reviewed integration change. It deliberately lives at its
-own exact module path so that importing it cannot activate new result
-variants in today's live four-variant claim loop
-(:mod:`maistro.tasks.idempotency`), which is untouched here.
+Stage 1 of the M1-B1 coordination contract (``docs/coordination/41-draft.md``)
+wires this module into its reviewed runtime consumer: the live claim loop's
+read side (``maistro.tasks.idempotency``) decodes existing rows into the
+#1851 record shapes and consults :func:`_assess` through them. The classifier
+still only reads: it answers the verdicts it governs — inclusive expiry,
+payload mismatch, a populated binding — and everything else is deferred to the
+live assessment, so no takeover, release, binding or expiry decision changes
+until the #1845 fence repair carries the original claim token and immutable
+generation through the write side. The leaf keeps its own exact module path:
+importing it activated no new result variant in the live four-variant claim
+loop, whose live classes and ``_assess`` are untouched.
 
 :func:`_assess` classifies one existing admission row — generation-fenced v2
 or pre-generation legacy — for one arriving submission. It is the read-side
-half of a future admission protocol: it never acquires a claim, never
+half of the admission protocol: it never acquires a claim, never
 authorizes a write, and never decides the absent-row INSERT case (that
 belongs to the backend acquisition function). Every return value only tells a
-future transaction what to recheck under lock; the backend must read/lock the
+transaction what to recheck under lock; the backend must read/lock the
 persisted row and revalidate all current predicates, including generation and
 owner fencing where applicable, before acting.
 

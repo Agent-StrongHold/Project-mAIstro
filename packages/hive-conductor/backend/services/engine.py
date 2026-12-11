@@ -35,6 +35,7 @@ __all__ = [
     "TaskRecord",
     "engine_health",
     "get_engine",
+    "process_warden",
     "start_engine",
     "stop_engine",
 ]
@@ -91,6 +92,11 @@ class EngineService:
         self._backend: Any = None
         self._configured = False
         self._capabilities: Any = None
+        # The stub-path task-acceptance gate (#2315), memoized for the same
+        # reason `capabilities` is: this object is the one handed to the queue,
+        # so a fresh instance per access would mean a denial recorded on one
+        # access is invisible to the next.
+        self._task_policy: Any = None
         # Lifecycle state machine (#1181): `start()` runs the whole boot
         # sequence under one failure/cleanup contract, and `state`/`health()`
         # are the only externally visible account of where it got to.
@@ -185,6 +191,40 @@ class EngineService:
         return getattr(container, "task_idempotency", None)
 
     @property
+    def task_acceptance_policy(self) -> Any:
+        """The task-acceptance policy the demo queue submits under (#2315).
+
+        With the bridge this is the core Container's own instance — the same
+        object maistro-server's queue consults and the same one an operator
+        mutates via ``deny_agent``. Without a container (stub port, no
+        bridge) the backend still submits through a gate: one local
+        ``InMemoryTaskAcceptancePolicy`` held on the engine, so a denial made
+        through this property is the denial the queue applies on the next
+        submission rather than a write to an object that is thrown away. Every
+        demo submission therefore crosses an acceptance policy, so no
+        backend shape quietly bypasses the admission gate maistro-server
+        enforces.
+        """
+        container = getattr(self._agent_port, "container", None)
+        policy = getattr(container, "task_acceptance_policy", None)
+        if policy is not None:
+            return policy
+        if self._task_policy is None:
+            from maistro.config.settings import get_settings
+            from maistro.security.task_policy import (
+                InMemoryTaskAcceptancePolicy,
+                apply_configured_denials,
+            )
+
+            policy = InMemoryTaskAcceptancePolicy()
+            # Same configuration surface the core Container installs, so a
+            # deployment that denies a pair denies it in every backend shape
+            # (#2315) — the local gate is not a permanently-empty stand-in.
+            apply_configured_denials(policy, get_settings().task_policy_denied_pairs)
+            self._task_policy = policy
+        return self._task_policy
+
+    @property
     def run_store(self) -> Any:
         """The core Container's canonical Run store, or None.
 
@@ -194,6 +234,12 @@ class EngineService:
         """
         container = getattr(self._agent_port, "container", None)
         return getattr(container, "run_store", None)
+
+    @property
+    def project_scope_store(self) -> Any:
+        """The canonical Workspace/Project scope store, or None in degraded mode."""
+        container = getattr(self._agent_port, "container", None)
+        return getattr(container, "project_scope_store", None)
 
     @property
     def run_reader(self) -> Any:
@@ -482,6 +528,13 @@ class EngineService:
                 admitter=self.task_admitter,
                 run_store=self.run_store,
                 idempotency_store=self.task_idempotency,
+                # #2315: demo mode enforces the same task-acceptance policy
+                # maistro-server wires on its own queue — one admission gate
+                # for every backend shape. With the bridge the policy is the
+                # Container's own instance, so a (user, agent) pair an operator
+                # denied via ``deny_agent`` is refused here too; without one
+                # the property supplies a local policy of the same shape.
+                acceptance_policy=self.task_acceptance_policy,
             )
             try:
                 await backend.start()
@@ -782,6 +835,11 @@ _failed_startup: EngineService | None = None
 #: `/health/ready` that ADR-100126-f9d6 excludes for `starting` (#1181).
 _booting: EngineService | None = None
 
+#: Stand-in detector for a process with no core Container (stub/dev mode, or
+#: before `start_engine`). Kept beside the singleton because the point of
+#: `process_warden` is that there is exactly one answer per process.
+_process_warden: Any = None
+
 
 def get_engine() -> EngineService:
     if _singleton is None:
@@ -817,6 +875,39 @@ def engine_health() -> dict[str, Any]:
             "bridge_configured": False,
         }
     return engine.health()
+
+
+def process_warden() -> Any:
+    """The one Warden this Conductor judges untrusted content with (#66/#1171).
+
+    Conductor chat, voice, HITL definition writes and the inbound harness
+    surface each reach a Warden through `services.agent_materialization` or
+    `routes.harness`. Resolving it here means those surfaces share the core
+    Container's composed detector instead of constructing route-local
+    `Warden()` instances: a second detector is exactly how "what counts as
+    hostile" drifts between neighbouring surfaces, and it would stay
+    pattern-only forever if canonical composition ever gains layers (the
+    LLM-judge tier) or a different policy version.
+
+    No container means a process-wide standalone detector, not no detector.
+    `get_engine()` raises when the engine never started, and a security
+    boundary is the wrong place to turn a boot-order accident into an
+    unscanned path. The fallback is cached so "the Warden refused it" still
+    names one detector for the life of the process.
+    """
+    global _process_warden
+    container = getattr(getattr(_singleton, "agent_port", None), "container", None)
+    canonical = getattr(container, "warden", None)
+    if canonical is not None:
+        return canonical
+    if _process_warden is None:
+        # Imported here rather than at module scope: this module is on the app
+        # boot path (`main` imports it before any core runtime is built), and
+        # the detector drags in the pattern/heuristic stack.
+        from maistro.security.warden.detector import Warden
+
+        _process_warden = Warden()
+    return _process_warden
 
 
 async def start_engine(settings: Settings) -> EngineService:

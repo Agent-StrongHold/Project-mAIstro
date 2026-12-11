@@ -4,33 +4,32 @@
     {
       "id": "hive-unwired-services",
       "subsystem": "Agent Conductor services",
-      "disposition": "CONNECT",
-      "rationale": "Product services with no route or background caller. Each is plausible product surface that was never registered; none owns lifecycle state that the spine must reclaim.",
-      "root": "main.py route registration or a background loop",
+      "disposition": "RETIRE",
+      "rationale": "#2309: Workspaces v1.0 has no owner for these never-registered BFF services (chatbot platform bridge, eval/corpus bootstrap, preference calibration without pairwise UI). Do not invent main.py mounts for the tag. Physical deletion waits on #35 parity. services.entra_entitlements left this group when the #492 JIT lane wired it as the SSO entitlement policy with a real identity caller (Settings validation + EntraJitProvisioner).",
       "modules": [
         "@flat/hive-conductor/services.canonical_corpus",
         "@flat/hive-conductor/services.chatbot_integration",
-        "@flat/hive-conductor/services.entra_entitlements",
         "@flat/hive-conductor/services.eval_bootstrap",
         "@flat/hive-conductor/services.preference_calibration"
-      ]
+      ],
+      "replaced_by": "Capabilities MCP / live hive routes for external tools; #491/#492 Entra identity path for SSO entitlements; Attention + live /v1/optimizer projection for product optimisation signals; ADR-060 persona_feedback for preference signals; maistro-rsi / #2275 for engine self-improvement (Evolution stays hidden)"
     },
     {
       "id": "hive-pg-persistence",
       "subsystem": "Agent Conductor services",
-      "disposition": "CONNECT",
-      "rationale": "The remaining pg_persisted helper predates the storage decision. ADR-082226-5104 makes PostgreSQL the durable system of record, so this helper is wiring owed rather than a second credential authority; credential_store_v2 is retired by #1186.",
-      "root": "maistro.container / main.py startup, per ADR-082226-5104",
+      "disposition": "RETIRE",
+      "rationale": "#2309: Sync PostgREST helper predates ADR-082226-5104. Workspaces durable state goes through services.pg_store / maistro.persistence async paths, not this unreachable sync wrapper. Do not invent a startup mount for the tag. Physical deletion waits on #35.",
       "modules": [
         "@flat/hive-conductor/services.pg_persisted"
-      ]
+      ],
+      "replaced_by": "services.pg_store + maistro.persistence / maistro.container (ADR-082226-5104); cutover plan F for Conductor persistence convergence"
     },
     {
       "id": "governance-conformance",
       "subsystem": "Authorization, privilege, governance",
       "disposition": "CONNECT",
-      "rationale": "The policy-conformance engine of SPEC-206 with no evaluator calling it. ADR-068's approver matrix is the decision it serves and is itself unbuilt (#60). The package initializer itself left this list when the canonical promotion contract (SPEC-100126-a9c4) landed under maistro.governance and the graph template promotion gate began importing it.",
-      "root": "maistro.security.sentinel policy evaluation (#60)",
+      "rationale": "#2322 post-v1 park: SPEC-206 policy-conformance engine stays CONNECT with no Sentinel caller until the ADR-068 approver matrix (#60) lands. Named owner for the tag is #2322 — do not block v1.0.0; do not invent a Sentinel wire early. Package initializer already left this list when the canonical promotion contract landed under maistro.governance.",
+      "root": "maistro.security.sentinel policy evaluation after #60 / ADR-068 (#2322)",
       "modules": [
         "maistro.governance.conformance",
         "maistro.governance.conformance_types"
@@ -50,8 +49,8 @@
       "id": "collaboration",
       "subsystem": "Collaboration",
       "disposition": "CONNECT",
-      "rationale": "Multi-actor editing sessions with no product surface. ADR-070426-3a1f's A2UI protocol is the consumer, and it is not built.",
-      "root": "a Conductor collaboration route (#34)",
+      "rationale": "Multi-actor editing sessions with no product surface (#2323). Parked until A2UI (ADR-070426-3a1f) — not a v1.0 Workspaces mount. No silent dead UI entry.",
+      "root": "A2UI-backed collaboration surface (ADR-070426-3a1f; #2323)",
       "modules": [
         "maistro.collaboration",
         "maistro.collaboration.session_collab",
@@ -62,8 +61,8 @@
       "id": "cli-container-runtimes",
       "subsystem": "Core CLI",
       "disposition": "CONNECT",
-      "rationale": "Docker/Podman runtime selection for the CLI's container commands, with no CLI subcommand reaching it. ADR-093's sandbox isolation model is the consumer.",
-      "root": "a maistro.cli subcommand",
+      "rationale": "Docker/Podman runtime selection with no Typer subcommand reaching it (#2324). Stays CONNECT under #2280 Decision A (CLI operator-lifecycle only for v1.0; no product CRUD). ADR-093 sandbox isolation is the eventual consumer — not Workspace UI.",
+      "root": "a named operator-lifecycle maistro.cli subcommand or ADR-093 sandbox path (#2324)",
       "modules": [
         "maistro.cli._container",
         "maistro.cli._container.docker_runtime",
@@ -76,7 +75,7 @@
       "id": "events-envelope-library",
       "subsystem": "Events and checkpoints",
       "disposition": "LIBRARY",
-      "rationale": "The canonical envelope surfaces #61 ships: the PostgreSQL EventEnvelope store (identity and deterministic Workspace sequence, deliberately separate from ADR-086's legacy PgEventLog cursor), the persist-first publisher, the convergence contract for package-local projections, and the backend composition helper. maistro-core is a published library (AGENTS.md) and these are its importable surfaces for downstream products; no process entry point in this repository subscribes the wiring yet, so unreachable is their correct state for the same reason the rest of the published library is baselined. #62 is where a shipped process adopts the envelope.",
+      "rationale": "The convergence contract remains an importable maistro-core library surface for downstream package projections. The PostgreSQL store, persist-first publisher, and backend composition helper are now reached by the Container's production canonical Event wiring (#61).",
       "modules": [
         "maistro.events.convergence"
       ]
@@ -97,16 +96,16 @@
     {
       "id": "integrations-bridges",
       "subsystem": "External integrations",
-      "disposition": "CONNECT",
-      "rationale": "Home Assistant, CoinSwarm, ntfy and Turing bridges \u2014 the homelab product surface, none of it reached from a route or a trigger.",
-      "root": "a Conductor route or an ADR-086 trigger",
+      "disposition": "RETIRE",
+      "rationale": "#2320: Workspaces has no owner for hand-wired HA/CoinSwarm/ntfy/Turing bridges. MCP under Capabilities (#2273) is the shipped external-tool path; ADR-100526-be49 names the connector SDK as the out-of-tree successor. Do not invent these onto Conductor routes for v1.0. Physical deletion waits on #35 parity.",
       "modules": [
         "maistro.integrations",
         "maistro.integrations.coinswarm",
         "maistro.integrations.home_assistant",
         "maistro.integrations.ntfy",
         "maistro.integrations.turing"
-      ]
+      ],
+      "replaced_by": "hive MCP server registry (/v1/mcp via Capabilities #2273) for external tools; maistro.protocols.notification.NotificationClient (+ events.handlers.ntfy_action) for push; packages/maistro-turing for self-model; maistro.connectors / ADR-100526-be49 for out-of-tree connectors"
     },
     {
       "id": "memory-advanced-retrieval",
@@ -138,9 +137,9 @@
     {
       "id": "supply-chain-unwired",
       "subsystem": "Skills, code registry, repertoire",
-      "disposition": "CONNECT",
-      "rationale": "ADR-069's signed code registry, ADR-070's repertoire, and the skills catalog, connectors, forge and loader. #59 puts MCP, skill import and signed loading on one governed path, which is where every one of these is reached.",
-      "root": "the governed supply-chain path (#59)",
+      "disposition": "RETIRE",
+      "rationale": "#2319: Capabilities UI (#2273) ships slots/providers only; the governed skills path (#59) already admits via import_pipeline + InMemorySkillRegistry + code_registry. These eight packages have no production callers and must not be invented onto Capabilities. Physical deletion waits on #35 parity.",
+      "replaced_by": "maistro.skills.import_pipeline / maistro.skills.registry / maistro.capabilities.discovery (skills); maistro.memory.learnings.lifecycle.commit_to_repertoire (repertoire; ADR-070)",
       "modules": [
         "maistro.repertoire",
         "maistro.repertoire.protocol",
@@ -165,79 +164,49 @@
       ]
     },
     {
-      "id": "tools-approval-and-reversibility",
-      "subsystem": "Tool execution",
-      "disposition": "CONNECT",
-      "rationale": "ADR-050/ADR-051 reversibility classification and approval gates. SECURITY.md already states that ReversibilityRegistry is never constructed and Sentinel.resolve_tier never consults it; #57 is the work that makes tool execution a governed Invocation carrying both. maistro.tools.reversibility's taxonomy types joined the governed path in M9-E3 (#964): the third-party tool/Skill contract derives every extension tool's ADR-050 classification through this module, and the `maistro extensions contract` CLI reads it, so the module left the baseline. maistro.tools.reversibility_registry left this group when #57 wired it: maistro.tools.contracts (GovernedToolExecutor/ToolContractRegistry) constructs the registry and resolves every tool call admitted at the governed seam's reversibility tier from it as an Invocation admission fact; hive-conductor's services.governed_tools is the shipped constructor (boot Agent tools and chat web tools), while legacy DAG tool nodes carry the legacy-tool effect floor on their own canonical Invocation.",
-      "root": "governed tool Invocation (#57)",
-      "modules": [
-        "maistro.tools.approval",
-        "maistro.tools.approval.gate",
-        "maistro.tools.approval.protocols",
-        "maistro.tools.approval.types"
-      ]
-    },
-    {
-      "id": "tools-unwired",
-      "subsystem": "Tool execution",
-      "disposition": "CONNECT",
-      "rationale": "The media tool package is not reached from a tool registry. (ADR-049 shadow-git left this group with #2314: fan_in imports ShadowGitWorkspace, so the module is reachable from the waves package surface.)",
-      "root": "the tool registry (#57)",
-      "modules": [
-        "maistro.tools.media"
-      ]
-    },
-    {
       "id": "security-auth-backends",
       "subsystem": "Warden / Sentinel / Gate",
       "disposition": "CONNECT",
-      "rationale": "Interchangeable auth backends \u2014 JWT, static, cookie, demo cookie and the composite that selects among them. Products wire their own auth instead, so none is selected here.",
-      "root": "maistro.container auth wiring, or maistro_server middleware",
+      "rationale": "OIDC selection is live (#2315): maistro-server's canonical auth dependency selects JWTAuthProvider from configuration (AUTH_JWKS_URL/issuer/audience), wraps it in the HttpOnly cookie backend for BFF deployments, and maps the identity onto the canonical Principal. The chain is credential-scoped, not positional: the API-key index classifies credentials it knows, a presented bearer goes only to the issuer, and the ambient session cookie is consulted for a caller that named no bearer — a credential the issuer rejects gets 401 rather than somebody else's cookie identity (pinned by packages/maistro-server/tests/api/test_auth_selector_2315.py and test_cookie_csrf_2315.py, and by ADR-113026-c5ef). Remaining parked: auth_composite (the server selector orders index-then-issuer explicitly; a provider family that returned CredentialNotApplicable for non-JWT bearers would adopt it). The legacy static-key and demo-cookie backends moved to a RETIRE decision in security-legacy-auth-backends.",
+      "root": "maistro_server/api/auth.py build_auth_providers + _authenticate_via_providers (#2315); auth_composite awaits a product selector decision",
       "modules": [
-        "maistro.security.auth_composite",
-        "maistro.security.auth_cookie",
-        "maistro.security.auth_demo_cookie",
-        "maistro.security.auth_jwt",
-        "maistro.security.auth_static"
+        "maistro.security.auth_composite"
       ]
+    },
+    {
+      "id": "security-legacy-auth-backends",
+      "subsystem": "Warden / Sentinel / Gate",
+      "disposition": "RETIRE",
+      "rationale": "#2315 acceptance is 'prod backends wired; demo-only backends retired or quarantined out of the ship set', and the two demo/legacy backends were only ever quarantined by construction: build_auth_providers has no path to a DemoCookieAuthProvider (pinned by test_demo_cookie_backend_is_never_selected), and StaticKeyAuthProvider's single shared SYSTEM_AUTH key is the shape #843 named legacy — the shipped key index authenticates per-principal entries (principal:secret) and grants admin only from ADMIN_API_KEYS. Nothing constructs either provider in src. This row records the decision; deletion still waits on #35 behavioural parity, so both modules ship unused.",
+      "modules": [
+        "maistro.security.auth_demo_cookie",
+        "maistro.security.auth_static"
+      ],
+      "replaced_by": "The per-principal API-key index (API_KEYS/ADMIN_API_KEYS, maistro_server/api/auth.py) for service credentials, and the configuration-selected JWT/Cookie chain (build_auth_providers, #2315) for user sessions."
     },
     {
       "id": "security-unenforced-controls",
       "subsystem": "Warden / Sentinel / Gate",
-      "disposition": "CONNECT",
-      "rationale": "Guardrails, trust-boundary checks, task policy, Warden flag response and administrative strike recovery: controls that exist but sit off the product path. This is the gap SECURITY.md calls out and #66 closes \u2014 construction is not enforcement.",
-      "root": "the real Conductor chat and tool paths (#66)",
+      "disposition": "RETIRE",
+      "rationale": "#2315: the controls this issue names are on the product path. maistro.security.guardrail (ToolGuardrail) runs on every Workspace Agent tool call (agents/base.py _authorize_and_invoke), maistro.security.strike_recovery (StrikeRecoveryService) is read by maistro-server /v1/admin/strikes/*, and maistro.security.task_policy gates TaskQueue.submit before any claim/receipt/Run — with the denial itself supplied by configuration (TASK_POLICY_DENIED_PAIRS -> apply_configured_denials at Container composition), so the shipped gate can actually say no. maistro.security.trust_boundary PermissionGrants are now enforced on both sandbox execution paths: (1) MicroVMSandbox mints a grant through the one factory (create_grant_for_task) at construction and checks it on every exec() call, so an expired or workspace-mismatched grant refuses the command (fail-closed) before reaching the VMM launcher — this is the production path capability providers use; (2) the MCP sandbox server mints its grant through the same factory with a tighter command allowlist (python/pytest/ruff/mypy/git/npm/pip/uv only), proven against the production mint by test_production_minted_grant_refuses_what_the_pattern_scan_passes. The MCP server path remains unseeded in the filesystem-local catalog (#29), but trust_boundary is on-path via the microvm execution path. warden.flag_response is now a RETIRE decision instead of an open park: its warn-and-show banner contradicts the shipped fail-closed tool_result blocking, and the conflict test in packages/maistro-core/tests/test_security_unenforced_park_2315.py runs one Warden-flagged result through both contracts and shows they are mutually exclusive on the same event. Do not invent Conduit mounts.",
       "modules": [
-        "maistro.security.guardrail",
-        "maistro.security.strike_recovery",
-        "maistro.security.task_policy",
-        "maistro.security.trust_boundary",
         "maistro.security.warden.flag_response"
-      ]
+      ],
+      "replaced_by": "The fail-closed tool_result containment in Sentinel.process_output (its GateResult blocked/`unsafe_output` refusal plus the post_call audit row) discharges both duties flag_response existed for: the caller is told the result was refused, and the administrator is recorded. Wiring the warn-and-show banner would replace containment with disclosure, so the module is retired rather than parked."
     },
     {
       "id": "hive-dag-and-artifact-optimisation",
       "subsystem": "Agent Conductor services",
-      "disposition": "CONNECT",
-      "rationale": "DAG hill-climbing optimises a user's DAG, skills and tools \u2014 the artefacts an agent runs with. That is a product capability, and a distinct thing from maistro-rsi, which improves the engine's own codebase under ADR-088. An earlier disposition here called these a duplicate of RSI and retired four of them on that basis; the rationale was wrong and the deletion was reverted. services/optimizer.py and routes/optimizer.py already ship the DAG half of this surface (POST /v1/optimizer/{dag_id}/run, proposals, accept/reject), so these are unfinished extensions of a live feature rather than a second system. hill_climber is its eval-rotation strategy; skill_optimizer extends it to SKILL.md documents and tool schemas; the ui_* trio climbs the product's own UI against canonical examples, with ui_climb_vm naming the microVM as the execution model.",
-      "root": "services.optimizer / routes.optimizer for the DAG and skill halves; services.hyperlight_executor for the microVM UI loop",
+      "disposition": "RETIRE",
+      "rationale": "#2309: Live DAG optimisation already ships via services.optimizer / routes.optimizer (Attention projects proposals; OptimizerInbox UI retired #1049). hill_climber, skill_optimizer, and the ui_* microVM climb loop are unfinished extensions with no Workspaces caller — not a second RSI system, but also not in the v1.0 ship set. Do not invent optimizer imports for the tag. Evolution remains hidden (#2275). Physical deletion waits on #35.",
       "modules": [
         "@flat/hive-conductor/services.hill_climber",
         "@flat/hive-conductor/services.skill_optimizer",
         "@flat/hive-conductor/services.ui_auto_climb",
         "@flat/hive-conductor/services.ui_climb_vm",
         "@flat/hive-conductor/services.ui_hill_climber"
-      ]
-    },
-    {
-      "id": "canvas-legacy-layerrecord",
-      "subsystem": "Canvas ability",
-      "disposition": "RETIRE",
-      "rationale": "ADR-044 (Accepted) names compositor.py and tool.py the legacy LayerRecord path, superseded by the AssetInstance modules, with no data migration and new work on AssetInstance. Verified against the ADR body, not inferred. Retired once ADR-045's cutover lands; ADR-045 is still Proposed and routes.py still wires the legacy executor. store.py left this list: the supported server wired it as the /v2/canvas persistence layer (#851), and #93's built-in worker makes it also the host of the SPEC-203 generation-job queue (PgCanvasStore), which the shipped maistro-canvas-worker claims from, so it has a production entry point regardless of the layer-model cutover.",
-      "replaced_by": "maistro_canvas.canvas.asset_store / asset_tool (ADR-044)",
-      "modules": [
-        "maistro_canvas.canvas.tool"
-      ]
+      ],
+      "replaced_by": "services.optimizer + routes.optimizer (+ Attention projection) for DAG proposals; packages/hive-conductor/run_hill_climb.py / hill-climb-ui.sh for operator UI climb; maistro-rsi / #2275 for engine self-improvement"
     },
     {
       "id": "tools-net-guard-compat",
@@ -253,7 +222,7 @@
       "id": "mutation-testing-tooling",
       "subsystem": "Repo tooling",
       "disposition": "CONNECT",
-      "rationale": "The mutation-testing pillar's scripts still unreachable after the #330 restoration. The parked workflow stub was replaced (#330) and eight of these ten became reachable through the live mutation gate and were pruned from the reachability baseline; the two that remain are invoked only dynamically (subprocess with sys.executable), so the static import graph still cannot see them. They become reachable the same way the other eight did \u2014 a workflow or gate script referencing them by path \u2014 and the restoration decision recorded in ADR-082526-aef8 covers them.",
+      "rationale": "The mutation-testing pillar's scripts still unreachable after the #330 restoration. The parked workflow stub was replaced (#330) and eight of these ten became reachable through the live mutation gate and were pruned from the reachability baseline; the two that remain are invoked only dynamically (subprocess with sys.executable), so the static import graph still cannot see them. They become reachable the same way the other eight did — a workflow or gate script referencing them by path — and the restoration decision recorded in ADR-082526-aef8 covers them.",
       "root": "the PR mutation gate or nightly packet runner invoking scripts/mutation_filter_annotations.py and scripts/mutation_viability.py from a statically visible entry point",
       "modules": [
         "@tool/mutation_filter_annotations",
@@ -276,7 +245,7 @@
       "id": "rsi-containment-review-simulations",
       "subsystem": "Repo tooling",
       "disposition": "LIBRARY",
-      "rationale": "Supporting artifacts for docs/reviews/2026-07-29-rsi-containment-review.md section 9.6, which they are cited by name in. They demonstrate the RLPHD uncertainty band shrinking as an operator rules; they compute nothing the product depends on and assert nothing CI could check. A simulation whose output is a figure in a review document is reachable from that document, which is the only root it needs \u2014 running them in CI would spend minutes to reproduce a number already written down.",
+      "rationale": "Supporting artifacts for docs/reviews/2026-07-29-rsi-containment-review.md section 9.6, which they are cited by name in. They demonstrate the RLPHD uncertainty band shrinking as an operator rules; they compute nothing the product depends on and assert nothing CI could check. A simulation whose output is a figure in a review document is reachable from that document, which is the only root it needs — running them in CI would spend minutes to reproduce a number already written down.",
       "modules": [
         "@tool/rlphd_band_sim",
         "@tool/rlphd_cold_start_sim",

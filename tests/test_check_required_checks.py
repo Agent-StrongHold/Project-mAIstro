@@ -18,6 +18,7 @@ import importlib.util
 import json
 import sys
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 import yaml
@@ -413,3 +414,284 @@ class TestWorkflowDiscovery:
 
         source = inspect.getsource(gate._workflow_files)
         assert "*.yml" in source and "*.yaml" in source
+
+
+class TestPathsFilters:
+    """The `paths:` filter map check-gates-ran.py consumes to excuse a
+    path-filtered producer's absence (#2059). The globs stay raw here: the
+    evaluator owns the match semantics, this module owns the trigger
+    contract, and a filter the contract cannot express fails loudly."""
+
+    #: The shipped tree's one path-filtered producer. Hard-coded on purpose:
+    #: a change to mutation.yml's filter is a change to which PRs see the
+    #: gate at all, and must come with this list updated under review.
+    #:
+    #: Synced with develop's row as synced at the #2059 develop-sync merge:
+    #: #2120 added the image-pin registry, #2371 the grant ledger and the
+    #: testing-inventory notes, #2432 gate scripts, #2345 dev-tool
+    #: requirements and repair notes, #2450 lock/manifest metadata and the
+    #: Trivy suppression registry, #2442 npm dependency metadata at any
+    #: packages/ depth (its react bump lives in
+    #: packages/hive-conductor/tests/e2e), #2485 the same npm metadata for
+    #: package frontends (its @eslint/js bump lives in
+    #: packages/hive-conductor/frontend), #2568 the docs/ tree (its fleet
+    #: surface-cap policy page lives in docs/fleet/), #2694 the
+    #: .cursor/context/ agent-context notes tree (its eslint-10 repair note
+    #: lives in .cursor/context/) -- each a PR surface
+    #: class that otherwise never triggered the producer and left its
+    #: required row permanently absent (rationale in mutation.yml itself).
+    SHIPPED: ClassVar[dict[str, list[str]]] = {
+        "Mutation gate (changed critical lines)": [
+            "packages/**/*.py",
+            "quality/mutation-critical-files.json",
+            "quality/mutation-baseline.json",
+            "quality/image-pins.json",
+            "quality/ratchet-authorizations.json",
+            "docs/testing/inventory-notes/**",
+            "scripts/**/*.py",
+            ".github/workflows/mutation.yml",
+            "requirements-dev-tools.txt",
+            "REPAIR-NOTES-*.md",
+            "uv.lock",
+            "packages/**/pyproject.toml",
+            ".trivyignore.yaml",
+            "packages/**/package.json",
+            "packages/**/package-lock.json",
+            "docs/**",
+            ".cursor/context/**",
+        ]
+    }
+
+    def test_the_shipped_mutation_filter_is_discovered(self, gate) -> None:
+        assert gate.paths_filters() == self.SHIPPED
+
+    @staticmethod
+    def _gh_paths_filter_matches(globs: list[str], path: str) -> bool:
+        """Model GitHub's pull_request.paths filter semantics for the subset
+        the shipped globs use: literal path segments, `*` inside one segment
+        (never crossing `/`), and `**` as a whole segment (zero or more
+        directories). Anything else fails loudly instead of guessing, so a
+        future filter entry the model cannot express breaks this pin rather
+        than silently weakening it."""
+        import re
+
+        def compile_one(g: str) -> str:
+            segments = g.split("/")
+            pieces: list[str] = []
+            for i, segment in enumerate(segments):
+                if segment == "**":
+                    # A trailing `**` also matches files directly under the
+                    # prefix, not only deeper directories; an interior one
+                    # spans zero or more whole directories.
+                    pieces.append("(?:[^/]+/)*.+" if i == len(segments) - 1 else "(?:[^/]+/)*")
+                    continue
+                if "**" in segment or any(ch in segment for ch in "?[]{}"):
+                    raise ValueError(f"unmodeled glob segment: {g!r}")
+                pieces.append("".join("[^/]*" if ch == "*" else re.escape(ch) for ch in segment))
+                if i < len(segments) - 1:
+                    pieces.append("/")
+            return "".join(pieces)
+
+        patterns = [re.compile(compile_one(g) + r"\Z") for g in globs]
+        return any(p.fullmatch(path) for p in patterns)
+
+    def test_npm_dependency_metadata_is_inside_the_mutation_producer_trigger(self, gate) -> None:
+        """Replay of the #2442 incident (head 251b4e2e71eb, react 19.2.0 ->
+        19.3.1 in packages/hive-conductor/tests/e2e). The bump touched only
+        packages/**/package.json + package-lock.json, so mutation.yml's
+        paths filter never fired: 73/74 required checks landed green and
+        `Mutation gate (changed critical lines)` stayed absent, leaving the
+        gates-ran publisher permanently pending ("commit status not
+        successful"). The filter must cover the whole npm-metadata class
+        under GitHub's own match semantics, while staying class-separated
+        from the mutation-critical Python sources it must never silently
+        widen to."""
+        globs = self.SHIPPED["Mutation gate (changed critical lines)"]
+        matches = self._gh_paths_filter_matches
+        # The exact incident envelope, plus the other npm surfaces in the
+        # repo (three manifests and three lockfiles across packages/).
+        for covered in (
+            "packages/hive-conductor/tests/e2e/package.json",
+            "packages/hive-conductor/tests/e2e/package-lock.json",
+            "packages/hive-conductor/frontend/package.json",
+            "packages/hive-conductor/frontend/package-lock.json",
+            "packages/maistro-canvas/frontend/package.json",
+            "packages/maistro-canvas/frontend/package-lock.json",
+            # An existing single-segment glob, so the matcher itself is
+            # proven on shipped syntax rather than only on the new entries.
+            "REPAIR-NOTES-cr-2442.md",
+        ):
+            assert matches(globs, covered), covered
+        # Wrong-reason guards: the npm globs must not swallow neighbouring
+        # classes. A critical Python source is covered by the filter (the
+        # producer must fire there too), but never by the npm-metadata
+        # entries; a sibling test asset is not covered at all.
+        assert not matches(
+            ["packages/**/package.json", "packages/**/package-lock.json"],
+            "packages/maistro-core/src/maistro/privilege.py",
+        )
+        assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches(
+            globs,
+            "packages/hive-conductor/tests/e2e/agents-rsi-keyboard.spec.ts",
+        )
+        # Every shipped glob stays expressible in the modeled subset, so a
+        # future entry outside it fails here instead of dodging the pin.
+        for glob in globs:
+            try:
+                matches([glob], "x")
+            except ValueError as exc:  # pragma: no cover - failure path
+                raise AssertionError(f"unmodelable shipped glob: {glob}") from exc
+
+    def test_docs_pages_are_inside_the_mutation_producer_trigger(self, gate) -> None:
+        """Replay of the #2568 incident (head 8a9a7545bf11, the docs-only
+        fleet surface-cap policy page docs/fleet/surface-cap-policy.md).
+        The page matched no mutation.yml paths pattern, so the required row
+        `Mutation gate (changed critical lines)` had no check-run on the
+        candidate head and the gates-ran publisher stayed permanently
+        pending ("commit status not successful"): measured with the CI-exact
+        evaluator against the captured head payload -- 73/74 required checks
+        present, only the mutation row absent, exit 2. The filter must cover
+        the whole docs/ tree under GitHub's own match semantics (any depth,
+        files directly under docs/ included) while leaving the root README
+        and mutation-critical Python sources outside the docs class."""
+        globs = self.SHIPPED["Mutation gate (changed critical lines)"]
+        matches = self._gh_paths_filter_matches
+        for covered in (
+            "docs/fleet/surface-cap-policy.md",  # the #2568 incident envelope
+            "docs/README.md",  # directly under docs/, no intermediate dir
+            "docs/ci/REQUIRED-CHECKS.md",  # deeper nesting
+        ):
+            assert matches(globs, covered), covered
+        # Wrong-reason guards: the docs glob must not swallow neighbouring
+        # classes. A root README edit stays untriggered (the #2345 negative
+        # control), and a critical Python source is covered by the filter
+        # only via packages/**/*.py, never by the docs entry.
+        assert not matches(["docs/**"], "README.md")
+        assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches(["docs/**"], "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches(["docs/**"], "packages/hive-conductor/frontend/package.json")
+
+    def test_agent_context_notes_are_inside_the_mutation_producer_trigger(self, gate) -> None:
+        """Replay of the #2694 incident (head cd2ac6188b, the eslint
+        9.39.5 -> 10.16.0 Dependabot bump in
+        packages/hive-conductor/frontend, reverted as unlandable; the
+        surviving diff is exactly the agent context note
+        .cursor/context/cr-2694-eslint10-blocked.md). The note matched no
+        mutation.yml paths pattern, so the required row `Mutation gate
+        (changed critical lines)` had no check-run on the candidate head and
+        the gates-ran publisher stayed permanently pending ("commit status
+        not successful"): measured with the CI-exact evaluator against the
+        84 check-runs captured on the head -- 77/78 required checks
+        present, only the mutation row absent, exit 2. The filter must cover
+        the whole .cursor/context/ tree under GitHub's own match semantics
+        (any depth, files directly under it included) while leaving the root
+        README, the sibling .cursor/ subtrees and mutation-critical Python
+        sources outside the context-note class."""
+        globs = self.SHIPPED["Mutation gate (changed critical lines)"]
+        matches = self._gh_paths_filter_matches
+        for covered in (
+            ".cursor/context/cr-2694-eslint10-blocked.md",  # the #2694 incident envelope
+            ".cursor/context/README.md",  # directly under the tree, no intermediate dir
+            ".cursor/context/onboarding/memory-tiers.md",  # deeper nesting
+        ):
+            assert matches(globs, covered), covered
+        # Wrong-reason guards: the context-note glob must not swallow
+        # neighbouring classes. A root README edit stays untriggered (the
+        # #2345 negative control), the sibling .cursor/ subtrees stay
+        # outside this class, and a critical Python source is covered by the
+        # filter only via packages/**/*.py, never by the context entry.
+        assert not matches([".cursor/context/**"], "README.md")
+        assert not matches([".cursor/context/**"], ".cursor/rules/core/example.mdc")
+        assert not matches([".cursor/context/**"], ".cursor/agents/worker.md")
+        assert matches(globs, "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches([".cursor/context/**"], "packages/maistro-core/src/maistro/privilege.py")
+        assert not matches([".cursor/context/**"], "docs/fleet/surface-cap-policy.md")
+
+    def test_every_filtered_check_is_a_collected_pr_check(self, gate) -> None:
+        collected = {name for _workflow, name, _scope in gate.collect()}
+        assert set(gate.paths_filters()) <= collected
+
+    def test_a_workflow_without_paths_is_absent_from_the_map(
+        self, gate, tmp_path, monkeypatch
+    ) -> None:
+        workflow = tmp_path / "w.yml"
+        workflow.write_text(
+            yaml.safe_dump(
+                {"name": "W", "on": {"pull_request": None}, "jobs": {"j": {"name": "J"}}}
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(gate, "_workflow_files", lambda: [workflow])
+        assert gate.paths_filters() == {}
+
+    def test_a_malformed_paths_filter_fails_closed(self, gate, tmp_path, monkeypatch) -> None:
+        # `paths: null` is YAML for "no filter" and must not fail -- only a
+        # present-but-unusable filter is a contract error.
+        for bad in ("docs/**", ["docs/**", 3], [], [""]):
+            workflow = tmp_path / "w.yml"
+            workflow.write_text(
+                yaml.safe_dump(
+                    {
+                        "name": "W",
+                        "on": {"pull_request": {"paths": bad}},
+                        "jobs": {"j": {"name": "J"}},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            monkeypatch.setattr(gate, "_workflow_files", lambda workflow=workflow: [workflow])
+            with pytest.raises(gate.ContractError):
+                gate.paths_filters()
+
+    def test_two_workflows_disagreeing_on_one_name_fail_closed(
+        self, gate, tmp_path, monkeypatch
+    ) -> None:
+        first = tmp_path / "a.yml"
+        second = tmp_path / "b.yml"
+        first.write_text(
+            yaml.safe_dump(
+                {
+                    "name": "A",
+                    "on": {"pull_request": {"paths": ["docs/**"]}},
+                    "jobs": {"j": {"name": "J"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        second.write_text(
+            yaml.safe_dump(
+                {
+                    "name": "B",
+                    "on": {"pull_request": {"paths": ["src/**"]}},
+                    "jobs": {"j": {"name": "J"}},
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(gate, "_workflow_files", lambda: [first, second])
+        with pytest.raises(gate.ContractError):
+            gate.paths_filters()
+
+    def test_a_matrix_job_maps_every_concrete_name(self, gate, tmp_path, monkeypatch) -> None:
+        workflow = tmp_path / "w.yml"
+        workflow.write_text(
+            yaml.safe_dump(
+                {
+                    "name": "W",
+                    "on": {"pull_request": {"paths": ["docs/**"]}},
+                    "jobs": {
+                        "j": {
+                            "name": "J ${{ matrix.os }}",
+                            "strategy": {"matrix": {"os": ["ubuntu", "macos"]}},
+                        }
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(gate, "_workflow_files", lambda: [workflow])
+        assert gate.paths_filters() == {
+            "J ubuntu": ["docs/**"],
+            "J macos": ["docs/**"],
+        }

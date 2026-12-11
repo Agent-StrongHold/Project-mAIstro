@@ -50,11 +50,11 @@ const PULSE_STATUSES: Set<MissionStatus> = new Set(["pending", "running", "pause
 
 const PRIORITY_PILLS: { label: string; value: MissionPriority; color: string }[] = [
   { label: "P0", value: "critical", color: "#c4452a" },
-  { label: "P1", value: "high", color: "#d45a3a" },
-  { label: "P2", value: "high", color: "#e8a03a" },
-  { label: "P3", value: "medium", color: "#5b8fb3" },
-  { label: "P4", value: "low", color: "var(--pencil)" },
-  { label: "P5", value: "low", color: "#999" },
+  { label: "P1", value: "high", color: "#b8452b" },
+  { label: "P2", value: "high", color: "#9c6214" },
+  { label: "P3", value: "medium", color: "#3d6f94" },
+  { label: "P4", value: "low", color: "#4d5564" },
+  { label: "P5", value: "low", color: "#6f6f6f" },  // darkest step of each hue: clears the 4.5:1 AA floor when selected (#376)
 ];
 
 const TIMELINE_STEPS = ["classified", "dispatched", "running", "complete"];
@@ -325,7 +325,7 @@ export default function Missions() {
           id: threadNextId.current++,
           role: "agent",
           text: detail.includes("PM POC")
-            ? `${detail} Restart Hive with HIVE_POC_MODE=pm.`
+            ? `${detail} Restart the app with HIVE_POC_MODE=pm.`
             : detail,
           ts: Date.now(),
         },
@@ -415,17 +415,16 @@ export default function Missions() {
           const sc = STATUS_COLORS[m.status];
           const pulse = PULSE_STATUSES.has(m.status);
           return (
-            <div
+            <article
               key={m.id}
-              onClick={() => selectMission(m)}
               style={{
                 padding: "6px 8px",
                 borderRadius: 4,
                 border: `1.3px solid ${active?.id === m.id ? "var(--accent)" : "var(--rule)"}`,
                 background: active?.id === m.id ? "var(--accent-bg, rgba(212,160,23,0.08))" : "transparent",
-                cursor: "pointer",
               }}
             >
+              <button type="button" onClick={() => selectMission(m)} aria-label={`Open mission ${m.name}`} style={{ padding: "2px 6px", fontSize: 9 }}>Open</button>
               <div style={{ display: "flex", alignItems: "center", gap: 5, marginBottom: 3 }}>
                 <span
                   style={{
@@ -446,7 +445,7 @@ export default function Missions() {
                 {m.assigned_agents.length > 0 ? `${m.assigned_agents[0]} \u00B7 ` : ""}
                 {m.created_at ? new Date(m.created_at).toLocaleDateString() : ""}
               </div>
-            </div>
+            </article>
           );
         })}
 

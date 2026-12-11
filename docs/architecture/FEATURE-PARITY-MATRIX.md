@@ -37,6 +37,10 @@ EOF
 | **missing** | No counterpart on that surface at the evidence commit. |
 | **unknown** | Source cannot settle availability; an unresolved disposition or unverified owner is recorded. |
 
+## Reading the UI column under Project-first composition (ADR-120326-b51e, #2551)
+
+The owner's Project-first decision ([ADR-120326-b51e](../adr/ADR-120326-b51e-project-first-workspace-composition.md)) makes canonical Projects the primary tabs/pages: no permanent subsystem destinations remain, and each row's Workspace-UI entry point becomes a contextual module/widget/tool entry inside a Project composition (per [SPEC-120326-b51f](../specs/SPEC-120326-b51f-project-first-workspace-composition-contracts.md) and the [module migration inventory](PROJECT-FIRST-MODULE-MIGRATION-INVENTORY.md)). The matrix below remains the traceability record of where each capability's entry point lives today and through which canonical authority it executes; its UI cells are re-pointed as the migration inventory lands, and retirement rows burn only under [WORKSPACE-RETIREMENT-DELETE-MAP.md](WORKSPACE-RETIREMENT-DELETE-MAP.md).
+
 ## The matrix
 
 Cell marker is the surface's state from the vocabulary above. "—" means the surface has no meaningful entry point for the row and none is claimed.
@@ -59,8 +63,8 @@ Evidence: [`routes/auth.py`](../../packages/hive-conductor/backend/routes/auth.p
 | Agent registry / CRUD / forge / scan | `maistro.agents` + `maistro.agents.intents` routing | supported — `Agents.tsx` (`/agents`) | supported — `/v1/agents`, `/v1/agents/forge`, `/v1/agents/scan`, `/v1/agents/{id}` | missing |
 | Model providers + activation + keys | `maistro.providers`, `maistro.router` (pure selection policy) | supported — `LlmProviders.tsx` POST activate / PUT key | supported — `/v1/providers`, `/v1/providers/{name}/activate`, `/v1/providers/{name}/key` | missing |
 | Credentials + master-key rotation | `maistro.credentials` (encrypted per-user store) | supported — `Credentials.tsx` (`/credentials`) | supported — `/v1/credentials/*` | supported — `maistro security rotate-credential-key` (operator path) |
-| Skills + Forge + scan + toggle | `maistro.skills`, `maistro.code_registry` (signing + trust tiers, #59 path) | supported — `Skills.tsx` (`/skills`) | supported — `/v1/skills`, `/forge`, `/scan`, `/{id}`, `/toggle` | missing |
-| MCP integrations (discovery / trust) | `maistro.integrations` + Warden/policy (#59 supply-chain path) | supported — `MCP.tsx` (`/mcp`, nav "Integrations") | supported — `/v1/mcp/servers*`, `/discover`, `/test`; `unknown` on `/discover` and `/{id}/scan` (unresolved surface-truth dispositions) | missing |
+| Skills + Forge + scan + toggle | `maistro.skills.import_pipeline` + `maistro.skills.registry` + `maistro.code_registry` (#59); unwired `skills.{catalog,forge,loader,connectors}` + `repertoire*` RETIREd (#2319) | Capabilities surface (#2273) — `/skills` redirects; no separate Skills catalog/forge UI | thin — `/v1/skills` CRUD + stub `/forge` (does not call `SkillForge`); governed import is `Container.import_skill` | missing |
+| MCP integrations (discovery / trust) | hive `/v1/mcp` + Warden/policy (#59); hand-wired `maistro.integrations*` bridges RETIREd (#2320) | Capabilities surface (#2273) — legacy `/mcp` redirects; no Integrations nav | supported — `/v1/mcp/servers*`, `/discover`, `/test`; `unknown` on `/discover` and `/{id}/scan` (unresolved surface-truth dispositions) | missing |
 | Capability slots + approvals inbox | `maistro.capabilities` (`governed_invocation`, `approval_store`) | partial — Approvals UI (#2278) calls `/v1/capabilities/approvals` + `/v1/hitl/*`; slot management UI is #2273 | supported — `/v1/capabilities*`, `/v1/hitl/{run}/{node}/answer|cancel`, `/v1/hitl/pending` | supported — `maistro approvals list|approve|deny` |
 
 Evidence: BFF registrations [`backend/main.py:370,376,382`](../../packages/hive-conductor/backend/main.py); approvals CLI registration [`cli/__init__.py:46`](../../packages/maistro-core/src/maistro/cli/__init__.py); absence of `/v1/capabilities` and `/v1/hitl` callers verified by repo-wide frontend grep at the evidence commit.

@@ -1,10 +1,78 @@
 # Public-safe LiteLLM proxy config for local Maistro installs.
 #
-# Secrets are loaded only from environment variables. Add provider keys to .env,
-# then restart LiteLLM:
+# DB-less, config-driven routing (#2614): the proxy holds no database and no
+# virtual keys, so every route below is deploy-survivable from this file alone
+# (re-add a DB only if virtual keys / a spend DB ship). Secrets are loaded
+# only from environment variables. Add provider keys to .env, then restart
+# LiteLLM:
 #   docker compose up -d --force-recreate litellm
+#
+# Fleet pools (#2614). The three product pools are wired as explicit model
+# routes, one route per pool model, so a family's calls land on its own pool
+# instead of funneling through whatever the catch-all points at:
+#
+#   - zai coding-plan  (glm-5.4 / glm-5.3-flash / glm-5.3-flashx)
+#   - qwen-token-plan  (qwen4-max / qwen3.8-max / qwen3.8-flash / qwen3.7-plus)
+#   - commandcode      (the explicit `commandcode/auto` route plus the
+#     catch-all `"*"`, which keeps unpinned/unknown names on commandcode)
+#
+# Each pool authenticates with its own endpoint + key so one pool's key can be
+# rotated without touching the others. The generic provider routes below stay
+# for local installs that point LiteLLM directly at vendor APIs.
 
 model_list:
+  # ── zai coding-plan pool ────────────────────────────────────────────────
+  - model_name: zai/glm-5.3-flash
+    litellm_params:
+      model: openai/glm-5.3-flash
+      api_base: os.environ/ZAI_CODE_PLAN_API_BASE
+      api_key: os.environ/ZAI_CODE_PLAN_API_KEY
+
+  - model_name: zai/glm-5.3-flashx
+    litellm_params:
+      model: openai/glm-5.3-flashx
+      api_base: os.environ/ZAI_CODE_PLAN_API_BASE
+      api_key: os.environ/ZAI_CODE_PLAN_API_KEY
+
+  - model_name: zai/glm-5.4
+    litellm_params:
+      model: openai/glm-5.4
+      api_base: os.environ/ZAI_CODE_PLAN_API_BASE
+      api_key: os.environ/ZAI_CODE_PLAN_API_KEY
+
+  # ── qwen-token-plan pool ────────────────────────────────────────────────
+  - model_name: qwen/qwen3.8-flash
+    litellm_params:
+      model: openai/qwen3.8-flash
+      api_base: os.environ/QWEN_TOKEN_PLAN_API_BASE
+      api_key: os.environ/QWEN_TOKEN_PLAN_API_KEY
+
+  - model_name: qwen/qwen3.7-plus
+    litellm_params:
+      model: openai/qwen3.7-plus
+      api_base: os.environ/QWEN_TOKEN_PLAN_API_BASE
+      api_key: os.environ/QWEN_TOKEN_PLAN_API_KEY
+
+  - model_name: qwen/qwen3.8-max
+    litellm_params:
+      model: openai/qwen3.8-max
+      api_base: os.environ/QWEN_TOKEN_PLAN_API_BASE
+      api_key: os.environ/QWEN_TOKEN_PLAN_API_KEY
+
+  - model_name: qwen/qwen4-max
+    litellm_params:
+      model: openai/qwen4-max
+      api_base: os.environ/QWEN_TOKEN_PLAN_API_BASE
+      api_key: os.environ/QWEN_TOKEN_PLAN_API_KEY
+
+  # ── commandcode pool ────────────────────────────────────────────────────
+  - model_name: commandcode/auto
+    litellm_params:
+      model: openai/auto
+      api_base: os.environ/COMMANDCODE_API_BASE
+      api_key: os.environ/COMMANDCODE_API_KEY
+
+  # ── generic vendor routes (local installs without a fleet pool) ─────────
   - model_name: gemini/gemini-2.5-flash
     litellm_params:
       model: gemini/gemini-2.5-flash
@@ -65,9 +133,15 @@ model_list:
       model: openrouter/openai/gpt-4o-mini
       api_key: os.environ/OPENROUTER_API_KEY
 
+  # Catch-all wildcard: every name the routes above do not list rides the
+  # commandcode pool (#2614). commandcode resolves arbitrary model names
+  # (its wildcard family), so unpinned alias calls keep working — explicitly
+  # now, instead of as an accident of an empty `"*"` route.
   - model_name: "*"
     litellm_params:
-      model: "*"
+      model: openai/*
+      api_base: os.environ/COMMANDCODE_API_BASE
+      api_key: os.environ/COMMANDCODE_API_KEY
 
 litellm_settings:
   drop_params: true

@@ -5,6 +5,14 @@ Canvas owns the visual export capability; the product surface (maistro-server
 Invocation boundary rather than calling a compositor directly (ADR-045:
 "External effects such as publish/export remain governed capabilities").
 
+The governed export boundary itself is NOT transitional; the composite it
+pins is: the pinned pixels come from the legacy LayerRecord compositor, part
+of the TRANSITIONAL COMPATIBILITY WINDOW (ADR-045, #2311). New visual-model
+work belongs on the AssetInstance render path (``asset_compositor``) only;
+this module cannot regain authority over the layer model, and its cutover
+to AssetInstance-composed pages follows the same ADR-044 Phase 2/3 +
+ADR-046 gate as the rest of the legacy surface.
+
 What this module provides:
 
 - :class:`DesignExportProvider` — the ``design.export`` capability provider.
@@ -480,12 +488,21 @@ class InMemoryExportStore:
 class ExportRunSpine(Protocol):
     """Admission + physical-execution recording on the canonical run spine.
 
-    Implemented (in production wiring) by an adapter over
+    The intended production adapter is one over
     ``maistro.runs.service.RunExecutionService`` bound to one authorized
     Workspace/Project, mirroring ``CanvasCanonicalExecution`` for generation
     jobs. Export never creates a competing lifecycle: it is one Run with a
     single ``design.export`` node whose Attempt carries the governed
     Invocation.
+
+    Disposition (#2628): no ``RunExecutionService`` adapter is wired yet —
+    this Protocol is currently unimplemented outside tests. The shipped
+    export path passes ``run_spine=None`` and takes the request-scoped
+    identity fallback in :meth:`GovernedCanvasExporter.export_canvas`, whose
+    ids are truthfully labelled ``canvas-export:…`` and whose governed
+    Invocation still records the real provider work with effect-key
+    idempotency. Wiring the adapter is the remaining work; until then the
+    seam stays dormant rather than pretending a Run exists.
     """
 
     async def execute_export(
@@ -598,6 +615,11 @@ class GovernedCanvasExporter:
                 request=request,
                 resolver=self._resolver,
                 executor=self._execute_with_provider,
+                # The export already carries an authenticated principal from the
+                # route (`_owner_id(auth)`); dropping it here left the governed
+                # resume gate unable to check a policy-demanded distinct approver
+                # (#2712 AC-1), so the effect was attributed to nobody.
+                actor_id=actor_principal_id or "",
             )
             terminal.append(invocation)
             return invocation, self._result_from(invocation)
