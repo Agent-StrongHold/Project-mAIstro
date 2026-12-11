@@ -261,6 +261,56 @@ class TestShippedDoorWithRealOidcVerification:
             )
             assert replay.status_code == 404
 
+    @pytest.mark.parametrize("subject", [f" {_SUBJECT}", f"{_SUBJECT} "])
+    async def test_distinct_signed_subject_cannot_use_a_forwarded_link(
+        self, issuer: _OidcIssuer, monkeypatch: pytest.MonkeyPatch, subject: str
+    ) -> None:
+        gateway = _compose_interaction_gateway(None, None)
+        monkeypatch.setattr(interactions, "_gateway", gateway)
+        monkeypatch.setattr(interactions, "_principal_verifier", _real_verifier(issuer))
+        monkeypatch.setattr(interactions, "_assurance_floor", None)
+        invite = await gateway._store.create(
+            InteractionInvite(
+                workspace_id="ws",
+                interaction_id=f"run-{uuid4().hex}:ask",
+                external_identity=canonical_binding(_PROVIDER, _SUBJECT),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+        # Both tokens are genuinely signed by the trusted issuer; only the
+        # subject differs. Never normalize one account into the recipient's.
+        app = _door_app()
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            headers = {
+                interactions.EXTERNAL_PROOF_HEADER: issuer.mint(subject=subject),
+                interactions.EXTERNAL_CSRF_HEADER: "1",
+            }
+            view = await client.get(
+                "/v1/interactions/external/view", params={"token": invite.token}, headers=headers
+            )
+            settlement = await client.post(
+                "/v1/interactions/external/settle",
+                params={"token": invite.token},
+                json={"data": {"answer": "forged"}},
+                headers=headers,
+            )
+            assert view.status_code == settlement.status_code == 404
+            assert (
+                view.json()
+                == settlement.json()
+                == {"detail": "Interaction invite not found or not accessible"}
+            )
+            stored = await gateway._store.get_by_token(invite.token)
+            assert stored is not None and stored.uses == 0
+            legitimate = await client.get(
+                "/v1/interactions/external/view",
+                params={"token": invite.token},
+                headers={interactions.EXTERNAL_PROOF_HEADER: issuer.mint()},
+            )
+            assert legitimate.status_code == 200
+
     async def test_deployment_floor_refuses_real_weak_factor_evidence(
         self, issuer: _OidcIssuer, monkeypatch: pytest.MonkeyPatch
     ) -> None:

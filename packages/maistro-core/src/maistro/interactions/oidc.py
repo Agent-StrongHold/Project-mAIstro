@@ -338,14 +338,18 @@ class OidcExternalPrincipalVerifier:
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject.strip():
             raise _ClaimsRejected("subject claim missing or empty")
-        return subject.strip()
+        # OIDC subjects are opaque: normalization would merge distinct
+        # issuer accounts into the same invite authorization binding.
+        return subject
 
     @staticmethod
     def _email_policy(claims: dict[str, Any], spec: OidcProvider) -> tuple[str | None, bool]:
         """Contact metadata only: the email claim, under the provider's policy."""
         email_claim = claims.get("email")
         email = email_claim if isinstance(email_claim, str) and email_claim.strip() else None
-        email_verified = bool(claims.get("email_verified", False))
+        # OIDC defines a JSON boolean, not a truthy value (notably "false"
+        # and 1 must never become evidence of verified contact ownership).
+        email_verified = claims.get("email_verified") is True
         if spec.require_email_verified and not email_verified:
             raise _ClaimsRejected("email_verified claim does not satisfy the provider policy")
         return email, email_verified

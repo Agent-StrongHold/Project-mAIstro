@@ -176,6 +176,26 @@ class TestProviderTestEnvironmentVerification:
         assert principal.display_name == "Recip"
         assert principal.assurance_floor is InteractionAssuranceFloor.AUTHENTICATED
 
+    @pytest.mark.parametrize("subject", [f" {_SUBJECT}", f"{_SUBJECT} ", f"\t{_SUBJECT}\n"])
+    async def test_signed_subject_is_an_opaque_identity_key(
+        self, issuer: Any, subject: str
+    ) -> None:
+        verifier = _verifier(issuer)
+        principal = await verifier.verify_external_principal(issuer.mint(subject=subject))
+        assert principal.subject == subject
+        assert principal.binding == canonical_binding("test-issuer", subject)
+        assert principal.binding != canonical_binding("test-issuer", _SUBJECT)
+
+    @pytest.mark.parametrize("claim", ["false", "true", 0, 1, ["true"], {"verified": True}])
+    async def test_non_boolean_email_verification_cannot_satisfy_policy(
+        self, issuer: Any, claim: Any
+    ) -> None:
+        token = issuer.mint(claims={"email": "recipient@example.test", "email_verified": claim})
+        principal = await _verifier(issuer).verify_external_principal(token)
+        assert principal.email_verified is False
+        message = await _refusal(_verifier(issuer, require_email_verified=True), token)
+        assert message == "external principal credential is not verifiable"
+
     async def test_token_without_email_carries_none_not_a_guess(self, issuer: Any) -> None:
         verifier = _verifier(issuer)
         principal = await verifier.verify_external_principal(issuer.mint())
