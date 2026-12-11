@@ -39,7 +39,8 @@ What is landed and was re-executed at this head:
   `catalog_json` serve per-org snapshots with publisher metadata, search, and
   digest-anchored detail; catalog suites → **44 passed**
   (`packages/maistro-server/tests/api/test_catalog_api.py`,
-  `test_catalog_service.py`, `test_catalog_json.py`).
+  `packages/maistro-core/tests/extensions/test_catalog_service.py`,
+  `packages/maistro-core/tests/extensions/test_catalog_json.py`).
 - Out-of-tree reference gallery (#980): `extensions/reference-gallery/` with
   four families (connector/tool, skill, capability-provider, renderer-plugin),
   deterministic publish/sign workflow, consumed through
@@ -90,7 +91,7 @@ the code, line numbers re-pinned at this head):
    `public_distribution` stage (`extension_lifecycle_proof.py:941`) serves
    the *private* per-org snapshot, and the doc says the epic's
    public-catalog contract "is optional scope and stays open"
-   (`docs/extensions/lifecycle-proof.md:80`).
+   (`docs/extensions/lifecycle-proof.md:81-82`).
 4. **Activation-state restart durability is in-memory by design** — the B2
    activation store documents itself as "process lifetime, explicitly not a
    restart-surviving store" (`maistro/extensions/store.py:18`); the proof's
@@ -405,3 +406,12 @@ re-executed:
   plan: `767fc83b66` (milestone validation flake repairs) and `8c0928c5f3`
   (typed `LoaderNotWiredError` — a failure-type change, not a durability or
   authority change).
+- **Re-verified after the develop sync to `358e845776`** (only sibling
+  planning docs changed since `47fe63e702` — zero product-code diff): all
+  line refs re-checked in place, two citation imprecisions corrected
+  (public-catalog quote re-pinned to `lifecycle-proof.md:81-82`; catalog
+  suite paths corrected to their real locations under
+  `packages/maistro-core/tests/extensions/`), and the executed evidence
+  re-run at the synced head: proof → `PROVED: 13/13 stages, 62/62 checks`;
+  extensions suite → 1351 passed, 5 skipped; attribution → 16 passed;
+  catalog suites → 44 passed; gallery suite → 20 passed.
