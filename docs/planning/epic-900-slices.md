@@ -344,10 +344,20 @@ and outcome per task — through this same evaluator" (#914 note l.160–161);
   args l.857–864). Policies, baselines, metrics and the leakage audit stay
   untouched — the swap is corpus source only, so recorded numbers stay comparable
   to the frozen [model-routing-baseline.json](../benchmarks/model-routing-baseline.json).
+- Require paired outcome coverage: on the recorded path, only (task, model)
+  pairs actually served in the recorded Runs have observed outcomes — unlike
+  `build_outcome_table` (l.384), which fills every pair via `simulate_outcome`
+  (l.335). Every policy that indexes the outcome table (`OraclePolicy.select`
+  included) therefore scores each task over the pairs with recorded outcomes for
+  that task's candidate set, and the per-task coverage of that candidate set is
+  published alongside each policy's score. No simulated counterfactuals are
+  substituted on the recorded path.
 - Report availability honestly: how many recorded Runs exist in a reachable
   deployment, how many join to an outcome row, and which required fields
   (`provider`, `task_type`, realized per-task latency, the candidate set) are
-  missing. A finding of "no recorded corpus is reachable in this environment" is
+  missing. Per-pair outcome coverage is a tracked metric: any candidate set with
+  incomplete coverage is reported as an explicit shortfall (counts per task), not
+  silently backfilled. A finding of "no recorded corpus is reachable in this environment" is
   an accepted result under guardrail 3, provided the arithmetic of *why* is
   published.
 
@@ -355,7 +365,10 @@ and outcome per task — through this same evaluator" (#914 note l.160–161);
 
 - The evaluator runs on a recorded corpus, **or** the note records the concrete
   shortfall (row counts, join rate, missing fields with file:line) and the exact
-  export procedure a future run follows.
+  export procedure a future run follows. Either way, per-task paired-outcome
+  coverage over each candidate set is reported; tasks with missing counterfactual
+  outcomes are scored only over recorded pairs and flagged, never filled from the
+  simulated outcome model.
 - The task-blindness and leakage audits still pass on the recorded path, and the
   outcome-blind-policy re-seed test is re-run against it — leakage on real data is
   a new risk the synthetic corpus could not express.
