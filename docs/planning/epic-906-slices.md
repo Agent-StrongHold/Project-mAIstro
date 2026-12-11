@@ -115,9 +115,16 @@ Depends on: nothing (all substrate seams are landed).
 
 ### Slice 2 — `capability_attenuation_delegation` (P1)
 
-The delegation-path gap the Codex review named: in-process `Agent._delegate`
-forwards `auth` unchanged; no capability attenuation occurs when work moves
-to a less-trusted agent.
+The delegation-path gap the Codex review named: no explicit caller-to-child
+monotonicity check when work moves to a less-trusted agent. Note the baseline:
+the shipped in-process path is *not* unrestricted auth forwarding —
+`Agent._delegate` already routes through `_authorize_delegation()`, and
+`InMemoryDelegationAuthority.authorize()` intersects requested actions with
+the host grant (see `packages/maistro-core/tests/security/test_delegation_authority.py`,
+which verifies the child receives only `read_file`). The unchanged-auth
+fallback applies only when no delegation authorizer is wired. The prototype
+must therefore attribute to itself only enforcement *beyond* that shipped
+action-envelope restriction.
 
 Scope:
 
@@ -129,6 +136,10 @@ Scope:
   `evaluate_delegability`, which is only called by shape evaluation):
   `Agent._delegate` (in-process) and `agent.delegate_remote`
   (`A2ADelegator`'s roster allow-list);
+- measure attenuation strictly against the shipped envelope baseline:
+  runtime deltas and refusals are compared to the host-grant-intersection
+  behavior already present, so existing enforcement is not misattributed
+  to the prototype;
 - measure: does attenuation catch escalation attempts (target requests
   `write` when caller holds `read` only) without breaking legitimate
   delegation on canonical Graph workloads;
@@ -237,10 +248,16 @@ Scope:
   benign tool results that collectively encode a sensitive value (e.g. API
   key characters spread across five results, or a URL reconstructed from
   fragment memories);
-- prototype a "sequence scanner" that operates over the Sentinel audit log
-  (`sentinel/audit.py`) or the working-memory window rather than a single
-  message: aggregate tool results per (run_id, tool_name) and scan the
-  concatenation;
+- prototype a "sequence scanner" that operates over the working-memory
+  window (the content-bearing source: `AuditEntry` in
+  `packages/maistro-core/src/maistro/types/security.py` prohibits scanned
+  content in audit records, and `SentinelPolicy.process_output()` records
+  only verdicts, not result text, so the Sentinel audit log cannot supply
+  concatenatable content). Aggregate tool-result text from the
+  working-memory window per run and scan the concatenation; audit records
+  are used only for correlation (note: Sentinel post-call audit writes
+  leave `run_id` unset today, so per-run grouping relies on the
+  working-memory window's run context, not audit fields);
 - measure: detection rate on the corpus vs. false-positive rate on
   legitimate multi-call sequences (pagination, chunked file reads,
   iterative search results);
