@@ -1,20 +1,17 @@
-# ATTEMPT RETRO — lane L948 (epic #948 decomposition, repair round)
-
 ## What I tried
-- Resolved the preserved develop-sync conflict in this worktree: `ATTEMPT-RETRO.md` (both added — mine vs the L905 lane's retro already in develop history) resolved to my lane's version; committed merge of `5d9a3e73b1`, then merged origin/develop tip `358e845776` (the declared develop base, #942 re-verify) — clean, ort strategy.
-- Confirmed zero product-code diff from the MD's verified baseline `47fe63e702` → current head (`git diff 47fe63e702...HEAD -- packages/ scripts/ .github/ pyproject.toml` is empty); only sibling planning docs changed on develop.
-- Re-checked every line ref named in `docs/planning/epic-948-slices.md` at the synced head (`catalog_service.py:31/52/151/167`, `store.py:18`, proof `:912/:941/:1072/:1221/:1368/:1563/:1628/:1854/:1936/:1946`, `lifecycle-proof.md:63-64/:71/:83-84/:95/:105`, `ci.yml:166-168`, `formal-conformance.yml:160`, `pyproject.toml:100/:591`, `tool_skill/registration.py:271-290/:290`, `tool_skill/execution.py:20/:608`) — all exact except two citation imprecisions, fixed.
-- Re-executed all evidence at the synced head: proof → `PROVED: 13/13 stages, 62/62 checks`; extensions suite → 1351 passed, 5 skipped; attribution → 16 passed; catalog suites → 44 passed; gallery → 20 passed. After `uv sync --locked --extra dev` (venv was already complete here).
-- Ran gates with CI's arguments: `check-doc-links.py` 0 broken; `check-adr-index.py` OK; `check-backlog-consistency.py` OK (167 items); `ruff check`/`format --check` clean; JSON contract re-validated (6 slices, exact keys, unique slugs, P1–P3).
+- Read dispatch context (`/home/dev/maistro/jobs/276b065d5f004cf794400ebced7320ee/dispatch-context.json`) and issue #2402 body; confirmed lane is PR #2402 / #346 gap (a) on branch `agent/m1-346-sbx-vuln-scan` at `6fdaaaca7f`.
+- Inspected prior work: `git log --oneline -5`, diff vs `origin/develop` (7 files: `deploy/sbx/build.sh`, `scripts/check-image-inventory.py`, `quality/image-inventory.json`, `quality/shipped-surface-truth.json`, `tests/test_check_image_inventory.py`, inventory note, CHANGELOG). No conflict markers; merge-tree showed no conflicts.
+- Merged `origin/develop` (574e7ddd04) into branch (was 3 commits behind: planning-only docs). Result clean, no conflicts.
+- Validated: `uv run pytest tests/test_check_image_inventory.py -q` (53 passed), `uv run python scripts/check-image-inventory.py` (OK, 10 Dockerfiles), `uv run python scripts/check-shipped-surface-truth.py` (complete), `uv run ruff check/format --check` on touched py files (clean), `bash -n deploy/sbx/build.sh` (ok), `uv run python scripts/check-suite-inventory.py` (ok, 21 suites), `uv run python scripts/check-release-consistency.py` (ok), `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (exit 0, 1196 identities).
 
 ## What worked
-- The merge-resolution path: conflict resolved in place, both merges committed, tree clean; net diff vs origin/develop is exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-948-slices.md`.
-- Every headline claim in the revision-2 MD reproduced at the new head; product-code identity made the old line refs structurally valid, and the ref sweep caught the two real imprecisions.
+- The existing implementation on the branch already satisfied the stated acceptance: producer-side trivy/grype fail-closed pinned-version gate in `deploy/sbx/build.sh` before push/load; AC-4 `expires`+`version_scope` enforced in `scripts/check-image-inventory.py:check_exception`; both sbx inventory rows updated; #382 row refreshed to resolved with PR #1887 evidence; 7 new tests (46→53) pinned in `tests/test_check_image_inventory.py` with inventory note. All targeted gates passed.
+- Merge with `origin/develop` was conflict-free (disjoint files).
 
 ## What didn't
-- Two citation errors found in revision 2 and fixed: the public-catalog quote sits at `docs/extensions/lifecycle-proof.md:81-82` (was cited `:80`), and `test_catalog_service.py`/`test_catalog_json.py` live under `packages/maistro-core/tests/extensions/` (MD had all three suites under `maistro-server/tests/api/`). The "44 passed" aggregate was correct once run with real paths.
-- No driver check-*.log files exist in the job dir (prior attempt died on a 429 quota error in ~2s per result.json) — so all validation here was run locally, by hand.
+- `quality/shipped-surface-truth.json` cited `tests/test_containers_routes.py` but the actual file is `packages/hive-conductor/backend/tests/test_containers_routes.py` (the cited path did not exist: `ls: cannot access 'tests/test_containers_routes.py': No such file or directory`). Fixed the path in the matrix entry; re-ran `check-shipped-surface-truth.py` (complete).
+- `uv run ruff check` over the whole repo reports pre-existing unrelated errors in `quality/shipped-surface-truth.json` (JSON parsed by ruff) and elsewhere; scoped ruff on touched py files was clean. Not my change.
 
 ## What might work next
-- Supervisor: validate `epic-948-slices.json` (unchanged vs develop; contract-valid) and seed/refresh the six slices into the backlog; owner reviews the MD (revision 2 + citation repair, re-verified at `358e845776`).
-- Slice implementers: start with Slices 1–4 (independent, parallelizable); run `uv sync --locked --extra dev` first (Slice 1's environment note).
+- Push/PR is out of scope (no GitHub mutations). The branch is merged with develop, clean, and locally validated. A reviewer should confirm the pinned trivy/grype versions (0.73.0/0.116.0) still match `.github/workflows/security.yml` at merge time and that the 2027-04-30 expiry / version_scope wording is acceptable to the #346 owner.
+- Gap (b) (research/rsi boot smokes ported to develop Dockerfiles) remains separate per issue body; do not close #346 on this PR alone.
