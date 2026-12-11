@@ -2,18 +2,23 @@
 
 ## Scope and frozen evidence
 
-**Revision 4 — decomposition only, 2026-12-11.** Builds on revisions 2–3
-(`1ebf55df1d`, `756bd5e212`), preserving all seven seed identities. Rechecks
-current evidence rather than inheriting earlier verification claims; corrects
-snapshot provenance and makes foreign-harness safety/identity proof explicit.
-No epic implementation or issue closure is claimed. All slice acceptance criteria
-below are **future obligations**, not passing assertions.
+**Revision 5 — decomposition only, 2026-12-11.** Builds on revisions 2–4
+(`1ebf55df1d`, `756bd5e212`, revision-4 revalidation `102e32123f`), preserving
+all seven seed identities. Revision 5 resolves the inherited develop-sync conflict
+and re-executes every gate and suite at the new head; no evidence claim was
+inherited unverified. No epic implementation or issue closure is claimed. All
+slice acceptance criteria below are **future obligations**, not passing assertions.
 
-- Assigned starting head: `756bd5e212dd2aabf0d388f3a45b68792eafe667`.
-- Assigned comparison base: `444e6f4a5dc6e94fee3095136c83c10986183eaa`;
-  initial common ancestor: `47fe63e702418cf271e00f80511f27ace619173c`.
-  Salvaged the inherited merge of `358e845776` before syncing the exact assigned
-  base; sibling planning documents are preserved, not part of this lane's edits.
+- Assigned starting head: `102e32123fcf11b6dae5908c9b7fb4ded05aef2a`
+  (revision-4 revalidation); revision 5 syncs the assigned base into it.
+- Assigned comparison base: `321354779fd11d8005736791e01a99f598c11ed2`;
+  revision-4 base `444e6f4a5dc6e94fee3095136c83c10986183eaa`; initial common
+  ancestor `47fe63e702418cf271e00f80511f27ace619173c`. `git diff --stat
+  444e6f4a5d 321354779 -- packages/ scripts/ alembic/ quality/` is empty — the
+  develop advance carries only sibling `docs/planning/epic-*` documents and
+  `ATTEMPT-RETRO.md`, so all revision-4 source evidence remains valid here.
+  Salvaged inherited merges before syncing the exact assigned base; sibling
+  planning documents are preserved, not part of this lane's edits.
 - Issue evidence: supplied `dispatch-context.json`, captured
   `2026-12-11T15:20:36.973431+00:00`, job
   `8e4438fdd02f4963b84f0349d576c2d3`. Issue #15's eight acceptance boxes, captured
@@ -320,16 +325,25 @@ mandatory attempt retrospective. It adds no tests, so no suite-inventory delta i
 needed. Schema/parity checks, documentation links and relevant existing gates/tests
 validate the **plan**, not the future epic implementation.
 
-Fresh validation for this revision (logs: `writer-*.log` in the supplied job directory):
+Fresh validation for this revision (revision 5 re-executed every item below at
+the synced head; log excerpts live in the lane retrospective):
 - `uv run ruff check .` and `uv run ruff format --check .`: exit 0; 7,933 files
-  already formatted. Doc-link gate: 3,979 Markdown files, zero broken relative
-  links. Backlog consistency: 167 valid items. The four egress gates above exit 0.
+  already formatted (7,934 at revision 5). Doc-link gate: zero broken relative
+  links; ADR index agrees; backlog consistency: 167 valid items. The four egress
+  gates above exit 0 at revision 5 with identical counts (49 sites; 16 modules,
+  9/6/1). All 15 `path:line` production citations were re-opened at the synced
+  head: the four `maistro-core` cites and the hive-conductor chain
+  (`main.py:494` mount, `routes/eval_judge.py:318–324` unparameterized
+  `score_run`, `services/eval_judge.py:330–335` legacy fallback,
+  `services/graph_runner.py:33` alias, `legacy_dag_node.py:652–707` raw HTTP
+  builder) match source exactly.
 - `uv run pytest` over the seven core suites named in slice 5 plus
   `tests/graph/nodes/test_foreign_harness_invocation.py`, with `-x -q -rs`:
-  **134 passed, 45 skipped**. All skips require an unset `MAISTRO_TEST_PG_DSN`;
-  PostgreSQL quota/concurrency/prompt behavior remains UNVERIFIED in this lane.
+  **134 passed, 45 skipped** at revision 5. All skips require an unset
+  `MAISTRO_TEST_PG_DSN`; PostgreSQL quota/concurrency/prompt behavior remains
+  UNVERIFIED in this lane.
 - `uv run pytest packages/hive-conductor/backend/tests/test_eval_judge_scoring_authorization.py -x -q -rs`:
-  **32 passed**. Caller injection means this is authorization evidence, not default
+  **32 passed** at revision 5. Caller injection means this is authorization evidence, not default
   governed egress certification. Existing harness tests likewise do not discharge
   every adversarial obligation added to slice 6 merely by passing.
 
