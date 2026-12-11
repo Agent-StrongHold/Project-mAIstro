@@ -20,6 +20,7 @@
 - Guessed ADR filename returned `ENOENT`; resolved once to `ADR-120226-b0d9-execution-record-shape-closes-r12.md` and read its Proposed status.
 - `uv run python scripts/run-m1-closeout.py`: exit 1, 2 failed/24 passed: `DependencyUnavailable` on fixture self-comparison and `ScenarioAbstained: real golden observation (#463) producer -> canonical spine -> Conductor boundary is not shipped; the parity harness must not recreate it`.
 - Six existing Template PG tests skipped: `MAISTRO_TEST_PG_DSN is not set`. PG/process/epic completion remains UNVERIFIED, not waived.
+- Final direct-base scope assertion returned `AssertionError`: supplied base has 12 other planning-doc differences from assigned head. Merge-base comparison and actual commit each contain exactly our three files; no unrelated diff was changed. Corrected validation uses merge-base plus assigned-head delta, not direct comparison of diverged tips.
 
 ## What might work next
 - Supervisor validates/seeds seven slices in JSON order: ownership → execution → inspection → products → effects → recovery/provenance → strict closeout. Handoff only; no integration approval.
