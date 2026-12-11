@@ -719,6 +719,27 @@ async def _drain_queue_singleton() -> None:
         await logger.awarning("task_receipt_drain_on_shutdown_failed", exc_info=True)
 
 
+def _compose_principal_verifier(settings: Settings) -> Any:
+    """The external door's identity verifier for this deployment (#2724).
+
+    With no configured issuer the composition is the refusing verifier, so an
+    unconfigured deployment answers every external claim with the uniform
+    unverified refusal. Naming issuers (``external_oidc_providers``) composes
+    the shipped OIDC verifier, which verifies each credential as an ID token
+    minted by exactly one of those issuers for this client against the
+    issuer's published JWKS — the production consumer the certification ledger
+    recorded as missing, composed without any dependency on hive-conductor.
+    """
+    from maistro.interactions.oidc import OidcExternalPrincipalVerifier
+    from maistro.interactions.principal import RefusingExternalPrincipalVerifier
+
+    if not settings.external_oidc_providers:
+        return RefusingExternalPrincipalVerifier()
+    return OidcExternalPrincipalVerifier(
+        providers=[spec.resolve() for spec in settings.external_oidc_providers]
+    )
+
+
 @asynccontextmanager
 async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Start/stop the background task runner with the app lifecycle."""
@@ -838,14 +859,13 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     # Verified external principals (#2724): the door resolves invites against
     # a host-composed identity verifier, never a self-asserted header. The
-    # shipped composition is the refusing verifier — an external claim is
-    # answered with the uniform unverified refusal until a deployment composes
-    # its OIDC-backed verifier (the product's
-    # OAuthLoginService.authenticate_external_principal) through
-    # configure_principal_verifier. Fail closed, never permissive.
-    from maistro.interactions.principal import RefusingExternalPrincipalVerifier
-
-    interactions.configure_principal_verifier(RefusingExternalPrincipalVerifier())
+    # shipped default stays the refusing verifier — an external claim is
+    # answered with the uniform unverified refusal until the deployment
+    # configures which identity issuers it trusts, at which point the shipped
+    # OIDC verifier (maistro.interactions.oidc) verifies ID tokens those
+    # issuers minted for this client against their published JWKS. Fail
+    # closed, never permissive.
+    interactions.configure_principal_verifier(_compose_principal_verifier(settings))
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that

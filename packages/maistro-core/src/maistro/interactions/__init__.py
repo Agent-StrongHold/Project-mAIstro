@@ -57,6 +57,10 @@ from maistro.interactions.model import (
     InteractionPayload,
     InteractionSettlement,
 )
+from maistro.interactions.oidc import (
+    OidcExternalPrincipalVerifier,
+    OidcProvider,
+)
 from maistro.interactions.principal import (
     ExternalPrincipalUnverified,
     ExternalPrincipalVerifier,
@@ -89,6 +93,8 @@ __all__ = [
     "InteractionPayload",
     "InteractionSettlement",
     "InteractionSurface",
+    "OidcExternalPrincipalVerifier",
+    "OidcProvider",
     "RefusingExternalPrincipalVerifier",
     "ResponseRejected",
     "SurfaceDocument",

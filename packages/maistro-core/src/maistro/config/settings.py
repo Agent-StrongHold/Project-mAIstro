@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Self
+from typing import Any, Literal, Self
 from urllib.parse import SplitResult, urlsplit
 
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -281,6 +281,104 @@ class NtfySettings(BaseSettings):
     access_token: str = ""
 
 
+class ExternalOidcProviderSettings(BaseModel):
+    """One identity issuer the shipped external-door verifier vouches for (#2724).
+
+    Compose the shipped OIDC verifier (``maistro.interactions.oidc``) by
+    naming issuers here; the deployment flow (the browser callback that makes
+    Entra ID or Google mint an ID token for this client) stays with the host.
+    Either name a ``preset`` or give the full contract explicitly; a config
+    that names neither fails at resolve time rather than composing a verifier
+    that vouches for nothing.
+    """
+
+    provider: str = Field(
+        description="Canonical binding name verified principals carry (e.g. 'google')",
+    )
+    preset: Literal["google", "entra"] | None = Field(
+        default=None,
+        description=(
+            "Fill issuer/jwks/audience from a known provider: 'google' needs "
+            "client_id; 'entra' needs tenant_id and client_id"
+        ),
+    )
+    tenant_id: str | None = Field(
+        default=None,
+        description="Entra tenant (guid or domain) the app registration serves",
+    )
+    client_id: str | None = Field(
+        default=None,
+        description="OAuth client id; the default audience for preset providers",
+    )
+    issuer: str | None = Field(
+        default=None,
+        description="Exact expected `iss` claim (preset providers set this; https only "
+        "outside loopback)",
+    )
+    audience: str | None = Field(
+        default=None,
+        description="Exact expected `aud` claim (defaults to client_id for presets)",
+    )
+    jwks_url: str | None = Field(
+        default=None,
+        description="Issuer JWKS endpoint (preset providers set this; https only outside loopback)",
+    )
+    require_email_verified: bool = Field(
+        default=False,
+        description="Refuse tokens whose `email_verified` claim is not true",
+    )
+    step_up_amr: list[str] = Field(
+        default_factory=lambda: ["mfa"],
+        description="`amr` values that vouch the STEP_UP assurance floor",
+    )
+
+    def resolve(self) -> Any:
+        """Build the verifier's frozen provider spec from this configuration.
+
+        Returns the ``maistro.interactions.oidc.OidcProvider``; import is
+        lazy so config stays import-light. A config that names neither a
+        preset nor a full explicit contract raises instead of resolving to a
+        spec that would vouch for nothing.
+        """
+        from maistro.interactions.oidc import OidcProvider, entra_provider, google_provider
+
+        step_up = frozenset(self.step_up_amr)
+        if self.preset == "google":
+            if not self.client_id:
+                raise ValueError("external_oidc provider 'google' preset requires client_id")
+            return google_provider(
+                self.client_id,
+                provider=self.provider,
+                require_email_verified=self.require_email_verified,
+                step_up_amr=step_up,
+            )
+        if self.preset == "entra":
+            if not (self.tenant_id and self.client_id):
+                raise ValueError(
+                    "external_oidc provider 'entra' preset requires tenant_id and client_id"
+                )
+            return entra_provider(
+                self.tenant_id,
+                self.client_id,
+                provider=self.provider,
+                require_email_verified=self.require_email_verified,
+                step_up_amr=step_up,
+            )
+        if not (self.issuer and self.audience and self.jwks_url):
+            raise ValueError(
+                f"external_oidc provider {self.provider!r} needs a preset or an explicit "
+                "issuer, audience and jwks_url"
+            )
+        return OidcProvider(
+            provider=self.provider,
+            issuer=self.issuer,
+            audience=self.audience,
+            jwks_url=self.jwks_url,
+            require_email_verified=self.require_email_verified,
+            step_up_amr=step_up,
+        )
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -343,6 +441,18 @@ class Settings(BaseSettings):
             "HttpOnly session cookie carrying the OIDC JWT (BFF deployments). "
             "Empty keeps auth bearer-only; the demo cookie backend is never selected."
         ),
+    )
+    # Verified external principals at the interaction door (#2724/A10). Empty
+    # (the default) composes the refusing verifier, so the external routes
+    # answer the uniform unverified refusal. Naming issuers here composes the
+    # shipped OIDC verifier (maistro.interactions.oidc), which verifies ID
+    # tokens those issuers minted for this client against their published
+    # JWKS. The producer flow that makes a provider mint the token stays with
+    # the deployment; this setting only decides whose cryptographic judgment
+    # the door trusts. EXTERNAL_OIDC_PROVIDERS carries the JSON list form.
+    external_oidc_providers: list[ExternalOidcProviderSettings] = Field(
+        default_factory=list,
+        description="OIDC issuers whose ID tokens the external interaction door vouches",
     )
     # Task acceptance policy (#2315). The admission gate runs on every
     # ``TaskQueue.submit``; this is what lets it say no in a deployed process.

@@ -1,21 +1,31 @@
+# Attempt retrospective — issue #2724 (lane L2724, branch auto-2724-2724-certify-external-interaction-production)
+
 ## What I tried
-- Inspected `git log --oneline -20`, `git diff --stat`, status, the supplied dispatch snapshot, prior check logs, current certification script, production verifier composition, and adjacent acceptance tests.
-- Read accepted ADR-082826-d9f5 (canonical Run store) and ADR-090726-9a4e (crypto-bound approvals); confirmed ADR-120826-b7f4 is proposed only.
-- Executed certification `--gate`, the certification/vector pytest pack, `ruff check`, `ruff format --check`, and the exact CI vulture command at candidate `9ab902c97705e1083e269dc107d07ef920634710`.
-- Added `docs/testing/issue-2724-validation-9ab902c977.md`; no product code or tests changed because the live composition/UAT blocker cannot be resolved with local mocks or documentation edits.
+
+- Diagnosed the recurring block: every prior round treated `--gate` exit 1 (`certified=False`) as the blocker, but the real, actionable gap inside the lane was ledger gap (1) — the shipped OIDC producer had **no production consumer** (`main.py:848` composed `RefusingExternalPrincipalVerifier` unconditionally).
+- Implemented the real Entra/Google verifier at the host seam, per the prior retros' direction and without a `maistro-server` -> hive-conductor dependency:
+  - new `packages/maistro-core/src/maistro/interactions/oidc.py` (`OidcExternalPrincipalVerifier`, `OidcProvider`, Entra/Google presets; PyJWT/PyJWKClient, RS* allowlist, exact issuer+audience, `iss/sub/aud/exp` required, amr->STEP_UP, uniform refusal);
+  - `Settings.external_oidc_providers` + `ExternalOidcProviderSettings` in `packages/maistro-core/src/maistro/config/settings.py` (fail-closed empty default);
+  - `main.py` `_compose_principal_verifier(settings)` composed in lifespan;
+  - exports in `maistro.interactions.__init__`.
+- Tests (+27, inventory notes written): `packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py` (+21, provider test environment = in-process issuer with RSA keys serving JWKS over real loopback HTTP) and `packages/maistro-server/tests/api/test_external_oidc_door_2724.py` (+6, incl. real-PG leg with the verifier NOT doubled: door -> `PgInteractionInviteStore` -> canonical settlement -> third-pool recovery to COMPLETED).
+- Docs: ledger `_comment` + AC1/AC2/DOD notes (exit_ready stays false), round section in `docs/testing/issue-2724-current-attempt.md`.
+- Battery: ruff check/format, canonical mypy (1038 files), vulture 1196=1196, radon 124=124 (refactored an interim C(15) `_principal` into 4 helpers instead of seeking a grant), route/enumeration/public-routes/reachability/durable-tables/backlog/doc-links gates, suite inventory with deltas, certification gate default + `--require-admissible` (ADMISSIBLE 9/9), gate+vectors 188/1xfail (boundary still fails under `--runxfail`), core graph/durable_runs 971, server api 823, hive-conductor lifecycle 43, real-PG legs 33 passed on a disposable pg18 container (docker, alembic 077).
 
 ## What worked
-- The certification/vector tests passed: `188 passed, 1 xfailed`.
-- `uv run ruff check .` passed; `uv run ruff format --check .` reported `8020 files already formatted`.
-- Exact vulture gate passed with `1196 reviewed identities -> 1196 findings`, `unclassified=0`, `never_allowlist=0`; no quality ledger edit was justified.
-- Production source shows `main.py:848` composes the refusing verifier; `principal.py:167-170` raises `ExternalPrincipalUnverified` when no deployment verifier exists. The report records limits per AC.
+
+- The provider test environment (real HTTP JWKS through PyJWKClient) proved the shipped verifier end to end — the evidence class the issue scope names.
+- The real-PG door leg converts the strongest prior evidence node's only doubled dependency into executed proof.
+- CI runs the certification gate WITHOUT `--gate` (quality.yml:2601), so the honest `exit_ready: false` ledger passes the shipped workflow — earlier rounds' `--gate` exit 1 was a certification-round diagnostic, not the CI wiring.
 
 ## What didn't
-- `uv run python scripts/check-external-interaction-certification.py --gate` exited 1 with `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`.
-- No deployed Entra/Google verifier journey, hosted CI evidence, or provider UAT was available. Therefore AC1, AC2 deployed proof, AC4 CI/UAT, and production DOD remain unverified; AC3's prior-suite results were not rerun this round.
-- The supplied earlier `check-1.log` says `C901 'lifespan' is too complex (12 > 10)` at a previous state; current `uv run ruff check .` passed, so that stale finding was not changed.
+
+- Radon flagged my first `_principal` (C, 15) — fixed by refactor, no grant needed.
+- `tests/test_external_interaction_production_vectors_2724.py` referenced by a docstring no longer exists at that path; the vectors pack is the root `tests/` file (which does exist and passes).
+- The job dir contained no `check-*.log` files despite the prompt citing them; all evidence here was re-executed locally.
 
 ## What might work next
-- Product identity/gateway owner: compose the real Entra/Google verifier at the host seam without a `maistro-server` dependency on hive-conductor; preserve fail-closed defaults and canonical settlement/authorization.
-- Authorized operator: run the email -> provider -> scoped UI -> policy signing -> real-PostgreSQL continuation UAT, and publish hosted CI at the same pinned candidate SHA.
-- Keep certification blocked until evidence is present; do not fabricate tests, provider claims, or ledger changes.
+
+- Supervisor/owner: push this branch and confirm hosted CI green at the new head (no route/enumeration/vulture/radon failures expected — all ratchets pass at CI args).
+- Operator: run the deployed email -> Entra/Google -> scoped UI -> policy signing -> real-PostgreSQL continuation UAT, then flip `exit_ready`/claims with `candidate_sha` pinned (merge-commit merge to preserve ancestry) and close #2724.
+- Optional hardening (recorded divergences, not blockers): URL token carriage on this door vs A4's refuse-URL-carriage door; interaction_invites retention owned by #325.
