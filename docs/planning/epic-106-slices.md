@@ -6,9 +6,10 @@ tracker: #8. The matching JSON lists the same seven slices in dependency order.
 
 ## Frozen evidence and ownership
 
-Reviewed at starting head `6126bef57d16029d12ff1ee392a70d5c10254b9d`, using
-`dispatch-context.json` captured 2026-12-11 for job
-`4798b4ed2bae403381177ee1490efa0f`. Its #106 body supplies the scope and five
+Revalidated 2026-12-11 from assigned starting head
+`1203259a66278bd257ac938187fd6fd05407e63e`, using `dispatch-context.json`
+captured at `2026-12-11T15:02:55.533836+00:00` for job
+`4b12ce8d20c5469eb9db05d0c1bce2f6`. Its #106 body supplies the scope and five
 exit-evidence requirements. Its native `issues/106/sub_issues` response is empty:
 there are **no captured child issues to implement or declare closed**. The slices
 below are proposals for supervisor seeding, not invented existing issue IDs.
@@ -16,10 +17,10 @@ Historical comments claiming completion are not current acceptance evidence.
 Related #55/#57 and parent #450 were reviewed from that same snapshot; linked
 unrelated PRs are not implementation dependencies. #56 is referenced by the epic,
 but its body is not supplied; do not infer its completion from that reference.
-Revalidated 2026-12-11 against starting head
-`bf0f9c1dc347baaa30be8b3dbcdd029baa4fd528`: every source path, ADR and test path
-cited below was confirmed present in the tree, and the S7 baseline-artifact
-citation was corrected (see S7).
+The existing seven-slice decomposition is retained. Source seams and adjacent
+tests were inspected again, rather than relying on prior verification claims;
+99 focused tests passed. This establishes the current seams, not completion of
+the future slices' acceptance criteria. No driver `check-*.log` files were supplied.
 
 Architectural constraints (accepted decisions override historical/proposed text):
 

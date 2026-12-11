@@ -1,0 +1,8 @@
+[
+  {"slug": "invocation-replay-telemetry", "title": "Realized Invocation telemetry and replay corpus substrate", "p": "P1"},
+  {"slug": "fleet-benchmark-real-infrastructure", "title": "Execute #934 fleet benchmark on real local + hosted capacity", "p": "P1"},
+  {"slug": "caching-batching-governed-experiment", "title": "Execute #935 caching/batching procedure on the governed seam", "p": "P1"},
+  {"slug": "gpu-marketplace-hardware-validation", "title": "Close #2121 GPU-class hardware validation and go/no-go", "p": "P2"},
+  {"slug": "unleafed-directions-disposition", "title": "Leaf and disposition epic directions E/F/G/I/J", "p": "P2"},
+  {"slug": "epic-905-closeout-rollup", "title": "Roll up leaf dispositions into the #905 exit record", "p": "P3"}
+]
