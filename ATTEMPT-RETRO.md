@@ -1,20 +1,27 @@
-# ATTEMPT-RETRO — epic #27 decomposition lane (L27)
+# ATTEMPT RETRO — lane L900 / job c115529149d (epic #900 decomposition, develop-sync repair round)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict in place: the only conflicted file against `574e7ddd04` was `ATTEMPT-RETRO.md` (both added vs sibling lane L948); resolved to L27's retro and committed (`bcb73c94d0`), then ran `git fetch origin` and merged `origin/develop` (`444e6f4a5d`, declared base), resolving the same `ATTEMPT-RETRO.md` conflict in place and committing (`5c9a611e5a`).
-- Verified zero product-code delta from `47fe63e702` to `origin/develop` (`444e6f4a5d`) — only sibling `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md` changed; net branch diff vs `origin/develop` is strictly `docs/planning/epic-27-slices.md`, `docs/planning/epic-27-slices.json`, and `ATTEMPT-RETRO.md`.
-- Re-validated `docs/planning/epic-27-slices.json` programmatically (6 items, exact keys `{slug,title,p}`, unique kebab slugs, priorities `P0/P1/P1/P2/P1/P2`) and confirmed 1:1 heading/priority match with `docs/planning/epic-27-slices.md`.
-- Re-verified every cited path, ADR (all 8 IDs, `ADR-081426-fb9f` status `Proposed`), `quality/model-egress.json` (16 modules, no Turing), `quality/reachability-dispositions.json` (`maistro.integrations.turing` present), zero `maistro.{goals,backlog,events}` imports in `packages/maistro-turing/`, no package depending on `maistro-turing`, and `dispatch-context.json` (`sub_issues=[]`, `#397/#858/#859` closed, PR `#2218` merged at `6d17c7bb37cb`, `#783/#804/#451` open).
-- Re-ran validation at the synced head: `uv run pytest packages/maistro-turing -x -q` (383 passed), `scripts/check-doc-links.py` (3980 md files, 0 broken), `scripts/check-adr-index.py` (OK), `scripts/check-backlog-consistency.py` (OK, 167 items), `uv run ruff check .` and `uv run ruff format --check .` (all clean).
+- Salvage-first: worktree carried an unfinished merge (MERGE_HEAD 444e6f4a5d, epic #22) with an add/add conflict on the shared ATTEMPT-RETRO.md — the exact failure the three prior retros reported. Resolved to this lane's HEAD version via `git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md` (no reset/restore/clean), committed as 77e382799b.
+- Then merged origin/develop tip 321354779f (epic #27, one commit ahead of MERGE_HEAD) as the lane brief requires; same ATTEMPT-RETRO.md add/add, resolved the same way, committed as f626a91960. `git diff 285a341cc9 origin/develop -- packages/ scripts/ alembic/ .github/ docs/adr docs/specs` is empty — develop moved only sibling planning docs, so code citations verified at 285a341cc9 stay positionally valid.
+- Did not trust prior verification claims: re-ran the JSON contract check (7 items, exact slug/title/p keys, unique kebab slugs, P1×4/P2×2/P3×1), MD↔JSON order/heading consistency, and the 3–7-slice structure rule at the merged head.
+- Re-executed the test battery: five-leaf set 154 passed; `packages/maistro-rsi/tests -q -k 'm8b or m8e'` 227 passed/1660 deselected; `ruff check .` and `ruff format --check .` clean (7935 files).
+- Re-ran gates: doc-links (all resolve), backlog-consistency (OK 167), citation-status, adr-index, suite-inventory (21 suites match). No tests added, so no inventory-note delta is due.
+- Spot-checked load-bearing citations at the merged head: router.py select l.36–52, filter_candidates l.46, model_chat.py l.571–576, bench_outcome_routing.py l.64–67/246–252/263–284, Outcome writer base.py l.1269+ (`task_type=""`, `provider=""`), spawner.py:112, test pin test_bench_model_routing.py:235, litellm 21 model_names, `grep "M8-B" BACKLOG.md ROADMAP.md` still empty.
+- Re-probed Slice 2's premise with the shipped `filter_candidates`: 5→1 eligible arms (`arm0`) with `min_tier="large"` for all four complex task classes.
 
 ## What worked
-- Two-step in-place merge resolution (`574e7ddd04` then `origin/develop` `444e6f4a5d`) cleanly eliminated the develop-sync block while preserving all prior work and keeping the net diff strictly to the two planning docs + `ATTEMPT-RETRO.md`.
-- Every factual, structural, test, and CI-gate check reproduced green at the synced head without needing any edits to `epic-27-slices.md` or `epic-27-slices.json`.
+- The merge resolution strategy from the L22 lane's retro resolved both add/add conflicts cleanly in two commits; branch now contains develop tip and `git status --branch` shows only "ahead 8".
+- Final scope check: `git diff origin/develop HEAD --stat` = ATTEMPT-RETRO.md + the two #900 docs only (719 insertions). No product code touched.
+- All 154/227 test counts and gate outcomes reproduce the MD's validation table exactly at the merged head.
+- Slice 2 premise independently confirmed: band-open → 5 arms; `min_tier="large"` → exactly `arm0`, for chat/code/extract/summarize complex contexts.
 
 ## What didn't
-- No `check-*.log` files existed in `/home/dev/maistro/jobs/9927bf4ce76149eb97d27ae44ecb7d68/` (verifier ran none for this docs-only lane); ran the full local pytest + doc/ADR/backlog/ruff validation suite directly instead.
-- `ATTEMPT-RETRO.md` conflicts every time another decomposition lane merges into `origin/develop` because all lanes write to the same root filename.
+- My first premise probe asserted 5→5 and "disproved" the MD — twice. Root cause was my probe, not the tree: the genexp tested truthiness of the catalog-wide `filter_candidates` result per arm instead of per-arm membership, so any non-empty list passed for all five arms. Isolated via a spy wrapper (filter received the correct `min_tier="large"` intent and still returned all-truthy) before spotting the membership error. Product code was correct all along.
+- My first two probe invocations also guessed Ctx fields (`task_type=` → TypeError, `task="analysis"` → KeyError: valid tasks are chat/code/extract/summarize) and ProviderConfig has no `.name`. All probe-side; fixed by reading the bench source first.
+- No check-*.log files exist in the job directory (verifier claim unverifiable there); no prior result.json guidance beyond the provider-error note (8fcf1ed8 died in ~2s: "Step 5 Preview has been retired", 403).
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-27-slices.json` (array of 6, keys `{slug,title,p}`, priorities `P0/P1/P1/P2/P1/P2`) and seed the six slices into the backlog; owner reviews `docs/planning/epic-27-slices.md`.
-- Implementation lanes start with Slice 1 (`turing-canonical-goal-persistence`) and re-verify M3 substrate `#804/#805/#806` at their base while respecting the three recorded ambiguities (especially `#783`: consume landed `self_edit.py` rather than re-implementing).
+- Supervisor: validate `docs/planning/epic-900-slices.json` (7 slices) and seed the slugs; prioritize b3-production-eligibility-replay (fully unblocked today) and routing-decision-telemetry-contract (the family-wide blocker's owning vehicle).
+- Owner reviews this planning-only handoff; no integration or issue-closure approval implied. Slices preserve the canonical Goal -> Graph -> Run -> NodeRun -> Attempt model and route all product changes to the model-routing/evaluation owner.
+- If develop advances again before merge: expect only the ATTEMPT-RETRO.md add/add pattern; resolve to this lane's version and keep the two-doc scope.
+- checked: 1 (develop-sync repair + re-verification of the #900 deliverable); done: 1; skipped: 0; errors: 0 unresolved. Tree ends clean at this commit.
