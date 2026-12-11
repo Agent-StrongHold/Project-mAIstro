@@ -7,10 +7,29 @@ Epic: [#909](https://github.com/Agent-StrongHold/Project-mAIstro/issues/909) —
 This plan was produced at base `4d549283c66b` by reading the epic, the merged
 research note
 [`docs/research/909-human-agent-interaction-generative-ui-mixed-initiative.md`](../research/909-human-agent-interaction-generative-ui-mixed-initiative.md)
-(landed via PR #1963), and the reachable code at that head — every seam cited
-below was re-verified in the tree, not assumed from the note. It decomposes
-the epic into sequenced research leaves; it is a planning document only and
-changes no product code.
+(landed via PR #1963), and the reachable code at that head. It was then
+**re-verified against the implementing head `47fe63e7`** — every seam cited
+below was re-read in the tree at that head, not assumed from the note or from
+the earlier plan. It decomposes the epic into sequenced research leaves; it is
+a planning document only and changes no product code.
+
+Drift between the first base (`4d549283c66b`) and this head that the slices
+below account for — all of it *substrate the experiments will run on*, none of
+it a new settlement or event authority:
+
+- schema-driven external interaction surfaces (#2720):
+  `maistro.interactions.external_surface` renders a script-free page for a
+  canonical pause and resolves every submission to the existing answer door;
+- one-time invitation lifecycle (#2713) and the scoped non-member gateway
+  (#2734) that carries a visitor's form body to that door;
+- interaction management (#2722/#2738): store-side pause reassignment
+  (`reassign_hitl`), reminder/delivery evidence, and its projection into
+  Attention;
+- tenant-branding restriction of the pause payload on every door that
+  discloses it (#2716);
+- a shipped Design Studio loop surface with spine/lineage/scoreboard and
+  time-travel inspect-fork (#2615/#2638) over the `state_timeline` read seam
+  (#1615).
 
 ## What kind of epic this is (scope reconciliation)
 
@@ -35,34 +54,65 @@ GRADUATE / INCUBATE / REJECT / WATCH. Two governance facts shape the slices:
   mechanism does: `human.fence_decision` (`human_fence.py`, M7-A5) settles
   park/redirect/accept through the canonical store's `park_hitl` /
   `redirect_hitl` / `accept_hitl`
-  (`packages/maistro-core/src/maistro/graph/durable_runs/canonical_store.py:1410-1464`),
+  (`packages/maistro-core/src/maistro/graph/durable_runs/canonical_store.py:1427-1531`),
   and `redirect_hitl` carries `new_goal_revision` / `new_rubric_revision` /
-  `new_brief_version`. What is genuinely absent is a redirect *interaction and
-  comparison* beyond fence points (general mid-Run edit-future-state +
-  epoch-resume UX) and any measurement against cancel-and-replan. Slice 5
-  scopes accordingly.
+  `new_brief_version`. The time-travel fork (`fork_from_state`) is a *child*
+  Run seeded from a recorded position, not an in-place edit-and-resume, so it
+  sits on the cancel-and-replan side of the comparison. What is genuinely
+  absent is a redirect *interaction and comparison* beyond fence points
+  (general mid-Run edit-future-state + epoch-resume UX) and any measurement
+  against cancel-and-replan. Slice 4 (direction F) scopes accordingly.
 
-## Evidence basis (what is landed at the base)
+## Evidence basis (what is landed at the head)
 
-Verified against the tree at `4d549283c66b`:
+Verified against the tree at `47fe63e7`:
 
 - **Human-in-the-loop is server-authoritative by construction.** Five node
   kinds pause durably (`human_ask_question`, `human_approve_draft`,
   `human_review_and_edit`, `human_delegate_to_role`, `human_fence` under
   `packages/maistro-core/src/maistro/graph/nodes/`); the durable store is the
   only settlement authority (`submit_hitl_answer`, `settle_hitl_record`,
-  `park_hitl`, `redirect_hitl`, `accept_hitl`); the HITL door
+  `park_hitl`, `reassign_hitl`, `redirect_hitl`, `accept_hitl` —
+  `packages/maistro-core/src/maistro/graph/durable_runs/canonical_store.py:1427-1531`,
+  reassignment at `:1451`); the HITL door
   (`packages/hive-conductor/backend/routes/hitl.py`) translates store
-  refusals into status codes and re-decides nothing.
+  refusals into status codes and re-decides nothing. The same head ships a
+  second *representation* of a pause, not a second authority: the
+  script-free schema-driven page at `GET /v1/hitl/{run_id}/{node_id}/surface`
+  (`routes/hitl.py:850`), built by
+  `maistro.interactions.external_surface.surface_from_pause`
+  (`external_surface.py:1063`) from untrusted pause content, with one-time
+  invitations (#2713) and a scoped gateway (#2734) as the only ways a
+  non-member reaches it. A submission is resolved through the closed
+  `GOVERNED_ROUTES` table to the ordinary answer/cancel API
+  (`external_surface.py:2140`, `routes/hitl.py:1022,1057`) — the same store
+  settlement path the product's own surface uses.
 - **Attention is a read-time projection** (#1049,
-  `packages/hive-conductor/backend/services/attention.py`) with a deterministic
-  severity ladder (`time_sensitive` → … → `proactive`); only a prefix of the
-  ladder has producers today.
+  `packages/hive-conductor/backend/services/attention.py`) over a deterministic
+  ladder `severity > time_sensitive > blocking > queued > follow_up >
+  proactive` (`attention.py:58-66`). Producers exist for `severity` (unread
+  critical messages), `time_sensitive` (a persisted pause or discovery
+  deadline inside the 24 h horizon), `queued` (other human pauses, failed Runs,
+  warning messages) and `proactive` (info messages, optimizer proposals,
+  discoveries); `blocking` and `follow_up` are named but producer-less. The
+  ladder is therefore *partially* populated, not a populated prefix — a
+  distinction the I leaf must not paper over. Attention items now also carry
+  the pause's reviewer binding and delivery/reminder evidence
+  (`services/interactions.py:83-145`), projected read-time from canonical
+  pause metadata.
 - **Run observation ships.** `maistro.runs.model` records the canonical chain
   with `CancellationCause` and append-only `RunEvalScore`; the runs API
   exposes run + node-run drill-down (`maistro_server/api/runs.py`); run-scoped
   SSE with replay/resync ships (`GET /v1/dag-runs/{id}/events`,
-  `routes/dag_runs.py`) while the run *list* polls (10 s).
+  `routes/dag_runs.py:428`) while the run *list* polls (10 s,
+  `DagRuns.tsx:108`). The head also ships a deeper *editor-scoped* evidence
+  surface: Design Studio derives spine, rubric panel, scoreboard, fence bar
+  and Goal-revision lineage from the canonical APIs
+  (`frontend/src/lib/designLoopHost.ts:182-561`) and inspects/fork a loop at
+  an event position via `/v1/dag-runs/{id}/time-travel`
+  (`canonical_store.py:339`, read-only `state_timeline`, #1615). It is the
+  deepest shipped evidence view, but it is one designer flow, not a general
+  depth-tiered run UI.
 - **A governed declarative-UI seam already exists.** `maistro.extensions.ui`
   (M9-F2, #967) ships `UiProjectionService`: extension packs declare A2UI-style
   component data; rendering is projection-only over a closed canonical field
@@ -71,12 +121,14 @@ Verified against the tree at `4d549283c66b`:
   `action` re-enters the Conduit) has no code, no route, no catalog registry.
 - **Generative UI today = generated-code artifacts.** `maistro-design` code
   outputs (REACT_TSX/HTML/SVG) render through the #768 sanitizing boundary;
-  the design render route returns 501 until the canonical Canvas rendering
-  seam exists; the Design Studio **fixed-page editor persists edited markup
-  only to browser localStorage** (`hive_design_studio_fixed_page_artifacts`,
-  `DesignStudio.tsx:84`) — after reload the browser copy is the only source
-  for that artifact. That is one live violation of the epic's own projection
-  contract.
+  the design render route still returns 501 until the canonical Canvas
+  rendering seam exists (`routes/design.py:470,539` — re-verified at this
+  head); the Design Studio **fixed-page editor persists edited markup only to
+  browser localStorage** (`hive_design_studio_fixed_page_artifacts`,
+  `DesignStudio.tsx:84`, written at `:435-436`) and `saveProject` (`:463`)
+  sends only skill/brief/design-system fields — so after reload the browser
+  copy is still the only source for that artifact at this head. That is one
+  live violation of the epic's own projection contract.
 - **Upstream calibration research exists.** M8-E (#904, leaves #930–#933)
   defines variation/disagreement/calibration signals; nothing exposes
   uncertainty to a human yet.
@@ -97,8 +149,14 @@ Scope:
   `hive_design_studio_fixed_page_artifacts` being the only post-reload
   source), or, if the surface is deliberately out of product scope, record
   that scoping decision in the epic and exclude it from all M8-J claims;
-- audit the other cited interaction surfaces (HITL door, attention, runs API,
-  SSE consumers) for client-held lifecycle truth; document the audit result;
+- audit the other cited interaction surfaces (HITL door and its external
+  surface page, invitation/gateway path, reassignment door, attention, runs
+  API, Design Studio loop surface, SSE consumers) for client-held lifecycle
+  truth; document the audit result. At this head the external surface,
+  invitation and reassignment paths are already projection/store-side by
+  construction (`external_surface.py` reads no store and resolves to
+  `answer_hitl`; `reassign_hitl` is a store mutation), so there the audit is
+  confirmatory and must stay pinned, not repaired;
 - pin the rule with a regression test at the repaired boundary (edited
   artifact survives reload from server state; no UI surface stores pause/
   settlement/verdict truth client-side).
@@ -164,8 +222,14 @@ Scope:
 - **D (approval/fence):** does batch settlement of multiple pending pauses
   raise mistaken-approval rate relative to per-pause settlement, and what
   supervision burden does it save? Baseline: today's one-pause-one-answer
-  door. Includes the fence variants (`human.fence_decision`
-  park/redirect/accept) where the loop places fences.
+  door — `routes/hitl.py` exposes per-pause `answer`/`cancel`/`reassign` plus
+  a bounded `expire`, and no batch settlement endpoint exists at this head.
+  The external surface page and its one-time invitations are a second *view*
+  of the same single-pause door, not a batch path; reassignment changes who
+  holds the decision, not how many pauses one action settles, so it is a
+  supervision lever inside the experiment rather than a second baseline.
+  Includes the fence variants (`human.fence_decision` park/redirect/accept)
+  where the loop places fences.
 - **H (collaborative editing):** do structured redlines
   (`human.review_and_edit` field-level edits) beat free-form replacement
   (`human.approve_draft` modify verdict) on change comprehension and recovery
@@ -195,11 +259,18 @@ Scope:
   runs API (run → node-runs → attempts + `RunEvalScore` evidence): does
   attempt-level evidence improve time-to-correct-cause-identification without
   raising interaction cost for users who never expand? Baseline: the
-  status-only run list.
+  status-only run list. The Design Studio loop surface
+  (`designLoopHost.ts:182-561`: spine, scoreboard, rubric panel, Goal-revision
+  lineage) plus time-travel inspect/fork
+  (`/v1/dag-runs/{id}/time-travel`, `state_timeline`) is the deepest shipped
+  evidence view and therefore the transparency ceiling to compare against —
+  but it is one editor flow, not a general depth-tiered surface.
 - **E (live visualization):** goal/run-list-level push projected from the
   canonical Event envelope store (#61) versus the shipped 10 s list poll:
   time-to-notice of stalls/failures at what server cost. The consumer must be
-  a projection — no second event authority.
+  a projection — no second event authority — and may key rows by the
+  read-only `state_timeline` seam (`canonical_store.py:339`) exactly as the
+  time-travel surface does.
 - **F (redirect vs cancel-and-replan):** using the shipped fence
   park/redirect/accept + revision-bump redirect as the intervention, compare
   recovery cost (wall-clock, wasted Attempts) and completion against cancel +
@@ -289,8 +360,13 @@ Scope:
   ladder minimize time-to-settle on time-sensitive pauses without inflating
   notifications per settled item? Evidence is fully canonical (pause
   deadlines, settle timestamps, `hitl_settlements` terminal transitions);
-  producers for the producer-less attention classes are exercised only as
-  experiment configuration, not as new write authorities.
+  reminder/delivery records (`services/interactions.py:132,427`) and the
+  reviewer binding/delivery status Attention now discloses are the
+  interaction-cost evidence, not a notification authority. Producers for the
+  producer-less `blocking`/`follow_up` classes are exercised only as
+  experiment configuration, not as new write authorities; the four populated
+  classes (`severity`, `time_sensitive`, `queued`, `proactive`) are the
+  reachable ladder.
 - **Closeout ledger:** a disposition record per direction A–I (leaf issue or
   the research note's Record section); GRADUATE items name their receiving
   product owner (Design Studio / product / HITL) per the epic's exit
