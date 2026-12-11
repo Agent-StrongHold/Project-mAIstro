@@ -78,3 +78,89 @@ certification can only be produced by the authorized owner at this pinned SHA.
 
 Progress: checked=1 issue; done=1 verification round; skipped=0; errors=0;
 next=owner-executed hosted CI + deployed UAT at the pinned candidate.
+
+## Independent follow-up at `cf1cf20b03a3dbf4d75efb3de13b2f516e48f22f`
+
+Job `c119ea404b3a4319ad9c4aa50b79b76f`, assigned issue #2724 only. Starting
+worktree clean; existing repairs preserved. This follow-up changes only this
+record and `ATTEMPT-RETRO.md`. No implementation, test, grant, quality ledger,
+or certification claim was changed. The job directory contained no
+`check-*.log` files; the checks below were executed here, not inherited from
+previous verification. Local logs use prefix `/tmp/2724-c119-`.
+
+### Executed commands and outcomes
+
+- `uv run ruff check .`: exit 0, all checks passed (`ruff.log`).
+- `uv run ruff format --check .`: exit 0, 8031 files formatted (`format.log`).
+- `uv run python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed
+  identities / 1196 findings, unclassified=0 (`vulture.log`). The requested
+  exact-debt-ledger repair has no current violation to address; no amendment.
+- Fresh isolated `pgvector/pgvector:pg18` container
+  `maistro-2724-c119ea40-pg`, loopback port 55543; `DATABASE_URL` set to that
+  scratch database, `uv run alembic upgrade head`: exit 0, empty to revision
+  077 (`migration.log`). Stopped only this container afterwards; data retained.
+- With scratch `MAISTRO_TEST_PG_DSN`, `MAISTRO_TEST_DATABASE_URL` and
+  `MAISTRO_REQUIRE_PG_LEGS=1`, `uv run pytest` followed by the paths below and
+  `-x -q`: **136 passed, 0 skipped**, exit 0 (`pg-pack.log`):
+  - `packages/maistro-core/tests/interactions`
+  - `packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py`
+  - `packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py`
+  - `packages/maistro-server/tests/api/test_pg_external_continuation_2724.py`
+  - `packages/maistro-server/tests/api/test_external_oidc_door_2724.py`
+- Without PG environment, `uv run pytest` followed by the paths below and
+  `-x -q`: **1984 passed, 93 skipped, 5 xfailed**, exit 0 (`regression.log`):
+  - `packages/maistro-core/tests/graph/durable_runs`
+  - `packages/maistro-server/tests/api`
+  - `tests/test_external_interaction_certification.py`
+  - `tests/test_external_interaction_production_vectors_2724.py`
+  Skips/xfails are not certification evidence; required PG legs ran separately.
+- `uv run pytest` followed by the paths below and `-x -q`: **137 passed**,
+  exit 0 (`hitl-assurance.log`):
+  - `packages/hive-conductor/backend/tests/test_interaction_invitation_lifecycle.py`
+  - `packages/hive-conductor/backend/tests/test_hitl_door.py`
+  - `packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py`
+- `uv run python scripts/check-suite-inventory.py`: exit 0, 21 suites match,
+  41268 unique identities, zero duplicate evidence (`inventory.log`). No test
+  additions/removals, so no new inventory delta note is needed.
+- `uv run python scripts/check-external-interaction-certification.py`: exit 0,
+  **ADMISSIBLE**, landed=9/9 (`preflight.log`). Same command with `--gate`:
+  **exit 1**, `certified=False` (`certification.log`). This is a refusal to
+  certify, not a failing Vulture ledger or an implementation regression.
+
+### Acceptance and authority review
+
+| Requirement | Fresh evidence and remaining limit |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | 136-test real-PG/JWKS/HTTP pack plus regression vectors pass. Pool reconstruction is **not** a full process restart. Deployed lifecycle **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, changed payload, wrong identity, scanner GET, malicious input, cancellation | Executed vectors, real-OIDC and PG cancellation packs pass. Weak-factor test manually composes the floor (`test_external_oidc_door_2724.py:314-321`); it does not prove deployed policy/signing composition. Complete browser/provider/signing lifecycle **UNVERIFIED**. |
+| AC3: internal HITL regression | Durable-runs/server regression passes; HITL door, invitation and assurance pack 137 passed. |
+| AC4: exact SHA and CI/UAT evidence | Tested SHA above and commands published here. Hosted CI and full deployed/provider-test-environment UAT at that SHA **UNVERIFIED**. Frozen dispatch linked PR head differs from this candidate; no GitHub mutation or re-enumeration performed. |
+| DOD: merged production path, positive/negative tests, canonical authority | Positive/negative local packs pass; merge/deployment and complete production-path certification **UNVERIFIED**. |
+
+Reachability inspected, not inferred from preflight: server startup composes the
+verifier at `main.py:722-740,858-868`; the settlement adapter calls canonical
+`settle_interaction` (`canonical_settlement.py:121`) before gateway audit write
+(`gateway.py:250-252`). The real-OIDC test uses a router test app
+(`test_external_oidc_door_2724.py:183`) and manually binds the verifier at
+`:471-473`; it neither exercises email delivery nor demonstrates scoped browser
+UI, exact-payload signing, or a whole-process restart. No claim that only AC4
+paperwork remains is justified: the **whole lifecycle scope** still needs UAT.
+
+Accepted ADR-077 does not permit replacing opaque browser sessions with JWTs;
+OIDC identity verification is a separate concern, explicitly outside its scope.
+Accepted ADR-090726-9a4e requires exact-payload presence/approval evidence where
+policy demands it; an ID-token signature or `amr=mfa` is not that evidence.
+Proposed ADR-120826-b7f4 provides contract context, not overriding authority.
+The existing canonical execution and approval authorities remain unchanged.
+
+Disposition: **BLOCKED**, not a speculative repair. Owner must supply hosted CI
+and a whole-path deployed/provider-test-environment run at a pinned candidate:
+email delivery, both provider flows, scoped UI, policy-required exact-payload
+signing, real process restart, and real-PG graph continuation with negative
+vectors. Preserve `exit_ready: false`, `candidate_sha: null`, and empty claims
+until executed evidence supports them. Existing URL-token carriage and retention
+divergences remain recorded, not certified by these passing local tests.
+
+Progress: checked=1 issue, done=1 local validation, skipped=0 issues, errors=0
+unexpected validation failures; next=owner-supplied whole-path certification.

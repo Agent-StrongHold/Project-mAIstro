@@ -1,26 +1,26 @@
-# ATTEMPT-RETRO — issue #2724 lane (L2724)
-
 ## What I tried
-
-- Verifier+writer round. Started from an in-progress develop-sync merge (MERGE_HEAD = declared base `f53fbc96120b` = origin/develop tip) with the recurring `ATTEMPT-RETRO.md` cross-lane conflict; resolved it in place by writing back this lane's committed retro (ours side), committed merge `a359246bab`. Incoming side is sibling-lane planning docs only (epic-20/epic-552 slices); verified zero product-code delta vs `HEAD~1` → `MERGE_HEAD` (`git diff --name-only`).
-- Read the full dispatch context (issue body, latest comments), prior `result.json`, and the earlier failed `check-1.log` (C901 at `hive-conductor/backend/main.py:213` — already repaired by commit `9608d72475`, not re-treated as evidence).
-- Re-ran the whole local battery from scratch at the merged head instead of trusting prior claims: ruff check/format (clean, 8030 files), CI-exact vulture (1196/1196), canonical mypy (1038 files, clean), suite inventory (21 suites match, no note needed — merge added no tests).
-- Stood up fresh `pgvector/pgvector:pg18` `maistro-2724-1c7016b9-pg` on 55571, migrated empty→077 via alembic (83 steps), then ran the fail-loud lifecycle pack (`MAISTRO_REQUIRE_PG_LEGS=1`): 136 passed, 0 skipped. Broad regression 1984 passed / 93 skipped / 5 xfailed; certification unit tests 154 passed; Hive invitation lifecycle 43 passed; focused OIDC 37 passed / 1 skipped.
-- Recorded the round in `docs/testing/issue-2724-validation-a359246bab.md`; stopped only my issue-specific container (data retained); touched no other lane's containers (`auto-22-slice4-pg` left alone).
+- Frozen scope: issue #2724 only; assigned branch/worktree at cf1cf20b03a3dbf4d75efb3de13b2f516e48f22f, base f53fbc96120bac2d48bd7fb911d827c3279106ee. No GitHub mutation or ref refresh.
+- Initial `git log --oneline -20`, `git diff --stat`, `git status --short`: existing repairs committed, worktree clean; no incoming changes to salvage.
+- Read previous retrospective: repeated local verification cannot supply missing deployed/provider certification. Will validate the exact requested gate and acceptance evidence, not start another speculative repair.
+- Job directory listing: no check-*.log files supplied.
+- Read repository instructions, docs authority hierarchy, Accepted ADR-077 and ADR-090726-9a4e; Proposed ADR-120826-b7f4 is context, not overriding authority. ID-token identity verification is not a replacement for opaque sessions or exact-payload signing.
+- Inspected startup verifier composition (main.py:722-740,858-868), canonical settlement adapter, gateway ordering and real-OIDC test. Test constructs a FastAPI router app and reconstructs pools, not a deployed email/browser/signing/full-process lifecycle.
+- Appended fresh commands, results, AC-by-AC evidence limits and owner handoff to docs/testing/issue-2724-validation-a359246bab.md; changed only that report and this retrospective. No speculative implementation or ledger repair.
 
 ## What worked
-
-- Merge resolution and full battery reproduce every prior claim exactly at the merged head: 136/0 PG-OIDC-HTTP lifecycle, 1984/93/5 broad, 43 Hive, 1038-file mypy, 1196/1196 vulture, 21-suite inventory.
-- Certification preflight reports ADMISSIBLE at `a359246bab…` with landed=9/9, missing=none; `--gate` still exits 1 by design and `docs/testing/issue-2724-certification-evidence.json` keeps `exit_ready: false`, `candidate_sha: null` — no false certification claim anywhere.
-- Claim-integrity fix verified in source: `packages/maistro-core/src/maistro/interactions/oidc.py:336-342` returns the raw signed `sub` (whitespace-distinct subjects stay distinct), `:352` requires `email_verified is True`; regressions in `2724-a10-oidc-claim-integrity.md` cover both.
+- Existing commits include OIDC production composition and signed-claim integrity fixes; preserving them.
+- CI-exact vulture command completed exit 0 at cf1cf20b03a3: 1196 reviewed identities -> 1196 findings; unclassified=0. No ledger repair warranted (/tmp/2724-c119-vulture.log).
+- Root Ruff lint and format checks pass (8031 files). Strict certification reports ADMISSIBLE, landed=9/9, certified=False and exits 1; this is not a new scanner defect.
+- Created issue-specific PG18 container maistro-2724-c119ea40-pg (loopback port 55543); real Alembic empty-to-077 migration passed. No existing container touched.
+- Fresh fail-loud PG/OIDC/HTTP pack: 136 passed, 0 skipped; canonical durable-runs/server API/certification/vector regression: 1984 passed, 93 skipped, 5 xfailed (PG legs separately executed). Internal HITL door + invitation lifecycle + assurance policy: 137 passed. Logs /tmp/2724-c119-{pg-pack,regression,hitl-assurance}.log.
+- Default certification preflight exits 0 (ADMISSIBLE 9/9); suite inventory passes all 21 suites / 41268 unique IDs / zero duplicate evidence. No tests changed; no delta note required. Stopped only this round's PG container, preserving data.
+- Frozen dispatch issue body requires deployed email/provider/scoped UI/signing lifecycle, real PG, internal HITL regression, exact SHA + CI/UAT evidence. Prior result independently confirms remaining certification limits; not treating prior test counts as fresh evidence.
 
 ## What didn't
-
-- The supplied job directory had **no `check-*.log` files** again (only `dispatch-context.json`, `events.jsonl`, `manifest.json`, `prompt.txt`, `state.json`); all deterministic checks were re-executed locally, logs under `/tmp/2724-*-verify.log`.
-- Hosted CI at the candidate SHA and deployed email → Entra/Google → scoped UI → policy-required signing → real-PG UAT remain UNVERIFIED: the lane cannot push/PR and no deployed provider/browser environment exists in this environment. This is the only remaining acceptance gap.
+- Driver check logs absent: job directory has dispatch-context-receipt.json, dispatch-context.json, events.jsonl, manifest.json, prompt.txt, state.json only.
+- `uv run python scripts/check-external-interaction-certification.py --gate` exits 1: "Verdict: **ADMISSIBLE** (admissible=True, certified=False)". Surface discovery is not whole-path certification. No local failing implementation test has been found to repair; hosted CI and deployed email/provider/UI/signing/process-restart acceptance remain UNVERIFIED.
 
 ## What might work next
-
-- Owner: execute hosted CI and deployed/provider-test-environment whole-path certification at pinned candidate `93d4985fad…` (this head is code-identical), then flip `exit_ready`/pin `candidate_sha` only with that evidence — the strict gate verifies the claim against the tree at that point.
-- Keep `ATTEMPT-RETRO.md` conflict resolution convention: each sync writes back the ours-side lane retro; sibling planning docs ride the merge untouched.
-- Do not repeat local scanner/ledger rounds — exact vulture/radon/inventory already pass; the residual gap is certification evidence, not code.
+- Owner must execute hosted CI and whole-path deployed/provider-test-environment certification at pinned candidate cf1cf20b03a3dbf4d75efb3de13b2f516e48f22f (or rerun at a new candidate): email, both provider flows, scoped UI, policy-required exact-payload signing, full-process restart, real-PG continuation and adversarial vectors.
+- Preserve exit_ready:false, candidate_sha:null and empty claims until supported. Do not dispatch another no-op scanner/ledger repair: exact Vulture is green and local tests cannot substitute for the absent whole-path environment.
+- Outcome BLOCKED. checked=1 issue; done=1 local validation; skipped=0 issues; errors=0 unexpected failures; next=owner-provided CI/UAT evidence.
