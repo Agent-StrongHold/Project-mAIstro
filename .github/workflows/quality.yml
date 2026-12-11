@@ -554,8 +554,11 @@ jobs:
           # #2724's HTTP-to-PG continuation probe needs the real migrated
           # database too; the no-service server producer must not be its only
           # runner (where both parameters necessarily skip).
+          # ADR-082526-cb51/AC-5: one declared root per --source flag, so the
+          # contract test can read the workflow's measured scope verbatim.
           uv run coverage run --append --branch \
-            --source=packages/maistro-core/src/maistro,packages/maistro-server/src/maistro_server \
+            --source=packages/maistro-core/src/maistro \
+            --source=packages/maistro-server/src/maistro_server \
             -m pytest packages/maistro-server/tests/api/test_pg_external_continuation_2724.py \
             -v --tb=short
           # The backlog suite runs as its own invocation, not appended to the
