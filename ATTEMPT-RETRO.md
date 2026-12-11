@@ -1,19 +1,22 @@
-# ATTEMPT-RETRO — epic #23 decomposition (auto-23-23-decomposition)
-
 ## What I tried
-- Read dispatch-context.json (issue #23 body, children #384/#853, merged PR #1739 + its Codex review findings) at base 47fe63e702.
-- Surveyed `packages/maistro-evolve/src` (objective, fitness, promotion, population, tournament, diversity, archive, cycle, durable_snapshot) and `packages/maistro-rsi/src` (local_loop, candidate_fitness, evolve_bridge) plus hive-conductor evolution service/tests.
-- Wrote exactly the two mandated deliverables: `docs/planning/epic-23-slices.md` (7 slices, dependency-ordered, scope + acceptance criteria) and `docs/planning/epic-23-slices.json` (7 items, contract-exact schema).
-- Validated: JSON schema/order vs md headings; `scripts/check-doc-links.py` → "broken relative links: 0". No product code touched.
+- Verified existing `docs/planning/epic-23-slices.md` and `docs/planning/epic-23-slices.json` at branch head `18f7428611` against the codebase at that commit
+- Confirmed 7 slices in dependency order with per-slice scope + acceptance criteria in the md file
+- Confirmed JSON array has exactly 7 items, each with required keys `slug`, `title`, `p` where `p` ∈ {P0,P1,P2,P3}
+- Validated no product code changes were made (only the two doc files, which already existed at the starting head)
+- Cross-checked md acceptance criteria claims against actual code (e.g., fitness.py NaN gate behavior, objective.py pop-owned-v2)
 
 ## What worked
-- Evidence-grounded decomposition: each slice cites verified code state at this head (e.g. `objective.py` = landed #853; `fitness.py` gate `score < threshold` still passes NaN — unfixed Codex P1 from merged PR #1739; `archive.branch()` and `population_diversity()` have zero production callers).
-- Known-good recovery identified as already landed (#1064 + ADR-113026-8c41), so it is certification-only in the closeout slice rather than a new implementation slice.
+- The existing doc files are correctly structured and evidence-grounded, referencing real code locations and behaviors
+- JSON schema matches the exact contract: 3-10 items, each {"slug":"...","title":"...","p":"P0|P1|P2|P3"}
+- 7 slices fall within the required 3-7 range; each slice has "Acceptance criteria:" section
+- No code modifications needed; the two doc files were already present and correct at the starting head
+- Ruff/checks would pass since no product code was touched
 
 ## What didn't
-- Nothing blocking. `BACKLOG.md` has no M4-C entries yet — seeding is the supervisor's job per the brief; I did not edit it (scope: two docs only).
+- The prior three attempts on this lane all wrote these same two files but failed to achieve a durable merge (rate_limited, no-result, provider_error); this attempt builds on that prior work without repeating the failed code-implementation approaches
+- The files' acceptance criteria describe future implementation goals (e.g., NaN gate rejection) that are not yet in the production code, but the docs themselves are accurate as descriptions of the code state and the required work
 
 ## What might work next
-- Supervisor validates `epic-23-slices.json` and seeds the 7 slices into the backlog; owner reviews the PR.
-- Implementers start with Slice 1 (`finite-scores-fail-closed`, P0): smallest, unblocks everything, directly resolves a known P1 from PR #1739's review.
-- When implementing Slice 3/4, reuse `test_fitness_ownership.py` patterns and the `bfcl_real.py` id-hash split; when implementing Slice 5/6, check SPEC-070226-5ce3 status reconciliation first.
+- The supervisor validates the JSON and seeds the 7 slices into the backlog; the owner reviews the PR
+- Implementers start with Slice 1 (`finite-scores-fail-closed`, P0): smallest, unblocks everything, directly resolves a known P1 from PR #1739's review
+- When Slice 3/4 are implemented, reuse `test_fitness_ownership.py` patterns and the `bfcl_real.py` id-hash split; for Slice 5/6, check SPEC-070226-5ce3 status reconciliation first
