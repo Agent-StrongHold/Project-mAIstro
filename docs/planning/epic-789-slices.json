@@ -1,0 +1,7 @@
+[
+  {"slug": "design-process-contract", "title": "Land closed-loop design-process ADR/spec naming the M7 object graph", "p": "P0"},
+  {"slug": "rubric-ontology-eval-spine", "title": "Register Rubric as first-class ontology kind and write eval scores on the producing Run/NodeRun/Attempt", "p": "P0"},
+  {"slug": "domain-packs-hitl-fence", "title": "Ship product/game/book domain packs and park/redirect/accept HITL fence on waiting NodeRuns", "p": "P0"},
+  {"slug": "public-proof-lineage", "title": "One public proof Run with inspectable Goal-Rubric-Explore-Execute-Evaluate-Refine lineage", "p": "P0"},
+  {"slug": "eval-consumer-map-closeout", "title": "Map Evolve/RSI as eval consumers and forbid a second design scoring or promotion loop", "p": "P1"}
+]
