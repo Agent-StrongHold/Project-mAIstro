@@ -1,0 +1,37 @@
+[
+    {
+        "slug": "epic-13-d1-task-admission",
+        "title": "Task claim admission fence and ownership",
+        "p": "P0"
+    },
+    {
+        "slug": "epic-13-d2-attempt-execution",
+        "title": "Physical Attempt execution and retry/idempotency",
+        "p": "P0"
+    },
+    {
+        "slug": "epic-13-d3-run-terminalization",
+        "title": "NodeRun/Run terminalization and structural validity",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d4-graph-execution",
+        "title": "Durable Graph execution and GraphExecutionState",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d5-lease-fencing",
+        "title": "Execution lease and fencing semantics",
+        "p": "P2"
+    },
+    {
+        "slug": "epic-13-d6-schedule-authority",
+        "title": "Schedule firing and canonical ScheduleStore authority",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d7-delegation-hitl-child",
+        "title": "Delegation, HITL, and shared persistence child",
+        "p": "P2"
+    }
+]
