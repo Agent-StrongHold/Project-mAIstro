@@ -13,25 +13,23 @@ A canonical adapter that is merely importable or tested is not convergence.
 
 ## Baseline snapshot (frozen)
 
-Frozen from the dispatch capture of 2026-12-11T06:48Z (117 API calls,
-`complete_for_scope: true`), at branch head `47fe63e702418cf271e00f80511f27ace619173c`
-and develop base `e6248371695cf74b5a49ad37cff892db4810a895`. No live GitHub read was
-issued in this lane: the previous round's block was a `gh` API rate limit, and the frozen
-capture is complete for scope, so child states are as of that capture. Every file path
-and line cited below was re-read on this tree, and the commands under "Validation in
-this lane" were executed on it.
+Frozen from this job's `dispatch-context.json`, captured 2026-12-11T15:07:02Z
+(120 API calls, 105 sources, `complete_for_scope: true`), with starting head
+`747d657ecd2ea9f63bd32c8742222e57e6046a97` and develop base
+`444e6f4a5dc6e94fee3095136c83c10986183eaa`. Child states below are from this capture;
+no live GitHub issue/PR reads were issued. This continues the existing plan from
+`8f68807742` rather than replacing prior work.
 
-The develop base is three commits ahead of the head, all `docs/planning/` commits for
-epics #789/#2704/#909; none carries an epic-14 plan, so these two files do not overlap
-landed work.
+The pending develop sync had an add/add conflict only in `ATTEMPT-RETRO.md`. Incoming
+work was backed up before resolving it; merge commit `b70c2f76e3` contains the assigned
+base and preserves sibling planning docs unchanged. Its product/scripts/workflow/ADR
+content is identical to the starting head. The lane's net diff against the base is the
+two planning documents plus the mandatory worker retrospective, not product code.
 
-**Re-verified at the implementing head of the dispatch round captured 2026-12-11T14:15Z
-(120 API calls, `complete_for_scope: true`):** branch `auto-14-14-decomposition` at
-`5aa31a9f5df601f30` (the merge of develop `444e6f4a5dc6` into this branch's plan commit
-`8f68807742d5`). `git diff 8f68807742d5 5aa31a9f5df60` shows that delta touches only
-other epics' `docs/planning/` files (#2704/#789/#909/#945) — no product code — so every
-slice statement below still holds at this head. The checks under "Validation in this
-lane" were re-executed at `5aa31a9f5df60` with the outcomes recorded there.
+Fresh validation at `b70c2f76e3` found an omission in the earlier plan: the standalone
+Turing backend mounts a chat route and constructs `TuringChatSession`. Absence of callers
+outside its package did **not** prove dormancy. Slice 4 now covers that concrete seam;
+executed evidence and remaining unverified product obligations are distinguished below.
 
 ### Child state at snapshot
 
@@ -130,12 +128,20 @@ publication boundary, multi-replica fencing, #947 review-thread disposition) are
 evidenced on the issues.
 
 **Turing (#54).** `TuringChatSession` exists at
-`packages/maistro-turing/src/maistro_turing/runtime/__init__.py:172`; no module outside
-`packages/maistro-turing` imports `maistro_turing.runtime` or `TuringChatSession`; no shipped
-route mounts it; [ADR-081426-fb9f](../adr/ADR-081426-fb9f-turing-future-cognitive-runtime-capability-and-activation-gate.md)
-is `status: Proposed`. **Residual:** no test pins dormancy (no dormant/disabled/unreachable
-test in `packages/maistro-turing/tests`), so "the disabled gate must be enforced at the seam"
-holds by absence today, not by proof.
+`packages/maistro-turing/src/maistro_turing/runtime/__init__.py:172`. Crucially, the
+standalone backend **does** mount chat (`packages/maistro-turing/backend/main.py:76`),
+resolve sessions (`backend/routes/chat.py:66-102`) and construct the runtime
+(`backend/state.py:554-578`). Its configured service-key requirement
+(`backend/config.py:66-88`) is an identity prerequisite, not the owner's dormancy gate.
+The existing test `backend/tests/test_chat.py:199-241` drives the real HTTP/session/
+canonical execution composition with a deterministic provider and asserts a 200 reply,
+COMPLETED Run, NodeRun and Attempt. Re-running it passes; the no-provider control at
+`:244-260` passes too, proving a request can still admit and fail a Run rather than being
+refused before execution. This is local configured-composition evidence, not a live
+activation/deployment claim. **Residual:** the owner-required seam-level dormancy is not
+established. [ADR-081426-fb9f](../adr/ADR-081426-fb9f-turing-future-cognitive-runtime-capability-and-activation-gate.md)
+remains `status: Proposed`; Slice 4 must gate the standalone backend as well as inventory
+external callers, not infer dormancy from an external-import search.
 
 **Shipped-surface truth (#465).** `quality/shipped-surface-truth.json` carries 302 backend +
 67 frontend surfaces with six `production_enabled=true, disposition=unresolved` rows. The live
@@ -167,6 +173,9 @@ service, `cross-product-parity-strict.yml` is `workflow_dispatch` only, and neit
   of the residual contracts. This plan does not reopen the parents.
 - **#465 is labelled P2** (2026-08-22) but Gate D cannot close while the strict checker is
   red, and the epic's last acceptance box depends on Gate D. Its slice is set P1.
+- **#54 is labelled P2**, but the configured standalone backend still executes chat despite
+  the full-dormancy ruling (comment 7297635084, captured in dispatch). Slice 4 is P1 to
+  enforce that existing ruling; authentication configuration is not activation consent.
 - **Stale issue premises.** #1036, #1064 and #51 describe gaps that are largely implemented
   at this head (evidence above). Per the #1199 precedent an AC count is not certification,
   so their slices are verification-first and reimplement only on a red oracle.
@@ -189,10 +198,14 @@ through this seam, and #459 consumes it "only after actual runtime assertions pa
 Scope:
 - Keep what landed: `require_run_mutation` on cancel, 404/503 mapping, canonical-only by-ID
   lookup, recent-list discovery, HTTP and WebSocket terminality contracts.
-- Choose and implement reader-failure semantics for a projection row whose canonical Run
-  cannot be read (record absent vs. reader raising vs. cross-Workspace link): fail closed, or
-  serve the row with an explicit noncanonical/stale marker in the response shape. A stored
-  projection terminal status is never presented as verified live canonical truth.
+- Apply the settled historical-only policy (owner comment 7297172219): retain data under
+  existing retention, exclude it from canonical execution browser/control/SSE surfaces,
+  never fabricate a Run, and add neither legacy UI/API nor deletion. A stale marker alone
+  does not authorize keeping a historical-only row in the canonical browser.
+- Distinguish canonical record absent, reader raising and cross-Workspace links. For an
+  otherwise valid canonical-linked projection during reader failure, fail closed or expose
+  explicit unknown/stale semantics without presenting its stored terminal status as live
+  canonical truth; do not conflate this with the historical-only disposition above.
 - Replay WAITING → recovered → terminal on PostgreSQL: project a WAITING Run, reopen both
   stores, resume through the canonical recovery seam
   (`packages/maistro-core/src/maistro/graph/durable_runs/recovery.py`, one disposition table
@@ -209,6 +222,8 @@ Acceptance criteria (from #1036's 2026-11-21 repair contract):
       Run/NodeRun/Attempt write (real PostgreSQL, exact head).
 - [ ] Canonical-only and valid projection-linked list/detail/events identify identical
       Run/NodeRun/Attempt after a real store reopen and a process restart.
+- [ ] Historical-only rows are absent from canonical list/detail/control/SSE; retained raw
+      data remains unchanged, with no replacement history endpoint or fabricated Run.
 - [ ] With the canonical reader raising, no response presents a stored terminal status as
       live canonical truth: a test drives the raising reader and asserts the explicit marker
       or the fail-closed status.
@@ -294,30 +309,37 @@ Acceptance criteria (from #51 / #1064 / #1867):
 - [ ] No Evolve-private execution authority, no fabricated actor, no task-service identity
       reuse.
 
-### Slice 4 — `epic-14-c6-turing-dormancy-inventory-seam-gate` (P2, owner issue #54)
+### Slice 4 — `epic-14-c6-turing-dormancy-inventory-seam-gate` (P1, owner issue #54)
 
 Owner ruling (2026-11-30): the Turing chat/execution surface stays disabled until the M5
-cognitive-runtime ADR is accepted. The acceptance target is proof of dormancy, not
-convergence of an active path.
+cognitive-runtime ADR is accepted. The acceptance target is enforced dormancy, not
+certifying the currently executable standalone chat path as converged.
 
 Scope:
-- Inventory every Turing entry point at the implementation revision
-  (`maistro_turing.runtime.TuringChatSession`, the bridges in
-  `packages/maistro-turing/src/maistro_turing/bridge.py`, producers,
-  `packages/maistro-core/src/maistro/integrations/turing.py`), each with its production
-  caller or an explicit unreachable/disabled disposition.
-- Enforce the gate at the seam: a regression test that fails if any production module
-  outside `packages/maistro-turing` imports or mounts the Turing runtime or bridge chat path,
-  and a test that the retained #753 canonical bridge code is unreachable from shipped routes.
+- Inventory every Turing entry point at the implementation revision: standalone
+  `packages/maistro-turing/backend/main.py`, `routes/chat.py`, `execution.py` and
+  `state.py::new_chat_session`, the library runtime/bridge/producers, and
+  `packages/maistro-core/src/maistro/integrations/turing.py`. Name each production caller
+  or an explicit unreachable/disabled disposition; include configured standalone launch,
+  not just Hive routes or imports outside the package.
+- Enforce the existing ruling at both the standalone HTTP composition and direct execution
+  seam, before session construction, canonical admission or provider dispatch. A configured
+  service key or valid authenticated caller must not bypass dormancy. Keep authentication
+  and canonical admission intact; absence of credentials is not the disabled gate.
+- Use the existing executable chat tests as characterization, then add refusal tests that
+  exercise the real configured app and direct service boundary. Retain the #753 bridge as
+  gated-off code, with its adapter behavior tested in isolation, not a production bypass.
 - Preserve cognitive/self-model data as domain state; delete nothing; activate nothing.
-- The inventory test is the repeatable artefact for the ruling's "dormancy re-audit at each
-  M1 closeout round".
+- The inventory and refusal tests are the repeatable artefacts for each M1 dormancy re-audit;
+  any added tests carry a suite-inventory note.
 
-Acceptance criteria (from #54):
-- [ ] The inventory lists each entry point with its caller or disabled disposition; the
-      reachable set is empty by disposition.
-- [ ] A seam-level test proves no shipped route or service constructs `TuringChatSession`;
-      enabling the gate in a test makes that test fail.
+Acceptance criteria (from #54 and its owner ruling):
+- [ ] Every entry point, including standalone backend routes and direct callers, has an
+      explicit disabled/unreachable disposition; no configured shipped composition can chat.
+- [ ] With valid authentication and service configuration, HTTP and direct service calls
+      cannot construct a session, create a Run/NodeRun/Attempt or call a provider.
+- [ ] A test deliberately bypassing the dormancy gate makes the refusal oracle fail; import
+      absence or a missing-key startup error cannot satisfy this criterion.
 - [ ] No Turing-owned execution/recovery/event/authorization model is reachable.
 - [ ] ADR-081426-fb9f remains `Proposed`; nothing here consents to M5 activation
       (#27/#858/#859).
@@ -412,18 +434,26 @@ Scope:
   state, or an unconsumed canonical bridge": sample each product's shipped success path and
   tie it to a canonical record or an explicit truthful non-execution contract.
 
-Acceptance criteria (the epic's boxes):
-- [ ] Every shipped/reachable in-scope execution entry point creates/links canonical
-      Workspace/Project/Graph/Run/NodeRun/Attempt identity.
-- [ ] Builders, Evolve, Canvas/Design and Hive use the spine while retaining only domain or
-      projection state that cannot override canonical lifecycle truth.
-- [ ] Hive DAG execution and conversation-only chat satisfy #53/#736/#1037 with stable
-      Workspace Agent identity across distinct canonical Runs.
-- [ ] Conductor Run inspection/control satisfies #1036 and inspects/controls Builders,
-      schedule and Evolve Runs by the same canonical IDs; M3 #65 keeps the richer experience.
-- [ ] PM-Fleet and historical product-specific authorities are retired/demoted per #129/#35,
-      not hidden behind compatibility names.
-- [ ] #459 strict closeout and #465 Gate D reports are attached for the same head.
+Acceptance criteria (one check per epic box, all at the same exact head):
+- [ ] Every shipped/reachable in-scope product execution entry point creates/links canonical
+      Workspace/Project/Graph/Run/NodeRun/Attempt identity as applicable (Slices 1–4, 6).
+- [ ] Builders production composition satisfies #49; an executor that is only importable/
+      tested is not accepted (Slice 6 BUILDERS plus the production-composition check above).
+- [ ] Evolve, Canvas/Design and Hive use the spine while retaining only domain/projection
+      state that cannot override canonical lifecycle truth (Slices 1–3, 6).
+- [ ] Hive DAG execution and conversation-only chat satisfy #53/#736/#1037; repeated turns
+      preserve stable Workspace Agent identity with distinct canonical Runs (this slice).
+- [ ] Conductor minimum Run inspection/control satisfies #1036 and inspects/controls
+      Builders, schedule and Evolve Runs by identical IDs; M3 #65 retains the richer
+      Goal-centric experience (Slices 1, 6).
+- [ ] PM-Fleet and other historical execution/Agent-definition authorities are retired/
+      demoted per #129/#35, not hidden behind compatibility names (this slice's census).
+- [ ] No shipped product reports success/completion from client timers, product-local
+      terminal state or an unconsumed canonical bridge (Slices 1–6 and success-path sampling).
+- [ ] #459 strict closeout executes required scenarios against real supported stores/product
+      boundaries with zero abstentions (Slice 6 report attached).
+- [ ] #465 Gate D and #35 final authority census agree with actual shipped paths
+      (Slice 5 strict receipt plus this slice's census).
 
 ## Cross-slice invariants (carried from the epic and accepted ADRs)
 
@@ -460,19 +490,43 @@ Acceptance criteria (the epic's boxes):
   ADR-081426-fb9f stays Proposed).
 - #62 (M1-E checkpoint/recovery convergence) and #61: coordinate on the disposition table;
   not owned here.
-- Ledger/grant edits beyond the six surface-truth matrix rows named in Slice 5, workflow
-  relaxations, or any competing checker, harness, scheduler, Goal store, event authority or
-  authorization path.
+- Debt-ledger/grant edits or workflow relaxations. Slice 5's existing surface-inventory
+  classifications are not a debt authorization or an exception to grant policy.
+- Any competing checker, harness, scheduler, Goal store, event authority or authorization
+  path.
 
 ## Validation in this lane (docs-only; no product code changed)
 
-- `uv run python scripts/check-shipped-surface-truth.py --require-clean` → exit 1 on this
-  head, naming the six production-enabled unresolved rows listed under Slice 5.
-- Every file path and line range cited above was checked to exist on this tree.
-- `epic-14-slices.json` parses as a JSON array of 7 objects with exactly the keys
-  `slug`, `title`, `p`; priorities drawn from P0–P3; slugs unique and kebab-case
-  (re-checked at `5aa31a9f5df60`).
-- `uv run python scripts/check-doc-links.py` → exit 0, 0 broken relative links across
-  3975 markdown files (re-run at `5aa31a9f5df60`).
-- `uv run ruff check .` → "All checks passed!"; `uv run ruff format --check .` →
-  "7930 files already formatted" (re-run at `5aa31a9f5df60`).
+Executed afresh against `b70c2f76e3`'s unchanged product code; logs are in job
+`102b4e57410743bba3006923e8b9b917` as `local-*.log`. The driver supplied `checks: []`
+and no `check-*.log`, so no earlier pass claim substitutes for these checks.
+
+- JSON/Markdown contract check: 7 dependency-ordered slices, exact `slug`/`title`/`p` keys,
+  unique kebab-case slugs, P0–P3, matching Markdown headings/priorities, per-slice scope and
+  acceptance, all direct children covered, and nine final epic acceptance boxes.
+- `uv run python scripts/check-doc-links.py` → exit 0, 3980 markdown files, 0 broken links;
+  `uv run python scripts/check-backlog-consistency.py` → exit 0, 167 items parse.
+- `uv run ruff check .` → exit 0, "All checks passed!";
+  `uv run ruff format --check .` → exit 0, "7934 files already formatted".
+- `uv run pytest packages/hive-conductor/backend/tests/test_dag_run_cancel_authorization.py
+  packages/hive-conductor/backend/tests/test_dag_run_projection_lifecycle.py
+  packages/hive-conductor/backend/tests/test_evolution_cadence_charter.py -x -q`
+  → **32 passed**. These are bounded existing tests, not PostgreSQL acceptance proof.
+- `uv run pytest
+  packages/hive-conductor/backend/tests/test_dag_run_scope.py::test_projection_reads_stay_local_when_the_spine_is_down
+  packages/hive-conductor/backend/tests/test_dag_run_canonical_lifecycle.py::test_overlay_without_a_readable_canonical_run_is_the_record_verbatim
+  -x -q` → **2 passed**, characterizing the retained fallback, not certifying Slice 1.
+- `uv run pytest
+  packages/maistro-turing/backend/tests/test_chat.py::test_chat_with_fake_provider_has_canonical_execution_evidence
+  packages/maistro-turing/backend/tests/test_chat.py::test_chat_without_llm_returns_503_and_failed_canonical_run
+  -x -q` → **2 passed**; runtime evidence for the Slice 4 correction, not dormancy proof.
+- `uv run python scripts/check-shipped-surface-truth.py --require-clean` → **exit 1**,
+  naming exactly the six production-enabled unresolved rows in Slice 5. This is a known
+  epic residual, not a green Gate D receipt. The CI development invocation without
+  `--require-clean` exits 0 ("Shipped-surface truth matrix is complete."); it does not certify
+  strict closeout. No ledger/grant changes were made.
+
+**Not executed / not certified:** PostgreSQL crash/restart/reconnect and multi-replica
+oracles, browser artifact rendering, execution of every surface, and strict cross-product
+closeout. These remain the slices' acceptance work; this lane certifies only the
+issue decomposition. No tests were added, so no suite-inventory delta is needed.
