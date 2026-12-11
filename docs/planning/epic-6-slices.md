@@ -13,20 +13,20 @@ epics [#17](https://github.com/Agent-StrongHold/Project-mAIstro/issues/17)
 enterprise-closeout children listed on #448. Historical BEFORE ENTERPRISE
 ranges from #412 are provenance only.
 
-Revalidated at starting head `04d0bb5f619998f116d8d5060e81b943fbcab643`
-(branch `auto-6-6-decomposition`; assigned develop base
-`574e7ddd0438eff00c88e96e15c94c1a33e0d0c8`). Develop advanced from the
-previous round's stated base `e9457ee8da95be367ef8783f4ec5afa8a50cea51` with
-other decomposition lanes' planning docs (merge-base `7f7c9a4f6b` unchanged);
-this branch's own diff remains exactly the two planning docs plus the
+Synced to `origin/develop` at `444e6f4a5dc6e94fee3095136c83c10986183eaa`
+(branch `auto-6-6-decomposition`; starting head
+`96460ac0e1782b8507980174b441c5e9d42d4457`, merge commit `fa978309ed`
+resolving the `ATTEMPT-RETRO.md` add/add conflict). Develop advanced from
+the prior merge-base `7f7c9a4f6b` with other decomposition lanes' planning
+docs and `ATTEMPT-RETRO.md` only (zero product-code changes); this branch's
+net diff vs `origin/develop` remains exactly the two planning docs plus the
 attempt retrospective, with no product code change. This continues the plan
-committed in `1aef12fab5` and revalidated in `04d0bb5f61`; intervening
-attempts failed on provider errors (403 free-tier termination), not proven
-product regressions. Evidence is the supplied `dispatch-context.json`
-(capture completed `2026-12-11T13:22:44.213327+00:00`) plus local
-source/tests. No live GitHub enumeration is needed or claimed. Issue state
-and historical body allegations are not proof of current production
-behavior.
+committed in `1aef12fab5`, `04d0bb5f61`, and `96460ac0e1`; the prior round
+aborted on a provider 429 rate-limit error, not a proven product regression.
+Evidence is the supplied `dispatch-context.json` (capture completed
+`2026-12-11T14:44:47.330813+00:00`) plus local source/tests. No live GitHub
+enumeration is needed or claimed. Issue state and historical body
+allegations are not proof of current production behavior.
 
 The six slices below are work packages over existing issue owners, **not six
 new competing epics**. Reuse landed fixes; implement only reproducible gaps.
@@ -37,11 +37,11 @@ re-parenting issues, or creating execution/security authorities.
 
 Open tracker records in the supplied snapshot: #6, #448, #17, #18, #75,
 #76 and #80. #552 is open but M5-owned, not an M2 child. Closed records
-(non-exhaustive): #67/#71/#72/#77/#81/#154/#270/#289/#291/#310/#316/#320/
+(non-exhaustive): #67/#71/#72/#77/#78/#81/#154/#270/#289/#291/#310/#316/#320/
 #321/#322/#325/#362/#363/#364/#367/#369/#370/#371/#372/#373/#374/#375/#378/
 #379/#491/#492/#811/#847/#862/#1175/#1197/#1201/#2465.
 
-Individual records for #78/#79/#848/#1182/#1198/#1202/#1204/#376/#377 and
+Individual records for #79/#848/#1182/#1198/#1202/#1204/#376/#377 and
 #17's newly named #2469/#2470 are absent from this snapshot: **UNVERIFIED**,
 not presumed open or closed. Treat their parent-body requirements as coverage
 obligations pending the Slice 1 ledger, not instructions to repeat old fixes.
@@ -69,11 +69,12 @@ Reachable code facts (head):
   that package scans `packages/*/src` for constructor/import/CLI bypasses.
   That census does not cover Hive's `backend/` tree or dynamic imports and
   subprocess module targets; extend reachability evidence, not authority.
-- `packages/maistro-core/src/maistro/sandbox/selector.py:106` preserves
-  requested `max_processes`; `protocol.py:126` rejects `network=True` and
-  caps captured output. Do not reimplement historical omissions. #76's
-  October clarification still requires end-to-end non-default budgets,
-  runtime dependency closure, and non-skipped cleanup/retirement parity.
+- `packages/maistro-core/src/maistro/sandbox/selector.py:124` (inside
+  `build_config` at `:105`) preserves requested `max_processes`;
+  `protocol.py:115-122` (`__post_init__`) rejects `network=True` and caps
+  captured output. Do not reimplement historical omissions. #76's October
+  clarification still requires end-to-end non-default budgets, runtime
+  dependency closure, and non-skipped cleanup/retirement parity.
 - `packages/maistro-core/src/maistro/security/sentinel/integrity.py` provides
   Ed25519 envelopes and pinned verification. Existing integrity, SSRF,
   argument-limit, durable-quota and floor tests passed locally (see below);
@@ -387,36 +388,42 @@ Depends on: Slices 1–5 (evidence consolidation).
 
 ## Validation executed for this decomposition
 
-At the unchanged product tree of this branch (planning docs only since the
-merge-base `7f7c9a4f6b`), re-executed independently at head `04d0bb5f61` by
-attempt job `378ccd3d57ae4eaa92a218f3be64c1bc` (no driver `check-*.log`
-existed in that job directory at entry; all checks below were run locally):
+At the merged tree (`fa978309ed`, synced to `origin/develop` `444e6f4a5d`
+with zero product-code changes since merge-base `7f7c9a4f6b`), re-executed
+independently by attempt job `c5d0563f92f2470ca0f963ac3ada8ede` (no driver
+`check-*.log` existed in the job directory at entry; all checks below were
+run locally):
 
 - `uv run ruff check .`: passed. `uv run ruff format --check .`: passed
-  (7,929 files already formatted).
+  (7,934 files already formatted).
 - `uv run pytest packages/maistro-core/tests/sandbox
   packages/maistro-core/tests/security/sentinel/test_integrity.py
   packages/maistro-core/tests/security/sentinel/test_argument_limits.py
   packages/maistro-core/tests/security/test_ssrf.py
   packages/maistro-core/tests/quota/test_durable_quota_contract.py
   packages/maistro-core/tests/security/test_resource_policy_declared_floors.py
-  -q`: **395 passed, 55 skipped** — reproducing the prior round's counts on
-  this tree. The sandbox census, adapter units, decision-tamper, SSRF and
-  declared-floor checks passed; this is bounded supporting evidence, not
-  proof of every real composition.
-- `uv run python scripts/check-adr-index.py`, `check-adr-status-language.py`,
-  `check-convergence-matrix.py` and `check-compliance.py` (each via the same
-  `uv run python scripts/` prefix): passed. Convergence attributes 1,611
-  production modules, including 75 unreachable; it is not dynamic closure.
-- Inline planning-contract checks: `epic-6-slices.json` parses as a JSON
-  array of 6 unique kebab-slug items with exactly `slug`/`title`/`p` keys
-  and `p` ∈ {P0,P1,P2,P3}; every slug has a matching `### Slice` heading in
-  this document.
-- Issue-state claims re-checked against the fresh capture: open records are
-  #6/#448/#17/#18/#75/#76/#80 (plus M5-owned #552 and program records
-  #446/#453); every record this document lists as closed is closed; the
-  individual records #78/#79/#848/#1182/#1198/#1202/#1204/#376/#377/#2469/
-  #2470 remain absent from the snapshot (UNVERIFIED, pending Slice 1).
+  -q`: **395 passed, 55 skipped** (102.19s) — reproducing the prior round's
+  counts on the synced tree. The sandbox census, adapter units,
+  decision-tamper, SSRF and declared-floor checks passed; this is bounded
+  supporting evidence, not proof of every real composition.
+- `uv run python scripts/check-doc-links.py` (3,980 markdown files, 0 broken
+  relative links), `check-adr-index.py`, `check-adr-status-language.py`,
+  `check-convergence-matrix.py` (52 subsystems, 1,611 production modules,
+  75 unreachable attributed), `check-compliance.py` and
+  `check-backlog-consistency.py` (167 backlog items) — all passed.
+- Inline planning-contract and citation checks: `epic-6-slices.json` parses
+  as a JSON array of 6 unique kebab-slug items with exactly
+  `slug`/`title`/`p` keys and `p` ∈ {P0,P1,P2,P3}; every slug has a matching
+  `### Slice` heading in this document; all 18 cited source/ADR/doc paths
+  exist and exact line citations (`canonical.py:112`, `selector.py:105`/`124`,
+  `protocol.py:115-122`) were re-checked against source.
+- Issue-state claims re-checked against the fresh capture (`14:44:47Z`):
+  open records are #6/#448/#17/#18/#75/#76/#80 (plus M5-owned #552, M4 #22
+  and program records #446/#453); #78 is now captured as closed
+  (`2026-09-08T04:22:15Z`, M2-B3 ambient credentials) and moved to the
+  closed list; every record listed as closed is closed; the individual
+  records #79/#848/#1182/#1198/#1202/#1204/#376/#377/#2469/#2470 remain
+  absent from the snapshot (UNVERIFIED, pending Slice 1).
 
 Prior-round provenance (job `6ed3efe8605e4355a54ee1b5c51e7979`, tree of
 `22fcc8ae57`): `uv sync --locked --extra dev` passed; the same pytest set
