@@ -1,27 +1,26 @@
-# ATTEMPT RETRO — lane L22 / job f7933f27 (epic #22 decomposition, revision-2 re-verify round)
-
 ## What I tried
-- Salvaged the committed revision-1 decomposition at `6ad564feb3` (`docs/planning/epic-22-slices.{md,json}`, clean tree) instead of rewriting it.
-- Merged the declared develop base `d24d159c8b` into the branch. Add/add conflict on `ATTEMPT-RETRO.md` (develop carried the L948 lane's retro) resolved to this lane's version with `git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md` — no checkout/restore/clean; merge commit `5275d67d17`.
-- Proved product-code identity between the MD's first base and the synced head: `git diff --stat 47fe63e702 HEAD -- packages/ scripts/ .github/ alembic/ docs/adr docs/specs` is empty (develop changed only sibling `docs/planning/*` + `ATTEMPT-RETRO.md`).
-- Re-executed, rather than trusted, every "executed" claim in the MD: `uv run pytest packages/maistro-core/tests/memory/learnings <5 persistence learning suites> -q`; `issubclass` membership table over the five stores; the finding-6 defect script; a `SYSTEM_MANAGED` denial script; `pytest --collect-only` on `test_gauntlet.py`.
-- Re-read all 15 full-path and 30 short `path:line` cites against the tree (`sed`/`awk` line dumps + an in-range checker), fixed 4 imprecisions, added a citation key, and re-derived the PR↔child mapping from `git log origin/develop --grep`.
-- Gates with CI arguments: `scripts/check-doc-links.py`, `scripts/check-backlog-consistency.py`, `scripts/check-adr-index.py`, `uv run ruff check .`, `uv run ruff format --check .`, JSON contract script.
+- Frozen item: #106 decomposition only, retaining `docs/planning/epic-106-slices.{md,json}`; no product implementation or added tests/inventory delta.
+- Started at `1203259a66`; inspected `git log --oneline -20`, both diffs and index stages. Found an unfinished develop merge (`e9457ee8`) with upstream planning docs and an add/add retrospective conflict.
+- Preserved both incoming diffs at `/home/dev/Git/wt/incoming-106{,-index}.patch`. Commit `f27c4d22b9` resolved that merge; then fetched/merged exact assigned develop base `444e6f4a`. Preserved the second conflict in `incoming-106-base-sync{,-index}.patch` before resolving it. Prior lane retrospectives also remain in their commits; unrelated upstream docs are unchanged.
+- Prior no-artifact cycles ended in provider errors/rate limits, not missing implementation. Reused the already committed seven-slice plan; corrected its validation provenance to this job's frozen dispatch snapshot.
+- Read `AGENTS.md`, six cited ADRs, #106/#55/#57/#450 bodies, native child relations, production fold/summarization/routing/escalation/delegation seams and adjacent tests. #56 body is absent; no invented child issues.
 
 ## What worked
-- `358 passed, 1 warning in 2.02s`; membership table reproduced exactly (only `InMemoryLearningStore` is a `LearningLifecycleStore`; `HybridLearningStore` matches none).
-- Defects reproduced: `stage=validated | text='totally different claim B' | validated_by='gauntlet-x'` after dedup; `supersede at capacity: old row readable: False`.
-- New executed evidence: under `SYSTEM_MANAGED`, `promote_learning` and `check_auto_promotions` with the default actor both raise `MemoryWriteDenied`; row stays `active`/`memory`.
-- Gates: doc-links `broken relative links: 0` (3977 files); backlog `OK: 167 backlog items parse`; adr-index OK; ruff `All checks passed!` / `7932 files already formatted`; JSON `7 slices, exact keys`, MD headings match.
-- Net diff vs `d24d159c8b` is exactly `ATTEMPT-RETRO.md` + the two planning docs; tree clean after commit.
+- `uv sync --locked --extra dev`: passed.
+- `uv run ruff check .`: All checks passed! `uv run ruff format --check .`: 7932 files already formatted.
+- `uv run python scripts/check-doc-links.py`: 3980 Markdown files, zero broken relative links. `check-backlog-consistency.py`: 167 items parse. `check-adr-index.py`: every row agrees with front matter.
+- `uv run pytest packages/maistro-core/tests/graph/verification packages/maistro-core/tests/graph/durable_runs/test_verification_supervision.py packages/maistro-core/tests/graph/nodes/test_llm_summarize_verification.py packages/maistro-core/tests/graph/nodes/test_agent_delegate_remote_verification.py -x -q`: 99 passed in 5.29s.
+- Inline JSON/Markdown validation: seven unique exact-schema items, matching ordered headings/priorities, per-slice scopes and acceptance, earlier-only dependencies, five-row exit matrix, existing source/test/benchmark paths. Exact-base scope assertion: only two #106 docs plus this retro; no product/test/gate/ledger changes or unresolved index stages.
+- Self-executed logs and frozen notes: `/home/dev/maistro/jobs/4b12ce8d20c5469eb9db05d0c1bce2f6/worker-*.log`, `worker-snapshot.md`, `issue-106-evidence.txt`.
+- Accepted execution/Invocation ADRs preserve one execution spine; verification ADR remains Proposed and S1 is the explicit decision gate. All five epic exit-evidence requirements have accountable slices.
 
 ## What didn't
-- Three guessed import paths failed before the real ones were found: `ModuleNotFoundError: No module named 'maistro.memory.learnings.protocols'` (actual `maistro.protocols.memory`), `'maistro.persistence.durable_learning'` (actual `maistro.memory.learnings.durable_hybrid`), `AttributeError: module 'maistro.types.memory' has no attribute 'Actor'` (actual `maistro.memory.exposure.Actor`).
-- One `cd` into the worktree transiently failed (`cd: /home/dev/Git/wt/auto-22-22-decomposition: No such file or directory`), so a grep batch ran from another cwd; I discarded those results and re-ran after confirming `pwd`, HEAD and `git status`.
-- The dispatch snapshot does not evidence PR #1754/#1755/#1753 in the issue threads (only #1756 and #1751 appear); the MD's "Landed as" column is now backed by merge-commit subjects instead.
+- Initial `git status`: "both added:      ATTEMPT-RETRO.md". Exact-base sync reported "CONFLICT (content): Merge conflict in ATTEMPT-RETRO.md". Both are unrelated lanes sharing the mandatory root retrospective, not product conflicts.
+- The supplied job directory contains no `check-*.log` files. Prior driver/test claims therefore were not treated as evidence.
+- Pytest reports: "The configuration option \"asyncio_default_fixture_loop_scope\" is unset." and "_pytest.python.CallSpec2 has been renamed to CallSpec." These are existing dependency/configuration warnings, not failures.
+- The two-doc-only output rule conflicts with the higher-priority mandatory committed root retrospective. The root file is an explicit delivery exception; do not mistake it for product scope.
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-22-slices.json` and seed the 7 slugs; owner decides Slice 4's promotion principal (independent Gauntlet as `Actor.SYSTEM`) and Slice 6's `PromotionScope` amendment before lanes start.
-- Slice 2 implementer: turn the two executed in-memory defects into the failing regression tests; append the alembic migration after tip `076`, never renumbering.
-- Slice 3 implementer: lift `CanonicalTrialEvaluator` (`test_gauntlet.py:799`) into `src`, replace constant-success trials with a measured comparison, reuse the container `RunStore`.
-- Slice 4 implementer: start from the executed `SYSTEM_MANAGED` denial as the failing turn test.
+- Supervisor validates/seeds the seven JSON slices and owner reviews the handoff; no issue closure or integration approval is implied.
+- S1 must settle the Proposed verification contract before policy changes. Passing existing tests does not verify future restart/negative/mutation criteria or upstream #55/#56/#57 readiness.
+- S7 must use independent task-success criteria and label modeled cost/latency honestly; publish the missing Markdown baseline table or fix its stale test-docstring reference.

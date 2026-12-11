@@ -1,0 +1,37 @@
+[
+    {
+        "slug": "verification-contract-and-policy",
+        "title": "Resolve verification policy and canonical lifecycle contract",
+        "p": "P1"
+    },
+    {
+        "slug": "expectation-supervision-and-halt",
+        "title": "Plan-queue supervision and halt-on-mismatch",
+        "p": "P1"
+    },
+    {
+        "slug": "result-state-taxonomy",
+        "title": "Actionable/transitional/terminal result classification",
+        "p": "P1"
+    },
+    {
+        "slug": "quality-escalation-ladder",
+        "title": "Cheap-first quality-triggered model escalation",
+        "p": "P2"
+    },
+    {
+        "slug": "observation-routing",
+        "title": "Text vs image observation modality routing and encoding",
+        "p": "P2"
+    },
+    {
+        "slug": "delegation-taxonomy-integration",
+        "title": "Canonical delegation and result-taxonomy integration",
+        "p": "P2"
+    },
+    {
+        "slug": "adaptive-routing-exit-evidence",
+        "title": "Adaptive vs fixed routing and falsifiable exit evidence",
+        "p": "P2"
+    }
+]
