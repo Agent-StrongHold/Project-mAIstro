@@ -1,9 +1,15 @@
 # Epic #945 decomposition — M9-H extension developer tooling, harnesses, conformance, certification
 
-Status: plan (dispatch lane `auto-945-945-decomposition`, head `4cbbf425fa`). This document
-decomposes the *remaining* work of [EPIC M9-H](https://github.com/Agent-StrongHold/Project-mAIstro/issues/945)
-into 3–7 seedable slices. It does not implement anything; the only diff it introduces is this
-file and `epic-945-slices.json`.
+Status: plan (dispatch lane `auto-945-945-decomposition`). First landed via PR #2578 at head
+`4cbbf425fa`; every slice gap and file:line claim below was re-verified against head
+`47fe63e702` on 2026-12-11 and all seven slices remain open (harness still absent from
+`release.yml`'s `PUBLISH_SET`, manifest docstring reconciliation still unclosed, no
+schema/format-tag drift guard, `tool` still the only family with dedicated cases, no
+`mcp-gateway` gallery sample, no harness `matrix` subcommand, zero harness/certification
+hits in `docs/extensions/authoring-guide.md`). This document decomposes the *remaining* work
+of [EPIC M9-H](https://github.com/Agent-StrongHold/Project-mAIstro/issues/945) into 3–7
+seedable slices. It does not implement anything; the only diff it introduces is this file
+and `epic-945-slices.json`.
 
 Companion machine-readable plan: [`epic-945-slices.json`](epic-945-slices.json)
 (array items are exactly `{"slug","title","p"}` with `p` ∈ `P0|P1|P2|P3`).
