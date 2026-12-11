@@ -1,5 +1,43 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Repair round — the probe leg measured only one root per --source flag (job `836f35fb964b4a928c120e389051de49`, head `8320556aa830` + this round)
+
+The prior round's producer invocation for the #2724 HTTP-to-PG probe pinned
+both measured roots on one comma-joined `--source` flag
+(`c43843b8` round, repair doc line 55). Two defects were found and repaired at
+this head:
+
+1. **AC-5 string contract (salvaged uncommitted work, committed as
+`8320556aa830`):** ADR-082526-cb51/AC-5's
+`test_the_declaration_matches_what_the_workflow_measures` collects every
+non-comment `--source=` token verbatim, so the glued token
+`packages/maistro-core/src/maistro,packages/maistro-server/src/maistro_server`
+is unmeasured scope by construction. Proven against starting head `c2da523519`:
+AC-5 set-compare red with exactly that one extra token; after splitting, green.
+2. **The split is not a fix by itself (this round):** coverage 7.17.5's
+`--source` is a *single comma-joined option* (`--source=SRC1,SRC2,...`);
+repeating the flag OVERWRITES it. Executed proof on real PG (scratch DB
+`maistro_cert2724_8320556a`, alembic head 077, probe 2 passed each leg):
+two-flag invocation measures only the last root (core-first → 0 core files;
+core-last → 0 server files); the comma form measures both (917 core + 37
+server) but glues the token AC-5 cannot read. The repaired leg therefore runs
+once per declared root, appended into the same data file — the one-root-per-leg
+topology `coverage-services` already uses. Executed proof of the final shape:
+both legs 2 passed; merged data file core 917 + server 37, both measured.
+`coverage-postgres` job digest re-pinned (`4948f631…`); the three contract
+suites (`test_check_diff_coverage.py`, `test_ci_quality_split.py`,
+`test_coverage_execution_topology.py`) pass 157/157. No test nodes added, so
+the suite inventory is unchanged (21 suites, 41230 IDs).
+
+Battery re-run at `8320556aa830`: ruff check/format clean; CI-exact vulture
+**1196=1196**; radon **124=124**; xenon **124=124** (no module/average
+violations); certification preflight **exit 0, ADMISSIBLE 9/9,
+certified=False**; backlog consistency OK. `exit_ready` stays false; hosted
+CI at the pushed PR head and deployed Entra/Google UAT remain **UNVERIFIED**;
+the shipped OIDC consumer composition (gap (1)) remains open. The earlier
+commit-message closure hazard remains an integration precondition (rebase
+merge of PR #2751 would parse the pre-reword bodies; squash merge does not).
+
 ## Repair round — shipped HTTP to canonical PostgreSQL regression (job `c43843b864dd4657ae09fe1d76d3c299`)
 
 Starting at `c31b616596df0918034fee462948aca24e438bfd`, the previously

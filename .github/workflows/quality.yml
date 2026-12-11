@@ -554,10 +554,20 @@ jobs:
           # #2724's HTTP-to-PG continuation probe needs the real migrated
           # database too; the no-service server producer must not be its only
           # runner (where both parameters necessarily skip).
-          # ADR-082526-cb51/AC-5: one declared root per --source flag, so the
-          # contract test can read the workflow's measured scope verbatim.
+          # ADR-082526-cb51/AC-5 wants every declared root readable as its own
+          # --source=<root> token, but coverage 7.x --source is a single
+          # comma-joined option: repeating the flag OVERWRITES it, so one
+          # invocation with two --source flags measures only the last root
+          # (proven locally: 0 core files with core listed first; 37 server
+          # files with core last). The comma form does measure both trees but
+          # glues one token the AC-5 contract test cannot read, so this leg
+          # runs once per declared root, appended into the same data file —
+          # the one-root-per-leg topology coverage-services already uses.
           uv run coverage run --append --branch \
             --source=packages/maistro-core/src/maistro \
+            -m pytest packages/maistro-server/tests/api/test_pg_external_continuation_2724.py \
+            -v --tb=short
+          uv run coverage run --append --branch \
             --source=packages/maistro-server/src/maistro_server \
             -m pytest packages/maistro-server/tests/api/test_pg_external_continuation_2724.py \
             -v --tb=short
@@ -643,6 +653,7 @@ jobs:
           suites: |
             tests/migrations -v --tb=short
             packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/interactions packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-server/tests/api/test_pg_external_continuation_2724.py -v --tb=short
             packages/maistro-server/tests/api/test_pg_external_continuation_2724.py -v --tb=short
             packages/maistro-core/tests/backlog -v --tb=short
             packages/maistro-canvas/tests --timeout=30 -q
