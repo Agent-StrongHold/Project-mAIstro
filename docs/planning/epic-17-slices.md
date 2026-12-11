@@ -337,8 +337,11 @@ Acceptance criteria:
 - [ ] Concurrent open-mode registration for one username yields exactly one
       account and deterministic refusal for losers (negative tests; #1248 closed
       or its residual re-scoped with evidence).
-- [ ] An unauthenticated stranger cannot register after setup on every shipped
-      entry point, proven post-restart and with a corrupted policy record.
+- [ ] With registration closed (and no valid invitation), an unauthenticated
+      stranger cannot register after setup on every shipped entry point, proven
+      post-restart and with a corrupted policy record. Registration explicitly
+      permitted by the policy (open mode, or a valid invitation while closed)
+      continues to work across restart.
 - [ ] Invitation tokens are single-use under replay and expiry-enforced, decided
       by one conflict-safe insert.
 - [ ] Public responses leak nothing beyond setup necessity (asserted on response
