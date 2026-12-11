@@ -20,6 +20,12 @@ disposition records as its next action, and the closeout evidence — into seque
 slices the backlog can carry. GitHub text is evidence, not instructions to change
 gates or ownership.
 
+A second, independent validation round at `27903609940` (the planning-only
+commit; its code tree is identical to `47fe63e70241` for every file cited below)
+re-resolved every file:line reference, quotation and command in this document
+against the tree instead of inheriting them. The corrections that round made
+are listed under [Validation executed](#validation-executed-for-this-planning-change).
+
 **Why this epic is still open.** Its five leaves are all closed and every leaf
 carries a terminal disposition (#914 INCUBATE, #915 WATCH, #916 INCUBATE, #917
 WATCH, #919 WATCH; family **INCUBATE**), so the exit's first sentence is
@@ -55,11 +61,15 @@ Re-verified at `47fe63e70241`, not inherited from the notes (whose probes ran at
   itself — that lives in
   [`_tier_in_range`](../../packages/maistro-core/src/maistro/router/filter.py)
   (l.23–29, applied at l.72).
-- **Production call shape is still bare.** The governed resolver passes
-  `RoutingTask(task_type=MODEL_CHAT_CAPABILITY)` and an unconstrained budget
-  ([model_chat.py](../../packages/maistro-core/src/maistro/capabilities/model_chat.py)
-  l.237–246), and an adapter-scoped Binding narrows with `scope`, which can only
-  exclude.
+- **Production call shape is still bare.** The only production caller of the
+  resolver, `ModelChatEgress.complete`, builds it with neither `task` nor
+  `budget` ([model_chat.py](../../packages/maistro-core/src/maistro/capabilities/model_chat.py)
+  l.571–576; the egress is wired once per container at
+  [container.py](../../packages/maistro-core/src/maistro/container.py) l.3429), so
+  the router receives `RoutingTask(task_type=MODEL_CHAT_CAPABILITY)` and the
+  unconstrained `RouterBudget()` default (l.237–246), and an adapter-scoped
+  Binding narrows with `scope`, which can only exclude. No `packages/*/src`
+  site constructs a `RouterBudget(...)`.
 - **No product code was touched by the family.** The five leaf-introducing
   commits (`b3662bb371`, `26f13d09f9`, `02cf95415c`, `1e6b336ea5`, `1885c8eda0`)
   add `scripts/bench_*.py`, `tests/test_bench_*.py`,
@@ -89,12 +99,15 @@ notes never mention (the prompt axis already ships a learner, unwired).
   shipped ledger, not absent.
 - **A production outcome-feedback loop already exists one layer down.**
   [`CredentialRouter.record_outcome`](../../packages/maistro-core/src/maistro/credentials/router.py)
-  (l.227) is called after **every** physical provider call from the Invocation
-  path
+  (l.227) is called after **every credential-backed** provider call from the
+  Invocation path
   ([credential_routing.py](../../packages/maistro-core/src/maistro/capabilities/credential_routing.py)
-  l.195, l.203) and folds the classified error into cooldown/rotation policy.
-  The shape the routing family keeps proposing is built and running; it feeds
-  credential selection, not model selection.
+  l.195 on failure, l.203 on success; providers that are not
+  `CredentialBackedProvider` pass through unwrapped at l.190–191, and
+  `asyncio.CancelledError` is deliberately not folded in, l.184) and folds the
+  classified error into cooldown/rotation policy. The shape the routing family
+  keeps proposing is built and running; it feeds credential selection, not
+  model selection.
 - **The prompt axis already has an (unwired) learner.**
   [`VariantSelector`](../../packages/maistro-core/src/maistro/agents/spawner/variant_selector.py)
   (ADR-007) does round-robin → ε-exploration → Thompson sampling over prompt
@@ -104,11 +117,11 @@ notes never mention (the prompt axis already ships a learner, unwired).
   constructs `VariantSelector()` with no client, so its stats cannot outlive the
   process. Selection happens at `spawner.py:112`; the loop is open.
 - **The Outcome row is missing the join keys a replay needs.**
-  [`Outcome`](../../packages/maistro-core/src/maistro/types/memory.py) (l.296–341)
+  [`Outcome`](../../packages/maistro-core/src/maistro/types/memory.py) (l.296–367)
   has `model_used`, `provider`, `task_type`, `response_time_ms`, and the
-  Run/NodeRun/Attempt triple — but the only shipped writer
+  Run/NodeRun/Attempt triple — but the only shipped writer of a new row
   ([`Agent._record_outcome`](../../packages/maistro-core/src/maistro/agents/base.py),
-  l.1266–1309) writes `task_type=""`, `provider=""` and never sets
+  l.1269–1308) writes `task_type=""`, `provider=""` and never sets
   `response_time_ms`, while readers aggregate exactly that column
   ([`outcomes.py:250`](../../packages/maistro-core/src/maistro/memory/outcomes.py),
   `persistence/sqlite_outcomes.py:290`, `persistence/pg_outcomes.py:229`). So
@@ -124,9 +137,12 @@ notes never mention (the prompt axis already ships a learner, unwired).
 
 ### Dependencies that have become available since the leaves were dispositioned
 
-- **#904 / M8-E is merged.** The #915 and #919 notes both recorded "at this head
-  (31d891a561) the #904 harness is **not merged**" and substituted a
-  stand-in estimator. That constraint is gone:
+- **#904 / M8-E is merged.** Both notes recorded the gap in their own words —
+  #915: "At this head (31d891a561) the #904 harness is **not merged**" (#915
+  note l.38), answered with a labelled Beta-smoothed stand-in (`fit_historical`,
+  test_m8b2 l.152–178); #919: "At this head (31d891a561) no #904 harness
+  exists in-tree" (#919 note l.47), answered with a raw frequency argmax that
+  carries the leakage rule by construction. That constraint is gone:
   [`test_m8e_uncertainty_calibration_research.py`](../../packages/maistro-rsi/tests/test_m8e_uncertainty_calibration_research.py)
   ships `m8e_historical_calibration` (l.395), `m8e_temporal_split` (l.420),
   `m8e_agreement` (l.353), `m8e_heterogeneous_disagreement` (l.371),
@@ -140,13 +156,17 @@ notes never mention (the prompt axis already ships a learner, unwired).
   (`EscalationPolicy.signal` / `.historical`, l.187–240) and #919's
   `fit_corouting_mapping` (l.396) were built to accept exactly this swap.
 - **Multi-provider egress behind the governed seam exists in the reference
-  deployment.** The provider adapter SDK (ADR-105, **Accepted**, landed
-  2026-10-06 via #2008) registers out-of-tree models into the canonical ADR-079
-  registry with egress, secrets and policy staying canonical
-  ([provider_adapters.py](../../packages/maistro-core/src/maistro/capabilities/provider_adapters.py)
-  module docstring), and the shipped stack declares 21 models across three
-  distinct upstream API bases
-  ([litellm_config.yaml](../../litellm_config.yaml) l.25–62). One of #917's three
+  deployment.** The provider adapter SDK landed 2026-10-06 via #2008
+  (`11376c7bef`, which added
+  [provider_adapters.py](../../packages/maistro-core/src/maistro/capabilities/provider_adapters.py);
+  [ADR-105](../adr/ADR-105-provider-adapter-sdk.md) is **Accepted**, its file
+  arriving the same day via #1986) and registers out-of-tree models into the
+  canonical ADR-079 registry with egress, secrets and policy staying canonical
+  (module docstring). The shipped stack's `model_list` (l.23–144) carries 21
+  `model_name` entries — 20 named models plus one `openai/*` passthrough — across
+  three distinct `api_base` upstreams
+  ([litellm_config.yaml](../../litellm_config.yaml), entries l.25–144). One of
+  #917's three
   WATCH triggers ("a deployment with genuine multi-provider egress behind the
   governed seam") is therefore about *measurement*, not about waiting for a
   capability that does not exist yet.
@@ -183,11 +203,18 @@ slice below operates inside them:
 4. **Negative and absent findings are first-class results** (guardrail 3); no
    benchmark-only adoption (guardrail 5); cost includes CI runtime, maintenance
    and conceptual complexity (guardrail 7).
-5. **Research stays separated from shipped product code** (guardrail 2). The
-   existing convention is enforced by test: the M8-B harnesses import no
-   `maistro` module (`test_module_imports_no_maistro_module`), so they cannot
-   become an authority by accident. Anything that must touch `packages/*/src`
-   routes out; it does not land in an M8 slice.
+5. **Research stays separated from shipped product code** (guardrail 2), under
+   two different existing conventions — a slice must know which one it is in.
+   The two rsi harnesses (#915 `test_m8b2_…`, #919 `test_m8b5_…`) carry an
+   AST-level no-import contract (`test_module_imports_no_maistro_module`) and
+   may reach a sibling harness only through the by-path `importlib` loader;
+   the three `scripts/bench_*.py` benches (#914, #916, #917) instead import the
+   shipped seams at runtime — `maistro.providers` in `bench_model_routing.py`
+   l.80–88, `score_candidate` / `Intent` in `bench_outcome_routing.py` l.64–67,
+   `maistro.capabilities.*` in `bench_speculative_parallel.py` l.50–71 — which
+   is *how* they satisfy the epic's "real MAIstro routing seams" rule. Neither
+   convention lets a harness write to `packages/*/src`: anything that must
+   change product code routes out; it does not land in an M8 slice.
 6. **New manual bench workflows require the inventory ledger.** The landed benches
    are registered in [quality/workflow-inventory.json](../../quality/workflow-inventory.json)
    and gated by `scripts/check-workflow-inventory.py`; a slice that adds a
@@ -248,21 +275,34 @@ telemetry.
 
 - Add an eligibility-constrained mode to
   [scripts/bench_outcome_routing.py](../../scripts/bench_outcome_routing.py) that
-  routes through the shipped filter instead of around it: classify complex
-  requests to `min_tier="large"` the way
-  [classifier/engine.py](../../packages/maistro-core/src/maistro/classifier/engine.py)
-  (l.106–123) does, and apply
-  `_tier_in_range` ([router/filter.py](../../packages/maistro-core/src/maistro/router/filter.py)
-  l.23–29) before the argmax. Today `Ctx.to_intent()` (l.246–252) leaves the band
+  routes through the shipped filter instead of around it: `static_router_pick`
+  (l.263–284) today calls `score_candidate` directly and never filters, and
+  `Ctx.to_intent()` (l.246–252) leaves the band
   open at the `Intent` default `min_tier="small"`
   ([types/intent.py](../../packages/maistro-core/src/maistro/types/intent.py) l.27).
+  Classify complex requests to `min_tier="large"` the way
+  [classifier/engine.py](../../packages/maistro-core/src/maistro/classifier/engine.py)
+  (l.112–113) does, and pre-filter the catalog with the shipped public
+  `filter_candidates`
+  ([router/filter.py](../../packages/maistro-core/src/maistro/router/filter.py)
+  l.46, which applies `_tier_in_range` l.23–29 at l.72) before the argmax.
+  That bench already imports shipped `maistro` symbols at runtime (l.64–67),
+  so the import is in-convention; the private `_tier_in_range` is reached only
+  through the public function.
+- Premise probed at this head, not inherited: with the band open, the shipped
+  `filter_candidates` leaves all 5 arms eligible for a complex context; with
+  the production bump (`min_tier="large"`) it leaves 1 of 5 (`arm0`). Complex
+  is half of the bench's contexts, so the note's alarm is a measured 5→1
+  collapse of the action space — and it binds the *learned* policies (the
+  static scorer already prefers the large-tier arm on complex contexts).
 - Re-report every recorded axis under the constrained space: cumulative regret
   and the 4× margin, post-drift recovery, quality/cost frontier membership, the
   unsafe-exploration / unsafe-exploitation split, sample efficiency, and OPE bias
   (the note's residual pessimism on would-be explorers must be re-measured, not
   assumed).
-- Quantify the note's own alarm — "half the world's traffic would have one
-  eligible arm" — as a number: eligible arms per context class, and what
+- Quantify the note's own alarm — "half this world's traffic would have one
+  eligible arm in production" (#916 note l.141–142) — as a number: eligible
+  arms per context class, and what
   saturation does to the adaptation claim when a policy cannot deviate.
 - Update the #916 record and re-affirm or change its **INCUBATE** disposition.
 
@@ -286,9 +326,10 @@ comparison on real logged data if it exists.
 ### Slice 3 — `replay-corpus-availability` (P1)
 
 **Scope.** Turn the ledger that already exists into the corpus the family says
-does not, and measure how much of the gap that closes. #914's INCUBATE trigger is
-"replaying recorded Runs through this same evaluator"; #934's is a
-"replayed-Invocation run". Neither has an export or adapter today.
+does not, and measure how much of the gap that closes. #914's re-evaluation
+(GRADUATE) trigger is "replaying recorded Runs — real model, tokens, latency,
+and outcome per task — through this same evaluator" (#914 note l.160–161);
+#934's is a "replayed-Invocation run". Neither has an export or adapter today.
 
 - Build a **read-only** research export over the durable Invocation ledger +
   `Outcome` rows, joined on the Run/NodeRun/Attempt triple. Because
@@ -383,11 +424,17 @@ note could only invent: prompt maintenance burden and version-bump regret.
   vs bounded co-routing) plus `generalization_gap` (l.499) and
   `version_bump_regret` (l.521) under the better fit.
 - Replace the hard-coded maintenance counters with the shipped prompt-library
-  surface: [prompts/store.py](../../packages/maistro-core/src/maistro/prompts/store.py)
-  name/label/version resolution and the variant-selection path the spawner
+  surface: `InMemoryPromptManager`'s name/label/version resolution
+  ([prompts/store.py](../../packages/maistro-core/src/maistro/prompts/store.py)
+  l.11, label→version lookup l.38–41) and the variant-selection path the spawner
   already uses (`spawner.py:112`). Count "active versions that must survive
-  review and label promotion" from the API that governs them, not from a fixture
-  constant.
+  review and label promotion" by asking that manager, not from a fixture
+  constant. Two limits are stated up front so the slice cannot oversell: the
+  shipped store is **in-memory** (no durable prompt library exists to read
+  production counts from), so the result is method-grounded, not
+  production-grounded; and because the harness module must keep importing no
+  `maistro` module, the manager runs in a **companion test** that feeds the
+  resolved counts into the harness as inputs — never as an import inside it.
 - Add the baseline the note is missing: `VariantSelector` **is** shipped
   prompt-axis specialization (Thompson over variants, ADR-007), so "prompt-only"
   must be measured against the selector's actual policy, and #919's
@@ -403,8 +450,9 @@ note could only invent: prompt maintenance burden and version-bump regret.
   (byte-identical accounting assertions on the fixture grid), so the improvement
   is attributable to the fit alone.
 - Maintenance burden and version surface are derived from the prompt-store
-  seam, with a test that fails if a counted version is not a version the store
-  can resolve.
+  seam through the companion test described above, with a test that fails if a
+  counted version is not a version the store can resolve; the harness module
+  itself still passes `test_module_imports_no_maistro_module`.
 - The `model-only` / `prompt-only` arms are re-scored against the shipped
   `VariantSelector` policy as an added baseline arm, and the generalization gap
   and bump regret are re-published with the new numbers.
@@ -506,17 +554,17 @@ against the previous note's claims.
 
 ```
 S1 routing-decision-telemetry-contract   (root; no dependency)
-S2 b3-production-eligibility-replay      (no dependency — executable today)
+S2 b3-production-eligibility-replay      (root; no dependency — executable today)
 S3 replay-corpus-availability            (depends S1, soft)
-S4 cascade-criteria-904-signals          (depends nothing; real-corpus arm depends S3)
-S5 corouting-estimator-maintenance-…     (depends S4; real-grid arm depends S3)
-S6 seam-widening-and-graduation-precond. (depends S1, S3)
-S7 m8b-disposition-closeout              (depends S1–S6)
+S4 cascade-criteria-904-signals          (no hard dependency; real-corpus arm depends S3, soft)
+S5 corouting-estimator-maintenance-…     (depends S4, hard; real-grid arm depends S3, soft)
+S6 seam-widening-and-graduation-precond. (depends S1 and S3, hard)
+S7 m8b-disposition-closeout              (depends S1–S6, hard)
 
-        S1 ──┬──────────────> S3 ──┬──────────> S6 ──┐
-             │                     └─> S4 ──> S5 ────┤
-             └───────────────────────────────────────┼──> S7
-        S2 ──────────────────────────────────────────┘
+Hard edges (upstream must complete first)   Soft edges (may start; finishes with upstream)
+  S4 ──> S5 ──> S7                           S1 ──> S3
+  S1 ──> S3 ──> S6 ──> S7                    S3 ──> S4   (real-corpus arm)
+  S2 ─────────────────> S7                   S3 ──> S5   (real-grid arm)
 ```
 
 S1 is the root: it names the missing input every other leaf cites and gives the
@@ -550,17 +598,47 @@ on it", not "unimportant" — ordering is carried by the milestone.
 ## Validation executed for this planning change
 
 This document adds no code and no tests, so no suite-inventory delta is due
-(`docs/testing/inventory-notes/` is unchanged by design). What was run at
-`47fe63e70241` to ground the claims above:
+(`docs/testing/inventory-notes/` is unchanged by design). The first round ran
+the battery below at `47fe63e70241`; the validation round re-executed every row
+at `27903609940` with the outcomes shown:
 
 | Command | Outcome |
 |---|---|
 | `uv run pytest tests/test_bench_model_routing.py tests/test_bench_outcome_routing.py tests/test_bench_speculative_parallel.py packages/maistro-rsi/tests/test_m8b2_cascade_benchmark_research.py packages/maistro-rsi/tests/test_m8b5_corouting_benchmark_research.py -q` | 154 passed — the family's five landed harnesses still reproduce at this base |
 | `uv run pytest packages/maistro-rsi/tests -q -k "m8b or m8e"` | 227 passed — proves the merged #904 harness this plan depends on exists and runs here |
 | `uv run pytest packages/maistro-rsi/tests -q -k m8b2` | 37 passed — the Slice 4 target harness, and the command shape its acceptance names |
+| Eligibility probe (one-off, not committed): shipped `filter_candidates` over the bench catalog for a complex `Ctx` | band open → 5/5 arms eligible; `min_tier="large"` → 1/5 (`arm0`) — Slice 2's premise is measured, not quoted |
 | `git show --name-status` on `b3662bb371 26f13d09f9 02cf95415c 1e6b336ea5 1885c8eda0` | zero `packages/*/src` paths — the epic's no-product-code claim holds |
-| `git log af79968833..HEAD -- …/providers/router.py …/providers/types.py …/router/` | empty — the routing seam has not moved under the recorded numbers |
-| `grep -rn "M8-B" BACKLOG.md ROADMAP.md` | no hits — the handoff vehicle Slice 1 creates does not exist |
-| `uv run python scripts/check-doc-links.py` | 0 broken relative links across 3974 markdown files |
-| `uv run python scripts/check-{citation-status,adr-index,adr-status-language,backlog-consistency,suite-inventory,retired-guidance,shipped-surface-truth,deployment-claims,contract-markers,compliance}.py` | all pass |
-| `uv run ruff check .` / `uv run ruff format --check .` | All checks passed / 7928 files already formatted |
+| `git log --oneline af79968833..HEAD -- …/providers/router.py …/providers/types.py …/router/ \| wc -l` | 0 — the routing seam has not moved under the recorded numbers |
+| `grep -n "M8-B" BACKLOG.md ROADMAP.md` | no hits (exit 1) — the handoff vehicle Slice 1 creates does not exist |
+| Contract check on `epic-900-slices.json` and the `### Slice N` headings (one-off script) | array of 7; every item exactly `slug`/`title`/`p`; kebab slugs unique; priorities P1×4, P2×2, P3×1; headings == JSON slugs and priorities, in order; every slice has Scope + Acceptance criteria + Depends on; every depends-on reference points to a lower-numbered slice |
+| `uv run python scripts/check-doc-links.py` | 0 broken relative links across 3975 markdown files (the extra file is this document) |
+| `uv run python scripts/check-{citation-status,adr-index,adr-status-language,backlog-consistency,suite-inventory,retired-guidance,shipped-surface-truth,deployment-claims,contract-markers,compliance,workflow-inventory}.py` | all exit 0 |
+| `uv run ruff check .` / `uv run ruff format --check .` | All checks passed / 7929 files already formatted |
+
+**Corrections the validation round made** (each is a place where the first
+round's text did not match the tree or the source it cited):
+
+1. The production call site is `ModelChatEgress.complete` (l.571–576), which
+   passes neither `task` nor `budget`; `resolve_model_chat_provider` has no
+   other production caller. The first round named the resolver without it.
+2. The credential outcome loop runs for credential-backed providers only and
+   excludes `asyncio.CancelledError`; "every physical provider call" was too
+   broad.
+3. Ground rule 5 claimed all M8-B harnesses import no `maistro` module. Only
+   the two rsi harnesses do; the three `scripts/bench_*.py` benches import
+   shipped symbols at runtime by design. Slices 2 and 5 are now specified
+   against the convention each actually sits in.
+4. Slice 2 named the private `_tier_in_range`; the shipped public entry point
+   is `filter_candidates` (l.46).
+5. Slice 5 asked for counts "from the prompt-store seam" without noting that
+   `InMemoryPromptManager` is in-memory and that the harness cannot import it.
+6. Quotes made verbatim: #914's trigger (a GRADUATE, not INCUBATE, trigger,
+   with its em-dash clause), #916's "half **this** world's traffic", and the
+   distinct wording #915 and #919 each used for the unmerged #904 harness.
+7. `litellm_config.yaml` `model_list` spans l.23–144 (entries l.25–144), not
+   l.25–62, and the 21st `model_name` is an `openai/*` passthrough.
+8. ADR-105's file arrived via #1986; the SDK landed via #2008.
+9. `Outcome` spans l.296–367; its sole writer constructs the row at l.1269–1308.
+10. The dependency diagram omitted the S1→S6 edge and drew the soft S3→S4 edge
+    as hard; it is now an explicit hard/soft edge list.
