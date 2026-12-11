@@ -1,57 +1,57 @@
-# ATTEMPT-RETRO — epic #27 implementation lane, slice 1 (turing-canonical-goal-persistence), salvage round
+# ATTEMPT-RETRO — epic #27 slice 1 lane (turing-canonical-goal-persistence), second salvage round
 
 ## What I tried
-- Salvaged the uncommitted `goal_persistence.py` work left by the killed prior
-  round (backed up to `../incoming-27-goal-persistence.patch` before anything
-  else): filter-before-pagination in `active_goals` and
-  `TemporalSelfContext.goal_limit`/`episode_limit` window recording with
-  verify-time window reproduction.
-- Found and fixed a real defect in the salvage: starting the seam scan at the
-  raw `offset` while also slicing `matched[offset:]` skips foreign Goals twice
-  and drops entries between sequential pages. Now the scan starts at the first
-  raw page and `offset` skips *matching* Goals; the seam's own contract
-  (positive limit, non-negative offset) is mirrored fail-closed.
-- Added three tests (staggered-`created_at` store double over the real
-  `ScopedGoalStore`): newest-window filtering cannot hide the Agent's active
-  Goals; match-offset pagination is seamless and degenerate pagination args
-  refuse; verification reproduces a derivation recorded with wider-than-
-  default windows. Each was shown to fail against the pre-salvage head, and
-  the pagination test against the intermediate salvage state.
-- Resolved the develop-sync block in place: merged `origin/develop`
-  (`f53fbc9612`, epic-552 planning docs), sole conflict `ATTEMPT-RETRO.md`
-  (ours vs L552's retro) resolved to this lane's retro by explicit content
-  write (no destructive git commands), commit `6e2aec78a4`.
-- Battery at the merged head: pytest `packages/maistro-turing` 402 passed
-  (399 baseline + 3); backend #859 tests (test_state + test_state_scoping +
-  test_scope_isolation) 45 passed; `packages/maistro-core/tests/goals`
-  224 passed/24 skipped; ruff check + format clean (7939 files); CI-exact
-  mypy 10-package battery 1213 files clean; vulture CI-exact 1196→1196,
-  0 unclassified; reachability 1612 modules / 75 unreachable unchanged;
-  radon 124→124; merge-marker, suite-inventory, backlog-consistency,
-  doc-links gates all ok.
+- Salvaged the uncommitted two-Workspace episodic-isolation work left in the
+  worktree (`goal_persistence.py` + `test_goal_persistence.py`; backed up to
+  `../incoming-27-salvage.patch` before touching anything): episodes in
+  `temporal_self_context` are now read one bounded page per Project in the
+  requested Workspace's canonical Project tree (root BFS, capped at
+  `MAX_WORKSPACE_PROJECTS=32`), closing the leak where one principal in two
+  Workspaces read user-scope history across the boundary.
+- Verified all salvage dependencies exist (`InMemoryProjectScopeStore`,
+  `root_for_workspace`/`list_children`, `ProjectNotFound`,
+  `list_by_scope(project_id=...)`, `store_episode(project_id=...)`,
+  `set_membership`/`WorkspaceRole`).
+- Proved the strengthened `test_self_context_of_one_workspace_is_invisible_to_another`
+  fails against the committed head a787e1fd via a throwaway worktree
+  (`git worktree add /tmp/...`, old source + new test): fails with
+  `TypeError: temporal_self_context() got an unexpected keyword argument
+  'projects'`; temp worktree removed afterwards.
+- Fixed what the salvage got wrong: `memories: list[object]` broke the CI-exact
+  mypy battery with 7 `attr-defined` errors (lines 475-481) → annotated
+  `list[Any]` (elements are the store's typed records behind an object-typed
+  seam). Also ran `ruff format` (missing blank line between two test defs, one
+  overlong forged-context line).
+- Resolved the carried "develop sync conflict" block: origin/develop is still
+  `f53fbc9612` (nothing new to merge); the conflict was already resolved in
+  commit `6e2aec78a4` last round — verified merge-base == origin/develop.
+- Full battery at the fixed head; no check-*.log files existed in the job
+  directory (the verifier ran no deterministic checks this round either), so
+  everything below was executed manually.
 
 ## What worked
-- The salvage was 90% correct; the one-line seam-start fix plus the guard
-  completed it without discarding any prior work.
-- Regression proof by temporary file swap (backup → swap → run → restore),
-  never `git restore`/`checkout --`: the three tests fail on the code that
-  has the bug and pass on the fixed tree.
-- All quality ratchets pass from the merge base with no ledger edits — the
-  change banks no debt and needs no grant.
+- All 19 goal_persistence tests pass; full `packages/maistro-turing/tests`
+  264 passed, `backend/tests` 138 passed (264+138 = the 402 prior rounds
+  recorded — a bare `pytest packages/maistro-turing` collects both dirs;
+  earlier "discrepancy" was scope, not loss).
+- CI-exact gates, all clean: ruff check+format 7939 files; mypy 7-package
+  battery 1035 files no issues; vulture `packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'` 1196→1196, 0 unclassified; radon 124→124;
+  xenon 124 blocks = XENON_BASELINE 124, 0 module/average violations,
+  goal_persistence.py absent from the log; reachability 75 unreachable
+  unchanged; merge-markers / suite-inventory (21 suites) / backlog (167
+  items) / doc-links ok; #859 backend regressions (test_state +
+  test_state_scoping + test_scope_isolation) 45 passed; maistro-core
+  goals suite 224 passed / 24 skipped.
 
 ## What didn't
-- No `check-*.log` files existed in the job directory (the verifier ran no
-  deterministic checks this round); the full battery was executed manually.
-- `ATTEMPT-RETRO.md` conflicts on every sibling-lane merge (structural across
-  lanes; resolved to the lane's own retro again, as prior rounds did).
+- The salvaged source as left was not mergeable: 7 mypy attr-defined errors
+  and 2 formatting violations would have failed CI. Fixed, not restarted.
+- No verifier check-*.log inputs for the third consecutive round.
 
 ## What might work next
-- Slice 2 (`turing-canonical-event-sensing`) proceeds per the slice plan; the
-  synced `docs/planning/epic-552-slices.*` now on develop is unrelated
-  sibling output and needs no action here.
-- `active_goals`' bounded scan (MAX_FILTER_PAGES = 100 raw pages ≈ 10k Goals)
-  truncates silently beyond the bound; a later slice wiring this surface into
-  runtime composition should revisit the bound (raise, or fail loudly) if
-  real Workspaces approach it.
-- Per-lane retro filenames (e.g. `ATTEMPT-RETRO-<lane>.md`) would stop the
-  recurring cross-lane conflict — supervisor-level decision.
+- Slice 2 (`turing-canonical-event-sensing`) per the slice plan; branch is
+  develop-synced and clean at this commit.
+- If CI still flags integration-scope, re-run this battery at the merge
+  queue's exact head — everything here is reproducible from the commands in
+  docs/testing/inventory-notes/27-turing-canonical-goal-persistence.md.

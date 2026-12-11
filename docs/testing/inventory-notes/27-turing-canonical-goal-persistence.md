@@ -37,7 +37,11 @@ becomes a verified reconstruction of provenance-carrying records.
   excluded; forged/stale/foreign summaries refused (goals, transitions, and
   episodes); a revision pointer outside its chain refuses the derivation;
   degenerate path without an episodic store; two-Workspace
-  unreadable/unwritable negatives (goals and shared-store episode scope);
+  unreadable/unwritable negatives (goals and Workspace-partitioned episodic
+  scope — the decisive case is one principal belonging to two Workspaces on
+  one episodic store: the derivation partitions episodes by the requested
+  Workspace's canonical Project tree, and an episode forged across that
+  partition refuses verification);
   the active-goal projection filtering before pagination (a newest raw
   window of other Agents'/terminal Goals cannot hide this Agent's active
   Goals) and paging by matching offset (sequential pages continue
@@ -67,3 +71,16 @@ modules (75 unchanged); radon 124 -> 124; xenon CI-exact scan 124 blocks =
 baseline, average axis clean; diff-coverage (turing producer): every
 measured changed file >= 90% lines / >= 80% branch arcs,
 `goal_persistence.py` fully covered.
+
+Salvage round 2026-12-12 (head `a787e1fd13` + workspace-partition fix):
+`temporal_self_context`/`verify_temporal_self_context` gain a required
+`projects` resolver when an episodic store is composed — episodes are read
+one bounded page per Project in the requested Workspace's canonical Project
+tree (root first, BFS, capped), so a principal in two Workspaces never sees
+the other Workspace's history and a store composed without the resolver is
+refused rather than read principal-wide. The strengthened
+`test_self_context_of_one_workspace_is_invisible_to_another` was shown to
+fail against the pre-salvage head (`TypeError: ... unexpected keyword
+argument 'projects'`); suite count unchanged (19 tests in the file, 264 in
+`packages/maistro-turing/tests`, +138 in `backend/tests` = the 402 recorded
+above), so the inventory delta stands as written.

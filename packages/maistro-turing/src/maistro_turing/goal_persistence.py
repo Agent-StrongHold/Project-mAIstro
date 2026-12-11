@@ -38,7 +38,7 @@ from collections import Counter
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from maistro.goals import (
     TERMINAL_GOAL_STATUSES,
@@ -50,6 +50,7 @@ from maistro.goals import (
     GoalTransitionRecord,
     ScopedGoalStore,
 )
+from maistro.projects.scope import ProjectNotFound
 from maistro_turing.self_edit import TuringCapability, TuringSelfEditInstall
 
 #: The author recorded on revisions this surface appends: the Turing
@@ -64,6 +65,12 @@ REVISION_AUTHOR = "turing"
 #: larger derivation is not judged against a smaller default window.
 GOAL_LIMIT = 50
 EPISODE_LIMIT = 50
+
+#: Upper bound on how much of one Workspace's Project tree one episodic
+#: derivation walks. The tree *is* the Workspace's episodic scope; an
+#: unbounded walk would make a derivation pay for the whole tree. The same
+#: bounded-BFS discipline the working-graph seam applies (#776).
+MAX_WORKSPACE_PROJECTS = 32
 
 
 class UnverifiableSelfContextError(ValueError):
@@ -384,16 +391,59 @@ def provenance_carried(context: TemporalSelfContext) -> bool:
     return all(entry.run_id for entry in context.episodes)
 
 
+async def _workspace_project_ids(projects: object, workspace_id: str) -> list[str]:
+    """The Workspace's Root Project id, then descendants, breadth-first.
+
+    Bounded by ``MAX_WORKSPACE_PROJECTS``. A Project outside the tree cannot
+    appear: children are only listed from ids already in the tree. A Workspace
+    with no Root Project (an unknown or purged Workspace id) owns no durable
+    episodic scope, so the honest projection is empty rather than principal-
+    wide — which is exactly the partition the caller needs (see
+    :func:`_episode_entries`).
+    """
+    root_for_workspace = getattr(projects, "root_for_workspace", None)
+    list_children = getattr(projects, "list_children", None)
+    if root_for_workspace is None or list_children is None:
+        raise TypeError(
+            "projects must be a canonical ProjectScopeStore: episodic reads "
+            "are partitioned by the requested Workspace's Project tree, so "
+            "the tree resolver is required"
+        )
+    try:
+        root = await root_for_workspace(workspace_id)
+    except ProjectNotFound:
+        return []
+    ids = [root.project_id]
+    frontier = [root.project_id]
+    while frontier and len(ids) < MAX_WORKSPACE_PROJECTS:
+        current = frontier.pop(0)
+        for child in await list_children(current):
+            if len(ids) >= MAX_WORKSPACE_PROJECTS:
+                break
+            ids.append(child.project_id)
+            frontier.append(child.project_id)
+    return ids
+
+
 async def _episode_entries(
-    episodic: object | None, *, principal_id: str, limit: int
+    episodic: object | None,
+    *,
+    principal_id: str,
+    workspace_id: str,
+    limit: int,
+    projects: object,
 ) -> list[EpisodeContextEntry]:
-    """Scope-filtered, provenance-carrying episodic entries.
+    """Workspace-partitioned, provenance-carrying episodic entries.
 
     The read is scope-filtered by the acting principal — there is no ambient
-    visibility — and ADR-090226-9c3f decides what qualifies: an episode that
-    cannot name the execution that stored it stays out. Without a composed
-    episodic store there are no episode entries; the context degrades to the
-    Goal records rather than inventing memories.
+    visibility — and partitioned by the requested Workspace: one bounded read
+    per Project in the Workspace's canonical Project tree, so a principal who
+    belongs to two Workspaces never sees the other Workspace's history. An
+    episode that cannot attribute itself to a Project in *this* Workspace's
+    tree stays out, as does one that cannot name the execution that stored it
+    (ADR-090226-9c3f). Without a composed episodic store there are no episode
+    entries; the context degrades to the Goal records rather than inventing
+    memories.
     """
     if episodic is None:
         return []
@@ -402,7 +452,26 @@ async def _episode_entries(
             "episodic must be a canonical maistro EpisodicStore "
             "(scope-filtered reads are required; there is no ambient visibility)"
         )
-    memories = await episodic.list_by_scope(user_id=principal_id, limit=limit)
+    project_ids = await _workspace_project_ids(projects, workspace_id)
+    # Elements are the store's own typed records (EpisodicMemory); the store
+    # itself is an object-typed seam, so the page reads as Any here.
+    memories: list[Any] = []
+    seen: set[str] = set()
+    for project_id in project_ids:
+        page = await episodic.list_by_scope(
+            user_id=principal_id, project_id=project_id, limit=limit
+        )
+        for memory in page:
+            if not memory.run_id:
+                continue
+            if memory.memory_id in seen:
+                continue
+            seen.add(memory.memory_id)
+            memories.append(memory)
+            if len(memories) >= limit:
+                break
+        if len(memories) >= limit:
+            break
     return [
         EpisodeContextEntry(
             memory_id=memory.memory_id,
@@ -414,7 +483,6 @@ async def _episode_entries(
             created_at=memory.created_at,
         )
         for memory in memories
-        if memory.run_id
     ]
 
 
@@ -425,6 +493,7 @@ async def temporal_self_context(
     agent_id: str,
     workspace_id: str,
     episodic: object | None = None,
+    projects: object | None = None,
     goal_limit: int = GOAL_LIMIT,
     episode_limit: int = EPISODE_LIMIT,
 ) -> TemporalSelfContext:
@@ -433,8 +502,9 @@ async def temporal_self_context(
     Derivation, not recollection: Goal entries come from the seam's
     authorized reads of this Agent's Goals and their current revision,
     transition entries from the recorded mutation history, episode entries
-    from scope-filtered episodic reads that carry producing-Run provenance.
-    A context derived here can be handed to cognition and, when it matters,
+    from scope-filtered episodic reads partitioned by this Workspace's
+    canonical Project tree, each carrying producing-Run provenance. A context
+    derived here can be handed to cognition and, when it matters,
     re-verified against the same records.
     """
     _require_seam(goals)
@@ -488,7 +558,13 @@ async def temporal_self_context(
         goals=tuple(goal_entries),
         transitions=tuple(transition_entries),
         episodes=tuple(
-            await _episode_entries(episodic, principal_id=principal_id, limit=episode_limit)
+            await _episode_entries(
+                episodic,
+                principal_id=principal_id,
+                workspace_id=workspace_id,
+                limit=episode_limit,
+                projects=projects,
+            )
         ),
         goal_limit=goal_limit,
         episode_limit=episode_limit,
@@ -531,6 +607,7 @@ async def verify_temporal_self_context(
     agent_id: str,
     candidate: TemporalSelfContext,
     episodic: object | None = None,
+    projects: object | None = None,
 ) -> None:
     """Accept the candidate only when the records reproduce it exactly.
 
@@ -560,6 +637,7 @@ async def verify_temporal_self_context(
             agent_id=agent_id,
             workspace_id=candidate.workspace_id,
             episodic=episodic,
+            projects=projects,
             # Reproduce the candidate's derivation windows: filtering
             # (agent match, provenance) happens after limiting, so entry
             # counts understate the windows the records were read with.

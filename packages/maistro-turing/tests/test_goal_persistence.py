@@ -44,6 +44,8 @@ from maistro.goals.store import InMemoryGoalStore
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.observability.correlation import bind_execution_context
+from maistro.projects.scope_store import InMemoryProjectScopeStore
+from maistro.workspaces.model import WorkspaceRole
 from maistro.workspaces.store import InMemoryWorkspaceStore
 from maistro_turing.bridge import TuringMemoryBridge
 from maistro_turing.goal_persistence import (
@@ -542,11 +544,19 @@ async def test_persistence_composes_onto_the_landed_self_edit_install() -> None:
 
 
 async def _composed_with_episodes():
-    """A seam plus the bridge/store pair its cognition writes through."""
+    """A seam plus the bridge/store pair its cognition writes through.
+
+    The Project scope store resolves each Workspace's episodic partition;
+    ``root_project_id`` is Workspace A's Root Project, the project cognition's
+    episodes are attributed to.
+    """
     workspaces = await _two_workspaces()
     episodic_store = await _episodic()
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root(WORKSPACE_A)
+    await projects.create_root(WORKSPACE_B)
     bridge = TuringMemoryBridge(episodic_store=episodic_store)
-    return _seam(workspaces), bridge, episodic_store
+    return _seam(workspaces), bridge, episodic_store, projects, root.project_id
 
 
 async def test_temporal_self_context_is_reconstructed_from_records() -> None:
@@ -557,7 +567,7 @@ async def test_temporal_self_context_is_reconstructed_from_records() -> None:
     the context from the stores reproduces it exactly — which is what makes
     it a reconstruction instead of a summary.
     """
-    seam, bridge, episodic_store = await _composed_with_episodes()
+    seam, bridge, episodic_store, projects, ROOT_PROJECT_A = await _composed_with_episodes()
     goal = await hold_goal(
         seam,
         principal_id=PRINCIPAL_A,
@@ -596,12 +606,14 @@ async def test_temporal_self_context_is_reconstructed_from_records() -> None:
             tier="observation",
             user_id=PRINCIPAL_A,
             scope="user",
+            project_id=ROOT_PROJECT_A,
         )
     named_id = await bridge.store_episode(
         content="replayed the morning run",
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=ROOT_PROJECT_A,
         run_id="run-named",
         attempt_id="attempt-3",
     )
@@ -612,6 +624,7 @@ async def test_temporal_self_context_is_reconstructed_from_records() -> None:
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_A,
         episodic=episodic_store,
+        projects=projects,
     )
 
     assert context.workspace_id == WORKSPACE_A
@@ -649,8 +662,10 @@ async def test_temporal_self_context_is_reconstructed_from_records() -> None:
             agent_id=ROOT_AGENT,
             workspace_id=WORKSPACE_A,
             episodic=episodic_store,
+            projects=projects,
         ),
         episodic=episodic_store,
+        projects=projects,
     )
 
 
@@ -661,12 +676,13 @@ async def test_episodes_without_producing_run_provenance_stay_out() -> None:
     an episode is quotable but not checkable, so the derivation excludes it
     instead of presenting it as verified self-knowledge.
     """
-    seam, bridge, episodic_store = await _composed_with_episodes()
+    seam, bridge, episodic_store, projects, ROOT_PROJECT_A = await _composed_with_episodes()
     attributed = await bridge.store_episode(
         content="happened inside a run",
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=ROOT_PROJECT_A,
         run_id="run-1",
     )
     await bridge.store_episode(
@@ -674,6 +690,7 @@ async def test_episodes_without_producing_run_provenance_stay_out() -> None:
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=ROOT_PROJECT_A,
     )
     assert await episodic_store.produced_by("") == (
         []  # blank run names nothing, per the store's contract
@@ -685,13 +702,14 @@ async def test_episodes_without_producing_run_provenance_stay_out() -> None:
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_A,
         episodic=episodic_store,
+        projects=projects,
     )
     assert [entry.memory_id for entry in context.episodes] == [attributed]
 
 
 async def test_verify_rejects_a_forged_self_summary() -> None:
     """Entries the records never held are refused, with the reason named."""
-    seam, bridge, episodic_store = await _composed_with_episodes()
+    seam, bridge, episodic_store, projects, ROOT_PROJECT_A = await _composed_with_episodes()
     goal = await hold_goal(
         seam,
         principal_id=PRINCIPAL_A,
@@ -720,6 +738,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=ROOT_PROJECT_A,
         run_id="run-real",
     )
     honest = await temporal_self_context(
@@ -728,6 +747,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_A,
         episodic=episodic_store,
+        projects=projects,
     )
     await verify_temporal_self_context(
         seam,
@@ -735,6 +755,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
         agent_id=ROOT_AGENT,
         candidate=honest,
         episodic=episodic_store,
+        projects=projects,
     )
     del goal, finished
 
@@ -758,6 +779,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             agent_id=ROOT_AGENT,
             candidate=forged,
             episodic=episodic_store,
+            projects=projects,
         )
     assert any("goal-that-never-existed" in reason for reason in refused.value.reasons)
 
@@ -776,6 +798,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             agent_id=ROOT_AGENT,
             candidate=mutated,
             episodic=episodic_store,
+            projects=projects,
         )
 
     # A forged episode with no producing-Run provenance — unverifiable by
@@ -797,6 +820,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             agent_id=ROOT_AGENT,
             candidate=unprovenanced,
             episodic=episodic_store,
+            projects=projects,
         )
     assert any("forged-memory" in reason for reason in refused_again.value.reasons)
 
@@ -821,6 +845,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             agent_id=ROOT_AGENT,
             candidate=with_transitions,
             episodic=episodic_store,
+            projects=projects,
         )
     assert any("someone-who-never-acted" in reason for reason in refused_third.value.reasons)
 
@@ -832,12 +857,13 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             agent_id=ROOT_AGENT,
             candidate="I have been productive for weeks, trust me",  # type: ignore[arg-type]
             episodic=episodic_store,
+            projects=projects,
         )
 
 
 async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
     """A verified context is a point-in-time claim, not a durable pass."""
-    seam, bridge, episodic_store = await _composed_with_episodes()
+    seam, bridge, episodic_store, projects, ROOT_PROJECT_A = await _composed_with_episodes()
     goal = await hold_goal(
         seam,
         principal_id=PRINCIPAL_A,
@@ -852,6 +878,7 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_A,
         episodic=episodic_store,
+        projects=projects,
     )
     await verify_temporal_self_context(
         seam,
@@ -859,6 +886,7 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
         agent_id=ROOT_AGENT,
         candidate=snapshot,
         episodic=episodic_store,
+        projects=projects,
     )
 
     # The records move: a revision lands and an episode is written.
@@ -874,6 +902,7 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=ROOT_PROJECT_A,
         run_id="run-2",
     )
     with pytest.raises(UnverifiableSelfContextError) as refused:
@@ -883,6 +912,7 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
             agent_id=ROOT_AGENT,
             candidate=snapshot,
             episodic=episodic_store,
+            projects=projects,
         )
     assert any("omitted" in reason for reason in refused.value.reasons)
 
@@ -897,8 +927,10 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
             agent_id=ROOT_AGENT,
             workspace_id=WORKSPACE_A,
             episodic=episodic_store,
+            projects=projects,
         ),
         episodic=episodic_store,
+        projects=projects,
     )
 
 
@@ -1093,12 +1125,24 @@ async def test_workspaces_cannot_read_or_write_each_others_goals() -> None:
 async def test_self_context_of_one_workspace_is_invisible_to_another() -> None:
     """Neither goals nor provenance-carrying episodes cross the boundary.
 
-    Both principals share one episodic store, so the isolation that passes
-    is the scope filter's, not two separate stores'.
+    The decisive case is one principal in *two* Workspaces on one episodic
+    store: a user-scope read alone would leak, so the derivation partitions
+    episodes by the requested Workspace's canonical Project tree and only a
+    Workspace-attributed episode reaches its own context.
     """
     workspaces = await _two_workspaces()
     seam = _seam(workspaces)
     episodic_store = await _episodic()
+    projects = InMemoryProjectScopeStore()
+    root_a = await projects.create_root(WORKSPACE_A)
+    root_b = await projects.create_root(WORKSPACE_B)
+    # The reviewer's case, exactly: one principal belongs to both Workspaces.
+    await workspaces.set_membership(
+        WORKSPACE_B,
+        user_id=PRINCIPAL_A,
+        role=WorkspaceRole.MEMBER,
+        principal_id=PRINCIPAL_B,
+    )
     bridge = TuringMemoryBridge(episodic_store=episodic_store)
     await hold_goal(
         seam,
@@ -1113,7 +1157,16 @@ async def test_self_context_of_one_workspace_is_invisible_to_another() -> None:
         tier="observation",
         user_id=PRINCIPAL_A,
         scope="user",
+        project_id=root_a.project_id,
         run_id="run-alpha",
+    )
+    await bridge.store_episode(
+        content="beta's private observation",
+        tier="observation",
+        user_id=PRINCIPAL_A,
+        scope="user",
+        project_id=root_b.project_id,
+        run_id="run-beta",
     )
 
     context_a = await temporal_self_context(
@@ -1122,37 +1175,85 @@ async def test_self_context_of_one_workspace_is_invisible_to_another() -> None:
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_A,
         episodic=episodic_store,
+        projects=projects,
     )
     context_b = await temporal_self_context(
         seam,
-        principal_id=PRINCIPAL_B,
+        principal_id=PRINCIPAL_A,
         agent_id=ROOT_AGENT,
         workspace_id=WORKSPACE_B,
         episodic=episodic_store,
+        projects=projects,
     )
     assert len(context_a.goals) == 1
     assert context_b.goals == ()
-    assert len(context_a.episodes) == 1
-    assert context_b.episodes == ()
+    assert [entry.run_id for entry in context_a.episodes] == ["run-alpha"]
+    assert [entry.run_id for entry in context_b.episodes] == ["run-beta"]
 
-    # Beta cannot verify Alpha's context: through Beta's principal, none of
-    # it is readable, so every claimed entry is unverifiable.
+    # An unknown Workspace is refused by the Goal seam's authorization before
+    # any episodic read runs — no principal-wide fallback read exists.
+    with pytest.raises(GoalNotVisible):
+        await temporal_self_context(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id="ws-unknown",
+            episodic=episodic_store,
+            projects=projects,
+        )
+
+    # An episodic store composed without the Project scope resolver is
+    # refused: the Workspace partition cannot be expressed, so no read runs.
+    with pytest.raises(TypeError, match="ProjectScopeStore"):
+        await temporal_self_context(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            episodic=episodic_store,
+        )
+
+    # Verifying Alpha's context re-derives through the same Workspace
+    # partition and reproduces it exactly — reconstruction is the acceptance
+    # test even when the principal spans two Workspaces.
+    await verify_temporal_self_context(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        candidate=context_a,
+        episodic=episodic_store,
+        projects=projects,
+    )
+
+    # Beta's episode, forged into Alpha's context, is refused: no record in
+    # Alpha's partition reproduces it.
+    leaked = TemporalSelfContext(
+        workspace_id=context_a.workspace_id,
+        derived_at=context_a.derived_at,
+        goals=context_a.goals,
+        transitions=context_a.transitions,
+        episodes=(
+            *context_a.episodes,
+            replace(context_a.episodes[0], memory_id="beta-leak", run_id="run-beta"),
+        ),
+    )
     with pytest.raises(UnverifiableSelfContextError) as refused:
         await verify_temporal_self_context(
             seam,
-            principal_id=PRINCIPAL_B,
+            principal_id=PRINCIPAL_A,
             agent_id=ROOT_AGENT,
-            candidate=context_a,
+            candidate=leaked,
             episodic=episodic_store,
+            projects=projects,
         )
-    assert any("not readable" in reason for reason in refused.value.reasons)
+    assert any("beta-leak" in reason for reason in refused.value.reasons)
 
     # And an empty summary of a foreign Workspace is equally unverifiable:
-    # the claimed scope itself is what Beta cannot read.
+    # the claimed scope itself is what the other Workspace cannot read.
     with pytest.raises(UnverifiableSelfContextError):
         await verify_temporal_self_context(
             seam,
-            principal_id=PRINCIPAL_B,
+            principal_id=PRINCIPAL_A,
             agent_id=ROOT_AGENT,
             candidate=TemporalSelfContext(
                 workspace_id=WORKSPACE_A,
@@ -1162,6 +1263,7 @@ async def test_self_context_of_one_workspace_is_invisible_to_another() -> None:
                 episodes=(),
             ),
             episodic=episodic_store,
+            projects=projects,
         )
 
 
