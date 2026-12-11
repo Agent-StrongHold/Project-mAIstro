@@ -1,5 +1,68 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Independent re-validation round — probe-leg repair reproduced, full battery green at `37bfce0e45` (job `32701d0c315540a0ab625a56307ddc6e`)
+
+Verification round at the unchanged head `37bfce0e456420f639d439702978d97bf9234817`
+(no tree change this round except this record). Executed evidence:
+
+- **Certification preflight** `scripts/check-external-interaction-certification.py`:
+  exit 0, **ADMISSIBLE, landed=9/9, certified=False**, candidate SHA resolved in
+  git as `37bfce0e4564…`. `exit_ready` stays false; claims stay empty.
+- **Driver pack reproduced exactly:** the 11-file #2724 pack (mixed-frontier,
+  parked-pause guards, canonical settlement, core+server gateways, principal
+  seam, PG legs, invite-store composition, HTTP continuation) = **121 passed,
+  33 skipped** without `MAISTRO_TEST_PG_DSN`, byte-for-byte the driver's result.
+  Vectors-file subset: 52 passed / 2 skipped / 1 strict xfail
+  (`TestInviteReconstructionBoundary` — must keep failing until that suite is
+  rewritten against a durable composition, per the AC1 note).
+- **Real-PG legs (fail-loud):** fresh scratch DB `maistro_cert2724_37bfce0e`,
+  `alembic upgrade head` → revision **077**, then with `MAISTRO_TEST_PG_DSN` +
+  `MAISTRO_REQUIRE_PG_LEGS=1`: `test_pg_invite_store.py` +
+  `test_pg_external_settlement_replicas.py` +
+  `test_pg_external_human_branch_requirements_2724.py` +
+  `test_pg_external_continuation_2724.py` = **33 passed, 0 skipped**.
+- **Canonical forwarding chain re-verified in source:** `gateway.py:250-252`
+  forwards to `ExternalCanonicalSettlement.continue_settlement` **before**
+  `record_settlement`; `canonical_settlement.py:121` hands the validated
+  resolution to `settle_interaction` (`DurableRunStore.submit_hitl_answer`);
+  `main.py:_compose_interaction_gateway` binds the continuation to the
+  Container's `graph_run_store` in both the spine (PgInteractionInviteStore)
+  and in-memory branches. Contract pins: 6-node settlement suite + composition
+  suite green (11 passed).
+- **AC-5 producer contract:** `test_check_diff_coverage.py` +
+  `test_ci_quality_split.py` + `test_coverage_execution_topology.py` =
+  **157 passed**; the workflow probe leg runs once per declared root
+  (`quality.yml`: core `--source` leg, then server `--source` leg, appended),
+  matching the repaired topology.
+- **CI-exact quality gates:** vulture ledger **1196 = 1196** exit 0; radon
+  ratchet **124 = 124** exit 0; xenon CI-exact derivation **124 = 124** blocks,
+  0 module-rank violations, 0 average violations; `mypy --strict
+  packages/maistro-core/src` exit 0 (918 files) after `uv sync --locked
+  --all-extras` — note: with the driver's `--extra dev`-only venv the same
+  command reports one `maistro_bootstrap.cli` import-not-found in
+  `cli/_install.py:20`; that is a venv-scope artifact (CI syncs all extras),
+  not a tree defect. Ruff check + format clean; suite inventory **21 suites /
+  41230 IDs** exit 0 (unchanged — no test nodes added this round, so no
+  inventory-note delta); backlog consistency OK.
+- **AC3 anchors:** durable-runs `hitl|admission|interaction` + server gateway
+  pack **277 passed / 8 skipped**; `TestAC3InternalHitlBoundary` +
+  `TestDODCanonicalAuthority` nodes green.
+- **Still UNVERIFIED from this lane (unchanged, honestly ledgered):**
+  hosted CI at this exact SHA (the dispatch snapshot at 2026-12-11T02:24Z shows
+  the head's check runs mostly `in_progress`/`queued` — `pr-base`,
+  `workflow-lint`, `SAST/Gitleaks`, `Compliance registry`, BFCL/IFEval
+  provenance, docstring coverage and `block` had concluded success, nothing
+  else had) and deployed Entra/Google UAT (no provider test bed reachable).
+  Gap (1) is unchanged: the shipped composition composes
+  `RefusingExternalPrincipalVerifier` (`main.py:856-858`) and
+  `OAuthLoginService.authenticate_external_principal`
+  (`oauth_login.py:632`) still has no shipped consumer until a deployment
+  composes its OIDC-backed verifier. The commit-message closure hazard in
+  `74cd849000` ("does not close #2724" — negation unparsed) remains an
+  integration precondition: squash-merge of PR #2751 is safe, rebase-merge
+  would auto-close #2724, and rewording requires a force-push the lane is
+  prohibited from performing.
+
 ## Repair round — the probe leg measured only one root per --source flag (job `836f35fb964b4a928c120e389051de49`, head `8320556aa830` + this round)
 
 The prior round's producer invocation for the #2724 HTTP-to-PG probe pinned
