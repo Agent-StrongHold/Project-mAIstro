@@ -1,0 +1,9 @@
+[
+  {"slug": "finite-scores-fail-closed", "title": "Reject non-finite and out-of-range scores at every correctness/security gate", "p": "P0"},
+  {"slug": "population-search-utility-policy", "title": "Measured policy for when population search is worth its budget vs single-candidate hill climbing", "p": "P1"},
+  {"slug": "genome-evidence-common-conformance", "title": "Shared conformance suite: genome immutability and evidence folding across both population hosts", "p": "P1"},
+  {"slug": "oos-evaluation-surfaces", "title": "Out-of-sample evaluation on every scored benchmark with supervisor-owned holdouts", "p": "P1"},
+  {"slug": "convergence-monitoring-novelty-injection", "title": "Surfaced diversity/convergence monitoring with monitored novelty injection", "p": "P2"},
+  {"slug": "stepping-stone-archive-wiring", "title": "Wire DGM stepping-stone archive branching into the production search loops", "p": "P2"},
+  {"slug": "epic-23-closeout-certification", "title": "End-to-end certification of the M4-C contract across recovery, OOS, monitoring and archives", "p": "P3"}
+]
