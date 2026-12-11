@@ -1,8 +1,9 @@
 [
-  {"slug":"m9c-resolution-lock-closeout","title":"Prove deterministic resolution, cycle/conflict rejection, and reproducible lock state end to end","p":"P2"},
-  {"slug":"m9c-negotiation-deprecation-closeout","title":"Prove metadata-only contract negotiation, explicit degradation, and enforced deprecation timelines","p":"P2"},
-  {"slug":"m9c-upgrade-preflight-closeout","title":"Prove host-upgrade preflight from lock state with distinct warnings and strict-policy blockers","p":"P2"},
-  {"slug":"m9c-private-import-boundary-proof","title":"Prove compatibility never relies on private imports via the closed namespace gate","p":"P3"},
-  {"slug":"m9c-lifecycle-proof-compat-stages","title":"Add M9-C resolution/conflict/preflight stages to the end-to-end lifecycle proof","p":"P2"},
-  {"slug":"m9c-epic-convergence","title":"Consolidate executed acceptance evidence and reconcile residuals for epic closeout","p":"P3"}
+  {"slug":"m9c-version-grammar-consolidation","title":"Unify host version comparison with explicit public grammar profiles","p":"P2"},
+  {"slug":"m9c-single-compat-authority","title":"Make the M9-C contract model the install path's only compatibility authority","p":"P1"},
+  {"slug":"m9c-install-resolution-lock","title":"Resolve dependencies and persist reproducible lock state during install","p":"P1"},
+  {"slug":"m9c-upgrade-preflight-wiring","title":"Gate maistro upgrade on installed-extension compatibility preflight","p":"P1"},
+  {"slug":"m9c-lifecycle-proof-compat-stages","title":"Add M9-C resolution, conflict, and preflight stages to the lifecycle proof","p":"P2"},
+  {"slug":"m9c-private-import-boundary-proof","title":"Prove the closed-namespace import gate rejects, not just passes","p":"P3"},
+  {"slug":"m9c-epic-convergence","title":"Consolidate executed per-bullet evidence and close epic #940","p":"P3"}
 ]
