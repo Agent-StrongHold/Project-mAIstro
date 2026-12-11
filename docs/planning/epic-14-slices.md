@@ -25,6 +25,14 @@ The develop base is three commits ahead of the head, all `docs/planning/` commit
 epics #789/#2704/#909; none carries an epic-14 plan, so these two files do not overlap
 landed work.
 
+**Re-verified at the implementing head of the dispatch round captured 2026-12-11T14:15Z
+(120 API calls, `complete_for_scope: true`):** branch `auto-14-14-decomposition` at
+`5aa31a9f5df601f30` (the merge of develop `444e6f4a5dc6` into this branch's plan commit
+`8f68807742d5`). `git diff 8f68807742d5 5aa31a9f5df60` shows that delta touches only
+other epics' `docs/planning/` files (#2704/#789/#909/#945) — no product code — so every
+slice statement below still holds at this head. The checks under "Validation in this
+lane" were re-executed at `5aa31a9f5df60` with the outcomes recorded there.
+
 ### Child state at snapshot
 
 Direct children of #14 (the GitHub sub-issue API returns none; the epic body's list is
@@ -462,6 +470,9 @@ Acceptance criteria (the epic's boxes):
   head, naming the six production-enabled unresolved rows listed under Slice 5.
 - Every file path and line range cited above was checked to exist on this tree.
 - `epic-14-slices.json` parses as a JSON array of 7 objects with exactly the keys
-  `slug`, `title`, `p`; priorities drawn from P0–P3; slugs unique and kebab-case.
-- `uv run python scripts/check-doc-links.py`, `uv run ruff check .` and
-  `uv run ruff format --check .` → see the commit's `ATTEMPT-RETRO.md` for outcomes.
+  `slug`, `title`, `p`; priorities drawn from P0–P3; slugs unique and kebab-case
+  (re-checked at `5aa31a9f5df60`).
+- `uv run python scripts/check-doc-links.py` → exit 0, 0 broken relative links across
+  3975 markdown files (re-run at `5aa31a9f5df60`).
+- `uv run ruff check .` → "All checks passed!"; `uv run ruff format --check .` →
+  "7930 files already formatted" (re-run at `5aa31a9f5df60`).
