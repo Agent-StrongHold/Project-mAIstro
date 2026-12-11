@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "child-closure-evidence-audit",
+    "title": "Re-derive acceptance evidence for all 23 closed M6 deferred children against reachable code",
+    "p": "P2"
+  },
+  {
+    "slug": "quota-single-authority-pin",
+    "title": "Prove #1205 quota helpers cannot become a second quota authority beside #1196/#718",
+    "p": "P2"
+  },
+  {
+    "slug": "advisory-proportionality-policy-check",
+    "title": "Verify #1191 advisory judge failure policy: explicit unavailable dispositions, hard gates authoritative",
+    "p": "P3"
+  },
+  {
+    "slug": "pm-polling-disposition-reconciliation",
+    "title": "Reconcile #1195 MIGRATE-vs-RETIRE disposition with #1206 retained bounded Jira polling",
+    "p": "P3"
+  },
+  {
+    "slug": "scale-debt-promotion-gate",
+    "title": "Record #863 stay-in-M6 decision and the #860 evidence that would promote scale debt",
+    "p": "P3"
+  },
+  {
+    "slug": "epic-closeout-record",
+    "title": "Map all seven #452 steering checkpoints to evidence and produce the closeout bundle",
+    "p": "P2"
+  }
+]
