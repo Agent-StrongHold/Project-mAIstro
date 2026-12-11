@@ -1,245 +1,256 @@
-# EPIC M4-I (#106) Decomposition — Slice Plan
+# EPIC M4-I (#106): verification-aware execution slices
 
-Epic: [#106](https://github.com/Agent-StrongHold/Project-mAIstro/issues/106) —
-"Verification-aware executor and adaptive routing"
-(milestone M4, priority P2, area executor, source: schema, parent initiative #450).
+This is a **decomposition and handoff**, not an implementation, epic closeout,
+or claim that existing tests prove production readiness. Parent: #450; milestone
+tracker: #8. The matching JSON lists the same seven slices in dependency order.
 
-This plan decomposes the epic's contract and exit criteria into sequenced slices
-the backlog can carry. Slices are ordered by dependency: S1's guardrails are a
-prerequisite for everything above it; S2 and S3 are independently unblocked; S5
-soft-depends on S2; S4 is independent; S6 reconciles all prior outcomes.
+## Frozen evidence and ownership
 
-## State at decomposition base (evidence, not assumptions)
+Reviewed at starting head `6126bef57d16029d12ff1ee392a70d5c10254b9d`, using
+`dispatch-context.json` captured 2026-12-11 for job
+`4798b4ed2bae403381177ee1490efa0f`. Its #106 body supplies the scope and five
+exit-evidence requirements. Its native `issues/106/sub_issues` response is empty:
+there are **no captured child issues to implement or declare closed**. The slices
+below are proposals for supervisor seeding, not invented existing issue IDs.
+Historical comments claiming completion are not current acceptance evidence.
+Related #55/#57 and parent #450 were reviewed from that same snapshot; linked
+unrelated PRs are not implementation dependencies. #56 is referenced by the epic,
+but its body is not supplied; do not infer its completion from that reference.
 
-The codebase at `47fe63e702418cf271e00f80511f27ace619173c` already ships the
-four verification primitives under `packages/maistro-core/src/maistro/graph/verification/`:
+Architectural constraints (accepted decisions override historical/proposed text):
 
-- **taxonomy.py** — `classify_result_state` classifies successful `NodeResult`s
-  as `ACTIONABLE`/`TRANSITIONAL`/`TERMINAL`; failures return `None`; explicit
-  `result_state` metadata override wins; human-pause gates `ACTIONABLE`.
-- **expectations.py** — `PlanExpectationQueue` consumes post-state predictions
-  in topological order; `supervise` compares actual output/result-state against
-  `PostStateExpectation`; mismatch produces `ExpectationVerdict` with violations.
-- **escalation.py** — `ModelLadder` (cheapest-first rungs), `QualityGate` (floor),
-  `decide_escalation` (below-floor triggers next rung, exhausted stops ascent).
-- **routing.py** — `classify_observation` (MIME/type-based text vs image), 
-  `route_observation` (to text/model alias), `encode_observation` (chat-part shape).
+- [Graph/Node model](../adr/ADR-081226-69ee-graph-node-execution-model.md):
+  `Goal -> Graph -> Run -> NodeRun -> Attempt` is the only execution spine;
+  immutable Run snapshots own admitted policy/scope. No replacement GraphRun,
+  Goal store, scheduler, result-status authority, or delegation mechanism.
+- [ExecutionRuntime](../adr/ADR-081426-1f7c-execution-runtime-contract.md) owns
+  physical Attempt mechanics, not traversal, retries, authorization or routing.
+- [Capability/Provider/Binding/Invocation](../adr/ADR-081226-6b46-capability-provider-binding-invocation.md)
+  owns physical effects, permission ceilings and usage lineage. #55/#56 own the
+  shared effect cutover; #57 owns expected-effect **security** policy. This epic
+  consumes those contracts for execution quality, without new admission paths.
+- [ADR-037](../adr/ADR-037-observability-taxonomy.md) defines observability, not
+  the actionable/transitional/terminal lifecycle mapping or a new event bus.
+  [ADR-062](../adr/ADR-062-graph-execution-protocol.md) is historical executor
+  context; its GraphRun design cannot override the newer canonical decisions.
+- [ADR-101726-e4bb](../adr/ADR-101726-e4bb-verification-aware-execution-contracts.md)
+  already describes verification contracts but is **Proposed**, not Accepted.
+  S1 reviews and records the outstanding owner decisions; current code, heuristic
+  weights, model aliases and test thresholds are not automatic ratification.
+  Optional RSI/Turing must not become prerequisites.
 
-No second execution authority has been introduced. Goal -> Graph -> Run -> NodeRun ->
-Attempt remains the only lifecycle. The exit evidence from the epic body must each
-hold: mismatches halt/replan, result states are properly classified, escalation/routing
-baselines are recorded, permissions/budgets are preserved, and removing verification
-causes focused behavioral tests to fail.
+## Existing seams to extend, not rebuild
 
-## Slices (dependency order)
+All source paths below are under `packages/maistro-core/src/maistro/`:
 
-### Slice 1 — `expectation-supervision-and-halt` (P0)
+| Seam | Existing behavior observed in source | Slice owner |
+| --- | --- | --- |
+| `graph/verification/{expectations,taxonomy,escalation,routing,quality}.py` | Prediction queue, successful-result classification, bounded ladder decisions, modality encoding, structural summary score | S1–S5 |
+| `graph/durable_runs/authoritative_fold.py` (`fold_authoritative_frontier`) | Escalates quality shortfalls before checking accepted/paused visits; mismatch calls `_mark_failed` with `PlanPostStateMismatch` | S2/S4 |
+| `graph/durable_runs/executor.py` (`_supervision_context`) | Supplies per-visit supervision context to the durable path | S2/S4 |
+| `graph/nodes/llm_summarize.py` | Already reports quality and routes observations through governed completion with rung/input-scoped effect keys | S4/S5 |
+| `graph/nodes/agent_delegate_remote.py` | Existing delegation, pause/resume, taxonomy reporting and canonical Invocation/child-Run integration | S3/S6 |
+| `runs/model.py`, `runs/reconciliation.py` | Existing Run/Attempt statuses and human/system parking reconciliation | S2/S3/S6 |
 
-Wire the plan-queue supervision into the executor so that every node with a
-declared `expect_post_state` policy is supervised on completion, and a mismatch
-halts the Run and triggers replanning instead of routing the contradicted state
-onward.
+A completed physical Attempt is not necessarily an accepted logical effect or a
+satisfied Goal. A taxonomy label is not itself a lifecycle transition. In
+particular, do not add `MISMATCH_HALT` or `DELEGATED` statuses, auto-complete a Run
+because one result is TERMINAL, or auto-pause it because metadata says ACTIONABLE.
+Current mismatch behavior is `RunStatus.FAILED` with preserved completed physical
+evidence; any changed behavior requires S1's explicit canonical mapping.
 
-Scope:
+## Slice plan
 
-- integrate `PlanExpectationQueue` from the graph snapshot into the executor's
-  node-completion flow; expectations are declared per-node via
-  `policies["expect_post_state"]` and are part of the immutable GraphSnapshot
-  admitted with the Run;
-- on each node finish, call `queue.supervise(node_id, output=..., result_state=...)`
-  which returns an `ExpectationVerdict`; if `matched` is False, halt the Run
-  transition to a `MISMATCH_HALT` state and populate the replanning trigger;
-- the halt reason and `ExpectationVerdict` violations are durable evidence: they
-  carry the node_id, each violation's kind/path/expected/actual, and the plan
-  queue position so a downstream replanner can re-derive the contradicted claim;
-- existing nodes without a declared expectation consume nothing and execute
-  exactly as before (no supervision, no halt);
-- the executor never raises on mismatch — it returns a `HyperagentOutput` with
-  `success=False` and the `ExpectationViolation` evidence, matching the pattern
-  where all errors are captured in the output, never raised.
+Each implementation slice first reproduces its gap against reachable production
+behavior, preserves passing behavior, then makes only evidence-supported changes.
+The named adjacent tests are starting points, not proof of unexecuted criteria.
+Future test additions require an `inventory-delta:` note under
+`docs/testing/inventory-notes/`; this documentation-only lane adds no tests.
 
-Acceptance criteria:
+### S1 — `verification-contract-and-policy` (P1)
 
-- a node with a declared `expect_post_state` that mismatches its output/result-state
-  causes the Run to halt with `success=False` and an `ExpectationViolation` in
-  the output evidence — proven by a focused behavioral test;
-- a node without a declared expectation suffers no supervision and proceeds
-  normally — proven by a regression test on an existing DAG;
-- the halt reason and violation details are reproducible and carry node_id,
-  violation kind, and expected/actual values — proven by inspecting the
-  `HyperagentOutput` evidence;
-- removing the supervision code (or forcing an always-match contract) causes the
-  focused behavioral tests to fail, confirming the contract is essential.
+**Depends on:** none. **Scope:** resolve the epic's decision gate using the
+existing proposed ADR rather than inventing a competing contract. Record the
+predicted/observed representation, evidence/version identity, halt versus replan
+rules, lifecycle mapping (including unavailable/ambiguous results), trusted
+quality inputs, model/modality precedence, retry eligibility, cost/visit limits,
+and stop/exhaustion behavior. Explicitly distinguish node self-reporting from a
+host-owned verdict and expected-effect security policy owned by #57.
 
-Depends on: nothing (all substrate seams are landed in the current head).
+**Acceptance:**
 
-### Slice 2 — `result-state-taxonomy` (P0)
+- Owner-reviewed decision names each unresolved choice and maps it to existing
+  Run/NodeRun/Attempt, Invocation, pause/resume and event contracts. Record
+  approval through normal ADR governance; do not relabel Proposed as Accepted
+  merely because code exists.
+- Decision specifies no-expectation/no-ladder compatibility, invalid/missing
+  quality handling, non-retryable behavior, exhausted-budget outcomes and when
+  an unsatisfied prediction still stops advancement.
+- A contract-to-production/test matrix identifies which behavior already exists,
+  each measured gap, and its S2–S7 owner. No guessed numerical thresholds,
+  provider availability, new security authority or automatic replan loop.
 
-Ensure every successful `NodeResult` is classified exactly one of
-`ACTIONABLE`/`TRANSITIONAL`/`TERMINAL` via `classify_result_state`, with proper
-metadata override behavior and failure-returning None.
+### S2 — `expectation-supervision-and-halt` (P1)
 
-Scope:
+**Depends on:** S1. **Scope:** validate and, where evidence demands it, repair
+snapshot-derived prediction supervision in the authoritative fold. Preserve
+completed Attempt evidence; use the declared failure/replan policy rather than
+introducing lifecycle states. Cover mixed frontiers, prior-fold queue progress,
+restart and paused state-only checks; compare outputs only when available.
 
-- verify that `classify_result_state` returns `None` for failed results
-  (success=False or status="failed") — no post-state exists to classify;
-- verify that an explicit `result_state` metadata override on the NodeResult
-  wins; an unknown value raises `ValueError` so a typo in node code is a bug
-  to surface, not a silent degradation;
-- verify the contract order for classifying from metadata (no override):
-  human-gated pause (`paused_reason` in `HUMAN_PAUSE_REASONS`) → `ACTIONABLE`;
-  `goal_satisfied` truthy → `TERMINAL`; `requires_actor_action` truthy →
-  `ACTIONABLE`; everything else → `TRANSITIONAL`;
-- failures (success=False) always return `None` regardless of metadata — proven
-  by a unit test that a failed NodeResult never gets a state classification;
-- the three states are mutually exclusive and exhaustive for successful results:
-  every successful NodeResult maps to exactly one state — proven by a property-based
-  test over random metadata configs.
+**Acceptance:**
 
-Acceptance criteria:
+- A planted output/state mismatch through the selected durable execution path
+  prevents contradicted downstream work and persists its reason with prediction,
+  observed value, node and producing Run/NodeRun/Attempt/evidence identity.
+  Reloading the selected store reproduces the explanation and stop decision.
+- Matching and undeclared-expectation graphs continue normally; mixed failures
+  do not waive supervision of completed siblings. A paused result defers output
+  assertions until resumed completion, per S1.
+- Replacing supervision with an always-match result makes the planted-mismatch
+  behavioral test fail. Preserve the mutation command/result as exit evidence.
 
-- failed results never carry a `ResultState`; `classify_result_state` returns
-  `None` — proven by unit test;
-- an explicit override that is not one of the three enum values raises `ValueError`;
-- the contract-order classification from metadata produces exactly one state for
-  every combination of (pause, goal_satisfied, requires_actor_action);
-- the three states are never conflated: a result that is both pause+goal_satisfied
-  resolves to ACTIONABLE per the contract order — proven by test.
+**Adjacent tests:** `tests/graph/verification/test_expectations.py` and
+`tests/graph/durable_runs/test_verification_supervision.py` under maistro-core.
 
-Depends on: nothing (all substrate seams are landed in the current head).
+### S3 — `result-state-taxonomy` (P1)
 
-### Slice 3 — `quality-escalation-ladder` (P1)
+**Depends on:** S1. **Scope:** reconcile existing `classify_result_state` and
+node metadata with canonical result, Invocation and lifecycle semantics.
+Successful silent results currently default to TRANSITIONAL; failed NodeResults
+classify as `None`. Review explicit overrides, human versus system pauses,
+terminal claims, unavailable/uncertain outcomes and conflicting metadata against
+S1, without promoting those labels into independent execution authority.
 
-Wire the model escalation ladder per-node so that a completed visit whose
-self-reported quality misses the floor triggers escalation to the next rung,
-and ladder exhaustion gracefully stops advancement within the visit budget.
+**Acceptance:**
 
-Scope:
+- A table-driven matrix proves the approved precedence and invalid-input behavior
+  for failure, explicit override, pause, goal-satisfied and actor-action inputs.
+  Cover unavailable/ambiguous effect outcomes at the production adapter boundary,
+  not merely successful synthetic NodeResults.
+- Transitional/unavailable/terminal reports cannot masquerade as a completed
+  physical effect, bypass canonical reconciliation, or trigger unlimited retries.
+  Terminal node metadata cannot skip required successor work or close the Goal.
+- End-to-end tests assert both taxonomy evidence and actual persisted lifecycle
+  disposition; forcing always-success classification breaks negative cases.
 
-- integrate `ModelLadder` + `QualityGate` per-node via
-  `policies["escalation_ladder"]`; the ladder is declared on the Graph node and
-  rides the immutable GraphSnapshot, so every restart supervises the same ladder;
-- on each supervised visit completion, call `decide_escalation(ladder, current_model,
-  quality, gate)`; below-floor quality with a stronger rung available escalates
-  to the next model alias; exhausted ladder (no stronger rung) stops advancement
-  and the Run proceeds with the current model's output as-is;
-- the executor creates a fresh `NodeRun` for the re-visit with
-  `metadata["escalated_model"]` set to the next rung — the physical Attempt that
-  already ran is never rewritten; escalation is a new visit under a new NodeRun,
-  sharing the visit budget like a retry;
-- nodes without a declared escalation ladder operate in ambient mode: the cheapest
-  model from the node's config is used, and no quality gate blocks advancement;
-- quality is self-reported by the node via `metadata["quality"]` in [0.0, 1.0];
-  `summarize_quality` is the shipped deterministic heuristic for `llm.summarize`
-  nodes, but any node may self-report quality.
+**Adjacent tests:** `tests/graph/verification/test_taxonomy.py`, the durable
+supervision tests, and `tests/graph/nodes/test_agent_delegate_remote_verification.py`.
 
-Acceptance criteria:
+### S4 — `quality-escalation-ladder` (P2)
 
-- below-floor quality with a stronger rung available escalates to the next model;
-  proven by a behavioral test that records the `escalated_model` change;
-- exhausted ladder (best model already at floor) does NOT escalate; the Run
-  proceeds with the current model's output — proven by a test that the run
-  completes without error;
-- nodes without a declared ladder use the ambient model with no quality gate;
-  proven by a regression test on an existing graph;
-- quality below 0.0 or above 1.0 is rejected at declaration — proven by a pydantic
-  validation error.
+**Depends on:** S1, S2, S3. **Scope:** prove the already-wired quality ladder
+through real `llm.summarize` and governed completion. Preserve fresh
+NodeRun/Attempt visits, stable per-effect/rung keys, replay eligibility and
+Invocation-owned admission/usage; no router-local quota checker or retry loop.
+The current structural `summarize_quality` score is a heuristic, not task truth.
 
-Depends on: S1 (expectation-supervision-and-halt) — guardrails before persistence.
+**Acceptance:**
 
-### Slice 4 — `observation-routing` (P1)
+- Approved cheap-first policy demonstrably selects the initial rung; a quality
+  miss with eligible budget dispatches the next authorized rung. Persist each
+  actual call's Binding/Provider/Invocation, producing Attempt and usage evidence.
+- Exhausted ladder, visit budget, quota, non-retryable effects, unavailable
+  provider and malformed/missing/nonfinite quality each obey S1's bounded stop
+  policy; no unauthorized fallback or repeated ambiguous physical effect occurs.
+- Only the accepted visit is checked against its predicted final output; a
+  quality shortfall cannot waive an independent post-state mismatch. No ladder
+  leaves existing configured-model behavior unchanged. Restart/replay does not
+  re-bill or duplicate an already claimed effect.
 
-Ensure every tool result/observation is structurally classified as text or image
-and routed to the appropriate model alias with deterministic encoding that
-preserves content references.
+**Adjacent tests:** `tests/graph/verification/test_escalation.py`,
+`tests/graph/verification/test_quality.py`, durable supervision tests and
+`tests/graph/nodes/test_llm_summarize_verification.py`.
 
-Scope:
+### S5 — `observation-routing` (P2)
 
-- use `classify_observation` to deterministically classify every payload as
-  `ObservationModality.TEXT` or `ObservationModality.IMAGE`: IMAGE when the
-  payload is a mapping with `type: "image_url"`/`"input_image"`, a MIME-typed
-  key with `image/*`, an `inline_data` part, a `data:` URI starting
-  `data:image/`, or a content-parts list containing an image-bearing item;
-  everything else is TEXT — including payloads that say nothing about what they
-  are, because TEXT is the only safe assumption;
-- use `route_observation(payload, text_model=..., image_model=...)` to produce an
-  `ObservationRoute` with the modality and the chosen model alias;
-- use `encode_observation(payload, route)` to produce the chat-content part shape
-  the model accepts: text observations become `{"type": "text", "text": ...}`;
-  image observations become `{"type": "image_url", "image_url": {"url": ...}}` with
-  the payload's own reference (data URI or URL) carried verbatim;
-- encoding never invents content: a payload with neither text nor an image reference
-  encodes as an empty-text part, which the caller can see rather than silently
-  dropping the observation;
-- the three functions work deterministically: same payload → same modality → same
-  route → same encoding — proven by a property-based test suite.
+**Depends on:** S1, S3, S4 (shared model-selection precedence).
+**Scope:** validate existing text/image classification, routing and encoding at
+`llm.summarize` egress, not just helper return values. Preserve content references,
+ordering and admitted model capability/Binding ceilings.
 
-Acceptance criteria:
+**Acceptance:**
 
-- image payloads (MIME image, data: URI, inline_data, content-parts with image) are
-  classified IMAGE and routed to the image model alias — proven by unit tests;
-- text-only payloads (no MIME, no data: image, no image parts) are classified TEXT
-  and routed to the text model alias — proven by unit tests;
-- encoding preserves the original reference (data URI or URL) for image parts —
-  proven by inspecting the encoded output;
-- a payload with no image hint at all is TEXT, never silently dropped or assumed
-  image — proven by a test that the encoded output has `"type": "text"`.
+- Text, MIME/image mappings, data URIs, inline data, mixed content-parts and
+  unknown/empty payloads follow S1's explicit rules. Inspect the actual governed
+  completion request to prove encoding and the selected alias, including nested
+  image references and text-model overrides.
+- Missing or unauthorized vision routes refuse without physical dispatch;
+  images are neither silently dropped nor sent to a text-only model. Ladder
+  versus modality precedence respects both model capability and authorization.
+- Deterministic repeat/replay produces equivalent content and selection evidence;
+  forcing text-only routing makes image-path negative tests fail. No image
+  reference is invented, and protected content is not exposed in diagnostics.
 
-Depends on: nothing (all substrate seams are landed in the current head).
+**Adjacent tests:** `tests/graph/verification/test_routing.py` and
+`tests/graph/nodes/test_llm_summarize_verification.py`.
 
-### Slice 5 — `delegation-taxonomy-integration` (P2)
+### S6 — `delegation-taxonomy-integration` (P2)
 
-Ensure ACTIONABLE results (human pauses, actor-requested delegation) halt the
-run for actor response, while TRANSITIONAL/TERMINAL results allow graph
-progression; all within existing permission and budget contracts.
+**Depends on:** S1, S2, S3. **Scope:** consume the existing
+`agent.delegate_remote` handoff and shared human/system pause table. Reconcile
+actor-requested outcomes with S1 rather than treating every ACTIONABLE label as
+a new delegation, or a remote transport receipt as completion of a child Run.
+Security, tenancy, child-Run creation and external Invocation stay with their
+current owners. Do not rebuild A2A or bypass their admission contracts.
 
-Scope:
+**Acceptance:**
 
-- wire the result taxonomy (Slice 2) into the run lifecycle: when a node's
-  classified result state is `ACTIONABLE`, the Run transitions to a `DELEGATED`
-  state and halts progress until the actor responds; `TRANSITIONAL` allows the
-  graph to continue to subsequent nodes; `TERMINAL` marks the goal satisfied and
-  completes the Run;
-- ACTIONABLE results carry `requires_actor_action` metadata truthy or a human-
-  pause with reason in `HUMAN_PAUSE_REASONS`; the run halts and an actor-
-  delegation event is emitted per ADR-037 `agent.lifecycle` / `task.lifecycle`;
-- the delegation remains within existing permissions/budgets: the actor is
-  constrained to the node's declared authority, the Invocation is canonical
-  (producing Run/Attempt/evidence lineage preserved), and no new authority is
-  created — the delegation is a handoff, not a promotion;
-- TRANSITIONAL and TERMINAL results allow normal graph progression; a run that
-  always returns TERMINAL completes; a run that always returns ACTIONABLE stalls
-  until actor response — proven by behavioral tests;
-- removing the delegation integration (or forcing always-success/always-TERMINAL)
-  causes the focused behavioral tests to fail, confirming the contract is essential.
+- Approved actor-requested delegation uses the canonical Invocation/child-Run
+  path and preserves principal, Workspace/Project, parent Run/NodeRun/Attempt,
+  remote receipt and evidence lineage. Rejected, timed-out, failed and uncertain
+  outcomes retain their distinct approved dispositions.
+- Actual pause/answer/restart behavior follows existing reconciler semantics;
+  taxonomy evidence alone neither completes pending remote work nor strands
+  answered work. Repeated settlement does not double-dispatch or consume twice.
+- Over-authority, cross-Workspace, denied Binding and exhausted-budget attempts
+  refuse before dispatch. Removing verification or forcing success breaks the
+  corresponding behavioral tests. Domain evidence uses the existing event
+  authority and ADR-037 conventions, not a parallel delegation event bus.
 
-Acceptance criteria:
+**Adjacent tests:** `tests/graph/nodes/test_agent_delegate_remote_verification.py`
+and existing delegation/reconciliation suites selected after reproducing a gap.
 
-- an ACTIONABLE result halts the Run and emits a delegation event; proven by
-  behavioral test that the run stays in DELEGATED state until actor response;
-- a TRANSITIONAL result allows the graph to proceed to subsequent nodes; proven
-  by a test that subsequent nodes execute after an ACTIONABLE-preceding node;
-- a TERMINAL result completes the Run with success=True; proven by a regression
-  test on a goal-satisfied graph;
-- every delegation stays within the node's declared authority and preserves the
-  producing Run/Attempt/evidence lineage — proven by a negative test that an
-  over-authority delegation is refused.
+### S7 — `adaptive-routing-exit-evidence` (P2)
 
-Depends on: S2 (result-state-taxonomy) — the taxonomy must be wired before
-delegation decisions can be made; soft depends on S3 (quality-escalation-ladder)
-for quality-coordinated delegation.
+**Depends on:** S2, S3, S4, S5, S6. **Scope:** reproduce and qualify the existing
+benchmark rather than counting it as completed proof. Use
+`scripts/bench_m4i_adaptive_vs_fixed.py`,
+`tests/graph/verification/test_adaptive_vs_fixed_baseline.py` and
+`docs/benchmarks/m4i-adaptive-vs-fixed-baseline.{md,json}` as starting evidence.
 
-## Dependency graph
+**Acceptance:**
 
-```
-S1 expectation-supervision-and-halt ──→ S2 result-state-taxonomy ──────────┐
-                                   └──→ S3 quality-escalation-ladder ─┬─→ S5 delegation-taxonomy-integration
-                                                                │             └─→ (quality-coordinated delegation)
-                                   └──→ S4 observation-routing ────────────┘
-```
+- Adaptive escalation and text/image routing are compared with fixed routing on
+  identical versioned workloads and task-success criteria independent of the
+  heuristic being optimized. Record per-arm task success, total cost, latency
+  and failure cases, including every billed escalation visit and refusal.
+- Evidence names revision, workload/seed, declared models/thresholds, provider or
+  stub, measurement method and invocation lineage. Existing stub-derived costs
+  and modeled latency are labeled offline/modelled, not live-provider telemetry;
+  no unmeasured universal performance claim is made.
+- Include planted mismatch, unavailable/transitional/terminal outcomes, bounded
+  escalation, denied delegation and image failures. Persist mutation evidence:
+  disabling verification or forcing always-success makes focused tests fail.
+- Publish a five-row epic exit-evidence matrix with executed commands/artifacts
+  or explicit UNVERIFIED entries and owners. Any outstanding upstream #55/#56/
+  #57 dependency remains visible; benchmark helper success cannot close it.
 
-S1 is the hard prerequisite for S5 (guardrails before delegation decisions).
-S2 and S4 are independent of each other and of S1/S3. S3 soft-depends on S1.
-S5 depends on S2 (taxonomy must exist before delegation can be taxonomized) and
-soft-depends on S3 (quality coordination enhances but does not require escalation).
-S6 (epic closeout) reconciles all five slices' outcomes into the epic record.
+## Dependency and exit-evidence summary
+
+Dependency order: S1 -> {S2, S3}; {S2, S3} -> S4 -> S5;
+{S2, S3} -> S6; {S2, S3, S4, S5, S6} -> S7. S1 is also a direct
+prerequisite of S4–S6. S2/S3 may proceed in parallel after the contract decision;
+S6 need not wait for routing work. There is no unnamed or optional closeout slice.
+
+| Epic exit evidence | Accountable slices |
+| --- | --- |
+| Durable planted mismatch stops/replans under declared policy | S1, S2; S7 evidence |
+| No result/effect conflation or unbounded retry/escalation | S1, S3, S4, S6 |
+| Adaptive vs fixed success/cost/latency/failures, same workload | S4, S5, S7 |
+| Permission/budget/Invocation and Run/Attempt/evidence lineage | S4, S5, S6; upstream #55/#56/#57 |
+| Removing verification or forcing success fails behavioral tests | S2, S3, S5, S6, S7 |
+
+Seeding these slices does not grant their implementation readiness, satisfy the
+owner decision gate, or authorize epic/issue closure. This lane changes no product
+code, tests, ledgers, grants, ADR statuses or backlog ownership.
