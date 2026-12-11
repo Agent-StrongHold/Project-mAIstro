@@ -1,28 +1,28 @@
 [
     {
         "slug": "epic-13-d1-task-admission",
-        "title": "Task claim admission fence and ownership",
-        "p": "P0"
-    },
-    {
-        "slug": "epic-13-d2-attempt-execution",
-        "title": "Physical Attempt execution and retry/idempotency",
-        "p": "P0"
-    },
-    {
-        "slug": "epic-13-d3-run-terminalization",
-        "title": "NodeRun/Run terminalization and structural validity",
-        "p": "P1"
-    },
-    {
-        "slug": "epic-13-d4-graph-execution",
-        "title": "Durable Graph execution and GraphExecutionState",
+        "title": "Task and chat admission ownership proof",
         "p": "P1"
     },
     {
         "slug": "epic-13-d5-lease-fencing",
-        "title": "Execution lease and fencing semantics",
-        "p": "P2"
+        "title": "Attempt lease and stale-writer fencing proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d2-attempt-execution",
+        "title": "Physical execution, replay and cancellation proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d3-run-terminalization",
+        "title": "Terminal outcome and evidence integrity",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d4-graph-execution",
+        "title": "Durable Graph composition and historical fork proof",
+        "p": "P1"
     },
     {
         "slug": "epic-13-d6-schedule-authority",
@@ -31,7 +31,7 @@
     },
     {
         "slug": "epic-13-d7-delegation-hitl-child",
-        "title": "Delegation, HITL, and shared persistence child",
-        "p": "P2"
+        "title": "Scoped delegation and durable human waits",
+        "p": "P1"
     }
 ]
