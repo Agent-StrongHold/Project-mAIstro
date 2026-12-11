@@ -7,19 +7,27 @@ Machine-readable form: [epic-26-slices.json](epic-26-slices.json).
 
 ## Baseline snapshot (frozen)
 
-Verified 2026-12-11 against the dispatch snapshot (captured 2026-12-11T04:45Z)
-at develop base `3d56461f939f2225fee6dc7aa706404f3e75086b`.
+Verified 2026-12-11 against the dispatch snapshot (captured 2026-12-11T07:35:56Z)
+and re-executed at branch head `b7e9d39d3b81f3f96f865224ba408ec911456558`
+(develop base `7a040339a41f67c37b1de6dc64b48070a3dedc9d`; every file cited below
+is byte-identical between the two).
 
 - Epic #26 is open, `type:epic`, `priority:P2`, `milestone:M4`, areas memory and registry.
-  No sub-issues and no blocking dependencies. Its 195 comments are all harness
-  progress pings (no owner design discussion), and its timeline cross-references
-  only #450, #8 and PR #1742.
+  No sub-issues and no blocking dependencies. Its 199 comments are all
+  harness-generated (194 `maistro-progress` pings and 5 harness-posted attempt
+  retrospectives; no owner design discussion), and its timeline cross-references
+  come only from #450, #8, PR #1742 and this lane's own draft PR #2768. (The
+  dispatch also lists PRs #2694, #2730, #2737, #2738, #2748 and #2750: unrelated
+  develop merges that entered this branch through the develop sync; none
+  references #26.)
 - [PR #1742](https://github.com/Agent-StrongHold/Project-mAIstro/pull/1742)
   ("WIP: [EPIC M4-F] Corpus-aware architectural retrieval") was merged
-  2026-10-10T01:21:08Z. It added `maistro_registry/retrieval/` (`corpus.py`,
+  2026-10-10T01:21:08Z (44 files, +4827/−10). It added
+  `maistro_registry/retrieval/` (`corpus.py`,
   `terms.py`, `index.py`, `expand.py`, `search.py`, `quality.py`,
   `golden_queries.json`), the CLI subcommands `index` / `search` / `eval`, five
-  retrieval test files and the registry README section. The only later edit under
+  retrieval test files, the registry README section and its `auto-26-*` inventory
+  notes. The only later edit under
   `retrieval/` is a docstring rewording (#2288).
 - The M4 acceptance sweep
   [`verify-m4-8efdcfa5.md`](../testing/inventory-notes/verify-m4-8efdcfa5.md)
@@ -34,7 +42,7 @@ at develop base `3d56461f939f2225fee6dc7aa706404f3e75086b`.
 | G1 | No ratified contract — metric, target, inclusion rules, public seam, authority rule | 7 |
 | G2 | No-answer is not abstention — suite returns ranked list of status-labelled docs | 4 |
 | G3 | Authority is a status string, not a classification — half the corpus is non-active | 6 |
-| G4 | Corpus ingestion drifts and mis-extracts — two walks, fence-headings, title stream | 2,6 |
+| G4 | Corpus ingestion drifts and mis-extracts — two walks, fence-headings, title stream | 2, 3, 5, 6 |
 | G5 | Measurement is neither reproducible nor pinned — numbers drifted with corpus growth | 1,2 |
 | G6 | No in-document location — hit names the file, not the section | 3 |
 | G7 | No assembled epic-level evidence — each clause evidenced somewhere different | — |
@@ -55,9 +63,12 @@ unratified surface. Documentation only.
     golden set, plus no-answer fabricated-citation rate and false-abstention rate.
     Proposed target on the pinned corpus revision at k=10: MRR ≥ 0.95,
     recall@10 ≥ 0.95, nDCG@10 ≥ 0.92, fabricated-citation rate 0,
-    false-abstention rate 0 (measured 0.9583 / 0.9583 / 0.9268 at
-    `3d56461f939f`, fingerprint `6bb554510d7ba4a5`). Without this carve-out the
-    aggregate ceiling is 23/29 ≈ 0.79 and the floors are unattainable.
+    false-abstention rate 0 (measured 0.9583 / 0.9583 / 0.9268 over 24 golden
+    queries at `b7e9d39d3b`, fingerprint `6bb554510d7ba4a5`, 476 units). The
+    declared no-answer case scores 0 by construction (empty `relevant` mapping),
+    so under today's metric definitions the aggregate MRR/recall ceiling is
+    23/24 ≈ 0.958 — the measured value itself, ≈ 0.008 above the floor. Whether
+    a correct abstention counts as a hit is a metric decision for slice 3.
   - **Corpus inclusion rules**, one disposition per kind the epic names:
     ADR and spec registry records (in, via the registry walk); KNOWN-GAPS.md
     sections (in, as `known-gap` units, never governing); AC (in as in-spec
@@ -122,8 +133,8 @@ so it lands — and is measured — before anything is calibrated or pinned on t
 - [ ] A nested or non-prefixed registry record is retrievable by validated id;
       a declared non-record is not (negative test).
 - [ ] Structural test over the real corpus: every parsed heading lies outside a
-      fenced block. It fails against the current parser (54 documents have
-  code-comment "H1"s today).
+      fenced block. It fails against the current parser (54 documents carry
+      headings inside code fences today: 134 in all, 126 of them `#` comment lines).
 - [ ] A document whose validated title carries terms absent from its H1 has those
       terms in its title stream (fixture-built).
 - [ ] The corpus fingerprint is unchanged (it hashes path + version, not
@@ -161,9 +172,11 @@ ranked list a consumer could cite.
   `no relevant result (<reason>)`; an abstained query exits 0 — a truthful
   no-answer is a successful query, not an error.
 
-**Feasibility at this head**: the shipped no-answer probe's top hit covers 2 of 3
-kept terms (0.67) with normalized score 0.66; every answerable golden query is
-at ≥ 0.83 coverage and ≥ 1.77 normalized score. The separation exists today; one
+**Feasibility at this head** (re-measured at `b7e9d39d3b`): the shipped no-answer
+probe keeps `quantum`, `module`, `orchestrator` (`consciousness` is rejected by
+the corpus filter) and its top hit covers 2 of 3 kept terms (0.67) with
+normalized score 0.66; every answerable golden query is at ≥ 0.83 coverage
+(min 0.833) and ≥ 1.77 normalized score (min 1.768). The separation exists today; one
 negative example is not enough to trust it, hence the extra probes. Slice 2
 changes term streams, so the calibration is re-run on its output, not copied
 from these numbers.
@@ -210,7 +223,9 @@ result record, not a string a reader must interpret.
   no replacement and the same reason text #374 produces; nothing is guessed,
   and body "Superseded by" banners are never parsed (front matter is canonical,
   #387).
-- Render (`[Superseded → ADR-082126-f69c]`), `search --json`, `eval --json`,
+- `SearchResult.render()` (for example `[Superseded → ADR-082126-f69c]` for
+  ADR-046, whose validated `superseded-by` names that ADR), `search --json`,
+  `eval --json`,
   and an optional `--authority` filter that filters after ranking and keeps the
   audit trail.
 - An explicit non-overwrite test: after `build_index`, every indexed document
@@ -247,17 +262,20 @@ spec names the section that matched.
   best-matching region: the heading section holding the most weighted matched
   terms, the H1 for a title-only match. KNOWN-GAPS units keep their `section`
   anchors and gain a line span within the file.
-- `render --terms`, `search --json` and `eval --json` include the location.
+- `search --terms` (the `SearchResult.render()` line), `search --json` and
+  `eval --json` include the location.
 - Save/load round trip preserves it; documents without headings fall back to the
   matched line span, or `None` with a reason.
 
 **Acceptance criteria**:
 
-- [ ] For the linked-AC golden query the SPEC-256 hit reports a location whose
-      section text contains matched terms, and the heading-derived terms resolve
-      to the `### Pure-function claims verified by …` heading under `## Acceptance
-      criteria` — asserted by heading text and by the span lying inside that
-      section, never by a pinned line number.
+- [ ] For both golden queries whose relevant set names SPEC-256 (`task crash
+      recovery checkpoint replay`, `pure function claims verified by checkpoint
+      replay test`) the SPEC-256 hit reports a location whose section text
+      contains matched terms, and the heading-derived terms resolve to the
+      `### Pure-function claims verified by …` heading under `## Acceptance
+      criteria` (the next `##` is `Testing`) — asserted by heading text and by
+      the span lying inside that section, never by a pinned line number.
 - [ ] A title-only match locates to the H1; a body-only match to its nearest
       heading; a heading-less document reports the fallback.
 - [ ] Location survives `save_index` / `load_index`; an older saved index is
@@ -274,26 +292,29 @@ measurement of the final pipeline.
 
 **Scope**:
 
-- `eval --variant {baseline,no-term-filter,no-enrichment,static-expansion}`
-  with `--expansion-terms <file>`: all variants scored against one index build
-  of one corpus and printed side by side under one fingerprint. The static
-  expansion fixture lives in the tests, not in product data. This regenerates
-  the README comparison instead of transcribing it.
+- `eval` gains `--variant {baseline,no-term-filter,no-enrichment,static-expansion}`,
+  `--expansion-terms <file>` and `--min-ndcg` (today it has only `--golden`,
+  `--index`, `--min-mrr`, `--min-recall`, `--max-df-share` and `--json`, and the
+  README's four-row table was produced by hand-run flags): all variants scored
+  against one index build of one corpus and printed side by side under one
+  fingerprint. The static expansion fixture lives in the tests, not in product
+  data. This regenerates the README comparison instead of transcribing it.
 - **Pinned corpus revision.** A sidecar next to the golden set records the git
   revision, fingerprint and unit counts by kind (for example
   `golden_queries.corpus.json`). The regression gate evaluates on that revision;
   the live corpus is reported alongside for drift (fingerprint and metric delta)
   but is not tightly gated, because the recorded nDCG moved from 0.930 to 0.9268
   as the corpus grew from 432 to 476 units, and the only edit under `retrieval/`
-  since the merge is a docstring rewording (#2288). The saved index is ≈ 4.1 MB
-  and is not committed; CI rebuilds from `git archive <revision>` (already shown
-  to reproduce the byte-identical index) and fails loudly if the pinned revision
-  is not reachable — it never falls back to the live corpus.
+  since the merge is a docstring rewording (#2288). The saved index is 4,095,105
+  bytes (≈ 4.1 MB) and is not committed; CI rebuilds from
+  `git archive <revision> <paths>` (at `b7e9d39d3b` this reproduces the live
+  build byte for byte, sha256 `ca6f423fc3b97f65…`) and fails loudly if the pinned
+  revision is not reachable — it never falls back to the live corpus.
 - `report_to_dict` gains a `corpus` block (fingerprint, unit counts,
   revision when available) and a `timing` block (index build ms, mean per-query
   ms, expansion call count; expansion latency only when a gateway is configured,
-  otherwise `null` with a reason — replacing "not measured offline").
-- A step in the existing required `Registry CI` job runs `eval` on the pinned
+  otherwise `null` with a reason — replacing the README's "*not* measured offline").
+- A step in the existing `Registry CI` workflow job runs `eval` on the pinned
   corpus with the ratified floors (`--min-mrr`, `--min-recall`, `--min-ndcg`,
   plus the no-answer metrics) and uploads the JSON report as an artifact.
   Floors are reviewed constants; raising one is an explicit diff. No new
@@ -396,15 +417,20 @@ without a live acceptance contradiction, and evidence assembly must run last.
   product *memory* lane; only the term "BM25" is shared with this corpus seam.
 - A new Memory authority, a production search backend, or an agent-tool / HTTP /
   MCP consumer (follow-up issue after slice 1 ratifies the seam).
-- Governing-citation policy itself (#374, closed) and registry walk/identity
-  rules (#813/#814, closed): this epic consumes both.
+- Governing-citation policy itself (#374, closed) and the registry
+  proof/discovery/identity rules (#812–#814, the epic's source-contract line):
+  this epic consumes both.
 - Closing issue #26 or milestone tracker #8 — owner actions.
 
 ## Constraints every slice must respect
 
-- **Governed model egress.** Expansion stays on `execute_model_chat` (ADR-081226-6b46,
-  `quality/model-egress.json`). Outbound calls go through the central guard
-  (ADR-102); the DevSkim DS162092 suppression on the loopback example expires 2027-12-31.
+- **Governed model egress.** Expansion keeps calling `execute_model_chat` — "the
+  approved gateway call" (`retrieval/expand.py` module docstring) — so
+  `maistro_registry.retrieval.expand` never joins the frozen physical-model-HTTP
+  set in `quality/model-egress.json`; `scripts/check-model-egress.py` ratchets
+  both ways, so a new direct caller fails (#36, invariant 2). Outbound calls go
+  through the central guard (ADR-102); the DevSkim DS162092 suppression on the
+  loopback example (`cli.py:489`) expires 2027-12-31.
 - **No new external dependencies** (ADR-039): the baseline stays stdlib plus the
   package's existing pyyaml/pydantic/httpx.
 - **Gates that bit this lane before.** Reachability (`scripts/check-reachability.py`):
@@ -422,5 +448,5 @@ without a live acceptance contradiction, and evidence assembly must run last.
   block; `scripts/check-suite-inventory.py` must stay green.
 - **Authority boundaries.** Retrieval is a rebuildable projection: no scheduler,
   Goal store, event authority, Memory authority, production search backend, or new
-  `quality/*.json` ledger in ordinary PRs. It consumes `walk.py` (#813/#814) and
+  `quality/*.json` ledger in ordinary PRs. It consumes `walk.py` (#812–#814) and
   `citations.py` (#374); it does not redefine either.
