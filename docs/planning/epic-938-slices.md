@@ -10,8 +10,9 @@ milestone M9) into supervised slices. Machine-readable form:
 This is a **planning-only handoff**, not implementation or epic acceptance.
 The supplied dispatch snapshot (2026-12-11) covers #938, parent #937, and
 children #949/#950/#951. No GitHub re-fetch or mutation is needed. Both plan
-files already exist at starting HEAD `47fe63e702`; this revision preserves
-that decomposition and corrects it against code and fresh local checks.
+files already exist at this round's starting HEAD `38cb725893`; this revision
+preserves that decomposition and revalidates it after completing the preserved
+develop sync to the frozen base `358e845776`.
 
 Preserve `Goal → Graph → Run → NodeRun → Attempt` and the canonical
 `Capability → Provider → Binding → Invocation` authorization path. No slice
@@ -40,16 +41,24 @@ Host-side contract versioning / feature negotiation / deprecation policy lives
 in `packages/maistro-core/src/maistro/extensions/compat.py` per
 [ADR-100526-9c55](../adr/ADR-100526-9c55-extension-contract-versioning-and-deprecation-policy.md).
 
-### Fresh local evidence at starting HEAD
+### Fresh local evidence after develop sync
 
-These checks were rerun, not inherited from previous attempt claims:
+These checks were rerun at source HEAD `6f8c63d49f`, not inherited from previous
+attempt claims. Subsequent edits in this round are documentation/process
+metadata only. Logs are `local-*.log` in job directory
+`/home/dev/maistro/jobs/a5837ab52df240c190ae224776702250`:
 
 - `uv run pytest packages/maistro-ext-sdk/tests packages/maistro-ext-harness/tests -x -q` → **420 passed**.
 - `uv run pytest packages/maistro-core/tests/extensions/test_extension_contract_conformance.py packages/maistro-core/tests/extensions/test_extension_reference_execution.py packages/maistro-core/tests/extensions/test_compat.py -x -q` → **97 passed**. This exercises the production host through canonical Attempt execution and governed Invocation services using in-memory stores; it is not deployed-service proof.
 - `uv run python scripts/check-extension-imports.py` → `ok: 1 extension package(s) import only the public SDK`.
 - `uv run python scripts/check-reference-extension.py` → `ok: reference-greeter builds and tests in a clean environment`.
 - `uv run python scripts/check-extension-scaffold.py` → all **5** family templates and the reference extension pass; negative control refused.
-- `uv run ruff check .` and `uv run ruff format --check .` → pass (pre-existing invalid-noqa warnings; 7927 files formatted).
+- `uv run ruff check .` and `uv run ruff format --check .` → pass (**7930** files already formatted).
+- Source-only manifest probes reproduce both G5 disagreements below, confirm
+  all three contract literals are `1.0.0`, and confirm both validators reject
+  the unknown capability `host.kernel` (`local-manifest-probes.log`).
+- `uv run python scripts/check-doc-links.py` → **0 broken relative links**;
+  `uv run python scripts/check-backlog-consistency.py` → **167 items OK**.
 
 No driver `check-*.log` files exist in the supplied job directory; driver
 claims are therefore UNVERIFIED. `.github/workflows/release.yml` statically
