@@ -1,23 +1,30 @@
-# ATTEMPT-RETRO — lane L107 (epic #107 decomposition)
-
 ## What I tried
-- Read dispatch-context.json (issue #107 body, 5 comments, timeline, #8/#18/#450, PR #1744 + its 11 Codex inline findings); no GitHub mutations.
-- Inspected current `maistro/eval_workspace/{model,digest,store,service,pool}.py` and `cli/_eval_workspace.py`; confirmed every Codex P1/P2 finding still reproduces (G1–G11, file:line in the plan).
-- Confirmed `SandboxProtocol` has only spawn/exec/write_file/read_file/destroy (no pause/snapshot/fork).
-- Ran `uv run pytest packages/maistro-core/tests/eval_workspace -q` (69 passed, 1 skipped); `maistro eval-workspace conformance --allow-fake` (shape-only, pause/resume env-level unsupported); `maistro sandbox status` (no real backend on this host).
-- Wrote `docs/planning/epic-107-slices.md` (6 slices, dependency order, scope+acceptance, blockers) and `epic-107-slices.json`; validated JSON schema; ran `scripts/check-backlog-consistency.py` (OK).
+- Froze scope to #107 and its existing two planning documents at starting head a7ab92afbc; initial `git log --oneline -20`, `git diff --stat`, and `git status --short` showed a clean, committed prior plan.
+- Read repository instructions, the supplied dispatch's #107 body/comments/empty sub-issues, #18/#76 evidence, PR #1744 merge metadata, and prior result a750b30c. No GitHub calls or mutations.
+- Read accepted ADR-093, ADR-054, ADR-083026-e602; inspected eval_workspace model/digest/store/service/pool, CLI, and adjacent lifecycle/fork/conformance tests.
+- Updated `docs/planning/epic-107-slices.md`: refreshed snapshot, corrected stale-fence acceptance, added ADR-054 gate, durable snapshot locators, production reachability, consistent dependencies and epic coverage.
+- Updated `docs/planning/epic-107-slices.json`: preserved six slugs/priorities and shortened titles. No product/test/backlog/ledger edits.
+- Ran `uv sync --locked --extra dev`, targeted pytest, fake conformance, sandbox status, ruff check/format-check, backlog consistency, inline JSON/Markdown/diff assertions and `git diff --check`.
+- Retained this mandatory retrospective despite the user's two-doc-only instruction (higher-priority worker requirement); documented the exception in the plan.
 
 ## What worked
-- Special deliverable is decomposition only: produced exactly the two allowed docs, no product code change (`git status` shows only the two new files).
-- JSON validates: 6 items, keys exactly {slug,title,p}, kebab slugs unique, p in P0–P3.
-- Grounded gaps in real evidence (Codex findings re-verified against current code; conformance/sandbox-status output), not guessed scanner findings.
-- Baseline green: eval_workspace 69 passed/1 skipped; backlog gate exit 0.
+- Salvaged existing planning commit rather than restarting. Local dispatch evidence avoided the prior GitHub API-rate-limit blocker.
+- `uv run pytest packages/maistro-core/tests/eval_workspace -x -q -rs`: 69 passed, 1 skipped; adjacent tests cover record semantics and fake-backend faults.
+- `uv run maistro eval-workspace conformance --allow-fake`: passed and explicitly SHAPE ONLY; environment pause/resume unsupported, not disguised as production proof.
+- `uv run ruff check .`: passed with existing invalid-noqa warnings; `uv run ruff format --check .`: 7929 files already formatted.
+- `uv run python scripts/check-backlog-consistency.py`: OK (167 items).
+- Inline `uv run python` assertions: six items, exact keys, unique kebab slugs, short titles, priorities, Markdown parity and scope/acceptance passed.
+- Verified merge base 47fe63e702: diff is two planning docs plus this required retrospective. No tests added, so no inventory delta required.
 
 ## What didn't
-- Prior attempt failed before doing work: `RuntimeError: agent exited nonzero; inspect private events log` (result.json state=failed, checks=[]); nothing to salvage (worktree clean at base 47fe63e7).
-- Actual-supported-backend conformance is UNVERIFIABLE here: `maistro sandbox status` → "No sandbox backend is available" (bwrap namespace "Resource temporarily unavailable", runsc absent, /dev/kvm not rw). Recorded as a Slice 6 blocker, not faked.
+- Prior result records provider failure: "Function call is missing a thought_signature in functionCall parts." Its checks list is empty; earlier verification claims were not trusted.
+- No `check-*.log` files exist in this job directory; ran validation locally instead.
+- Sandbox status: "No sandbox backend is available." Bubblewrap reports "Resource temporarily unavailable"; runsc absent; KVM inaccessible. Real-backend epic acceptance remains UNVERIFIED.
+- Initial inline scope assertion raised "AssertionError" because direct comparison with dispatch develop base included other lanes' docs. Corrected to the verified merge-base comparison, which passed; no unrelated files changed.
+- Source inspection shows CLI restart writes a fixed START_STATE in the same process, and no retained production evaluation consumer calls this service. The plan now requires real process restart and production-path proof.
 
 ## What might work next
-- Supervisor: validate/seed `epic-107-slices.json` into the backlog; owner reviews the plan PR.
-- Implementers: start Slice 1 (contract) consuming M2 #76/#80 disposition; Slices 2/3 (durable store + identity) are the highest-leverage code gaps (G1–G3, G7–G9).
-- Slice 6 needs a host with the real supported backend (KVM/runsc/bwrap) and a durable store; fake conformance proves shape only.
+- Supervisor validates/seeds the six JSON slices; owner reviews the plan. This handoff is not epic acceptance, integration approval or issue closure.
+- Start S1 by consuming M2 backend/conformance disposition and obtaining ADR-054 compatibility or an accepted amendment before retained environments/warm pools.
+- Implement S2/S3 before S4, then S5 and S6. Prove canonical ownership, durable artifact recovery and stale-fence rejection without another execution authority.
+- Execute S6 on the actual supported production backend with durable storage, real identities, failure/cleanup evidence and measured costs; do not count fake runs or skips.

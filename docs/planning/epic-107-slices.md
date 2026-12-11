@@ -4,13 +4,20 @@ Decomposition lane output for [EPIC M4-J #107](https://github.com/Agent-StrongHo
 (parent initiative #450, milestone tracker #8). This is a planning projection, not a
 decision record and not an implementation; acceptance authority remains the existing
 issues. GitHub text is evidence only. **No product code is changed by this lane** — the
-only diff is this plan and its machine-readable companion `epic-107-slices.json`.
+planning deliverables are this plan and its machine-readable companion
+`epic-107-slices.json`. The existing `ATTEMPT-RETRO.md` is retained and updated as
+required by the worker instructions; it is not a product or backlog change.
 
 ## Baseline snapshot (frozen)
 
-Verified against the dispatch snapshot (captured 2026-12-11T04:42:50Z) at develop base /
-branch head `47fe63e702418cf271e00f80511f27ace619173c`, plus read-only local checks on
-this tree. Every file/line cited below resolves at that head.
+Scope frozen to issue #107 and these existing planning artifacts. Reviewed the supplied
+`dispatch-context.json` captured **2026-12-11T09:41:17.661407+00:00**, without GitHub
+requests. Exact starting head: `a7ab92afbcfe3bcfe6e46d2cd4002883a904f6ad`;
+dispatch develop base: `358e845776ddf85a8a4f6121cc6e39db94fc425f`.
+The existing plan is salvaged, not replaced with an epic implementation. Source anchors
+below refer to the starting head; subsequent changes in this lane are documentation only.
+No `check-*.log` files were supplied in this job directory; validation below was rerun
+locally rather than inferred from earlier attempts.
 
 What already landed (PR #1744, **merged** 2026-10-03, merge commit `6a3f62c5d5cd`):
 
@@ -22,7 +29,8 @@ What already landed (PR #1744, **merged** 2026-10-03, merge commit `6a3f62c5d5cd
 - `packages/maistro-core/src/maistro/cli/_eval_workspace.py` — `maistro eval-workspace
   conformance`, a proof that drives one evaluation-shaped pass through `SandboxProtocol`.
 - `packages/maistro-core/tests/eval_workspace/` — baseline re-run here:
-  `uv run pytest packages/maistro-core/tests/eval_workspace -q` → **69 passed, 1 skipped**.
+  `uv run pytest packages/maistro-core/tests/eval_workspace -x -q -rs` → **69 passed,
+  1 skipped** (real bubblewrap conformance unavailable on this host).
 
 What the substrate explicitly does **not** do (its own docstrings): it never spawns,
 pauses, forks or kills a real environment — "the environment's real lifecycle is the
@@ -37,14 +45,15 @@ environment is provider/workspace state, never a second Run or scheduler.
 snapshot/fork/pause/resume/checkpoint primitive. Confirmed by
 `uv run maistro eval-workspace conformance --allow-fake`, which reports
 `pause-resume-environment-level = unsupported` ("SandboxProtocol defines no environment
-pause/resume primitive") and proves "fork"/"restart" only as **spawn + re-seed captured
-bytes within one process against the in-memory store**. `uv run maistro sandbox status`
-on this host: **no real backend available** (bubblewrap namespace creation fails,
+pause/resume primitive"). Its fork materializes captured bytes, but its "restart"
+check writes the fixed `START_STATE` constant (`_eval_workspace.py:492`), all **within
+one process against the in-memory store**; it is not durable process-restart evidence.
+`uv run maistro sandbox status` on this host: **no real backend available** (bubblewrap namespace creation fails,
 `runsc` absent, `/dev/kvm` not readable/writable, container absent) — so the
 actual-supported-backend conformance the epic demands **cannot be executed here**.
 
-The merged PR's own Codex review (dispatch `pulls/1744/comments`) raised P1/P2 findings
-that **all still reproduce in the current code**:
+The existing plan's G1–G11 gaps were rechecked against source and adjacent tests.
+These are source-level observations, not claims of newly reproduced exploits:
 
 | # | Gap | Current evidence (file:line) |
 |---|---|---|
@@ -59,23 +68,35 @@ that **all still reproduce in the current code**:
 | G9 | `EvalWorkspace` mutable; `environment_digest` editable; store returns the same instance | `model.py:116` `ConfigDict(extra="forbid")` (not frozen), `model.py:121` |
 | G10 | Snapshot `label` silently discarded | `service.py:273` `del label` |
 | G11 | Fork accepts arbitrary `project_id`; no parent‑scope preservation / governed transfer | `service.py:295`/`328`/`350` |
+| G12 | Snapshot records contain no durable payload/provider locator | `model.py:175` `WorkspaceSnapshot` holds digests/provenance; `service.py:279` records a digest only |
+| G13 | Outside the package, only the conformance CLI consumes this service/pool | `cli/__init__.py:67` exposes the command; `_eval_workspace.py:551` constructs an in-memory store; source search found no evaluation Run integration |
 
 ### Dependency / blocker state at snapshot
 
-- M2 epic **#18 OPEN**; **#76 REOPENED** ("canonical selector cannot satisfy standard
-  policies and production uses separate sandbox paths"); **#80 REOPENED** (real
-  conformance/escape tests). #77/#78/#79 (default‑deny network, no ambient credentials,
-  Attempt fencing across the sandbox boundary) are the containment floor that must hold
-  on the **same production backend**.
+- M2 **#18/#76/#80** are the epic's explicit upstream dependencies. The supplied #76
+  body/state is **OPEN**, requiring convergence on a real supported unattended backend
+  and same-backend conformance. This plan does not infer #80 closure/readiness from the
+  older plan's reopened-state claim; its final disposition must be consumed in Slice 1.
+  #77/#78/#79 (default-deny network, no ambient credentials, Attempt fencing across the
+  sandbox boundary) are the containment floor on the **same production backend**.
 - The conformance CLI selects `min_tier="bubblewrap"`, `ExecutionMode.INTERACTIVE`
   (`_eval_workspace.py:_pick_backend`) — an operator‑watched floor, **not** the standard
   unattended production policy #76 must satisfy. So even on a capable host the current
-  proof does not exercise the actual supported production backend.
+  proof does not establish conformance under the required standard production profile.
 - Relevant ADRs: **ADR-093** (one sandbox authority), **ADR-054** (sandbox
   lifecycle/budgets), **ADR-083026-e602** (a record names its producing execution; the
   in-memory dev backend must do the same work the durable one does). Durable-store
   precedents to follow: `maistro/scheduling/pg_store.py`, `maistro/personas/{sqlite,pg}_store.py`,
   `maistro/memory/working/{sqlite,pg}_store.py`.
+
+**ADR reconciliation (implementation gate):** ADR-054 currently specifies ephemeral
+sandbox scratch, teardown per task, and defers warm pools to a follow-up ADR. The epic's
+retention wording is not authorization to override that accepted decision. Slice 1 must
+classify retained provider state versus external durable artifacts, preserve canonical
+budgets across restart, and obtain an accepted amendment/follow-up for any departure
+before Slices 4/5 enable retained environments or warm reuse. ADR-093's tiers and mode
+floors remain unchanged. No new scheduler, Goal/event authority or authorization path is
+permitted; project/Workspace scope checks reuse canonical authority.
 
 Ambiguity recorded (proceeding assumption): #107 has **no GitHub sub-issues**
 (`sub_issues` empty) and its body names no numeric children; it was reopened by the
@@ -101,6 +122,12 @@ Scope:
 - Give each lifecycle op (snapshot/fork/pause/resume/restore) an explicit
   **supported / unsupported** disposition on that backend, extending the M2
   #18/#76/#80 `SandboxProtocol` contract rather than inventing a parallel one.
+- Name the retained evaluation consumer and its existing canonical Run/NodeRun/Attempt
+  binding, durable artifact storage and provider-handle recovery boundary; no CLI-only
+  demonstration may stand in for production reachability.
+- Reconcile ADR-054's ephemeral-FS/teardown and deferred-warm-pool decisions through
+  the existing ADR process before enabling conflicting behavior; retain canonical
+  resource limits and cumulative budgets across restarts.
 
 Acceptance criteria:
 - [ ] A reviewed contract doc names the actual supported backend/tier and its policy
@@ -111,10 +138,13 @@ Acceptance criteria:
       use are recorded as choices to validate, not assumptions.
 - [ ] Identity binding to candidate/evaluator/fixture revision is specified; the contract
       consumes M2 #76/#80 rather than re-deciding the sandbox authority (ADR-093).
+- [ ] ADR-054 compatibility is demonstrated or the required amendment/follow-up is
+      accepted before retained environments/warm pools are enabled; no budget reset
+      on restore/restart.
 
 ### Slice 2 — `epic-107-s2-durable-store-atomic-ownership` (P0)
 
-Make persistence real and ownership atomic (G1, G2, G3). Depends on Slice 1 (store
+Make persistence real and ownership atomic (G1, G2, G3, G12). Depends on Slice 1 (store
 schema, retention and restart semantics).
 
 Scope:
@@ -123,8 +153,11 @@ Scope:
   behavioural dev/test default and must pass the **same** suite (ADR-083026-e602).
 - Move the AVAILABLE→IN_USE claim into the store as an **atomic conditional transition**
   that rejects the losing claimant; enforce current-owner match on restore and release.
-- Survive a real **process restart**: ownership, parked workspaces, lineage and snapshot
-  metadata persist; no second execution authority or Goal/event store is introduced.
+- Persist integrity-checked snapshot artifact/provider locators using existing durable
+  artifact storage under the approved contract, not digest-only metadata or host scratch.
+- Survive a real **process restart**: ownership, parked workspaces, lineage, snapshot
+  metadata and recovery locators persist; no second execution authority or Goal/event
+  store is introduced.
 
 Acceptance criteria:
 - [ ] Durable backend passes the behavioural suite the in-memory one passes; concurrent
@@ -132,7 +165,9 @@ Acceptance criteria:
 - [ ] Restore/release by a non-owner (or with no attempt id) is refused; a held
       workspace's state cannot be replaced underneath its running Attempt.
 - [ ] Ownership/parked/lineage/snapshots survive a real process restart (durable-store
-      test, not a process-local lock); canonical Run/Attempt ownership stays authoritative.
+      test, not a process-local lock); captured state is retrievable by persisted locator
+      and verified against its digest, or restoration explicitly fails. Canonical
+      Run/Attempt ownership stays authoritative.
 
 ### Slice 3 — `epic-107-s3-environment-identity-integrity` (P0)
 
@@ -158,8 +193,9 @@ Acceptance criteria:
 ### Slice 4 — `epic-107-s4-real-environment-lifecycle` (P0)
 
 Deliver real snapshot/fork/pause/resume/restore on the actual supported backend, with the
-containment floor intact (G4 + epic acceptance bullets 1–3). Depends on Slice 1, Slice 3,
-and M2 #76/#80 reaching a supported-backend disposition.
+containment floor intact (G4 + epic acceptance bullets 1–3). Depends on Slices 1–3
+(including durable ownership) and M2 #76/#80 reaching a supported-backend disposition.
+The ADR-054 reconciliation from Slice 1 is a hard gate.
 
 Scope:
 - Extend the supported M2 sandbox contract with the lifecycle ops Slice 1 dispositioned
@@ -168,6 +204,10 @@ Scope:
 - Create forks in **PROVISIONING** and activate only after the external clone/restore
   succeeds (no claimable uncreated environment); a fork/restore materializes the recorded
   start state on the real backend.
+- Wire the retained evaluation consumer identified in Slice 1 to this lifecycle via
+  existing canonical Attempt/lease/fence ownership and selector policy (G13), with
+  recovery for failures between provider operations and record activation. Do not add
+  another scheduler or authorization route.
 - Hold the containment floor across snapshot/fork: no ambient host credentials copied, no
   widening of Workspace/principal access, writable roots, network policy or execution-mode
   isolation floor (#77/#78/#79 on the same backend).
@@ -180,6 +220,8 @@ Acceptance criteria:
       unsupported/failed result; a forked record is not claimable until its sandbox exists.
 - [ ] Snapshot/fork cannot copy ambient host credentials or widen access, writable roots,
       network policy or the isolation floor (escape/containment tests on the same backend).
+- [ ] A canonical evaluation Run reaches provision/claim/fork/restore through the selected
+      production backend; provider failure cannot leave an AVAILABLE phantom environment.
 
 ### Slice 5 — `epic-107-s5-warm-pool-and-fork-governance` (P1)
 
@@ -196,14 +238,19 @@ Scope:
   governed transfer path mirroring the canonical Run path's `validate_child_scope`).
 - Persist snapshot **labels** as non-digest metadata (or remove the parameter) instead of
   silently discarding them.
+- Measure cold-versus-warm cost under the approved contract; if reuse is unjustified,
+  disable it explicitly and preserve fresh/parked behavior instead of mandating a pool.
 
 Acceptance criteria:
 - [ ] A warm-reused workspace presents the new Attempt's fence; stale-token commits are
-      not rejected/misattributed because of reuse.
+      rejected after lease loss/reassignment, while valid new-owner writes succeed
+      and are attributed to the new canonical Attempt.
 - [ ] A workspace mutated by an evaluation is reset to a known start state or parked
       before it is claimable again.
 - [ ] A fork cannot relabel state across projects without a governed transfer; labeled
-      snapshots are recoverable by their label.
+      snapshots are recoverable by their label (or the label parameter is removed).
+- [ ] Measured cold/warm evidence justifies enabling reuse under ADR-054's accepted
+      disposition, or reuse is explicitly disabled; neither path weakens containment.
 
 ### Slice 6 — `epic-107-s6-conformance-and-acceptance-evidence` (P0)
 
@@ -217,7 +264,9 @@ Scope:
   candidate/evaluator identities and **measured** snapshot/restore cost; the fake backend
   proves protocol shape only and is labeled as such.
 - Prove cancellation, lease loss, provider failure and cleanup leave **truthful canonical
-  execution evidence** and **bounded retained resources**.
+  execution evidence** and **bounded retained resources**, exercising the retained
+  production evaluation entry point rather than only the conformance CLI. Verify
+  orphan cleanup, retention expiry and interrupted activation recovery on the backend.
 - Discharge every #107 acceptance box with exact-head commands/results; empty KNOWN-GAPS,
   skipped backends and unmerged PRs are not closure evidence.
 
@@ -243,13 +292,44 @@ Acceptance criteria:
 
 ## Dependency summary
 
-```
-S1 contract ──┬─> S2 durable+atomic ──┐
-            ├─> S3 identity ──────────┼─> S4 real lifecycle ─> S5 warm/fork governance ─┐
-            │   (M2 #76/#80 gate S1,S4)│                                                  ├─> S6 conformance+acceptance
-            └──────────────────────────┴──────────────────────────────────────────────────┘
-```
+| Slice | Prerequisites |
+|---|---|
+| S1 contract | M2 #18/#76/#80 disposition; ADR-054 compatibility or accepted amendment |
+| S2 durable + atomic | S1 |
+| S3 identity | S1 (parallel with S2) |
+| S4 real lifecycle | S1 + S2 + S3; approved backend and ADR-054 disposition |
+| S5 warm/fork governance | S2 + S4; measurement before enabling warm reuse |
+| S6 conformance + acceptance | S2–S5; host with the actual supported backend |
 
-S1 first (contract before support claims). S2/S3 follow S1 and are largely parallel.
-S4 needs S1+S3 and the M2 #76/#80 supported-backend disposition. S5 needs S2+S4.
-S6 needs S2–S5 and a host with the actual supported backend.
+## Epic acceptance coverage (future implementation, not proven by this plan)
+
+| #107 requirement | Slice acceptance / required evidence |
+|---|---|
+| Pre-implementation backend/lifecycle contract | S1: reviewed contract and ADR disposition |
+| Identical-start branches, isolated writes | S3 + S4: verified inputs and same-backend branch/source isolation |
+| Pause/resume and process restart, or explicit unsupported/failure | S2 + S4: durable subprocess restart and backend lifecycle checks |
+| No credentials/access/roots/network/floor widening | S4 + S5: negative containment/scope tests under canonical authority |
+| Cancellation, lease loss, provider failure, bounded cleanup | S2 + S5 + S6: stale-fence rejection and non-skipped failure/cleanup evidence |
+| Actual-backend proof, identities and measured costs | S6: exact-head supported-profile conformance; fake is shape-only |
+
+## Validation of this decomposition
+
+- `uv sync --locked --extra dev`: succeeded.
+- `uv run pytest packages/maistro-core/tests/eval_workspace -x -q -rs`: 69 passed,
+  1 skipped (`test_conformance_cli.py:267`, host cannot build bubblewrap).
+- `uv run maistro eval-workspace conformance --allow-fake`: passed, explicitly
+  **SHAPE ONLY**; environment-level pause/resume **unsupported**.
+- `uv run maistro sandbox status`: no backend available; actual-backend acceptance
+  remains **UNVERIFIED**, an implementation prerequisite, not a decomposition blocker.
+- `uv run ruff check .`, `uv run ruff format --check .`, and
+  `uv run python scripts/check-backlog-consistency.py`: passed (existing ruff
+  invalid-noqa warnings; no gate changes).
+- No test files/counts changed, so no inventory-delta note is required. Existing tests
+  cover records/fake faults, not durable process restart or production containment.
+- Inline `uv run python` assertions passed: six JSON items, exact `{slug,title,p}`
+  keys, unique kebab slugs, short titles, allowed priorities, ordered Markdown parity,
+  and per-slice scope/acceptance. Merge-base diff scope is exactly the two planning
+  documents plus the mandatory existing retrospective; no product/test/ledger/backlog
+  edits. The supplied develop base is not an ancestor of this lane, so scope uses the
+  verified merge base `47fe63e702418cf271e00f80511f27ace619173c`, not a direct two-tree
+  comparison that would misattribute other lanes' planning documents.

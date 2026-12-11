@@ -1,8 +1,8 @@
 [
-  {"slug": "epic-107-s1-backend-lifecycle-contract", "title": "Settle supported M2 backend/profile and snapshot/fork/pause/resume/restore lifecycle contract", "p": "P0"},
-  {"slug": "epic-107-s2-durable-store-atomic-ownership", "title": "Durable eval-workspace store with atomic claim and ownership-enforced restore/restart", "p": "P0"},
-  {"slug": "epic-107-s3-environment-identity-integrity", "title": "Immutable environment digest, resolved image identity and verified fixture bytes", "p": "P0"},
-  {"slug": "epic-107-s4-real-environment-lifecycle", "title": "Real snapshot/fork/pause/resume/restore on the supported backend with containment floor intact", "p": "P0"},
-  {"slug": "epic-107-s5-warm-pool-and-fork-governance", "title": "Warm-pool fence rebind and reset-on-release plus fork project-scope and snapshot labels", "p": "P1"},
-  {"slug": "epic-107-s6-conformance-and-acceptance-evidence", "title": "Conformance on the actual supported backend and epic acceptance evidence at one exact head", "p": "P0"}
+  {"slug": "epic-107-s1-backend-lifecycle-contract", "title": "Define backend lifecycle contract and ADR compatibility", "p": "P0"},
+  {"slug": "epic-107-s2-durable-store-atomic-ownership", "title": "Persist workspace records with atomic Attempt ownership", "p": "P0"},
+  {"slug": "epic-107-s3-environment-identity-integrity", "title": "Verify immutable environment and fixture identity", "p": "P0"},
+  {"slug": "epic-107-s4-real-environment-lifecycle", "title": "Implement contained backend snapshot and fork lifecycle", "p": "P0"},
+  {"slug": "epic-107-s5-warm-pool-and-fork-governance", "title": "Govern warm reuse, fencing and fork scope", "p": "P1"},
+  {"slug": "epic-107-s6-conformance-and-acceptance-evidence", "title": "Prove supported-backend conformance and epic acceptance", "p": "P0"}
 ]
