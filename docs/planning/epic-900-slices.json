@@ -1,0 +1,9 @@
+[
+  {"slug": "routing-decision-telemetry-contract", "title": "Per-decision routing telemetry contract, routed to the routing/evaluation owner", "p": "P1"},
+  {"slug": "b3-production-eligibility-replay", "title": "Re-run outcome-learned routing with production tier eligibility applied (no new data needed)", "p": "P1"},
+  {"slug": "replay-corpus-availability", "title": "Build a recorded-Invocation/Outcome replay corpus and wire it into the routing evaluator", "p": "P1"},
+  {"slug": "cascade-criteria-904-signals", "title": "Score cascade escalation criteria against the merged uncertainty/calibration estimators", "p": "P1"},
+  {"slug": "corouting-estimator-maintenance-grounding", "title": "Upgrade co-routing fit and ground maintenance/portability in the shipped prompt library", "p": "P2"},
+  {"slug": "seam-widening-and-graduation-preconditions", "title": "Router seam-widening proposal plus measured speculative fan-out preconditions", "p": "P2"},
+  {"slug": "m8b-disposition-closeout", "title": "Re-verify leaf dispositions, contract guardrails, and the production-adoption handoff", "p": "P3"}
+]
