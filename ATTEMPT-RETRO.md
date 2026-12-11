@@ -1,28 +1,25 @@
 ## What I tried
-- Froze scope to issue #24 at dispatch snapshot head `47fe63e702418cf271e00f80511f27ace619173c`; no GitHub requests or runtime implementation.
-- Deliverables: `docs/planning/epic-24-slices.md`, `docs/planning/epic-24-slices.json`, plus this developer-required retrospective (exception to the user two-document diff limit).
-- Ran `git log --oneline -20`, `git diff --stat`, and `git status --short`: clean starting worktree, no prior edits to salvage.
-- Read repository instructions, accepted execution/containment/promotion ADRs, Proposed SPEC-282/SPEC-202, curriculum/comparison helpers, canonical Evolve adapter and adjacent tests.
-- Wrote six dependency-ordered P2 slices, retaining prior implementation and separating approved domain decisions from protected validation, canonical evidence, feedback isolation, governed promotion and paired evaluation.
-- Read supplied epic and comments; prior attempts stopped on provider errors, not demonstrated product defects.
+- Salvage round for issue #24 decomposition: prior attempt already committed the deliverable at HEAD `218767aeeb` (expected starting head); my job was to verify it, not redo it.
+- Inspected `git log/diff/status`: tree clean; diff vs merge-base `47fe63e` is exactly `docs/planning/epic-24-slices.md`, `docs/planning/epic-24-slices.json`, `ATTEMPT-RETRO.md` — no product code touched.
+- Job directory `/home/dev/maistro/jobs/a071a39dd9f049a6b424193505fa8d1a` contains NO `check-*.log` files and `manifest.json` has `checks: []`; ran all acceptance validation locally.
+- Validated JSON contract by script: 6 items (3-10 ok), exact keys `{slug,title,p}`, kebab slugs, valid `P2` priorities, unique slugs.
+- Validated MD/JSON parity by script: 6 `### N. slug` headings (3-7 ok), order == JSON order, all titles/slugs present; dependency chain `1->2->3->4->5->6` with per-slice Scope/Acceptance/Depends on.
+- Cross-checked all 5 epic #24 exit-evidence bullets (from dispatch snapshot body) against slices; verified all 13 referenced code/test paths + 5 ADR/SPEC files exist; spot-checked claims at `curriculum.py:126-164` (proposer verifier + `reference_solution`), `run_refs: tuple[str, ...] = ()`, `test_curriculum.py:231` (`test_answer_leaking_draft_admits_and_is_recorded`), `:512-523` (empty run refs "honest empty fact").
+- Ran: `uv run ruff check .` (pass), `uv run ruff format --check .` (7929 files), `uv run python scripts/check-doc-links.py` (3975 files, 0 broken), `uv run pytest` on `test_curriculum.py test_lane_comparison.py test_promotion_governance.py test_promotion_contract.py` (92 passed).
+- Rewrote this retro for the validation round; prior round's retro remains in git history at `218767aeeb`.
 
 ## What worked
-- Dispatch snapshot contains the epic's five exit criteria and unresolved domain/validator/budget decisions; offline planning avoids the prior GitHub rate-limit blocker.
-- Frozen native sub-issue relation is empty; #8/#21/#450 describe dependencies, not children. No `check-*.log` files exist in the supplied job directory.
-- SPEC-282 already describes experimental gates and comparison helpers, but explicitly permits leaking drafts and empty canonical run references; the plan builds on this rather than duplicating it.
-- `uv run ruff check .` and `uv run ruff format --check .` passed (7,929 formatted files); existing malformed-noqa warnings were not edited.
-- Focused `uv run pytest` over Evolve curriculum, comparison, fitness, harness and promotion-governance tests: 111 passed.
-- `uv run python scripts/check-doc-links.py`: 3,974 Markdown files, zero broken links; `git diff --check` passed.
-- `uv run pytest packages/maistro-core/tests/governance/test_promotion_contract.py -x -q`: 32 passed (143 existing focused tests total).
-- Inline `uv run python` validation passed: six exact-key JSON items, unique kebab slugs/valid priorities, Markdown title/order/scope/acceptance/dependency parity, source paths, only two planning docs plus this retrospective, and exact four retrospective sections under 60 lines. No test additions require an inventory delta.
+- Prior attempt's deliverable was already committed and structurally valid; zero rework needed — verification confirmed it end-to-end.
+- `manifest.json` `surfaces` explicitly lists all three files (`ATTEMPT-RETRO.md` + the two planning docs), resolving the prior round's "two-vs-three files" instruction conflict: the harness mandates the retro and the supervisor expects it.
+- Snapshot-based offline verification avoided the GitHub rate-limit failures that killed earlier attempts (`429 rate_limit_exceeded` in prior `result.json`).
+- Every factual claim in `epic-24-slices.md`'s evidence table traced to reachable code/tests; focused pytest (92 passed) confirms the described baseline behavior is real.
 
 ## What didn't
-- First dispatch extraction hit `AttributeError: 'NoneType' object has no attribute 'get'` on the absent parent relation; corrected null handling on the next read.
-- An initially guessed ADR filename returned `ENOENT: no such file or directory`; resolved the actual ADR-088 filename by file discovery. An overbroad discovery traversed sibling directory names; subsequent reads stayed in the assigned worktree/supplied job evidence.
-- Searches of nonexistent `packages/hive-conductor/src` and Evolve `cli.py` reported `No such file or directory`; corrected to discovered backend adapter paths. These are inspection errors, not product gate failures.
-- User requires exactly two changed documents; developer instructions require this third committed retrospective. That scope exception requires supervisor reconciliation; no product, test, ledger or grant changes were made.
+- No failures this round. Note: no driver `check-*.log` files existed, so "deterministic checks executed by your driver" was not evidenced — substituted with local execution of every relevant gate.
+- `state.json` still says `"state": "running"` for this job's pid; driver bookkeeping, not a tree problem.
 
 ## What might work next
-- Schema/scope validation is complete; commit the three documentation files. Supervisor must reconcile the mandatory retrospective exception before seeding (strict user two-file acceptance is not met).
-- Obtain owner approval of slice 1 and prove Gate A prerequisites before runtime work; production epic acceptance remains future work, not established by the 143 existing focused tests.
-- Checked: 1 epic; decomposition done: 1; skipped: 0 assigned items; validation failures: 0; unresolved instruction conflict: 1; next: supervisor review/seeding, then slice 1.
+- Supervisor: validate `epic-24-slices.json` schema (6 items, all P2) and seed the six slices into the backlog; owner reviews slice 1 (domain-contract ADR) before any runtime work.
+- Slices 2-6 depend on M4-A Gate A (#450/#21/#116) and canonical execution/isolation substrate readiness — prove prerequisites at implementation admission, per the plan.
+- No further local work pending: tree is clean after this commit; no push (prohibited).
+- Checked: 1 epic; decomposition verified: 1; skipped: 0; validation failures: 0; next: supervisor seeding + owner review.
