@@ -1,0 +1,9 @@
+[
+  {"slug": "unify-backlog-work-source", "title": "Unify the Conductor backlog onto one backend-independent canonical work-source service", "p": "P0"},
+  {"slug": "workspace-backlog-pg-durability", "title": "PostgreSQL stores for Workspace backlog items, claims, history and campaigns with restart durability", "p": "P0"},
+  {"slug": "conductor-claim-lease-surface", "title": "Expose atomic claim/lease semantics and claimant state through the Conductor surface", "p": "P1"},
+  {"slug": "campaign-controls-and-selection", "title": "Campaign records, eligibility policy and auditable value-based selection through Conductor", "p": "P1"},
+  {"slug": "closure-evidence-history-ui", "title": "Inspect full backlog history, provenance and evidence-driven closure in Conductor", "p": "P1"},
+  {"slug": "backlog-authority-cutover", "title": "Perform the explicit, recorded and reversible BACKLOG.md-to-DB authority cutover", "p": "P1"},
+  {"slug": "m3c-epic-certification", "title": "Certify M3-C exit conditions end-to-end including Workspace Agent consumption and the M5 contract", "p": "P2"}
+]
