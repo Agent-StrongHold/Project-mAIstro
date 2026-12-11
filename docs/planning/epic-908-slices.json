@@ -1,8 +1,8 @@
 [
-  {"slug": "self-write-guardrail-invariants", "title": "Land ADR-070426-9f47 self-write guardrail invariants as executed checks", "p": "P1"},
-  {"slug": "capability-profile-experiment", "title": "Per-(agent, capability, intent_class) empirical profile experiment vs no-profile baseline", "p": "P1"},
-  {"slug": "self-facts-dynamics-separation", "title": "Self-fact decay/contradiction dynamics reuse and store-identity separation decision", "p": "P2"},
-  {"slug": "self-model-calibration-reuse", "title": "Calibrate capability confidence on realized Run outcomes via the shared M8-E harness", "p": "P2"},
-  {"slug": "strategy-preference-governed", "title": "Persistent Graph/strategy preferences riding governed promotion only", "p": "P2"},
-  {"slug": "epic-disposition-closeout", "title": "Record GRADUATE/INCUBATE/REJECT/WATCH per leaf and route production adoption", "p": "P3"}
+  {"slug": "self-write-guardrail-invariants", "title": "Evaluate self-write policy and guardrail gaps", "p": "P1"},
+  {"slug": "capability-profile-experiment", "title": "Test capability estimates and recurring failure patterns", "p": "P1"},
+  {"slug": "self-facts-dynamics-separation", "title": "Test self-fact dynamics and memory separation", "p": "P2"},
+  {"slug": "self-model-calibration-reuse", "title": "Calibrate capability confidence using M8-E", "p": "P2"},
+  {"slug": "strategy-preference-governed", "title": "Evaluate governed Graph strategy preferences", "p": "P2"},
+  {"slug": "epic-disposition-closeout", "title": "Reconcile eight dispositions and adoption ownership", "p": "P3"}
 ]
