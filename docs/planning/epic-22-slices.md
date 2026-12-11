@@ -7,20 +7,28 @@ text is evidence only.
 
 ## Baseline snapshot (frozen)
 
-Verified 2026-12-11 against the dispatch snapshot (captured 2026-12-11T04:27Z) at
-develop base `47fe63e702418cf271e00f80511f27ace619173c` (equal to the lane head; no
-product code changed in this lane). Every path cited below resolves on this tree, and
-each "executed" line names the command that produced it.
+Revision 2 — re-verified 2026-12-11 against the dispatch snapshot (captured
+2026-12-11T11:30Z) after merging develop base `d24d159c8b538045d65f2adc2f458005594d4147`
+into the lane branch (first verified at `47fe63e702` from the 04:27Z snapshot). Between
+the two bases develop changed only sibling `docs/planning/*` files and
+`ATTEMPT-RETRO.md` (`git diff --stat 47fe63e702 d24d159c8b -- packages/ scripts/ .github/
+alembic/ docs/adr docs/specs` is empty), so every product-code fact and `path:line`
+below was re-executed and re-read on the merged tree, not carried over. Every path
+cited resolves on this tree, and each "executed" line names the command that produced it.
 
 Direct children of #22 and their state at snapshot:
 
 | Child | State | Landed as | Note |
 |---|---|---|---|
-| #117 M4-B1 Memory → Learning → Validated → Repertoire | CLOSED | PR #1754 | [ADR-103](../adr/ADR-103-knowledge-stage-ladder.md), [SPEC-100426-b103](../specs/SPEC-100426-b103-knowledge-stage-ladder.md) Accepted |
-| #118 M4-B2 independent Gauntlet | CLOSED | PR #1755 | library seam (`gauntlet.py`) + 55 tests; no production evaluator, no wiring |
-| #119 M4-B3 applicability/confidence/provenance/epistemic type | CLOSED | PR #1756 | migrations 053/054/058; closed 2026-10-25 as already-integrated |
-| #120 M4-B4 contradiction/reinforcement/decay/supersession/consolidation | CLOSED | PR #1751 | [SPEC-283](../specs/SPEC-283-learning-lifecycle.md) Accepted; in-memory ledger only |
-| #121 M4-B5 failure knowledge / anti-patterns | CLOSED | PR #1753 | `capture_anti_patterns` + `mark_anti_pattern` |
+| #117 M4-B1 Memory → Learning → Validated → Repertoire | CLOSED | PR #1754 (`a586560170`) | [ADR-103](../adr/ADR-103-knowledge-stage-ladder.md), [SPEC-100426-b103](../specs/SPEC-100426-b103-knowledge-stage-ladder.md) Accepted |
+| #118 M4-B2 independent Gauntlet | CLOSED | PR #1755 (`b6c50ef990`) | library seam (`gauntlet.py`) + 55 tests (`pytest --collect-only`); no production evaluator, no wiring |
+| #119 M4-B3 applicability/confidence/provenance/epistemic type | CLOSED | PR #1756 (`cd5618223c`) | migrations 053/054/058; closed 2026-10-25 as already-integrated |
+| #120 M4-B4 contradiction/reinforcement/decay/supersession/consolidation | CLOSED | PR #1751 (`829de3dac5`) | [SPEC-283](../specs/SPEC-283-learning-lifecycle.md) Accepted; in-memory ledger only |
+| #121 M4-B5 failure knowledge / anti-patterns | CLOSED | PR #1753 (`35f2e0158a`) | `capture_anti_patterns` + `mark_anti_pattern` |
+
+PR numbers and merge commits are read from the repository, not the issue threads:
+`git log origin/develop --oneline --grep='(#1755)'` (each merge subject carries its
+M4-Bx title).
 
 The tracker was reopened on 2026-10-24 because a child was still open; all five
 direct children are closed at snapshot. What remains is not child scope — it is the
@@ -54,6 +62,15 @@ grants execution authority*).
 | `DurableHybridLearningStore` | **False** | True | True |
 | `HybridLearningStore` (embeddings; not container-wired) | **False** | **False** | **False** |
 
+Citation key for short file names used below: `store.py`, `lifecycle.py`, `gauntlet.py`,
+`promoter.py` = `packages/maistro-core/src/maistro/memory/learnings/`; `base.py`, `factory.py`,
+`context_builder.py` = `packages/maistro-core/src/maistro/agents/`; `container.py` =
+`packages/maistro-core/src/maistro/container.py`; `exposure.py` =
+`packages/maistro-core/src/maistro/memory/exposure.py`; `promotion.py` =
+`packages/maistro-core/src/maistro/governance/promotion.py`; `pg_learnings.py` /
+`sqlite_learnings.py` = `packages/maistro-core/src/maistro/persistence/`; `test_gauntlet.py`
+/ `test_stage_grants_no_authority.py` = `packages/maistro-core/tests/memory/learnings/`.
+
 ### Landed but not reachable on any shipped composition (findings)
 
 1. **No promoter is ever constructed.** `LearningPromoter` is defined at
@@ -75,7 +92,8 @@ grants execution authority*).
    trial work returns a constant and whose success is asserted, not measured.
 3. **The #120 lifecycle is in-memory only.** `get`/`reinforce`/`contradict`/
    `supersede`/`apply_decay`/`consolidate` exist only on `InMemoryLearningStore`
-   (`store.py:423-540`); PG, SQLite and the durable hybrid do not satisfy
+   (`get` at `store.py:402`, the rest at `store.py:423-540`); PG, SQLite and the durable
+   hybrid do not satisfy
    `LearningLifecycleStore` (table above). The evidence/revision/conflict/
    consolidation ledger is `InMemoryLearningLifecycle` (`lifecycle.py:433`), never
    constructed outside tests, and SPEC-283 lists its durable twins and engine wiring
@@ -85,7 +103,7 @@ grants execution authority*).
    (`store.py:189`, `pg_learnings.py:524`, `sqlite_learnings.py:426`); nothing reads
    `applicability`/`works_when`/`avoid_in` when selecting. The prompt renderer emits
    only `lr.learning` and an RCA prefix (`packages/maistro-core/src/maistro/agents/
-   context_builder.py:86-92`), so an `ANTI_PATTERN` row would be injected as advice.
+   context_builder.py:88-95`), so an `ANTI_PATTERN` row would be injected as advice.
 5. **Two doors into `status='promoted'`.** `check_auto_promotions` flips status on
    the evidence verdict alone, with no stage move and no validation provenance
    (`store.py:276-306`; PG at `pg_learnings.py:680-714`); `promote_learning` is the
@@ -128,8 +146,10 @@ Make the persisted applicability and epistemic contract effective at the only pl
 a learning reaches a Run: prompt assembly.
 
 Scope:
-- Pass the execution context `ContextBuilder.build` already holds (`identity.tools`,
-  the classified task type, scope axes) into learning selection, and enforce
+- Pass the execution context the agent already holds at the `ContextBuilder.build`
+  call (`base.py:748-751`: `identity.tools`, the `org_id`/`team_id`/`user_id`/
+  `project_id` scope axes, plus the `classified_task_type` `_handle_traced` receives
+  at `base.py:390` but does not pass through today) into learning selection, and enforce
   `applicability` and `avoid_in` in `find_relevant`/`get_promoted` on every backend
   through **one shared predicate** (the way `promotion_blockers` and
   `matches_learning_scope` keep the three stores from drifting).
@@ -248,9 +268,14 @@ Scope:
   reconciles ADR-103's "unchanged and unclaimed" note with ADR-100126-8c2d's
   "callers must opt into validation".
 - **ADR-057 principal.** `check_and_promote` runs on the agent turn
-  (`base.py:511`), but `promote_learning` defaults to `Actor.AGENT`
-  (`store.py:342`), which under `SYSTEM_MANAGED` raises `MemoryWriteDenied`
-  (`exposure.py:76-86`); the promoter guards only `gauntlet.evaluate`
+  (`base.py:511`), but `promote_learning` defaults to `authority: Actor.AGENT`
+  (`store.py:318`; the promoter's `_promote_validated` call at `promoter.py:184-192`
+  passes no authority) and the gate at `store.py:342-344` under `SYSTEM_MANAGED`
+  raises `MemoryWriteDenied` (`exposure.py:76-86`) — executed: on
+  `InMemoryLearningStore(exposure_mode=SYSTEM_MANAGED)` with a seeded promotable
+  row, both default-actor calls (`promote_learning`, `check_auto_promotions`) raise
+  `MemoryWriteDenied` and the row stays `active`/`memory`; the promoter guards only
+  `gauntlet.evaluate`
   (`promoter.py:158-166`), so a denial would escape `_handle_traced` and be turned
   by `handle()`'s catch-all (`base.py:333-349`) into an error response for a turn whose
   Run was already persisted. Decide the promotion principal — the independent

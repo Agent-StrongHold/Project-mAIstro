@@ -1,31 +1,27 @@
-# Attempt retrospective — lane L22 / job 27ec0b0d02de4ae79679a34b9fd99215 (epic #22 decomposition)
+# ATTEMPT RETRO — lane L22 / job f7933f27 (epic #22 decomposition, revision-2 re-verify round)
 
 ## What I tried
-- Read the dispatch snapshot (`dispatch-context.json`: epic #22, comments, timeline, children #117-#121, PR #1743, milestone #8, initiative #450) and the repo's slice-doc conventions (`docs/planning/epic-15-slices.*`, `epic-948-slices.*`, `epic-946-slices.json`).
-- Read the landed M4-B code at head `47fe63e702`: `memory/learnings/{store,lifecycle,gauntlet,promoter,evidence,approval}.py`, `persistence/{pg,sqlite}_learnings.py`, `agents/base.py`, `agents/context_builder.py`, `container.py`, `memory/exposure.py`, `governance/promotion.py`, plus ADR-103, ADR-100126-8c2d, ADR-100126-a9c4, SPEC-283.
-- Traced production reachability with whole-package greps (`LearningPromoter`, `learning_promoter`, `LearningEvaluator`, `InMemoryLearningLifecycle`, `effectiveness`, promotion entry points) across `packages/*/src`, server and Hive backend.
-- Executed: `uv run pytest packages/maistro-core/tests/memory/learnings ... -q` (358 passed); a `issubclass` protocol-membership script over the five store classes; a script reproducing two in-memory store defects (dedup overwriting a VALIDATED row; supersede at capacity).
-- Wrote `docs/planning/epic-22-slices.md` (7 slices, dependency order) and `docs/planning/epic-22-slices.json` (7 items).
-- Validated: shape/order/dependency script over both files; cited `path:line` resolution script; `scripts/check-doc-links.py`; `uv run ruff check .`; `uv run ruff format --check .`; `scripts/check-backlog-consistency.py`.
-- No product code, test, ledger or backlog file was touched.
+- Salvaged the committed revision-1 decomposition at `6ad564feb3` (`docs/planning/epic-22-slices.{md,json}`, clean tree) instead of rewriting it.
+- Merged the declared develop base `d24d159c8b` into the branch. Add/add conflict on `ATTEMPT-RETRO.md` (develop carried the L948 lane's retro) resolved to this lane's version with `git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md` — no checkout/restore/clean; merge commit `5275d67d17`.
+- Proved product-code identity between the MD's first base and the synced head: `git diff --stat 47fe63e702 HEAD -- packages/ scripts/ .github/ alembic/ docs/adr docs/specs` is empty (develop changed only sibling `docs/planning/*` + `ATTEMPT-RETRO.md`).
+- Re-executed, rather than trusted, every "executed" claim in the MD: `uv run pytest packages/maistro-core/tests/memory/learnings <5 persistence learning suites> -q`; `issubclass` membership table over the five stores; the finding-6 defect script; a `SYSTEM_MANAGED` denial script; `pytest --collect-only` on `test_gauntlet.py`.
+- Re-read all 15 full-path and 30 short `path:line` cites against the tree (`sed`/`awk` line dumps + an in-range checker), fixed 4 imprecisions, added a citation key, and re-derived the PR↔child mapping from `git log origin/develop --grep`.
+- Gates with CI arguments: `scripts/check-doc-links.py`, `scripts/check-backlog-consistency.py`, `scripts/check-adr-index.py`, `uv run ruff check .`, `uv run ruff format --check .`, JSON contract script.
 
 ## What worked
-- Baseline green: `358 passed, 1 warning in 5.73s` for the learnings + learning persistence suites.
-- Protocol membership proved the gap: `PgLearningStore`, `SqliteLearningStore`, `DurableHybridLearningStore`, `HybridLearningStore` -> `LearningLifecycleStore` **False**; only `InMemoryLearningStore` True.
-- Reachability greps: zero non-test constructions of `LearningPromoter` / `InMemoryLearningLifecycle`; zero `LearningEvaluator` implementers; `learning_promoter` appears only at `agents/base.py:247,270,510,511,623,631` and `agents/factory.py:604,639` (never injected by `container.py:3527`).
-- Defect reproduction output: `after dedup overwrite: validated | text: 'totally different claim B' | validated_by: gauntlet-x` and `supersede at capacity: old row readable: False`.
-- Gates: doc-links `broken relative links: 0` (3973 files); ruff `All checks passed!`; format `7928 files already formatted`; backlog `OK: 167 backlog items parse`.
-- Deliverable validation: `slices: 7 | priorities: ['P1','P1','P1','P0','P1','P1','P2']`, `RESULT: OK`.
+- `358 passed, 1 warning in 2.02s`; membership table reproduced exactly (only `InMemoryLearningStore` is a `LearningLifecycleStore`; `HybridLearningStore` matches none).
+- Defects reproduced: `stage=validated | text='totally different claim B' | validated_by='gauntlet-x'` after dedup; `supersede at capacity: old row readable: False`.
+- New executed evidence: under `SYSTEM_MANAGED`, `promote_learning` and `check_auto_promotions` with the default actor both raise `MemoryWriteDenied`; row stays `active`/`memory`.
+- Gates: doc-links `broken relative links: 0` (3977 files); backlog `OK: 167 backlog items parse`; adr-index OK; ruff `All checks passed!` / `7932 files already formatted`; JSON `7 slices, exact keys`, MD headings match.
+- Net diff vs `d24d159c8b` is exactly `ATTEMPT-RETRO.md` + the two planning docs; tree clean after commit.
 
 ## What didn't
-- First membership script failed: `ImportError: cannot import name 'EmbeddedLearningStore' from 'maistro.memory.learnings.embeddings'` — the class is `HybridLearningStore`; re-ran with the correct name.
-- An `&&`-chained grep short-circuited on a no-match (exit 1) and skipped later greps; re-ran them with `;` separators.
-- My citation checker regex only parsed full-path cites (6) and single-range short cites; comma-separated cites (`container.py:4131-4144`, `promotion.py:263,391`, `test_stage_grants_no_authority.py:46,58,90`) were verified by hand from earlier grep output, not by script.
-- No PG-backed test was executed (not needed for a docs-only lane; Docker was available but unused).
+- Three guessed import paths failed before the real ones were found: `ModuleNotFoundError: No module named 'maistro.memory.learnings.protocols'` (actual `maistro.protocols.memory`), `'maistro.persistence.durable_learning'` (actual `maistro.memory.learnings.durable_hybrid`), `AttributeError: module 'maistro.types.memory' has no attribute 'Actor'` (actual `maistro.memory.exposure.Actor`).
+- One `cd` into the worktree transiently failed (`cd: /home/dev/Git/wt/auto-22-22-decomposition: No such file or directory`), so a grep batch ran from another cwd; I discarded those results and re-ran after confirming `pwd`, HEAD and `git status`.
+- The dispatch snapshot does not evidence PR #1754/#1755/#1753 in the issue threads (only #1756 and #1751 appear); the MD's "Landed as" column is now backed by merge-commit subjects instead.
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-22-slices.json` and seed the 7 slugs; owner reviews Slice 4's ADR-057 principal decision (independent Gauntlet as `Actor.SYSTEM`) and Slice 6's `PromotionScope` decision gate before any lane starts.
-- Slice 2 implementer: start from the executed defect script (dedup-overwrite of a VALIDATED row, supersede at capacity) as the failing regression tests; append the alembic migration after the current head, never renumbering landed revisions.
-- Slice 3 implementer: lift `CanonicalTrialEvaluator` from `tests/memory/learnings/test_gauntlet.py:799` into `src`, replace the constant-success trial with a measured baseline-vs-conditioned comparison, and reuse the container's canonical `RunStore`.
-- Slice 4 implementer: add a container-level test per backend and a `SYSTEM_MANAGED` turn test proving a promotion denial never reaches `handle()`'s catch-all.
-- If a PG round-trip is wanted during planning review: `DOCKER_HOST=unix:///var/run/docker.sock docker compose up -d` the pgvector service, then `uv run pytest packages/maistro-core/tests/persistence/test_pg_learning_stage.py -q`.
+- Supervisor: validate `docs/planning/epic-22-slices.json` and seed the 7 slugs; owner decides Slice 4's promotion principal (independent Gauntlet as `Actor.SYSTEM`) and Slice 6's `PromotionScope` amendment before lanes start.
+- Slice 2 implementer: turn the two executed in-memory defects into the failing regression tests; append the alembic migration after tip `076`, never renumbering.
+- Slice 3 implementer: lift `CanonicalTrialEvaluator` (`test_gauntlet.py:799`) into `src`, replace constant-success trials with a measured comparison, reuse the container `RunStore`.
+- Slice 4 implementer: start from the executed `SYSTEM_MANAGED` denial as the failing turn test.
