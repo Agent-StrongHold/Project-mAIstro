@@ -42,7 +42,7 @@ No driver `check-*.log` files were supplied in this job directory.
 | SDK half of the contract | `packages/maistro-ext-sdk/src/maistro_ext_sdk/contract.py`, `ranges.py` | `uv run pytest packages/maistro-ext-sdk/tests` → **147 passed** (see env note below) |
 | Deterministic resolver + lock model | `packages/maistro-core/src/maistro/extensions/resolution.py` — `resolve_lock` (:860), `materialize_lock` (:1106), `ResolutionConflict` (:114), `DependencyCycle` (:122), `LockState.explain` (:328), `lock_digest` (:387) | `test_resolution.py`, `test_lock_reinstall.py`, `test_cli_lock.py` pass (inside the 192) |
 | Upgrade preflight model | `packages/maistro-core/src/maistro/extensions/preflight.py` — data-only `TargetHostContract` (:266), `PreflightPolicy.STRICT` (:102), `PreflightReport.canonical_json` (:447), `run_preflight` (:699), `can_proceed = not (enabled_blockers and STRICT)` (:734) | `test_preflight.py` passes (inside the 192), incl. the version-transition matrix |
-| Public-SDK import boundary, positive and negative | `scripts/check-extension-imports.py`; `tests/test_check_extension_imports.py:123`, `:393`, `:442` | `uv run python scripts/check-extension-imports.py` → `ok: 1 extension package(s) import only the public SDK`, exit 0; `uv run pytest tests/test_check_extension_imports.py -x -q` → **45 passed**, including private-import rejection, policy closure, and nonzero gate result |
+| Public-SDK import boundary, positive and negative | `scripts/check-extension-imports.py`; `tests/test_check_extension_imports.py:123`, `:392`, `:444` | `uv run python scripts/check-extension-imports.py` → `ok: 1 extension package(s) import only the public SDK`, exit 0; `uv run pytest tests/test_check_extension_imports.py -x -q` → **45 passed**, including private-import rejection, policy closure, and nonzero gate result |
 | End-to-end install lineage | `scripts/extension_lifecycle_proof.py`, run by CI at `.github/workflows/formal-conformance.yml:160` | `PROVED: 13/13 stages, 62/62 checks`, exit 0 |
 
 **Environment note (not a defect).** A base-deps-only sync fails exactly one ext-sdk test:
@@ -55,12 +55,12 @@ root `dev` extra (`pyproject.toml:120`); after `uv sync --locked --extra dev` th
 
 | # | Gap | Evidence |
 |---|---|---|
-| G1 | **Disconnected compatibility decisions.** The install/activate/rollback path decides compatibility through `compatibility.py::evaluate_compatibility` (#953/M9-B2), not through the M9-C contract model. That evaluator checks only the platform API **major** match plus direct dependencies against the *currently active* set, with a range grammar of exactly `X.Y.Z`, `^X.Y.Z`, `*`. | `service.py:457` (install), `:808` (authority broadening), `:1323` (rollback); `compatibility.py:94-115` (evaluation), `:25-45` (`_range_satisfied` grammar), `:67-91` (`evaluate_platform_compatibility`). `negotiate` has no production caller outside the CLI inspect command (`cli/_extensions.py:655`). |
-| G2 | **Install performs no dependency resolution and persists no lock state.** `resolve_lock`/`materialize_lock` have no production caller at all — they are re-exported (`extensions/__init__.py:456-457`) and pinned in the dead-code exemption list (`packages/maistro-core/src/_vulture_whitelist.py:81`). So "install resolves a deterministic dependency set", "cycles … are rejected", and "lock state is inspectable/reproducible" hold only in unit tests. | `grep -rn "resolve_lock\|materialize_lock" packages/*/src` → definitions, docstrings, `__init__` re-exports only. `grep -n "LockState\|lock_state" service.py store.py` → no matches. No cycle detection in `compatibility.py`. |
-| G3 | **`maistro upgrade` never consults extensions.** Its `preflight()` validates install-manifest shape (archive `source_url`/ref, container image, compose capability) and nothing else, so "MAIstro upgrades can identify incompatible installed extensions before cutover" requires an operator to remember a separate command. | `grep -n "extension" packages/maistro-core/src/maistro/cli/_upgrade.py` → no matches; `_upgrade.py:346-375` (`preflight`), `:275` (`_UpgradeError`). `run_preflight`'s only production caller is `cli/_extensions.py:874`. |
-| G4 | **Five independent version-range grammars** in first-party `src`, so "compatible" can mean different things in different modules. | `compat.py:186/:280`, `compatibility.py:25`, `preflight.py:180/:246`, `semver.py:84/:175`, `maistro_ext_sdk/ranges.py:37/:86` |
+| G1 | **Disconnected compatibility decisions.** The install/activate/rollback path decides compatibility through `compatibility.py::evaluate_compatibility` (#953/M9-B2), not through the M9-C contract model. That evaluator checks only the platform API **major** match plus direct dependencies against the *currently active* set, with a range grammar of exactly `X.Y.Z`, `^X.Y.Z`, `*`. | `service.py:457` (install inspection, `inspect()` `:393`), `:808` (`_reactivation_gates` `:782`, reached from `_activate` `:869` through `_activation_refusal` `:821`), `:1323` (`rollback` `:1269`); a fourth, model-level call site is `packs.py:1302` (`InstallablePackRegistry.install` `:1269`, no production wiring today: only the `__init__.py:363/:752` re-export and `_vulture_whitelist.py:73/:749`). `compatibility.py:94-115` (evaluation), `:25-45` (`_range_satisfied` grammar), `:67-91` (`evaluate_platform_compatibility`). `negotiate` has no production caller outside the `maistro extensions compat` command (`extensions_compat`, `cli/_extensions.py:637`, call at `:655`); its fail-fast wrapper `ensure_compatible` (`compat.py:759`, call at `:768`) has **no caller at all** beyond the `__init__.py:222/:881` re-export and `_vulture_whitelist.py:54/:628`. |
+| G2 | **Install performs no dependency resolution and persists no lock state.** `resolve_lock`/`materialize_lock` have no production caller at all — they survive the dead-code scan only through the `maistro.extensions` re-export (`extensions/__init__.py:456-457`; `__all__` entries `:898`, `:916`); the exemption list pins the lock **type**, not the functions (`LockState` at `_vulture_whitelist.py:81`, `LockState.identity_keys` at `:599`). So "install resolves a deterministic dependency set", "cycles … are rejected", and "lock state is inspectable/reproducible" hold only in unit tests. | `grep -rn "resolve_lock\|materialize_lock" packages/*/src` → definitions, docstrings, `__init__` re-exports only. `grep -n "LockState\|lock_state" service.py store.py sqlite_store.py` → no matches. No cycle detection in `compatibility.py`. |
+| G3 | **`maistro upgrade` never consults extensions.** Its `preflight()` validates install-manifest shape (archive `source_url`/ref, container image, compose capability) and nothing else, so "MAIstro upgrades can identify incompatible installed extensions before cutover" requires an operator to remember a separate command. | `grep -n -i "extension" packages/maistro-core/src/maistro/cli/_upgrade.py` → no matches; `_upgrade.py:346-388` (`preflight`, ending where `backup` begins at `:389`), `:274` (`_UpgradeError`). `run_preflight`'s only production caller is `extensions_preflight` (`cli/_extensions.py:782`, call at `:874`). |
+| G4 | **Five independent version-range grammars** in first-party product `src` — six counting the developer-tooling harness — so "compatible" can mean different things in different modules. | `compat.py:180/:280` (five comparators, no leading zeros), `preflight.py:137/:246` (adds `!=`), `semver.py:42/:150/:175` (adds `!=`, bare pins, `*`), `compatibility.py:25` (exact, `^X.Y.Z`, `*`), `maistro_ext_sdk/ranges.py:22/:86` (`\d+` parts), and `maistro_ext_harness/manifest.py:71` (`\d+` parts; product code must not import it). `code_registry/registry.py:27` parses versions only, not ranges. |
 | G5 | **The CI lifecycle proof has zero M9-C coverage.** Its 13 stages are `build-catalog, distribution, discover, inspect, authorize-install, invoke-observe, denials, update-fence, canonical-execution, catalog-integrity, disable-rollback-remove, durable-restart, canonical-truth-boundary` — none exercises resolution, conflict/cycle rejection, lock reproducibility, or preflight. | `lineage.json` stage names from the executed run above |
-| G6 | **Inherited evidence omission, not a missing rejection mechanism.** The earlier plan overlooked the existing negative import-gate tests. They already reject private imports, incomplete first-party classification, and bad trees with exit 1. Slice 6 now records/reuses that proof and checks any residual integration gap, rather than rebuilding the gate. | `tests/test_check_extension_imports.py:123` (mutated reference extension), `:393` (classification closure), `:442` (bad-tree `main()`); **45 passed** this round |
+| G6 | **Inherited evidence omission, not a missing rejection mechanism.** The earlier plan overlooked the existing negative import-gate tests. They already reject private imports, incomplete first-party classification, and bad trees with exit 1. Slice 6 now records/reuses that proof and checks any residual integration gap, rather than rebuilding the gate. | `tests/test_check_extension_imports.py:123` (mutated reference extension), `:392` (classification closure), `:444` (bad-tree `main()`); **45 passed** this round |
 
 ## Corrections to the superseded plan (PR #2585)
 
@@ -113,8 +113,10 @@ contract-profile parity and explicitly documented differences from dependency sy
 
 - **Scope:** consolidate numeric comparison and comparator parsing behind explicit grammar profiles,
   not one permissive union of today's syntax. Contract ranges and dependency ranges are different
-  public inputs: `compat.py:180` accepts five comparators; `preflight.py:246` also accepts `!=`;
-  `semver.py:150` accepts bare pins and `*`; `compatibility.py:25` additionally accepts caret floors.
+  public inputs: `compat.py:180` accepts `>= <= == > <` over no-leading-zero parts;
+  `preflight.py:137/:246` adds `!=`; `semver.py:42/:150` adds `!=`, bare pins and `*`;
+  `compatibility.py:25` accepts only an exact version, `^X.Y.Z` and `*`; the SDK (`ranges.py:22`) and
+  the harness (`maistro_ext_harness/manifest.py:71`) accept `\d+` parts the host parsers reject.
   Preserve these boundaries until an explicit documented migration reconciles them. The SDK remains
   dependency-free; compare SDK/host **contract-profile** behavior, not SDK/dependency grammar identity.
 - **Acceptance:** one host comparison engine with explicit, tested input profiles; a table pins each
@@ -132,8 +134,11 @@ adapter that calls `compat.negotiate`. Contract ranges, feature negotiation, and
 then bind installs, not just `maistro extensions compat` output. This is the slice #937's
 "without parallel authorities" rule actually requires.
 
-- **Scope:** `service.py:457` (install), `:808` (authority broadening), `:1323` (rollback) evaluate
-  through the single authority; the REJECTED reason strings stay actionable and name the declared
+- **Scope:** `service.py:457` (install inspection), `:808` (FAILED-record reactivation gates),
+  `:1323` (rollback) and the model-level `packs.py:1302` (pack install) evaluate through the single
+  authority. Wire the existing fail-fast entry point `compat.ensure_compatible` (`compat.py:759`) — it
+  has no caller today — rather than adding a third decision function; the REJECTED reason strings stay
+  actionable and name the declared
   range plus the host contract version; runtime health projection (#978) keeps agreeing with
   install-time evaluation, which `evaluate_platform_compatibility`'s docstring already promises.
   Bind `ExtensionCompatMetadata` to the verified manifest snapshot (with explicit migration handling
@@ -145,7 +150,8 @@ then bind installs, not just `maistro extensions compat` output. This is the sli
   unavailable optional features produce an explicit degraded report and remain unavailable at
   runtime. A lifecycle test proves rejection happens before the loader is called, with metadata
   derived from the same verified snapshot on inspection, activation, and rollback; structural tests
-  prevent independent contract decisions outside the authority. Compatibility does not depend on
+  prevent independent contract decisions outside the authority, the `packs.py:1302` pack-install call
+  site included, so a future pack CLI cannot reintroduce a second one. Compatibility does not depend on
   the MAIstro application patch version or on private module paths.
 - **Depends on:** 1. **Blocks:** 3, 4.
 
@@ -159,8 +165,9 @@ fails explicitly when an artifact is unavailable.
 
 - **Scope:** resolver call site in the install **and update** paths; durable lock storage next to
   the existing install store (`store.py`/`sqlite_store.py`); `maistro extensions lock`/`explain`
-  read the *persisted* lock by default (explicit file path still supported); the
-  `_vulture_whitelist.py:81` exemption is removed once `resolve_lock` has a real caller.
+  read the *persisted* lock by default (explicit file path still supported); the `LockState` pins in
+  `_vulture_whitelist.py` (`:81`, `:599`) are removed in the same change that gives the lock model real
+  callers, with the vulture gate run on CI's exact arguments.
   Resolution selects candidates only: every selected dependency must pass the existing scoped
   trust, policy, permission-delta, and explicit authorization lifecycle before its loader runs.
   Revalidate the selected snapshot before activation; a changed digest, catalog, or active dependency
@@ -255,22 +262,39 @@ timelines are machine-readable with a removal target and carry test coverage.
 | Deprecation timelines and tests | 2, 4, 7 | `test_compat.py` tests future-major removal targets; lifecycle reporting **unmet** |
 | No compatibility through private imports | 6, 7 | Import gate and its 45 positive/negative tests pass; `test_compat.py` proves metadata-only negotiation |
 
-Executed this round after `uv sync --locked --extra dev`:
+Executed on `1d43ee233c` after `uv sync --locked --extra dev` (the previous round; the re-verification
+below records this round's numbers where they differ):
 
 - `uv run pytest packages/maistro-ext-sdk/tests -x -q` → 147 passed.
 - `uv run pytest` with the six explicit paths under `packages/maistro-core/tests/extensions/`:
   `test_compat.py`, `test_cli_compat.py`, `test_resolution.py`, `test_lock_reinstall.py`,
   `test_cli_lock.py`, `test_preflight.py`, then `-x -q` → 192 passed.
 - `uv run pytest tests/test_check_extension_imports.py -x -q` → 45 passed.
-- `uv run ruff check .` / `uv run ruff format --check .` → exit 0 (7928 files formatted;
-  existing malformed-noqa warnings only).
+- `uv run ruff check .` / `uv run ruff format --check .` → exit 0.
 - `uv run python scripts/check-extension-imports.py` → exit 0.
 - `uv run python scripts/extension_lifecycle_proof.py --out /tmp/epic-940-0e233f32-proof`
   → 13/13 stages, 62/62 checks; `lineage.json` confirms the G5 stage list.
-- `uv run python scripts/check-doc-links.py` → 3974 Markdown files, zero broken links.
+- `uv run python scripts/check-doc-links.py` → zero broken links (3974 Markdown files on
+  `1d43ee233c`; 3977 after the develop sync).
 - An inline JSON/Markdown contract check verified seven unique kebab slugs, exact `{slug,title,p}`
   keys, permitted priorities, matching slice order, and scope/acceptance/dependencies for each item.
   A source call-site scan independently confirmed G2/G3 rather than inferring them from test counts.
+
+Re-verified 2026-12-11 after syncing this branch to develop `e9457ee8da` (two merges; the nine
+intervening develop commits touch only `docs/planning/` and the root retro, so every product-code
+citation above is unaffected by the sync). Same commands, same outcomes: 147 / 192 / 45 passed;
+import gate exit 0; `PROVED: 13/13 stages, 62/62 checks` with the G5 stage list unchanged; doc links
+3977 files, zero broken; `ruff check` clean with no warnings; `ruff format --check` 7931 files already
+formatted; `check-backlog-consistency.py` OK (167 items). The base-deps note was reproduced in a
+throwaway environment (`uv sync --locked`, no extras): `1 failed, 146 passed`, failing at
+`test_scaffold.py:169` with `ModuleNotFoundError: No module named 'maistro_ext_harness'`.
+
+This second pass corrected citations that did not resolve exactly (`_upgrade.py:274` and
+`:346-388`; `test_check_extension_imports.py:392` and `:444`), relabelled the three `service.py`
+call sites by their enclosing methods, and recorded two facts the first pass omitted: the fourth,
+model-level `evaluate_compatibility` call site (`packs.py:1302`) and the caller-less fail-fast
+`ensure_compatible` wrapper that slice 2 should wire. It also corrected the G2 dead-code claim: the
+resolver functions are kept by the `__all__` re-export, while the exemption list pins `LockState`.
 
 These checks validate the **decomposition handoff**, not completion of the epic or merge approval.
 No new tests were added, so no inventory-delta note is required in this documentation-only lane.
@@ -283,7 +307,8 @@ No new tests were added, so no inventory-delta note is required in this document
   remove a parallel authority, not to add one.
 - It does not treat a child issue's closed state, or the superseded plan's "already wired" claims,
   as acceptance proof. Where this document says a surface is landed, it was re-executed on
-  `1d43ee233c`; where it says a bullet is unmet, the gap has a `file:line` citation above.
+  `1d43ee233c` and again after the develop sync to `e9457ee8da`; where it says a bullet is unmet,
+  the gap has a `file:line` citation above.
 - It does not weaken a gate. Slice 3 removes a dead-code exemption only after the code has a real
   caller; slice 6 makes an existing gate prove more, never less.
 
@@ -300,5 +325,5 @@ No new tests were added, so no inventory-delta note is required in this document
 | — | **New:** `m9c-version-grammar-consolidation` (G4, prerequisite for 2 and 3) |
 
 None of the superseded slugs were seeded into `BACKLOG.md` or opened as issues
-(`grep -rl` over the repo finds them only inside these two planning files), so retargeting them
+(`grep -rl` over the repo finds them only in this file; the JSON no longer carries them), so retargeting them
 orphans no tracked work.
