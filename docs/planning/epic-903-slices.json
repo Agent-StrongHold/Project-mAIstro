@@ -1,0 +1,9 @@
+[
+  {"slug": "m8d-record-reconciliation", "title": "Reconcile M8-D disposition records and route leaf structural observations", "p": "P2"},
+  {"slug": "m8d-goal-corpus", "title": "Build the representative Goal corpus with reference decompositions and Run evidence", "p": "P2"},
+  {"slug": "m8d-missing-arms-hierarchy-delegation", "title": "Measure hierarchical decomposition and specialist delegation arms on the canonical lab", "p": "P2"},
+  {"slug": "m8d-replanning-on-canonical-executor", "title": "Re-host replanning policies on the canonical executor with shipped retry as baseline", "p": "P2"},
+  {"slug": "m8d-provider-backed-benchmark", "title": "Run the opt-in real-model matched-budget planning benchmark and record results", "p": "P2"},
+  {"slug": "m8d-reuse-over-real-runs", "title": "Replicate Graph pattern reuse induction over real corpus Runs", "p": "P3"},
+  {"slug": "m8d-epic-disposition-closeout", "title": "Finalize per-leaf dispositions and map the epic contract to evidence", "p": "P3"}
+]
