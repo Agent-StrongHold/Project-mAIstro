@@ -1,0 +1,9 @@
+[
+  {"slug": "m4b-scoped-retrieval-prohibition-rendering", "title": "Enforce applicability and render anti-patterns as prohibitions at the prompt boundary", "p": "P1"},
+  {"slug": "m4b-durable-learning-lifecycle-parity", "title": "Durable lifecycle and evidence/revision/conflict ledgers on PostgreSQL and SQLite", "p": "P1"},
+  {"slug": "m4b-canonical-trial-evaluator", "title": "Production LearningEvaluator executing Gauntlet trials as canonical Runs", "p": "P1"},
+  {"slug": "m4b-gauntlet-promoter-production-wiring", "title": "Wire the Gauntlet-gated promoter into shipped composition as the single promotion door", "p": "P0"},
+  {"slug": "m4b-lifecycle-engine-wiring", "title": "Drive reinforce/contradict/decay/consolidation/conflicts from Runs on durable backends", "p": "P1"},
+  {"slug": "m4b-measured-effect-promotion-traceability", "title": "Measure promoted learnings' effect on later Runs with canonical promotion traceability", "p": "P1"},
+  {"slug": "m4b-epic-closeout-evidence", "title": "Epic acceptance evidence and ADR reconciliation on a shipped composition", "p": "P2"}
+]
