@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "m2-hierarchy-and-closeout-ledger",
+    "title": "Reconcile M2 hierarchy and exit-condition evidence ledger",
+    "p": "P0"
+  },
+  {
+    "slug": "sandbox-one-canonical-authority",
+    "title": "Route production code execution through one canonical sandbox authority",
+    "p": "P0"
+  },
+  {
+    "slug": "sandbox-containment-hardening",
+    "title": "Harden unattended sandbox egress credentials fencing and escape conformance",
+    "p": "P0"
+  },
+  {
+    "slug": "operative-security-real-paths",
+    "title": "Enforce Warden Sentinel SSRF and tool-trust controls on real paths",
+    "p": "P1"
+  },
+  {
+    "slug": "durability-scope-and-floors",
+    "title": "Close durable-state scope replay-idempotency and resource-floor gaps",
+    "p": "P1"
+  },
+  {
+    "slug": "enterprise-closeout-evidence-gates",
+    "title": "Discharge M2 enterprise closeout children with executable evidence",
+    "p": "P2"
+  }
+]
