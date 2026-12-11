@@ -5,6 +5,15 @@ Epic: [#23](https://github.com/Agent-StrongHold/Project-mAIstro/issues/23) —
 (milestone M4, priority P2, area evolve, epic label `epic:M4-C`, parent
 initiative #450, tracker #8).
 
+Status: plan, revision 2 (dispatch lane `auto-23-23-decomposition`). Revision 1
+was written at base `47fe63e702`; this revision re-executes every code-state
+claim below against this lane's exact starting head `09171ff01c` and records
+the evidence in [Re-verification at `09171ff01c`](#re-verification-at-09171ff01c-revision-2).
+No product code in a cited path changed between `47fe63e702`, `09171ff01c`, and
+the develop base `358e845776` (the intervening develop commits are other epics'
+`docs(planning)` files), so line references below are valid at all three.
+Slice slugs, titles, and priorities are unchanged from revision 1.
+
 This plan was produced at base `47fe63e702` by reading the epic, its two
 direct children (#384, #853 — both closed), the merged M4-C WIP PR #1739
 (with its unresolved Codex findings), and the reachable code at that head. It
@@ -27,8 +36,9 @@ trusting issue text):
   into the evidence hash; `fitness._weighted_eval_score` reads only the
   objective, never `genome.eval_weights` (inert legacy field). Ownership
   invariants are tested in
-  `packages/maistro-evolve/tests/test_fitness_ownership.py` (21 tests,
-  including `test_identical_evidence_recomputes_identical_fitness` — the
+  `packages/maistro-evolve/tests/test_fitness_ownership.py` (28 test
+  functions, 30 collected, including
+  `test_identical_evidence_recomputes_identical_fitness` — the
   "repeated identical observations do not manufacture fitness" acceptance for
   the Evolve host).
 - **Gameable text-mention fallbacks are removed (#384, closed).** Fitness
@@ -40,8 +50,9 @@ trusting issue text):
   curriculum/transfer-inversion checks; `promotion.py` adds sample floors,
   uncertainty bounds, objective-version stamps, evidence-age windows, and a
   best-of-N winner's-curse guard. **But the gate comparisons are raw float
-  comparisons:** `fitness.py` line ~130 (`if score < threshold`) passes `NaN`
-  (NaN < x is False) and accepts `inf`. The Codex review of merged PR #1739
+  comparisons:** `fitness.py:126` (`if score < threshold`) passes `NaN`
+  (NaN < x is False) and accepts `+inf` — executed against the real gate in the
+  re-verification below. The Codex review of merged PR #1739
   flagged exactly this ("Reject non-finite scores at the promotion gate", P1);
   it is still unfixed at this base. `_check_transfer_inversion` validates
   finiteness only for transfers, not for scores.
@@ -62,10 +73,14 @@ trusting issue text):
   `EvolutionCycle` nor `LocalRsiLoop` ever branches from the archive; the
   cull still erases stalled lineages permanently.
 - **Diversity monitoring is structural, not observed.** `diversity.py` exposes
-  `population_diversity()` but it has **no production caller**; the only
-  anti-collapse mechanism left is reactive `emergency_spawn`
-  (`evolution.py` in hive-conductor and `local_loop.py` both call it only
-  after collapse has already happened). Nothing surfaces a per-cycle
+  `population_diversity()` (`diversity.py:73`) but it has **no production
+  caller** (tests only). The Conductor's `seed_population` is the sole
+  production caller of the reactive `emergency_spawn()`
+  (`packages/hive-conductor/backend/services/evolution.py:910`), and it runs
+  only once the population has already collapsed. `LocalRsiLoop` has *no*
+  anti-collapse path at all: its `rsi_local_emergency_spawn`
+  (`local_loop.py:1785`) is a servability fallback for when every roster model
+  is benched, not a diversity mechanism. Nothing surfaces a per-cycle
   diversity/convergence signal in cycle markers, scorecards, or reports.
 - **No novelty injection exists.** Zero hits for "novelty" under
   `packages/maistro-evolve/src` and `packages/maistro-rsi/src`.
@@ -98,6 +113,8 @@ trusting issue text):
 Make the non-tradeable gates actually non-tradeable before any further search
 work: a NaN or infinite score must fail every gate, not silently pass it.
 
+Depends on: nothing — the root of the chain.
+
 Scope:
 
 - validate finiteness (and the supported score range) for every entry in
@@ -110,7 +127,15 @@ Scope:
   install a NaN score anywhere a gate later reads it;
 - close the adjacent #1739 review finding that evidence provenance must not
   be replaced when a stub score is deliberately ignored (`_fold_score`
-  rejecting a sample must not overwrite `eval_evidence`).
+  rejecting a sample must not overwrite `eval_evidence`);
+- keep the #853 recomputability guard armed across retries:
+  `EvolutionCycle._check_fitness_recomputability` (`cycle.py:562`) installs the
+  new `fitness_evidence` record *before* raising `FitnessEvidenceDriftError`,
+  so a retry of the same cycle compares the untrusted total with itself and
+  passes — the Codex P2 on merged PR #1739 ("Preserve the trusted ledger
+  record when drift is rejected"), still unfixed. This guard is what enforces
+  the epic's headline "identical observations do not manufacture fitness"
+  acceptance, so it is in the fail-closed slice, not the certification slice.
 
 Acceptance criteria:
 
@@ -118,7 +143,9 @@ Acceptance criteria:
   and is ineligible for promotion, on both hosts (deterministic tests);
 - an existing finite score is unaffected; the gate error names the offending
   benchmark and the non-finite value;
-- provenance for a retained score always names the evidence that produced it.
+- provenance for a retained score always names the evidence that produced it;
+- after a rejected drift, re-scoring the same unchanged evidence is still
+  rejected — the ledger retains the last trusted record (retry test).
 
 ### Slice 2 — `population-search-utility-policy` (P1)
 
@@ -126,6 +153,9 @@ Decide and enforce *when population search is worth its budget* — the epic's
 "use population search only where useful" — instead of the current implicit
 "always" (EvolutionCycle always runs the full population; LocalRsiLoop's
 population mode is config-gated but undocumented).
+
+Depends on: Slice 1 — a utility comparison is only meaningful once a gate
+cannot be satisfied by a malformed score.
 
 Scope:
 
@@ -153,7 +183,10 @@ Acceptance criteria:
 
 Land the epic's "common tests": one conformance suite that every population
 host must pass, encoding the invariants the #1739 review found drifting
-between hosts.
+between hosts. The shared fixtures introduced here are the base that Slices
+4–6 extend.
+
+Depends on: Slice 1 — gate behaviour is one of the asserted invariants.
 
 Scope:
 
@@ -180,6 +213,9 @@ Acceptance criteria:
 Make out-of-sample evaluation a property of every scored benchmark, not a
 feature of two real ones.
 
+Depends on: Slice 3 — OOS claims are asserted through the shared conformance
+suite.
+
 Scope:
 
 - deterministic train/holdout splits (same id-hash pattern as
@@ -204,6 +240,10 @@ Acceptance criteria:
 ### Slice 5 — `convergence-monitoring-novelty-injection` (P2)
 
 Replace reactive collapse rescue with monitored, proactive diversity control.
+
+Depends on: Slice 1, Slice 3 — injected genomes must pass the same gates,
+asserted by the shared suite. Also benefits from Slice 4, so a novelty-driven
+gain cannot be in-sample only.
 
 Scope:
 
@@ -234,6 +274,10 @@ Acceptance criteria:
 Give stalled lineages a way back: wire the existing `CandidateArchive.branch()`
 stepping-stone move into both hosts (it currently has no production caller).
 
+Depends on: Slice 1, Slice 3 — a branch may not bypass gates, and its provenance
+is asserted through the shared suite. Also pairs with Slice 5 (archive-sourced
+novelty material).
+
 Scope:
 
 - after a cull or a regression-blocked lineage, the host consults the archive
@@ -256,6 +300,9 @@ Acceptance criteria:
 ### Slice 7 — `epic-23-closeout-certification` (P3)
 
 Certify the whole M4-C contract as a composition, on the code that ships.
+
+Depends on: Slice 1, Slice 2, Slice 3, Slice 4, Slice 5, Slice 6 — all of
+them, closed or explicitly dispositioned.
 
 Scope:
 
@@ -289,5 +336,50 @@ Acceptance criteria:
   repair against the recovery slices' own issues, not a new M4-C slice.
 - The Codex findings on merged PR #1739 were the primary evidence source for
   Slices 1 and 3; re-verify each against the head before implementing (the
-  Elo-persistence finding is fixed at this base; the NaN-gate and
-  stub-provenance findings are not).
+  Elo-persistence finding is fixed at this base; the NaN-gate,
+  stub-provenance, and ledger-retry findings are not).
+
+## Re-verification at `09171ff01c` (revision 2)
+
+Each claim was re-executed against this head rather than trusted from
+revision 1. Evidence, as run:
+
+- **NaN/inf gate (Slice 1 premise).** Constructing a `PipelineGenome` and
+  calling production `passes_hard_gate` / `_check_hard_gate`:
+  `{"proxy_ifeval": 0.9}` → pass; `NaN` → **pass, no failures**; `NaN` plus a
+  good `proxy_bfcl` → **pass**; `+inf` → **pass**; `-inf` → fail (`score -inf
+  below gate 0.25`); `0.0` → fail. `_external_gate_failures({"proxy_ifeval":
+  NaN})` returns `[]`. The only finiteness check in `fitness.py` is the
+  transfer range check at `fitness.py:408`.
+- **Stub provenance (Slice 1).** `cycle.py:277` returns early for a stub with
+  a prior score; `cycle.py:325` then assigns `eval_evidence` unconditionally.
+- **Ledger retry (Slice 1).** `cycle.py:572` writes `fitness_evidence[genome_id]`
+  before the drift comparison raises at `cycle.py:588`; the only test naming
+  `FitnessEvidenceDriftError` (`tests/test_cycle.py:304`) pins the raise, not
+  retry safety.
+- **Elo persistence (fixed).** Write-back exists on both hosts:
+  `cycle.py:604` (`population.add(g)` in `_compute_all_fitness`) and
+  `local_loop.py:2768` (`self._population.add(genome)` in
+  `_record_cycle_battles`).
+- **Unused machinery (Slices 5, 6).** `population_diversity` — one `src`
+  reference, its definition (`diversity.py:73`); `.branch(` — zero callers in
+  any `packages/*/src`; `CandidateArchive.branch` defined at `archive.py:414`
+  with `ARCHIVE_BRANCH` at `archive.py:59`. "novelty" — zero hits under
+  `packages/maistro-evolve/src` and `packages/maistro-rsi/src`.
+- **OOS (Slice 4).** `holdout` appears only in `benchmarks/bfcl_real.py`,
+  `ifeval_real.py`, `repo_history.py`, `terminalbench.py`,
+  `executable_terminal.py` (+ its runner); zero hits in every file that
+  implements the proxies. `EvolutionConfig.target_benchmarks` defaults to
+  exactly the four proxies (`cycle.py:66-70`).
+- **Recovery (landed).** `durable_snapshot.py`, ADR-113026-8c41 (`status:
+  Accepted`), `test_evolution_recovery.py`, `test_evolution_recovery_cadence.py`,
+  Conductor wiring at `backend/services/evolution.py:291`, rollback at
+  `population.py:301`/`:500` all present. SPEC-070226-5ce3 is `status:
+  Proposed`.
+- **Named reuse targets exist.** `lane_comparison.py`,
+  `maistro_rsi/campaign.py:84` (`CampaignCeilings`), `archive.py:270`
+  (`complete_provenance`), `promotion.py:234/275/331`
+  (`selection_eligibility`/`compare_with_incumbent`/`promotion_eligibility`).
+- **Contract gates.** `scripts/check-doc-links.py` → 3974 files, 0 broken
+  links. `epic-23-slices.json`: 7 items, exact key set, kebab slugs, `p` ∈
+  P0–P3, slugs and priorities identical to the `### Slice N` headings.
