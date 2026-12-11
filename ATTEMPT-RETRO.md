@@ -1,18 +1,24 @@
-# ATTEMPT RETRO — lane L905 (epic #905 decomposition)
-
 ## What I tried
-- Inspected job dir: no check-*.log files exist (prior attempt died at launch on provider credits — verified in `/home/dev/maistro/jobs/91f8688a003e4664a146e62a06202b46/result.json`, failed in ~2s before any work).
-- Extracted issue #905 body + 33 comments + timeline + one-hop issues (#879/#934/#935/#2121) and PR #1967 evidence from `dispatch-context.json` via python (6 MB file).
-- Fast-forwarded branch `47fe63e7` → `dd522528d2` (declared develop base; ff-only, non-destructive).
-- Verified seams at base: `CostAwareRouter` (providers/router.py:22), `InvocationUsage` has NO duration field (capabilities/invocation.py:112) — the #914 telemetry gap still holds; `RateLimitCoordinator` now has a gateway consumer (llm_gateway.py:62) — the 905 note's "zero consumers" claim is stale; `quality/model-egress.json` = 16 rows; ADR-079 still Proposed; `ModelMetadata` has no quantization field; harnesses exist: `scripts/bench_fleet_routing.py`, `scripts/bench_gpu_rental_arbitrage.py`, `packages/maistro-rsi/tests/test_m8f2_caching_batching_research.py`.
-- Read leaf dispositions: #934 WATCH, #935 WATCH, #2121 WATCH/NO-GO — all INCUBATE triggers require real-infrastructure evidence.
-- Wrote `docs/planning/epic-905-slices.md` (6 slices, dependency order, per-slice scope + acceptance criteria) and `docs/planning/epic-905-slices.json` (exact {"slug","title","p"} schema). No product code touched.
+- Froze #944 at assigned head 76aeb9d641; read AGENTS.md, frozen epic/children #969–#972 and relevant accepted ADRs (104, 093, 081226-6e34/6b46, 082426-6201).
+- Preserved inherited merge state in ../incoming-944.patch and ../incoming-944-index.patch; resolved the add/add retrospective conflict in merge commit 8b20dc39e8 without editing incoming #2703/#905/#911 docs.
+- Updated docs/planning/epic-944-slices.md and .json: retain four prior slices, add runtime authority wiring, correct isolation floors/security evidence name, clarify reachability and dependencies, map all six epic acceptance bullets.
+- Ran uv sync --locked --extra dev; uv run pytest packages/maistro-core/tests/extensions -x -q -rs; Ruff check/format; check-doc-links.py; check-backlog-consistency.py; external JSON/Markdown contract validator; git diff --check.
 
 ## What worked
-- Everything. JSON validated (6 items, unique slugs, exact keys, P1–P3); md slice sections cross-checked against JSON order; `check-doc-links.py` → 0 broken; `check-backlog-consistency.py` → OK (167 items); `ruff check`/`format --check` clean; `git status` shows exactly the two new docs.
+- Extension suite: 1351 passed, 5 skipped in 22.95s. All skips are opt-in scaffold builds; sandbox conformance did not skip. Existing tests do not establish future composed epic acceptance.
+- Ruff check passed (existing invalid-noqa warnings); format check: 7930 files already formatted. Doc links: 3975 scanned, zero broken. Backlog: 167 items OK.
+- validate-944-plan.py passed five exact-schema slices, unique slugs, matching Markdown order/priorities, scopes/acceptance, backward dependencies and six coverage rows.
+- Actual evidence: service.py:601–616 makes authority inputs optional; host.py:101–133 and tool_skill/execution.py:374–389 invoke without G4 admission; quarantine.py:71 names SECURITY_VIOLATION, not SECURITY.
+- Only #944 planning docs and mandatory retrospective were authored; no product/test/ledger changes. Incoming unrelated planning merge was preserved separately. Logs/notes are in job 8662e25cf96540f0be5a9f42abec2b0d.
 
 ## What didn't
-- Nothing blocked. Minor: `ruff` prints a pre-existing invalid-noqa warning on `packages/maistro-core/src/maistro/graph/nodes/discovery_source_fetch.py:67` — unrelated, untouched.
+- Initial git status: "both added:      ATTEMPT-RETRO.md"; six unrelated planning files were already staged in an unfinished merge. Both old retrospectives remain in salvage patch/merge parents.
+- No driver check-*.log files existed at the start; executed fresh checks rather than relying on previous claims.
+- Prior job result: "Step 5 Preview has been retired. Switch to Step 5 (stepfun/Step-5), its successor at the same price." Frozen evidence avoided the reported GitHub rate-limit blocker; no network retry was needed.
+- First exact edit failed: "Could not find edits[9]"; no file changed, then corrected the match. test_tool_execution.py read returned "ENOENT"; skipped it and read/executed actual test_tool_skill_execution.py.
+- Documentation alone cannot prove epic runtime acceptance or autonomous/hardware-VM closeout. Lack of a spawner reference is not proof that an extension can reach it; plan now requires tracing host-granted routes first.
 
 ## What might work next
-- Supervisor validates the JSON and seeds the 6 slices into the backlog; owner reviews. Slice 1 (`invocation-replay-telemetry`) is the keystone — the epic's "measure real workloads" contract is unreadable without realized-latency telemetry on `InvocationUsage`.
+- Owner reviews five slices; supervisor validates/seeds JSON. Handoff is not epic closure or integration approval.
+- Start authority runtime wiring and governance admission independently; delegation follows authority wiring; security evidence follows both; composed proof follows all four.
+- Implement regression tests with inventory-delta notes on reachable routes; obtain real required-backend proof and treat skips as unresolved for epic closeout.
