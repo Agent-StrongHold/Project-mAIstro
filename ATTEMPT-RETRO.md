@@ -1,25 +1,24 @@
 ## What I tried
-- Salvage round for issue #24 decomposition: prior attempt already committed the deliverable at HEAD `218767aeeb` (expected starting head); my job was to verify it, not redo it.
-- Inspected `git log/diff/status`: tree clean; diff vs merge-base `47fe63e` is exactly `docs/planning/epic-24-slices.md`, `docs/planning/epic-24-slices.json`, `ATTEMPT-RETRO.md` — no product code touched.
-- Job directory `/home/dev/maistro/jobs/a071a39dd9f049a6b424193505fa8d1a` contains NO `check-*.log` files and `manifest.json` has `checks: []`; ran all acceptance validation locally.
-- Validated JSON contract by script: 6 items (3-10 ok), exact keys `{slug,title,p}`, kebab slugs, valid `P2` priorities, unique slugs.
-- Validated MD/JSON parity by script: 6 `### N. slug` headings (3-7 ok), order == JSON order, all titles/slugs present; dependency chain `1->2->3->4->5->6` with per-slice Scope/Acceptance/Depends on.
-- Cross-checked all 5 epic #24 exit-evidence bullets (from dispatch snapshot body) against slices; verified all 13 referenced code/test paths + 5 ADR/SPEC files exist; spot-checked claims at `curriculum.py:126-164` (proposer verifier + `reference_solution`), `run_refs: tuple[str, ...] = ()`, `test_curriculum.py:231` (`test_answer_leaking_draft_admits_and_is_recorded`), `:512-523` (empty run refs "honest empty fact").
-- Ran: `uv run ruff check .` (pass), `uv run ruff format --check .` (7929 files), `uv run python scripts/check-doc-links.py` (3975 files, 0 broken), `uv run pytest` on `test_curriculum.py test_lane_comparison.py test_promotion_governance.py test_promotion_contract.py` (92 passed).
-- Rewrote this retro for the validation round; prior round's retro remains in git history at `218767aeeb`.
+- Round: resolve the preserved develop-sync conflict, then re-verify the committed epic #24 decomposition (HEAD `14ca735564`, base `47fe63e702`). Deliverables were already committed by prior rounds; no rework of the plan was needed.
+- Found an in-progress merge (MERGE_HEAD `358e845776`, stale develop) with `ATTEMPT-RETRO.md` both-added-conflicted (develop's copy = lane L905). Backed up both sides to the job dir (`salvage/`), resolved by keeping this lane's retro, committed merge `740ec8f90d`.
+- Fetched origin; merged `origin/develop` `574e7ddd04` (declared base). Same conflict (develop's copy now = lane L948); resolved identically, committed merge `2d0c2b69b0`. No abort/reset/restore used.
+- Re-verified, not assumed: JSON contract by script (6 items, exact keys, kebab slugs, unique, all P2); MD/JSON parity (6 `### N. slug` headings, order and titles equal, each has Scope/Acceptance/Depends on, chain `1->2->3->4->5->6`); 5 exit-coverage rows = 5 epic exit bullets.
+- Re-read every cited seam at the merged tree: `curriculum.py:100-112` validator version hashes gate names only; `:126-138` draft carries proposer `verify` + `reference_solution`; `:162` solver gets the whole draft; `:351-359` checker identity = qualified name; `:393,419-422` `run_refs` defaults `()` and accepts any nonblank string; `test_curriculum.py:231-247` leaking draft admits, `:509-523` empty run refs accepted; `harness.py:106-122`, `fitness.py:95-177`, `lane_comparison.py:204-282`, `population.py:323-424`, `evolution_graph.py:1-10,91-102,148-160` all match their table claims.
+- Checked authority claims: ADR-088/081226/100126/082926 are `status: Accepted`; SPEC-282 is `Proposed`; ADR-100126 lines 150/153 record per-family migration as follow-up and it cites #116.
+- Checked snapshot claims from `dispatch-context.json`: issue bodies supplied = #8/#21/#24/#450 (not #116); native sub-issues total 0; all 34 comments are progress/retro markers, no owner decision altering scope.
+- Gates run (CI arguments): `ruff check .`, `ruff format --check .` (7933 files), `check-doc-links.py` (0 broken), `check-backlog-consistency.py` (167 items), `check-merge-markers.py`, `check-adr-index.py`, `check-adr-status-language.py`, `check-retired-guidance.py`, `check-citation-status-provenance.py`, `check-suite-inventory.py`, `check-test-duplicates.py`, `verify-monorepo-layout.sh` — all PASS. Focused pytest on the four cited test files: 92 passed.
 
 ## What worked
-- Prior attempt's deliverable was already committed and structurally valid; zero rework needed — verification confirmed it end-to-end.
-- `manifest.json` `surfaces` explicitly lists all three files (`ATTEMPT-RETRO.md` + the two planning docs), resolving the prior round's "two-vs-three files" instruction conflict: the harness mandates the retro and the supervisor expects it.
-- Snapshot-based offline verification avoided the GitHub rate-limit failures that killed earlier attempts (`429 rate_limit_exceeded` in prior `result.json`).
-- Every factual claim in `epic-24-slices.md`'s evidence table traced to reachable code/tests; focused pytest (92 passed) confirms the described baseline behavior is real.
+- Resolving the conflict in place (no destructive git) and merging forward twice left a clean tree; `git diff --name-status origin/develop...HEAD` is exactly the three manifest surfaces: `ATTEMPT-RETRO.md`, `docs/planning/epic-24-slices.md`, `docs/planning/epic-24-slices.json`.
+- The plan base `47fe63e702` and the merged HEAD differ in no file under `packages/`, `docs/adr/` or `docs/specs/` (only other lanes' `docs/planning/*`), so every `file:line` claim still holds — and each was re-checked anyway.
+- Script-based contract/parity checks plus the real baseline tests (`test_answer_leaking_draft_admits_and_is_recorded`, `test_submit_retains_canonical_run_references`) confirm the gaps the plan describes are real behavior, not assertions.
 
 ## What didn't
-- No failures this round. Note: no driver `check-*.log` files existed, so "deterministic checks executed by your driver" was not evidenced — substituted with local execution of every relevant gate.
-- `state.json` still says `"state": "running"` for this job's pid; driver bookkeeping, not a tree problem.
+- No driver `check-*.log` files exist in `/home/dev/maistro/jobs/0da695db9f9c4d98b0323019f454e17b` (only dispatch-context, events, manifest, prompt, state), so "deterministic checks executed by your driver" stayed unevidenced; substituted with local execution of every relevant gate, as in prior rounds.
+- No gate, test or validation failure this round. Minor nit left as-is: the table cites `population.py:334-424` while `async def promote_audited` begins at line 323; the cited range is inside the function and supports the claim, so not worth a cosmetic edit.
 
 ## What might work next
-- Supervisor: validate `epic-24-slices.json` schema (6 items, all P2) and seed the six slices into the backlog; owner reviews slice 1 (domain-contract ADR) before any runtime work.
-- Slices 2-6 depend on M4-A Gate A (#450/#21/#116) and canonical execution/isolation substrate readiness — prove prerequisites at implementation admission, per the plan.
-- No further local work pending: tree is clean after this commit; no push (prohibited).
-- Checked: 1 epic; decomposition verified: 1; skipped: 0; validation failures: 0; next: supervisor seeding + owner review.
+- Supervisor: validate `epic-24-slices.json` (6 items, exact `{slug,title,p}`, all P2) and seed the six slices; owner reviews the PR. No further local work is pending; nothing was pushed.
+- Owner decision needed before any runtime slice: approve slice 1 (domain-contract ADR narrowing SPEC-282, still `Proposed`).
+- Slices 2-6 depend on M4-A Gate A (#450/#21/#116) and the canonical execution/isolation substrate; prove prerequisite readiness with reachable caller/test evidence at implementation admission.
+- Checked: 1 epic; decomposition verified: 1; conflicts resolved: 2; skipped: 0; validation failures: 0.
