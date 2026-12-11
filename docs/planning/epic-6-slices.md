@@ -13,14 +13,20 @@ epics [#17](https://github.com/Agent-StrongHold/Project-mAIstro/issues/17)
 enterprise-closeout children listed on #448. Historical BEFORE ENTERPRISE
 ranges from #412 are provenance only.
 
-Revalidated at starting head `22fcc8ae57e0a44f7624f62aacd95bbb1e47b2cc`
+Revalidated at starting head `04d0bb5f619998f116d8d5060e81b943fbcab643`
 (branch `auto-6-6-decomposition`; assigned develop base
-`e9457ee8da95be367ef8783f4ec5afa8a50cea51`). This continues the plan committed
-in `1aef12fab5`; earlier attempts failed on provider/tool-protocol errors, not
-proven product regressions. Evidence is the supplied `dispatch-context.json`
-(capture completed `2026-12-11T11:01:55.750101+00:00`) plus local source/tests.
-No live GitHub enumeration is needed or claimed. Issue state and historical
-body allegations are not proof of current production behavior.
+`574e7ddd0438eff00c88e96e15c94c1a33e0d0c8`). Develop advanced from the
+previous round's stated base `e9457ee8da95be367ef8783f4ec5afa8a50cea51` with
+other decomposition lanes' planning docs (merge-base `7f7c9a4f6b` unchanged);
+this branch's own diff remains exactly the two planning docs plus the
+attempt retrospective, with no product code change. This continues the plan
+committed in `1aef12fab5` and revalidated in `04d0bb5f61`; intervening
+attempts failed on provider errors (403 free-tier termination), not proven
+product regressions. Evidence is the supplied `dispatch-context.json`
+(capture completed `2026-12-11T13:22:44.213327+00:00`) plus local
+source/tests. No live GitHub enumeration is needed or claimed. Issue state
+and historical body allegations are not proof of current production
+behavior.
 
 The six slices below are work packages over existing issue owners, **not six
 new competing epics**. Reuse landed fixes; implement only reproducible gaps.
@@ -381,28 +387,41 @@ Depends on: Slices 1–5 (evidence consolidation).
 
 ## Validation executed for this decomposition
 
-At the unchanged product tree of `22fcc8ae57`, independently of earlier claims:
+At the unchanged product tree of this branch (planning docs only since the
+merge-base `7f7c9a4f6b`), re-executed independently at head `04d0bb5f61` by
+attempt job `378ccd3d57ae4eaa92a218f3be64c1bc` (no driver `check-*.log`
+existed in that job directory at entry; all checks below were run locally):
 
-- `uv sync --locked --extra dev`: passed.
-- `uv run ruff check .` and `uv run ruff format --check .`: passed (existing
-  invalid-`noqa` warnings; 7,929 files already formatted).
+- `uv run ruff check .`: passed. `uv run ruff format --check .`: passed
+  (7,929 files already formatted).
 - `uv run pytest packages/maistro-core/tests/sandbox
   packages/maistro-core/tests/security/sentinel/test_integrity.py
   packages/maistro-core/tests/security/sentinel/test_argument_limits.py
   packages/maistro-core/tests/security/test_ssrf.py
   packages/maistro-core/tests/quota/test_durable_quota_contract.py
   packages/maistro-core/tests/security/test_resource_policy_declared_floors.py
-  -x -q -ra`: **395 passed, 55 skipped**. The sandbox census, adapter units,
-  decision-tamper, SSRF and declared-floor checks passed; this is bounded
-  supporting evidence, not proof of every real composition.
+  -q`: **395 passed, 55 skipped** — reproducing the prior round's counts on
+  this tree. The sandbox census, adapter units, decision-tamper, SSRF and
+  declared-floor checks passed; this is bounded supporting evidence, not
+  proof of every real composition.
 - `uv run python scripts/check-adr-index.py`, `check-adr-status-language.py`,
   `check-convergence-matrix.py` and `check-compliance.py` (each via the same
   `uv run python scripts/` prefix): passed. Convergence attributes 1,611
   production modules, including 75 unreachable; it is not dynamic closure.
+- Inline planning-contract checks: `epic-6-slices.json` parses as a JSON
+  array of 6 unique kebab-slug items with exactly `slug`/`title`/`p` keys
+  and `p` ∈ {P0,P1,P2,P3}; every slug has a matching `### Slice` heading in
+  this document.
+- Issue-state claims re-checked against the fresh capture: open records are
+  #6/#448/#17/#18/#75/#76/#80 (plus M5-owned #552 and program records
+  #446/#453); every record this document lists as closed is closed; the
+  individual records #78/#79/#848/#1182/#1198/#1202/#1204/#376/#377/#2469/
+  #2470 remain absent from the snapshot (UNVERIFIED, pending Slice 1).
 
-Logs: job `6ed3efe8605e4355a54ee1b5c51e7979`, `local-targeted-tests.log` and
-`local-check-*.log`. No driver `check-*.log` existed in that job at entry.
-Kata tests skipped: `/dev/kvm exists but is not readable/writable by this
+Prior-round provenance (job `6ed3efe8605e4355a54ee1b5c51e7979`, tree of
+`22fcc8ae57`): `uv sync --locked --extra dev` passed; the same pytest set
+passed 395/55. No driver `check-*.log` existed in that job either. Kata
+tests skipped: `/dev/kvm exists but is not readable/writable by this
 process`; bubblewrap could not build namespaces; PostgreSQL-dependent tests
 skipped because `MAISTRO_TEST_PG_DSN` was unset. Therefore live isolation,
 production PostgreSQL restart, HTTP/background coverage, Entra and RC soak are

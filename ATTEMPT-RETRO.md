@@ -1,28 +1,20 @@
 ## What I tried
-- Continued clean starting head `22fcc8ae57` and prior plan commit `1aef12fab5`; inspected `git log --oneline -20` and `git diff --stat` before editing.
-- Froze issue #6 decomposition scope to supplied job `6ed3efe8605e4355a54ee1b5c51e7979`; read dispatch issue bodies/comments, prior result, repository instructions, accepted sandbox/security/storage/runtime/fencing ADRs, production adapters and adjacent tests.
-- Updated `docs/planning/epic-6-slices.md` and `.json`: kept six stable slugs, corrected snapshot states/provenance, added all ten exit-condition mappings, integrity acceptance and real-backend lifecycle/resource obligations.
-- Ran `uv sync --locked --extra dev`, Ruff check/format, targeted core sandbox/security/quota/floor pytest, four documentation gates, inline planning-contract assertions and `git diff --check`.
-- No product/tests/ledgers/grants or GitHub changes. This mandatory retrospective is the sole additional file beyond the requested two planning docs (higher-priority worker requirement).
+- Resumed clean head `04d0bb5f61` (prior plan commits `1aef12fab5`/`04d0bb5f61` already durable); `git log --oneline -20` + `git diff --stat` showed nothing uncommitted to salvage.
+- Revalidated the decomposition against the fresh capture in job `378ccd3d57ae4eaa92a218f3be64c1bc` (`dispatch-context.json`, 2026-12-11T13:22:44Z, 177 API calls): issue #6 body/68 comments (no new owner guidance after 11:10Z — only auto progress/retro markers), hierarchy #453→#448→#17/#18, exit conditions.
+- Programmatic checks: JSON contract (array of 6, exact keys `slug`/`title`/`p`, kebab slugs, P0–P2), md↔json slug parity; issue-state claims (open #6/#448/#17/#18/#75/#76/#80/#552; all doc-closed records closed; #78/#79/#848/#1182/#1198/#1202/#1204/#376/#377/#2469/#2470 absent → UNVERIFIED per Slice 1).
+- Source-fact re-verification: `sandbox/wiring.py` build_selector (Kata vm, bubblewrap, fake opt-in), `policy.py` tiers/DENY_ALL, `selector.py:120` max_processes preserved, `protocol.py:116` network=True rejected, `tools/sandbox/canonical.py:112` canonical selection, `sentinel/integrity.py` Ed25519, single `security/ssrf.py`, census scans `packages/*/src` only, SANDBOX-SUPPORT-MATRIX Kata Tier-1; all 12 cited files/ADRs/scripts exist.
+- Ran: `uv run ruff check .` (pass), `ruff format --check .` (7,929 formatted), targeted pytest (395 passed, 55 skipped), `check-adr-index.py`/`check-adr-status-language.py`/`check-convergence-matrix.py`/`check-compliance.py` (all pass). Updated the doc's revalidation header + validation section to record this round; rewrote this retro; committed.
 
 ## What worked
-- Prior artifacts were already committed; no salvage was discarded. Prior result showed a provider/tool-protocol failure, not a demonstrated product regression.
-- Snapshot evidence corrects prior missing/open assumptions: #77/#811/#847/#862/#1175/#1197/#1201/#2465/#375/#378 are closed; #76/#80 remain open.
-- Current `sandbox/wiring.py` registers Kata, `selector.py` forwards process budgets, and `protocol.py` rejects legacy network grants; plan now reuses these fixes instead of repeating the historical rewrite.
-- `uv run ruff check .` passed; `uv run ruff format --check .` passed (7,929 files).
-- Targeted `uv run pytest ... -x -q -ra`: 395 passed, 55 skipped. Full command/results are in the plan and job `local-targeted-tests.log`.
-- `check-adr-index.py`, `check-adr-status-language.py`, `check-convergence-matrix.py`, `check-compliance.py` all passed via `uv run python scripts/...`; job `local-check-*.log` records results.
-- Inline contract passed: six exact-key JSON objects, valid unique slugs/priorities, Markdown parity, per-slice scope/acceptance/dependencies, ten exit mappings, existing local links/source paths and documentation-only diff.
+- Deliverables were already committed by prior rounds; this round converted "claimed" evidence into independently re-executed evidence at the assigned head/base (04d0bb5f61 / develop 574e7ddd, merge-base 7f7c9a4f6b unchanged).
+- Branch purity holds: `git diff --name-status 7f7c9a4f6b..HEAD` = exactly ATTEMPT-RETRO.md + the two planning docs; the other M/D entries vs develop tip are develop-side lanes' commits (d24d159c8b etc.), not ours.
+- Fresh capture confirms every state claim in the plan; no evidence invalidated the six-slice structure, so slugs stay stable per the running consensus.
 
 ## What didn't
-- No driver `check-*.log` existed in the supplied job directory at entry; there was no earlier deterministic result to trust.
-- Live Kata skipped: "Kata deployment profile unavailable: /dev/kvm exists but is not readable/writable by this process".
-- Bubblewrap skipped: "bwrap: Creating new namespace failed: Resource temporarily unavailable". PostgreSQL-dependent checks skipped: "MAISTRO_TEST_PG_DSN is not set".
-- Planning-script discovery returned "ls: cannot access 'scripts/check-*planning*': No such file or directory"; used explicit inline schema/coverage checks instead.
-- Missing individual issue records and #325 ownership ambiguity prevent milestone closeout; the plan explicitly assigns reconciliation rather than guessing live state.
+- No driver `check-*.log` existed in the supplied job directory at entry (again) — all validation self-executed.
+- Live Kata skipped (`/dev/kvm` not readable/writable), bubblewrap namespace creation failed, PostgreSQL-dependent tests skipped (`MAISTRO_TEST_PG_DSN` unset) — live isolation, production restart, HTTP/background/Entra/RC soak remain UNVERIFIED here and stay assigned to Slices 2/3/5/6.
 
 ## What might work next
-- Supervisor/owner review the two planning docs and required-retrospective scope exception; seed/reuse six slices without duplicate ownership. This is planning handoff, never epic completion or integration approval.
-- Execute Slice 1's bounded ledger, then 2 -> 3, with 4/5 after 1; consolidate 6 last. Reproduce defects before changing production code.
-- Provision the documented Kata/KVM profile and PostgreSQL, then execute non-skipped selected-backend, actual-Builder and server SIGTERM/restart cleanup plus durable-restart conformance on one integration revision.
-- Prove HTTP/background/Entra/RC soak acceptance in the assigned future slices; source scans and closed issue checkboxes are insufficient.
+- Supervisor validates `epic-6-slices.json` (schema asserted locally: 6 items, exact keys, valid slugs/priorities) and seeds the six slices without duplicate ownership; owner reviews the PR.
+- Execute Slice 1's bounded ledger first, then 2→3, with 4/5 after 1; consolidate 6 last. Reproduce defects before touching production code.
+- Provision the Kata/KVM profile and PostgreSQL (DOCKER_HOST mirrored socket available) so future lanes can run non-skipped containment/lifecycle/durability acceptance.
