@@ -1,27 +1,22 @@
-# ATTEMPT-RETRO — lane L26, issue #26 (EPIC M4-F) decomposition salvage, job 98645584d4f54219b5c7afab82af4fab
+# ATTEMPT-RETRO — lane L26, issue #26 (EPIC M4-F) decomposition repair (job 3cfd01dd)
 
 ## What I tried
-
-- Salvaged the deliverable at head `b7e9d39d3b` (a 426-line `docs/planning/epic-26-slices.md` written in ~2.5 min by the failed free-model run that overwrote the glm-5.4 version `5fe6491703`). Chose to repair it in place after re-verifying every claim, not to trust or restore either version.
-- Files touched: `docs/planning/epic-26-slices.md` only (16 targeted edits, +66/−40, commit `57be487614`). `epic-26-slices.json` unchanged (already valid). No product code, no tests, so no inventory note.
-- Evidence commands: dispatch-context extraction (epic body, 199 comments, timeline, 8 PRs); `git diff --stat 3d56461f939f 7a040339… -- <cited files>` (empty); line-exact prints of `corpus.py:11/42-47/101-106/153-166`, `index.py:62`, `test_retrieval_quality.py:278`; `uv run pytest packages/maistro-registry/tests -q`; `uv run maistro-registry eval . --json`; probe scripts in `/tmp/verify26/` (per-query kept-term coverage and normalized score, in-fence headings, SPEC-256 heading nesting, supersession chain, index size/sha); `git archive HEAD docs/adr docs/specs KNOWN-GAPS.md` rebuild; `scripts/check-doc-links.py`, `check-suite-inventory.py`, `check-backlog-consistency.py`; ruff check/format.
-- Decisions: docs commit kept separate from this retro; every number in the doc re-measured at the branch head; unverifiable attributions replaced with the verifiable authority or the epic's own wording.
+- Salvaged branch `auto-26-26-decomposition` at `740437653e` (which had an in-progress merge of `358e845776` conflicting only on `ATTEMPT-RETRO.md`). Resolved `ATTEMPT-RETRO.md` non-destructively (`git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md`), committed merge `cb36804494`, then merged declared `origin/develop` tip `444e6f4a5dc6e94fee3095136c83c10986183eaa` (merge `0c9bcb4d66`, same `ATTEMPT-RETRO.md`-only conflict).
+- Verified zero diff in `packages/`, `scripts/`, `.github/`, `docs/adr/`, `docs/specs/`, `KNOWN-GAPS.md` between `47fe63e702` and `origin/develop`.
+- Read `dispatch-context.json` (epic #26 body, 231 harness-only comments, 0 sub-issues, PR #2768 dirty state + Codex P2 review comment on `quality.py::evaluate` all-query averaging).
+- Restored the full verified structure from `57be487614` (baseline snapshot, residual gaps, dependency graph, priority rationale, ambiguities, out-of-scope, constraints) dropped by `740437653e`, updated baseline to `444e6f4a5d` / `0c9bcb4d66`, and explicitly scoped Slice 3 to update `quality.py::evaluate` (`quality.py:209-216`) for answerable-only ranking aggregation alongside fabricated-citation/false-abstention rates (commit `46a48ae75d`).
+- Re-executed all metrics, line citations, tests, and CI gates (`pytest`, `maistro-registry eval`, `check-doc-links`, `check-suite-inventory`, `check-backlog-consistency`, `check-adr-index`, `ruff`, `check-vulture-baseline`, JSON/MD contract check).
 
 ## What worked
-
-- All file:line citations held — cited files are byte-identical across old base `3d56461f939f`, HEAD and develop base `7a040339` (`git diff --stat` printed nothing for both pairs).
-- Numbers reproduced exactly: 476 units (226 adr / 234 spec / 16 known-gap), fingerprint `6bb554510d7ba4a5`, eval 0.9583 / 0.9583 / 0.9268 over 24 golden queries (1 no-answer, 2 supersession), 54 documents with in-fence headings (134, 126 are `#` lines), index 4,095,105 bytes with sha256 `ca6f423fc3b97f65` identical across two builds and the `git archive` rebuild; S3 feasibility 0.6667 coverage / 0.6619 normalized on the no-answer probe, answerable minima 0.8333 / 1.7681.
-- Status partition exhaustive (2 governing + 4 in-progress + 2 historical + 4 non-governing = 12 members); ADR-046 and SPEC-080126-3a7c superseded-by `ADR-082126-f69c`; SPEC-256 `### Pure-function claims…` sits under `## Acceptance criteria` (next `##` is `Testing`).
-- Gates: registry suite 84 passed; check-doc-links "broken relative links: 0"; check-suite-inventory "21 suite(s) match"; check-backlog-consistency OK; ruff "All checks passed!" / "7929 files already formatted". Structure check: 7 slices in order, md/json slugs and priorities agree, every "Depends on" names only lower-numbered slices.
+- Merge conflicts against `origin/develop` (`444e6f4a5d`) fully resolved; net diff vs `origin/develop` is strictly `docs/planning/epic-26-slices.{md,json}` and `ATTEMPT-RETRO.md` (zero product/test/quality-ledger changes).
+- Re-executed evidence at `0c9bcb4d66`: `packages/maistro-registry/tests` 84 passed; 476 units (226 adr / 234 spec / 16 known-gap), fingerprint `6bb554510d7ba4a5`; deterministic index 4,095,105 bytes (sha256 `ca6f423fc3b97f65`); eval ALL(24) `0.9583 / 0.9583 / 0.9268`, eval ANS(23) `1.0000 / 1.0000 / 0.9670`; no-answer probe coverage `0.6667` / norm `0.6619` (10 hits) vs answerable minima `0.8333` / `1.7681`; 54 docs with 134 in-fence headings (126 `# ` lines); 12 `Status` members partitioned 2/4/2/4; all cited lines (`corpus.py:11/42-47/101-106/153-166`, `index.py:62`, `quality.py:209-216`, `cli.py:489/506-535`, `test_retrieval_quality.py:278`) verified exact.
+- Gates: JSON+MD contract OK (7 slices, exact keys/slugs/priorities/order); `check-doc-links.py` 0 broken (3980 files); `check-suite-inventory.py` 21 suites ok (40977 tests); `check-backlog-consistency.py` OK (167 items); `check-adr-index.py` OK; `ruff check` & `ruff format --check` clean; `check-vulture-baseline.py` 1196/1196 exact match (0 unclassified).
 
 ## What didn't
-
-- The HEAD text contained claims that were false or unverifiable: "aggregate ceiling is 23/29 ≈ 0.79 and the floors are unattainable" (true ceiling is 23/24 ≈ 0.958 — the measured value); stale "Its 195 comments … captured 2026-12-11T04:45Z … `3d56461f939f`"; "`render --terms`" (no such subcommand; it is `SearchResult.render()` via `search --terms`); ADR-081226-6b46 cited as the `execute_model_chat` authority (0 hits for `execute_model_chat|egress|gateway` in that ADR); "(#813/#814, closed)" (#813 is absent from the dispatch snapshot). All corrected.
-- First edit call failed: "Could not find edits[4] … must match exactly including all whitespace" — the prior text had 2-space indentation on line 126 and a different wrap; re-issued with byte-exact matches.
-- No `check-*.log` files exist in the job directory (`manifest.checks: []`), so there was no driver-run check output to inspect; all acceptance validation was run here.
+- Minor: three initial probe imports guessed wrong symbol/module names (`corpus_fingerprint` is in `index.py`, `RetrievalSearcher` in `search.py`, `load_golden` in `quality.py`, `Status` in `schema.py`), immediately corrected by grep/read.
+- No `check-*.log` files were present in the job directory; all validation was executed directly.
 
 ## What might work next
-
-- Supervisor: build the PR from the docs commits only (`5fe6491703` + `57be487614`); `b7e9d39d3b` bundled the previous retro into a docs commit, so cherry-pick `57be487614` rather than merging that commit wholesale if the retro must stay out.
-- If the epic proceeds: start S1 (ratifying ADR) using the corrected ceiling statement (23/24 under today's metrics) and S2 with the structural fence-heading test, which fails against today's parser on 54 documents.
-- S3 calibration instrument: the per-query coverage / normalized-score probe used here (kept-term coverage of the top hit; top score over summed idf of kept terms) separates today's single negative (0.67 / 0.66) from every answerable query (≥ 0.83 / ≥ 1.77); add ≥ 5 negatives before trusting it.
+- Supervisor: validate `docs/planning/epic-26-slices.json` (7 slices) and seed them into the backlog; owner reviews PR #2768 (now conflict-free vs `444e6f4a5d` and addressing the Codex P2 review finding).
+- Note: `Container scan + SBOM + cosign` was `in_progress` on GitHub CI (docs-only branch; unaffected by these markdown/JSON edits).
+- Start Slice 1 (`epic-26-ratify-retrieval-contract`) to ratify answerable-only ranking aggregation + 0.0 abstention-error targets before Slice 2/3 implementation.
