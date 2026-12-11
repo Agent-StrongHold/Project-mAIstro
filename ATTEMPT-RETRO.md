@@ -1,30 +1,27 @@
+# ATTEMPT RETRO — lane L900 / job c115529149d (epic #900 decomposition, develop-sync repair round)
+
 ## What I tried
-- Frozen scope: issue #900; parent #879; leaves #914/#915/#916/#917/#919; supporting #904; deliverables docs/planning/epic-900-slices.{md,json}. No remote calls, product edits, tests added, or ledger changes.
-- Inspected git log -20 and git diff --stat first; salvaged existing planning commits 2790360994/a8130a7101 and unfinished merge 5d9a3e73b1. Preserved both incoming diffs in ../incoming-900.patch and ../incoming-900-index.patch.
-- Read repository instructions, frozen dispatch bodies/comments, prior result.json, research/code/test seams, and ADR-007/038/079/105/081226-69ee/081226-6b46. No check-*.log files exist in this job directory.
-- Corrected docs/planning/epic-900-slices.md: Slice 7's import prohibition, the falsely hard S1→S3 edge, and the default RouterBudget constructor claim. Preserved all seven JSON identities.
-- Resolved the shared retrospective add/add conflict without dropping other lanes' staged docs; committed as 4f0a631cf0. Merged the already-resolved supplied base 358e845776 as 878978083d (one additional docs-only commit).
-- Mandatory root retrospective is the developer-required exception to the two-doc-only deliverable scope; final diff against the supplied base contains only those three paths.
+- Salvage-first: worktree carried an unfinished merge (MERGE_HEAD 444e6f4a5d, epic #22) with an add/add conflict on the shared ATTEMPT-RETRO.md — the exact failure the three prior retros reported. Resolved to this lane's HEAD version via `git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md` (no reset/restore/clean), committed as 77e382799b.
+- Then merged origin/develop tip 321354779f (epic #27, one commit ahead of MERGE_HEAD) as the lane brief requires; same ATTEMPT-RETRO.md add/add, resolved the same way, committed as f626a91960. `git diff 285a341cc9 origin/develop -- packages/ scripts/ alembic/ .github/ docs/adr docs/specs` is empty — develop moved only sibling planning docs, so code citations verified at 285a341cc9 stay positionally valid.
+- Did not trust prior verification claims: re-ran the JSON contract check (7 items, exact slug/title/p keys, unique kebab slugs, P1×4/P2×2/P3×1), MD↔JSON order/heading consistency, and the 3–7-slice structure rule at the merged head.
+- Re-executed the test battery: five-leaf set 154 passed; `packages/maistro-rsi/tests -q -k 'm8b or m8e'` 227 passed/1660 deselected; `ruff check .` and `ruff format --check .` clean (7935 files).
+- Re-ran gates: doc-links (all resolve), backlog-consistency (OK 167), citation-status, adr-index, suite-inventory (21 suites match). No tests added, so no inventory-note delta is due.
+- Spot-checked load-bearing citations at the merged head: router.py select l.36–52, filter_candidates l.46, model_chat.py l.571–576, bench_outcome_routing.py l.64–67/246–252/263–284, Outcome writer base.py l.1269+ (`task_type=""`, `provider=""`), spawner.py:112, test pin test_bench_model_routing.py:235, litellm 21 model_names, `grep "M8-B" BACKLOG.md ROADMAP.md` still empty.
+- Re-probed Slice 2's premise with the shipped `filter_candidates`: 5→1 eligible arms (`arm0`) with `min_tier="large"` for all four complex task classes.
 
 ## What worked
-- uv sync --locked --extra dev succeeded.
-- Five-leaf pytest set: 154 passed (3.35s); uv run pytest packages/maistro-rsi/tests -x -q -k 'm8b or m8e': 227 passed, 1660 deselected (2.38s).
-- uv run pytest packages/maistro-core/tests/capabilities/test_model_chat_egress.py packages/maistro-core/tests/capabilities/test_provider_adapters.py -x -q: 146 passed (1.88s).
-- uv run ruff check . and uv run ruff format --check . passed (7931 files).
-- uv run python scripts/check-{doc-links,citation-status,adr-index,adr-status-language,backlog-consistency,suite-inventory,retired-guidance,shipped-surface-truth,deployment-claims,contract-markers,compliance,workflow-inventory,model-egress}.py: all 13 passed.
-- Suite inventory matched 21 suites / 40977 unique node IDs; no added tests means no inventory delta. Model egress stayed at 16 physical callers; no new authority.
-- Corrected one-off eligibility probe passed for all four complex contexts: 5 open-band arms versus only arm0 with min_tier=large, using the shipped filter.
-- Schema/order/sections check passed: seven exact slug/title/p objects, unique kebab slugs, valid priorities, ordered matching Markdown scope/acceptance/dependencies.
-- Final-base ancestry and diff checks passed: exactly two new #900 docs plus mandatory retro, no package-source changes. Re-ran doc-links (zero broken / 3977 files), citation-status and backlog-consistency after merging the exact base; all passed. git diff --check passed.
+- The merge resolution strategy from the L22 lane's retro resolved both add/add conflicts cleanly in two commits; branch now contains develop tip and `git status --branch` shows only "ahead 8".
+- Final scope check: `git diff origin/develop HEAD --stat` = ATTEMPT-RETRO.md + the two #900 docs only (719 insertions). No product code touched.
+- All 154/227 test counts and gate outcomes reproduce the MD's validation table exactly at the merged head.
+- Slice 2 premise independently confirmed: band-open → 5 arms; `min_tier="large"` → exactly `arm0`, for chat/code/extract/summarize complex contexts.
 
 ## What didn't
-- Initial git status: "both added:      ATTEMPT-RETRO.md". Shared campaign retrospectives caused the unfinished merge; preserved conflict contents in the salvage patch before resolving.
-- Prior result.json: "Your current subscription plan does not yet include access to GLM-5.3-FlashX" (HTTP 429), not a code failure. Used supplied evidence instead of repeating remote calls.
-- Slice 7's "no harness imports a product module" contradicted scripts/bench_outcome_routing.py:64–67; the dependency diagram also contradicted Slice 3's soft edge. Both repaired from actual source/document evidence.
-- First one-off probe: "AttributeError: 'Intent' object has no attribute 'model_copy'". Intent is a frozen dataclass; dataclasses.replace fixed the probe, not product code.
-- Existing pytest deprecation warnings and contract-marker SyntaxWarnings remain; all validation exited successfully after the probe correction.
+- My first premise probe asserted 5→5 and "disproved" the MD — twice. Root cause was my probe, not the tree: the genexp tested truthiness of the catalog-wide `filter_candidates` result per arm instead of per-arm membership, so any non-empty list passed for all five arms. Isolated via a spy wrapper (filter received the correct `min_tier="large"` intent and still returned all-truthy) before spotting the membership error. Product code was correct all along.
+- My first two probe invocations also guessed Ctx fields (`task_type=` → TypeError, `task="analysis"` → KeyError: valid tasks are chat/code/extract/summarize) and ProviderConfig has no `.name`. All probe-side; fixed by reading the bench source first.
+- No check-*.log files exist in the job directory (verifier claim unverifiable there); no prior result.json guidance beyond the provider-error note (8fcf1ed8 died in ~2s: "Step 5 Preview has been retired", 403).
 
 ## What might work next
-- Supervisor: validate/seed the seven JSON slices; prioritize b3-production-eligibility-replay. Owner reviews this planning-only handoff; no integration or issue-closure approval implied.
-- Real recorded-corpus availability and production adoption remain future slice work, not claims of this decomposition. Preserve canonical Goal -> Graph -> Run -> NodeRun -> Attempt and Binding/Invocation ownership.
-- checked: 1; done: 1; skipped: 0; errors: 0 unresolved. Commit this retrospective and leave the worktree clean.
+- Supervisor: validate `docs/planning/epic-900-slices.json` (7 slices) and seed the slugs; prioritize b3-production-eligibility-replay (fully unblocked today) and routing-decision-telemetry-contract (the family-wide blocker's owning vehicle).
+- Owner reviews this planning-only handoff; no integration or issue-closure approval implied. Slices preserve the canonical Goal -> Graph -> Run -> NodeRun -> Attempt model and route all product changes to the model-routing/evaluation owner.
+- If develop advances again before merge: expect only the ATTEMPT-RETRO.md add/add pattern; resolve to this lane's version and keep the two-doc scope.
+- checked: 1 (develop-sync repair + re-verification of the #900 deliverable); done: 1; skipped: 0; errors: 0 unresolved. Tree ends clean at this commit.
