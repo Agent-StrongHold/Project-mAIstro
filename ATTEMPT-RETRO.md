@@ -1,20 +1,22 @@
-# ATTEMPT RETRO — lane L948 (epic #948 decomposition, repair round)
+# ATTEMPT RETRO — lane L2724 (certify external interaction production lifecycle, repair round)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict in this worktree: `ATTEMPT-RETRO.md` (both added — mine vs the L905 lane's retro already in develop history) resolved to my lane's version; committed merge of `5d9a3e73b1`, then merged origin/develop tip `358e845776` (the declared develop base, #942 re-verify) — clean, ort strategy.
-- Confirmed zero product-code diff from the MD's verified baseline `47fe63e702` → current head (`git diff 47fe63e702...HEAD -- packages/ scripts/ .github/ pyproject.toml` is empty); only sibling planning docs changed on develop.
-- Re-checked every line ref named in `docs/planning/epic-948-slices.md` at the synced head (`catalog_service.py:31/52/151/167`, `store.py:18`, proof `:912/:941/:1072/:1221/:1368/:1563/:1628/:1854/:1936/:1946`, `lifecycle-proof.md:63-64/:71/:83-84/:95/:105`, `ci.yml:166-168`, `formal-conformance.yml:160`, `pyproject.toml:100/:591`, `tool_skill/registration.py:271-290/:290`, `tool_skill/execution.py:20/:608`) — all exact except two citation imprecisions, fixed.
-- Re-executed all evidence at the synced head: proof → `PROVED: 13/13 stages, 62/62 checks`; extensions suite → 1351 passed, 5 skipped; attribution → 16 passed; catalog suites → 44 passed; gallery → 20 passed. After `uv sync --locked --extra dev` (venv was already complete here).
-- Ran gates with CI's arguments: `check-doc-links.py` 0 broken; `check-adr-index.py` OK; `check-backlog-consistency.py` OK (167 items); `ruff check`/`format --check` clean; JSON contract re-validated (6 slices, exact keys, unique slugs, P1–P3).
+- Salvaged the preserved develop-sync state: resolved the in-progress merge conflict on `ATTEMPT-RETRO.md` (kept this lane's retro, incoming side was the L948 lane's), committed merge of `d24d159c8b` → head `cdb1bb5359`. No work was wiped.
+- Diagnosed the 2 long-failing certification tests (`test_code_without_a_shipped_route_stays_inadmissible`, `test_composition_without_pyproject_is_a_limitation`): the composition probe in `scripts/check-external-interaction-certification.py` imported product apps from whatever the venv had installed, leaking 153 real maistro-server routes (`/a2a/tasks/by-idempotency-key/...`) into fabricated repos — a cross-tree evidence leak, so the tool defect, not the tests, was repaired.
+- Fixed the probe: it now takes the audited repo root from argv and refuses any app module whose `__file__` resolves outside it (limitation, never evidence); updated probe docstring + "Limits of this evidence" section.
+- Fixed the pre-existing `ruff format` drift in `packages/hive-conductor/backend/main.py:83` introduced by this lane's own commit `5486024510` (one blank line).
+- Re-executed the battery: certification suite 154 passed (was 152+2F); vectors 34+1x; gateway/invitation/HITL-external 92; parked-pause-guards 7; interactions 65+17sk; AC3 HITL regression 77; real-PG legs (fresh scratch `maistro_cert2724_r3`, PG 18.6, alembic head 077, `MAISTRO_REQUIRE_PG_LEGS=1`) 33 passed/0 skipped, then dropped; gate ADMISSIBLE 9/9 rc0, `--gate` rc1 (correctly refuses the unready closure claim); ledger JSON valid; ruff check/format clean repo-wide except the pre-existing documented C901 on `lifespan`.
+- Recorded the round in `docs/testing/issue-2724-current-attempt.md` and the ledger `_comment` (exit_ready stays false, claims stay empty — honest).
 
 ## What worked
-- The merge-resolution path: conflict resolved in place, both merges committed, tree clean; net diff vs origin/develop is exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-948-slices.md`.
-- Every headline claim in the revision-2 MD reproduced at the new head; product-code identity made the old line refs structurally valid, and the ref sweep caught the two real imprecisions.
+- Origin-guard probe fix: fabricated-product tests now pass with the real probe; real-repo output byte-identical (ADMISSIBLE 9/9, same A1–A9 evidence lines) because in-tree editable `.pth` origins still pass the guard.
+- Real-PG legs ran fail-loud green at the exact documented seam (`MAISTRO_TEST_PG_DSN` + `MAISTRO_REQUIRE_PG_LEGS=1`, 0 skips), evidencing durable invite store + shipped-router continuation at alembic 077.
 
 ## What didn't
-- Two citation errors found in revision 2 and fixed: the public-catalog quote sits at `docs/extensions/lifecycle-proof.md:81-82` (was cited `:80`), and `test_catalog_service.py`/`test_catalog_json.py` live under `packages/maistro-core/tests/extensions/` (MD had all three suites under `maistro-server/tests/api/`). The "44 passed" aggregate was correct once run with real paths.
-- No driver check-*.log files exist in the job dir (prior attempt died on a 429 quota error in ~2s per result.json) — so all validation here was run locally, by hand.
+- AC4 remains unmet: hosted CI/UAT evidence at a pinned candidate SHA cannot be produced here (no GitHub mutations, no provider test bed); `exit_ready`/`candidate_sha`/`claims` stay honestly empty, so the issue cannot be closed this round.
+- `ruff check .` retains 1 pre-existing C901 (`packages/hive-conductor/backend/main.py:212` `lifespan` complexity) — documented in earlier retros, not touched.
+- No driver `check-*.log` files existed in the job dir; all validation was run locally by hand.
 
 ## What might work next
-- Supervisor: validate `epic-948-slices.json` (unchanged vs develop; contract-valid) and seed/refresh the six slices into the backlog; owner reviews the MD (revision 2 + citation repair, re-verified at `358e845776`).
-- Slice implementers: start with Slices 1–4 (independent, parallelizable); run `uv sync --locked --extra dev` first (Slice 1's environment note).
+- Trigger hosted CI on the PR head and capture green check-run evidence; deploy an Entra/Google test bed for UAT; then re-pin `candidate_sha` to that head, run the full battery, and flip `exit_ready: true` (merge commit, not squash, to preserve candidate ancestry).
+- The two fabricated-product tests now pin the isolation property; if the probe changes again, `TestEvidenceSourceFailures` is the tripwire.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel
@@ -467,7 +467,19 @@ def _partition_ready_targets(
 ) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Partition successor targets into executable and deferred fan-in frontiers."""
     candidates = _dedupe((*_deferred_frontier(record), *_deferred_fanins(record), *next_ids))
-    roots = _dedupe((*_deferred_frontier(record), *next_ids, *(item.node_id for item in paused)))
+    # Live pauses are roots too (#2724 AC1): the fold that executes an
+    # independent branch while a pause parks re-derives its candidates on a
+    # record whose pausing visit is long gone, so a fan-in waiting on the
+    # parked branch would otherwise read as ready and join without its
+    # predecessor's output.
+    roots = _dedupe(
+        (
+            *_deferred_frontier(record),
+            *next_ids,
+            *(item.node_id for item in paused),
+            *_parked_frontier_members(record),
+        )
+    )
     ready: list[str] = []
     blocked: list[str] = []
     for target in candidates:
@@ -502,11 +514,159 @@ def _timer_resume_at(result: NodeResult) -> datetime | None:
     return result.resume_at
 
 
+def _parked_frontier_members(record: DurableRunRecord) -> tuple[str, ...]:
+    """Frontier members still parked on a durable pause entry (#2724 AC1).
+
+    A member is parked when the latest NodeRun for its id is non-terminal
+    ``PAUSED``/``WAITING`` *and* a pause entry for it persists in the graph
+    state metadata — the same two facts the settlement verbs and
+    ``pending_hitl_node_ids`` re-derive, so this predicate can never disagree
+    with the doors that consume it. Entries whose NodeRun moved on (answered,
+    terminal) are consumed history, not live pauses.
+    """
+    pauses_raw = record.graph_state.metadata.get("pauses")
+    if not isinstance(pauses_raw, Mapping):
+        return ()
+    parked_status = {RunStatus.PAUSED, RunStatus.WAITING}
+    latest: dict[str, tuple[int, RunStatus]] = {}
+    for node_run in record.node_runs:
+        current = latest.get(node_run.node_id)
+        if current is None or node_run.ordinal >= current[0]:
+            latest[node_run.node_id] = (node_run.ordinal, node_run.status)
+    parked_ordinals = {node_id: item[1] for node_id, item in latest.items()}
+    return tuple(
+        str(node_id) for node_id in pauses_raw if parked_ordinals.get(str(node_id)) in parked_status
+    )
+
+
+def _timer_resume_deadline(pause: object) -> datetime | None:
+    """The parsed tz-aware ``resume_at`` of one persisted pause entry, if wakeable.
+
+    A deadline is wakeable only when the pause's reason is timer-resumable —
+    the same rule ``_timer_resume_at`` applies to fold-time pauses — and the
+    stored ``resume_at`` parses to an aware datetime; a naive timestamp can
+    never be compared against an aware moment, so it parks forever.
+    """
+    if not isinstance(pause, Mapping):
+        return None
+    pause_metadata = pause.get("metadata")
+    reason = ""
+    if isinstance(pause_metadata, Mapping):
+        reason = str(pause_metadata.get("paused_reason") or "")
+    if reason not in TIMER_RESUMABLE_PAUSE_REASONS:
+        return None
+    raw = pause.get("resume_at")
+    if not isinstance(raw, str):
+        return None
+    try:
+        deadline = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return deadline if deadline.tzinfo is not None else None
+
+
+def _parked_wakeup_at(record: DurableRunRecord, parked: tuple[str, ...]) -> datetime | None:
+    """The earliest timer waker among parked members' pause entries.
+
+    Only timer-resumable reasons contribute — the same rule ``_timer_resume_at``
+    applies to fold-time pauses — so a HITL deadline parked beside a timer wait
+    never turns the parked Run into a timer-resumable one.
+    """
+    pauses_raw = record.graph_state.metadata.get("pauses")
+    if not isinstance(pauses_raw, Mapping):
+        return None
+    wakeups: list[datetime] = []
+    for node_id in parked:
+        deadline = _timer_resume_deadline(pauses_raw.get(node_id))
+        if deadline is not None:
+            wakeups.append(deadline)
+    return min(wakeups) if wakeups else None
+
+
+def _reparked_frontier_state(
+    record: DurableRunRecord,
+) -> tuple[GraphExecutionState, Run, datetime | None]:
+    """Re-park on persisted pause entries once no executable successor remains.
+
+    #2724 AC1: while a pause parks, ready independent successors execute in
+    the same walk (``_paused_frontier_state(..., progress_ready=True)``), so
+    the fold that exhausts them owes the Run a park even though the pausing
+    frontier is long gone. The pause entries recorded when the walk parked are
+    the durable source: the parked members return to ``active_node_ids`` (the
+    membership every settlement verb re-derives), the run transitions to
+    ``PAUSED`` when any live pause is human-owned, and the wakeup is the
+    earliest timer-resumable deadline among the entries.
+    """
+    parked = _parked_frontier_members(record)
+    metadata = dict(record.graph_state.metadata)
+    metadata.pop(RECOVERY_CLAIM_UNTIL_KEY, None)
+    metadata.pop("deferred_frontier", None)
+    state = _replace_state(
+        record.graph_state,
+        active_node_ids=parked,
+        metadata=metadata,
+    )
+    pauses_raw = metadata.get("pauses", {})
+    human = any(
+        isinstance(pauses_raw.get(node_id), Mapping) and pauses_raw[node_id].get("kind") == "hitl"
+        for node_id in parked
+    )
+    return state, _parked_run(record, human), _parked_wakeup_at(record, parked)
+
+
+def _timer_due_pause(record: DurableRunRecord, node_id: str, moment: datetime) -> bool:
+    """Whether one parked member's pause is an elapsed poll timer.
+
+    Only timer-resumable reasons re-enter their node on a walk (the poll
+    contract re-reads the world; answer-gated reasons re-dispatch and may
+    never repeat an effect), and only once the pause's own absolute
+    ``resume_at`` has elapsed — a future wakeup is parked time, not due work.
+    """
+    pauses_raw = record.graph_state.metadata.get("pauses")
+    if not isinstance(pauses_raw, Mapping):
+        return False
+    deadline = _timer_resume_deadline(pauses_raw.get(node_id))
+    return deadline is not None and deadline <= moment
+
+
+def _executable_frontier(
+    record: DurableRunRecord,
+    frontier: tuple[str, ...],
+    *,
+    now: datetime | None = None,
+) -> tuple[str, ...]:
+    """The frontier members a walk may dispatch now (#2724 AC1).
+
+    A progressing-parked frontier holds parked members beside the ready
+    successors the same walk executes: the pause entry is durable and the
+    parked NodeRun stays ``PAUSED``/``WAITING`` until a settlement verb or an
+    elapsed poll timer re-queues the work, so dispatching it again would
+    either re-run a person-owed visit or trip the ``_ensure_frontier_node_runs``
+    guard. Two parked members stay dispatchable, both by their own durable
+    evidence: a pause whose reason is timer-resumable and whose ``resume_at``
+    has elapsed (the poll re-entry the timer sweep walked in for), and any
+    member a settlement verb already re-queued (its pause entry is consumed,
+    so it is not parked here at all). Members without a NodeRun yet (fresh
+    work) are never parked and stay dispatchable.
+    """
+    parked = _parked_frontier_members(record)
+    if not parked:
+        return frontier
+    moment = now if now is not None else datetime.now(UTC)
+    executable: list[str] = []
+    for node_id in frontier:
+        if node_id not in parked or _timer_due_pause(record, node_id, moment):
+            executable.append(node_id)
+    return tuple(executable)
+
+
 def _paused_frontier_state(
     record: DurableRunRecord,
     paused: tuple[_FrontierItem, ...],
     next_ids: tuple[str, ...],
     decisions: tuple[GraphEdgeDecision, ...],
+    *,
+    progress_ready: bool = False,
 ) -> tuple[GraphExecutionState, Run, datetime | None]:
     """Build the parked-frontier record parts: paused members active, rest deferred.
 
@@ -515,17 +675,40 @@ def _paused_frontier_state(
     previously deferred work) until the pause settles. Run and wakeup are
     returned alongside so the advancing and pausing folds share one parked
     state contract.
+
+    With ``progress_ready`` (#2724 AC1) ready routed successors are *not*
+    deferred: an independent branch must finish while the human pause is
+    unanswered, not only after settlement. They join ``active_node_ids`` so the
+    same walk executes them, the run stays ``RUNNING`` — settlement refuses on
+    a non-``PAUSED`` run, and the walk re-parks through
+    ``_reparked_frontier_state`` the moment no executable successor remains —
+    and ``resume_at`` is held back because a ``RUNNING`` run with a future
+    timestamp would be misread by recovery as another worker's live claim.
+    Only the pause-only fold passes the flag: the failure fold (#2721 AC3)
+    keeps deferring retries and their routed successors behind the parked
+    interaction, which is the behavior its own suite pins.
     """
     metadata = dict(record.graph_state.metadata)
     metadata.pop(RECOVERY_CLAIM_UNTIL_KEY, None)
-    pause_entries = {item.node_id: _pause_entry(item.result) for item in paused}
-    existing_pauses = metadata.get("pauses", {})
-    if isinstance(existing_pauses, Mapping):
-        pause_entries = {**dict(existing_pauses), **pause_entries}
+    pause_entries = _merged_pause_entries(metadata, paused)
     metadata["pauses"] = pause_entries
     metadata["pause"] = pause_entries[paused[0].node_id]
 
     combined_next = _dedupe(next_ids)
+    if progress_ready and combined_next:
+        metadata.pop("deferred_frontier", None)
+        state = _replace_state(
+            record.graph_state,
+            active_node_ids=(*_dedupe(item.node_id for item in paused), *combined_next),
+            edge_decisions=(*record.graph_state.edge_decisions, *decisions),
+            metadata=metadata,
+        )
+        # The walk stays active while ready work executes, so the persisted run
+        # status must say RUNNING even when this fold reloaded a record whose
+        # reactivation was never persisted (a skipped frontier member dispatches
+        # no NodeRun checkpoint): _running_run is the canonical normalizer.
+        return state, _running_run(record.run), None
+
     if combined_next:
         metadata["deferred_frontier"] = list(combined_next)
     else:
@@ -538,12 +721,38 @@ def _paused_frontier_state(
         metadata=metadata,
     )
     human = any(_is_human_pause(item.result) for item in paused)
-    run = transition_run(
-        record.run,
-        RunStatus.PAUSED if human else RunStatus.WAITING,
-    )
     resume_at = _earliest_resume(_timer_resume_at(item.result) for item in paused)
-    return state, run, resume_at
+    return state, _parked_run(record, human), resume_at
+
+
+def _merged_pause_entries(
+    metadata: Mapping[str, object],
+    paused: tuple[_FrontierItem, ...],
+) -> dict[str, object]:
+    """Persisted pause entries merged under the frontier's fresh pause entries.
+
+    Fresh entries win per node: a re-dispatched member's newest pause is the
+    one the settlement verbs must re-derive membership from.
+    """
+    entries: dict[str, object] = {item.node_id: _pause_entry(item.result) for item in paused}
+    existing = metadata.get("pauses", {})
+    if isinstance(existing, Mapping):
+        entries = {**dict(existing), **entries}
+    return entries
+
+
+def _parked_run(record: DurableRunRecord, human: bool) -> Run:
+    """The parked run transition: PAUSED when a human owns a pause, WAITING otherwise.
+
+    Identity re-park: a fold that reloaded a record whose reactivation was
+    never persisted (its frontier dispatched nothing) re-parks onto the same
+    status, and the persisted status is already the parked one — the lifecycle
+    table has no self-transition, and none is owed.
+    """
+    target = RunStatus.PAUSED if human else RunStatus.WAITING
+    if record.run.status is target:
+        return record.run
+    return transition_run(_running_run(record.run), target)
 
 
 async def _checkpoint_paused_frontier(

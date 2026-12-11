@@ -7,6 +7,13 @@ Covers:
     - Uniform error responses (no existence oracle)
     - Workspace-scoped member operations
     - Cross-tenant access prevention at the HTTP layer
+
+Identity on the external routes is a *verified* principal, not a claim
+(#2724): the ``X-External-Proof`` credential is resolved by the composed
+verifier this suite installs, and the invite resolves against the principal's
+canonical binding. ``MappingVerifier`` is the deterministic stand-in for the
+host's OIDC verifier — the routes under test are the shipped ones; only the
+composition point (which the server leaves to the deployment) is doubled.
 """
 
 from __future__ import annotations
@@ -19,21 +26,90 @@ from fastapi.testclient import TestClient
 
 from maistro.interactions import (
     ExternalInteractionGateway,
+    ExternalPrincipalUnverified,
     InMemoryInteractionInviteStore,
     InteractionInvite,
     InteractionInviteStatus,
+    VerifiedExternalPrincipal,
+    canonical_binding,
 )
 from maistro.workspaces import InMemoryWorkspaceStore
 from maistro_server.api.interactions import (
     EXTERNAL_CSRF_HEADER,
-    EXTERNAL_IDENTITY_HEADER,
+    EXTERNAL_PROOF_HEADER,
     configure_gateway,
+    configure_principal_verifier,
     router,
 )
+
+RECIPIENT_PROVIDER = "entra-test-tenant"
+RECIPIENT_SUBJECT = "recipient-subject"
+ATTACKER_SUBJECT = "attacker-subject"
+
+#: The canonical bindings invites are minted for, and the proof credentials
+#: the test verifier resolves to them. The recipient's contact email is
+#: delivery metadata and never appears in an authorization decision.
+RECIPIENT_BINDING = canonical_binding(RECIPIENT_PROVIDER, RECIPIENT_SUBJECT)
+ATTACKER_BINDING = canonical_binding(RECIPIENT_PROVIDER, ATTACKER_SUBJECT)
+RECIPIENT_PROOF = "proof-recipient"
+ATTACKER_PROOF = "proof-attacker"
+
+#: A credential no entry maps to: the verifier refuses it, and the door
+#: answers the uniform unverified refusal.
+UNKNOWN_PROOF = "proof-nobody"
+
+
+class MappingVerifier:
+    """Deterministic credential → verified principal mapping for tests.
+
+    Stands in for the deployment's OIDC-backed verifier at the composition
+    seam only: it implements the same protocol and refuses anything it was
+    not told to vouch for.
+    """
+
+    def __init__(self) -> None:
+        self._mappings: dict[str, VerifiedExternalPrincipal] = {}
+
+    def vouches(self, credential: str, binding: str) -> MappingVerifier:
+        _, _, subject = binding.split(":", 2)
+        self._mappings[credential] = VerifiedExternalPrincipal(
+            provider=RECIPIENT_PROVIDER,
+            subject=subject,
+            email=f"{subject}@external.test",
+            email_verified=True,
+        )
+        return self
+
+    async def verify_external_principal(self, credential: str | None) -> VerifiedExternalPrincipal:
+        if credential is None or credential not in self._mappings:
+            raise ExternalPrincipalUnverified("no vouched principal for that credential")
+        return self._mappings[credential]
+
+
+def _verifier() -> MappingVerifier:
+    return (
+        MappingVerifier()
+        .vouches(RECIPIENT_PROOF, RECIPIENT_BINDING)
+        .vouches(ATTACKER_PROOF, ATTACKER_BINDING)
+    )
 
 
 def _future(hours: int = 24) -> datetime:
     return datetime.now(UTC) + timedelta(hours=hours)
+
+
+def _external_headers(proof: str | None = RECIPIENT_PROOF, csrf: bool = False) -> dict[str, str]:
+    """Headers an external caller presents: the verified credential only.
+
+    ``proof=None`` models the request a forwarded-link attacker sends —
+    whatever contact strings they copy, they hold no vouched credential.
+    """
+    headers: dict[str, str] = {}
+    if proof is not None:
+        headers[EXTERNAL_PROOF_HEADER] = proof
+    if csrf:
+        headers[EXTERNAL_CSRF_HEADER] = "1"
+    return headers
 
 
 @pytest.fixture
@@ -52,8 +128,10 @@ def app(gateway: ExternalInteractionGateway) -> FastAPI:
     test_app = FastAPI()
     test_app.include_router(router, prefix="/v1")
     configure_gateway(gateway)
+    configure_principal_verifier(_verifier())
     yield test_app
     configure_gateway(None)
+    configure_principal_verifier(None)
 
 
 @pytest.fixture
@@ -68,7 +146,7 @@ async def active_invite(
     invite = InteractionInvite(
         workspace_id="ws-test",
         interaction_id="interaction-100",
-        external_identity="external@example.com",
+        external_identity=RECIPIENT_BINDING,
         expires_at=_future(),
         max_uses=1,
         metadata={"purpose": "review"},
@@ -89,7 +167,7 @@ class TestExternalView:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_200_OK
         data = response.json()
@@ -102,37 +180,54 @@ class TestExternalView:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": "forged-token-value"},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
     def test_wrong_identity_returns_404(
         self, client: TestClient, active_invite: InteractionInvite
     ) -> None:
-        """A valid token with wrong identity returns the same 404."""
+        """A valid token with a verified *different* principal returns the same 404."""
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": active_invite.token},
-            headers={"X-External-Identity": "attacker@example.com"},
+            headers=_external_headers(proof=ATTACKER_PROOF),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
         # Same error message as forged token — no information leakage
         forged_response = client.get(
             "/v1/interactions/external/view",
             params={"token": "nonexistent"},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.json()["detail"] == forged_response.json()["detail"]
 
-    def test_missing_identity_header_returns_400(
+    def test_unverified_credential_returns_401(
         self, client: TestClient, active_invite: InteractionInvite
     ) -> None:
-        """Requests without X-External-Identity are rejected."""
+        """A credential the verifier refuses answers the uniform unverified 401."""
+        response = client.get(
+            "/v1/interactions/external/view",
+            params={"token": active_invite.token},
+            headers=_external_headers(proof=UNKNOWN_PROOF),
+        )
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
+        forged_response = client.get(
+            "/v1/interactions/external/view",
+            params={"token": "nonexistent"},
+            headers=_external_headers(proof=UNKNOWN_PROOF),
+        )
+        assert response.json()["detail"] == forged_response.json()["detail"]
+
+    def test_missing_proof_credential_returns_401(
+        self, client: TestClient, active_invite: InteractionInvite
+    ) -> None:
+        """A forwarded link with no credential at all is refused, not trusted."""
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": active_invite.token},
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
     def test_token_not_in_response_body(
         self, client: TestClient, active_invite: InteractionInvite
@@ -141,7 +236,7 @@ class TestExternalView:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_200_OK
         body = response.text
@@ -153,7 +248,7 @@ class TestExternalView:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": ""},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -171,7 +266,7 @@ class TestExternalView:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": active_invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -186,14 +281,14 @@ class TestExternalView:
         invite = InteractionInvite(
             workspace_id="ws-test",
             interaction_id="int-expired",
-            external_identity="external@example.com",
+            external_identity=RECIPIENT_BINDING,
             expires_at=datetime.now(UTC) - timedelta(hours=1),
         )
         invite = asyncio.run(gateway._store.create(invite))
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": invite.token},
-            headers={"X-External-Identity": "external@example.com"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -214,10 +309,7 @@ class TestExternalSettle:
             "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
-            headers={
-                "X-External-Identity": "external@example.com",
-                EXTERNAL_CSRF_HEADER: "1",
-            },
+            headers=_external_headers(csrf=True),
         )
         assert response.status_code == status.HTTP_201_CREATED
         data = response.json()
@@ -233,10 +325,7 @@ class TestExternalSettle:
             "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
-            headers={
-                "X-External-Identity": "external@example.com",
-                # No EXTERNAL_CSRF_HEADER — this is the attack vector
-            },
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_403_FORBIDDEN
         assert EXTERNAL_CSRF_HEADER in response.json()["detail"]
@@ -244,40 +333,32 @@ class TestExternalSettle:
     def test_settle_wrong_identity_returns_404(
         self, client: TestClient, active_invite: InteractionInvite
     ) -> None:
-        """Settlement with wrong identity fails closed."""
+        """Settlement by a verified principal other than the recipient fails closed."""
         response = client.post(
             "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
-            headers={
-                "X-External-Identity": "attacker@example.com",
-                EXTERNAL_CSRF_HEADER: "1",
-            },
+            headers=_external_headers(proof=ATTACKER_PROOF, csrf=True),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
-    def test_settle_missing_identity_returns_400(
+    def test_settle_missing_proof_returns_401(
         self, client: TestClient, active_invite: InteractionInvite
     ) -> None:
-        """Settlement without identity header is rejected."""
+        """Settlement without a vouched credential is rejected."""
         response = client.post(
             "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
-            headers={
-                EXTERNAL_CSRF_HEADER: "1",
-            },
+            headers=_external_headers(proof=None, csrf=True),
         )
-        assert response.status_code == status.HTTP_400_BAD_REQUEST
+        assert response.status_code == status.HTTP_401_UNAUTHORIZED
 
     def test_double_settlement_fails(
         self, client: TestClient, active_invite: InteractionInvite
     ) -> None:
         """A single-use invite cannot be settled twice."""
-        headers = {
-            "X-External-Identity": "external@example.com",
-            EXTERNAL_CSRF_HEADER: "1",
-        }
+        headers = _external_headers(csrf=True)
         # First settlement succeeds
         first = client.post(
             "/v1/interactions/external/settle",
@@ -302,10 +383,7 @@ class TestExternalSettle:
             "/v1/interactions/external/settle",
             params={"token": "forged-token"},
             json={"data": {"approved": True}},
-            headers={
-                "X-External-Identity": "external@example.com",
-                EXTERNAL_CSRF_HEADER: "1",
-            },
+            headers=_external_headers(csrf=True),
         )
         assert response.status_code == status.HTTP_404_NOT_FOUND
 
@@ -317,17 +395,14 @@ class TestExternalSettle:
             "/v1/interactions/external/settle",
             params={"token": active_invite.token},
             json={"data": {"approved": True}},
-            headers={
-                "X-External-Identity": "external@example.com",
-                EXTERNAL_CSRF_HEADER: "1",
-            },
+            headers=_external_headers(csrf=True),
         )
         assert response.status_code == status.HTTP_201_CREATED
         assert active_invite.token not in response.text
 
 
 # -----------------------------------------------------------------------
-# Gateway not configured
+# Gateway or verifier not configured
 # -----------------------------------------------------------------------
 
 
@@ -343,9 +418,33 @@ class TestGatewayNotConfigured:
         response = client.get(
             "/v1/interactions/external/view",
             params={"token": "any"},
-            headers={"X-External-Identity": "any"},
+            headers=_external_headers(),
         )
         assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+
+
+class TestVerifierNotConfigured:
+    """Without a composed verifier the door fails closed, not permissive (#2724).
+
+    A deployment that composed a gateway but no identity verifier must not
+    fall back to any request-carried identity claim: the external routes go
+    offline (503) until the host installs its OIDC-backed verifier.
+    """
+
+    def test_view_returns_503_without_a_verifier(self, gateway: ExternalInteractionGateway) -> None:
+        configure_gateway(gateway)
+        configure_principal_verifier(None)
+        test_app = FastAPI()
+        test_app.include_router(router, prefix="/v1")
+        client = TestClient(test_app, raise_server_exceptions=False)
+        try:
+            response = client.get(
+                "/v1/interactions/external/view",
+                params={"token": "any"},
+            )
+            assert response.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        finally:
+            configure_gateway(None)
 
 
 # -----------------------------------------------------------------------
@@ -376,6 +475,7 @@ class TestMemberRoutes:
         app.include_router(interactions_api.router, prefix="/v1")
         workspace_store = InMemoryWorkspaceStore()
         configure_gateway(gateway)
+        configure_principal_verifier(_verifier())
         workspace_access.configure_workspace_store(workspace_store)
 
         current: dict[str, Principal] = {}
@@ -404,18 +504,40 @@ class TestMemberRoutes:
             app.dependency_overrides.clear()
             workspace_access.configure_workspace_store(None)
             configure_gateway(None)
+            configure_principal_verifier(None)
 
     def _create(self, client: TestClient, ws: str, interaction_id: str, expires_at: str) -> dict:
         response = client.post(
             f"/v1/workspaces/{ws}/invites",
             json={
                 "interaction_id": interaction_id,
-                "external_identity": "ext@example.com",
+                "external_identity": RECIPIENT_BINDING,
                 "expires_at": expires_at,
             },
         )
         assert response.status_code == 201, response.text
         return response.json()
+
+    def test_create_refuses_a_contact_string_as_the_binding_identity(
+        self, member: tuple[TestClient, dict]
+    ) -> None:
+        """A contact string mints an invite no verified principal can resolve.
+
+        The door only ever presents canonical bindings, so accepting an email
+        here would mint a credential that silently cannot work. The member
+        route refuses it instead — loudly, before the token exists.
+        """
+        client, ids = member
+        refused = client.post(
+            f"/v1/workspaces/{ids['ws_a']}/invites",
+            json={
+                "interaction_id": "int-contact",
+                "external_identity": "someone@example.com",
+                "expires_at": "2099-01-01T00:00:00Z",
+            },
+        )
+        assert refused.status_code == 422
+        assert "canonical verified-identity binding" in refused.json()["detail"]
 
     def test_create_returns_the_token_once_and_listing_never_repeats_it(
         self, member: tuple[TestClient, dict]
@@ -436,7 +558,7 @@ class TestMemberRoutes:
         viewed = client.get(
             "/v1/interactions/external/view",
             params={"token": token},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers=_external_headers(),
         )
         assert viewed.status_code == 200
         assert viewed.json()["interaction_id"] == "int-1"
@@ -459,13 +581,13 @@ class TestMemberRoutes:
             client.get(
                 "/v1/interactions/external/view",
                 params={"token": created["token"]},
-                headers={"X-External-Identity": "ext@example.com"},
+                headers=_external_headers(),
             ),
             client.post(
                 "/v1/interactions/external/settle",
                 params={"token": created["token"]},
                 json={"data": {"ok": True}},
-                headers={"X-External-Identity": "ext@example.com", EXTERNAL_CSRF_HEADER: "1"},
+                headers=_external_headers(csrf=True),
             ),
             client.get(f"/v1/workspaces/{ids['ws_a']}/invites"),
         ):
@@ -489,7 +611,7 @@ class TestMemberRoutes:
         viewed = client.get(
             "/v1/interactions/external/view",
             params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers=_external_headers(),
         )
         assert viewed.status_code == 200
         assert viewed.json()["interaction_id"] == "int-naive"
@@ -526,7 +648,7 @@ class TestMemberRoutes:
         viewed = client.get(
             "/v1/interactions/external/view",
             params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers=_external_headers(),
         )
         assert viewed.status_code == 404
 
@@ -552,7 +674,7 @@ class TestMemberRoutes:
         still_open = client.get(
             "/v1/interactions/external/view",
             params={"token": created["token"]},
-            headers={"X-External-Identity": "ext@example.com"},
+            headers=_external_headers(),
         )
         assert still_open.status_code == 200
 
@@ -564,7 +686,7 @@ class TestMemberRoutes:
             f"/v1/workspaces/{ids['ws_a']}/invites",
             json={
                 "interaction_id": "int-nope",
-                "external_identity": "ext@example.com",
+                "external_identity": RECIPIENT_BINDING,
                 "expires_at": "2099-01-01T00:00:00Z",
             },
         )
@@ -602,13 +724,14 @@ class TestExternalRateLimiting:
         app.include_router(router, prefix="/v1")
         app.add_middleware(RateLimitMiddleware)
         configure_gateway(gateway)
+        configure_principal_verifier(_verifier())
         try:
             client = TestClient(app)
             codes = [
                 client.get(
                     "/v1/interactions/external/view",
                     params={"token": f"forged-{i}"},
-                    headers={"X-External-Identity": "spray@example.com"},
+                    headers=_external_headers(),
                 ).status_code
                 for i in range(6)
             ]
@@ -618,6 +741,7 @@ class TestExternalRateLimiting:
             assert codes[0] == 404
         finally:
             configure_gateway(None)
+            configure_principal_verifier(None)
             get_settings.cache_clear()
 
 
@@ -720,19 +844,23 @@ class TestRouteRegistration:
             )
         }
         assert ("x-external-request", "header") in params
-        assert ("x-external-identity", "header") in params
+        assert ("x-external-proof", "header") in params
+        # The retired self-asserted claim is gone from the declared surface:
+        # no request header may present itself as an identity (#2724).
+        assert ("x-external-identity", "header") not in params
 
     def test_external_view_declares_no_session_surface(self, schema: dict) -> None:
         """No cookie parameter, so no ambient credential to fix or plant.
 
-        The external view authenticates with a query token and one identity
-        header. Anything else in its parameter list — a cookie, an
-        authorization scheme — would mean the gateway had grown a session,
-        which AC-4 forbids.
+        The external view authenticates with a query token and one verified
+        credential header. Anything else in its parameter list — a cookie, an
+        authorization scheme, a self-asserted identity header — would mean the
+        gateway had grown a session or an impersonation claim, which AC-4
+        forbids.
         """
         get = schema["paths"]["/v1/interactions/external/view"]["get"]
         params = {(p["name"].lower(), p["in"]) for p in get.get("parameters", [])}
-        assert params == {("token", "query"), ("x-external-identity", "header")}
+        assert params == {("token", "query"), ("x-external-proof", "header")}
         assert not get.get("security"), "external view acquired an auth scheme"
 
 
@@ -761,10 +889,7 @@ class TestSettlementAuditTrail:
                 "/v1/interactions/external/settle",
                 params={"token": active_invite.token},
                 json={"data": {"approved": True}},
-                headers={
-                    "X-External-Identity": "external@example.com",
-                    EXTERNAL_CSRF_HEADER: "1",
-                },
+                headers=_external_headers(csrf=True),
             )
         assert response.status_code == 201
 
@@ -810,8 +935,12 @@ class TestCorsBoundary:
     def test_external_headers_are_on_the_cors_allow_list(self) -> None:
         _, cors = self._cors_middleware()
         allow_headers = set(cors.kwargs["allow_headers"])
-        assert EXTERNAL_IDENTITY_HEADER in allow_headers
+        assert EXTERNAL_PROOF_HEADER in allow_headers
         assert EXTERNAL_CSRF_HEADER in allow_headers
+        # The retired self-asserted identity claim is not preflightable
+        # either: the door no longer reads it, and advertising it would keep
+        # impersonation-looking clients alive (#2724).
+        assert "X-External-Identity" not in allow_headers
 
     def test_a_browsers_settle_preflight_is_answered(self) -> None:
         """The claim is the response, not the list the app was handed.
@@ -837,7 +966,7 @@ class TestCorsBoundary:
                 "Origin": origins[0],
                 "Access-Control-Request-Method": "POST",
                 "Access-Control-Request-Headers": (
-                    f"{EXTERNAL_IDENTITY_HEADER.lower()}, {EXTERNAL_CSRF_HEADER.lower()}"
+                    f"{EXTERNAL_PROOF_HEADER.lower()}, {EXTERNAL_CSRF_HEADER.lower()}"
                 ),
             },
         )
@@ -846,5 +975,5 @@ class TestCorsBoundary:
             h.strip().lower()
             for h in response.headers.get("access-control-allow-headers", "").split(",")
         }
-        assert EXTERNAL_IDENTITY_HEADER.lower() in allowed
+        assert EXTERNAL_PROOF_HEADER.lower() in allowed
         assert EXTERNAL_CSRF_HEADER.lower() in allowed

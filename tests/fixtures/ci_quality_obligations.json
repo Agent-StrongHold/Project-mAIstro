@@ -279,6 +279,10 @@
         {
           "name": "M3-E conformance exit gate (#2557; closure claims verified against the tree)",
           "sha256": "1792c597238b9cfc422f828b79d7e29032da13d413d47ace3783f1ff4db4b992"
+        },
+        {
+          "name": "A10 external-interaction certification gate (#2724; closure claims verified against the tree)",
+          "sha256": "b8a77759b80cbe52d34c55715af2bb0e991c232a3cfa371a250996314c71cea5"
         }
       ]
     },
@@ -554,7 +558,7 @@
   "coverage_jobs": {
     "coverage-unit": "2b98491631bbef0e37be46d51ea9ad2986df8ad00a798c8042f31269112e9693",
     "coverage-archive": "b9df156b38335ecd8cd894c499bd25e02d6358611aec55f011745fff0fdc4fcb",
-    "coverage-postgres": "86b3f0b6e939651d515805b2299f964a13f4b14dc60ca2b9d613983c17c942af",
+    "coverage-postgres": "4948f6315dc0b88bb518692bc57ab704d539db603ed4692db6c661313c423eae",
     "coverage-services": "6e0fc8236fefd6e7b4370e9aced7e30814f899266b2882abbbda297e886abd14",
     "coverage-registry-ext": "72ae9b36b4faaca1f6487d61da34ccc2d1974e8476da7b819ddc50dd03c7ad2e",
     "coverage-hive": "bb46657cd454c0a853f7040854716f6cab7bc975431e8a1a2a2b5c883b341e77",

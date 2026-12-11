@@ -8,9 +8,14 @@ Two route groups, each with its own authentication model:
 
 **External routes** (``/v1/interactions/external/``):
     No workspace membership required. Authenticate by opaque invite token
-    plus ``X-External-Identity`` header. The token is the only proof of
-    authorization; there is no session, no workspace grant, and no global
-    listing.
+    plus a *verified external principal*: the ``X-External-Proof`` header
+    carries a credential the host-composed verifier vouches
+    (:mod:`maistro.interactions.principal`), and the invite resolves against
+    the principal's canonical binding — never against a contact string the
+    caller typed. A forwarded link plus a copied contact header therefore
+    cannot impersonate the recipient: without a credential the host's
+    verifier vouches, the door answers the uniform unverified refusal, and
+    with one, only the principal the invite was minted for matches.
 
 Security properties at the HTTP layer:
     * Tokens appear only in URL path/query parameters; never in response
@@ -22,8 +27,13 @@ Security properties at the HTTP layer:
       mutating operations (settle). The token itself is not a cookie, so
       cross-site scripting cannot read it; the custom header proves
       intentional invocation.
-    * No response on this surface sets a cookie: the invite token is the
-      only credential, so there is no ambient state to fix or plant.
+    * Identity is verified, not asserted: an absent, malformed or untrusted
+      proof credential answers 401 with the same uniform detail a forged
+      token gets (no existence oracle), and the door never reads an identity
+      from a request header.
+    * No response on this surface sets a cookie: the invite token plus the
+      verified-principal credential are the only credentials, so there is no
+      ambient state to fix or plant.
     * Rate limiting is applied via the canonical middleware, keyed on the
       pre-auth client identity for callers that present no principal.
     * Error responses are uniform: "Interaction invite not found or not
@@ -39,11 +49,15 @@ from typing import Annotated
 from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel, ConfigDict, Field
 
+from maistro.graph.durable_runs.interaction import InteractionAssuranceFloor
 from maistro.interactions import (
     ExternalInteractionGateway,
+    ExternalPrincipalUnverified,
+    ExternalPrincipalVerifier,
     InteractionGatewayError,
     InteractionInvite,
     InteractionPayload,
+    is_canonical_binding,
 )
 from maistro_server.api.auth import RequireAuth
 from maistro_server.api.workspace_access import (
@@ -59,20 +73,43 @@ logger = logging.getLogger(__name__)
 #: cannot attach a custom header without surviving CORS preflight.
 EXTERNAL_CSRF_HEADER = "X-External-Request"
 
-#: Header carrying the external identity claim.
-EXTERNAL_IDENTITY_HEADER = "X-External-Identity"
+#: Header carrying the verified-principal credential. The credential's
+#: dialect is the composed verifier's own; the door only requires that the
+#: verifier either vouches a principal or refuses. This header replaced the
+#: retired self-asserted ``X-External-Identity`` claim (#2724): a forwarded
+#: link plus a copied contact string must never impersonate a recipient.
+EXTERNAL_PROOF_HEADER = "X-External-Proof"
+
+#: The uniform refusal the external door answers every unverified claim with:
+#: the same detail a forged token gets, so verification failures stay
+#: indistinguishable from nonexistent invites.
+_UNVERIFIED_DETAIL = "Interaction invite not found or not accessible"
 
 # ---------------------------------------------------------------------------
-# Module-level gateway wiring (configured at startup)
+# Module-level gateway and verifier wiring (configured at startup)
 # ---------------------------------------------------------------------------
 
 _gateway: ExternalInteractionGateway | None = None
+_principal_verifier: ExternalPrincipalVerifier | None = None
 
 
 def configure_gateway(gateway: ExternalInteractionGateway | None) -> None:
     """Install the interaction gateway for the server process."""
     global _gateway
     _gateway = gateway
+
+
+def configure_principal_verifier(verifier: ExternalPrincipalVerifier | None) -> None:
+    """Install the external identity verifier for the server process.
+
+    A host composes its OIDC-backed verifier here at startup (the product's
+    ``OAuthLoginService.authenticate_external_principal`` is one reviewed
+    producer). ``None`` takes the door offline: with no verifier composed the
+    external routes answer 503 rather than falling back to any request-carried
+    identity claim.
+    """
+    global _principal_verifier
+    _principal_verifier = verifier
 
 
 def get_gateway() -> ExternalInteractionGateway:
@@ -82,6 +119,64 @@ def get_gateway() -> ExternalInteractionGateway:
             detail="Interaction gateway is not configured",
         )
     return _gateway
+
+
+def get_principal_verifier() -> ExternalPrincipalVerifier:
+    if _principal_verifier is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External principal verifier is not configured",
+        )
+    return _principal_verifier
+
+
+#: Module-level deployment policy: the minimum assurance floor every external
+#: claim must carry, composed at startup. ``None`` (the shipped default) demands
+#: no floor beyond verification itself: the door never resolves an invite with an
+#: unverified claim at all. A deployment that requires stronger evidence (step-up
+#: authentication, signed assertions) composes the floor here and the door
+#: refuses weaker factors with the uniform unverified refusal.
+_assurance_floor: InteractionAssuranceFloor | None = None
+
+
+def configure_assurance_floor(minimum: InteractionAssuranceFloor | None) -> None:
+    """Set the deployment's minimum assurance floor for external claims.
+
+    A2's verifier vouches the evidence level it actually checked; this policy
+    names the level the deployment requires. Enforcement is the door's (the
+    gateway stays identity-only), so one composition covers reveal and settle
+    and a weaker factor can never ride a valid invite through either.
+    """
+    global _assurance_floor
+    _assurance_floor = minimum
+
+
+async def _verified_binding(x_external_proof: str | None) -> str:
+    """Resolve the request's proof credential to a canonical binding.
+
+    Every failure mode — absent credential, uncomposed verifier, refused
+    verification, assurance below the composed floor — answers the same 401
+    with the uniform detail, so an attacker can neither distinguish a real
+    invite from a forged one nor probe which credentials the deployment
+    accepts. The binding this returns is the ONLY identity the external
+    routes authorize with.
+    """
+    try:
+        principal = await get_principal_verifier().verify_external_principal(x_external_proof)
+    except ExternalPrincipalUnverified:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_UNVERIFIED_DETAIL,
+        ) from None
+    if not principal.satisfies(_assurance_floor):
+        # A weak factor under the composed policy is the same refusal as an
+        # unverified claim: it names nothing about the invite, and it must not
+        # ride a valid token through the door (A3's weak-factor vector).
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=_UNVERIFIED_DETAIL,
+        )
+    return principal.binding
 
 
 # ---------------------------------------------------------------------------
@@ -240,6 +335,21 @@ async def create_invite(
     # Verify membership (no existence oracle for non-members)
     await require_workspace_membership(store, workspace_id, caller)
 
+    # The invite's identity is the canonical binding the external door will
+    # resolve against: the verified principal's (provider, subject) key. A
+    # contact string (an email) is delivery metadata, not an authorization
+    # key — minting one would create an invite no verified principal can ever
+    # resolve, so the member route refuses it instead of minting a credential
+    # that silently cannot work.
+    if not is_canonical_binding(body.external_identity):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=(
+                "external_identity must be a canonical verified-identity binding "
+                "(length-prefixed provider:subject), not a contact string"
+            ),
+        )
+
     invite = InteractionInvite(
         workspace_id=workspace_id,
         interaction_id=body.interaction_id,
@@ -350,21 +460,16 @@ async def revoke_invite(
 )
 async def external_view(
     token: str,
-    x_external_identity: Annotated[str, Header()] = "",
+    x_external_proof: Annotated[str | None, Header()] = None,
 ) -> ExternalInteractionView:
     """Resolve an invite token and return the scoped interaction.
 
-    Requires the ``X-External-Identity`` header to match the invite's
-    external_identity. No workspace membership or session required.
+    Requires the ``X-External-Proof`` credential to resolve to a verified
+    principal whose canonical binding matches the invite's. No workspace
+    membership or session required.
     """
     gateway = get_gateway()
-    identity = x_external_identity
-
-    if not identity:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Missing required header: {EXTERNAL_IDENTITY_HEADER}",
-        )
+    identity = await _verified_binding(x_external_proof)
 
     try:
         resolved = await gateway.resolve(token, identity)
@@ -388,25 +493,22 @@ async def external_settle(
     request: Request,
     token: str,
     body: SettleRequest,
-    x_external_identity: Annotated[str, Header()] = "",
+    x_external_proof: Annotated[str | None, Header()] = None,
     x_external_request: Annotated[str | None, Header()] = None,
 ) -> SettleResponse:
-    """Validate the token, check the CSRF header, and record settlement.
+    """Validate the token and principal, check the CSRF header, record settlement.
 
     The payload's ``interaction_id`` is derived from the invite, not
-    from the body — the body carries only the data payload.
+    from the body — the body carries only the data payload. The principal
+    comes from the ``X-External-Proof`` credential the composed verifier
+    vouches, never from a request header.
     """
     gateway = get_gateway()
 
     # CSRF defense for external state-changing operations
     _require_external_csrf(request, x_external_request)
 
-    identity = x_external_identity
-    if not identity:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Missing required header: {EXTERNAL_IDENTITY_HEADER}",
-        )
+    identity = await _verified_binding(x_external_proof)
 
     # Resolve the token first to get the interaction_id
     try:
@@ -430,7 +532,7 @@ async def external_settle(
     # that reproduced the query-string value would move it out of the request
     # and into every shipper the deployment runs. Pinned by
     # test_settlement_audit_log_names_hash_not_token.
-    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- the format string names the field `token_hash`, never a credential: the value logged is `sha256(token).hexdigest()` (maistro.interactions.gateway._token_hash), which is one-way and is the same digest the settlement record stores. Same reviewed-sink convention as `maistro/credentials/store.py:199`
+    # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure -- the format string names the field `token_hash`, never a credential: the value logged is `sha256(token).hexdigest()` (maistro.interactions.store.token_digest), which is one-way and is the same digest the settlement record stores. Same reviewed-sink convention as `maistro/credentials/store.py:199`
     logger.info(
         "interaction settled invite_id=%s settlement_id=%s token_hash=%s",
         settlement.invite_id,
@@ -447,8 +549,10 @@ async def external_settle(
 
 __all__ = [
     "EXTERNAL_CSRF_HEADER",
-    "EXTERNAL_IDENTITY_HEADER",
+    "EXTERNAL_PROOF_HEADER",
+    "configure_assurance_floor",
     "configure_gateway",
+    "configure_principal_verifier",
     # FastAPI registers these from the decorators, which static import
     # scanning cannot see (the same statement a2a.py and catalog.py make).
     # They are this module's public surface, and naming them here is what
@@ -460,6 +564,7 @@ __all__ = [
     "external_settle",
     "external_view",
     "get_gateway",
+    "get_principal_verifier",
     "list_invites",
     "revoke_invite",
     "router",

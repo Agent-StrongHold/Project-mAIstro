@@ -397,8 +397,9 @@ async def _checkpoint_advancement(
     """Persist accepted NodeRuns, traversal state, checkpoint bridge, and commit atomically."""
     metadata = dict(record.graph_state.metadata)
     combined_next = traversal._dedupe(next_ids)
-    metadata.pop("pause", None)
-    metadata.pop("pauses", None)
+    if not traversal._parked_frontier_members(record):
+        metadata.pop("pause", None)
+        metadata.pop("pauses", None)
     metadata.pop("deferred_frontier", None)
     state = traversal._replace_state(
         record.graph_state,
@@ -506,6 +507,7 @@ async def _commit_parked_frontier(
     decisions: tuple[GraphEdgeDecision, ...],
     *,
     store: DurableRunStore,
+    progress_ready: bool = False,
 ) -> DurableRunRecord:
     """Commit an independently completed subset while sibling branches park.
 
@@ -523,8 +525,16 @@ async def _commit_parked_frontier(
     The commit hashes the exact pre-fold state (bridging through a
     TraversalCheckpoint when a claim or recovery checkpoint intervened), so
     resume/settlement walks chain onto it exactly as onto an advancing commit.
+
+    ``progress_ready`` carries #2724 AC1's independent-branch progress: ready
+    routed successors stay executable behind the pause instead of deferring,
+    and the walk re-parks through :func:`_commit_reparked_frontier` once they
+    are spent. The failure fold (#2721 AC3) omits the flag — its retries and
+    routed successors defer, the shape its suite pins.
     """
-    state, run, resume_at = traversal._paused_frontier_state(record, paused, next_ids, decisions)
+    state, run, resume_at = traversal._paused_frontier_state(
+        record, paused, next_ids, decisions, progress_ready=progress_ready
+    )
     prior = record.latest_traversal_commit
     checkpoint, checkpoints = _checkpoint_bridge(record, prior_state, completed)
     commit = TraversalCommit.from_transition(
@@ -546,6 +556,109 @@ async def _commit_parked_frontier(
         traversal_checkpoints=checkpoints,
         traversal_commits=(*record.traversal_commits, commit),
         resume_at=resume_at,
+    )
+
+
+async def _commit_reparked_frontier(
+    record: DurableRunRecord,
+    prior_state: GraphExecutionState,
+    completed: tuple[traversal._FrontierItem, ...],
+    decisions: tuple[GraphEdgeDecision, ...],
+    *,
+    store: DurableRunStore,
+) -> DurableRunRecord:
+    """Commit the re-park that closes a progressing-parked walk (#2724 AC1).
+
+    While a pause parks, ready independent successors execute (``progress_ready``),
+    so the frontier that exhausts them carries no paused visit of its own — the
+    pausing one was accepted in an earlier fold. The durable pause entries are
+    still owed an answer, and a walk that ended here would otherwise advance to
+    an empty frontier and read as ``COMPLETED`` with a person still waiting.
+    This commit re-parks on the persisted entries (``_reparked_frontier_state``):
+    the parked members return to the frontier, the run transitions to
+    ``PAUSED``/``WAITING``, and the accepted outcomes of the branch work spent
+    behind the pause stay in the same commit. An empty ``completed`` (the
+    defensive all-parked frontier) commits with no accepted outcomes — the
+    commit model allows that shape; only an empty *frontier* is barred.
+    """
+    state, run, resume_at = traversal._reparked_frontier_state(record)
+    prior = record.latest_traversal_commit
+    checkpoint, checkpoints = _checkpoint_bridge(record, prior_state, completed)
+    commit = TraversalCommit.from_transition(
+        graph_snapshot_hash=record.run.graph.content_hash,
+        prior_state=prior_state,
+        resulting_state=state,
+        ordered_source_node_run_ids=tuple(item.node_run.node_run_id for item in completed),
+        accepted_outcomes=_accepted_outcomes(record, completed),
+        edge_decisions=decisions,
+        commit_sequence=len(record.traversal_commits) + 1,
+        prior_commit_id=prior.traversal_commit_id if prior is not None else None,
+        checkpoint_id=checkpoint.traversal_checkpoint_id if checkpoint is not None else None,
+    )
+    return await traversal._checkpoint(
+        record,
+        store=store,
+        run=run,
+        graph_state=state,
+        traversal_checkpoints=checkpoints,
+        traversal_commits=(*record.traversal_commits, commit),
+        resume_at=resume_at,
+    )
+
+
+async def _commit_frontier_tail(
+    record: DurableRunRecord,
+    *,
+    prior_state: GraphExecutionState,
+    completed: tuple[traversal._FrontierItem, ...],
+    paused: tuple[traversal._FrontierItem, ...],
+    next_ids: tuple[str, ...],
+    decisions: tuple[GraphEdgeDecision, ...],
+    store: DurableRunStore,
+) -> DurableRunRecord:
+    """Route the failure-free tail of a fold: re-park, park, or advance.
+
+    ``failures`` is empty here by construction — the fold returned through
+    ``_fold_failures`` the moment the frontier carried one — so the re-park
+    guard only asks whether a pause parks and every ready successor is spent.
+    """
+    # #2724 AC1: a pause whose ready successors are all spent re-parks on the
+    # persisted pause entries — the fold owes the parked run a frontier and a
+    # status, never a completed Run with a person still waiting.
+    if not paused and not next_ids and traversal._parked_frontier_members(record):
+        return await _commit_reparked_frontier(
+            record,
+            prior_state,
+            completed,
+            decisions,
+            store=store,
+        )
+    if paused:
+        if completed or next_ids:
+            return await _commit_parked_frontier(
+                record,
+                prior_state,
+                completed,
+                paused,
+                next_ids,
+                decisions,
+                store=store,
+                progress_ready=True,
+            )
+        return await traversal._checkpoint_paused_frontier(
+            record,
+            paused,
+            next_ids,
+            decisions,
+            store=store,
+        )
+    return await _checkpoint_advancement(
+        record,
+        prior_state,
+        completed,
+        next_ids,
+        decisions,
+        store=store,
     )
 
 
@@ -616,30 +729,13 @@ async def fold_authoritative_frontier(
         paused,
     )
     record = traversal._with_deferred_fanins(record, blocked_fanins)
-    if paused:
-        if completed:
-            return await _commit_parked_frontier(
-                record,
-                prior_state,
-                completed,
-                paused,
-                next_ids,
-                decisions,
-                store=store,
-            )
-        return await traversal._checkpoint_paused_frontier(
-            record,
-            paused,
-            next_ids,
-            decisions,
-            store=store,
-        )
-    return await _checkpoint_advancement(
+    return await _commit_frontier_tail(
         record,
-        prior_state,
-        completed,
-        next_ids,
-        decisions,
+        prior_state=prior_state,
+        completed=completed,
+        paused=paused,
+        next_ids=next_ids,
+        decisions=decisions,
         store=store,
     )
 

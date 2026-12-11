@@ -514,9 +514,11 @@ def _assert_losslessly_migrated() -> None:
     # `event_log` column and two projection tables) — the stream
     # watermark its projector reads appends past that as `075` (equally
     # additive), and the referral attribution ledger (#2717) appends past
-    # that as `076` — its own table, no ownership column touched — so none
+    # that as `076` — its own table, no ownership column touched — and the
+    # external-interaction invite/settlement store (#2724, A10) appends past
+    # that as `077` — its own tables, no ownership column touched — so none
     # of them touches the ownership rows asserted above.
-    assert _versions() == {"076"}
+    assert _versions() == {"077"}
 
 
 class TestMixedDataMigratesLosslessly:

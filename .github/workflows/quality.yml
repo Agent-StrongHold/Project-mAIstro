@@ -515,6 +515,16 @@ jobs:
       # the store scores as untested code. The suite is self-contained (its
       # stores create their own schema tables on the migrated chain applied
       # above) and shares this job's service only.
+      #
+      # `interactions` joins by that same rule (#2724):
+      # `interactions/pg_store.py` is a new PostgreSQL store behind the
+      # InteractionInviteStore seam. Its suite gates its durable legs on
+      # MAISTRO_TEST_PG_DSN and on the migrated chain at revision 077
+      # (`interaction_invites` / `interaction_settlements`), applied above, so
+      # everywhere else the PostgreSQL half skips — at head c6dc126575 the
+      # diff gate scored the store at 31.7% of its 63 changed lines while its
+      # 15 durable-leg cases passed against a real server. A list of suites is
+      # a list of what gets measured, so the new store means an edit here.
       - name: Apply the chain, then the suites that need a schema (under coverage)
         run: |
           uv run alembic upgrade head
@@ -523,6 +533,7 @@ jobs:
             -m pytest packages/maistro-core/tests/persistence \
             packages/maistro-core/tests/test_container_postgres.py \
             packages/maistro-core/tests/events \
+            packages/maistro-core/tests/interactions \
             packages/maistro-core/tests/capabilities/test_backend_effect_context.py \
             packages/maistro-core/tests/runs \
             packages/maistro-core/tests/graph \
@@ -540,6 +551,26 @@ jobs:
             packages/maistro-core/tests/memory/test_working_log_store_conformance.py \
             packages/maistro-core/tests/memory/test_working_memory.py \
             packages/maistro-core/tests/quota -v --tb=short
+          # #2724's HTTP-to-PG continuation probe needs the real migrated
+          # database too; the no-service server producer must not be its only
+          # runner (where both parameters necessarily skip).
+          # ADR-082526-cb51/AC-5 wants every declared root readable as its own
+          # --source=<root> token, but coverage 7.x --source is a single
+          # comma-joined option: repeating the flag OVERWRITES it, so one
+          # invocation with two --source flags measures only the last root
+          # (proven locally: 0 core files with core listed first; 37 server
+          # files with core last). The comma form does measure both trees but
+          # glues one token the AC-5 contract test cannot read, so this leg
+          # runs once per declared root, appended into the same data file —
+          # the one-root-per-leg topology coverage-services already uses.
+          uv run coverage run --append --branch \
+            --source=packages/maistro-core/src/maistro \
+            -m pytest packages/maistro-server/tests/api/test_pg_external_continuation_2724.py \
+            -v --tb=short
+          uv run coverage run --append --branch \
+            --source=packages/maistro-server/src/maistro_server \
+            -m pytest packages/maistro-server/tests/api/test_pg_external_continuation_2724.py \
+            -v --tb=short
           # The backlog suite runs as its own invocation, not appended to the
           # list above (#102). Its `test_backlog_stores_import_no_rsi` pins the
           # #82 exit condition — importing the work-source substrate must not
@@ -616,11 +647,14 @@ jobs:
           producer: coverage-postgres
           sources: |
             packages/maistro-core/src/maistro
+            packages/maistro-server/src/maistro_server
             packages/maistro-canvas/src/maistro_canvas
             packages/hive-conductor/backend/services
           suites: |
             tests/migrations -v --tb=short
-            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-core/tests/persistence packages/maistro-core/tests/test_container_postgres.py packages/maistro-core/tests/events packages/maistro-core/tests/interactions packages/maistro-core/tests/capabilities/test_backend_effect_context.py packages/maistro-core/tests/runs packages/maistro-core/tests/graph packages/maistro-core/tests/projects packages/maistro-core/tests/workspaces packages/maistro-core/tests/personas packages/maistro-core/tests/goals packages/maistro-core/tests/scheduling packages/maistro-core/tests/tasks/test_idempotency_purge_driven.py packages/maistro-core/tests/tasks/test_pg_admission_atomicity_live.py packages/maistro-core/tests/security/test_elevation_durable.py packages/maistro-core/tests/security/test_delegation_durable.py packages/maistro-core/tests/memory/user_model packages/maistro-core/tests/memory/test_working_log_pg_schema_agreement.py packages/maistro-core/tests/memory/test_working_log_store_conformance.py packages/maistro-core/tests/memory/test_working_memory.py packages/maistro-core/tests/quota -v --tb=short
+            packages/maistro-server/tests/api/test_pg_external_continuation_2724.py -v --tb=short
+            packages/maistro-server/tests/api/test_pg_external_continuation_2724.py -v --tb=short
             packages/maistro-core/tests/backlog -v --tb=short
             packages/maistro-canvas/tests --timeout=30 -q
             packages/hive-conductor/backend/tests/test_evolution_restart_replay.py packages/hive-conductor/backend/tests/test_evolution_restart_replay_pg.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q
@@ -2551,6 +2585,20 @@ jobs:
       # authorization rule could never approve in the same branch.
       - name: M3-E conformance exit gate (#2557; closure claims verified against the tree)
         run: uv run python scripts/check-m3e-conformance-exit.py
+      # The A10 external-interaction certification gate (#2724), same shape as the
+      # gate above: while docs/testing/issue-2724-certification-evidence.json
+      # honestly records exit_ready=false the step passes and prints which of the
+      # nine epic #2703 prerequisite surfaces the shipped composition still does not
+      # reach; `exit_ready: true` is a closure claim that is then verified against
+      # this tree — exact candidate SHA (resolved in git as this tree or one of
+      # its ancestors: a hex string that is no commit, or a commit from another
+      # branch, is refused), allowed evidence class, and an existing test
+      # node behind every adversarial vector the issue names. Naming the script here
+      # is also what keeps it a root of the reachability import graph instead of new
+      # unreachable debt the two-merge authorization rule could not approve in the
+      # same branch.
+      - name: A10 external-interaction certification gate (#2724; closure claims verified against the tree)
+        run: uv run python scripts/check-external-interaction-certification.py
 
   quality-dispositions:
     name: Quality / Reachability dispositions

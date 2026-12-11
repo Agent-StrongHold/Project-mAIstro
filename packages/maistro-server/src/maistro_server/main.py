@@ -86,10 +86,63 @@ from maistro_server.startup import StartupPhase, get_startup_phase, set_startup_
 if TYPE_CHECKING:
     from maistro.agents.base import Agent
     from maistro.capabilities.model_chat import ModelChatEgress
+    from maistro.interactions import ExternalInteractionGateway
 
 logger = structlog.get_logger()
 
 _runner: TaskRunner | None = None
+
+
+def _compose_interaction_gateway(
+    spine_pool: Any, graph_run_store: Any
+) -> ExternalInteractionGateway:
+    """The external interaction gateway over the invite store this process owns.
+
+    The store is the durable PostgreSQL implementation when the canonical
+    spine has a database (#2724/#2721), so an outstanding invite token
+    survives a restart and is visible to every replica of the same
+    deployment: reconstruction reads committed rows instead of answering a
+    still-live token with the uniform 404 a forgery gets, and the use
+    budget is one conditional UPDATE (#2721 slice 5's seam —
+    ``InteractionInviteStore`` — plugged without touching a route). With no
+    database configured the process-local reference implementation remains
+    the composition, and that is the scope #2719 was cut to: its acceptance
+    criteria are the reveal/settlement boundary (scoping, fail-closed
+    refusals, CSRF/rate-limit/token-leakage defenses, no new session or
+    membership), and a single-process deployment loses outstanding tokens
+    on restart fail-closed rather than permissively. A replica answering a
+    token only its sibling process holds still answers the same uniform
+    404 — fail-closed, never permissive.
+
+    Both branches compose the canonical settlement continuation (#2724):
+    the Container's ``graph_run_store`` is the process's canonical durable
+    store, so a settlement through the shipped door answers the waiting
+    NodeRun the invite was minted for — the audit row is written only after
+    the canonical verb accepted, and the Run the settlement queues resumes
+    through the ordinary recovery contract. Without this composition a
+    settle-able door (one with a verifier composed) would record settlements
+    the graph never reads: a parallel record beside the canonical spine.
+    """
+    from maistro.interactions import (
+        ExternalCanonicalSettlement,
+        ExternalInteractionGateway,
+        InMemoryInteractionInviteStore,
+    )
+
+    canonical = (
+        ExternalCanonicalSettlement(graph_run_store) if graph_run_store is not None else None
+    )
+    if spine_pool is not None:
+        from maistro.interactions.pg_store import PgInteractionInviteStore
+
+        return ExternalInteractionGateway(
+            PgInteractionInviteStore(spine_pool),
+            canonical=canonical,
+        )
+    return ExternalInteractionGateway(
+        InMemoryInteractionInviteStore(),
+        canonical=canonical,
+    )
 
 
 async def _configure_user_model(spine_pool: Any) -> None:
@@ -777,25 +830,22 @@ async def _runtime_lifespan(app: FastAPI) -> AsyncIterator[None]:
         workspace_id=settings.workspace_id,
     )
     workspaces.configure_workspace_store(container.workspace_store)
-    # External interaction gateway: scoped non-member access (#2719).
-    #
-    # The store here is the reference in-memory implementation, and that is the
-    # scope #2719 was cut to: its acceptance criteria are the reveal/settlement
-    # boundary (scoping, fail-closed refusals, CSRF/rate-limit/token-leakage
-    # defenses, no new session or membership), while durable invite and
-    # settlement state across restart and replicas belongs to the canonical
-    # settlement slice (#2721, epic #2703 slice 5) with the multi-replica proof
-    # in #2724 (slice 7). Until that store lands, an outstanding invite token
-    # lives only in this process: a restart or a second replica answers it with
-    # the same uniform 404 a forgery gets, so the failure is fail-closed rather
-    # than permissive. `InteractionInviteStore` is the seam a PostgreSQL
-    # implementation plugs into without touching a single route.
-    from maistro.interactions import (
-        ExternalInteractionGateway,
-        InMemoryInteractionInviteStore,
+    # External interaction gateway: scoped non-member access (#2719). The
+    # invite store this composes (durable PostgreSQL vs the process-local
+    # reference) is decided in one place: _compose_interaction_gateway.
+    interactions.configure_gateway(
+        _compose_interaction_gateway(spine_pool, container.graph_run_store)
     )
+    # Verified external principals (#2724): the door resolves invites against
+    # a host-composed identity verifier, never a self-asserted header. The
+    # shipped composition is the refusing verifier — an external claim is
+    # answered with the uniform unverified refusal until a deployment composes
+    # its OIDC-backed verifier (the product's
+    # OAuthLoginService.authenticate_external_principal) through
+    # configure_principal_verifier. Fail closed, never permissive.
+    from maistro.interactions.principal import RefusingExternalPrincipalVerifier
 
-    interactions.configure_gateway(ExternalInteractionGateway(InMemoryInteractionInviteStore()))
+    interactions.configure_principal_verifier(RefusingExternalPrincipalVerifier())
     await _configure_user_model(spine_pool)
     # The OpenAI-compatible door now routes through the same Container (#142),
     # which owns the Gate scan, the Run admission and the terminalization that
@@ -1001,7 +1051,7 @@ app.add_middleware(
         # the header the routes actually parse; pinned by
         # TestCorsBoundary::test_external_headers_are_on_the_cors_allow_list and
         # the live preflight in test_a_browsers_settle_preflight_is_answered.
-        interactions.EXTERNAL_IDENTITY_HEADER,
+        interactions.EXTERNAL_PROOF_HEADER,
         interactions.EXTERNAL_CSRF_HEADER,
     ],
     # Response headers a browser client may actually read. Without this the

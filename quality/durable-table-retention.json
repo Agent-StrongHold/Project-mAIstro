@@ -1709,6 +1709,30 @@
       "deletion_path": null,
       "issue": "#2717",
       "notes": "One row per customer with referral provenance; the unique index on (tenant_id, customer_id) enforces exactly one eligible attribution. Created by alembic 076 on PostgreSQL and by SqliteReferralAttributionStore.ensure_schema on SQLite. Stores only opaque identifiers (customer_id, referrer_id, referral_token) and policy metadata; no PII. Kept as durable evidence for downstream settlement (#2723); no purge path exists today."
+    },
+    {
+      "table": "interaction_invites",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/interactions/pg_store.py",
+      "data_class": "runtime_state",
+      "retention": "undecided",
+      "deletion_path": null,
+      "issue": "#2724",
+      "notes": "The external interaction gateway's invite lifecycle rows (A10 #2724, alembic 077; #2721's durable invite seam). The token column is the credential; revocation and expiry are status/derived state, and closed rows stay readable so the gateway can answer a settled or revoked token with the correct fail-closed reason instead of an existence-oracle difference. Recorded security-posture divergence (2026-12-10 repair round): unlike the sibling A4 door (hive-conductor interaction_invitations), which stores only a SHA-256 digest and refuses URL carriage, this door persists the raw bearer credential at rest (token TEXT NOT NULL + unique index, alembic 077) and carries it as a query parameter; the digest-at-rest and carriage decisions belong to #325 together with the retention decision. No production-driven deletion path today, so live one-use credentials persist until that decision lands."
+    },
+    {
+      "table": "interaction_settlements",
+      "backends": [
+        "postgres"
+      ],
+      "owner_module": "packages/maistro-core/src/maistro/interactions/pg_store.py",
+      "data_class": "audit",
+      "retention": "indefinite_by_decision",
+      "deletion_path": null,
+      "issue": "#2724",
+      "notes": "One audit row per accepted external settlement payload (A10 #2724, alembic 077). The raw token is never stored - the gateway records its SHA-256 hash. Rows are written by PgInteractionInviteStore.record_settlement; the store exposes no shipped settlement read API yet, so read-back after a restart or from a peer replica is proven in the suite with direct SQL (packages/maistro-core/tests/interactions/test_pg_invite_store.py), not through a production method - the earlier note here cited 'store settlements_for_invite', which does not exist anywhere in the tree. Kept as durable settlement evidence; no purge path exists today, mirroring the other audit-class ledgers."
     }
   ]
 }

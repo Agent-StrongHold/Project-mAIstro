@@ -18,8 +18,13 @@ calls on, existing governed seams:
   general workspace authorization; validates invitation, external identity,
   policy and exact payload before reveal and settlement. Uses canonical
   approval and Warden boundaries.
+
+* :mod:`maistro.interactions.principal` (A2 composed for #2724) — the verified
+  external principal seam the shipped door resolves invites by: identity
+  evidence a host-composed verifier vouches, never a self-asserted header.
 """
 
+from maistro.interactions.canonical_settlement import ExternalCanonicalSettlement
 from maistro.interactions.external_surface import (
     EXTERNAL_SCHEMA_VERSION,
     INTERACTION_KINDS,
@@ -52,6 +57,14 @@ from maistro.interactions.model import (
     InteractionPayload,
     InteractionSettlement,
 )
+from maistro.interactions.principal import (
+    ExternalPrincipalUnverified,
+    ExternalPrincipalVerifier,
+    RefusingExternalPrincipalVerifier,
+    VerifiedExternalPrincipal,
+    canonical_binding,
+    is_canonical_binding,
+)
 from maistro.interactions.store import (
     InMemoryInteractionInviteStore,
     InteractionInviteStore,
@@ -62,7 +75,10 @@ __all__ = [
     "INTERACTION_KINDS",
     "AttachmentDeclaration",
     "ClientAuthorityRejected",
+    "ExternalCanonicalSettlement",
     "ExternalInteractionGateway",
+    "ExternalPrincipalUnverified",
+    "ExternalPrincipalVerifier",
     "ExternalSubmissionCall",
     "ExternalSurfaceError",
     "InMemoryInteractionInviteStore",
@@ -73,12 +89,16 @@ __all__ = [
     "InteractionPayload",
     "InteractionSettlement",
     "InteractionSurface",
+    "RefusingExternalPrincipalVerifier",
     "ResponseRejected",
     "SurfaceDocument",
     "SurfaceSchemaRejected",
     "UploadRejected",
     "ValidatedResponse",
+    "VerifiedExternalPrincipal",
+    "canonical_binding",
     "guard_attachment",
+    "is_canonical_binding",
     "parse_interaction_surface",
     "render_surface_document",
     "render_surface_page",
