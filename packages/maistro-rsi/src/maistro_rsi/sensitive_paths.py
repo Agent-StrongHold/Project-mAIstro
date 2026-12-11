@@ -32,7 +32,7 @@ from __future__ import annotations
 # initializer re-exports, and both now escalate (the two new file patterns
 # below). An approval minted under v1 reviewed a narrower escalation
 # surface and must not verify against this one.
-SENSITIVE_PATH_POLICY_VERSION = "rsi-sensitive-paths-v2"
+SENSITIVE_PATH_POLICY_VERSION = "rsi-sensitive-paths-v3"
 
 # Path fragments that mark the agent's own containment surface. A diff touching
 # any of these isn't blocked -- it's escalated to require adversarial review on
@@ -322,6 +322,12 @@ SENSITIVE_PATH_PATTERNS: tuple[str, ...] = (
     # whether isolation is available at all. A candidate editing it authorizes
     # its own path and its own command.
     "services/rsi_execution_policy.py",
+    # And the activation contract loader (#552 slice rsi-activation-contract):
+    # it decides whether RSI runs at all — the operator's recorded activation
+    # decisions pass through it, so a candidate that could edit it could
+    # self-authorize a re-enable (or widen what a recorded contract means)
+    # without touching the policy above. Same reasoning, same surface.
+    "services/rsi_activation.py",
     # And the settings the policy reads — `rsi_repo_roots` above all. Protecting
     # the policy while leaving its inputs editable is the same mistake #513
     # found with `maistro/http.py`: the rule is written in one file and takes

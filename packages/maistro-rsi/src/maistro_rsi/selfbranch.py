@@ -31,7 +31,7 @@ from maistro.tools.git.server import (
     github_create_pr,
 )
 from maistro_rsi.protocols import ApplyPatchFn, MicroVmSandbox, WorkspaceProbeFn
-from maistro_rsi.quarantine import QuarantineVerdict
+from maistro_rsi.quarantine import QuarantineVerdict, diff_sha256
 
 logger = structlog.get_logger()
 
@@ -220,20 +220,34 @@ async def run_self_branch_attempt(
     if quarantine_check is not None:
         quarantine_verdict = await quarantine_check(diff, paths_touched_by_diff(diff))
 
-    pr_url: str | None = None
     # A missing quarantine check is a DENY, not a bypass: shipping requires an
     # affirmative cleared verdict. The old `is None or ...` made the safety
     # property of a self-modifying system hang on a comment asking callers to
     # please pass the parameter — fail-open by convention. Callers that don't
     # open PRs are unaffected; callers that do must wire quarantine.
-    cleared_to_ship = quarantine_verdict is not None and quarantine_verdict.cleared
+    #
+    # The verdict must also attest THE DIFF THAT SHIPS (#347, #552 activation
+    # slice): evidence is bound to the content it judged, so a stale verdict
+    # (rendered for an earlier revision of this diff), a candidate-mismatched
+    # verdict (rendered for a different candidate's diff), or a malformed one
+    # (claiming cleared while attesting nothing) refuses exactly like an
+    # absent one. A verdict cannot be laundered by re-running the check over
+    # different content than what reaches the PR.
+    pr_url: str | None = None
+    shipped_diff_digest = diff_sha256(diff)
+    cleared_to_ship = (
+        quarantine_verdict is not None
+        and quarantine_verdict.cleared
+        and quarantine_verdict.diff_sha256 == shipped_diff_digest
+    )
     if open_pr and exit_code == 0 and cleared_to_ship:
         await git_push(workspace, attempt.branch_name)
         pr = await github_create_pr(
             repo=_repo_slug(attempt.repo_url),
             branch=attempt.branch_name,
             title=attempt.pr_title,
-            body=attempt.pr_body or _default_pr_body(attempt, output, exit_code, pin),
+            body=attempt.pr_body
+            or _default_pr_body(attempt, output, exit_code, pin, quarantine_verdict),
             base=attempt.base_branch,
         )
         pr_url = _pr_url_of(pr)
@@ -242,7 +256,10 @@ async def run_self_branch_attempt(
         "rsi_self_branch_attempt_complete",
         branch=attempt.branch_name,
         tests_passed=exit_code == 0,
-        quarantine_cleared=quarantine_verdict.cleared if quarantine_verdict else None,
+        # The gate's actual decision — presence AND cleared AND bound to the
+        # diff that ships — not just the verdict's own flag: the log line is
+        # the audit trail for whether this attempt was authorized to ship.
+        quarantine_attests_shipped_diff=cleared_to_ship,
         opened_pr=pr_url is not None,
     )
 
@@ -271,24 +288,43 @@ def _pr_url_of(pr: dict[str, Any]) -> str | None:
 
 
 def _default_pr_body(
-    attempt: SelfBranchAttempt, test_output: str, exit_code: int, source_pin: str | None
+    attempt: SelfBranchAttempt,
+    test_output: str,
+    exit_code: int,
+    source_pin: str | None,
+    quarantine_verdict: QuarantineVerdict | None,
 ) -> str:
     """Evidence-derived PR body (#820): states exactly what ran on this path —
     the test command, its recorded exit status, the source digest it ran on,
-    and the output digest — and claims nothing else. The source pin is the
+    the output digest, and the quarantine evidence the gate shipped under —
+    and claims nothing else. The source pin is the
     digest `run_self_branch_attempt` resolved (remote tip or explicit pin)
     and verified via the clone, not `attempt.commit`, which is unset on the
     default `new_attempt()` path. This path executes only the attempt's test
     command, so the body names that one result and explicitly disclaims every
     gate it never ran: no scorecard sentence, no tool named that produced no
-    result here. (A PR is only opened when ``exit_code == 0``; the code is
-    still rendered from the recorded value, never asserted in prose.)"""
+    result here. The quarantine claim is evidence-derived too: it is rendered
+    only for a verdict bound to the diff that ships (the shipping gate
+    guarantees both before a PR exists), so generated guidance can never
+    assert a quarantine pass the recorded evidence does not carry. (A PR is
+    only opened when ``exit_code == 0``; the code is still rendered from the
+    recorded value, never asserted in prose.)"""
     digest = "sha256:" + hashlib.sha256(test_output.encode()).hexdigest()
+    if quarantine_verdict is not None and quarantine_verdict.diff_sha256 is not None:
+        quarantine_line = (
+            "- Quarantine gate: executed against the shipped diff and cleared "
+            f"(diff sha256:{quarantine_verdict.diff_sha256}).\n"
+        )
+    else:
+        quarantine_line = (
+            "- Quarantine gate: no binding quarantine evidence on this path; none is claimed.\n"
+        )
     return (
         "Self-proposed change generated by an RSI cycle.\n\n"
         f"- Recorded result: test command `{attempt.test_command}` exited "
         f"{exit_code} on source pin {source_pin or 'unresolved'}.\n"
         f"- Test output digest: {digest}\n"
+        f"{quarantine_line}"
         "- No other gates were executed on this path; none are claimed.\n\n"
         "<details><summary>Test output (tail)</summary>\n\n"
         "```\n" + test_output[-2000:] + "\n```\n</details>"

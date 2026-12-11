@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 import maistro_rsi.selfbranch as selfbranch
-from maistro_rsi.quarantine import QuarantineVerdict
+from maistro_rsi.quarantine import QuarantineVerdict, diff_sha256
 from maistro_rsi.selfbranch import new_attempt, paths_touched_by_diff, run_self_branch_attempt
 
 
@@ -215,12 +215,20 @@ class TestRunSelfBranchAttempt:
         assert r2.pr_url is None
         assert "create_pr" not in fake.calls
 
-        # open_pr=True, tests pass, quarantine cleared -> PR opened. The
-        # cleared verdict is REQUIRED: shipping without any quarantine check
-        # used to fail open, and the safety property of a self-modifying
-        # system was held up by a comment asking callers to pass the param.
+        # open_pr=True, tests pass, quarantine cleared AND bound to the diff
+        # that ships -> PR opened. The cleared verdict is REQUIRED: shipping
+        # without any quarantine check used to fail open, and the safety
+        # property of a self-modifying system was held up by a comment asking
+        # callers to pass the param. The digest binding is what makes stale
+        # evidence refusable (#552 activation slice): a real check stamps the
+        # diff it judged, exactly as this stub does.
         async def cleared(diff: str, touched: list[str]) -> QuarantineVerdict:
-            return QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
+            return QuarantineVerdict(
+                cleared=True,
+                requires_adversarial_review=False,
+                flags=(),
+                diff_sha256=diff_sha256(diff),
+            )
 
         fake.calls.clear()
         r3 = await run_self_branch_attempt(
@@ -284,12 +292,19 @@ class TestRunSelfBranchAttempt:
 
     @pytest.mark.asyncio
     async def test_pr_opened_when_quarantine_check_clears(self, patch_git_ops):
-        """selfbranch-5: open_pr=True + passing tests + a cleared quarantine verdict opens the PR."""
+        """selfbranch-5: open_pr=True + passing tests + a cleared quarantine
+        verdict BOUND TO THE DIFF THAT SHIPS opens the PR — the check stamps
+        the diff it judged, exactly as the real `quarantine_scan` does."""
         fake = patch_git_ops
         attempt = new_attempt("https://github.com/org/repo.git", "pytest -q")
 
         async def cleared_check(diff, touched_paths):
-            return QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
+            return QuarantineVerdict(
+                cleared=True,
+                requires_adversarial_review=False,
+                flags=(),
+                diff_sha256=diff_sha256(diff),
+            )
 
         result = await run_self_branch_attempt(
             FakeSandbox(exec_result=(0, "ok")),
@@ -302,6 +317,88 @@ class TestRunSelfBranchAttempt:
 
         assert result.pr_url == "https://github.com/org/repo/pull/1"
         assert "create_pr" in fake.calls
+
+    @pytest.mark.asyncio
+    async def test_a_stale_verdict_rendered_for_other_content_is_refused(self, patch_git_ops):
+        """#552 activation slice: a CLEARED verdict whose digest does not match
+        the diff that ships — evidence rendered for an earlier revision or a
+        different candidate — must not open the PR. This is the hole the old
+        presence+cleared conjunction left: any cleared verdict, however stale,
+        shipped."""
+        fake = patch_git_ops
+        attempt = new_attempt("https://github.com/org/repo.git", "pytest -q")
+
+        async def stale_check(diff, touched_paths):
+            # Cleared, but for DIFFERENT content than the diff it was handed:
+            # a memoized verdict from a previous cycle, say.
+            return QuarantineVerdict(
+                cleared=True,
+                requires_adversarial_review=False,
+                flags=(),
+                diff_sha256=diff_sha256("a completely different diff"),
+            )
+
+        result = await run_self_branch_attempt(
+            FakeSandbox(exec_result=(0, "ok")),
+            "/ws",
+            attempt,
+            _noop_patch,
+            open_pr=True,
+            quarantine_check=stale_check,
+        )
+
+        assert result.pr_url is None
+        assert "create_pr" not in fake.calls
+        assert "push" not in fake.calls
+
+    @pytest.mark.asyncio
+    async def test_an_unavailable_check_cannot_ship(self, patch_git_ops):
+        """#552 activation slice: a quarantine gate that is unavailable — the
+        check raises instead of rendering a verdict — is a refusal. The
+        exception propagates BEFORE any push or PR: absent evidence and broken
+        evidence fail the same way, and neither is a bypass."""
+        fake = patch_git_ops
+        attempt = new_attempt("https://github.com/org/repo.git", "pytest -q")
+
+        async def unavailable_check(diff, touched_paths):
+            raise RuntimeError("warden backend unavailable")
+
+        with pytest.raises(RuntimeError, match="warden backend unavailable"):
+            await run_self_branch_attempt(
+                FakeSandbox(exec_result=(0, "ok")),
+                "/ws",
+                attempt,
+                _noop_patch,
+                open_pr=True,
+                quarantine_check=unavailable_check,
+            )
+
+        assert "create_pr" not in fake.calls
+        assert "push" not in fake.calls
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_verdict_attesting_no_diff_is_refused(self, patch_git_ops):
+        """#552 activation slice: a cleared verdict that attests NO diff
+        (diff_sha256=None) is malformed evidence — it cannot prove what it
+        judged — so it refuses like an absent verdict."""
+        fake = patch_git_ops
+        attempt = new_attempt("https://github.com/org/repo.git", "pytest -q")
+
+        async def unattesting_check(diff, touched_paths):
+            return QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
+
+        result = await run_self_branch_attempt(
+            FakeSandbox(exec_result=(0, "ok")),
+            "/ws",
+            attempt,
+            _noop_patch,
+            open_pr=True,
+            quarantine_check=unattesting_check,
+        )
+
+        assert result.pr_url is None
+        assert "create_pr" not in fake.calls
+        assert "push" not in fake.calls
 
     @pytest.mark.asyncio
     async def test_quarantine_field_carries_returned_verdict(self, patch_git_ops):
@@ -634,12 +731,15 @@ class TestDefaultPrBodyIsEvidenceDerived:
 
     @staticmethod
     async def _body(
-        exit_code: int, test_output: str = "3 passed in 0.01s\n", source_pin: str | None = None
+        exit_code: int,
+        test_output: str = "3 passed in 0.01s\n",
+        source_pin: str | None = None,
+        quarantine_verdict: QuarantineVerdict | None = None,
     ) -> str:
         from maistro_rsi.selfbranch import _default_pr_body
 
         attempt = new_attempt("https://github.com/org/repo", "python -m pytest -q")
-        return _default_pr_body(attempt, test_output, exit_code, source_pin)
+        return _default_pr_body(attempt, test_output, exit_code, source_pin, quarantine_verdict)
 
     async def test_names_the_resolved_source_pin_not_attempt_commit(self):
         # Default `new_attempt()` carries commit=None; the body must name the
@@ -690,7 +790,12 @@ class TestDefaultPrBodyIsEvidenceDerived:
         monkeypatch.setattr(selfbranch, "github_create_pr", capture)
 
         async def cleared_check(diff, touched_paths):
-            return QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
+            return QuarantineVerdict(
+                cleared=True,
+                requires_adversarial_review=False,
+                flags=(),
+                diff_sha256=diff_sha256(diff),
+            )
 
         attempt = new_attempt("https://github.com/org/repo", "python -m pytest -q")
         result = await run_self_branch_attempt(
@@ -704,3 +809,30 @@ class TestDefaultPrBodyIsEvidenceDerived:
         assert result.pr_url is not None
         assert "`python -m pytest -q` exited 0" in captured["body"]
         assert "No other gates were executed" in captured["body"]
+
+    async def test_names_the_quarantine_evidence_it_shipped_under(self):
+        """#552 activation slice: the quarantine claim in generated guidance is
+        evidence-derived — the body names the cleared verdict AND the diff
+        digest it is bound to, so a reader can check the claim against the
+        evidence instead of trusting prose."""
+        verdict = QuarantineVerdict(
+            cleared=True,
+            requires_adversarial_review=False,
+            flags=(),
+            diff_sha256="e" * 64,
+        )
+        body = await self._body(0, quarantine_verdict=verdict)
+        assert "Quarantine gate: executed against the shipped diff and cleared" in body
+        assert f"diff sha256:{'e' * 64}" in body
+
+    async def test_an_unattested_verdict_is_never_claimed_as_a_pass(self):
+        """A verdict without a digest binding cannot be rendered as a pass in
+        generated guidance: absent-as-pass in the PR body is the same lie as
+        absent-as-pass in the gate."""
+        body = await self._body(0, quarantine_verdict=None)
+        assert "none is claimed" in body
+        assert "cleared" not in body
+
+        unattested = QuarantineVerdict(cleared=True, requires_adversarial_review=False, flags=())
+        body = await self._body(0, quarantine_verdict=unattested)
+        assert "none is claimed" in body

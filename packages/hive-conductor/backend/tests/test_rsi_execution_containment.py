@@ -730,11 +730,15 @@ class TestAValidRequestStartsARunWithTheResolvedPolicy:
     """
 
     @pytest.fixture
-    def started(self, monkeypatch: pytest.MonkeyPatch) -> list[dict]:
+    def started(self, monkeypatch: pytest.MonkeyPatch, rsi_activated) -> list[dict]:
         from services import rsi_execution_policy as policy
         from services.rsi import RunState, get_rsi_service
 
         monkeypatch.setattr(policy, "IN_PROCESS_ISOLATION_AVAILABLE", True)
+        # rsi_activated: since the #552 activation slice, a green containment
+        # probe alone does not start a run — the deployment must also have
+        # recorded its activation contract. These are the success-path tests
+        # for the REST of the gate, so they run with the contract on file.
 
         configs: list[dict] = []
 
