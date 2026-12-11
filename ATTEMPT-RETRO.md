@@ -1,26 +1,21 @@
 ## What I tried
-- Froze scope to supplied #18 snapshot and nine body-listed children at `47fe63e702`.
-- Read repository instructions, ADR-093, SPEC-190 and canonical fencing ADRs; inspected current production adapters/backends and adjacent tests.
-- Wrote `docs/planning/epic-18-slices.md` and `.json`: seven dependency-ordered slices, child/epic coverage, current-source evidence and explicit future acceptance.
-- Ran `uv sync --locked --extra dev`, core sandbox pytest, four bootstrap regression modules, Ruff lint/format, convergence, reachability, suite inventory and inline JSON/Markdown validation.
-- No product, test, ledger, grant or GitHub changes. Required worker retrospective is the sole extra file beyond the lane's two planning docs; the only-two-files constraint cannot simultaneously hold.
+- Merged declared develop base `321354779fd11d8005736791e01a99f598c11ed2` (`origin/develop`) into `auto-18-18-decomposition` (starting head `f4927b6028`); resolved the sole add/add merge conflict (`ATTEMPT-RETRO.md`) in place. Confirmed zero product-code delta between `47fe63e702` and `321354779f`.
+- Re-read `dispatch-context.json` (captured `2026-12-11T16:38:29Z`: issue #18, 9 body-listed children `#76/#77/#78/#79/#80/#81/#811/#1197/#1198`, `sub_issues=[]`), ADR-093, SPEC-190, ADR-081626-f383, and ADR-082426-e3ff.
+- Independently verified all 24 file:line anchors in `docs/planning/epic-18-slices.md` on the synced tree; fixed 9 precision/metadata items (synced base/capture timestamp, explicit `maistro-evolve`/`maistro-rsi`/`hive-conductor` paths, exact line ranges for `container_sandbox.py`, `kata.py`, `commit.py`, `hyperlight_executor.py`, `test_single_authority.py`, `platform_detect.py`). Kept `docs/planning/epic-18-slices.json` unchanged (7 slices, stable slugs/priorities).
+- Re-ran validation on the synced tree: core sandbox pytest, 4 bootstrap sandbox test modules, ruff check/format, convergence-matrix, reachability, suite-inventory, doc-links, adr-index, backlog-consistency, and inline JSON/Markdown parity validation.
 
 ## What worked
-- No prior uncommitted work existed to discard; continued the shipped Kata/canonical substrate rather than repeating the historical rewrite approach.
-- Core sandbox suite: 238 passed / 50 skipped. Bootstrap parser/adapter/preflight selection: 60 passed.
-- Ruff check/format passed; convergence and reachability passed (1,611 modules / 75 unreachable); all 21 inventory suites matched (40,977 identities).
-- Inline validation passed: seven exact-key JSON objects, unique kebab slugs, valid priorities, Markdown order/priority parity, per-slice dependencies/scope/acceptance, nine children and existing full-path anchors.
-- Documented current drift: installer/SECURITY claims lag Kata wiring; source-only convergence scans omit Hive backend; publication helper states its check/publish race.
+- Merge with `origin/develop` (`321354779f`) succeeded cleanly; net diff vs `origin/develop` is strictly `docs/planning/epic-18-slices.md`, `docs/planning/epic-18-slices.json`, and `ATTEMPT-RETRO.md` (zero product/test/ledger/grant edits).
+- `uv run pytest packages/maistro-core/tests/sandbox -x -q -ra`: 238 passed, 50 skipped.
+- `uv run --extra bootstrap pytest` (4 builder/preflight modules): 60 passed.
+- `uv run ruff check .` (All checks passed!), `ruff format --check .` (7,935 files formatted), `check-convergence-matrix.py` (52 subsystems, 1,611 modules, 75 unreachable), `check-reachability.py`, `check-suite-inventory.py` (21 suites, 40,977 identities), `check-doc-links.py` (3,981 files, 0 broken), `check-adr-index.py`, `check-backlog-consistency.py` (167 items), and JSON/Markdown schema check (7 slices, 15 explicit paths, 9 children) all passed.
 
 ## What didn't
-- No `check-*.log` files existed in the supplied job directory; prior result had `checks: []`, so there were no driver verification logs to trust/reproduce.
-- Live Kata acceptance skipped: "Kata deployment profile unavailable: /dev/kvm exists but is not readable/writable by this process".
-- Bubblewrap acceptance skipped: "bwrap: Creating new namespace failed: Resource temporarily unavailable".
-- One inspection included a nonexistent path: "rg: packages/maistro-core/src/maistro/capabilities/providers/opencode_microvm.py: No such file or directory (os error 2)"; not found; skipped. Inspected the existing `opencode.py` instead.
-- Prior captured attempts failed on provider quota/tool-protocol errors, not demonstrated sandbox regressions. No live GitHub query was needed to work around the recorded API-rate-limit preflight failure.
+- No `check-*.log` files existed in `/home/dev/maistro/jobs/fef88ef822b44b67a85c13bbf829d50f/`; prior `result.json` had `checks: []` (provider 429/403 before running checks). Ran all local verification directly instead.
+- Live Kata tests skipped (`test_kata_live_conformance.py`): `"Kata deployment profile unavailable: /dev/kvm exists but is not readable/writable by this process"`.
+- Bubblewrap tests skipped (`test_escape_conformance.py`, `test_network_default_deny.py`, `test_real_backend.py`): `"bwrap: Creating new namespace failed: Resource temporarily unavailable"`.
+- Initial line-anchor audit caught ambiguous shorthand paths (`benchmarks/sandbox_exec.py`, `sandbox/microvm.py`) and 6 slight line-number offsets (`kata.py:196->198`, `commit.py:13->14-16`, `hyperlight_executor.py:172->174`, `container_sandbox.py:69->70-72`, `test_single_authority.py:64->62-66`, `platform_detect.py:145-168->145-171`), all corrected in `docs/planning/epic-18-slices.md`.
 
 ## What might work next
-- Owner/supervisor review the decomposition and resolve the required-retrospective versus only-two-docs scope conflict before integration; no epic closure is claimed.
-- Seed the seven slices from JSON; execute 1 -> 2 -> {3,4,5} -> 6 -> 7 using isolated worktrees.
-- Provision a supported Kata host with usable KVM and run non-skipped selected-backend, actual-Builder and server SIGTERM conformance on one exact integration revision.
-- Prove complete consumer reachability/dynamic dependency closure and atomic stale-worker publication; explicitly reconcile `.git` seed parity and guest-root requirements rather than silently weakening acceptance.
+- Supervisor: validate `docs/planning/epic-18-slices.json` (7 items, exact keys `{slug,title,p}`, priorities 6x P0 + 1x P1) and seed the seven slices into the backlog; owner reviews `docs/planning/epic-18-slices.md`.
+- Implementation lanes: execute in dependency order `1 -> 2 -> {3, 4, 5} -> 6 -> 7`, starting with `epic-18-supported-backend-policy` and provisioning a KVM-capable Kata host for Slice 6 non-skipped VM/Builder/SIGTERM conformance.

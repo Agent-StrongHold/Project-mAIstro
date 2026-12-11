@@ -5,18 +5,22 @@ or integration approval. The companion JSON is the slice-seeding projection.
 
 ## Frozen scope and evidence
 
-- Starting revision: `47fe63e702418cf271e00f80511f27ace619173c`;
-  assigned develop base: `358e845776ddf85a8a4f6121cc6e39db94fc425f`.
-- Source: supplied `dispatch-context.json`, captured 2026-12-11T09:23:48Z.
+- Synced develop base: `321354779fd11d8005736791e01a99f598c11ed2` (starting head
+  `f4927b6028866caba57a7f2dbda920d73c87eed5`, originally branched from `47fe63e702418cf271e00f80511f27ace619173c`;
+  zero product-code delta between `47fe63e702` and `321354779f`, only sibling
+  `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md`).
+- Source: supplied `dispatch-context.json`, captured 2026-12-11T16:38:29Z.
   No live GitHub queries or mutations; linked PRs are historical evidence, not proof.
 - One item: epic #18 and its body-listed children #76, #77, #78, #79, #80, #81,
   #811, #1197, #1198. The native sub-issue summary says zero; the explicit body list
   determines this decomposition. No unrelated issues are added to scope.
 - Snapshot states: #76 and #80 open; #77, #78, #79, #81, #811, #1197, #1198 closed.
   Closed status does not discharge acceptance on the eventual integration tree.
-- Prior attempts left no local implementation/diff; captured failures were provider
-  quota/tool-protocol failures, not demonstrated sandbox failures. Use the existing
-  substrate and tests rather than repeating an epic-wide rewrite.
+- Prior decomposition commit `f4927b6028` produced the initial 7-slice plan;
+  subsequent attempts failed on provider quota/model-retirement errors before making
+  any commit. This pass merges `origin/develop` (`321354779f`) and independently
+  re-verifies every source anchor, ADR, child issue, and local check rather than
+  carrying prior claims forward unverified.
 - No `check-*.log` files were present in the supplied job directory. The supplied
   prior result records `checks: []`; earlier verification claims are not assumed.
 
@@ -48,9 +52,12 @@ The reopening audit is historical, not a description to copy blindly:
   resource limits. Its configuration/file/exec lifecycle must be proved on real
   Kata, not inferred from argv assertions.
 - `packages/maistro-core/src/maistro/tools/sandbox/canonical.py:87` is the
-  command/file facade; Builders' `container_sandbox.py:164` selects `BUILDER_AGENT`.
-  Evolve `benchmarks/sandbox_exec.py:248` and RSI `sandbox/microvm.py:21` already
-  consume the canonical facade. A legacy class name alone is not bypass evidence.
+  command/file facade; Builders'
+  `packages/maistro-bootstrap/src/maistro_bootstrap/builders/container_sandbox.py:155,:164`
+  defaults to `BUILDER_AGENT` and enters through `build_selector()`. Evolve
+  `packages/maistro-evolve/src/maistro_evolve/benchmarks/sandbox_exec.py:248` and RSI
+  `packages/maistro-rsi/src/maistro_rsi/sandbox/microvm.py:21` already consume the
+  canonical facade. A legacy class name alone is not bypass evidence.
 - `packages/maistro-core/tests/sandbox/test_single_authority.py:48` scans source
   constructors/imports/CLI patterns with explicit exemptions. This is useful
   regression coverage, not proof of all dynamically loaded runtime dependencies
@@ -77,8 +84,8 @@ they do not presume every historical finding still needs a code fix.
   `test_container_sandbox_hardening.py`, `test_container_sandbox_output_bound.py`
   and `test_sandbox_preflight.py` with `-x -q -ra`: **60 passed**. These are
   parser/adapter/helper/preflight regression results, not live Builder containment.
-- `uv run ruff check .`: passed (pre-existing invalid-`noqa` warnings in discovery
-  nodes); `uv run ruff format --check .`: passed, 7,928 files already formatted.
+- `uv run ruff check .`: passed (`All checks passed!`); `uv run ruff format --check .`:
+  passed, 7,935 files already formatted.
 - `uv run python scripts/check-convergence-matrix.py`: passed, 52 subsystems,
   1,611 production modules, 75 unreachable attributed.
 - `uv run python scripts/check-reachability.py`: passed, 1,611 modules,
@@ -86,11 +93,14 @@ they do not presume every historical finding still needs a code fix.
 - `uv run python scripts/check-suite-inventory.py`: passed, all 21 suites match,
   40,977 unique test identities, zero duplicate evidence. No inventory note is
   needed because this decomposition adds/removes no tests.
+- `uv run python scripts/check-doc-links.py`: passed, 3,981 markdown files scanned,
+  0 broken relative links. `scripts/check-adr-index.py` and
+  `scripts/check-backlog-consistency.py` (167 items): both passed.
 - Executed inline `uv run python` schema/content validation: seven JSON objects,
   exactly `slug/title/p`, unique kebab slugs and valid priorities; Markdown ordered
   headings/priorities match JSON; each slice has owner mapping, dependencies, scope,
-  acceptance and evidence; all nine children covered; fully qualified file anchors
-  exist on the inspected tree.
+  acceptance and evidence; all nine children covered; every cited file:line anchor
+  was re-read on the synced tree.
 
 ## Slices (dependency order)
 
@@ -137,8 +147,8 @@ operator-wired launcher support explicitly distinct from shipped host-selectable
 **Scope:** Trace shipped entry points for Workspace/Agent, Builders, Evolve/RSI and
 Turing to the canonical substrate. Preserve the existing MCP/Builder/RSI/Evolve
 adapters rather than rebuilding them. Trace the remaining Hive
-`backend/services/hyperlight_executor.py` surface, which still defines its own
-backend detection/dispatch (`:114`, `:172`) and subprocess helper (`:432`): if reachable
+`packages/hive-conductor/backend/services/hyperlight_executor.py` surface, which still defines its own
+backend detection/dispatch (`:114`, `:174`) and subprocess helper (`:432`): if reachable
 from supported code execution, adapt it under the canonical authority; otherwise
 explicitly retire/disposition it with caller evidence. Source existence alone does
 not prove current product reachability. Turing likewise needs an actual entry-point
@@ -154,7 +164,7 @@ trace, not a claim inferred from absent constructor names.
 - Convergence CI rejects seeded direct constructions, aliases, CLI launches and
   dynamic import/exec targets outside the backend boundary, including product trees
   not under `packages/*/src`. Existing `test_single_authority.py` scans only those
-  `src` trees (`:64`); a green scan is not complete Workspace adoption evidence.
+  `src` trees (`:62–66`); a green scan is not complete Workspace adoption evidence.
 - No product-private selector, weaker fallback, alternate execution authority,
   authorization route or undispositioned reachable bypass remains.
 
@@ -189,7 +199,7 @@ shell/command path to bypass the safe-tool restriction.
   candidate code cannot widen either network or credential grants.
 - Seeded Builder work excludes `.env`, unrelated host secrets and unsafe `.git`
   material. Current seed logic retains HEAD/index/objects for diff parity
-  (`container_sandbox.py:69`); reconcile #80's literal no-`.git` criterion explicitly:
+  (`container_sandbox.py:70–72`); reconcile #80's literal no-`.git` criterion explicitly:
   either remove all metadata and preserve diff via a host-owned mechanism or obtain
   owner-reviewed reclassification. Do not silently count partial filtering as no-`.git`.
 - Parsed argv rejects `-p`, `-c`, config/plugin loading, import-path mutation and
@@ -208,7 +218,7 @@ actual-Builder adversarial tests added to slice 6's lane.
 
 **Scope:** Preserve `capture.py`, protocol output metadata and `paths.py` descriptor-
 relative primitives; prove every retained backend/adapter uses them correctly.
-Explicitly include read-only mounts (`kata.py:196`), workspace binds, writable grants,
+Explicitly include read-only mounts (`kata.py:198`), workspace binds, writable grants,
 permission widening and host-side sync-back in the host-boundary review.
 
 **Acceptance:**
@@ -249,7 +259,7 @@ redefined as worker writes. The sandbox must not mint replacement leases.
 - Delayed/stuck workers completing after retry/recovery, forged/missing tokens,
   mismatched epoch and supersession races cannot publish over the current Attempt;
   a current worker still succeeds. Test a takeover between validation and publication.
-- `sandbox/commit.py:13` explicitly says check-before-publish is not atomic. Its
+- `sandbox/commit.py:14–16` explicitly says check-before-publish is not atomic. Its
   helper passing unit tests is not proof of stale external-side-effect prevention;
   resolve that race via the existing authoritative publication/store mechanism or
   document a blocking architectural dependency, never a sandbox-local lease store.
@@ -301,7 +311,7 @@ with skipped VM tests substitutes for required VM/Builder acceptance.
 
 **Scope:** Align installer, compose/deployment, health/status and security/support
 docs with the profile proved in slice 6. Reconcile actual drift rather than repeating
-historic claims: `platform_detect.py:145–168` still describes only bubblewrap as
+historic claims: `platform_detect.py:145–171` still describes only bubblewrap as
 shipped and no Tier-1 backend, and `SECURITY.md:430` says no Tier-1/2 backend ships,
 while canonical wiring and the support matrix name Kata. The matrix's
 `BUILDER_AGENT` row (`docs/security/SANDBOX-SUPPORT-MATRIX.md:53`) also needs an
