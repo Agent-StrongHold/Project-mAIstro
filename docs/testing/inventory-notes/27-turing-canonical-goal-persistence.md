@@ -11,8 +11,9 @@ goals become canonical `maistro.goals` Goals and its temporal self-context
 becomes a verified reconstruction of provenance-carrying records.
 
 - `packages/maistro-turing/src/maistro_turing/goal_persistence.py` (new):
-  `TuringGoalPersistence` composes the canonical authorized
-  `ScopedGoalStore` by identity (fail-closed on a lookalike store or a blank
+  a stateless function surface (`hold_goal`/`revise_goal`/`close_goal`/
+  `active_goals`/`read_goal`/`temporal_self_context`/...) composes the
+  canonical authorized `ScopedGoalStore` by identity (fail-closed on a lookalike store or a blank
   principal/agent identity) and derives `TemporalSelfContext` from Goal
   revisions/recorded transitions plus episodic memory that names its
   producing Run (ADR-090226-9c3f). `verify_temporal_self_context` re-derives
