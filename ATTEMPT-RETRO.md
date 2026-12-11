@@ -1,24 +1,19 @@
 ## What I tried
-- Frozen scope: issue #12 decomposition only, using the supplied dispatch-context.json snapshot; no GitHub requests.
-- Wrote docs/planning/epic-12-slices.md and .json: seven dependency-ordered slices covering import authority, Root integrity, admission fences, reachable Turing, Persona/legacy convergence, R12 completion and exact-head closeout.
-- Read direct-child bodies #37/#38/#39/#40/#556, relevant ADRs/specs and production/test seams; preserved existing owners and landed implementation.
-- Inspected git log --oneline -20, git diff --stat and git status --short: starting head 47fe63e702, clean tree, no prior implementation to salvage.
+- Snapshot first: `git log --oneline -20` + `git diff --stat` at assigned head a08c78faaa (clean tree) revealed the prior round DID commit both planning docs + this retro; later "no-commit" retros were provider-death runs, not lost work.
+- Read prior result.json (job 13a173934): claimed MERGE-READY. Treated every claim as unproven and re-verified independently instead of rebuilding.
+- Re-validated the deliverable contract: epic-12-slices.json = 7 items, exact {slug,title,p} keys, kebab slugs, P0-P3, unique, order matches the 7 MD slice sections; each slice has Scope+Acceptance.
+- Grounded every citation: 8 ADR/SPEC files exist; all 7 code anchors exist at the cited line ranges (incl. CONVERGENCE-MATRIX.md:133, which still lists the missing Project→Workspace FK and Turing private store); all 17 cited test-seam files exist.
+- Audited all 21 external #N refs against frozen dispatch-context.json (163 sources, 87 comments, timeline, 13 linked PRs): #753/#2209 grounded in the epic body; #1845 absent everywhere.
+- Reproduced the validation battery: ruff check/format clean, check-doc-links 0 broken, 4-suite pytest 93 passed/12 skipped, and both slice 6 instantiate-mutation probes leak runtime records at HEAD.
 ## What worked
-- Local dispatch snapshot is available; no remote calls are necessary. Read epic body: preserve landed foundations and focus on Workspace admission/import authority, Root integrity/races, and R12 structural exclusion.
-- Captured sub_issues endpoint is empty despite five explicit direct children in the epic; use body-owned #37/#38/#39/#40/#556, not a new remote enumeration.
-- Current source supersedes older issue assertions: admission re-resolves cached Roots, migration 073 adds FK/tombstones, and definitions.py has structural R12 detection. Plan must verify/complete these instead of rebuilding them; convergence matrix prose is stale.
-- Focused core pytest (Root fences, routing, tombstones, record-shape validation): 93 passed, 12 PostgreSQL legs skipped; no full-epic acceptance claimed.
-- uv sync --locked --extra dev; uv run ruff check .; uv run ruff format --check .; uv run python scripts/check-doc-links.py all passed (7929 formatted files; zero broken links).
-- Executed inline JSON/Markdown contract validation: seven unique exact-schema rows, matching scope/dependencies/acceptance, links resolve, only the two plans plus this mandatory retrospective changed.
-- check-convergence-matrix.py passed (52 subsystems / 1611 modules); check-backlog-consistency.py passed (167 items); git diff --check passed.
+- Prior work was salvage, not waste: the committed plan is nearly verbatim grounded in the epic body (children #37/#38/#39/#40/#556, nested #516/#1149, #158/#1147/#1148/#234, #297, #1150, #54/#753, #859/#2209, #1419).
+- Probe construction order matters: GraphTemplate REFUSES a tainted node at construction; the leak needs clean construction then embedded-Node mutation before instantiate — exactly as the plan phrased it.
+- Evidence-based repairs only: docs/planning/epic-12-slices.md — removed the unresolvable #1845 citation (replaced by grounded `admitter_for`, tasks/admission.py:565-623 anchor) and corrected test_graph_definitions.py path (tests/, not tests/graph/); added dated re-verification section.
 ## What didn't
-- Prior result.json confirms: "Step 5 Preview has been retired." No implementation artifact existed to salvage.
-- Job directory contains no check-*.log files; driver verification is unavailable.
-- Ruff warned "Invalid `# noqa` directive" in unchanged discovery nodes, but exited 0. Required PostgreSQL acceptance remains UNVERIFIED; this docs-only pass did not start services.
-- Initial ADR filename lookup returned "ENOENT: no such file or directory"; resolved the exact b0d9 path locally before proceeding. No unresolved git refs or remote operations.
-- b0d9 is Proposed and explicitly retains runtime-fragment ambiguity; it cannot silently narrow Accepted R12.
-- Actual inline uv probe: mutating NodeTemplate.metadata or GraphTemplate embedded Node metadata after construction allows instantiate() to copy execution-shaped state. Persist-time tests do not prove this direct API boundary.
+- Job directory has no check-*.log files; driver verification unavailable this round.
+- First probe attempt failed: "ValueError: template content carries live execution state" — my mutation-before-construction order was wrong, not the plan.
+- A blanket `git diff 574e7ddd..HEAD` shows 21 files (other lanes' planning docs); merge-base is 47fe63e702, so branch-local diff must be checked per-commit (a08c78faaa = 3 files only).
 ## What might work next
-- Supervisor: review the mandatory third-file scope exception before integrating; planning acceptance is complete except the strict two-file-only diff restriction.
-- Implement slices under existing child owners; run real PG/HTTP/multiprocess acceptance before claiming epic closure. Existing Root locking/pool replacement tests alone do not prove this.
-- No product/test changes or inventory delta needed; retain this required retrospective when reconciling the user's two-file restriction.
+- Supervisor: third-file exception (this retro) remains — diff is exactly epic-12-slices.md + epic-12-slices.json + ATTEMPT-RETRO.md.
+- Seed the 7 slices into the backlog from epic-12-slices.json (supervisor-owned validation step).
+- Slice implementers must run real PG/HTTP/multiprocess acceptance; all PG/race legs remain UNVERIFIED here by design of a docs-only lane.

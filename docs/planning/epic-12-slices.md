@@ -61,7 +61,7 @@ Paths below are relative to the repository root.
 ```text
 1 workspace-import-authority
   -> 2 root-project-integrity
-       -> 3 workspace-admission-fences [consumes #1150, coordinates #1845]
+       -> 3 workspace-admission-fences [consumes #1150]
        -> 4 turing-shared-workspace-owner [coordinates #54/#753, #859/#2209]
 1 -> 5 persona-legacy-definition-convergence
 2 + 5 -> 6 template-runtime-boundaries
@@ -139,7 +139,8 @@ only against dedicated scratch PG, never shared application data.
 **Slug:** `workspace-admission-fences` · **P0** · **Owner:** #37/#38;
 retain #158 → #234 ownership for the HTTP scope handoff.
 **Depends on:** slice 2; consume #1150's acting-authority serialization and
-coordinate #1845's existing atomic task-admission owner, not a second coordinator.
+coordinate the existing atomic task-admission owner (`admitter_for`,
+`tasks/admission.py:565-623`), not a second coordinator.
 
 **Scope:** exercise real task submission through Hive's production
 `MaistroServerTaskBackend` and server composition, including warm bindings and
@@ -264,7 +265,8 @@ that reachability before selecting an integration repair. See
 
 **Tests/evidence seam:** core `graph/test_template_runtime_exclusion.py`,
 `test_template_runtime_record_shape.py`, `test_node_template_store.py`,
-`test_template_store.py`, `test_template_adapter.py`, `test_graph_definitions.py`.
+`test_template_store.py`, `test_template_adapter.py`, and
+`test_graph_definitions.py` (which sits at `tests/`, not `tests/graph/`).
 Do not build an Evolve/RSI→template bridge or activate learning to certify R14's
 existing template-layer candidate contract.
 
@@ -316,3 +318,19 @@ behavioral gap under its existing slice owner rather than declaring closure.
 - Driver `check-*.log` files were absent from the supplied job directory.
   PostgreSQL races, full cross-client routes and full epic acceptance remain
   **UNVERIFIED** here and are deliverables of the slices, not claims of this plan.
+
+## Re-verification 2026-12-11 (independent, post prior provider-failure rounds)
+
+- All prior claims reproduced at `a08c78faaa`: ruff check/format clean,
+  `check-doc-links.py` zero broken links, the four-suite pytest sample again
+  **93 passed, 12 skipped**, and both slice 6 instantiate-mutation probes
+  reproduced (NodeTemplate metadata mutation; embedded-Node mutation before
+  `GraphTemplate.instantiate`).
+- Every external `#N` reference audited against the frozen
+  `dispatch-context.json` (163 sources, 87 epic comments, timeline, 13 linked
+  PRs). `#753`/`#2209` are grounded in the epic body verbatim; one cited issue
+  (1845) appeared nowhere in the evidence and was removed, replaced by the
+  grounded `admitter_for` anchor.
+- Corrected slice 6's seam path: `test_graph_definitions.py` lives at
+  `packages/maistro-core/tests/test_graph_definitions.py`, not `tests/graph/`.
+  JSON re-validated against the seed contract (7 items, exact keys, P0-P3).
