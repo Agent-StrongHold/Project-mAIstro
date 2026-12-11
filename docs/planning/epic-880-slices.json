@@ -1,0 +1,9 @@
+[
+  {"slug":"m8a-leaf-evidence-ledger","title":"Consolidate the 16-leaf M8-A evidence ledger and register every disposition in the research index","p":"P1"},
+  {"slug":"m8a-baseline-remeasurement","title":"Remeasure the stale mutation and contract-fuzzing baseline rows against the executing quality stack","p":"P1"},
+  {"slug":"m8a-assurance-matrix-synthesis","title":"Append evidenced per-leaf rows and publish the ranked eight-criterion assurance matrix","p":"P2"},
+  {"slug":"m8a-finding-owner-routing","title":"Route every M8-A finding to its canonical M0-M7 owner with marker-retirement conditions","p":"P1"},
+  {"slug":"m8a-graduation-transfer","title":"Transfer the GRADUATE dispositions to canonical implementation and evidence ownership","p":"P2"},
+  {"slug":"m8a-next-evidence-queue","title":"Rank and deduplicate the INCUBATE/WATCH next-evidence queue with reassessment triggers","p":"P2"},
+  {"slug":"m8a-epic-closeout","title":"Converge the epic acceptance contract on one frozen base and record closeout evidence","p":"P3"}
+]
