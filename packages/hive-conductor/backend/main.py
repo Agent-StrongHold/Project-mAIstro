@@ -80,6 +80,7 @@ try:
         configure_principal_verifier as configure_maistro_principal_verifier,
     )
     from maistro_server.api.interactions import router as maistro_interactions_router
+
     MAISTRO_INTERACTIONS_AVAILABLE = True
 except Exception:  # pragma: no cover - optional dependency
     maistro_interactions_router = None

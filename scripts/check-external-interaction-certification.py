@@ -46,6 +46,9 @@ Evidence sources, in descending authority:
    imports it, and its resolved OpenAPI path set read (``app.openapi()["paths"]``).
    A shallow ``app.routes`` walk is *not* used: this FastAPI version returns lazy
    included routers, so it under-reports (recorded in the lane's validation notes).
+   An app module whose ``__file__`` resolves outside the audited repository is
+   refused as a limitation, never read as evidence: route surface must come from
+   the tree under audit, not from whatever checkout the interpreter has installed.
 2. the **shipped-surface inventory** — ``quality/shipped-surface-truth.json`` plus
    ``shipped_surface_truth.discover_backend_surfaces``, which CI already fails
    closed on when a route goes unclassified, so a landed external route is
@@ -97,14 +100,28 @@ REPO_ROOT = SCRIPTS.parent
 DEFAULT_LEDGER = REPO_ROOT / "docs" / "testing" / "issue-2724-certification-evidence.json"
 
 #: The product apps whose assembled route surface is authoritative.
+#: The last argv is the audited repository root: an app module that resolves
+#: outside it (an editable install of some *other* checkout on the interpreter's
+#: path) is refused, because route evidence read from a tree that is not the one
+#: under audit would certify a repository by importing a different one. This is
+#: what keeps the fabricated-product end-to-end tests honest on an interpreter
+#: that has this repo's own packages installed: their composition may only ever
+#: import the fabricated tree.
 _COMPOSITION_PROBE = """
 import json, sys
+from pathlib import Path
 
-sys.path[0:0] = sys.argv[1:]
+sys.path[0:0] = sys.argv[1:-1]
+repo_root = Path(sys.argv[-1]).resolve()
 result = {}
 for label, module_name in [("maistro-server", "maistro_server.main"), ("hive-conductor", "main")]:
     try:
         module = __import__(module_name, fromlist=["app"])
+        origin = getattr(module, "__file__", None)
+        if origin is None or not Path(origin).resolve().is_relative_to(repo_root):
+            raise ImportError(
+                f"{module_name} resolved outside the audited repository: {origin}"
+            )
         result[label] = {"paths": sorted(module.app.openapi()["paths"])}
     except BaseException as exc:  # noqa: BLE001 - any import failure is a limitation
         result[label] = {"error": type(exc).__name__ + ": " + str(exc)[:200]}
@@ -166,7 +183,13 @@ def resolve_composition(repo_root: Path = REPO_ROOT) -> tuple[tuple[str, ...], l
     it actually assembled.
     """
     pythonpath, path_note = _pytest_pythonpath(repo_root)
-    command = [sys.executable, "-c", _COMPOSITION_PROBE, *pythonpath]
+    command = [
+        sys.executable,
+        "-c",
+        _COMPOSITION_PROBE,
+        *pythonpath,
+        str(Path(repo_root).resolve()),
+    ]
     try:
         completed = subprocess.run(
             command,

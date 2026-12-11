@@ -1,5 +1,48 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Repair round 2026-12-11 — certification-probe cross-tree isolation fixed at `cdb1bb5359`; battery re-executed
+
+Round at head `cdb1bb53592930c2f33f9799ad1e9d3e1a86a08d` (merge commit that
+resolves the preserved develop-sync conflict in this worktree; product code
+unchanged except the certification-probe repair below).
+
+- **Repair (actual evidence, not scanner guesswork):** the composition probe in
+  `scripts/check-external-interaction-certification.py` imported the product apps
+  from whatever the interpreter had installed, so on a venv with this repo's
+  editable installs it read the *real* maistro-server route set into any repo it
+  audited. That cross-tree leak is exactly why
+  `TestEndToEndAgainstAFabricatedProduct::test_code_without_a_shipped_route_stays_inadmissible`
+  and `TestEvidenceSourceFailures::test_composition_without_pyproject_is_a_limitation`
+  failed (assertion: `assert 'ADMISSIBLE' == 'BLOCKED'`; probe returned 153
+  out-of-tree routes, first `/a2a/tasks/by-idempotency-key/{idempotency_key}`).
+  The probe now resolves the audited repo root from argv and refuses any app
+  module whose `__file__` lies outside it (limitation, never evidence); the
+  `--gate`/`--require-admissible`/report semantics and the real repository's
+  output are unchanged (ADMISSIBLE 9/9, rc0, identical A1–A9 evidence lines).
+- **Certification suite:** `tests/test_external_interaction_certification.py` =
+  **154 passed** (was 152 passed / 2 failed). Vectors = **34 passed, 1 xfailed**.
+  No test nodes added, so no suite-inventory delta.
+- **Shipped-composition suites:** `test_interactions_gateway_2719.py` +
+  `test_interaction_invitation_lifecycle.py` + `test_hitl_external_surface.py` =
+  **92 passed**; `test_parked_pause_guards_2724.py` = **7 passed**;
+  `packages/maistro-core/tests/interactions/` = **65 passed, 17 skipped**.
+- **AC3 internal-HITL regression:** `test_durable_hitl_approval.py` +
+  `test_hitl_authorization_service.py` + `test_hitl_door.py` +
+  `test_hitl_durable_approval.py` + `test_hitl_timeout_cancel.py` = **77 passed**.
+- **Real-PG legs (fail-loud):** fresh scratch DB `maistro_cert2724_r3`
+  (PostgreSQL 18.6) on the shared dev stack, `alembic upgrade head` → revision
+  **077** (`076 -> 077, Durable external-interaction invite and settlement state
+  (A10, #2724)`), then with `MAISTRO_TEST_PG_DSN` + `MAISTRO_REQUIRE_PG_LEGS=1`:
+  `test_pg_external_continuation_2724.py` + `test_pg_invite_store.py` +
+  `test_pg_external_settlement_replicas.py` +
+  `test_pg_external_human_branch_requirements_2724.py` = **33 passed, 0 skipped**
+  (45.7s). Scratch DB dropped afterwards.
+- **Ruff** clean on the changed file (`check` + `format --check`).
+- **Blockers unchanged:** `exit_ready` stays false, `candidate_sha` null, claims
+  empty — honest. AC4 hosted CI/UAT evidence at a pinned candidate SHA remains
+  the closure blocker; the repair fixes the harness's own integrity, not the
+  certification claim.
+
 ## Independent verification round — full battery reproduced at `281b90444560`, hosted CI live-refreshed (job `997abfdc0647470d83361b0b79796722`)
 
 Verification round at the unchanged head `281b90444560c9cb1cd692d09d71ec2db58b5134`
