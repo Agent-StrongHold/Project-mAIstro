@@ -1,5 +1,29 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Repair round 2026-12-11 — develop-sync merge + removal of broken `5486024510` hive-conductor wiring (job `5864b8a9f06044618bbb2bc0cf2e3f30`)
+
+Round starting from preserved merge conflict on `ATTEMPT-RETRO.md` against `origin/develop` (`444e6f4a5dc6`); merge resolved cleanly (`4d525550fe`) before repairing the blocking validation defect.
+
+- **Root cause of `check-1.log` (`C901 lifespan is too complex (12 > 10)` at `packages/hive-conductor/backend/main.py:213`):** introduced by this branch's earlier untested commit `5486024510` (`feat(2724): wire maistro-server external interaction gateway with OAuth verifier in hive-conductor`). Executing the repo's full quality-gate battery and inspecting `5486024510` proved six independent defects in that wiring:
+  1. `ruff check .` failed on `C901 lifespan` (12 > 10).
+  2. `scripts/check-route-permissions.py` failed (`/v1/interactions: NEW undeclared route prefix` — requires a base-authorized grant).
+  3. `scripts/check_enumerations.py` and `scripts/check-enumerations-provenance.py` failed (`routes::POST /v1/interactions/external/settle: NEW enumeration gap` — requires a base-authorized grant).
+  4. `AuthMiddleware` (`packages/hive-conductor/backend/middleware/auth.py`) rejects unauthenticated `/v1/*` callers with `401 Authentication required` (exempting it fails `scripts/check-public-routes.py`, a third base-authorized ratchet), so non-members could not reach `/v1/interactions/external/*` there.
+  5. Runtime wiring was dead on every boot: `main.py` imported `ExternalCanonicalSettlement` from `maistro.graph.durable_runs.interaction` (nonexistent; class lives in `maistro.interactions`) -> swallowed `ImportError`; `OAuthExternalPrincipalVerifier.__init__` eagerly called `get_oauth_login_service()` (raises `OAuthLoginDenied` when OAuth is unconfigured); `verify_external_principal` returned `oauth_login.VerifiedExternalPrincipal` (lacks `.satisfies()`/`.binding`), crashing `maistro_server.api.interactions._verified_binding` with `AttributeError`.
+  6. 0% test coverage across 214 lines added in `packages/hive-conductor/backend/`.
+- **Repair:** cleanly reverted `5486024510`'s three hive-conductor file edits in a forward commit (`packages/hive-conductor/backend/main.py`, `packages/hive-conductor/backend/services/engine.py`, `git rm packages/hive-conductor/backend/services/external_principal_verifier.py`), restoring `packages/hive-conductor/` to zero diff against `origin/develop`. Proper OIDC producer composition remains an A2/A6 slice-owner / base-authorized-grant deliverable, as earlier rounds recorded.
+- **Validation executed after repair:**
+  - `uv run ruff check .` -> `All checks passed!` (RC=0); `uv run ruff format --check .` -> `8018 files already formatted` (RC=0).
+  - `scripts/check-route-permissions.py` -> ok (43 declared, 0 undeclared, RC=0); `scripts/check_enumerations.py` -> no new gaps (RC=0); `scripts/check-enumerations-provenance.py` -> OK (RC=0); `scripts/check-public-routes.py` -> ok 11/11 (RC=0).
+  - `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> 1196 = 1196 (RC=0); `scripts/check-radon-baseline.py` -> 124 = 124 (RC=0); `scripts/check-reachability.py` -> RC=0; `scripts/check-durable-table-inventory.py` -> ok 136 tables (RC=0); `scripts/check-backlog-consistency.py` -> OK (RC=0); `scripts/check-adr-index.py` -> OK (RC=0); `scripts/check-doc-links.py` -> 0 broken (RC=0); `scripts/check-suite-inventory.py` -> ok 21 suites / 41230 IDs (RC=0; no test nodes changed).
+  - `scripts/check-external-interaction-certification.py` -> **ADMISSIBLE, landed=9/9, certified=False** (RC=0).
+  - `tests/test_external_interaction_certification.py` + `tests/test_external_interaction_production_vectors_2724.py` -> **188 passed, 1 xfailed**.
+  - 11-file #2724 pack (without PG DSN) -> **121 passed, 33 skipped**.
+  - Real-PG legs (fresh scratch DB `maistro_cert2724_r4` on `maistro-postgres` PG 18, `alembic upgrade head` -> **077**, `MAISTRO_REQUIRE_PG_LEGS=1`, DB dropped after): `test_pg_invite_store.py` + `test_pg_external_settlement_replicas.py` + `test_pg_external_human_branch_requirements_2724.py` + `test_pg_external_continuation_2724.py` -> **33 passed, 0 skipped**.
+  - AC3 internal HITL + invitation suites (`test_hitl_*.py`, `test_interaction_invitation_lifecycle.py`) -> **122 passed**.
+  - CI/coverage contract suites (`test_check_diff_coverage.py`, `test_ci_quality_split.py`, `test_coverage_execution_topology.py`) -> **157 passed**.
+- **Honest status:** `exit_ready` stays `false`, `candidate_sha` stays `null`, `claims` stays `{}`. Gap (1) (shipped OIDC producer composition) and AC4 (hosted CI green at pinned candidate SHA + deployed Entra/Google UAT) remain unverified and cannot be synthesized from this lane.
+
 ## Repair round 2026-12-11 — certification-probe cross-tree isolation fixed at `cdb1bb5359`; battery re-executed
 
 Round at head `cdb1bb53592930c2f33f9799ad1e9d3e1a86a08d` (merge commit that
