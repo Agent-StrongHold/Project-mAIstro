@@ -7,10 +7,11 @@ is evidence only.
 
 ## Baseline snapshot (frozen)
 
-Verified 2026-12-11 against the dispatch snapshot captured **2026-12-11T07:49:14Z**
-(94 API calls) at lane head `a80ac1764b8a8981b913110b76f8032e605e5fde`
-(develop base `7a040339a41f67c37b1de6dc64b48070a3dedc9d`). All cited files resolve on
-this tree.
+Verified 2026-12-11 against the dispatch snapshot captured **2026-12-11T08:31:12Z**
+(94 API calls) at lane head `947bc307ad` (merge of this lane with develop base
+`5d9a3e73b1dd6611a5886785af1a287a073ce37c`); every child-state claim was re-checked
+against that capture's per-issue sources this round. All cited files resolve on this
+tree.
 
 **Correction vs. earlier drafts:** an earlier iteration of this plan marked most
 children OPEN. The capture evidence contradicts that: every direct child of #20 is
@@ -29,7 +30,7 @@ initiative #449 remain open. The epic's own AC audit landed via PR #1700 (merged
 | #94 Canvas publish and export | 2026-10-23 | Auto-reconciled AC audit: landed via PR lane, verified |
 | #95 Design Studio cutover to canonical Canvas API | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
 | #773 Unified Creative Production | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
-| #96 API-wide HTTP content negotiation | 2026-10-23 | ADR-076 implemented across maistro-server and hive-conductor |
+| #96 API-wide HTTP content negotiation | 2026-10-23 | Landed via PR #1736 (verified merged); ADR-076 content-negotiation status: Implemented |
 | #97 Conductor degraded-mode operating state | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
 | #492 Entra group-gated JIT provisioning | 2026-09-03 | Auto-reconciled AC audit: landed, verified |
 | #65 Workspace-centric Goal and Run inspection | 2026-11-21 | Auto-reconciled AC audit: landed, verified |
@@ -196,7 +197,7 @@ not required for v1.1 product completion per the cited tracker):
 | Elevation grants (store wired via #347, no issuing surface) | #346 | Same KNOWN-GAPS.md entry |
 | Memory write-authority product E2E (denied-write proof) | SPEC-062126-6a31 follow-ups under #333 chain | KNOWN-GAPS.md: three-backend conformance proven; no product E2E proves a denied write |
 | Jira/Airtable migration disposition | #1195 (governed PM polling) | Epic requires the disposition stay explicit, not the migration |
-| Evolution authority / cadence charter | #1867 | Epic body: "#1867 Evolution authority is separate and not a v1.1 blocker" |
+| Evolution authority / cadence charter | #1867 | The #1867 owner decision (2026-12-01) charters the cadence actor under ADR-113026-8c41; cadence authority stays separate from manual execution (packages/hive-conductor/backend/services/evolution.py), outside M3-B scope |
 | RSI containment and governed re-enable | #552 (M5-B, open) | Epic body: "RSI-specific work remains M5 #552" |
 | M2 security/isolation leaves | M2 epics under #17 | Epic body: dependencies, not M3 hierarchy children |
 
@@ -216,7 +217,8 @@ Acceptance criteria:
 - Security enforcement beyond the canonical seam stays M2 (#57/#59/#60/#66 under #17).
 - Jira/Airtable migration itself stays deferred under #1195's owner decision; this epic
   requires the disposition to stay explicit, not the migration.
-- #1867 Evolution authority is separate and not a v1.1 blocker.
+- #1867 Evolution authority is dispositioned by its own owner decision and
+  ADR-113026-8c41 (chartered cadence actor), separate from this epic's scope.
 - pdf/svg canvas export explicitly refused as out of scope, not "temporarily unavailable".
 - Any gap not explicitly listed in this decomposition with an owner and rationale.
 
