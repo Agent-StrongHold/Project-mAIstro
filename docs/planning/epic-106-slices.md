@@ -16,6 +16,10 @@ Historical comments claiming completion are not current acceptance evidence.
 Related #55/#57 and parent #450 were reviewed from that same snapshot; linked
 unrelated PRs are not implementation dependencies. #56 is referenced by the epic,
 but its body is not supplied; do not infer its completion from that reference.
+Revalidated 2026-12-11 against starting head
+`bf0f9c1dc347baaa30be8b3dbcdd029baa4fd528`: every source path, ADR and test path
+cited below was confirmed present in the tree, and the S7 baseline-artifact
+citation was corrected (see S7).
 
 Architectural constraints (accepted decisions override historical/proposed text):
 
@@ -215,9 +219,13 @@ and existing delegation/reconciliation suites selected after reproducing a gap.
 
 **Depends on:** S2, S3, S4, S5, S6. **Scope:** reproduce and qualify the existing
 benchmark rather than counting it as completed proof. Use
-`scripts/bench_m4i_adaptive_vs_fixed.py`,
-`tests/graph/verification/test_adaptive_vs_fixed_baseline.py` and
-`docs/benchmarks/m4i-adaptive-vs-fixed-baseline.{md,json}` as starting evidence.
+`scripts/bench_m4i_adaptive_vs_fixed.py` and
+`docs/benchmarks/m4i-adaptive-vs-fixed-baseline.json` (present in the tree) as
+starting evidence. The recorded table the
+`tests/graph/verification/test_adaptive_vs_fixed_baseline.py` docstring names at
+`docs/benchmarks/m4i-adaptive-vs-fixed-baseline.md` does **not** exist — git
+history contains no such file — so S7 must either publish that human-readable
+table or fix the stale docstring reference before claiming exit evidence.
 
 **Acceptance:**
 
