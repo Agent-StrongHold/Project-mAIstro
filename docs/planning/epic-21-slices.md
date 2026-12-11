@@ -2,12 +2,19 @@
 
 ## Planning boundary and frozen evidence
 
-This is a decomposition, not implementation or epic closeout. The planning
-snapshot is issue #21 and its captured comments/declared children at
-2026-12-11T09:15:14Z, inspected against repository HEAD
-`47fe63e702418cf271e00f80511f27ace619173c`. No live GitHub lookup or mutation
-is required. Prior attempts failed on provider/access errors and left no local
-diff. No driver `check-*.log` files were supplied in this job directory.
+This is a decomposition, not implementation or epic closeout. Revision 1 was
+written against issue #21 and its captured comments/declared children at
+2026-12-11T09:15:14Z, inspected at repository HEAD
+`47fe63e702418cf271e00f80511f27ace619173c` (commit `85d5e79905`). Revision 2
+re-verifies it against the refreshed capture of 2026-12-11T12:44:45Z (same
+body, the same seven children and `priority:P2`; 28 comments, all automated
+progress/retro postings with no new owner guidance) at the synced head: the
+declared develop base `574e7ddd0438eff00c88e96e15c94c1a33e0d0c8` is merged and
+product code is identical to `47fe63e702` (`git diff --stat 47fe63e702 HEAD
+-- . ':!docs/planning' ':!ATTEMPT-RETRO.md'` is empty). Every anchor below was
+re-read at that head rather than carried over. No live GitHub lookup or
+mutation is required. No driver `check-*.log` files were supplied in either
+job directory.
 
 The seven declared children are #110, #112, #113, #115, #116, #854 and #861.
 Their captured closed state is not proof that the epic's reachable behavior
@@ -329,22 +336,34 @@ Numerical sample/confidence, sensitivity, retention and budget policy choices
 must be declared by the host/owner before their implementing slice executes,
 not guessed by this plan. Epic runtime acceptance remains UNVERIFIED here.
 
-## Planning validation at the inspected HEAD
+## Planning validation (revision 2, re-executed at the synced head)
 
-- `uv sync --locked --extra dev`: passed.
-- `uv run ruff check .`: passed (existing invalid-`noqa` warnings in discovery
-  nodes); `uv run ruff format --check .`: passed, 7,929 files already formatted.
+Every command below was re-run for this revision; none is carried over from
+revision 1. They are existing baselines, not epic acceptance.
+
+- `uv sync --locked --extra dev`: passed (465 resolved, 215 checked; the
+  environment was already in lockstep).
+- `uv run ruff check .`: "All checks passed!"; `uv run ruff format --check .`:
+  passed, 7,933 files already formatted.
 - `uv run pytest packages/maistro-core/tests/governance/test_promotion_contract.py -x -q`:
   32 passed. This proves the existing value-contract baseline, not production
   adoption or the epic's runtime acceptance.
 - `uv run pytest packages/maistro-evolve/tests/test_archive.py packages/maistro-evolve/tests/test_promotion_governance.py packages/maistro-evolve/tests/test_retrodiction.py packages/maistro-evolve/tests/test_attribution.py -x -q`:
-  112 passed; existing mechanism baselines only, not supported-deployment proof.
+  112 passed (plus `test_eval_ema.py`: 6 passed); existing mechanism baselines
+  only, not supported-deployment proof.
+- `uv run pytest packages/hive-conductor/backend/tests/test_optimizer_promotion_gate.py packages/hive-conductor/backend/tests/test_evolve_domain_retention.py packages/hive-conductor/backend/tests/test_evolve_domain_store.py --timeout=120 -q`
+  (CI's invocation): 58 passed, 4 skipped without `MAISTRO_TEST_PG_DSN`; with
+  it set to a local pgvector/pg18 `maistro_test` database the two Evolve domain
+  suites ran 17 passed, 0 skipped. That shows the suites S1/S5 name as plumbing
+  checks are green and their durable legs are real; nothing more.
 - Inline `uv run python` schema/parity/scope validation: passed for seven entries,
-  exact keys, unique kebab slugs, priorities, matching titles/order, earlier-only
-  dependencies, all seven child owners and per-slice scope/acceptance. Scope is
-  the two planning docs plus the mandatory `ATTEMPT-RETRO.md`; no product diff.
-- `git diff --check`: passed.
-- `uv run python scripts/check-doc-links.py`: passed, zero broken relative links.
+  exact keys and key order, unique kebab slugs, priorities, matching
+  titles/order, earlier-only dependencies, per-slice scope/acceptance,
+  resolvable ADR/spec links and all seven child owners. Scope is the two
+  planning docs plus the mandatory `ATTEMPT-RETRO.md`; no product diff.
+- `git diff --check origin/develop HEAD`: passed.
+- `uv run python scripts/check-doc-links.py`: passed, 3,979 files scanned, zero
+  broken relative links.
 - `uv run python scripts/check-backlog-consistency.py`: passed, 167 items.
 
 No tests were added or changed, so no suite-inventory delta is required. This

@@ -1,32 +1,23 @@
 ## What I tried
-- Frozen work item: issue #21 decomposition only; assigned branch `auto-21-21-decomposition`, starting HEAD `47fe63e702418cf271e00f80511f27ace619173c`.
-- Ran `git log --oneline -20`, `git diff --stat`, `git status --short`; initial tree was clean, with no prior implementation/diff to salvage.
-- Read repository instructions, frozen dispatch epic/comments and seven declared child bodies (#110/#112/#113/#115/#116/#854/#861), related #2501/#792/#796, relevant ADRs/spec, production consumers and adjacent tests.
-- Changed `docs/planning/epic-21-slices.md` and `docs/planning/epic-21-slices.json`: seven ordered slices with scope, dependencies, acceptance and executable evidence requirements.
-- This mandatory `ATTEMPT-RETRO.md` is the sole exception to the requested two-file diff. No product, test, inventory, grant or debt-ledger edits; no GitHub requests/mutations.
-- Reconciled accepted ADR-100126-a9c4: shared decision contract, family-owned activation. Template candidate ADR is Proposed. Preserve existing mechanisms; reproduce gaps before repairs.
+- Salvage first: `git log --oneline -20`, `git status`, `git diff --cached --stat`. The prior L21 run had committed the plan (`85d5e79905`); a later develop sync (`git merge 358e845776`) was left mid-merge with `ATTEMPT-RETRO.md` "both added" (develop carries other lanes' retros).
+- Backed up both retro sides plus staged/unstaged patches to `~/Git/worktrees/incoming-backups/auto-21/`, resolved to this lane's copy, committed the merge (`237689d736`), then merged the declared base `574e7ddd04` (`426cd0966f`) after `git ls-remote` confirmed remote develop equals that base.
+- Re-verified the plan instead of trusting revision 1: inline JSON-contract + MD parity check; all 28 cited paths; 4 ADR statuses; the `file:line` anchors `optimizer_candidates.py:660`, `test_optimizer_promotion_gate.py:20`, `population.py:440`; route ordering/params (`routes/optimizer.py:64-141`); the six-family follow-up table (`SPEC-100126-a9c4:194-203`); the asserted gaps (`promotion.py:159-163`, `population.py:22/415`, `cycle.py:229`, `attribution.py:36-38`); child-issue mapping from `dispatch-context.json`.
+- Re-ran every gate and test the plan cites; updated only the MD's evidence and validation sections to revision 2. Slice structure, titles and the JSON are unchanged.
 
 ## What worked
-- Offline dispatch evidence avoids the prior GitHub rate-limit blocker. Prior result confirms provider failure, `checks: []`, not a demonstrated product defect.
-- Current optimizer route already stages before evaluation/promotion; plan certification rather than repeat the historical #2501 repair.
-- Located concrete adoption/proof boundaries: process-local optimizer promotion ledger; optional Evolve retention; optimizer tests fake execution/evaluator seams and use an in-memory template store.
-- `uv sync --locked --extra dev`: passed.
-- `uv run ruff check .`: passed; `uv run ruff format --check .`: passed, 7,929 files.
-- `uv run pytest packages/maistro-core/tests/governance/test_promotion_contract.py -x -q`: 32 passed.
-- Scoped `uv run pytest` for Evolve `test_archive.py`, `test_promotion_governance.py`, `test_retrodiction.py`, `test_attribution.py` with `-x -q`: 112 passed.
-- `uv run python scripts/check-doc-links.py`: passed, zero broken links; `uv run python scripts/check-backlog-consistency.py`: passed, 167 items.
-- Inline `uv run python` validated exact JSON schema, seven unique kebab slugs, priorities, Markdown titles/order, earlier-only dependencies, scope/acceptance sections, seven owners and diff scope. `git diff --check`: passed.
+- Merge-resolution path: tree clean; net diff vs `origin/develop` is `ATTEMPT-RETRO.md` plus the two epic-21 docs; product code identical to `47fe63e702`.
+- Gates: `uv sync --locked --extra dev` in lockstep; `ruff check .` "All checks passed!"; `ruff format --check .` 7,933 files; `check-doc-links.py` 3,979 files, 0 broken; `check-backlog-consistency.py` 167 items; `git diff --check` clean.
+- Tests at the synced head: core `test_promotion_contract.py` 32 passed; Evolve four suites 112 passed (+`test_eval_ema.py` 6); Conductor `test_optimizer_promotion_gate.py` + two Evolve domain suites 58 passed/4 skipped without a DSN, and 17 passed/0 skipped with `MAISTRO_TEST_PG_DSN` against local pgvector `maistro_test`.
 
 ## What didn't
-- Prior provider error: "Function call is missing a thought_signature in functionCall parts." Other attempts reported 403/429 provider/access failures. No durable epic implementation was supplied.
-- No `check-*.log` files were present in the assigned job directory; earlier verification claims were not adopted.
-- Existing lint warning: "Invalid `# noqa` directive on packages/maistro-core/src/maistro/graph/nodes/discovery_curate.py:108: expected a comma-separated list of codes (e.g., `# noqa: F401, F841`)." No gate failed; unrelated files left untouched.
-- Existing pytest warning: "The configuration option \"asyncio_default_fixture_loop_scope\" is unset." Baseline tests still passed.
-- Native sub-issues are empty in the snapshot despite seven declared children; use explicit epic ownership for planning only, without hierarchy mutations.
-- Full production PostgreSQL/provider chain, approval/restart/races, six-family adoption and future-effect measurement remain UNVERIFIED; baseline tests are not epic acceptance.
+- Canonical `.env` `DB_PASSWORD` is not the running container's credential: `password authentication failed for user "maistro"`. Used the container's own `POSTGRES_PASSWORD` via `docker inspect` in-process instead (never printed); `maistro_test` already existed.
+- No `check-*.log` in the job directory (manifest `checks: []`), so there were no driver-run checks to inspect.
+- Revision 1's recorded values were stale at the new head: `ruff format` counted 7,929 files (now 7,933) and reported "invalid `# noqa`" warnings that no longer appear. Corrected in the MD.
+- Campaign-wide: `ATTEMPT-RETRO.md` collides across lanes on develop (L905 and L948 copies landed there), and three retro comments posted on #21 contain raw `<<<<<<< HEAD` markers. Every lane merge will conflict on this path.
+- UNVERIFIED by design: every slice acceptance criterion. They describe runtime behavior on a supported deployment and are planning, not proof.
 
 ## What might work next
-- Owner reviews the seven-slice plan; supervisor may seed it through its own authorized workflow. Planning handoff only, not integration/closure approval.
-- Execute S1–S4 before optimizer certification; S5/S6 can run after S4, then S7 proves future effects. Pin SHAs and reproduce actual failures before code changes.
-- Declare host-owned statistical/classification/retention/budget policy; add real supported-store/provider and fail-before/pass-after tests with required inventory-delta notes.
-- Progress: checked 1 planning item, done 1, skipped 0, errors 0; next is owner review. Commit the two requested docs plus this retrospective locally; do not push.
+- Owner reviews `docs/planning/epic-21-slices.md` (revision 2); supervisor validates `epic-21-slices.json` (7 items) and seeds under #21. Planning handoff only; not integration or closure approval.
+- Execute S1–S4 before optimizer certification (S5); S6 after S4 alongside S5; S7 proves future effects. Pin SHAs and reproduce each claimed gap before repairing it.
+- Supervisor: give retros a per-lane filename (or keep the root file out of develop) to end the add/add collisions.
+- The eventual PR body must say "Part of #21"/"Refs #21", never "Closes" (`scripts/check-closure-targets.py`).
