@@ -70,6 +70,22 @@ from routes import (
     workspaces,
     ws,
 )
+
+# maistro-server external interaction gateway (#2724)
+try:
+    from maistro_server.api.interactions import (
+        configure_gateway as configure_maistro_gateway,
+    )
+    from maistro_server.api.interactions import (
+        configure_principal_verifier as configure_maistro_principal_verifier,
+    )
+    from maistro_server.api.interactions import router as maistro_interactions_router
+    MAISTRO_INTERACTIONS_AVAILABLE = True
+except Exception:  # pragma: no cover - optional dependency
+    maistro_interactions_router = None
+    configure_maistro_gateway = None
+    configure_maistro_principal_verifier = None
+    MAISTRO_INTERACTIONS_AVAILABLE = False
 from routes import metrics as metrics_r
 from routes import optimizer as optimizer_r
 from routes import settings as settings_r
@@ -179,6 +195,13 @@ async def _shutdown_background_services() -> None:
                 await result
         except Exception as exc:
             _log.warning("%s_stop_failed: %s", name, exc)
+    # maistro-server external interaction gateway (#2724)
+    try:
+        if MAISTRO_INTERACTIONS_AVAILABLE and configure_maistro_gateway is not None:
+            configure_maistro_gateway(None)
+            configure_maistro_principal_verifier(None)
+    except Exception as exc:
+        _log.warning("maistro_interactions_gateway_shutdown_failed: %s", exc)
     try:
         await close_oauth_login_service()
     except Exception as exc:
@@ -241,6 +264,47 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await materialize_boot_roster(get_settings(), engine_service.get_engine().agent_port)
     except Exception as exc:
         _lifespan_log.error("agent_roster_materialization_failed: %s", exc, exc_info=True)
+    # maistro-server external interaction gateway (#2724)
+    # Configure the gateway and principal verifier after the engine is ready.
+    # The gateway uses the engine's pg_pool for durable invite storage.
+    try:
+        if MAISTRO_INTERACTIONS_AVAILABLE and configure_maistro_gateway is not None:
+            from services.external_principal_verifier import (
+                create_oauth_external_principal_verifier,
+            )
+
+            from maistro.graph.durable_runs.interaction import (
+                ExternalCanonicalSettlement,
+            )
+            from maistro.interactions import ExternalInteractionGateway
+            from maistro.interactions.pg_store import PgInteractionInviteStore
+
+            engine = engine_service.get_engine()
+            pg_pool = engine.pg_pool
+            graph_run_store = engine.graph_run_store
+            canonical = (
+                ExternalCanonicalSettlement(graph_run_store)
+                if graph_run_store is not None
+                else None
+            )
+            if pg_pool is not None:
+                gateway = ExternalInteractionGateway(
+                    PgInteractionInviteStore(pg_pool),
+                    canonical=canonical,
+                )
+            else:
+                # Fall back to in-memory store if no pg_pool (demo/SQLite mode)
+                from maistro.interactions import InMemoryInteractionInviteStore
+
+                gateway = ExternalInteractionGateway(
+                    InMemoryInteractionInviteStore(),
+                    canonical=canonical,
+                )
+            configure_maistro_gateway(gateway)
+            configure_maistro_principal_verifier(create_oauth_external_principal_verifier())
+            _lifespan_log.info("maistro_interactions_gateway_configured")
+    except Exception as exc:
+        _lifespan_log.warning("maistro_interactions_gateway_failed: %s", exc, exc_info=True)
     try:
         from services.design_service import start_design_service
 
@@ -525,6 +589,14 @@ def create_app() -> FastAPI:
     _include_optional_router(app, "routes.canvas")
     _include_optional_router(app, "routes.evolution", prefix="/v1/evolution")
     _include_optional_router(app, "routes.rsi", prefix="/v1/rsi")
+
+    # maistro-server external interaction gateway (#2724)
+    # Mounted at /v1 to match maistro-server's API_V1_PREFIX.
+    # Member routes (/v1/workspaces/{workspace_id}/invites) require
+    # maistro-server auth and will 401 in hive-conductor; external routes
+    # (/v1/interactions/external/*) work with X-External-Proof header.
+    if MAISTRO_INTERACTIONS_AVAILABLE and maistro_interactions_router is not None:
+        app.include_router(maistro_interactions_router, prefix="/v1")
 
     if STATIC_DIR.is_dir():
         from starlette.responses import FileResponse

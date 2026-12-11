@@ -263,6 +263,18 @@ class EngineService:
         return getattr(container, "goal_reader", None)
 
     @property
+    def pg_pool(self) -> Any:
+        """The core Container's asyncpg pool, or None.
+
+        This is the PostgreSQL connection pool the container holds for
+        durable stores. None without the bridge or when the container uses
+        SQLite. Exposed so the maistro-server interactions gateway can use
+        the PgInteractionInviteStore for production durability.
+        """
+        container = getattr(self._agent_port, "container", None)
+        return getattr(container, "pg_pool", None)
+
+    @property
     def graph_run_store(self) -> Any:
         """The core Container's durable graph-continuation store, or None.
 
