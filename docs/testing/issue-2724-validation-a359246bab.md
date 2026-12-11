@@ -164,3 +164,27 @@ divergences remain recorded, not certified by these passing local tests.
 
 Progress: checked=1 issue, done=1 local validation, skipped=0 issues, errors=0
 unexpected validation failures; next=owner-supplied whole-path certification.
+
+## Follow-up certification gate at `2be46a974ed9d1558864511671e18f4448cfe632`
+
+The assigned job directory contains no `check-*.log` files. Re-ran the
+repository certification checks at the exact assigned head:
+
+- `uv run python scripts/check-external-interaction-certification.py` — exit 0,
+  ADMISSIBLE, landed=9/9, missing=none. Its output explicitly limits evidence to
+  source/composition preflight, not deployed-system, real-PostgreSQL or live-
+  provider certification.
+- `uv run python scripts/check-external-interaction-certification.py --gate` —
+  exit 1, ADMISSIBLE but `certified=False`. This is the deliberate refusal to
+  certify without evidence, not a newly discovered code defect.
+- `docs/testing/issue-2724-certification-evidence.json` remains fail-closed:
+  `exit_ready: false`, `candidate_sha: null`, `claims: {}`. Preserved unchanged.
+
+Acceptance remains bounded by the reproduced prior local packs documented above:
+AC1/AC2 have local real-PG/OIDC/vector evidence but no complete deployed email,
+provider, browser, signing and process-restart lifecycle; AC3 local regression
+is green; AC4 hosted CI and deployed UAT are unverified; DOD merge/production
+certification is unverified. Read accepted ADR-077 and ADR-090726-9a4e: sessions
+remain opaque/server-side and required approval is bound to exact payload; OIDC
+identity proof and `amr=mfa` do not substitute for presence/signing evidence.
+No implementation repair or test change is justified by current evidence.

@@ -1,26 +1,22 @@
 ## What I tried
-- Frozen scope: issue #2724 only; assigned branch/worktree at cf1cf20b03a3dbf4d75efb3de13b2f516e48f22f, base f53fbc96120bac2d48bd7fb911d827c3279106ee. No GitHub mutation or ref refresh.
-- Initial `git log --oneline -20`, `git diff --stat`, `git status --short`: existing repairs committed, worktree clean; no incoming changes to salvage.
-- Read previous retrospective: repeated local verification cannot supply missing deployed/provider certification. Will validate the exact requested gate and acceptance evidence, not start another speculative repair.
-- Job directory listing: no check-*.log files supplied.
-- Read repository instructions, docs authority hierarchy, Accepted ADR-077 and ADR-090726-9a4e; Proposed ADR-120826-b7f4 is context, not overriding authority. ID-token identity verification is not a replacement for opaque sessions or exact-payload signing.
-- Inspected startup verifier composition (main.py:722-740,858-868), canonical settlement adapter, gateway ordering and real-OIDC test. Test constructs a FastAPI router app and reconstructs pools, not a deployed email/browser/signing/full-process lifecycle.
-- Appended fresh commands, results, AC-by-AC evidence limits and owner handoff to docs/testing/issue-2724-validation-a359246bab.md; changed only that report and this retrospective. No speculative implementation or ledger repair.
+- Froze scope to issue #2724, branch `auto-2724-2724-certify-external-interaction-production`, assigned head `2be46a974ed9d1558864511671e18f4448cfe632`, base `f53fbc96120bac2d48bd7fb911d827c3279106ee`; no GitHub actions.
+- Ran `git log --oneline -20`, `git diff --stat`, `git status --short --branch`; existing work was committed and clean, with prior implementation fixes preserved.
+- Read issue body in `dispatch-context.json`, prior result `c119ea404b3a4319ad9c4aa50b79b76f/result.json`, accepted ADR-077 and ADR-090726-9a4e, and prior validation report.
+- Confirmed the job directory had no `check-*.log` files; ran certification preflight and strict gate locally.
+- Appended this round's evidence to `docs/testing/issue-2724-validation-a359246bab.md`; no product/test code or certification claims changed.
 
 ## What worked
-- Existing commits include OIDC production composition and signed-claim integrity fixes; preserving them.
-- CI-exact vulture command completed exit 0 at cf1cf20b03a3: 1196 reviewed identities -> 1196 findings; unclassified=0. No ledger repair warranted (/tmp/2724-c119-vulture.log).
-- Root Ruff lint and format checks pass (8031 files). Strict certification reports ADMISSIBLE, landed=9/9, certified=False and exits 1; this is not a new scanner defect.
-- Created issue-specific PG18 container maistro-2724-c119ea40-pg (loopback port 55543); real Alembic empty-to-077 migration passed. No existing container touched.
-- Fresh fail-loud PG/OIDC/HTTP pack: 136 passed, 0 skipped; canonical durable-runs/server API/certification/vector regression: 1984 passed, 93 skipped, 5 xfailed (PG legs separately executed). Internal HITL door + invitation lifecycle + assurance policy: 137 passed. Logs /tmp/2724-c119-{pg-pack,regression,hitl-assurance}.log.
-- Default certification preflight exits 0 (ADMISSIBLE 9/9); suite inventory passes all 21 suites / 41268 unique IDs / zero duplicate evidence. No tests changed; no delta note required. Stopped only this round's PG container, preserving data.
-- Frozen dispatch issue body requires deployed email/provider/scoped UI/signing lifecycle, real PG, internal HITL regression, exact SHA + CI/UAT evidence. Prior result independently confirms remaining certification limits; not treating prior test counts as fresh evidence.
+- `uv run python scripts/check-external-interaction-certification.py`: exit 0, ADMISSIBLE, 9/9 surfaces landed, none missing.
+- The preflight explicitly states its limit: not deployed-system, real-PostgreSQL, or live-provider certification.
+- Existing local validation evidence and AC limits are recorded in `docs/testing/issue-2724-validation-a359246bab.md`; external interaction certification ledger remains fail-closed (`exit_ready: false`, `candidate_sha: null`, `claims: {}`).
+- ADR-077 and ADR-090726-9a4e align with preserving opaque sessions and exact-payload approval; identity token verification alone is insufficient.
 
 ## What didn't
-- Driver check logs absent: job directory has dispatch-context-receipt.json, dispatch-context.json, events.jsonl, manifest.json, prompt.txt, state.json only.
-- `uv run python scripts/check-external-interaction-certification.py --gate` exits 1: "Verdict: **ADMISSIBLE** (admissible=True, certified=False)". Surface discovery is not whole-path certification. No local failing implementation test has been found to repair; hosted CI and deployed email/provider/UI/signing/process-restart acceptance remain UNVERIFIED.
+- `uv run python scripts/check-external-interaction-certification.py --gate` exited 1: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`. No hosted CI or deployed/provider/browser/signing/full-process-restart evidence is available to satisfy certification.
+- Driver `check-*.log` files are absent, so there are no driver checks to independently inspect.
+- AC1/AC2 whole lifecycle, AC4 hosted CI/UAT, and DOD production certification remain UNVERIFIED; local tests cannot establish these external conditions.
 
 ## What might work next
-- Owner must execute hosted CI and whole-path deployed/provider-test-environment certification at pinned candidate cf1cf20b03a3dbf4d75efb3de13b2f516e48f22f (or rerun at a new candidate): email, both provider flows, scoped UI, policy-required exact-payload signing, full-process restart, real-PG continuation and adversarial vectors.
-- Preserve exit_ready:false, candidate_sha:null and empty claims until supported. Do not dispatch another no-op scanner/ledger repair: exact Vulture is green and local tests cannot substitute for the absent whole-path environment.
-- Outcome BLOCKED. checked=1 issue; done=1 local validation; skipped=0 issues; errors=0 unexpected failures; next=owner-provided CI/UAT evidence.
+- Owner: run hosted CI and whole-path provider/deployed certification at an exact pinned candidate SHA, including email, Entra and Google, scoped UI, policy-required exact-payload signing, real process restart, real-PG continuation, and negative vectors.
+- Keep `exit_ready: false`, `candidate_sha: null`, and claims empty until that evidence exists. Do not attempt a speculative code or ledger repair without a reproduced defect.
+- Current result: checked=1, done=1 local validation, skipped=0, errors=0; next=owner-provided certification evidence.
