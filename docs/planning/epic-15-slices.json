@@ -1,8 +1,9 @@
 [
-  {"slug": "epic-15-d1-effect-path-adoption", "title": "Close #55 production adoption of the canonical effect path", "p": "P0"},
-  {"slug": "epic-15-d2-hive-agent-egress", "title": "Converge Hive chat/Agent model egress (#1084)", "p": "P0"},
-  {"slug": "epic-15-d2-evaluator-probe-egress", "title": "Govern evaluator/probe model egress (#1088)", "p": "P1"},
-  {"slug": "epic-15-direct-effect-ledger-closeout", "title": "Direct-effect inventory: zero unowned reachable bypasses", "p": "P1"},
-  {"slug": "epic-15-model-egress-ledger-closeout", "title": "Model-egress ledger dispositions and CI ratchet proof", "p": "P1"},
-  {"slug": "epic-15-seam-closeout-verification", "title": "Epic acceptance evidence and M2 seam-attachability proof", "p": "P0"}
+  {"slug": "epic-15-eval-judge-egress-regression", "title": "Close the live raw egress on the shipped eval-judge route", "p": "P0"},
+  {"slug": "epic-15-reachable-egress-migration", "title": "Migrate the 9 gate-reported reachable model escapes", "p": "P0"},
+  {"slug": "epic-15-egress-ledger-dispositions", "title": "Reconcile model-egress ledger dispositions and owners", "p": "P1"},
+  {"slug": "epic-15-direct-effect-scanner-coverage", "title": "Extend the direct-effect ratchet to unledgered effect families", "p": "P1"},
+  {"slug": "epic-15-identity-and-p011-evidence", "title": "Exact-head P0.11, restart-identity and scope correlation proof", "p": "P0"},
+  {"slug": "epic-15-issue-56-certification", "title": "Run the #56 Wave 1 RECERT verification pass and close it", "p": "P0"},
+  {"slug": "epic-15-epic-acceptance-closeout", "title": "Epic #15 acceptance evidence and M2 same-seam proof", "p": "P0"}
 ]
