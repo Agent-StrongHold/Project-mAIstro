@@ -1,29 +1,22 @@
-# ATTEMPT RETRO — lane L20 (epic #20 decomposition, develop sync + verification)
+# ATTEMPT-RETRO — lane `L22` (m4b-gauntlet-promoter-pr-4), epic #22 slice `m4b-gauntlet-promoter-production-wiring`
 
 ## What I tried
-
-- Diagnosed why the last 5 attempts produced no commits: all failed on provider quota/runtime errors (`429 insufficient_quota` / kimi nonzero exit) while the branch lagged `origin/develop` (`321354779f`) by 7 commits with an `ATTEMPT-RETRO.md` conflict and carried a spurious tracked root file `MAISTRO_RESULT`.
-- Merged `origin/develop` (`321354779fd11d8005736791e01a99f598c11ed2`) into `auto-20-20-decomposition` (`7e0321c183`), resolving the sole `ATTEMPT-RETRO.md` conflict in place (incoming side was lane L27 from PR #2785; zero product-code delta since `5d9a3e73b1`).
-- Audited `docs/planning/epic-20-slices.md` and `.json` against the fresh `2026-12-11T16:13:36Z` capture (129 API calls, 111 sources — which now includes `#1200`, `#346`, `#347`, `#1195`, `#1867`) and repaired five accuracy/coverage gaps in `epic-20-slices.md`:
-  1. Updated snapshot provenance (`16:13:36Z`, base `321354779f`) and `#1200` status (closed 2026-10-23 via PR `#1704`).
-  2. Added `#1181` (`test_engine_startup_atomicity.py`) to Slice 3 and `#96`/`#440` to Slice 5 so 20/20 direct children and 4/4 nested children map to slices.
-  3. Flagged the stale `#346`/`#347` references in `KNOWN-GAPS.md:293-306` (GitHub `#346` is open Docker image scanning; `#347` is closed RSI quarantine spec) so Slice 5 assigns real M2 security owners under `#17`.
-  4. Corrected `#1195` (closed 2026-10-23, PR `#1321`; residual is 10 `hive-conductor` PM sites in `quality/direct-effect-call-sites.json`) and added remaining `KNOWN-GAPS.md` deferrals (`#82/#103`, `#1046/#1047`).
-  5. Removed the mistakenly committed root file `MAISTRO_RESULT` (`git rm MAISTRO_RESULT`) so net diff vs `origin/develop` is strictly `docs/planning/epic-20-slices.{md,json}` + `ATTEMPT-RETRO.md`.
-- Executed all 24 cited Python test anchors + `scripts/check-design-model-egress.py` + repo doc/lint/backlog/ADR gates.
+- Salvaged the uncommitted slice-4 work found in the worktree (container promoter wiring): backed it up to `../incoming-22-gauntlet-promoter.patch` before anything else; verified every changed module against its callers/stores (protocol `actor`/`authority` kwargs already exist on InMemory/SQLite/PG stores).
+- Resolved the develop-sync block in place: `git merge origin/develop` fast-forwarded `3213547f` -> `28e0b3edf` (declared base; docs-only, no conflict, no uncommitted file overlapped).
+- Reproduced the note's PG claim myself: reused the prior attempt's `auto-22-slice4-pg` container (pgvector/pg18, port 15944, alembic head `076`), set `MAISTRO_TEST_PG_DSN`, ran the postgres parametrization — passed.
+- Ran the CI-exact gates: `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (EXIT 0; the 3-row ledger prune is the "fixed debt must be pruned" direction), `check-reachability.py` (EXIT 0), `check-wiring-reads.py` (EXIT 0), `check-suite-inventory.py` (EXIT 0 — the +11 note delta matches the new file's 11 nodes), pyright after `uv sync --locked --all-extras` + `uv pip install pyright` (22 errors <= baseline 23, none in changed files), mypy `--strict packages/maistro-core/src` (only pre-existing `maistro_bootstrap.cli` import-not-found, env-only), ruff check/format (clean), `check-doc-links.py` (clean).
+- Ran suites: `packages/maistro-core/tests` (19413 passed/1420 skipped/9 xfailed), `packages/hive-conductor/backend/tests` (first run: 2 failed), container wiring tests (125 passed), adapter tests (35 passed).
+- Root-caused the 2 failures: `adapters/maistro_core.py:221` reads `container.learning_promoter` directly (required by the wiring-reads ratchet — `getattr` would not count as an `ast.Attribute` Load), but two `SimpleNamespace` stubs in `test_effective_gateway_key.py` lacked the field. Fixed the stubs (`learning_promoter=None`), reran the file (22 passed) and the full hive suite (5298 passed).
 
 ## What worked
-
-- Anchor tests: 45 passed/3 skipped (`maistro-core` + `maistro-server`), 373 passed/34 skipped + 38 passed (`hive-conductor` backend) = **456 passed, 37 skipped, 0 failed**.
-- Gates: `scripts/check-design-model-egress.py` OK (38 modules, 4 pages), `uv run ruff check .` (All checks passed!), `uv run ruff format --check .` (7935 files formatted), `scripts/check-doc-links.py` (3981 md, 0 broken), `scripts/check-backlog-consistency.py` (OK, 167 items), `scripts/check-adr-index.py` (OK), `./scripts/verify-monorepo-layout.sh` (ok), JSON contract + 20/20 direct + 4/4 nested child coverage check (PASS).
-- `git diff --stat origin/develop` shows strictly `ATTEMPT-RETRO.md`, `docs/planning/epic-20-slices.json`, and `docs/planning/epic-20-slices.md` — zero product code changes.
+- The salvage was sound: full maistro-core suite green (19413), full hive-conductor suite green after the stub fix (5298), all ratchets EXIT 0 under CI-exact arguments, PG leg passes on real migrated PG 18.
+- The fast-forward develop sync unblocked the branch without touching the salvage.
 
 ## What didn't
-
-- No `check-*.log` verifier files were present in `/home/dev/maistro/jobs/83d532881b7644c6bbf9cc3f4ba1d171/`; ran the full local pytest and CI-gate battery directly.
-- Playwright browser e2e specs (`dag-builder-unmount-cleanup.spec.ts`, canvas e2e) were verified present on tree rather than executed in a headless browser stack in this docs-only decomposition round.
+- First hive run failed `TestNoPlaceholderCredential` (2 tests) with `AttributeError: 'types.SimpleNamespace' object has no attribute 'learning_promoter'` at `adapters/maistro_core.py:221` — the salvage updated three stub tests but missed these two, while its comment wrongly claimed a "tolerant read".
+- `uv sync --locked --all-extras` prunes pip-installed pyright (CI installs it after sync); my first pyright attempt produced an empty report ("Failed to spawn: `pyright`").
 
 ## What might work next
-
-- Supervisor validates `docs/planning/epic-20-slices.json` (5 items, exact `{slug,title,p}`, P0–P2) and seeds the slices into the backlog; owner reviews the updated `docs/planning/epic-20-slices.md`.
-- Slice 5 (`epic-20-d5-product-truth-semantics`) should repair the stale `#346`/`#347` references in `KNOWN-GAPS.md:293-306` and reconcile `KNOWN-GAPS.md:368-381` against `test_entra_entitlements.py`.
+- Supervisor/PR review: the net branch diff vs `origin/develop` is the slice-4 promoter wiring (container `_wire_learning_promoter` + `learning_evaluator` param + `Container.learning_promoter`, `Actor.SYSTEM` Gauntlet promotion, turn-path containment in `agents/base.py`, `LearningsConfig` gauntlet knobs, hive bridge read-through) + 11 new test nodes + inventory note + the 3-row vulture/reachability ledger prunes (scan-verified).
+- Slice 3 (`m4b-canonical-trial-evaluator`, P1) is the natural follow-up: the container door accepts any `LearningEvaluator` caller-supplied object; a shipped production evaluator is still open.
+- If CI pyright disagrees locally: remember `PYRIGHT_BASELINE: 23` and the install-after-sync ordering in `quality.yml`.

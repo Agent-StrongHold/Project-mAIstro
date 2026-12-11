@@ -38,6 +38,7 @@ def _fake_container() -> SimpleNamespace:
         # #847: the adapter threads the container's canonical audit log into
         # create_agents so pre-Sentinel tool denials leave scoped evidence.
         audit_log=None,
+        learning_promoter=None,
         agents={},
     )
 
@@ -83,6 +84,8 @@ async def test_start_passes_container_prompt_manager_to_agent_factory(monkeypatc
         llm_router=object(),
         model_chat_client=None,
         a2a_delegator=object(),
+        # M4-B slice 4: the bridge reads the promotion door off the container.
+        learning_promoter=None,
     )
     captured: dict[str, object] = {}
     # The real Container always initializes `agents` to an empty dict and
@@ -274,6 +277,7 @@ async def test_start_populates_the_dict_the_hierarchy_closed_over(monkeypatch):
         warden=object(),
         sentinel=object(),
         audit_log=None,
+        learning_promoter=None,
         learning_store=object(),
         learning_extractor=object(),
         outcome_store=object(),

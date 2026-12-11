@@ -29,6 +29,9 @@ from maistro.types.tool import ToolCall
 # fragment is scanned together with the bounded prefix of prior ones.
 _TOOL_CONTEXT_MAX_TURNS = 8
 
+#: The module logger the contained promotion/capture passes report through.
+_logger = _logging.getLogger("maistro.agent")
+
 _TOOL_SCHEMAS: dict[str, dict[str, object]] = {
     "read_file": {
         "description": "Read the contents of a file. Returns the file content as a string.",
@@ -508,7 +511,7 @@ class Agent:
         # turn's evidence (e.g. promoting 3/4=0.75 at a 0.7 floor even though
         # this turn's failure should have dropped it to 3/5).
         if self._learning_promoter and injected_learning_ids:
-            await self._learning_promoter.check_and_promote(org_id=org_id)
+            await self._run_promotion_pass(org_id)
 
         self._finalize_trace_if_present(
             trace, result, model, session_history_count, injected_learning_ids
@@ -518,6 +521,35 @@ class Agent:
             content=result.response or "",
             agent_name=self.identity.name,
         )
+
+    async def _run_promotion_pass(self, org_id: str) -> None:
+        """Run the Gauntlet-gated promotion pass, contained to the turn.
+
+        Contained (M4-B slice 4): the Run is already persisted and the
+        response is already produced by the time this runs — a promotion
+        decision that fails (a store fault, an ADR-057 denial under
+        SYSTEM_MANAGED) must not retroactively turn the turn into an error.
+        The candidate keeps its row and evidence; the next promotion pass
+        re-reads it.
+        """
+        assert self._learning_promoter is not None
+        try:
+            await self._learning_promoter.check_and_promote(org_id=org_id)
+        except Exception:
+            _logger.exception("learning promotion pass failed; contained to the turn")
+
+    async def _run_anti_pattern_capture(self, org_id: str) -> None:
+        """Run the #121 failure-knowledge capture sweep, contained to the turn.
+
+        Same containment contract as `_run_promotion_pass`: the capture sweep
+        reads the outcome this turn just wrote and must not fail the turn
+        whose evidence it is reading.
+        """
+        assert self._learning_promoter is not None
+        try:
+            await self._learning_promoter.capture_anti_patterns(org_id)
+        except Exception:
+            _logger.exception("anti-pattern capture failed; contained to the turn")
 
     async def _inject_session_history(
         self,
@@ -621,14 +653,7 @@ class Agent:
                 org_id=org_id,
             )
             if tool_had_failures and self._learning_promoter:
-                # Failure knowledge capture (#121, ADR-100126-8c2d): this turn's
-                # recorded failure is the evidence that just moved. When a
-                # learning's recorded failures now dominate its successes,
-                # the promoter reclassifies it as retained ANTI_PATTERN
-                # knowledge, so later Runs stop re-buying the failure.
-                # Reclassification is not validation: the repertoire still
-                # requires the Gauntlet like any other learning.
-                await self._learning_promoter.capture_anti_patterns(org_id)
+                await self._run_anti_pattern_capture(org_id)
 
     async def _prepare_user_input(
         self,

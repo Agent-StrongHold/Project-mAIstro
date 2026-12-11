@@ -211,6 +211,14 @@ async def _construct_runtime(settings: Settings) -> EmbeddedRuntime:
         # canonical trail as Sentinel decisions.
         audit_log=container.audit_log,
         learning_store=container.learning_store,
+        # M4-B slice 4: the Gauntlet-gated promotion door, wired by the
+        # container only when a learning evaluator was supplied (a promoter
+        # without a Gauntlet is never constructed). ``None`` leaves the
+        # turn-path promotion calls inert — no shipped configuration promotes
+        # a learning that lacks validation provenance. Direct attribute read
+        # required by the wiring-reads ratchet (#1084); the container always
+        # carries the field.
+        learning_promoter=container.learning_promoter,
         # ADR-091's Layer 0-4 assembly. The container has always built this
         # and nothing read it back, so the episodic memories the Conductor
         # stores never reached a prompt (#622).

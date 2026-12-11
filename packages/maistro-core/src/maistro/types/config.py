@@ -46,11 +46,32 @@ class SessionsConfig(BaseModel):
 
 
 class LearningsConfig(BaseModel):
-    """Learning-store knobs: RCA gating + promotion threshold."""
+    """Learning-store knobs: RCA gating + promotion threshold + Gauntlet door.
+
+    The promotion knobs name the same values the library defaults carry
+    (``promotion_threshold`` = the promoter's threshold;
+    ``promotion_min_confidence`` = evidence.DEFAULT_MIN_PROMOTION_CONFIDENCE;
+    the ``gauntlet_*`` fields = IndependentTrialsGauntlet's coverage rules),
+    but a deployment states them explicitly here instead of inheriting them
+    silently from wherever the promoter was last constructed (M4-B slice 4).
+    """
 
     rca_enabled: bool = True
     rca_model: str = ""
     promotion_threshold: int = 5
+    # The evidence floor a candidate must clear (M4-B3's shared verdict).
+    promotion_min_confidence: float = 0.5
+    # Gauntlet coverage knobs (M4-B2): enough trials across enough distinct
+    # contexts and regimes, at least this many held out (contexts the
+    # producing evidence never touched), and enough of them succeeding. The
+    # >=1 floors are enforced at config parse time (pydantic constraints), so
+    # a deployment learns at boot rather than at the first promotion pass —
+    # the Gauntlet refuses the same values at construction.
+    gauntlet_min_trials: int = Field(default=2, ge=1)
+    gauntlet_min_contexts: int = Field(default=2, ge=1)
+    gauntlet_min_regimes: int = Field(default=1, ge=1)
+    gauntlet_min_held_out: int = Field(default=1, ge=1)
+    gauntlet_min_success_rate: float = Field(default=0.6, ge=0.0, le=1.0)
 
 
 class MemoryConfig(BaseModel):
