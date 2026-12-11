@@ -94,22 +94,35 @@ parsing checkboxes or the sub-issue API.
 Every number here is an AST identifier count over the production roots
 `packages/*/src` and `packages/hive-conductor/backend` (tests, `third_party`, `migrations`,
 `alembic`, `node_modules` excluded), taken with the tokenizer in
-`packages/maistro-core/tests/fitness/test_m7_commercial_boundary.py`:
+`packages/maistro-core/tests/fitness/test_m7_commercial_boundary.py`, re-measured at the
+implementing head `98ed831603` (2026-12-11):
 
 | Measure | Value |
 |---|---|
-| production files scanned | 1 396 |
-| execution-spine modules scanned (`graph`, `scheduling`, `runs`, `tasks`, `orchestrator`) | 89 + 7 + 37 + 17 + 11 = 161 |
-| identifiers carrying `referral`, `invoice`, `payout`, `chargeback`, `coupon`, `currency`, `promo`, `paid` | **0** |
-| `billing` / `charge` / `pricing` | 91 / 24 / 26 — provider cost accounting, never customer money |
-| `trial` + `trials` | 55 — learning-gauntlet trials (`memory/learnings/gauntlet.py`) |
-| `credit` + `credits` | 48 — model-usage credits (`providers/config.py`, `quota/rate_profile.py`) |
-| `entitlement` + `entitlements` | 13 — Entra group policy |
-| `reward` | 12 — RL reward signals |
+| production files scanned | 1 439 |
+| execution-spine modules scanned (`graph`, `scheduling`, `runs`, `tasks`, `orchestrator`) | 90 + 7 + 37 + 17 + 11 = 162 |
+| identifiers carrying `invoice`, `payout`, `coupon`, `promo` in production | **0** |
+| identifiers carrying `referral` / `chargeback` / `currency` / `paid` in production | 155 / 4 / 19 / 19 — the landed B5/B6/B7 engines (`referral/qualification.py`, `workspaces/referral_attribution/*`, `hive-conductor/backend/services/referral_ledger.py`); none of it reaches the spine (two rows below) |
+| `billing` / `charge` / `pricing` | 135 / 47 / 26 — provider cost accounting and the landed settlement engine's vocabulary, never a spine import |
+| `trial` + `trials` | 197 — landed trial policy/offer surfaces (`policy/trial.py`, `adoption/service.py`, `api/adoption.py`) plus learning-gauntlet trials (`memory/learnings/gauntlet.py`) |
+| `credit` + `credits` | 98 — model-usage credits (`providers/config.py`, `quota/rate_profile.py`, `maistro_evolve/attribution.py`) |
+| `entitlement` + `entitlements` | 92 — Entra group policy (`services/entra_entitlements.py`) plus the landed entitlement stores (`quota/entitlements.py`, `quota/sqlite_entitlements.py`) |
+| `reward` + `rewards` | 29 — RL reward signals (`maistro_rsi/trace_notes.py`) plus the referral reward vocabulary (`services/referral_ledger.py`) |
 | `subscription` | 6 — SSE in `routes/dag_runs.py` |
-| `coin` | 17 — the #827 protocol and its callers |
+| `coin` | 17 — the #827 protocol and its callers (`agents/base.py`, `agents/factory.py`) |
 | commercial tokens found in the execution spine | **0** |
 | owner-only values bound to literals in production | **0** |
+
+Provenance of this table, recorded because the previous version drifted: the rows
+shipped with PR #2749 mixed measurements from an earlier head — its `referral … 0`
+row contradicted the B5 engine the same section's prose records as landed (#2732),
+and `billing`/`charge`/`trial` did not reproduce at the section's own commit either
+(at `a83f69db4c` the same tokenizer and scope measure 1 416 files and 126 referral
+identifiers). The original snapshot's exact source head is unresolved and no longer
+load-bearing. The two rows the ratchets rest on — zero commercial tokens in the
+spine, zero owner-only values bound in production — held at every head measured
+(47fe63e702, a83f69db4c, 98ed831603) and were re-verified by executing the suite at
+the implementing head (6 passed).
 
 The same two detectors were run against the trees of all four sibling M7 lanes
 (#2708, #2709, #2710, #2711) at the time of writing: **zero findings in each**, including

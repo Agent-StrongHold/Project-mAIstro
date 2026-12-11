@@ -1,18 +1,20 @@
-# ATTEMPT RETRO — lane L905 (epic #905 decomposition)
+# Attempt retrospective — L2704 round 1 (job 1f9fc525c17c43e0bbbddc690e4c1374)
 
 ## What I tried
-- Inspected job dir: no check-*.log files exist (prior attempt died at launch on provider credits — verified in `/home/dev/maistro/jobs/91f8688a003e4664a146e62a06202b46/result.json`, failed in ~2s before any work).
-- Extracted issue #905 body + 33 comments + timeline + one-hop issues (#879/#934/#935/#2121) and PR #1967 evidence from `dispatch-context.json` via python (6 MB file).
-- Fast-forwarded branch `47fe63e7` → `dd522528d2` (declared develop base; ff-only, non-destructive).
-- Verified seams at base: `CostAwareRouter` (providers/router.py:22), `InvocationUsage` has NO duration field (capabilities/invocation.py:112) — the #914 telemetry gap still holds; `RateLimitCoordinator` now has a gateway consumer (llm_gateway.py:62) — the 905 note's "zero consumers" claim is stale; `quality/model-egress.json` = 16 rows; ADR-079 still Proposed; `ModelMetadata` has no quantization field; harnesses exist: `scripts/bench_fleet_routing.py`, `scripts/bench_gpu_rental_arbitrage.py`, `packages/maistro-rsi/tests/test_m8f2_caching_batching_research.py`.
-- Read leaf dispositions: #934 WATCH, #935 WATCH, #2121 WATCH/NO-GO — all INCUBATE triggers require real-infrastructure evidence.
-- Wrote `docs/planning/epic-905-slices.md` (6 slices, dependency order, per-slice scope + acceptance criteria) and `docs/planning/epic-905-slices.json` (exact {"slug","title","p"} schema). No product code touched.
+- Snapshot: epic #2704 (M7) verification+repair at head `98ed831603`; dispatch-context.json extracted via python (no `gh` calls — prior round died on GitHub rate limits, so none were made).
+- Verified every reachable claim in the epic lane's landed deliverable `docs/planning/epic-2704-decision-gates.md` §3 and `docs/planning/epic-2704-slices.md`: D1–D4 ADR status (`grep status docs/adr/ADR-120726-a70e* ADR-120826-5aba* ADR-120826-d3e5* ADR-120826-2711*` → all `Proposed`), slice landing-evidence paths (all 6 files exist), `AccountProvisioner` protocol at `adoption/service.py:144`, call site ~`:513`, fail-closed `get_account_provisioner() -> None` (503) at `api/adoption.py:~164`, `MAISTRO_REFERRAL_EXPIRY_DAYS` env read at `workspaces/referral_attribution/model.py:20`.
+- Ran the full local battery (see `/home/dev/maistro/jobs/1f9fc525c17c43e0bbbddc690e4c1374/check-local-validation.log`): 2 fitness suites, B8 suites, check-adr-index, check-backlog-consistency, check-doc-links, ruff check/format.
+- Re-measured the §3 table with the fitness test's own tokenizer at three heads (47fe63e702, a83f69db4c, 98ed831603) via `git archive` extracts in /tmp; found the shipped table stale; repaired §3 in place (fresh numbers, per-row scope, provenance paragraph).
 
 ## What worked
-- Everything. JSON validated (6 items, unique slugs, exact keys, P1–P3); md slice sections cross-checked against JSON order; `check-doc-links.py` → 0 broken; `check-backlog-consistency.py` → OK (167 items); `ruff check`/`format --check` clean; `git status` shows exactly the two new docs.
+- Both load-bearing ratchet properties hold at every head measured: commercial tokens in the execution spine = **0**; owner-only values bound to literals = **0**. `test_m7_commercial_boundary.py`: 6 passed (before and after the doc edit). B8 funnel certification: 27 passed, 1 strict-xfail (AC3 mid-cycle cancellation — recorded, by design). `test_adoption_b8_certification.py`: 6 passed. check-adr-index / check-backlog-consistency / check-doc-links: OK. ruff: clean (only pre-existing invalid-noqa warnings on `graph/nodes/discovery_scout.py:66-67`, `discovery_source_fetch.py:66-67`).
+- Method proof: my counting reproduces the doc's spine row exactly at its own commit (161; graph 89) — so the stale rows are a stale snapshot, not a method mismatch.
 
 ## What didn't
-- Nothing blocked. Minor: `ruff` prints a pre-existing invalid-noqa warning on `packages/maistro-core/src/maistro/graph/nodes/discovery_source_fetch.py:67` — unrelated, untouched.
+- The §3 table shipped by PR #2749 does not reproduce at its own commit `a83f69db4c`: `referral` identifiers 126 (doc said **0** — contradicts the B5 engine the same prose records as landed), `billing` 118 (doc 91), `trial` 131 (doc 55), files 1416 (doc 1 396). The exact source head of the old rows is UNRESOLVED (2-investigation limit reached; recorded in the doc as no longer load-bearing).
+- Ratification of D1–D4 and the native GitHub hierarchy reconciliation remain owner/GitHub acts — out of my authority (no GitHub mutations).
 
 ## What might work next
-- Supervisor validates the JSON and seeds the 6 slices into the backlog; owner reviews. Slice 1 (`invocation-replay-telemetry`) is the keystone — the epic's "measure real workloads" contract is unreadable without realized-latency telemetry on `InvocationUsage`.
+- Supervisor: validate this repair, then treat the remaining slices as gated — Slice 2 (`progressive-conversion-external-principal`, B1 #2714) is the only child with no landed code and stays blocked until the owner ratifies D1/D4 (all four ADRs still `Proposed`) and #1248 is reconciled.
+- When D lanes land, re-run only the §3 re-measure (tokenizer: `test_m7_commercial_boundary.py`) to keep the table honest; do not re-derive from prose.
+- The strict-xfail in `test_m7_b8_funnel_certification.py:908` (AC3 vs ADR-120826-5aba mid-cycle cancellation) must be removed by whoever reconciles that ADR tension — an XPASS is a hard failure there.
