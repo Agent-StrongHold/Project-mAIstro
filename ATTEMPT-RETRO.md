@@ -1,43 +1,48 @@
-# ATTEMPT-RETRO — lane L946, job `a88f0b0150294f79900475567c803203` (develop-sync repair + verification)
+# ATTEMPT-RETRO — lane L946 (epic #946 decomposition re-verify + develop-sync repair)
 
 ## What I tried
-- Inspected the preserved develop-sync conflict in `/home/dev/Git/wt/auto-946-946-decomposition`:
-  an in-progress merge of `e9457ee8da` with a single `both added` conflict on `ATTEMPT-RETRO.md`
-  (sibling PR #2770 also committed `ATTEMPT-RETRO.md` at repo root).
-- Resolved the preserved conflict cleanly and committed (`c347379773`), then ran `git fetch origin`
-  and merged `origin/develop` (`444e6f4a5d`, declared develop base), resolving the second
-  `ATTEMPT-RETRO.md` conflict (`ac958d9832`). Verified zero product-code changes between `47fe63e702`
-  and `444e6f4a5d` (only sibling `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md`).
-- Re-verified `docs/planning/epic-946-slices.{md,json}` against the synced tree and `dispatch-context.json`:
-  JSON contract, 1:1 markdown heading match, all 46 `path:line` refs + spot-checked cited source lines,
-  7 M9-I pytest suites, `_wire_extension_health_store(db_pool=None)` probe, `git grep` for metering/health
-  production callers, and the full CI gate suite.
+- Resolved the preserved develop-sync block: the in-progress merge of develop tip `321354779f`
+  (epic #27 lane) had one `both modified` conflict on `ATTEMPT-RETRO.md` plus staged sibling
+  files `docs/planning/epic-27-slices.{md,json}`. Resolved the retro to this lane's version with
+  `git show HEAD:ATTEMPT-RETRO.md > ATTEMPT-RETRO.md` (no checkout/restore/clean) and committed
+  the merge (`06cc8c99df`); net diff vs `origin/develop` is strictly
+  `docs/planning/epic-946-slices.{md,json}` + `ATTEMPT-RETRO.md`.
+- Re-verified the lane deliverable without trusting prior claims:
+  - JSON contract script: 6 items, exact `{slug,title,p}` keys, unique kebab slugs, valid
+    priorities; 1:1 MD `### N.` heading/slug/priority match with the JSON.
+  - Citation checker: all 56 unique `path:line` refs resolve, every line within file bounds.
+  - Spot-read the load-bearing cites: `_append_terminal_event` (`governed_invocation.py:741-790`),
+    `InvocationQuota` observe/reserve-before-dispatch (`invocation.py:501-511,681-689,920-921`),
+    container wiring (`container.py:641-642,2841-2854,3178,3767-3790`), server contract comment
+    and views (`maistro_server/api/extensions.py:1018-1021,1296-1313,1338-1372`), attribution
+    carriers, `pg_invocation_quota.py` DDL/locks/`FOR UPDATE`, and all 6 test cites.
+  - Re-executed evidence: 7 M9-I suites `156 passed in 8.03s`; `_wire_extension_health_store`
+    signature `(*, db_pool: Any)`, `db_pool=None` -> `InMemoryExtensionHealthStore`; grep over
+    `packages/*/src` finds no production constructor of `ExtensionMeter(`/`ExtensionQuotaLedger`/
+    `ExtensionUsageEvent(` and no `record_observation` caller outside tests.
+  - Proved product-code identity: `git diff 47fe63e702 HEAD -- packages/ scripts/ alembic/
+    .github/ docs/adr docs/specs quality/` is empty, so all pinned evidence stays valid.
+  - CI gates with CI's exact arguments: `check-vulture-baseline.py packages/*/src
+    --min-confidence 60 --exclude '*/third_party/*'` (1196 -> 1196), `ruff check .`,
+    `ruff format --check .` (7934 files), `check-doc-links.py`, `check-backlog-consistency.py`
+    (167 items), `check-adr-index.py`, `check-merge-markers.py` — all green.
+- Fixed one imprecise citation (bare `metering.py` -> `extensions/metering.py`, §6) and recorded
+  this round's re-verification at head `06cc8c99df` in the MD; committed `e7f4470ab6`.
 
 ## What worked
-- `git diff --stat origin/develop...HEAD` shows only `ATTEMPT-RETRO.md`,
-  `docs/planning/epic-946-slices.json`, and `docs/planning/epic-946-slices.md` (no product code or ledgers).
-- JSON contract & MD alignment: 6 slices, exact `{"slug","title","p"}` schema, unique kebab slugs,
-  `p` ∈ `P0|P1|P2`, 1:1 order match with `### 1.`..`### 6.`, 46/46 `path:line` refs valid (0 errors).
-- Executed evidence on synced tree (`444e6f4a5d`):
-  - `uv run pytest` (7 M9-I modules): `156 passed, 1 warning in 7.89s`.
-  - `_wire_extension_health_store` signature `(*, db_pool: 'Any') -> 'Any'`; `db_pool=None` selects
-    `InMemoryExtensionHealthStore`.
-  - `git grep` over `packages/*/src` (excluding defining modules and `_vulture_whitelist.py`) found 0
-    production callers of `ExtensionMeter(`, `ExtensionQuotaLedger(`, `ExtensionUsageEvent(`, or `.record_observation(`.
-- CI gates all green: `uv run ruff check .` (All checks passed), `uv run ruff format --check .` (7933 files),
-  `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
-  (1196 -> 1196, 0 unclassified), `scripts/check-doc-links.py` (3979 files, 0 broken),
-  `scripts/check-merge-markers.py` (ok), `scripts/check-backlog-consistency.py` (OK, 167 items),
-  `scripts/check-adr-index.py` (OK).
+- The two-step merge resolution preserved every prior commit; the PR diff is exactly the two
+  planning docs + `ATTEMPT-RETRO.md` (no product code, no ledgers).
+- Every structural, citation, test, probe, and CI-gate check reproduced green at the synced head
+  with a single one-line doc fix needed — the prior round's plan is accurate against the tree.
 
 ## What didn't
-- Nothing failed in this round. Prior repair attempts (`0fab2a9b`, `5d338af1`, `034f7ef0`) had failed
-  on provider rate limits / provider errors before resolving the preserved `ATTEMPT-RETRO.md` conflict.
+- No `check-*.log` files existed in the job directory (docs-only lane, verifier ran none); I ran
+  the full local gate battery myself instead.
+- `ATTEMPT-RETRO.md` conflicts on every develop merge because all decomposition lanes commit the
+  same root filename — resolved again this round (lane-version convention).
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-946-slices.json` and seed the 6 slices (`m9i-host-evidence-seam`
-  and `m9i-quota-admission-seam` at P0; `m9i3-extension-health-postgres-durability` and
-  `m9i-epic-closeout-proof` at P1; `m9i-attribution-remaining-hops` and
-  `m9i2-extension-metering-postgres-parity` at P2; `m9i1-extension-attribution-seams` dropped as landed in PR #2593).
-- Note for merge queue: because multiple decomposition PRs commit `ATTEMPT-RETRO.md` at repo root,
-  subsequent develop merges may re-trigger a trivial conflict on `ATTEMPT-RETRO.md` until merged.
+- Supervisor: validate `docs/planning/epic-946-slices.json` (array of 6, keys `{slug,title,p}`,
+  priorities `P0/P0/P1/P2/P2/P1`) and seed the six slices; owner reviews the MD.
+- Implementation lanes start with `m9i-host-evidence-seam` then `m9i-quota-admission-seam` (both
+  P0); `m9i1-extension-attribution-seams` stays dropped (landed as PR #2593, child #976 closed).
