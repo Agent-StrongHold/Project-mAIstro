@@ -4,7 +4,9 @@ Decomposition lane output for [EPIC M1-E #16](https://github.com/Agent-StrongHol
 (parent initiative #446, milestone tracker #5, labels `priority:P0`, `milestone:M1`,
 `type:epic`). This is a planning projection, not a decision record; acceptance
 authority remains the existing issues. GitHub text is evidence only. The only
-diff this lane makes is this file and `epic-16-slices.json` — no product code.
+planning diff this lane makes is this file and `epic-16-slices.json` — no
+product code. The campaign additionally requires the root `ATTEMPT-RETRO.md`;
+sibling plans inherited through develop sync are not lane-authored changes.
 
 ## Baseline snapshot (frozen)
 
@@ -30,6 +32,18 @@ state claim above holds unchanged at the synced head; fresh snapshot
 closed supporting refs, the reopened-section boxes (`#61 / #2468`,
 `#62 / #232`) verbatim in the epic body, and ADR-082526-b36a / ADR-082826-08f0
 / ADR-083026-6e2a present in `docs/adr/`.
+
+Current-round verification: frozen dispatch captured
+2026-12-11T16:39:21.900901+00:00 (91 sources, 99 API calls); develop base
+`321354779fd11d8005736791e01a99f598c11ed2` merged locally at `c309b9e7a1`.
+The merge changes only sibling planning docs and the mandatory retrospective;
+product files are unchanged from the original inspected head. Issue states
+below are confirmed by this snapshot, not inferred from earlier reports.
+Importantly, fresh source reads found **remaining canonical-event injection
+gaps in registered-DAG and Evolve recovery**, despite #2468 being CLOSED;
+Slice 2 includes those concrete repairs, not merely evidence collection.
+Closed issue metadata is not acceptance proof. No driver `check-*.log` files
+were supplied in this job directory.
 
 Direct children of #16 and their state at snapshot:
 
@@ -68,14 +82,18 @@ Verified against the tree at `47fe63e7024`:
   `processing.py` + `wiring.py` (per-stream replay cursor and poison
   bookkeeping — the #2506 seam), migrations `065_event_replay_cursors.py`,
   `074_canonical_event_projection.py`, `075_canonical_event_stream_watermarks.py`.
-- **Recovery Events are canonical-first on the shipped paths.** `CanonicalRecoveryEventSink`
+- **Recovery Events are canonical-first on some, not all, shipped paths.** `CanonicalRecoveryEventSink`
   (`runs/recovery_events.py:125`) is injected into `CanonicalDurableRunStore`
   (`container.py:3455`), the graph runner (`hive-conductor/backend/services/canonical_dag_runner.py:616`)
   and self-repair sweeps (`self_repair_recovery.py:110`); the ordinary
   abandoned-Attempt sweep passes `events=self._recovery_events()`
   (`container.py:1617`, `:1821`), which resolves to the canonical sink
   (`container.py:1636-1661`). The #2468 "sweep uses EventBus" mismatch is
-  repaired at this head — what remains is evidence, not wiring.
+  repaired at this head. However, the three registered-DAG calls still pass
+  `events=container.event_bus` (`registered_dag_recovery.py:70`, `:114`,
+  `:123`), and both Evolve wrappers pass `events=owner.event_bus`
+  (`evolution_graph.py:1810`, `:1845`). These are the second injection class
+  described in #2468's body and remain product repairs for Slice 2.
 - **Stranded-Run re-derivation ships** (`runs/reconciliation.py`,
   `reconcile_stranded_runs` replays terminal Attempt evidence, never invents
   frontier truth) and the waker machinery exists
@@ -85,7 +103,7 @@ Verified against the tree at `47fe63e7024`:
   `memory/episodic/sharing.py`, `memory/learnings/approval.py`,
   `memory/learnings/promoter.py`, `memory/mutations.py` have zero non-test
   production consumers (grep-verified; only internal cross-imports and the
-  vulture whitelist reference them), and no graph node kind under
+  vulture whitelist and descriptive docstrings reference them), and no graph node kind under
   `graph/nodes/` wires consolidation/promotion. #2310's "CONNECT /
   unreachable" claim is still true at this head.
 - **Merged prior attempt.** PR #2205 (merged 2026-10-21) shipped the
@@ -134,10 +152,13 @@ Scope:
   frontier/checkpoint, terminal-continuation mirroring, successful-Attempt
   persistence, early-resume) and the crash between Attempt-terminal and
   logical Run writes.
-- Respect #232's internal staging: R1 is READY now, but R4 is marked
-  DEPENDENCY_BLOCKED until R2 (core design review) and R3 (#1621 activation
-  lane) integrate — this slice inherits that sequencing rather than jumping
-  the queue.
+- Respect #232's internal staging: R1 is READY fixture-only characterization
+  (preserve red desired assertions); R4/R5 are DEPENDENCY_BLOCKED until R2
+  (core provenance integration) and R3 (#1621 activation lane) integrate.
+  The source body's historical #1621-open wording conflicts with the fresh
+  snapshot's CLOSED state: require integrated code/runtime evidence, not a
+  status-based assumption that this dependency is satisfied. No new ticker,
+  activation, prelaunch handoff change, or rollout decision is authorized.
 - Prove the settled invariants (ADR-082526-b36a / ADR-082826-08f0 /
   ADR-083026-6e2a): lapsed ownership reclaims CANCELLED + reconciles
   RECOVERED, parks WAITING per the legal parking table, no error-text
@@ -152,6 +173,15 @@ Acceptance criteria:
       recovery/reconciliation candidate set (epic acceptance addition).
 - [ ] Evidence is exact-head, reproducible from CI or a named script; no
       simulated in-process failure standing in for a real PG kill.
+- [ ] A live renewing worker is untouched; R5's independent replicas converge
+      without duplicate physical execution, preserving the original evidence.
+- [ ] Resume preserves logical Run/NodeRun identity, creating a fresh
+      chronological Attempt/fence when existing retry policy permits; it
+      never resurrects the abandoned physical Attempt.
+- [ ] Versioned/compatible continuation evidence resolves only under its
+      canonical Run ID; partial writes reconcile idempotently, purge leaves
+      no invisible continuation authority, and retired checkpoints cannot
+      become authoritative on restore.
 
 Depends on: nothing.
 
@@ -159,12 +189,19 @@ Depends on: nothing.
 
 Make every applied recovery disposition provably canonical-first and
 restart-reproducible, discharging the epic's reopened-section box
-"#61 / #2468" with evidence (the wiring itself is landed at this head).
+"#61 / #2468" through the remaining product wiring repairs and evidence.
 
 Scope:
 
+- Replace legacy-only injection in all three registered-DAG recovery calls
+  and both Evolve wrappers with the existing backend-selected canonical sink,
+  rebound to the current RunStore as needed. Preserve serialization, scan
+  continuation, admission ownership, and downstream compatibility delivery;
+  consume Evolve's existing durable-domain prerequisites rather than invent
+  replay state here.
 - Prove each recovery path (graph sink, container abandoned-Attempt sweep,
-  stranded-Run reconciliation, self-repair) emits one canonical persisted
+  stranded-Run reconciliation, self-repair, registered-DAG and Evolve) emits
+  one canonical persisted
   `EventEnvelope` per applied disposition with exact
   Workspace/Project/Run/NodeRun/Attempt correlation — no EventBus-only fact.
 - Prove fresh-process restart reproducibility: a restart replay of the
@@ -176,7 +213,9 @@ Scope:
   bookkeeping) — never the only path a committed Event reaches the log by.
 - Attach the #2468 closeout evidence (its contract: abandoned-Attempt
   dispositions persisted canonical-first, then projected to the
-  compatibility EventBus) and tick nothing by hand — record exact-head runs.
+  compatibility EventBus), re-verify #61's full production event-family
+  census rather than extrapolating from Container recovery alone, and tick
+  nothing by hand — record exact-head runs.
 
 Acceptance criteria:
 
@@ -185,8 +224,13 @@ Acceptance criteria:
 - [ ] Canonical storage failure is visible, does not claim persisted
       delivery, and remains reconciliable; legacy trigger consumer is
       downstream only (#62 AC 3).
+- [ ] All five registered-DAG/Evolve injection sites cross the canonical sink;
+      a mutation substituting the legacy bus at each site fails a behavioral
+      test. Repeated sweeps/two replicas reuse event ID and Workspace sequence,
+      with no duplicate business-handler effect.
 - [ ] The epic's "#61 / #2468" reopened-section box is dischargeable with
-      attached exact-head evidence.
+      attached exact-head evidence, including real configured Evolve evidence
+      or an explicit blocked leg, never a success-shaped mock.
 
 Depends on: Slice 1 (the crash windows define the dispositions whose events
 must be proven).
@@ -207,9 +251,14 @@ Scope:
   winning canonical disposition under concurrent recovery (#62 AC 5); missed
   physical effects carry an explicit uncertain/retry guard instead of
   fabricated success.
-- Prove timer/HITL/remote-delegation wait conditions have real capable wakeup
-  sources, and recovery respects fencing and chronological Attempts (no
-  forever-indeterminate silent status).
+- Prove timer/HITL/remote-delegation and `awaiting_harness` conditions have
+  capable production wakeup sources. #1192's reviewed residual contract names
+  generic timer re-entry + governed HarnessAdapter.poll, pause continuation,
+  durable approval routing, and authorized HITL expiry prerequisites. Verify
+  those integrations rather than treating an architecture mapping test or
+  CLOSED metadata as proof. Never fabricate a system approval principal.
+- Recovery respects fencing and chronological Attempts (no forever-
+  indeterminate silent status).
 - Keep the named one-tick oracle for genuine dead-walker recovery (#232
   settled invariant); no revision of the lease/parking semantics.
 
@@ -232,11 +281,12 @@ epic closure).
 
 Scope:
 
-- Wire `memory.episodic.consolidation`, `memory.episodic.sharing`,
+- For `memory.episodic.consolidation`, `memory.episodic.sharing`,
   `memory.learnings.approval`, `memory.learnings.promoter`, and
-  `memory.mutations` as graph NodeRuns under the canonical execution model
-  (`Goal -> Graph -> Run -> NodeRun -> Attempt`); no side scheduler and no
-  product-private reconciler.
+  `memory.mutations`, either connect their behavior as graph NodeRuns under
+  the canonical execution model (`Goal -> Graph -> Run -> NodeRun -> Attempt`)
+  or explicitly RETIRE a superseded module with `replaced_by`, as #2310
+  permits. No keep-alive import, side scheduler, or product-private reconciler.
 - Enforce workspace + user + global as the only durable scope axes for v1.0
   (team deferred); scopes compose in one query with the existing pgvector
   embedding column (#188 landed).
@@ -247,10 +297,16 @@ Scope:
 
 Acceptance criteria:
 
-- [ ] The five modules have reachable production consumers (graph node kinds
-      or governed service paths) — grep/reachability evidence, not test-only.
-- [ ] Consolidation/promotion execute as NodeRuns with canonical
-      correlation and Events on the canonical stream.
+- [ ] Each of the five modules has a reachable production consumer executing
+      the governed NodeRun behavior, or an explicit RETIRE + `replaced_by`
+      disposition; grep/reachability evidence is not test-only imports.
+- [ ] Consolidation/approval/promotion/mutations execute as NodeRuns with
+      canonical correlation and Events on the canonical stream; retired
+      implementations point to their supported replacement.
+- [ ] The five modules leave `quality/reachability-baseline.json` and the
+      `memory-advanced-retrieval` disposition; reachability and disposition
+      gates pass through the prescribed governance workflow (no waivers or
+      ledger/grant edits in this planning lane).
 - [ ] Workspace/user/global scope enforcement has negative tests (out-of-scope
       read/write refused).
 
@@ -294,6 +350,32 @@ Depends on: Slices 1–4.
 - #2503 native GitHub issue-hierarchy repair (cross-milestone CI/governance).
 - New event stores, recovery policies, or dispositions: the settled #462
   policy table and ADR-082826-08f0 semantics are implemented, not re-decided.
+
+## Executed decomposition validation (current round)
+
+- Python contract check: five ordered slices; JSON exact keys, unique kebab
+  slugs and valid priorities; Markdown headings/priorities match, each with
+  scope, acceptance criteria, and dependencies. Thirty-two referenced issue
+  states and both reopened boxes checked against the frozen 16:39Z snapshot.
+- `uv run pytest packages/maistro-core/tests/events/test_recovery_sink_wiring.py
+  packages/maistro-core/tests/events/test_recovery_event_pipeline.py
+  packages/maistro-core/tests/graph/durable_runs/test_m1_e2_recovery_convergence.py
+  packages/maistro-core/tests/graph/durable_runs/test_checkpoint_authority.py
+  -x -q`: **38 passed, 1 skipped** (PG Container restart leg not configured).
+  These exercise the existing persist-first Container sink, legacy-bypass
+  negative, SQLite Event reopen, waker mapping and checkpoint authority. They
+  do **not** prove real-PG process death, every product wrapper, or epic closure;
+  those remain explicit slice acceptance work.
+- `uv run pytest packages/maistro-core/tests/test_container_wiring.py -x -q`:
+  **77 passed**. `uv run python scripts/check-doc-links.py`: 3,981 Markdown
+  files, zero broken links; `check-backlog-consistency.py`: 167 items OK;
+  `check-adr-index.py`: OK. `git diff --check`: clean.
+- `uv run ruff check .` and `uv run ruff format --check .`: pass (existing
+  invalid-noqa warnings; 7,935 Python files already formatted). No tests or
+  production code added, so no suite-inventory delta is required.
+- `git diff --name-only origin/develop`: only the two epic-16 planning docs
+  plus the mandated retrospective. Product code has no drift from the
+  original inspected `47fe63e7024` baseline.
 
 Machine-readable plan: [`epic-16-slices.json`](epic-16-slices.json) (same
 order, same priorities).
