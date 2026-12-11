@@ -20,19 +20,14 @@
     "p": "P1"
   },
   {
-    "slug": "multi-objective-optimization",
-    "title": "Multi-Objective Optimization (Quality/Cost/Latency)",
+    "slug": "multi-objective-archive-novelty-search",
+    "title": "Multi-Objective, Archive, and Novelty Search",
     "p": "P1"
   },
   {
     "slug": "search-tool-delegation-policies",
     "title": "Search Over Tool/Delegation Policies",
     "p": "P2"
-  },
-  {
-    "slug": "archive-novelty-methods",
-    "title": "Archive / Novelty Methods",
-    "p": "P1"
   },
   {
     "slug": "transfer-across-task-families",
