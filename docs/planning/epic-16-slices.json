@@ -1,0 +1,7 @@
+[
+  {"slug": "m1e-pg-crash-recovery-evidence", "title": "Real-PG crash-injection evidence for Run/NodeRun/Attempt recovery (#62)", "p": "P1"},
+  {"slug": "m1e-canonical-recovery-event-parity", "title": "Canonical recovery-Event parity and restart reproducibility (#62/#2468)", "p": "P1"},
+  {"slug": "m1e-waker-fencing-contract", "title": "Parked-condition wakers and stale-writer fencing contract (#62/#1192)", "p": "P1"},
+  {"slug": "m1e-memory-node-runs-2310", "title": "Memory scopes + consolidation/promotion as graph NodeRuns (#2310)", "p": "P1"},
+  {"slug": "m1e-epic-closeout", "title": "Epic #16 closeout evidence and disposition", "p": "P2"}
+]
