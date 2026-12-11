@@ -1,20 +1,25 @@
-# ATTEMPT RETRO — lane L2724 (verification round, job 4d00c19d0d554c90b4b76bd982fa7702)
-
 ## What I tried
-- Found the round's real blocker: the prior provider_error attempt (`5864b8a9`) died **mid-merge** of develop base `321354779f` — `ATTEMPT-RETRO.md` conflicted (both lanes write the same root filename), `docs/planning/epic-27-slices.{md,json}` staged. Completed the merge in place: resolved the conflict to this lane's retro (lane convention, no checkout/restore/clean), kept the staged L27 planning docs, committed merge `cab45d1de2`. Develop-side delta verified zero product code (`git diff --stat HEAD...MERGE_HEAD`).
-- Re-executed (not inherited) the full #2724 battery at `cab45d1de2`: `uv run ruff check .` + `ruff format --check .`; 8 CI gates (`check-route-permissions.py`, `check_enumerations.py`, `check-enumerations-provenance.py`, `check-public-routes.py`, `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`, `check-radon-baseline.py`, `check-reachability.py`, `check-suite-inventory.py`); `scripts/check-external-interaction-certification.py`; certification+vectors suites (188 passed, 1 xfailed); strict-xfail liveness under `--runxfail` (1 failed = boundary live); the 11-file #2724 pack (121 passed, 33 skipped); real-PG legs on fresh scratch DB `maistro_cert2724_cab45d1d` (alembic → 077, 33 passed 0 skipped, DB dropped); AC3 anchors (277 passed, 8 skipped).
-- Recorded the round in `docs/testing/issue-2724-current-attempt.md` (top section); no inventory-note delta needed (`check-suite-inventory.py` 21 suites match; no test nodes changed).
+- Preserved clean starting HEAD b0f6d2d641 and its prior implementation; inspected git log/diff, supplied dispatch snapshot and prior result, repository instructions, accepted canonical-store and crypto-approval ADRs, proposed interaction ADR, production verifier/gateway composition and adjacent tests.
+- Changed only docs/testing/issue-2724-validation-b0f6d2d641.md and this retrospective. Frozen scope: #2724; no new test nodes, no inventory delta, no ledger edits.
+- Re-executed ruff check/format, exact vulture command, route permissions, enumerations/provenance, public routes, radon, reachability, suite inventory, certification preflight and strict closure gate.
+- Ran certification/vectors, core durable-runs/interactions, server gateway/composition and four real-PG test modules. Created isolated maistro_cert2724_cd35fb08, migrated to 077, ran fail-loud PG legs, dropped only that scratch database.
+- Strategy changed from speculative implementation/scanner repair to one independently reproducible acceptance assessment: determine whether any actual CI debt exists before editing a ledger. No GitHub mutation or integration action.
 
 ## What worked
-- Salvaging the in-progress merge instead of restarting: one conflict, resolved per convention, committed as `cab45d1de2`.
-- Every gate and suite reproduced green byte-for-byte at the merge head; real-PG legs passed fail-loud (`MAISTRO_REQUIRE_PG_LEGS=1`) after `alembic upgrade head` → revision 077 on scratch DB at `127.0.0.1:5433`.
-- Certification probe: **ADMISSIBLE, landed=9/9, missing=none, certified=False**; `exit_ready=false`, `candidate_sha=null`, claims `{}` — honest.
+- Exact vulture gate: 1196 reviewed identities = 1196 findings, unclassified=0; no evidence-driven ledger amendment needed.
+- Ruff check/format passed (8020 formatted files); eight other local gates/preflight exited 0; all 21 suite inventories match.
+- Certification/vectors: 188 passed, 1 xfailed; real-PG legs: 33 passed, 0 skipped; core durable-runs/interactions: 1036 passed, 93 skipped, 4 xfailed; server gateway/composition: 39 passed.
+- docs/testing/issue-2724-validation-b0f6d2d641.md records exact commands, starting SHA, evidence limits and all four ACs plus DOD. Existing skip/xfail nodes are not certification evidence.
+- Production inspection confirms main.py:848 composes RefusingExternalPrincipalVerifier; oauth_login.py:632 defines the provider producer but the package-wide caller search finds only tests.
 
 ## What didn't
-- Issue closure itself: AC4 (hosted CI green at a pinned candidate SHA + deployed Entra/Google UAT) is UNVERIFIED — workers may not push or mutate GitHub, and no live Entra/Google provider test bed is reachable from this lane.
-- Gap (1): shipped OIDC producer composition (`OAuthLoginService.authenticate_external_principal`, `packages/hive-conductor/backend/services/oauth_login.py:632`) has no production consumer; wiring it is the A2/A6 slice owner's base-authorized deliverable (a lane-level wiring inverts substrate→reference-app and was proven broken in round `5486024510`/`9608d72475`).
+- `uv run python scripts/check-external-interaction-certification.py --gate` exited 1: "Verdict: **ADMISSIBLE** (admissible=True, certified=False)". A green preflight is not production certification.
+- principal.py's shipped verifier always raises "no external principal verifier is composed for this deployment". Deployed Entra/Google email/UI/signing/continuation and hosted CI at the exact tested SHA remain UNVERIFIED; local verifier doubles cannot resolve this.
+- No driver check-*.log files were present in the supplied job directory; checks were rerun directly rather than inherited.
+- One guessed descriptive ADR filename returned "ENOENT: no such file or directory"; recorded not found/skipped, resolved actual filenames, made no architectural assumption from it.
+- No product repair was justified by the assigned vulture gate: it already passes. Broad provider wiring was previously attempted and reverted for dependency/gate violations; repeating it here would not establish deployed evidence.
 
 ## What might work next
-- Supervisor: push this branch and confirm hosted CI green at `cab45d1de2` (no C901/route/enumeration/vulture failures expected — all local ratchets pass at CI args).
-- A2/A6 slice owner: land the OIDC producer composition with its own base-authorized grants, then flip `exit_ready` per the ledger contract (merge commit preserving candidate ancestry, never squash+delete).
-- Execute deployed Entra/Google UAT at the pinned candidate SHA, publish AC-by-AC evidence, mind the `74cd849000` commit-message closure hazard (squash-merge safe; rebase-merge auto-closes #2724).
+- Product identity/gateway owner: compose the real Entra/Google producer at the existing verifier seam without making maistro-server depend on hive-conductor; preserve canonical settlement/authorization and fail-closed defaults.
+- Authorized supervisor/operator: publish hosted CI plus deployed email -> provider -> scoped UI -> policy signing -> real-PG continuation UAT at one pinned SHA. Keep exit_ready=false until every criterion is proven.
+- Do not repeat this unchanged local battery or fabricate a vulture debt edit as a substitute for the missing runtime composition and live evidence. Handoff verdict BLOCKED; checked=1, done=0, skipped=0, unexpected errors=0.
