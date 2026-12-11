@@ -1,20 +1,21 @@
-# ATTEMPT-RETRO — epic #27 decomposition lane (L27)
+# Attempt retrospective — L2704 repair (job a0910be8f33a4260ba87a053e42a1747)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict in place: the only conflicted file against `574e7ddd04` was `ATTEMPT-RETRO.md` (both added vs sibling lane L948); resolved to L27's retro and committed (`bcb73c94d0`), then ran `git fetch origin` and merged `origin/develop` (`444e6f4a5d`, declared base), resolving the same `ATTEMPT-RETRO.md` conflict in place and committing (`5c9a611e5a`).
-- Verified zero product-code delta from `47fe63e702` to `origin/develop` (`444e6f4a5d`) — only sibling `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md` changed; net branch diff vs `origin/develop` is strictly `docs/planning/epic-27-slices.md`, `docs/planning/epic-27-slices.json`, and `ATTEMPT-RETRO.md`.
-- Re-validated `docs/planning/epic-27-slices.json` programmatically (6 items, exact keys `{slug,title,p}`, unique kebab slugs, priorities `P0/P1/P1/P2/P1/P2`) and confirmed 1:1 heading/priority match with `docs/planning/epic-27-slices.md`.
-- Re-verified every cited path, ADR (all 8 IDs, `ADR-081426-fb9f` status `Proposed`), `quality/model-egress.json` (16 modules, no Turing), `quality/reachability-dispositions.json` (`maistro.integrations.turing` present), zero `maistro.{goals,backlog,events}` imports in `packages/maistro-turing/`, no package depending on `maistro-turing`, and `dispatch-context.json` (`sub_issues=[]`, `#397/#858/#859` closed, PR `#2218` merged at `6d17c7bb37cb`, `#783/#804/#451` open).
-- Re-ran validation at the synced head: `uv run pytest packages/maistro-turing -x -q` (383 passed), `scripts/check-doc-links.py` (3980 md files, 0 broken), `scripts/check-adr-index.py` (OK), `scripts/check-backlog-consistency.py` (OK, 167 items), `uv run ruff check .` and `uv run ruff format --check .` (all clean).
+- Diagnosed the preserved block: an interrupted develop-sync merge of the epic-22 lane commit (444e6f4a5d) sat mid-conflict on the shared retrospective file; the prior gitleaks repair (ddd2fe9313, fingerprint for commit 1fbb7d28d3) was already committed.
+- Resolved the retrospective conflict to this lane's version, completed the merge, then merged origin/develop tip 321354779f (declared base, #2785) — the second merge re-conflicted on the same shared retro file and was resolved the same way (git-show redirect, no restore/clean).
+- Re-ran the driver battery plus gates with CI's exact arguments: ruff check and format, the gitleaks PR-range arm (321354779f..HEAD), the protected-branch full-history arm, the M7 commercial-boundary fitness suite (6 passed), doc-links, adr-index, backlog consistency (167 items), the vulture ledger with the CI scan arguments (1196 identities exact), and suite inventory (21 suites).
+- Verified the branch's net diff vs develop is exactly three non-code files (ignore entry, shared retro, epic-2704 decision-gate table) and that product code is byte-identical to the measured head 98ed831603, so the table's AST counts stay valid.
 
 ## What worked
-- Two-step in-place merge resolution (`574e7ddd04` then `origin/develop` `444e6f4a5d`) cleanly eliminated the develop-sync block while preserving all prior work and keeping the net diff strictly to the two planning docs + `ATTEMPT-RETRO.md`.
-- Every factual, structural, test, and CI-gate check reproduced green at the synced head without needing any edits to `epic-27-slices.md` or `epic-27-slices.json`.
+- Both sync merges completed; tree clean; origin/develop tip is now an ancestor of HEAD (364ff7309b).
+- PR-range gitleaks arm: "no leaks found", exit 0 — the named SAST / Gitleaks failure is repaired; the bandit/semgrep aggregator has zero Python delta vs develop to scan.
+- Fitness suite 6 passed at the synced head; all five check scripts exited 0.
 
 ## What didn't
-- No `check-*.log` files existed in `/home/dev/maistro/jobs/9927bf4ce76149eb97d27ae44ecb7d68/` (verifier ran none for this docs-only lane); ran the full local pytest + doc/ADR/backlog/ruff validation suite directly instead.
-- `ATTEMPT-RETRO.md` conflicts every time another decomposition lane merges into `origin/develop` because all lanes write to the same root filename.
+- The full-history (--all) arm reports 3 leaks from commits 97e31c6268 and 6b7877a8f7 — but both are confined to the unmerged auto-1143 and m1-1176-b1 lane branches (not reachable from HEAD or develop; files at HEAD are clean). This is the rebase SHA-drift the ignore file's own header documents; the dispositions belong to those lanes, not this PR's range.
+- D1–D4 decision ratification and native GitHub hierarchy reconciliation remain owner actions outside worker authority, so epic #2704 stays open at the epic level.
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-27-slices.json` (array of 6, keys `{slug,title,p}`, priorities `P0/P1/P1/P2/P1/P2`) and seed the six slices into the backlog; owner reviews `docs/planning/epic-27-slices.md`.
-- Implementation lanes start with Slice 1 (`turing-canonical-goal-persistence`) and re-verify M3 substrate `#804/#805/#806` at their base while respecting the three recorded ambiguities (especially `#783`: consume landed `self_edit.py` rather than re-implementing).
+- Supervisor: re-run CI on the repaired head to confirm SAST / Gitleaks and the SAST aggregator go green; PR mergeability restored by the develop sync.
+- Maintainainers of auto-1143 and m1-1176-b1: refresh their rebase-drifted fingerprints in the shared ignore file (or merge), else develop's full-history push arm keeps reporting their 3 findings.
+- Downstream M7 work (B1 progressive conversion) stays gated on D1/D4 ratification and #1248 reconciliation.
