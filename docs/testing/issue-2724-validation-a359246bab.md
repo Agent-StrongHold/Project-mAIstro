@@ -188,3 +188,66 @@ certification is unverified. Read accepted ADR-077 and ADR-090726-9a4e: sessions
 remain opaque/server-side and required approval is bound to exact payload; OIDC
 identity proof and `amr=mfa` do not substitute for presence/signing evidence.
 No implementation repair or test change is justified by current evidence.
+
+## Independent re-verification at `02d719976b96731377f274a6b8f278f7633a1990`
+
+Verifier+writer round, job `f1a23a73571240dbb6785e0524a00769`, issue #2724
+only. The assigned job directory again contained **no `check-*.log` files**
+(only `dispatch-context-receipt.json`, `dispatch-context.json`, `events.jsonl`,
+`manifest.json`, `prompt.txt`, `state.json`) — the driver claim that
+"deterministic checks were executed" is false for the third consecutive round;
+nothing below is inherited. `git diff cf1cf20b03..02d719976b` is docs-only
+(this record and `ATTEMPT-RETRO.md`), so product code is byte-identical to the
+validated candidate `93d4985fad`; the checks re-execute the battery at the
+exact assigned head rather than trusting ancestry:
+
+- `uv run ruff check .` — All checks passed; `ruff format --check .` — 8031
+  files already formatted.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'` — exit 0, base
+  `f53fbc96120b`, candidate `02d719976b96`, **1196 reviewed identities = 1196
+  findings**; no unbanked identity, no ledger amendment made or needed.
+- `uv run python scripts/check-external-interaction-certification.py` — exit 0,
+  **ADMISSIBLE at 02d719976b…, landed=9/9 missing=none**, every AC EXECUTABLE;
+  its own output restates the limit: composition-and-source preflight, not a
+  deployed-system, real-PostgreSQL or live-provider certification run. Same
+  command with `--gate` — **exit 1**, the deliberate fail-closed refusal while
+  no certification evidence exists.
+- Fresh `pgvector/pgvector:pg18` container `maistro-2724-02d7199-pg` on
+  loopback 55561 (stopped after the run); `DATABASE_URL=…asyncpg…55561…
+  uv run alembic upgrade head` migrated empty → **077** (head migration is the
+  A10 external-interaction schema).
+- `MAISTRO_TEST_PG_DSN` / `MAISTRO_TEST_DATABASE_URL` / `MAISTRO_REQUIRE_PG_LEGS=1
+  uv run pytest packages/maistro-core/tests/interactions
+  packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py
+  packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py
+  packages/maistro-server/tests/api/test_pg_external_continuation_2724.py
+  packages/maistro-server/tests/api/test_external_oidc_door_2724.py -x -q` —
+  **136 passed, 0 skipped** in 61s: the shipped OIDC consumer over real loopback
+  JWKS HTTP, durable PG invite store, canonical settlement continuation across
+  pool reconstruction, cross-replica races, revocation and cancellation refusals.
+- `uv run pytest tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py -q` — **188 passed,
+  1 xfailed** (the vectors file's documented strict xfail).
+- Internal HITL regression (AC3): `uv run pytest
+  packages/hive-conductor/backend/tests/test_interaction_invitation_lifecycle.py
+  packages/hive-conductor/backend/tests/test_hitl_door.py
+  packages/maistro-core/tests/capabilities/test_interaction_assurance_policy.py
+  -x -q` — **137 passed**.
+- `uv run python scripts/check-suite-inventory.py` — ok: **21 suites match** the
+  recorded inventory; no test was added or removed this round, so no inventory
+  delta note is required.
+- `docs/testing/issue-2724-certification-evidence.json` re-read, unchanged and
+  fail-closed: `exit_ready: false`, `candidate_sha: null`, `claims: {}`.
+
+Every locally executable check is green at the assigned head, reproducing the
+`a359246bab`/`cf1cf20b03` rounds exactly. The blocking evidence remains
+external to this lane: hosted CI at a pinned candidate SHA and a whole-path
+deployed/provider-test-environment certification run (email delivery, Entra and
+Google flows, scoped browser UI, policy-required exact-payload signing, real
+process restart, real-PG graph continuation, negative vectors). The lane may not
+push and has no deployed provider test bed, so no in-leaf action can produce
+that evidence; the fail-closed ledger is preserved and no speculative repair is
+made. Owner next step unchanged: run hosted CI and the deployed whole-path UAT
+at an exact pinned candidate SHA, then flip `exit_ready` / pin `candidate_sha`
+with claims the gate verifies.
