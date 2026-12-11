@@ -1,0 +1,10 @@
+[
+  {"slug": "taint-provenance-labels", "title": "Per-value information-flow labels at Sentinel post-call and memory-store seams", "p": "P1"},
+  {"slug": "capability-attenuation-delegation", "title": "Capability attenuation wrapper over DelegationAuthority for in-process and remote delegation", "p": "P1"},
+  {"slug": "indirect-injection-persistence", "title": "Prompt-injection survival through memory round-trips and context-assembly transformations", "p": "P1"},
+  {"slug": "trust-aware-context-assembly", "title": "Trust-tier penalized Layer 4 context assembly research policy vs weight-only baseline", "p": "P2"},
+  {"slug": "semantic-exfiltration-detection", "title": "Multi-step exfiltration detection over aggregated tool-result sequences", "p": "P2"},
+  {"slug": "security-labels-graph-events", "title": "Security label propagation on GraphEvent with post-graph audit consumer", "p": "P2"},
+  {"slug": "data-use-without-disclosure", "title": "Detection of materially sensitive memory-influenced output without explicit disclosure", "p": "P3"},
+  {"slug": "epic-disposition-closeout", "title": "Record GRADUATE/INCUBATE/REJECT/WATCH per candidate and route production adoption", "p": "P3"}
+]
