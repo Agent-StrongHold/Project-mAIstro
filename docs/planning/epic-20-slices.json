@@ -1,27 +1,27 @@
 [
     {
         "slug": "epic-20-d1-task-queue-scheduling",
-        "title": "Close task queue durability and recurring schedules (M3-B1, #91/#92)",
+        "title": "Verify task queue durability and recurring schedules (M3-B1, #91/#92)",
         "p": "P0"
     },
     {
         "slug": "epic-20-d2-canvas-design-studio",
-        "title": "Close Canvas background jobs, publish/export, and Design Studio cutover (M3-B3/#95)",
+        "title": "Verify Canvas background jobs, publish/export, and Design Studio cutover (M3-B3/#95)",
         "p": "P0"
     },
     {
         "slug": "epic-20-d3-conductor-stability",
-        "title": "Close conductor degraded modes, DAG streaming, and circuit breaking (M3-B6/#97/#1203)",
+        "title": "Verify conductor degraded modes, DAG streaming, and circuit breaking (M3-B6/#97/#1203)",
         "p": "P1"
     },
     {
         "slug": "epic-20-d4-identity-provisioning",
-        "title": "Close/def Entra JIT provisioning and workspace backlog gaps (M3-B2/#492)",
+        "title": "Verify Entra JIT provisioning and persistence/inspection dispositions (M3-B2/#492)",
         "p": "P1"
     },
     {
         "slug": "epic-20-d5-product-truth-semantics",
-        "title": "Close product truth/intent gaps and explicit deferrals (M3-B overall)",
+        "title": "Record explicit deferrals and final epic disposition (M3-B overall)",
         "p": "P2"
     }
 ]

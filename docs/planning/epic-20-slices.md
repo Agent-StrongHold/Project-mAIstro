@@ -7,194 +7,209 @@ is evidence only.
 
 ## Baseline snapshot (frozen)
 
-Verified 2026-12-11 against the dispatch snapshot (captured 2026-12-11T06:44Z) plus
-read-only `gh` state checks, at develop base `e6248371695cf74b5a49ad37cff892db4810a895`.
-Re-verified 2026-12-11 at branch head `47fe63e702418cf271e00f80511f27ace619173c`
-(develop `e6248371695cf74b5a49ad37cff892db4810a895`): all cited files/resolve on
+Verified 2026-12-11 against the dispatch snapshot captured **2026-12-11T07:49:14Z**
+(94 API calls) at lane head `a80ac1764b8a8981b913110b76f8032e605e5fde`
+(develop base `7a040339a41f67c37b1de6dc64b48070a3dedc9d`). All cited files resolve on
 this tree.
 
-## Direct children of #20 and their state at snapshot
+**Correction vs. earlier drafts:** an earlier iteration of this plan marked most
+children OPEN. The capture evidence contradicts that: every direct child of #20 is
+**closed** (`state_reason=completed`, closure dates 2026-10-23 through 2026-12-03), the
+milestone tracker #7 is **closed** (2026-12-01, completed), and only epic #20 and parent
+initiative #449 remain open. The epic's own AC audit landed via PR #1700 (merged
+2026-09-30); the 2026-10-24 reopen note states child-closure closes this tracker.
 
-| Child | State | Note |
+## Direct children of #20 and their state at snapshot (all closed)
+
+| Child | Closed | Disposition evidence |
 |---|---|---|
-| #91 Durable task queue/recovery | OPEN | Recovery flows landed per SPEC, but per-replica dispatch visibility remains |
-| #92 Durable recurring schedules | OPEN | Schedule store convergence landed; timezone + tombstone follow-ups remain |
-| #93 Built-in Canvas background job runner | SHIPPED | Worker ships in-server; refine/seed/negative_prompt gaps remain (governed boundary) |
-| #94 Canvas publish and export | OPEN | png/webp/jpg/html/pptx governed; pdf/svg explicitly unsupported; server routes unconfigured |
-| #95 Design Studio cutover to canonical Canvas API | OPEN | Deep link /design-studio wired; visual generation and edit/preview not available |
-| #773 Unified Creative Production | OPEN | One-brief to multi-artifact coordination not shipped; Design Studio E2E pending |
-| #96 API-wide HTTP content negotiation | CLOSED | ADR-076 implemented across maistro-server and hive-conductor |
-| #97 Conductor degraded-mode operating state | OPEN | Degraded banner + hctl status product E2E not yet run under F3 |
-| #492 Entra group-gated JIT provisioning | OPEN | Admission only; no reconciliation on group removal; silent revocation risk |
-| #65 Workspace-centric Goal and Run inspection | OPEN | BacklogItem no PostgreSQL backend; no autonomous claim->Run consumer |
-| #333 Never silently downgrade Conductor state stores | OPEN | Read path not gated per-call; bookkeeping mutations outside authority matrix |
-| #1135 Converge Conductor persistence onto one supported store | OPEN | Follow-up wiring needed; no production caller turns selection/claim into canonical Runs |
-| #1180 Keep Conductor websocket task streaming off blocking synchronous I/O | OPEN | Blocking I/O path not eliminated from streaming surface |
-| #1181 Make EngineService startup atomic and health-visible | OPEN | Partial init failure not yet health-visible on startup |
-| #1183 Make DAG streaming live, keepalive-aware, explicit about dropped events | OPEN | No product-level E2E proving live keepalive + dropped-event visibility |
-| #1184 Make DAG cycle and node-timeout configuration effective or remove dead contract | OPEN | Configuration not yet effective; dead contract not removed |
-| #1203 Scope LLM circuit breakers by provider/routing failure domain | OPEN | One-process-global breaker still the default; provider-scoped not shipped |
-| #355 Close DAG WebSockets/streams on unmount | OPEN | Stream/websocket cleanup on unmount not proven |
-| #358 Paginate/virtualize the Conductor audit log | OPEN | Pagination not yet virtualized; audit log size unbounded |
-| #440 Truthful voice/intent product semantics | CLOSED | Completed per prior round |
+| #91 Durable task queue/recovery | 2026-10-25 | Closed as already-integrated (fleet lane found no feature diff against develop) |
+| #92 Durable recurring schedules | 2026-10-23 | Auto-reconciled AC audit: landed, criteria verified |
+| #93 Built-in Canvas background job runner | 2026-12-01 | Auto-reconciled AC audit: landed, criteria verified |
+| #94 Canvas publish and export | 2026-10-23 | Auto-reconciled AC audit: landed via PR lane, verified |
+| #95 Design Studio cutover to canonical Canvas API | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #773 Unified Creative Production | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #96 API-wide HTTP content negotiation | 2026-10-23 | ADR-076 implemented across maistro-server and hive-conductor |
+| #97 Conductor degraded-mode operating state | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #492 Entra group-gated JIT provisioning | 2026-09-03 | Auto-reconciled AC audit: landed, verified |
+| #65 Workspace-centric Goal and Run inspection | 2026-11-21 | Auto-reconciled AC audit: landed, verified |
+| #333 Never silently downgrade Conductor state stores | 2026-12-01 | Auto-reconciled AC audit: landed, verified |
+| #1135 Converge Conductor persistence onto one store | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #1180 WebSocket streaming off blocking sync I/O | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #1181 EngineService startup atomic + health-visible | 2026-10-24 | Auto-reconciled AC audit: landed, verified |
+| #1183 DAG streaming live, keepalive-aware | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #1184 DAG cycle/node-timeout config effective | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #1203 Provider-scoped LLM circuit breakers | 2026-10-23 | Landed via PR #1721 (verified merged); 7/7 AC VERIFIED/PROVEN |
+| #355 Close DAG WebSockets/streams on unmount | 2026-10-23 | Auto-reconciled AC audit: landed, verified |
+| #358 Paginate/virtualize Conductor audit log | 2026-12-01 | Auto-reconciled AC audit: landed, verified |
+| #440 Truthful voice/intent product semantics | 2026-08-29 | Completed per prior round |
 
-## Nested children (secondary dependencies)
+Nested children: #1179 under #333 (closed 2026-10-24), #1178 under #1135 (closed
+2026-10-24), #850/#1200 under #92 (closed 2026-10-24 / tracked under #92).
 
-| Parent | Nested Child | Note |
-|---|---|---|
-| #333 | #1179 — durable State write acknowledgement | Write-gate design needed; no production emitter yet |
-| #1135 | #1178 — Reactor single-writer/configured-state authority | Authority model not wired; no production caller |
-| #92 | #850/#1200 — replica-safe occurrence identity + bounded catch-up/frequency | Identity model designed; no bounded-catch-up implementation |
+Out-of-scope links per the epic body: M2 security/isolation leaves are dependencies, not
+M3 hierarchy children; RSI work remains M5 #552 (open); M1 #1199 (closed 2026-12-03)
+established the canonical ScheduleStore tick that #92/#1200 build on.
+
+## Consequence for this decomposition
+
+The child chain is closed, so the remaining epic work is **disposition, not
+construction**: re-prove each closed chain's acceptance against reachable production
+behavior and meaningful tests, then record every residual gap as an explicit deferral
+with an owner. That is what the epic title asks for ("close **or explicitly defer**") and
+what the 2026-10-24 audit correction requires before the tracker closes. Each slice
+below therefore carries (a) the closed issues whose AC it re-proves, (b) the concrete
+tests/CI gates that must stay green or be extended, and (c) acceptance criteria.
 
 ## Slice plan (dependency order)
 
 ### Slice 1 — `epic-20-d1-task-queue-scheduling` (P0)
 
-Close task queue durability and recurring schedules. Dependencies: none (foundational).
+Re-prove task-queue durability and recurring schedules. Dependencies: none (foundational).
 
 Scope:
-- **#91**: Prove per-replica dispatch visibility over the durable tier — `GET /v1/tasks/{id}`
-  and `GET /v1/tasks/{id}/result` converge on the canonical Run truth from every replica;
-  cross-replica visibility is the remaining gap after recovery was shipped.
-- **#92**: Land timezone-aware schedule recurrence with DST rules, overlap/catchup policies,
-  and tombstone-aware migration from in-memory projection. Emit `maistro_schedule_fires_total`
-  spans and emit `schedule.fire` spans with Run identity in the audit trail. Close the
-  follow-ups: timezone column on Hive schedule row, and span emission.
-- **#850/#1200**: Implement replica-safe occurrence identity with bounded catch-up/frequency
-  policy for recurring schedules across replicas.
+- **#91**: per-replica dispatch visibility and restart recovery against the durable
+  tier. Anchors: `packages/maistro-server/tests/test_task_restart_recovery.py`,
+  `packages/maistro-server/tests/test_task_cross_replica_visibility.py`.
+- **#92 + #850/#1200** (on M1 #1199's canonical tick): restart-safe recurrence,
+  replica-safe occurrence identity, bounded catch-up/frequency, timezone health.
+  Anchors: `packages/hive-conductor/backend/tests/test_scheduler_bounded_tick.py`,
+  `test_schedule_frequency_floor.py`, `test_scheduler_timezone_health.py`,
+  `test_schedule_canonical_definitions.py`, `test_scheduler_canonical_due.py`,
+  `test_schedule_projection_authority.py` (same directory).
+- Epic AC (Core final round): recurring scheduling is restart-safe **and bounded under
+  real load** through #92/#850/#1200.
 
 Acceptance criteria:
-- [ ] Per-replica `GET /v1/tasks/{id}` and `GET /v1/tasks/{id}/result` return convergent
-      Run truth from every replica against the durable tier.
-- [ ] Schedule recurrence uses POSIX dialect with explicit DST rules, overlap and catchup
-      policies, and a schedule store (in-memory/SQLite/PostgreSQL) held to the same tests.
-- [ ] `maistro_schedule_fires_total` and `schedule.fire` spans emit with Run identity in
-      the audit trail.
-- [ ] Hive schedule row has a timezone column; recurrence evaluated in UTC with DST
-      awareness; tombstone-aware migration from in-memory is proven.
+- [ ] Cross-replica `GET /v1/tasks/{id}` and result reads converge on canonical Run
+      truth; the named tests pass on this tree and cover the replica and restart paths.
+- [ ] Recurrence evaluation is canonical-due based (per #1199), replica-safe, and
+      bounded under load (frequency floor + bounded tick tests green).
+- [ ] Timezone/DST handling proven by `test_scheduler_timezone_health.py`; schedule
+      projection authority held to the same tests across stores.
+- [ ] Any residual gap found during re-proof is moved to the Slice 5 deferral log with
+      owner + rationale, not silently absorbed.
 
 ### Slice 2 — `epic-20-d2-canvas-design-studio` (P0)
 
-Close Canvas background jobs, publish/export, and Design Studio cutover. Dependencies: Slice 1.
+Re-prove Canvas background jobs, publish/export, and Design Studio cutover.
+Dependencies: Slice 1.
 
 Scope:
-- **#93**: Confirm the built-in Canvas worker ships durably — the server-composed runner
-  starts through `build_canvas_runtime` with the app lifecycle; external
-  `maistro-canvas-worker` service sets `CANVAS_SERVER_CONSUMER_ENABLED=false`. Truthful
-  gaps: `refine` unsupported (no image-edits endpoint in governed gateway); `seed`/
-  `negative_prompt` / conditioning args not part of governed image request contract.
-- **#94**: Govern canvas publish/export at `/v2/canvas` — supported formats png, webp, jpg,
-  html, pptx (when python-pptx installed; absent dependency is truthful failure). pdf/svg
-  explicitly refused 422. Without configured exporter, endpoints return truthful 501.
-  Legacy routes at `/api/canvas` remain as declared-transitional compatibility per ADR-045.
-- **#95**: Cut over Design Studio to canonical API boundary — deep link `/design-studio` as
-  first-class primary navigation; route `/cli/canvas` survives only as compatibility redirect.
-  Visual generation disabled in shipped Studio; artifact publish/export not available; durable
-  artifact state remains browser-local.
-- **#773**: Ship unified creative production — one brief to coordinated multi-artifact outputs.
-  Design Studio E2E: delegate a Canvas-backed artifact branch, leave and reload UI, observe
-  the same durable work complete end-to-end.
+- **#93**: built-in Canvas worker ships in-server and is consumer-configurable;
+  truthful gap boundary (`refine`, `seed`/`negative_prompt` unsupported across the
+  governed gateway) stays explicit.
+- **#94**: governed publish/export at `/v2/canvas` (png/webp/jpg/html/pptx; pdf/svg
+  refused 422; truthful 501 without exporter); legacy `/api/canvas` transitional per
+  ADR-045.
+- **#95**: Design Studio on the canonical Canvas/tool boundary; `/design-studio` deep
+  link canonical, `/cli/canvas` compatibility redirect.
+- **#773**: one-brief to coordinated multi-artifact outputs through the Studio cycle.
+- Anchors: `packages/hive-conductor/backend/tests/test_canvas_model_egress.py`; CI gate
+  `scripts/check-design-model-egress.py`; canvas e2e specs under
+  `packages/hive-conductor/tests/e2e/`.
 
 Acceptance criteria:
-- [ ] Canvas publish/export at `/v2/canvas` supports png/webp/jpg/html/pptx with governed
-      Invocation records; pdf/svg explicitly refused 422; without exporter, truthful 501.
-- [ ] Design Studio deep link `/design-studio` is the canonical entry; `/cli/canvas` is
-      a compatibility redirect; visual generation disabled; publish/export not available.
-- [ ] `refine` is unsupported via governed gateway; `seed`/`negative_prompt`/conditioning
-      args are not smuggled across the boundary; model comes from `MAISTRO_CANVAS_DEFAULT_DRAFT_MODEL`.
-- [ ] #773 product E2E: Canvas-backed artifact branch completes durably through Design
-      Studio reload cycle.
+- [ ] Publish/export format matrix and refusal semantics proven by the egress tests;
+      `check-design-model-egress.py` green.
+- [ ] Studio cutover facts (deep link, redirect, disabled visual generation) hold on
+      this tree; no un-governed model egress added.
+- [ ] #773-style durable artifact flow proven end-to-end (or the residual explicitly
+      deferred via Slice 5 with owner).
 
 ### Slice 3 — `epic-20-d3-conductor-stability` (P1)
 
-Close conductor degraded modes, DAG streaming, and circuit breaking. Dependencies: Slice 1.
+Re-prove conductor degraded modes, DAG streaming, and circuit breaking.
+Dependencies: Slice 1.
 
 Scope:
-- **#97**: Prove degraded-mode product E2E — `/health` answers what is degraded and why
-  (LLM gateway, memory decay, ADR-064 log redaction, identity, optional router failures);
-  `degraded_services` names every diminished capability with actionable reason; UI banner
-  and `hctl status` verbatim. Recovery: `/health` recomputes per request; providers re-enter
-  via `/v1/capabilities/discover` without restart.
-- **#1180**: Eliminate blocking synchronous I/O from Conductor websocket task streaming —
-  ensure all streaming paths are async; fallback refuses honestly (404 for unmounted
-  route family; `StubLLMNotAllowedError` for LLM refusal).
-- **#1183**: Make DAG streaming live, keepalive-aware, and explicit about dropped events —
-  add keepalive mechanism; audit trail records dropped events; `/health` surface includes
-  stream liveness status.
-- **#1184**: Make DAG cycle and node-timeout configuration effective or remove the dead
-  contract — validate configuration takes effect; remove dead contract if proven unnecessary.
-- **#1203**: Scope LLM circuit breakers by provider/routing failure domain instead of one
-  process-global breaker — provider failures isolated to their routing/failure domain;
-  healthy alternatives remain usable per canonical Binding/quota/policy.
-- **#355**: Close DAG WebSockets/streams on unmount — prove stream/websocket cleanup on
-  unmount; no leaked file descriptors or in-flight events after unmount.
-- **#358**: Paginate/virtualize the Conductor audit log — implement virtual pagination
-  with configurable page size; unbounded growth guard.
+- **#97**: degraded-mode surface names every diminished capability with reason;
+  `/health`, UI banner, and `hctl status` agree; recovery without restart.
+  Anchor: `packages/hive-conductor/backend/tests/test_degraded_mode_surface.py`.
+- **#1180/#1183/#1184**: streaming off blocking sync I/O; live, keepalive-aware DAG
+  streaming with explicit dropped-event handling; effective cycle/node-timeout config.
+  Anchors: `test_chat_streaming.py`, `test_dag_*` family,
+  `test_dag_execution_transport_parity.py` (hive-conductor backend tests).
+- **#1203**: provider-scoped circuit breakers; a flaky provider cannot open a
+  process-global breaker. Anchors:
+  `packages/maistro-core/tests/test_circuit_breaker.py`,
+  `packages/maistro-core/tests/test_circuit_breaker_review_regressions.py`.
+- **#355**: stream/websocket cleanup on unmount. Anchor:
+  `packages/hive-conductor/tests/e2e/dag-builder-unmount-cleanup.spec.ts`.
+- **#358**: paginated/virtualized audit log with growth guard. Anchors:
+  `test_audit_pagination.py`, `test_audit_convergence.py`.
+- Epic AC (Core final round): retained Conductor async/streaming/startup paths are
+  behaviorally proven rather than locally unit-tested only; provider failures isolated
+  to their routing/failure domain.
 
 Acceptance criteria:
-- [ ] `/health` decomputes per request; banner and `hctl status` update on next poll when
-      services recover; providers re-enter via `/v1/capabilities/discover` without restart.
-- [ ] DAG streaming is live and keepalive-aware; dropped events are explicitly surfaced
-      in audit/health; no silent swallow.
-- [ ] LLM circuit breakers are provider-scoped; a flaky provider does not open a
-      process-global breaker making healthy providers unavailable.
-- [ ] DAG WebSockets/streams are closed on unmount; no leaked resources.
-- [ ] Audit log supports virtual pagination; page size configurable; growth guard enforced.
+- [ ] Degraded-mode surface tests green and banner/`hctl` claims match the surfaced
+      reasons.
+- [ ] Circuit-breaker isolation tests green: one failing provider leaves healthy
+      providers usable; shared-domain failures representable intentionally.
+- [ ] DAG streaming keepalive/dropped-event and unmount-cleanup e2e green on this tree.
+- [ ] Audit-log pagination bounds growth; residuals deferred via Slice 5 if found.
 
 ### Slice 4 — `epic-20-d4-identity-provisioning` (P1)
 
-Close/def Entra JIT provisioning and workspace backlog gaps. Dependencies: Slice 1.
+Re-prove Entra JIT provisioning and conductor persistence/inspection.
+Dependencies: Slice 1.
 
 Scope:
-- **#492**: Ship entitlement reconciliation with SSO-managed provenance per permission —
-  on login, reconcile SSO-managed grants from local/manual ones; removing a user from an
-  eligible group revokes SSO-managed grants. Admission-only gate stays; reconciliation
-  closes the revocation gap.
-- **#65**: Add PostgreSQL BacklogItem backend — Projects-PostgreSQL deployments keep
-  BacklogItems in-process (lost on restart) behind a logged startup warning. Finish the
-  PostgreSQL backend and a designated production consumer for selection/claims that admits
-  canonical Runs.
-- **#333**: Gate read path per-call — enforce write-authority mode at read boundaries; no
-  silent downgrade of Conductor state stores to memory. Close the read-path gap.
-- **#1135**: Converge Conductor persistence onto one supported store architecture — complete
-  the follow-up wiring; no production caller turns selection/claim into canonical Runs
-  autonomously.
+- **#492**: group-gated JIT provisioning with managed roles; entitlement provenance and
+  reconciliation behavior. Anchors:
+  `packages/hive-conductor/backend/tests/test_entra_jit_provisioning.py`,
+  `test_entra_entitlements.py`, `test_entra_product_wiring.py`,
+  `test_entra_identity_durability.py` (same directory).
+- **#65**: Workspace-centric Goal/Run inspection; backlog authority. Anchors:
+  `test_backlog_authority_flip.py`, `test_backlog_routes.py`.
+- **#333 + #1179**: no silent store downgrade; durable State write acknowledgement.
+  Anchor: `test_persistence_health.py`.
+- **#1135 + #1178**: single-store persistence convergence; Reactor single-writer
+  authority on the canonical State writer.
 
 Acceptance criteria:
-- [ ] Entra JIT provisioning includes reconciliation: removing from eligible group revokes
-      SSO-managed grants; SSO-managed provenance per permission recorded.
-- [ ] PostgreSQL BacklogItem backend ships; in-process fallback logged at startup warning.
-- [ ] Designated production consumer admits canonical Runs via selection/claim path.
-- [ ] Read path per-call gating prevents silent downgrade; mode enforcement at store boundaries.
+- [ ] Entra provisioning/entitlement tests green; SSO-managed provenance recorded per
+      permission; no silent revocation path re-introduced.
+- [ ] Backlog authority flip tests green; inspection surfaces read canonical truth.
+- [ ] Persistence health tests green: no memory downgrade without explicit
+      configuration; write acknowledgement gated on durable commit.
+- [ ] Residuals (e.g., any reconciliation gap) deferred via Slice 5 with owner.
 
 ### Slice 5 — `epic-20-d5-product-truth-semantics` (P2)
 
-Close product truth/intent gaps and explicit deferrals. Dependencies: Slices 1-4.
+Explicit deferral log and final disposition. Dependencies: Slices 1–4.
 
 Scope:
-- **#358 (follow-up)**: Audit log virtualization from Slice 3 is the technical capillary;
-  record this as the governance mechanism for unbounded growth.
-- **#1178/1179**: Reactor single-writer/configured-state authority and durable State
-  write acknowledgement — design the authority model; no production emitter yet. Record
-  as explicit deferral with owner and rationale.
-- **Memory write-authority E2E**: Close the residual gap — wire read-path gating, hybrid
-  per-block exposure tags, and the `memory.write.denied` event emitter. Close with product
-  E2E proving a denied write and read-path residuals decided.
-- **Security controls reachability**: Signed code registry, plan-approval gates, and
-  elevation grants have modules/tests/specs but no production call path. Record each as
-  explicit deferral with a wiring design target (see #346).
-- **Entra JIT reconciliation** (from Slice 4) and **Workspace backlog PostgreSQL** (from
-  Slice 4) are the last infrastructural gaps; all other v1.1 known gaps are either
-  closed, explicitly deferred with owner, or removed as out-of-scope.
+- Consolidate every residual gap from Slices 1–4 into the deferral log below; nothing
+  stays implicit.
+- Confirm KNOWN-GAPS.md entries that remain unshipped are dispositioned (deferred with
+  owner, or removed as out-of-scope per ADR) — this is the epic's own title criterion.
+
+**Explicit deferral log** (every entry: owner = tracking issue/initiative; rationale =
+not required for v1.1 product completion per the cited tracker):
+
+| Deferred gap | Owner / target | Rationale (traceable) |
+|---|---|---|
+| Signed code registry wiring (`code_registry/verify.py` unused in production) | #346 | KNOWN-GAPS.md "Security controls specified but not reachable"; needs a wiring design, not a call site |
+| Plan-approval gates (`tools/approval/gate.py` has no implementation) | #346 | Same KNOWN-GAPS.md entry |
+| Elevation grants (store wired via #347, no issuing surface) | #346 | Same KNOWN-GAPS.md entry |
+| Memory write-authority product E2E (denied-write proof) | SPEC-062126-6a31 follow-ups under #333 chain | KNOWN-GAPS.md: three-backend conformance proven; no product E2E proves a denied write |
+| Jira/Airtable migration disposition | #1195 (governed PM polling) | Epic requires the disposition stay explicit, not the migration |
+| Evolution authority / cadence charter | #1867 | Epic body: "#1867 Evolution authority is separate and not a v1.1 blocker" |
+| RSI containment and governed re-enable | #552 (M5-B, open) | Epic body: "RSI-specific work remains M5 #552" |
+| M2 security/isolation leaves | M2 epics under #17 | Epic body: dependencies, not M3 hierarchy children |
 
 Acceptance criteria:
-- [ ] All remaining v1.1 known gaps are either closed, explicitly deferred with owner+rationale,
-      or removed as out-of-scope per ADR.
-- [ ] Signed code registry, plan-approval gates, and elevation grants each have a documented
-      wiring design target (issue/ADR reference) — not just a call site.
-- [ ] Memory write-authority E2E: read-path gating, hybrid per-block tags, and `memory.write.denied`
-      event emitter are wired; product E2E proves a denied write.
-- [ ] Explicit deferral log: every gap without a ship has an owner, rationale, and target milestone.
+- [ ] Every residual gap without a ship appears in the deferral log with owner,
+      rationale, and target milestone — the table above is the seed; Slices 1–4 append
+      anything they uncover.
+- [ ] The deferral log's references resolve (issue numbers, spec IDs, file paths cited
+      exist on this tree).
+- [ ] KNOWN-GAPS.md and the epic body agree on what is closed vs. deferred; no entry
+      claims completion without a test/gate citation.
+- [ ] Final disposition recorded for #20: close when child chain + this plan's proof
+      pass, per the 2026-10-24 audit correction.
 
 ## Explicitly out of scope (per epic)
 
@@ -214,4 +229,9 @@ Slice 1 (task-queue-scheduling)  →  Slice 2 (canvas-design-studio)  →  Slice
 ```
 
 Slice 1 is the foundational dependency for all others. Slice 5 (P2) is the governance
-pass that runs only after Slices 1–4 have discharged their P0/P1 acceptance criteria.
+pass that runs only after Slices 1–4 have discharged their acceptance criteria.
+
+CI context shared by all slices: the repo gates on `scripts/check-*.py` (85 gates,
+e.g. `check-suite-inventory.py`, `check-backlog-consistency.py`,
+`check-design-model-egress.py`, `check-ac-state.py`) plus pytest per package; any test
+addition requires a `docs/testing/inventory-notes/` delta.
