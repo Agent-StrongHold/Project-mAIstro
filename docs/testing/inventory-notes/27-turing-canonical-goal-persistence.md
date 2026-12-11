@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-turing/tests: +16
+  packages/maistro-turing/tests: +19
 ---
 
 # Epic #27 slice 1 - Turing cognitive persistence on the canonical Goal model
@@ -27,7 +27,7 @@ becomes a verified reconstruction of provenance-carrying records.
   ADR) and optional canonical scope/agent attribution (`scope`/`agent_id`);
   blank values keep the previous behavior, so all pre-existing callers are
   unchanged.
-- `packages/maistro-turing/tests/test_goal_persistence.py` (new, 16 tests):
+- `packages/maistro-turing/tests/test_goal_persistence.py` (new, 19 tests):
   durable restart read-back over the SQLite Goal twin without forking;
   CAS/terminal-only lifecycle discipline through the authorized seam;
   composition-by-identity and fail-closed identity refusals (including a
@@ -38,11 +38,20 @@ becomes a verified reconstruction of provenance-carrying records.
   episodes); a revision pointer outside its chain refuses the derivation;
   degenerate path without an episodic store; two-Workspace
   unreadable/unwritable negatives (goals and shared-store episode scope);
-  structural scans pinning "no second Goal model/runtime" and "no self-model
-  writes" on the package source.
+  the active-goal projection filtering before pagination (a newest raw
+  window of other Agents'/terminal Goals cannot hide this Agent's active
+  Goals) and paging by matching offset (sequential pages continue
+  seamlessly; non-positive limit / negative offset refuse); verification
+  reproducing a derivation recorded with wider-than-default windows
+  (`TemporalSelfContext.goal_limit`/`episode_limit`); structural scans
+  pinning "no second Goal model/runtime" and "no self-model writes" on the
+  package source.
 
-Validation: `uv run pytest packages/maistro-turing -q` 399 passed (383
-baseline + 16); `packages/maistro-turing/backend/tests/test_state_scoping.py
+Validation: `uv run pytest packages/maistro-turing -q` 402 passed (399
+baseline + 3); the three window/pagination tests were shown to fail against
+the pre-salvage head (raw-window projection, default-window verification)
+and the pagination test against the intermediate seam-offset-at-`offset`
+state (double skip), so each pins the regression it names. `packages/maistro-turing/backend/tests/test_state_scoping.py
 test_scope_isolation.py test_state.py` 45 passed (#859 regressions green);
 `packages/maistro-core/tests/goals` 224 passed, 24 skipped; `uv run ruff
 check .` and `uv run ruff format --check .` clean; CI's exact

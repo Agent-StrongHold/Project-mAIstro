@@ -23,13 +23,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 import pytest
 
 from maistro.agents.self_edit import base_envelope
 from maistro.goals import (
+    Goal,
     GoalNotVisible,
     GoalRevisionConflict,
     GoalStatus,
@@ -44,6 +47,8 @@ from maistro.observability.correlation import bind_execution_context
 from maistro.workspaces.store import InMemoryWorkspaceStore
 from maistro_turing.bridge import TuringMemoryBridge
 from maistro_turing.goal_persistence import (
+    EPISODE_LIMIT,
+    GOAL_LIMIT,
     REVISION_AUTHOR,
     TemporalSelfContext,
     UnverifiableSelfContextError,
@@ -68,6 +73,7 @@ WORKSPACE_A = "ws-alpha"
 WORKSPACE_B = "ws-beta"
 PROJECT_A = "prj-alpha"
 PROJECT_B = "prj-beta"
+_BASE_TIME = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 async def _two_workspaces() -> InMemoryWorkspaceStore:
@@ -112,6 +118,28 @@ class _GraphEditorDouble:
 class _GateDouble:
     def configure(self, envelope: object) -> object:
         return self
+
+
+class _StaggeredGoalStore(InMemoryGoalStore):
+    """The reference store whose creations get distinct created_at values.
+
+    The seam orders ``list_goals`` newest-created first with goal_id as the
+    tie-breaker; a real clock can collapse rapid creations onto one
+    timestamp, so window-position tests stagger creations explicitly.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._tick = 0
+
+    async def create_goal(self, **kwargs: Any) -> Goal:
+        self._tick += 1
+        kwargs["created_at"] = _BASE_TIME + timedelta(seconds=self._tick)
+        return await super().create_goal(**kwargs)
+
+
+def _staggered_seam(workspaces: InMemoryWorkspaceStore) -> ScopedGoalStore:
+    return ScopedGoalStore(_StaggeredGoalStore(), workspaces)
 
 
 # --------------------------------------------------------------------------
@@ -241,6 +269,138 @@ async def test_held_goals_are_canonical_goals_of_the_root_agent() -> None:
     revision = (await goal_revisions(seam, principal_id=PRINCIPAL_A, goal_id=goal.goal_id))[0]
     assert revision.author == REVISION_AUTHOR == "turing"
     assert revision.desired_state == "the confirmed outcome"
+
+
+async def test_active_goal_projection_filters_before_pagination() -> None:
+    """A newest raw window full of foreign/terminal Goals hides nothing.
+
+    The seam paginates raw Workspace state; the projection filters first, so
+    newer Goals of other Agents plus this Agent's own closed Goal cannot push
+    its oldest still-active Goal out of the projection.
+    """
+    workspaces = await _two_workspaces()
+    seam = _staggered_seam(workspaces)
+    active = await hold_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        project_id=PROJECT_A,
+        desired_state="the oldest, still-active aim",
+    )
+    closed = await hold_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        project_id=PROJECT_A,
+        desired_state="finished long ago",
+    )
+    for index in range(99):
+        await hold_goal(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id="agent-other",
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            desired_state=f"another agent's goal {index}",
+        )
+    await close_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        goal_id=closed.goal_id,
+        to_status=GoalStatus.SATISFIED,
+        expected_revision=1,
+    )
+
+    # The 100 newest raw Goals are the foreign ones plus the closed one; the
+    # projection pages past that raw window instead of projecting it.
+    projected = await active_goals(
+        seam, principal_id=PRINCIPAL_A, agent_id=ROOT_AGENT, workspace_id=WORKSPACE_A
+    )
+    assert [goal.goal_id for goal in projected] == [active.goal_id]
+    assert [
+        goal.goal_id
+        for goal in await active_goals(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            limit=10,
+        )
+    ] == [active.goal_id]
+
+
+async def test_active_goal_projection_paginates_matching_goals_not_raw_state() -> None:
+    """``offset`` skips matching Goals, so sequential pages continue seamlessly.
+
+    Raw-state pagination would skip foreign Goals twice — once at the seam,
+    once in the projected page — and silently drop entries between pages.
+    """
+    workspaces = await _two_workspaces()
+    seam = _staggered_seam(workspaces)
+    ours: list[Goal] = []
+    for index in range(5):
+        ours.append(
+            await hold_goal(
+                seam,
+                principal_id=PRINCIPAL_A,
+                agent_id=ROOT_AGENT,
+                workspace_id=WORKSPACE_A,
+                project_id=PROJECT_A,
+                desired_state=f"our goal {index}",
+            )
+        )
+        await hold_goal(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id="agent-other",
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            desired_state=f"another agent's goal {index}",
+        )
+
+    def ids(goals: list[Goal]) -> list[str]:
+        return [goal.goal_id for goal in goals]
+
+    # Newest-created first, interleaved: ours[4] is the newest of ours.
+    first = await active_goals(
+        seam, principal_id=PRINCIPAL_A, agent_id=ROOT_AGENT, workspace_id=WORKSPACE_A, limit=2
+    )
+    second = await active_goals(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        limit=2,
+        offset=2,
+    )
+    third = await active_goals(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        limit=2,
+        offset=4,
+    )
+    assert ids(first) == [ours[4].goal_id, ours[3].goal_id]
+    assert ids(second) == [ours[2].goal_id, ours[1].goal_id]
+    assert ids(third) == [ours[0].goal_id]
+
+    # The pagination contract mirrors the seam's own: a non-positive limit or
+    # a negative offset refuses instead of slicing into a wrong page.
+    with pytest.raises(ValueError):
+        await active_goals(
+            seam, principal_id=PRINCIPAL_A, agent_id=ROOT_AGENT, workspace_id=WORKSPACE_A, limit=0
+        )
+    with pytest.raises(ValueError):
+        await active_goals(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            offset=-1,
+        )
 
 
 async def test_goal_writes_are_compare_and_set_and_lifecycle_is_canonical() -> None:
@@ -739,6 +899,65 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
             episodic=episodic_store,
         ),
         episodic=episodic_store,
+    )
+
+
+async def test_verify_reproduces_a_derivation_from_wider_than_default_windows() -> None:
+    """An honest derivation whose windows reach past the defaults verifies.
+
+    Agent filtering happens after the seam's raw-window read, so a candidate
+    derived with a wider window can hold entries a default-window
+    re-derivation would never see; verification reproduces the windows the
+    derivation used instead of misjudging honest entries as forged.
+    """
+    workspaces = await _two_workspaces()
+    seam = _staggered_seam(workspaces)
+    ours = [
+        await hold_goal(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            desired_state=f"our aim {index}",
+        )
+        for index in range(2)
+    ]
+    for index in range(60):
+        await hold_goal(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id="agent-other",
+            workspace_id=WORKSPACE_A,
+            project_id=PROJECT_A,
+            desired_state=f"another agent's goal {index}",
+        )
+
+    candidate = await temporal_self_context(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        goal_limit=100,
+    )
+    # A derivation records the windows it actually used, so its honesty is
+    # checkable rather than inferred from filtered entry counts.
+    assert candidate.goal_limit == 100
+    assert candidate.episode_limit == EPISODE_LIMIT
+    assert {entry.goal_id for entry in candidate.goals} == {goal.goal_id for goal in ours}
+    # A default-window derivation records the defaults.
+    default_derivation = await temporal_self_context(
+        seam, principal_id=PRINCIPAL_A, agent_id=ROOT_AGENT, workspace_id=WORKSPACE_A
+    )
+    assert default_derivation.goal_limit == GOAL_LIMIT
+
+    # Verification reproduces the derivation — including its window — so an
+    # honest wider-than-default derivation is not misjudged as forged.
+    await verify_temporal_self_context(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        candidate=candidate,
     )
 
 

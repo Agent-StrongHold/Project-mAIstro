@@ -153,6 +153,10 @@ class TemporalSelfContext:
     goals: tuple[GoalContextEntry, ...]
     transitions: tuple[GoalTransitionEntry, ...]
     episodes: tuple[EpisodeContextEntry, ...]
+    # Derivation windows actually used, so verification can reproduce the
+    # same reads instead of inferring bounds from filtered entry counts.
+    goal_limit: int = GOAL_LIMIT
+    episode_limit: int = EPISODE_LIMIT
 
 
 #: The entry shapes a context carries; ``_diff`` is generic over them so each
@@ -294,6 +298,8 @@ async def close_goal(
 
 # ------------------------------------------------------------ goal reads ----
 
+MAX_FILTER_PAGES = 100
+
 
 async def active_goals(
     goals: ScopedGoalStore,
@@ -314,12 +320,30 @@ async def active_goals(
     _require_text(principal_id, "principal_id")
     _require_text(agent_id, "agent_id")
     _require_text(workspace_id, "workspace_id")
-    found = await goals.list_goals(
-        workspace_id, principal_id=principal_id, limit=limit, offset=offset
-    )
-    return [
-        goal for goal in found if goal.agent_id == agent_id and goal.status == GoalStatus.ACTIVE
-    ]
+    if limit <= 0 or offset < 0:
+        raise ValueError("limit must be positive and offset non-negative")
+    # Filtering must precede pagination: other Agents' and terminal Goals in
+    # the newest window would otherwise hide this Agent's earlier active work.
+    # The seam's VIEW decision paginates raw Workspace state, so page through
+    # it from the first raw page until the requested page of matching Goals is
+    # collected; ``offset`` skips *matching* Goals, so sequential pages
+    # continue where the previous page ended. The scan is bounded
+    # (MAX_FILTER_PAGES raw pages): a Workspace beyond the bound yields a
+    # truncated page rather than an unbounded read.
+    page_size = max(limit, 100)
+    matched: list[Goal] = []
+    seam_offset = 0
+    for _ in range(MAX_FILTER_PAGES):
+        page = await goals.list_goals(
+            workspace_id, principal_id=principal_id, limit=page_size, offset=seam_offset
+        )
+        matched.extend(
+            goal for goal in page if goal.agent_id == agent_id and goal.status == GoalStatus.ACTIVE
+        )
+        if len(matched) >= limit + offset or len(page) < page_size:
+            break
+        seam_offset += page_size
+    return matched[offset : offset + limit]
 
 
 async def read_goal(goals: ScopedGoalStore, *, principal_id: str, goal_id: str) -> Goal:
@@ -466,6 +490,8 @@ async def temporal_self_context(
         episodes=tuple(
             await _episode_entries(episodic, principal_id=principal_id, limit=episode_limit)
         ),
+        goal_limit=goal_limit,
+        episode_limit=episode_limit,
     )
 
 
@@ -534,8 +560,11 @@ async def verify_temporal_self_context(
             agent_id=agent_id,
             workspace_id=candidate.workspace_id,
             episodic=episodic,
-            goal_limit=max(GOAL_LIMIT, len(candidate.goals)),
-            episode_limit=max(EPISODE_LIMIT, len(candidate.episodes)),
+            # Reproduce the candidate's derivation windows: filtering
+            # (agent match, provenance) happens after limiting, so entry
+            # counts understate the windows the records were read with.
+            goal_limit=max(GOAL_LIMIT, candidate.goal_limit, len(candidate.goals)),
+            episode_limit=max(EPISODE_LIMIT, candidate.episode_limit, len(candidate.episodes)),
         )
     except GoalNotVisible:
         raise UnverifiableSelfContextError(
