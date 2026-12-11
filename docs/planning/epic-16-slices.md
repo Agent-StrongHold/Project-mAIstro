@@ -22,6 +22,15 @@ only opens), every code anchor below re-read at that head, and the nine
 develop-ahead commits (`3d56461f..444e6f4a`) touch only `docs/planning/**` and
 attempt retros — no product-code drift.
 
+Re-synced 2026-12-11: `origin/develop` (`444e6f4a5d`, 9 further sibling
+epic-decomposition commits) merged into the lane at `34d7fcee0e` — diff vs
+`a8cb7f8760` touches only `docs/planning/**` + retros, so every anchor and
+state claim above holds unchanged at the synced head; fresh snapshot
+(2026-12-11T15:37Z, 89 sources) re-confirms #62/#2310 as the only opens, the
+closed supporting refs, the reopened-section boxes (`#61 / #2468`,
+`#62 / #232`) verbatim in the epic body, and ADR-082526-b36a / ADR-082826-08f0
+/ ADR-083026-6e2a present in `docs/adr/`.
+
 Direct children of #16 and their state at snapshot:
 
 | Child | State | Note |
