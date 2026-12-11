@@ -1,0 +1,9 @@
+[
+  {"slug":"rsi-activation-contract","title":"Pin deferred RSI activation and containment contract","p":"P0"},
+  {"slug":"rsi-canonical-containment","title":"Converge whole-loop RSI containment onto the canonical sandbox","p":"P0"},
+  {"slug":"rsi-canonical-work-consumer","title":"Integrate RSI with canonical Runs and Workspace work sources","p":"P1"},
+  {"slug":"rsi-trusted-evaluation","title":"Prove trusted evaluation and fail-first improvement evidence","p":"P1"},
+  {"slug":"rsi-governed-promotion","title":"Bind RSI quarantine and promotion to shared governance","p":"P1"},
+  {"slug":"rsi-evidence-backed-export","title":"Validate RSI exports and evidence-derived gate summaries","p":"P1"},
+  {"slug":"rsi-governed-reenable","title":"Prove bounded campaigns and truthful UI before RSI re-enable","p":"P2"}
+]
