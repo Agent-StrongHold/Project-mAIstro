@@ -1,0 +1,9 @@
+[
+  {"slug": "epic-19-taggable-release-candidate", "title": "Make the tree releasable: lockstep 1.0.0, notes exist, rc guard green", "p": "P0"},
+  {"slug": "epic-19-install-chain-open-leaves", "title": "Close open install-chain leaves #339 and #346 under #86", "p": "P1"},
+  {"slug": "epic-19-first-rc-pipeline-run", "title": "Exercise release.yml and release-installer.yml with a real v1.0.0-rcN tag", "p": "P0"},
+  {"slug": "epic-19-installed-workspace-proof", "title": "Observed installed-workspace and real-provider proof on every claimed support row", "p": "P0"},
+  {"slug": "epic-19-installed-backup-restore-drill", "title": "Backup/restore drill with credential escrow on the installed RC", "p": "P1"},
+  {"slug": "epic-19-rc-soak-byte-equivalent-promotion", "title": "Multi-replica soak and byte-equivalent final promotion", "p": "P0"},
+  {"slug": "epic-19-truthfulness-governance-closeout", "title": "Claim ledger, live review-policy decision, epic closeout", "p": "P1"}
+]
