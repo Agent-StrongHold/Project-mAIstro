@@ -1,4 +1,4 @@
-[
+[  # noqa: B018
     {
         "slug": "epic-13-d1-task-admission",
         "title": "Task and chat admission ownership proof",
