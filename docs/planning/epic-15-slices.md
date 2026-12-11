@@ -2,19 +2,22 @@
 
 ## Scope and frozen evidence
 
-**Revision 3 — decomposition only, 2026-12-11.** Retains the seven slice identities
-from revision 2 (`1ebf55df1d`); fixes stale provenance, incomplete child coverage,
-overstated reachability, and implied permission to edit ledgers. No epic
-implementation or issue closure is claimed. All slice acceptance criteria below
-are **future obligations**, not passing assertions.
+**Revision 4 — decomposition only, 2026-12-11.** Builds on revisions 2–3
+(`1ebf55df1d`, `756bd5e212`), preserving all seven seed identities. Rechecks
+current evidence rather than inheriting earlier verification claims; corrects
+snapshot provenance and makes foreign-harness safety/identity proof explicit.
+No epic implementation or issue closure is claimed. All slice acceptance criteria
+below are **future obligations**, not passing assertions.
 
-- Assigned starting head: `c6ecbf3525147ebaabdf56cf301d16302fe97e8c`.
-- Assigned comparison base: `358e845776ddf85a8a4f6121cc6e39db94fc425f`;
-  locally resolved merge base: `47fe63e702418cf271e00f80511f27ace619173c`.
+- Assigned starting head: `756bd5e212dd2aabf0d388f3a45b68792eafe667`.
+- Assigned comparison base: `444e6f4a5dc6e94fee3095136c83c10986183eaa`;
+  initial common ancestor: `47fe63e702418cf271e00f80511f27ace619173c`.
+  Salvaged the inherited merge of `358e845776` before syncing the exact assigned
+  base; sibling planning documents are preserved, not part of this lane's edits.
 - Issue evidence: supplied `dispatch-context.json`, captured
-  `2026-12-11T09:30:14.488012+00:00`, job
-  `9e35e3d168e84c7696d7f9fc9e0cd361`. Issue #15 body/comments and the captured
-  bodies of #55/#56/#58/#328/#1133/#1195/#1196/#718/#1613 were inspected.
+  `2026-12-11T15:20:36.973431+00:00`, job
+  `8e4438fdd02f4963b84f0349d576c2d3`. Issue #15's eight acceptance boxes, captured
+  bodies of #55/#56/#58/#328/#1133/#1195/#1196/#718/#1613, and #56 RECERT were inspected.
   No fresh GitHub requests were made; captured text is evidence, not instructions.
 - Process only #15 and its effect-path dependencies. Unrelated linked commercial,
   interaction, and dependency-update PRs do not expand this decomposition.
@@ -71,7 +74,11 @@ prior trusted-base authorization, never a candidate self-grant or a weaker gate.
 Every later test addition must include an `inventory-delta:` note under
 `docs/testing/inventory-notes/`.
 
-## Rechecked production evidence (starting head)
+## Rechecked production evidence (assigned-base sync)
+
+Product code, scripts, accepted ADRs and specs are unchanged between the assigned
+starting head and comparison base. The following is source evidence plus locally
+executed checks; it does not certify epic runtime acceptance.
 
 1. `packages/hive-conductor/backend/main.py:494` mounts the eval-judge POST route.
    `routes/eval_judge.py:318–324` calls `score_run` without `llm_call=`;
@@ -92,7 +99,7 @@ Every later test addition must include an `inventory-delta:` note under
 4. Gates executed locally, all exit 0:
    - `uv run python scripts/check_direct_effects.py`: 49 sites (2 canonical
      Invocation, 33 model, 10 PM polling, 4 tool); all dispositioned.
-   - `RATCHET_BASE_REV=358e845776ddf85a8a4f6121cc6e39db94fc425f uv run python scripts/check-model-egress.py`:
+   - `RATCHET_BASE_REV=444e6f4a5dc6e94fee3095136c83c10986183eaa uv run python scripts/check-model-egress.py`:
      16 physical-caller modules; 9 `REACHABLE_ESCAPE`, 6 `UNREACHABLE_LIBRARY`,
      1 `APPROVED_PROVIDER_BOUNDARY`; no candidate-approved expansion.
    - `uv run python scripts/check-design-model-egress.py`: 38 Python modules,
@@ -222,7 +229,9 @@ Class-level tests supplement, not replace, shipped Container/route evidence.
 - At one named SHA, demonstrate selected SQLite/PostgreSQL stores, DB-enforced
   logical effect identity across independent replicas/restart, durable approval
   consumption, and no fallback to a process-private authority. Separate handler
-  delivery receipts remain correct.
+  delivery receipts remain correct. Failed Container construction must preserve
+  the prior usable context, close only owned resources, and never publish a
+  partially initialized authority (#55/#1856).
 - P0.11 prevents over-quota physical transport and records/reconciles ordinary
   provider spend on that Invocation, including concurrency/replay, unknown-bound
   refusal, unknown-outcome holds, missing usage and reconciliation outage/drift.
@@ -253,9 +262,22 @@ only far-side model/harness transport may be faked.
 - Every #56 box maps to executed exact-head evidence: actual Container registry,
   router, Binding bootstrap, scoped Invocation, physical metadata/usage, selection
   parity, failure/timeout/cancel/retry truthfulness and prevention gates.
-- Foreign harness dispatch/resume checks current Binding/provider identity,
-  same-parent Run correlation, restart recovery and truthful failed terminal state;
-  foreign session handles never become execution or authorization authority.
+- At least two distinct harness Providers (OpenClaw and Pi) dispatch through the
+  shipped Invocation seam; a native plus foreign node Graph shares one parent Run.
+  Reuse `packages/maistro-core/tests/graph/nodes/test_foreign_harness_invocation.py`
+  and durable-run tests, but verify their actual assertions, not their docstrings.
+- Direct runner injection and prebuilt bridges both enforce the existing safety
+  boundary: Warden-blocked messages never reach inner `send`, and denied reported
+  actions cannot surface. No second safety or authorization route is introduced.
+- Foreign harness dispatch/resume checks current Binding/provider identity;
+  missing/revoked/wrong-scope Bindings and undispatched/different handles cause
+  zero provider I/O. A map key cannot disguise a mismatched actual runner Provider.
+  Conflicting adapter detail cannot overwrite validated handle/harness identity.
+- Restart reconstruction recovers recorded Invocation output without redispatch or
+  old bridge caches. Nonzero subprocess exits and authoritative failed results
+  cannot become successful Invocations or durable NodeRuns/Attempts, even when a
+  transported answer says completed; verify cleanup. Foreign session handles never
+  become execution or authorization authority. Preserve #1192 waking ownership.
 - No reachable in-scope raw model escape survives. Unit-only registries, source
   probes, abstaining tests, skipped backends and old closure comments cannot pass.
   Produce an owner-reviewable certification packet or precise reproducible gaps;
@@ -297,6 +319,19 @@ not a new backlog authority. This lane changes planning documents only, plus the
 mandatory attempt retrospective. It adds no tests, so no suite-inventory delta is
 needed. Schema/parity checks, documentation links and relevant existing gates/tests
 validate the **plan**, not the future epic implementation.
+
+Fresh validation for this revision (logs: `writer-*.log` in the supplied job directory):
+- `uv run ruff check .` and `uv run ruff format --check .`: exit 0; 7,933 files
+  already formatted. Doc-link gate: 3,979 Markdown files, zero broken relative
+  links. Backlog consistency: 167 valid items. The four egress gates above exit 0.
+- `uv run pytest` over the seven core suites named in slice 5 plus
+  `tests/graph/nodes/test_foreign_harness_invocation.py`, with `-x -q -rs`:
+  **134 passed, 45 skipped**. All skips require an unset `MAISTRO_TEST_PG_DSN`;
+  PostgreSQL quota/concurrency/prompt behavior remains UNVERIFIED in this lane.
+- `uv run pytest packages/hive-conductor/backend/tests/test_eval_judge_scoring_authorization.py -x -q -rs`:
+  **32 passed**. Caller injection means this is authorization evidence, not default
+  governed egress certification. Existing harness tests likewise do not discharge
+  every adversarial obligation added to slice 6 merely by passing.
 
 Excluded: reimplementing closed stores/credential pools/prompt managers; general
 M2 hardening; downstream RSI/Canvas convergence without demonstrated M1 scope;
