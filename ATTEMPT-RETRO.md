@@ -1,25 +1,23 @@
+# ATTEMPT-RETRO — lane L908 (epic #908 decomposition)
+
 ## What I tried
-- Salvaged the six-slice plan at `42056cb79f`; inspected `git log --oneline -20`, `git diff --stat`, repository instructions, frozen dispatch context and prior result artifacts. No GitHub operations.
-- Backed up tracked diff to `../incoming-908.patch`; preserved the pre-existing untracked `MAISTRO_RESULT.json` in the job directory rather than treating its claims as current evidence.
-- Changed only `docs/planning/epic-908-slices.md`, `docs/planning/epic-908-slices.json`, and this mandatory retrospective (the developer-required exception to the two-doc user scope).
-- Kept all six slugs/priorities; added missing failure-pattern family C, explicit A-H accountability, research acceptance requirements and an unambiguous dependency table; shortened JSON titles.
-- Read accepted ADR-057/013/100126-a9c4, proposed self-model ADRs/SPEC-278, production stores/adapter/optimizer and adjacent tests; separated shared promotion decisions from family-owned activation and absent self-write wiring.
-- Ran `uv sync --locked --extra dev`, Ruff lint/format, doc-links, schema/parity/absence/diff assertions, and focused existing pytest suites with long timeouts.
+- Resolved the preserved develop-sync block: an in-progress merge from `origin/develop` (`321354779f`, the declared base) was sitting in the worktree with `ATTEMPT-RETRO.md` conflicted against sibling lane L27's retro; resolved in place to this lane's L908 retro (kept every prior content) and committed the merge (`f657ee4863`).
+- Independently re-verified the six-slice deliverables instead of trusting prior claims: JSON contract (array of 6, exact `{slug,title,p}`, unique kebab slugs, valid P1–P3), MD/JSON parity (slugs, order, priorities), 6 slices within the 3–7 contract.
+- Re-probed every factual claim in `docs/planning/epic-908-slices.md` at the synced head: `self_model/` = `__init__.py` + `types.py` only; no `capabilities.profile` under `packages/`; zero "calibrat" in `maistro-core/src`; ADR-057/013/100126-a9c4 Accepted, ADR-070426-c4b2/9f47 + SPEC-278 Proposed; `get_task_completion_rate`, `MemoryWriteDenied`, `MemoryUndeclaredModeError`, `PromotionScope.ROUTING_CONFIG` all present; all cited test files exist; the referenced research note exists.
+- Ran the full gate battery fresh: `uv run ruff check .`, `uv run ruff format --check .`, `uv run python scripts/check-doc-links.py`, the five cited core suites + `test_outcomes_store.py` (243 passed), and the M8-E harness (42 passed). No GitHub operations.
+- Fixed one real inconsistency found: `epic-908-slices.json` lacked the trailing newline every sibling slices file has (`5cb64249e7`). No product code touched.
 
 ## What worked
-- JSON/Markdown checks: six unique kebab-case slugs, exact `slug,title,p` schema, valid priorities, per-slice scope/acceptance/dependencies, eight-family mapping, matching order; absence probes confirmed proposed profile/store/calibration remain unimplemented.
-- `uv run ruff check .`: "All checks passed!"; `uv run ruff format --check .`: "7930 files already formatted"; `uv run python scripts/check-doc-links.py`: "broken relative links: 0".
-- Core exposure/outcome/gauntlet/lifecycle/promotion suites: "205 passed"; failure-context suite: "38 passed"; M8-E calibration harness: "42 passed". These prove substrate behavior, not self-model benefit.
-- No tests or product code added; no inventory delta or ledger edits. Base merge-diff has only the two epic docs plus the pre-existing retrospective.
-- Evidence is in `/home/dev/maistro/jobs/32e20cc4f25146f69c7f90daf11e9ed4/local-*.log` and `implementation-notes.md`.
+- The develop-sync conflict resolution preserved all staged sibling-lane docs; net branch diff vs `origin/develop` is now strictly `docs/planning/epic-908-slices.{md,json}` + `ATTEMPT-RETRO.md`, zero product-code delta (verified with `git diff --stat origin/develop HEAD` and an empty `packages/`+`scripts/` diff).
+- Every factual and structural claim in the slice plan reproduced true at the synced head without any edit to the plan; all prior verification claims (243/42 test counts, ruff, doc-links) were confirmed.
+- `uv run ruff check .` => "All checks passed!"; `uv run ruff format --check .` => "7934 files already formatted"; `check-doc-links.py` => "broken relative links: 0"; cited pytest suites => "243 passed" and "42 passed".
 
 ## What didn't
-- Prior result reported `"failure_kind": "rate_limited"` with `"insufficient_credits_for_paid_model"`; repeated earlier attempts verified shape without catching missing family C or the activation-authority mismatch.
-- Existing plan claimed "It decomposes the epic's eight leaf families (A–H)" but assigned no experiment to C. Repaired in Slice 2; no cosmetic scanner-driven repair.
-- No `check-*.log` files were supplied in this job directory; ran fresh local validation instead.
-- Existing pytest tooling warns: "The configuration option \"asyncio_default_fixture_loop_scope\" is unset." No test failed; unrelated configuration left unchanged.
+- No `check-*.log` files exist in `/home/dev/maistro/jobs/e6e66e53f2544a7dad909db3a18093fd/` (no deterministic verifier checks were supplied for this docs-only lane); ran the full local validation battery instead.
+- `epic-908-slices.json` was missing its trailing newline (all sibling slices files end with `\n`) — cosmetic consistency, fixed.
+- `ATTEMPT-RETRO.md` conflicts on every develop sync because all decomposition lanes write the same root filename; resolved again this round.
 
 ## What might work next
-- Supervisor validates/seeds the six stable slice IDs; owner reviews this decomposition. No issue closure or integration approval is implied.
-- Execute S1's applicable boundary checks and G1-G18 gap matrix, then S2/S3/S5 research; S4 needs S2 priors; S6 records eight separate terminal dispositions.
+- Supervisor validates `docs/planning/epic-908-slices.json` (array of 6, keys `{slug,title,p}`, priorities P1/P1/P2/P2/P2/P3) and seeds the six slices into the backlog; owner reviews `docs/planning/epic-908-slices.md`. No issue closure or integration approval is implied.
+- Implementation lanes: run S1's G1–G18 applicable-boundary matrix first; S2 (A/B/C families) then S3/S5 after S1; S4 needs S2 priors; S6 records eight separate terminal dispositions.
 - Keep absent self-write invariants blocked until corresponding production APIs and owner-reviewed guardrails land; never claim decision-record tests prove activation wiring.
