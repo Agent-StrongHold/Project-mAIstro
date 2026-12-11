@@ -5,6 +5,15 @@ decomposes the *remaining* work of [EPIC M9-I](https://github.com/Agent-StrongHo
 into six seedable slices. It implements nothing; the only diff it introduces is this file and
 `epic-946-slices.json`. Ownership, priority and acceptance authority remain with the issue owners.
 
+Re-verified at head `06cc8c99df` (develop tip `321354779f` merged): product code between
+`47fe63e702` and that head is byte-identical (`git diff 47fe63e702 HEAD -- packages/ scripts/
+alembic/ .github/ docs/adr docs/specs quality/` is empty), so the evidence below was re-executed
+against the current tree: all 56 unique `path:line` citations resolve with lines in bounds; the
+7 M9-I pytest suites re-ran `156 passed`; `_wire_extension_health_store(db_pool=None)` still
+selects `InMemoryExtensionHealthStore`; and the production-caller grep still finds no constructor
+of `ExtensionMeter`/`ExtensionQuotaLedger`/`ExtensionUsageEvent` and no `record_observation`
+caller outside tests.
+
 Companion machine-readable plan: [`epic-946-slices.json`](epic-946-slices.json)
 (array items are exactly `{"slug","title","p"}` with `p` ∈ `P0|P1|P2|P3`).
 
@@ -338,7 +347,7 @@ Slices 3 and 4 have no code dependency on 1–2 and may run in parallel with the
 ## 6. Not sliced here (recorded, with trigger)
 
 - **CPU/memory/network metering.** The usage schema carries optional `cpu_ms`, `memory_bytes`,
-  `network_bytes` (`metering.py`, `ExtensionUsageEvent`), but no production host measures them:
+  `network_bytes` (`extensions/metering.py`, `ExtensionUsageEvent`), but no production host measures them:
   `ExtensionSandboxRunner` is exported only (`extensions/__init__.py:718`). Trigger: when M9-G
   puts the sandbox runner on a production path, feed host-measured amounts into the slice-1
   recorder.
