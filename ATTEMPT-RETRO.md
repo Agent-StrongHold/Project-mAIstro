@@ -1,47 +1,55 @@
-# ATTEMPT-RETRO — epic #27 implementation lane, slice 1 (turing-canonical-goal-persistence)
+# ATTEMPT-RETRO — epic #27 implementation lane, slice 1 (turing-canonical-goal-persistence), repair round
 
 ## What I tried
-- Implemented slice 1 of `docs/planning/epic-27-slices.md`: new
-  `packages/maistro-turing/src/maistro_turing/goal_persistence.py` — stateless
-  functions over the canonical `ScopedGoalStore` (hold/revise/close/active/read)
-  + `temporal_self_context` reconstructed from Goal revisions/transitions and
-  provenance-carrying episodes (ADR-090226-9c3f), with `verify_temporal_self_context`
-  refusing forged/unprovenanced/stale/foreign candidates.
-- Extended `bridge.py`'s validated episodic write seam with optional producing-Run
-  naming (`run_id`/`node_run_id`/`attempt_id`) and canonical scope/agent attribution
-  (blank = prior behavior); re-exported the surface in `maistro_turing/__init__.py`.
-- Added 16 tests (`tests/test_goal_persistence.py`) + inventory note
-  (`docs/testing/inventory-notes/27-turing-canonical-goal-persistence.md`, +16) + CHANGELOG entry.
-- Ran the full local gate battery: pytest (399 turing, 224 goals), ruff check/format,
-  CI-exact mypy (1213 files), vulture (CI args), reachability, radon, xenon,
-  interrogate, suite inventory, diff-coverage, doc links, backlog, release-consistency.
+- Resolved the preserved develop-sync conflict in place: merge of `28e0b3ed4f15`
+  (declared develop base) into `auto-27-27-turing-canonical-goal-pe-1`; the only
+  conflicted file was `ATTEMPT-RETRO.md` (our L27 slice-1 retro vs incoming lane
+  L20's) — resolved to this lane's retro, plus the incoming
+  `docs/planning/epic-20-slices.{md,json}` taken as-is; committed as `7914d420cc`.
+- Re-ran the full acceptance battery at the synced head: pytest
+  `packages/maistro-turing` 399 passed; `packages/maistro-turing/backend/tests`
+  test_state + test_state_scoping + test_scope_isolation = 45 passed (#859);
+  `packages/maistro-core/tests/goals` 224 passed/24 skipped; ruff check +
+  format clean; mypy `--strict packages/maistro-core/src` clean (915 files,
+  after `uv sync --locked --extra bootstrap` fixed a pre-existing
+  `maistro_bootstrap.cli` import-not-found that was environmental, not the
+  branch's — branch touches none of core/bootstrap/pyproject/uv.lock); AGENTS.md
+  7-package mypy battery 1035 files clean; vulture CI-exact
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196→1196,
+  0 unclassified; reachability 75 unchanged; radon 124→124; xenon CI-exact
+  124 blocks = baseline, average axis clean; interrogate turing 39% ≥ 24;
+  suite inventory (repo-wide and `--suite packages/maistro-turing/tests`) ok;
+  diff-coverage ≥90% lines / ≥80% branches on measured changed files;
+  release-consistency, backlog-consistency, doc-links, test-duplicates all ok.
+- Read every acceptance test's body (restart/CAS-over-SQLite-twin, forged/stale
+  refusals, two-Workspace `GoalNotVisible` negatives, structural no-second-
+  runtime scans) and confirmed they pin the slice plan's five criteria.
+- Updated the inventory note's mypy evidence line: the old "1213 source files"
+  figure was not reproducible; replaced with the two reproducible invocations
+  (915 strict-core / 1035 battery) dated to this head.
 
 ## What worked
-- Function-based surface design: vulture (`packages/*/src` scan) marks `__all__`-exported
-  module-level names used; reachable via the package-init re-export (dynamic root
-  `maistro_turing.runtime` executes `maistro_turing/__init__.py`). Zero ledger edits —
-  vulture 1196→1196, reachability 75 unchanged, radon 124→124, all green.
-- Canonical-seam-only composition (`ScopedGoalStore` identity check + `WorkspaceAuthorizer`)
-  gave two-Workspace isolation without new auth code; #859 backend suites stay green (45 passed).
-- SQLite Goal-twin restart test proves durability/no-fork end to end; `goal_persistence.py`
-  reached 100% line coverage; diff-coverage ≥90% lines / ≥80% branches on all changed files.
+- The develop-sync conflict was exactly the one file this time; resolving to the
+  lane's own retro kept the deliverable coherent and the merge brought in only
+  sibling planning docs.
+- All 16 slice-1 tests and every cited gate reproduce green at the merged head —
+  the prior MERGE-READY evidence (verifier checks rc 0 in job
+  c2a5bfb9b50d427c904d03d5f1a5441e) survives the develop sync unchanged.
 
 ## What didn't
-- First class-based design failed two quality gates: vulture flagged 13 new method/property/
-  field identities (nothing under `packages/*/src` calls a tests-only surface) and
-  reachability flagged the module as newly unreachable. Ledger edits are prohibited in this
-  lane, so the design was restructured rather than banked.
-- A second `_vulture_whitelist.py` under maistro-turing is impossible: `check-reachability.py`
-  `_validate_no_duplicate_loose_modules` refuses same-stem loose modules across src roots.
-- Two of my new tests initially failed on wrong expectations (match string on a TypeError
-  message; forged-transition diff with an empty transition history) — fixed before commit.
+- No `check-*.log` files existed in this job directory (the verifier ran no
+  deterministic checks this round); the full battery was executed manually.
+- The inventory note's "1213 source files" mypy count could not be reproduced
+  (1035 with the identical command at this head); corrected rather than carried.
+- `uv run pytest packages/maistro-goals` is not a path (goals suites live under
+  `packages/maistro-core/tests/goals`); fixed the invocation, same 224 result.
 
 ## What might work next
-- Slice 2 (`turing-canonical-event-sensing`) can consume `temporal_self_context`'s
-  provenance discipline; its wake-redirect work should replace the producer tick reactor.
-- The backend (unscanned by vulture/reachability) should wire the persistence surface into
-  `backend/state.py` composition when slice 4/5 need proposals/activation — that is the
-  runtime consumer the classified-leaf precedent expects, and would let future surface
-  growth stay gate-clean without ledger banking.
-- If a future slice must add a class-with-methods surface, either land an in-src consumer in
-  the same PR or budget for the ledger two-merge rule (grant first, then change).
+- Slice 2 (`turing-canonical-event-sensing`) proceeds per the slice plan; the
+  synced `docs/planning/epic-20-slices.*` now on develop is unrelated sibling
+  output and needs no action here.
+- The backend (unscanned by vulture/reachability) remains the place to wire the
+  persistence surface into runtime composition when a later slice needs it, so
+  surface growth stays gate-clean without ledger banking.
+- Keep resolving `ATTEMPT-RETRO.md` to the lane's own retro on each develop sync;
+  the filename collision is structural across lanes.

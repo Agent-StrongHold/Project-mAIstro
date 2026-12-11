@@ -47,8 +47,14 @@ test_scope_isolation.py test_state.py` 45 passed (#859 regressions green);
 `packages/maistro-core/tests/goals` 224 passed, 24 skipped; `uv run ruff
 check .` and `uv run ruff format --check .` clean; CI's exact
 `uv run mypy packages/maistro-core/src ... packages/maistro-turing/src ...`
-battery: no issues in 1213 source files; vulture per-identity ledger with
+battery: no issues found (915 files for the CI quality-mypy
+`--strict packages/maistro-core/src` invocation; 1035 for the 7-package
+AGENTS.md battery — re-verified 2026-12-11 at the develop-synced head
+`7914d420cc`, after `uv sync --locked --extra bootstrap` installed the
+bootstrap extra the strict scan imports); vulture per-identity ledger with
 ci.yml's exact arguments: 1196 reviewed identities -> 1196 findings, no new
-debt; reachability: no newly-unreachable modules; diff-coverage (turing
-producer): every measured changed file >= 90% lines / >= 80% branch arcs,
+debt (re-verified at `7914d420cc`); reachability: no newly-unreachable
+modules (75 unchanged); radon 124 -> 124; xenon CI-exact scan 124 blocks =
+baseline, average axis clean; diff-coverage (turing producer): every
+measured changed file >= 90% lines / >= 80% branch arcs,
 `goal_persistence.py` fully covered.
