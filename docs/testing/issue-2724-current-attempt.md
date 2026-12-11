@@ -1,5 +1,60 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Independent verification round — full battery reproduced at `281b90444560`, hosted CI live-refreshed (job `997abfdc0647470d83361b0b79796722`)
+
+Verification round at the unchanged head `281b90444560c9cb1cd692d09d71ec2db58b5134`
+(no tree change this round except this record). Every claim below was executed in
+this round, not inherited:
+
+- **Ruff** `check .` and `format --check .` clean (8012 files).
+- **Driver pack reproduced exactly:** the 11-file #2724 pack = **121 passed,
+  33 skipped** (5.1s), byte-for-byte the prior rounds' result.
+- **Real-PG legs (fail-loud):** fresh scratch DB `maistro_cert2724_281b9044`
+  (PostgreSQL 18, pgvector) on the shared dev stack, dedicated scratch role,
+  `alembic upgrade head` → **revision 077**, then with `MAISTRO_TEST_PG_DSN` +
+  `MAISTRO_REQUIRE_PG_LEGS=1`: `test_pg_invite_store.py` +
+  `test_pg_external_settlement_replicas.py` +
+  `test_pg_external_human_branch_requirements_2724.py` +
+  `test_pg_external_continuation_2724.py` = **33 passed, 0 skipped** (44.7s).
+  Scratch DB and role dropped afterwards (the documented migration procedure
+  recreates the state in under a minute).
+- **Certification preflight** `scripts/check-external-interaction-certification.py`:
+  exit 0, **ADMISSIBLE, landed=9/9, certified=False**, candidate SHA resolved in
+  git as `281b9044456…`. `exit_ready` stays false; claims stay empty.
+- **Certification + vectors suites:** `tests/test_external_interaction_certification.py`
+  + `tests/test_external_interaction_production_vectors_2724.py` = **188 passed,
+  1 xfailed**; the `TestInviteReconstructionBoundary` strict xfail was probed
+  under `--runxfail` and **still fails** (1 failed) — the boundary is live, not
+  vacuous, exactly as the ledger requires.
+- **AC-5 producer contract:** `tests/test_check_diff_coverage.py` +
+  `tests/test_ci_quality_split.py` + `tests/test_coverage_execution_topology.py`
+  = **157 passed** (22.8s).
+- **AC3 anchors:** durable-runs `hitl|admission|interaction` + server gateway
+  pack **277 passed / 8 skipped**; suite inventory core + server both `ok`
+  (no test nodes added this round, so no inventory-note delta).
+- **Hosted CI at the exact head, live-refreshed read-only** (`gh api .../commits/
+  281b90444560…/check-runs`, no GitHub mutation) at 2026-12-11T03:19Z: **85 check
+  runs — 83 success, 1 skipped (`object storage (MinIO)`), 1 `in_progress`
+  (`test`, started 2026-12-11T02:41:01Z, still running ~38 min later)**; the 7
+  `gates-ran` statuses remain `pending`. Hosted CI at the candidate head is
+  therefore still incomplete — unchanged conclusion from the dispatch snapshot,
+  now on live evidence. PR #2751 state read read-only: `draft`, `open`,
+  `merged:false`, `mergeable_state: blocked`.
+- **Remaining blockers (all honestly ledgered in
+  `issue-2724-certification-evidence.json`, none repairable from this lane):**
+  (a) gap (1) — `OAuthLoginService.authenticate_external_principal`
+  (`packages/hive-conductor/backend/services/oauth_login.py:632`) still has no
+  shipped production consumer; startup composes the fail-closed
+  `RefusingExternalPrincipalVerifier` (`main.py:856-858`) by design, and wiring
+  the OIDC producer belongs to the A2/A6 slice owner — a lane-level wiring would
+  invert the substrate→reference-app dependency and is not attempted;
+  (b) hosted CI completion at the candidate head (read-only monitoring only);
+  (c) deployed Entra/Google UAT (no provider test bed reachable);
+  (d) the commit-message closure hazard (`74cd849000`'s "does not close #2724" —
+  negation unparsed by GitHub) remains an integration precondition: squash-merge
+  of PR #2751 is safe, rebase-merge would auto-close #2724, and rewording
+  requires a force-push the lane is prohibited from performing.
+
 ## Independent re-validation round — probe-leg repair reproduced, full battery green at `37bfce0e45` (job `32701d0c315540a0ab625a56307ddc6e`)
 
 Verification round at the unchanged head `37bfce0e456420f639d439702978d97bf9234817`
