@@ -1,0 +1,47 @@
+---
+inventory-delta:
+  packages/maistro-turing/tests: +15
+---
+
+# Epic #27 slice 1 - Turing cognitive persistence on the canonical Goal model
+
+Implements slice 1 (`turing-canonical-goal-persistence`) of the epic #27
+decomposition (`docs/planning/epic-27-slices.md`): Turing's persistent active
+goals become canonical `maistro.goals` Goals and its temporal self-context
+becomes a verified reconstruction of provenance-carrying records.
+
+- `packages/maistro-turing/src/maistro_turing/goal_persistence.py` (new):
+  `TuringGoalPersistence` composes the canonical authorized
+  `ScopedGoalStore` by identity (fail-closed on a lookalike store or a blank
+  principal/agent identity) and derives `TemporalSelfContext` from Goal
+  revisions/recorded transitions plus episodic memory that names its
+  producing Run (ADR-090226-9c3f). `verify_temporal_self_context` re-derives
+  and refuses any divergence (forged entries, dropped provenance, stale
+  snapshots, foreign scope) with `UnverifiableSelfContextError`. No Goal
+  store, reconciler, scheduler, second agent identity, or self-model write
+  path is introduced.
+- `packages/maistro-turing/src/maistro_turing/bridge.py`: the validated
+  episodic write seam (`store_episode`) gains optional producing-Run naming
+  (`run_id`/`node_run_id`/`attempt_id`, what the caller names wins per the
+  ADR) and optional canonical scope/agent attribution (`scope`/`agent_id`);
+  blank values keep the previous behavior, so all pre-existing callers are
+  unchanged.
+- `packages/maistro-turing/tests/test_goal_persistence.py` (new, 15 tests):
+  durable restart read-back over the SQLite Goal twin without forking;
+  CAS/terminal-only lifecycle discipline through the authorized seam;
+  composition-by-identity and fail-closed identity refusals; composition
+  onto the landed `self_edit` install (capability-gated); temporal
+  self-context reconstruction with ambient and explicit producing-Run
+  provenance; unprovenanced episodes excluded; forged/stale/foreign
+  summaries refused; degenerate path without an episodic store; two-Workspace
+  unreadable/unwritable negatives (goals and shared-store episode scope);
+  structural scans pinning "no second Goal model/runtime" and "no self-model
+  writes" on the package source.
+
+Validation: `uv run pytest packages/maistro-turing -q` 398 passed (383
+baseline + 15); `packages/maistro-turing/backend/tests/test_state_scoping.py
+test_scope_isolation.py test_state.py` 45 passed (#859 regressions green);
+`packages/maistro-core/tests/goals` 224 passed, 24 skipped; `uv run ruff
+check .` and `uv run ruff format --check .` clean on the package; CI's exact
+`uv run mypy packages/maistro-core/src ... packages/maistro-turing/src ...`
+battery: no issues in 1213 source files.
