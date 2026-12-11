@@ -1,9 +1,13 @@
 # Epic #942 decomposition — M9-E third-party providers, connectors, tools, and Skills through shared extension contracts
 
-Status: plan (dispatch lane `auto-942-942-decomposition`, head `4cbbf425fa`). This document
-decomposes the *remaining* work of [EPIC M9-E](https://github.com/Agent-StrongHold/Project-mAIstro/issues/942)
-into 3–7 seedable slices. It does not implement anything; the only diff it introduces is this
-file and `epic-942-slices.json`.
+Status: plan, revision 2 (dispatch lane `auto-942-942-decomposition`). Revision 1 was written
+at head `4cbbf425fa` and merged via PR #2580; this revision re-checks every gap named below
+against the tree at this lane's exact starting head `47fe63e702` and records the executed
+evidence in [Re-verification at `47fe63e702`](#re-verification-at-47fe63e702-revision-2).
+This document decomposes the *remaining* work of
+[EPIC M9-E](https://github.com/Agent-StrongHold/Project-mAIstro/issues/942) into 3–7 seedable
+slices. It does not implement anything; the only diff it introduces is this file and
+`epic-942-slices.json`.
 
 Companion machine-readable plan: [`epic-942-slices.json`](epic-942-slices.json)
 (array items are exactly `{"slug","title","p"}` with `p` ∈ `P0|P1|P2|P3`).
@@ -53,8 +57,9 @@ the `tool` family. Each gap below is grounded in current tree evidence:
    conformance suites (connector/source M9-E2, provider/tool shared runs M9-E4) and plug in
    through `register_family`" — yet no production module registers those plug-ins
    (`register_family` appears only in harness self-tests), and only the `tool` family has
-   pinned harness cases. A third party cannot conform a provider-adapter or connector
-   package with the published harness.
+   pinned harness cases — `_ensure_builtins` registers
+   `extra_cases=tool_cases() if family == "tool" else ()` (`families.py:176`). A third party
+   cannot conform a provider-adapter or connector package with the published harness.
 2. The three platform-side conformance reports carry no provenance:
    `AdapterConformanceReport` is `adapter_id` + checks
    (`provider_adapters.py:740`), `run_connector_conformance` returns a bare
@@ -77,15 +82,59 @@ the `tool` family. Each gap below is grounded in current tree evidence:
 5. The epic's install-independence proof runs only as in-repo pytest;
    `scripts/check-extension-scaffold.py` proves the out-of-tree lifecycle in CI for the
    harness families (`FAMILIES` at line 67: tool, skill, mcp-gateway,
-   capability-provider, renderer-plugin) but there is no clean-environment CI leg that
-   installs an external-style provider/connector/tool package through
-   `ExtensionInstallService` from artifact bytes.
+   capability-provider, renderer-plugin; wired at `.github/workflows/ci.yml:178`) but there
+   is no clean-environment CI leg that installs an external-style provider/connector/tool
+   package through `ExtensionInstallService` from artifact bytes. The one governed-install
+   proof that does run in CI (`scripts/extension_lifecycle_proof.py`, wired at
+   `.github/workflows/formal-conformance.yml:160`, #981 / epic M9-J #948) is deliberately
+   family-agnostic: its manifests carry no `family` field and its entry point is a generic
+   `PLUGIN` object (`_manifest_bytes`, lines 357–374), so it proves the lifecycle and the
+   canonical execution link but none of the three M9-E family contracts.
 6. Authoring docs do not yet cover the three SDKs as author surfaces:
    [docs/extensions/authoring-guide.md](../extensions/authoring-guide.md) covers the
-   manifest/lifecycle generally and SPEC-284 documents the provider contract, but there is
-   no connector or provider-adapter authoring walkthrough, and
-   [ADR-100526-be49](../adr/ADR-100526-be49-connector-source-sdk.md) is still `Proposed`
-   while the connector SDK it documents is merged and tested.
+   manifest/lifecycle for the five manifest families generally and SPEC-284 documents the
+   provider contract at spec level, but no page under `docs/extensions/` names
+   `ProviderAdapter`/`provider_adapters` or `ConnectorSource`/`maistro.connectors` (both
+   greps return nothing), and
+   [ADR-100526-be49](../adr/ADR-100526-be49-connector-source-sdk.md) still carries
+   `status: Proposed` (line 5) while its provider twin
+   [ADR-105](../adr/ADR-105-provider-adapter-sdk.md) is `Accepted` and the connector SDK it
+   documents is merged and tested.
+
+## Re-verification at `47fe63e702` (revision 2)
+
+Each gap was re-checked against this head rather than trusted from revision 1. Intervening
+history on the M9-E surface is two commits — `git log 951282a7ca64..47fe63e702 --
+packages/maistro-ext-harness packages/maistro-ext-sdk packages/maistro-core/src/maistro/connectors
+packages/maistro-core/src/maistro/capabilities/provider_adapters.py
+packages/maistro-core/src/maistro/extensions/tool_skill scripts/check-extension-scaffold.py
+docs/extensions docs/adr/ADR-100526-be49-connector-source-sdk.md`:
+
+- `d621e0ab1f` (#2593) — M9-I1 extension attribution on the tool/Skill execution seam
+  (`tool_skill/execution.py`, `tool_skill/registration.py`, +679 lines of tests). Owned by
+  epic #946, not by #942; it closes none of the gaps below.
+- `665897c7b0` (#2616) — docs positioning only.
+
+| Gap | Executed check at `47fe63e702` | Result |
+|-----|--------------------------------|--------|
+| 1 — harness family plug-ins | `grep -rn register_family packages/*/src scripts/` | Only `maistro_ext_harness/families.py` (definition at `:126`, self-registration at `:173`, `tool`-only cases at `:176`) plus a scaffold docstring mention (`scaffold.py:17`); every other hit is a harness test. **Holds** |
+| 2 — report provenance | `grep -n "contract_version\|backend\|waiver"` over `capabilities/provider_adapters.py`, `connectors/conformance.py`, `extensions/tool_skill/conformance.py` | No matches. `AdapterConformanceReport` is still `adapter_id` + `checks` (`provider_adapters.py:740-744`), `run_connector_conformance` still returns `tuple[str, ...]` (`connectors/conformance.py:266-275`), tool `ConformanceReport` is still `subject` + `results` (`tool_skill/conformance.py:59-63`). The harness report already carries `required_backend`, `harness_version`, `contract_version`, `supported_contract_majors`, `backend_waivers` (`ext-harness/report.py:81-93`). **Holds** |
+| 3 — real-backend legs | same grep plus `real.backend` across the three suites | No matches in any platform-side M9-E suite. **Holds** |
+| 4 — scaffold templates | `grep -n "arrives with" packages/maistro-ext-sdk/src/maistro_ext_sdk/scaffold.py`; `_FAMILY_TEMPLATES` inspection | Placeholder blurbs still at `:173` (skill), `:184-185` (mcp-gateway, "arrives with the connector SDK slice"), `:195` (capability-provider, "arrives with the provider SDK slice"); `_FAMILY_TEMPLATES` (`:155`) has no provider-adapter or connector-source template and the vocabulary is closed (`:494-499`, `manifest.py:117-124`). **Holds** |
+| 5 — out-of-tree install proof | `grep -n family scripts/extension_lifecycle_proof.py`; `grep -rn check-extension-scaffold .github/workflows/` | The lifecycle proof never mentions `family`; the CI extension gate covers only the five harness families (`ci.yml:178`). `packages/maistro-core/tests/extensions/test_m9e_family_install.py` (merged via #2086) is still in-repo pytest only. **Holds** |
+| 6 — authoring docs / ADR status | `grep -rln "ProviderAdapter\|provider_adapters" docs/extensions/`; `grep -rln "ConnectorSource\|maistro.connectors" docs/extensions/`; `head -6 docs/adr/ADR-100526-be49-connector-source-sdk.md` | Both greps empty; the ADR is still `status: Proposed`. **Holds** |
+
+The landed deliverables revision 1 credited were re-confirmed present at this head:
+`maistro.capabilities.provider_adapters` (`run_adapter_conformance` defined at `:792` and run
+at registration, `:546`), `maistro/connectors/` (`base`, `conformance`, `scope`, `secrets`,
+`sync`, `types`), `maistro/extensions/tool_skill/` (`conformance`, `contracts`, `execution`,
+`registration`), `packages/maistro-ext-harness/`,
+`docs/extensions/tool-skill-contracts.md`, and
+`docs/specs/SPEC-284-provider-adapter-sdk.md`.
+
+Slice slugs, titles, and priorities are unchanged from revision 1, so any backlog entries
+already seeded from `epic-942-slices.json` remain valid; this revision sharpens the evidence
+and adds the scope guards below.
 
 ## Slices (dependency order)
 
@@ -103,6 +152,20 @@ Slices 1 and 4 are independent of each other and can land in parallel. Slice 2 b
 provenance fields (what backend was tested) and the harness plug-ins (where a real backend
 leg plugs in); slice 5 composes 2 and 4 into the CI flow; slice 6 documents the landed
 flows.
+
+**Scope guards (revision 2).** Two seams landed since revision 1 that no slice here may
+re-implement:
+
+- *tool/Skill extension attribution* (`d621e0ab1f`, M9-I1 / #976, epic #946) —
+  `tool_skill/registration.py:290` stamps `config["extension_attribution"]` and
+  `tool_skill/execution.py:608` reads it back, so terminal dispatch outcomes and audit
+  provenance already carry the installed identity. Slices 2, 3, and 5 assert on this
+  attribution; they do not re-derive it. Connector-side attribution is #946 work and is out
+  of scope for #942.
+- *the family-agnostic governed-install lifecycle proof*
+  (`scripts/extension_lifecycle_proof.py`, #981 / epic #948, CI-wired at
+  `formal-conformance.yml:160`) — slice 5 adds the M9-E **family** legs beside it (or as a
+  mode of it) instead of building a second lifecycle proof.
 
 ### 1. `conformance-report-provenance` (P2)
 
