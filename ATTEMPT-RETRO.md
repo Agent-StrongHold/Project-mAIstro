@@ -1,23 +1,24 @@
-# ATTEMPT-RETRO — lane L82 (epic #82 decomposition), verification round (job 462ee58f)
+# ATTEMPT-RETRO — lane L82 (epic #82 decomposition), develop-sync & re-verification (job 90519a96)
 
 ## What I tried
-- Snapshot: process only the committed decomposition at `fa2e0c6965` (exact starting head, clean tree); verify, repair if needed, update retro, commit.
-- Read deliverables: `docs/planning/epic-82-slices.md` (7 slices) + `docs/planning/epic-82-slices.json`; inspected prior job's `result.json` (429 quota death AFTER commit — artifact survived) and this job dir (`check-*.log` absent; manifest `checks: []`).
-- Extracted epic #82 body from `dispatch-context.json` (`sources/repos/.../issues/82`): children #98–#103, 7 exit conditions, "cutover only via #102, BACKLOG.md canonical until then".
-- Re-verified every cited code fact at HEAD (paths/lines below in findings) and re-ran the scoped suite myself.
-- Schema-checked the JSON strictly (array, exact keys, P0–P3) and cross-checked md slugs == json slugs, slice count in 3–7.
+- Inspected worktree salvage state: branch `auto-82-82-decomposition` was mid-merge with `origin/develop` (`444e6f4a5d`) after resolving the `ATTEMPT-RETRO.md` add/add conflict; prior job `96a27cd1` died with 429 before committing the merge.
+- Confirmed staged diff against `444e6f4a5d` touched only `ATTEMPT-RETRO.md` + `docs/planning/epic-82-slices.{md,json}`; concluded the merge (`ba8f23c71d`), ran `git fetch origin`, and verified `origin/develop` is at `444e6f4a5d` with zero non-planning diff from `47fe63e702`.
+- Re-read epic #82 and children #98–#103 from `dispatch-context.json`, validated `epic-82-slices.json` schema and `epic-82-slices.md` headings/citations, and fixed one line-range inaccuracy (`workspaces/backlog/wiring.py:32-42` -> `:28-35`, added `backlog_history/wiring.py:34-41`).
+- Re-executed scoped pytest suites and repo doc/lint gates.
 
 ## What worked
-- Deliverable verified end-to-end: JSON schema check passed (7 items, exact `{slug,title,p}`); md has 7 `### Slice` headings, dependency-ordered, each with scope + Acceptance.
-- No product code: `git show --stat fa2e0c6` = exactly ATTEMPT-RETRO.md + the two docs (252 insertions); merge-base with develop `444e6f4` is `47fe63e` and `git diff 47fe63e..HEAD` shows the same 3 files (the scary `444e6f4..HEAD` two-dot diff is develop's own drift on sibling epics, not this branch's change).
-- Code claims true at HEAD: `maistro/backlog/{store,sqlite_store,pg_store,markdown_io,cutover,agent_surface}.py`; `maistro_rsi/work_source.py:42` imports `AgentBacklogSurface`; Postgres in-memory fallbacks with "lost on restart" warnings in `workspaces/backlog/wiring.py`, `backlog_history/wiring.py:35-41`, `campaigns/wiring.py:6-44`; hive `backend/models/backlog.py` is a distinct BacklogItem family wired at `backend/stores.py:100-103`; zero claim/campaign hits in `backend/routes/backlog.py` + `frontend/src/pages/Backlog.tsx`; migrations `059_backlog_work_source`/`060_backlog_authority_cutover`; `maistro/cli/_backlog.py`; `scripts/check-backlog-consistency.py`; `quality/backlog-authority.json` still `"authority":"markdown","revision":0`.
-- Reproduced the suite claim: `uv run pytest packages/maistro-core/tests/backlog packages/maistro-core/tests/workspaces -q` → **595 passed, 85 skipped** in 15.24s.
+- Merge resolved cleanly with zero product-code changes: `git diff --stat origin/develop..HEAD` is strictly `ATTEMPT-RETRO.md`, `docs/planning/epic-82-slices.json`, and `docs/planning/epic-82-slices.md`.
+- Schema & cross-check passed: 7 slices (`unify-backlog-work-source`, `workspace-backlog-pg-durability`, `conductor-claim-lease-surface`, `campaign-controls-and-selection`, `closure-evidence-history-ui`, `backlog-authority-cutover`, `m3c-epic-certification`), exact `{slug,title,p}` keys, P0–P2 priorities, matching MD headings.
+- Code checks confirmed: all 23 cited files exist with matching line counts (`store.py` 726L, `Backlog.tsx` 862L), `ADR-092626-c1e7` exists, zero `claim|campaign` hits in `routes/backlog.py` and `Backlog.tsx`, `quality/backlog-authority.json` is `"authority":"markdown","revision":0`.
+- Tests: `uv run pytest packages/maistro-core/tests/backlog packages/maistro-core/tests/workspaces -q` -> **595 passed, 85 skipped** (10.48s); `packages/hive-conductor/backend/tests/test_backlog_{routes,authority_flip}.py` -> **40 passed** (5.22s).
+- Gates: `scripts/check-doc-links.py` (3980 files, 0 broken links), `scripts/check-backlog-consistency.py` (167 items OK), `scripts/check-adr-index.py` (OK), `uv run ruff check .` (All checks passed), `uv run ruff format --check .` (7934 files formatted).
 
 ## What didn't
-- Nothing blocking. Minor: my job dir has no `check-*.log` files despite the prompt referencing them — driver ran no deterministic checks this round; all validation above was run by me.
-- `issues/82/sub_issues` capture is an empty list; the epic body's "Direct children" (#98–#103) was used (all present as one-hop sources). No impact.
+- Minor: `workspaces/backlog/wiring.py:32-42` in the prior revision spanned into the sqlite `ConfigError` branch; fixed to `:28-35`.
+- Job dir had no pre-run `check-*.log` files; all verification commands were executed directly.
 
 ## What might work next
-- Slice 1 (`unify-backlog-work-source`) implementer must decide/confirm the canonical store identity among the three BacklogItem families (`maistro.backlog`, `maistro.workspaces.backlog`, hive `backend/models/backlog.py`) with the owner — ADR if a new decision is needed — before wiring the UI.
-- Slice 2 can start DDL from the guarded pattern in `alembic/versions/059_backlog_work_source.py` + the SQLite twins' `ensure_schema`.
-- Slice 6 must not flip authority by hand: only the `maistro backlog` CLI writes `quality/backlog-authority.json`; `scripts/check-backlog-consistency.py` enforces post-flip invariants.
+- Supervisor: validate `docs/planning/epic-82-slices.json` and seed the 7 slices; owner reviews PR.
+- Slice 1 (`unify-backlog-work-source`) implementer: confirm canonical store identity among the three `BacklogItem` families (`maistro.backlog`, `maistro.workspaces.backlog`, hive `backend/models/backlog.py`) before wiring UI.
+- Slice 2 (`workspace-backlog-pg-durability`) implementer: mirror `alembic/versions/059_backlog_work_source.py` + SQLite `ensure_schema` for PG DDL.
+- Slice 6 (`backlog-authority-cutover`) implementer: flip `quality/backlog-authority.json` only via `maistro backlog` CLI, never by hand.

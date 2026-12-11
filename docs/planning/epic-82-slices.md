@@ -4,11 +4,13 @@ Epic: [#82](https://github.com/Agent-StrongHold/Project-mAIstro/issues/82) —
 "[EPIC M3-C] Workspace backlog database, Conductor UI, and authority cutover"
 (milestone M3, priority P1, areas backlog/ui, parent initiative #449, tracker #7).
 
-This plan was produced at base `47fe63e702` by reading the epic, its six
-direct children (#98/#99/#100/#101/#102/#103 — all closed on GitHub, but the
-epic is still open), the prior WIP epic PR #1702 (closed unmerged), and the
-reachable code at that head. It does not implement the epic; it decomposes
-the epic's exit conditions into sequenced slices the backlog can carry.
+This plan was produced at base `47fe63e702` and re-verified after syncing
+with `origin/develop` (`444e6f4a5d`, identical product code) by reading the
+epic, its six direct children (#98/#99/#100/#101/#102/#103 — all closed on
+GitHub, but the epic is still open), the prior WIP epic PR #1702 (closed
+unmerged), and the reachable code at that head. It does not implement the
+epic; it decomposes the epic's exit conditions into sequenced slices the
+backlog can carry.
 GitHub closure markers are evidence only: several children closed before all
 of their acceptance items are satisfiable in the current tree (the explicit
 cutover of #102 has not been performed, and #100/#103 have no Conductor
@@ -32,13 +34,13 @@ What exists and what does not, at `47fe63e702`:
 - **The Workspace-scoped backlog + claims exist, but SQLite-only.**
   `maistro.workspaces.backlog` (model, store with `claim`/`renew_claim`/
   `release_claim`, SQLite store, wiring) implements the #98/#100 semantics.
-  Its wiring (`workspaces/backlog/wiring.py:32-42`) says it outright: a
+  Its wiring (`workspaces/backlog/wiring.py:28-35`) says it outright: a
   Postgres deployment gets `InMemoryBacklogItemStore` and a warning that
   items "are in-process and lost on restart (#98)" — "the PostgreSQL store
   is a later #98 slice".
 - **History/provenance recording is landed, SQLite-only.**
   `maistro.workspaces.backlog_history` (model, recording, SQLite store,
-  wiring) implements #101's evidence references; `backlog_history/wiring.py`
+  wiring) implements #101's evidence references; `backlog_history/wiring.py:34-41`
   falls back to `InMemoryBacklogHistoryStore()` on Postgres.
 - **Campaigns/eligibility/selection are landed, SQLite-only.**
   `maistro.workspaces.campaigns` (records, `policy.py`, `select_next`,
