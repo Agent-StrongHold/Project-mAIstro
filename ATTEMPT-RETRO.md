@@ -1,20 +1,30 @@
-# ATTEMPT-RETRO — epic #27 decomposition lane (L27)
-
 ## What I tried
-- Resolved the preserved develop-sync conflict in place: the only conflicted file against `574e7ddd04` was `ATTEMPT-RETRO.md` (both added vs sibling lane L948); resolved to L27's retro and committed (`bcb73c94d0`), then ran `git fetch origin` and merged `origin/develop` (`444e6f4a5d`, declared base), resolving the same `ATTEMPT-RETRO.md` conflict in place and committing (`5c9a611e5a`).
-- Verified zero product-code delta from `47fe63e702` to `origin/develop` (`444e6f4a5d`) — only sibling `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md` changed; net branch diff vs `origin/develop` is strictly `docs/planning/epic-27-slices.md`, `docs/planning/epic-27-slices.json`, and `ATTEMPT-RETRO.md`.
-- Re-validated `docs/planning/epic-27-slices.json` programmatically (6 items, exact keys `{slug,title,p}`, unique kebab slugs, priorities `P0/P1/P1/P2/P1/P2`) and confirmed 1:1 heading/priority match with `docs/planning/epic-27-slices.md`.
-- Re-verified every cited path, ADR (all 8 IDs, `ADR-081426-fb9f` status `Proposed`), `quality/model-egress.json` (16 modules, no Turing), `quality/reachability-dispositions.json` (`maistro.integrations.turing` present), zero `maistro.{goals,backlog,events}` imports in `packages/maistro-turing/`, no package depending on `maistro-turing`, and `dispatch-context.json` (`sub_issues=[]`, `#397/#858/#859` closed, PR `#2218` merged at `6d17c7bb37cb`, `#783/#804/#451` open).
-- Re-ran validation at the synced head: `uv run pytest packages/maistro-turing -x -q` (383 passed), `scripts/check-doc-links.py` (3980 md files, 0 broken), `scripts/check-adr-index.py` (OK), `scripts/check-backlog-consistency.py` (OK, 167 items), `uv run ruff check .` and `uv run ruff format --check .` (all clean).
+- Frozen scope: issue #16 only; preserve and validate `docs/planning/epic-16-slices.md` and `.json`; no product changes.
+- Inspected `git log --oneline -20`, `git diff --stat`, and status: prior attempts had already committed both deliverables; the blocker was a preserved develop merge conflict, not absent implementation.
+- Backed up incoming work to `../incoming-16.patch`, `../incoming-16-index.patch`, and `../incoming-16-ATTEMPT-RETRO.md` before resolving this lane's retrospective in place.
+- Ran `git fetch origin`; MERGE_HEAD and origin/develop both resolved to assigned base `321354779fd11d8005736791e01a99f598c11ed2`. Committed preserved merge as `c309b9e7a1`; `git merge origin/develop` reported `Already up to date.`
+- Retained sibling epic-27 docs from develop; net lane diff is only two epic-16 docs plus this mandatory retrospective (explicit scope exception required by campaign instructions).
+- Read repository instructions, four accepted event/recovery ADRs, frozen dispatch evidence, adjacent production recovery paths, and existing recovery tests; inspected the prior result without trusting its claims.
+- Repaired evidence-backed plan omissions: five registered-DAG/Evolve legacy-bus injection sites; #232 R5/staging and fresh-Attempt identity; #1192 awaiting_harness/approval prerequisites; #2310 explicit RETIRE/replaced_by alternative and gate acceptance.
+- Executed Python schema/Markdown/dependency/scope checks, checked 32 issue states against the frozen 16:39Z dispatch, and confirmed no product drift from original `47fe63e7024`.
 
 ## What worked
-- Two-step in-place merge resolution (`574e7ddd04` then `origin/develop` `444e6f4a5d`) cleanly eliminated the develop-sync block while preserving all prior work and keeping the net diff strictly to the two planning docs + `ATTEMPT-RETRO.md`.
-- Every factual, structural, test, and CI-gate check reproduced green at the synced head without needing any edits to `epic-27-slices.md` or `epic-27-slices.json`.
+- Python contract validation passed: five slices, exact JSON keys, unique kebab slugs, matching Markdown order/priorities, per-slice scope/AC/dependencies.
+- `uv run pytest packages/maistro-core/tests/events/test_recovery_sink_wiring.py packages/maistro-core/tests/events/test_recovery_event_pipeline.py packages/maistro-core/tests/graph/durable_runs/test_m1_e2_recovery_convergence.py packages/maistro-core/tests/graph/durable_runs/test_checkpoint_authority.py -x -q`: 38 passed, 1 skipped.
+- `uv run pytest packages/maistro-core/tests/test_container_wiring.py -x -q`: 77 passed. Existing tests cover Container persistence, bus-bypass negative, SQLite Event reopen, waker mapping, and checkpoint authority, not full epic closure.
+- `uv run ruff check .`: pass; `uv run ruff format --check .`: 7,935 files already formatted.
+- `uv run python scripts/check-doc-links.py`: 3,981 Markdown files, zero broken links; `check-backlog-consistency.py`: 167 items OK; `check-adr-index.py`: OK; `git diff --check`: clean.
+- No tests were added or changed, so no suite-inventory delta/note is needed. No product, ledger, grant, or GitHub changes.
 
 ## What didn't
-- No `check-*.log` files existed in `/home/dev/maistro/jobs/9927bf4ce76149eb97d27ae44ecb7d68/` (verifier ran none for this docs-only lane); ran the full local pytest + doc/ADR/backlog/ruff validation suite directly instead.
-- `ATTEMPT-RETRO.md` conflicts every time another decomposition lane merges into `origin/develop` because all lanes write to the same root filename.
+- Incoming status was `UU ATTEMPT-RETRO.md`: shared root retrospective filenames collide across lanes; the conflict is resolved and original content backed up.
+- Prior plan said "the wiring itself is landed at this head", but `registered_dag_recovery.py:70/114/123` and `evolution_graph.py:1810/1845` still pass legacy EventBus. Repaired the plan, not the out-of-scope product code.
+- PG evidence skipped: "MAISTRO_TEST_DATABASE_URL is unset; PostgreSQL evidence needs a real server". Real-PG process death and full product-wrapper acceptance remain future slice work, not proven by these tests.
+- Existing tooling warnings include "Invalid `# noqa` directive" and "The configuration option \"asyncio_default_fixture_loop_scope\" is unset." No gate failed.
+- No `check-*.log` files exist in the supplied job directory; direct validation substituted for absent driver evidence.
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-27-slices.json` (array of 6, keys `{slug,title,p}`, priorities `P0/P1/P1/P2/P1/P2`) and seed the six slices into the backlog; owner reviews `docs/planning/epic-27-slices.md`.
-- Implementation lanes start with Slice 1 (`turing-canonical-goal-persistence`) and re-verify M3 substrate `#804/#805/#806` at their base while respecting the three recorded ambiguities (especially `#783`: consume landed `self_edit.py` rather than re-implementing).
+- Supervisor validates the five-item JSON and seeds slices; owner reviews the planning handoff, not epic closure.
+- Start Slice 1's fixture-only R1; preserve red desired assertions and verify R2/R3 integration before R4/R5 or activation claims.
+- Slice 2 repairs the five named legacy-bus injections with per-site behavioral mutation tests and configured PG/Evolve restart/concurrency proof.
+- Re-run gated PG legs with a real migrated server and publish exact-head evidence; do not equate closed issue metadata with runtime acceptance.
