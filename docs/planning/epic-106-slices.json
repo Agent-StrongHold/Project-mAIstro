@@ -1,0 +1,27 @@
+[
+    {
+        "slug": "expectation-supervision-and-halt",
+        "title": "Plan-queue supervision and halt-on-mismatch",
+        "p": "P0"
+    },
+    {
+        "slug": "result-state-taxonomy",
+        "title": "Actionable/transitional/terminal result classification",
+        "p": "P0"
+    },
+    {
+        "slug": "quality-escalation-ladder",
+        "title": "Cheap-first quality-triggered model escalation",
+        "p": "P1"
+    },
+    {
+        "slug": "observation-routing",
+        "title": "Text vs image observation modality routing and encoding",
+        "p": "P1"
+    },
+    {
+        "slug": "delegation-taxonomy-integration",
+        "title": "ACTIONABLE result delegation integration with result taxonomy",
+        "p": "P2"
+    }
+]
