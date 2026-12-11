@@ -55,7 +55,7 @@
 # build — an unattested, moving artifact the #349 doctrine forbids, baked
 # into this image only via uv's home-dir python cache. See
 # tests/test_root_image_interpreter_lines.py.
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS runtime-apt
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS runtime-apt
 
 # libbrotli1 ships here via git's libcurl; CVE-2026-111497 (Brotli decoder
 # OOB write, HIGH, fixed in trixie-security 1.1.0-2+deb13u1) is why it is
@@ -84,7 +84,7 @@ RUN : "os-refresh=$OS_REFRESH" && apt-get update && apt-get upgrade -y && apt-ge
 # assembles fresh-OS + this tree, and its own key chain includes the
 # per-run OS key, so it can never replay a cached pre-advisory manifest
 # (the 2026-11-23 rsi-runner-r2 replay class).
-FROM python:3.12-slim@sha256:5e2bdb1b0d542d5039cffb8181c65930093949194a65c365dfb1b0fe13a4fa5b AS workspace
+FROM python:3.15-slim@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS workspace
 
 # git: the baseline snapshot below runs `git init`/`git add`/`git commit`;
 # build-essential: the sdist headroom the apt stage used to lend this
