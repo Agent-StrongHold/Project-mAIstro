@@ -59,3 +59,13 @@ principal would silently move who promotes.
   `packages/hive-conductor/backend/tests` (5298 passed / 121 skipped), both
   exit 0; the PostgreSQL parametrization ran against the migrated PG 18
   container (`MAISTRO_TEST_PG_DSN`, alembic head `076`).
+- Independent verification re-run on this head: full maistro-core suite
+  19417 passed / 1416 skipped / 9 xfailed (4 tests that skipped without the
+  local service stack ran here — every suite exit 0, no failure either way),
+  hive-conductor backend 5298 passed / 121 skipped; the PostgreSQL wiring
+  parametrization and the sqlite/pg learning-lifecycle persistence suites
+  re-passed against the same migrated PG 18 container. The stale
+  `memory-advanced-retrieval` dispositions (approval/promoter/mutations) were
+  pruned so `scripts/check-ratchet-provenance.py` passes at EXIT 0 alongside
+  the vulture (CI args, 1196→1193), shipped-surface, radon, xenon (124 =
+  baseline), mypy --strict, pyright (22 ≤ 23) and suite-inventory gates.
