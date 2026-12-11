@@ -1,20 +1,52 @@
-# ATTEMPT-RETRO — epic #27 decomposition lane (L27)
-
 ## What I tried
-- Resolved the preserved develop-sync conflict in place: the only conflicted file against `574e7ddd04` was `ATTEMPT-RETRO.md` (both added vs sibling lane L948); resolved to L27's retro and committed (`bcb73c94d0`), then ran `git fetch origin` and merged `origin/develop` (`444e6f4a5d`, declared base), resolving the same `ATTEMPT-RETRO.md` conflict in place and committing (`5c9a611e5a`).
-- Verified zero product-code delta from `47fe63e702` to `origin/develop` (`444e6f4a5d`) — only sibling `docs/planning/epic-*-slices.{md,json}` and `ATTEMPT-RETRO.md` changed; net branch diff vs `origin/develop` is strictly `docs/planning/epic-27-slices.md`, `docs/planning/epic-27-slices.json`, and `ATTEMPT-RETRO.md`.
-- Re-validated `docs/planning/epic-27-slices.json` programmatically (6 items, exact keys `{slug,title,p}`, unique kebab slugs, priorities `P0/P1/P1/P2/P1/P2`) and confirmed 1:1 heading/priority match with `docs/planning/epic-27-slices.md`.
-- Re-verified every cited path, ADR (all 8 IDs, `ADR-081426-fb9f` status `Proposed`), `quality/model-egress.json` (16 modules, no Turing), `quality/reachability-dispositions.json` (`maistro.integrations.turing` present), zero `maistro.{goals,backlog,events}` imports in `packages/maistro-turing/`, no package depending on `maistro-turing`, and `dispatch-context.json` (`sub_issues=[]`, `#397/#858/#859` closed, PR `#2218` merged at `6d17c7bb37cb`, `#783/#804/#451` open).
-- Re-ran validation at the synced head: `uv run pytest packages/maistro-turing -x -q` (383 passed), `scripts/check-doc-links.py` (3980 md files, 0 broken), `scripts/check-adr-index.py` (OK), `scripts/check-backlog-consistency.py` (OK, 167 items), `uv run ruff check .` and `uv run ruff format --check .` (all clean).
+- Revision 5 of the epic #15 decomposition lane (L15): only `ATTEMPT-RETRO.md`,
+  `docs/planning/epic-15-slices.md` and `epic-15-slices.json` touched; no product
+  code, tests, ledgers, or ADR/spec edits; no GitHub requests or mutations.
+- Inherited state: merge of `origin/develop` (`321354779f`) in progress with
+  `both modified: ATTEMPT-RETRO.md`. Backed the conflict text up to
+  `../incoming-15-retro-conflict-r3.txt` before resolving (no checkout/restore/clean).
+- Proved zero product-code drift between revision-4 base `444e6f4a5d` and the
+  assigned base `321354779f`: `git diff --stat 444e6f4a5d 321354779 -- packages/
+  scripts/ alembic/ quality/` is empty (only sibling `docs/planning/epic-*` + retro).
+- Revalidated the deliverable at the merged head: JSON schema script (7 items,
+  exact keys `{slug,title,p}`, unique kebab slugs, valid priorities); MD/JSON 1:1
+  heading/priority match; `check-doc-links.py` (0 broken); `check-adr-index.py`
+  (OK); `check-backlog-consistency.py` (167 items); Ruff check/format clean.
+- Re-ran all four egress gates with identical counts (49 sites 2/33/10/4; 16
+  model modules 9 escapes/6 unreachable/1 approved; design 38+4; harness exit 0),
+  model gate with `RATCHET_BASE_REV=<321354779f full SHA>`.
+- Re-opened all production citations at the synced head; re-ran the eight core
+  suites (134 passed, 45 skipped, all PG-DSN skips) and eval-judge authorization
+  (32 passed).
+- Updated the MD provenance to revision 5 and resolved the retro to this lane.
 
 ## What worked
-- Two-step in-place merge resolution (`574e7ddd04` then `origin/develop` `444e6f4a5d`) cleanly eliminated the develop-sync block while preserving all prior work and keeping the net diff strictly to the two planning docs + `ATTEMPT-RETRO.md`.
-- Every factual, structural, test, and CI-gate check reproduced green at the synced head without needing any edits to `epic-27-slices.md` or `epic-27-slices.json`.
+- The conflict was the known shared-retro collision; resolving to the L15 side
+  preserved all prior work. The merge commit will land with a clean tree.
+- Every revision-4 evidence claim reproduced green at the new head with identical
+  numbers — the plan needed no substantive change, only provenance lines.
+- The base-advance delta being docs-only made re-validation cheap and decisive.
+- `git show HEAD:ATTEMPT-RETRO.md` reconstruction avoided any destructive git op.
 
 ## What didn't
-- No `check-*.log` files existed in `/home/dev/maistro/jobs/9927bf4ce76149eb97d27ae44ecb7d68/` (verifier ran none for this docs-only lane); ran the full local pytest + doc/ADR/backlog/ruff validation suite directly instead.
-- `ATTEMPT-RETRO.md` conflicts every time another decomposition lane merges into `origin/develop` because all lanes write to the same root filename.
+- Inherited status: "You have unmerged paths." Conflict: `ATTEMPT-RETRO.md`
+  (both modified against `321354779f`). Resolved in place this attempt.
+- First heading-regex probe (`^## Slice \d`) found 0 headings — the MD uses
+  `### N. `slug` — P?`; corrected the checker rather than the plan.
+- `services/graph_runner.py:33` is abbreviated relative to
+  `packages/hive-conductor/backend/`; verified content is exact (`_build_llm_call
+  = _legacy_dag_node._build_llm_call`) — noted, not an error.
+- PostgreSQL skips persist ("set MAISTRO_TEST_PG_DSN to a PostgreSQL DSN"):
+  quota/prompt/PG behavior stays UNVERIFIED in this docs-only lane.
 
 ## What might work next
-- Supervisor: validate `docs/planning/epic-27-slices.json` (array of 6, keys `{slug,title,p}`, priorities `P0/P1/P1/P2/P1/P2`) and seed the six slices into the backlog; owner reviews `docs/planning/epic-27-slices.md`.
-- Implementation lanes start with Slice 1 (`turing-canonical-goal-persistence`) and re-verify M3 substrate `#804/#805/#806` at their base while respecting the three recorded ambiguities (especially `#783`: consume landed `self_edit.py` rather than re-implementing).
+- Supervisor validates `docs/planning/epic-15-slices.json` (7 slugs, priorities
+  P0×5/P1×2) and seeds them; owner reviews `docs/planning/epic-15-slices.md`.
+- Slice 1 first: mounted-route regression forbidding the legacy builder, shown
+  failing pre-fix; governed seam or zero-dispatch refusal. Never mistake
+  injected-caller authorization tests for default-egress proof.
+- Slice 5 needs real PostgreSQL evidence (`MAISTRO_TEST_PG_DSN`); slices 2–4
+  current reachability/ownership with no ordinary-lane ledger edits/self-grants.
+- Slice 6: replay adversarial harness cases. Merge approval, implementation
+  acceptance and issue closure remain owner actions. Progress: checked=1, done=1,
+  skipped=0, errors=0 (decomposition handoff only).

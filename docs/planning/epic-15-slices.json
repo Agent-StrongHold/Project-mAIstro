@@ -1,8 +1,9 @@
 [
-  {"slug": "epic-15-d1-effect-path-adoption", "title": "Close #55 production adoption of the canonical effect path", "p": "P0"},
-  {"slug": "epic-15-d2-hive-agent-egress", "title": "Converge Hive chat/Agent model egress (#1084)", "p": "P0"},
-  {"slug": "epic-15-d2-evaluator-probe-egress", "title": "Govern evaluator/probe model egress (#1088)", "p": "P1"},
-  {"slug": "epic-15-direct-effect-ledger-closeout", "title": "Direct-effect inventory: zero unowned reachable bypasses", "p": "P1"},
-  {"slug": "epic-15-model-egress-ledger-closeout", "title": "Model-egress ledger dispositions and CI ratchet proof", "p": "P1"},
-  {"slug": "epic-15-seam-closeout-verification", "title": "Epic acceptance evidence and M2 seam-attachability proof", "p": "P0"}
+  {"slug": "epic-15-eval-judge-egress-regression", "title": "Close the shipped eval-judge raw model egress", "p": "P0"},
+  {"slug": "epic-15-reachable-egress-migration", "title": "Trace and converge remaining in-scope model callers", "p": "P0"},
+  {"slug": "epic-15-egress-ledger-dispositions", "title": "Reconcile effect dispositions and owner evidence", "p": "P1"},
+  {"slug": "epic-15-direct-effect-scanner-coverage", "title": "Prove and guard direct-effect scanner coverage", "p": "P1"},
+  {"slug": "epic-15-identity-and-p011-evidence", "title": "Verify identity, credentials, prompts and P0.11 accounting", "p": "P0"},
+  {"slug": "epic-15-issue-56-certification", "title": "Certify governed model and harness egress at one head", "p": "P0"},
+  {"slug": "epic-15-epic-acceptance-closeout", "title": "Assemble epic acceptance and M2 same-seam proof", "p": "P0"}
 ]
