@@ -1,18 +1,28 @@
 ## What I tried
-- Read dispatch prompt and job dir `/home/dev/maistro/jobs/9cff2f5084d0452f8725a98884acd634` (`dispatch-context.json`, manifest/prompt) to freeze scope to issue #6 decomposition only.
-- Parsed `dispatch-context.json` to extract #6/#448/#17/#18 bodies and fetched child-issue states/titles (e.g. #75/#76 open; #67/#72/#81/#154/#270/#289/#325/#362-#364/#367/#369-#374/#379/#491/#492 closed) and noted referenced leaves (#2465/#811/#847/#848/#862/#1182/#1197/#1198/#1201/#1202/#1204/#1175).
-- Inspected reachable code/docs at head `47fe63e70241`: `packages/maistro-core/src/maistro/sandbox/{policy,wiring,selector,protocol}.py`, `packages/maistro-core/src/maistro/security/{warden,sentinel,ssrf,trust_boundary}.py`, `docs/security/SANDBOX-SUPPORT-MATRIX.md`, and existing `docs/planning/epic-948-slices.*` as format reference.
-- Wrote `docs/planning/epic-6-slices.md` (6 slices, dependency graph, acceptance criteria, evidence-based state) and `docs/planning/epic-6-slices.json` (6 items, exact schema).
+- Continued clean starting head `22fcc8ae57` and prior plan commit `1aef12fab5`; inspected `git log --oneline -20` and `git diff --stat` before editing.
+- Froze issue #6 decomposition scope to supplied job `6ed3efe8605e4355a54ee1b5c51e7979`; read dispatch issue bodies/comments, prior result, repository instructions, accepted sandbox/security/storage/runtime/fencing ADRs, production adapters and adjacent tests.
+- Updated `docs/planning/epic-6-slices.md` and `.json`: kept six stable slugs, corrected snapshot states/provenance, added all ten exit-condition mappings, integrity acceptance and real-backend lifecycle/resource obligations.
+- Ran `uv sync --locked --extra dev`, Ruff check/format, targeted core sandbox/security/quota/floor pytest, four documentation gates, inline planning-contract assertions and `git diff --check`.
+- No product/tests/ledgers/grants or GitHub changes. This mandatory retrospective is the sole additional file beyond the requested two planning docs (higher-priority worker requirement).
 
 ## What worked
-- `python3 -m json.tool docs/planning/epic-6-slices.json` validated JSON; schema check confirmed 6 items with keys {slug,title,p} and P0-P3 values (`JSON OK`, `schema ok`).
-- Evidence anchored to fetched issue bodies/states and head code: sandbox selector registers Kata/bubblewrap/fake-opt-in (`wiring.py`), policy floors/egress defaults (`policy.py`), SSRF guard consolidated in `security/ssrf.py`, sandbox support matrix names Kata as shipped Tier-1.
-- Confirmed no product code touched; only the two planning docs (+ this retro) staged.
+- Prior artifacts were already committed; no salvage was discarded. Prior result showed a provider/tool-protocol failure, not a demonstrated product regression.
+- Snapshot evidence corrects prior missing/open assumptions: #77/#811/#847/#862/#1175/#1197/#1201/#2465/#375/#378 are closed; #76/#80 remain open.
+- Current `sandbox/wiring.py` registers Kata, `selector.py` forwards process budgets, and `protocol.py` rejects legacy network grants; plan now reuses these fixes instead of repeating the historical rewrite.
+- `uv run ruff check .` passed; `uv run ruff format --check .` passed (7,929 files).
+- Targeted `uv run pytest ... -x -q -ra`: 395 passed, 55 skipped. Full command/results are in the plan and job `local-targeted-tests.log`.
+- `check-adr-index.py`, `check-adr-status-language.py`, `check-convergence-matrix.py`, `check-compliance.py` all passed via `uv run python scripts/...`; job `local-check-*.log` records results.
+- Inline contract passed: six exact-key JSON objects, valid unique slugs/priorities, Markdown parity, per-slice scope/acceptance/dependencies, ten exit mappings, existing local links/source paths and documentation-only diff.
 
 ## What didn't
-- `dispatch-context.json` issue-source scan initially failed with `AttributeError: 'NoneType' object has no attribute 'get'` when a source `data` was null; fixed by guarding `s.get('data') or {}`.
-- Some epic-body-referenced leaf issues (#77-#80/#2465/#811/#847/#848/#862/#1182/#1197/#1198/#1201/#1202/#1204/#1175/#375-#378) were not present as individual issue sources in the dispatch context; recorded as verification obligations rather than guessed.
+- No driver `check-*.log` existed in the supplied job directory at entry; there was no earlier deterministic result to trust.
+- Live Kata skipped: "Kata deployment profile unavailable: /dev/kvm exists but is not readable/writable by this process".
+- Bubblewrap skipped: "bwrap: Creating new namespace failed: Resource temporarily unavailable". PostgreSQL-dependent checks skipped: "MAISTRO_TEST_PG_DSN is not set".
+- Planning-script discovery returned "ls: cannot access 'scripts/check-*planning*': No such file or directory"; used explicit inline schema/coverage checks instead.
+- Missing individual issue records and #325 ownership ambiguity prevent milestone closeout; the plan explicitly assigns reconciliation rather than guessing live state.
 
 ## What might work next
-- A maintainer/next lane should confirm live state of the referenced leaves not in dispatch context (notably #77-#80, #2465, #811, #847/#848, #862/#1182, #1197/#1198, #1201/#1202/#1204, #1175, #375-#378) and reconcile #18/#448 body checkbox drift.
-- Implementing slices should start with Slice 1 ledger, then Slice 2 against real production code-exec call sites (prove no selector bypass), per #76 reopened evidence.
+- Supervisor/owner review the two planning docs and required-retrospective scope exception; seed/reuse six slices without duplicate ownership. This is planning handoff, never epic completion or integration approval.
+- Execute Slice 1's bounded ledger, then 2 -> 3, with 4/5 after 1; consolidate 6 last. Reproduce defects before changing production code.
+- Provision the documented Kata/KVM profile and PostgreSQL, then execute non-skipped selected-backend, actual-Builder and server SIGTERM/restart cleanup plus durable-restart conformance on one integration revision.
+- Prove HTTP/background/Entra/RC soak acceptance in the assigned future slices; source scans and closed issue checkboxes are insufficient.
