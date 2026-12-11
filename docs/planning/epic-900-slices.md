@@ -68,8 +68,10 @@ Re-verified at `47fe63e70241`, not inherited from the notes (whose probes ran at
   [container.py](../../packages/maistro-core/src/maistro/container.py) l.3429), so
   the router receives `RoutingTask(task_type=MODEL_CHAT_CAPABILITY)` and the
   unconstrained `RouterBudget()` default (l.237–246), and an adapter-scoped
-  Binding narrows with `scope`, which can only exclude. No `packages/*/src`
-  site constructs a `RouterBudget(...)`.
+  Binding narrows with `scope`, which can only exclude. The only
+  `RouterBudget(...)` constructor under `packages/*/src` is the router's own
+  default at `providers/router.py:41`; no production caller supplies a
+  task-specific budget.
 - **No product code was touched by the family.** The five leaf-introducing
   commits (`b3662bb371`, `26f13d09f9`, `02cf95415c`, `1e6b336ea5`, `1885c8eda0`)
   add `scripts/bench_*.py`, `tests/test_bench_*.py`,
@@ -519,9 +521,10 @@ against the previous note's claims.
   the consolidated [900 note](../research/900-adaptive-model-routing-escalation-economics.md)
   where Slices 2–6 changed the numbers.
 - Re-audit the contract itself: confirm the family still touches no
-  `packages/*/src` file, no harness imports a product module, no learner reads a
-  Goal or writes a Run, and every recorded baseline still regenerates — output
-  determinism is test-pinned (`test_report_is_deterministic_run_to_run`,
+  `packages/*/src` file, the two rsi harnesses still import no product module
+  (the three script benches deliberately exercise shipped seams per ground rule 5),
+  no learner reads a Goal or writes a Run, and every recorded baseline still
+  regenerates — output determinism is test-pinned (`test_report_is_deterministic_run_to_run`,
   `test_payload_has_stable_shape_and_rows`), the checked-in
   [model-routing-baseline.json](../benchmarks/model-routing-baseline.json) and
   [speculative-parallel-baseline.json](../benchmarks/speculative-parallel-baseline.json)
@@ -563,8 +566,9 @@ S7 m8b-disposition-closeout              (depends S1–S6, hard)
 
 Hard edges (upstream must complete first)   Soft edges (may start; finishes with upstream)
   S4 ──> S5 ──> S7                           S1 ──> S3
-  S1 ──> S3 ──> S6 ──> S7                    S3 ──> S4   (real-corpus arm)
-  S2 ─────────────────> S7                   S3 ──> S5   (real-grid arm)
+  S1 ─────────> S6 ──> S7                    S3 ──> S4   (real-corpus arm)
+  S3 ─────────> S6                           S3 ──> S5   (real-grid arm)
+  S2 ─────────────────> S7
 ```
 
 S1 is the root: it names the missing input every other leaf cites and gives the
@@ -642,3 +646,29 @@ round's text did not match the tree or the source it cited):
 9. `Outcome` spans l.296–367; its sole writer constructs the row at l.1269–1308.
 10. The dependency diagram omitted the S1→S6 edge and drew the soft S3→S4 edge
     as hard; it is now an explicit hard/soft edge list.
+
+**Recovery-round corrections.** At `a8130a7101` with the preserved develop merge
+from `5d9a3e73b1`, Slice 7 still repeated the blanket no-product-import claim
+corrected in ground rule 5. It now distinguishes the two rsi harnesses from the
+three script benches. The hard-edge diagram also incorrectly retained S1→S3;
+that edge is soft, as Slice 3 and the adjacency list specify. Neither correction
+changes the seven slices or their JSON identities. A source search also found
+that the router itself constructs the default `RouterBudget()` at l.41; the
+call-shape audit now distinguishes that default from caller-supplied budgets.
+
+Recovery validation re-executed after `uv sync --locked --extra dev`: the
+five-leaf test set above passed **154** tests, and the package-scoped
+`uv run pytest packages/maistro-rsi/tests -x -q -k 'm8b or m8e'` passed **227**
+(1660 deselected). The production-seam command `uv run pytest
+packages/maistro-core/tests/capabilities/test_model_chat_egress.py
+packages/maistro-core/tests/capabilities/test_provider_adapters.py -x -q` passed
+**146** tests. The one-off contract check confirmed all seven JSON identities,
+exact keys, valid priorities, and matching ordered Markdown scope/acceptance/
+dependency sections. A fresh probe using the real filter confirmed 5→1 eligible
+arms for all four complex task classes. Source and commit checks confirmed no
+package-source changes from the family or this planning work.
+
+Ruff check/format passed (7931 files); the 12 gates in the table plus
+`check-model-egress.py` passed. Doc-links found zero broken links in 3977 files;
+suite inventory matched all 21 suites (40977 unique node IDs). No tests were
+added, so no inventory-note delta is required.

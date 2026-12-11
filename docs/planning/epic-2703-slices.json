@@ -1,9 +1,8 @@
 [
-  {"slug": "canonical-async-interaction-contract", "title": "Amend canonical HITL/graph contracts for typed internal/external asynchronous interactions over waiting NodeRuns", "p": "P0"},
-  {"slug": "external-principal-identity-assurance", "title": "Non-member Entra/Google OIDC principals with interaction-scoped access and policy-bound assurance/exact-payload approval", "p": "P1"},
-  {"slug": "invitation-lifecycle-governed-delivery", "title": "One-time hashed invitation lifecycle plus governed email delivery over Capability/Binding/Invocation with durable outbox", "p": "P1"},
-  {"slug": "scoped-gateway-external-surface", "title": "Minimal interaction-scoped external gateway and schema-driven isolated UI with fail-closed reveal/settlement", "p": "P1"},
-  {"slug": "canonical-settlement-continuation", "title": "Exactly-once external settlement through durable canonical NodeRun answer/resume with deterministic timeout/cancel races", "p": "P1"},
-  {"slug": "workspace-interaction-management", "title": "Project-scoped contextual module and Attention projection for external interaction management without duplicate state", "p": "P2"},
-  {"slug": "external-interaction-certification", "title": "End-to-end production certification and adversarial security closeout on shipped composition with real PG", "p": "P2"}
+  {"slug": "unify-external-interaction-authority", "title": "Collapse the duplicate invitation/settlement stacks onto one durable canonical settlement authority", "p": "P0"},
+  {"slug": "verified-non-member-access-and-assurance", "title": "Verify external principals and enforce interaction assurance without provisioning or a self-asserted identity header", "p": "P0"},
+  {"slug": "governed-invitation-email-delivery", "title": "Send external invitations through the governed email binding and record durable delivery status", "p": "P1"},
+  {"slug": "external-surface-resolution-path", "title": "Serve and settle the schema-driven external surface for a redeemed non-member through the canonical door", "p": "P1"},
+  {"slug": "canonical-contract-adoption-and-management-continuity", "title": "Adopt the typed interaction contract in product doors and keep Workspace management on the same state", "p": "P1"},
+  {"slug": "external-interaction-production-certification", "title": "Certify the shipped external-interaction lifecycle adversarially and land the certification gate", "p": "P2"}
 ]
