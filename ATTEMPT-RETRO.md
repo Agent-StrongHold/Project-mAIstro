@@ -9,7 +9,7 @@
 ## What worked
 
 - Regression-before: 10 failed, 1 passed. Distinct signed subjects obtained HTTP 200/201 before repair, and now receive uniform 404 with no consumed use; legitimate recipient still resolves.
-- Fresh PG18 container, empty-to-077 migration, actual RSA/JWKS verifier + HTTP + PG lifecycle pack: 136 passed, zero skipped. Stopped only the issue-specific container afterwards; data retained.
+- Fresh PG18 container, empty-to-077 migration, actual RSA/JWKS verifier + HTTP + PG lifecycle pack: 136 passed, zero skipped; repeated 136/0 at committed implementation SHA `93d4985fad5f950d40346afd5857c87e28e1504f`. Stopped only the issue-specific container afterwards; data retained.
 - Broader durable-runs/server API/certification/vector regression: 1984 passed, 93 skipped, 5 xfailed (PG legs separately executed, not claimed from skips).
 - Hive invitation lifecycle: 43 passed. Full canonical mypy source list: 1038 files pass.
 - Root Ruff lint/format, Vulture 1196/1196, Radon 124/124, doc links, suite inventory (21 suites, no duplicate evidence) and diff whitespace checks pass.
@@ -20,6 +20,7 @@
 - Before repair: `assert 200 == 201` in the test expecting both HTTP statuses 404; signed subject whitespace was stripped. `"email_verified": "false"` became True through `bool()`.
 - First format check: `2 files would be reformatted`; corrected the two test hunks, full format check then passed.
 - Narrow mypy: `Cannot find implementation or library stub for module named "maistro_bootstrap.cli"` plus six related dependency errors. Documented full source-list invocation passed without suppression.
+- First committed-head PG replay reused a stale Docker ephemeral port: `ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55540)`. Resolved `docker port` after restart and repeated all 136 tests successfully; no code changes.
 - Strict certification command still exits 1: `ADMISSIBLE` / `landed=9/9`, not CERTIFIED. Hosted CI and deployed email/Entra/Google/UI/signing UAT remain UNVERIFIED; lane cannot push or invent that evidence.
 
 ## What might work next
