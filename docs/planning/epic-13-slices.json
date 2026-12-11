@@ -1,0 +1,37 @@
+[  # noqa: B018
+    {
+        "slug": "epic-13-d1-task-admission",
+        "title": "Task and chat admission ownership proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d5-lease-fencing",
+        "title": "Attempt lease and stale-writer fencing proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d2-attempt-execution",
+        "title": "Physical execution, replay and cancellation proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d3-run-terminalization",
+        "title": "Terminal outcome and evidence integrity",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d4-graph-execution",
+        "title": "Durable Graph composition and historical fork proof",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d6-schedule-authority",
+        "title": "Schedule firing and canonical ScheduleStore authority",
+        "p": "P1"
+    },
+    {
+        "slug": "epic-13-d7-delegation-hitl-child",
+        "title": "Scoped delegation and durable human waits",
+        "p": "P1"
+    }
+]
