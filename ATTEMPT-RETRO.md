@@ -1,29 +1,24 @@
-# ATTEMPT RETRO — lane L20 (epic #20 decomposition, develop sync + verification)
+# ATTEMPT RETRO — lane L20 (epic #20, Slice D1: task-queue-scheduling re-proof)
 
 ## What I tried
-
-- Diagnosed why the last 5 attempts produced no commits: all failed on provider quota/runtime errors (`429 insufficient_quota` / kimi nonzero exit) while the branch lagged `origin/develop` (`321354779f`) by 7 commits with an `ATTEMPT-RETRO.md` conflict and carried a spurious tracked root file `MAISTRO_RESULT`.
-- Merged `origin/develop` (`321354779fd11d8005736791e01a99f598c11ed2`) into `auto-20-20-decomposition` (`7e0321c183`), resolving the sole `ATTEMPT-RETRO.md` conflict in place (incoming side was lane L27 from PR #2785; zero product-code delta since `5d9a3e73b1`).
-- Audited `docs/planning/epic-20-slices.md` and `.json` against the fresh `2026-12-11T16:13:36Z` capture (129 API calls, 111 sources — which now includes `#1200`, `#346`, `#347`, `#1195`, `#1867`) and repaired five accuracy/coverage gaps in `epic-20-slices.md`:
-  1. Updated snapshot provenance (`16:13:36Z`, base `321354779f`) and `#1200` status (closed 2026-10-23 via PR `#1704`).
-  2. Added `#1181` (`test_engine_startup_atomicity.py`) to Slice 3 and `#96`/`#440` to Slice 5 so 20/20 direct children and 4/4 nested children map to slices.
-  3. Flagged the stale `#346`/`#347` references in `KNOWN-GAPS.md:293-306` (GitHub `#346` is open Docker image scanning; `#347` is closed RSI quarantine spec) so Slice 5 assigns real M2 security owners under `#17`.
-  4. Corrected `#1195` (closed 2026-10-23, PR `#1321`; residual is 10 `hive-conductor` PM sites in `quality/direct-effect-call-sites.json`) and added remaining `KNOWN-GAPS.md` deferrals (`#82/#103`, `#1046/#1047`).
-  5. Removed the mistakenly committed root file `MAISTRO_RESULT` (`git rm MAISTRO_RESULT`) so net diff vs `origin/develop` is strictly `docs/planning/epic-20-slices.{md,json}` + `ATTEMPT-RETRO.md`.
-- Executed all 24 cited Python test anchors + `scripts/check-design-model-egress.py` + repo doc/lint/backlog/ADR gates.
+- Frozen scope: Slice D1 only (`epic-20-d1-task-queue-scheduling`, P0) of the merged slice plan (PR #2794, head 28e0b3ed4f). No KNOWN-GAPS/#346/#347 work (that is Slice 5/D5's).
+- Started dedicated Postgres for this worktree: `docker run --name auto-20-d1-pg -p 127.0.0.1:15945:5432 pgvector/pgvector:pg18`, then `DATABASE_URL=... uv run alembic upgrade head` (migrations 001→076 applied).
+- Ran the #91 anchors with `MAISTRO_TEST_PG_DSN`: `pytest packages/maistro-server/tests/test_task_restart_recovery.py packages/maistro-server/tests/test_task_cross_replica_visibility.py -q` → **3 passed** (first run without DSN: 3 skipped — an unmigrated run is not evidence).
+- Ran the 6 #92/#850/#1200 anchors: `pytest packages/hive-conductor/backend/tests/test_scheduler_bounded_tick.py test_schedule_frequency_floor.py test_scheduler_timezone_health.py test_schedule_canonical_definitions.py test_scheduler_canonical_due.py test_schedule_projection_authority.py -q` → **150 passed** (34 PG-leg skips without DSN, 0 with).
+- Supporting runs: `test_scheduler.py` + `test_manual_fire_canonical.py` + `test_scheduler_projection_authority.py` → **114 passed, 1 designed skip**; `packages/maistro-core/tests/scheduling/test_cron.py` + `test_cron_interval.py` → **52 passed** (dedicated DST section).
+- Confirmed coverage claims by reading the tests, not just run counts: cross-replica GET/SIGKILL failover/exactly-once claim race (cross_replica docstring §1–4); bounded tick asserts the 512-occurrence walk cap structurally plus a generous wall bound; projection authority is parametrized memory/sqlite/pg; canonical-due is parametrized sqlite/postgres; DST math lives in core `test_cron.py` (naive-wall-time search), tz *health* in the named anchor.
+- Updated `docs/planning/epic-20-slices.md`: Slice 1 ACs checked with a dated re-proof evidence block. No tests added → no inventory-notes delta. `ruff check` + `ruff format --check` clean.
 
 ## What worked
-
-- Anchor tests: 45 passed/3 skipped (`maistro-core` + `maistro-server`), 373 passed/34 skipped + 38 passed (`hive-conductor` backend) = **456 passed, 37 skipped, 0 failed**.
-- Gates: `scripts/check-design-model-egress.py` OK (38 modules, 4 pages), `uv run ruff check .` (All checks passed!), `uv run ruff format --check .` (7935 files formatted), `scripts/check-doc-links.py` (3981 md, 0 broken), `scripts/check-backlog-consistency.py` (OK, 167 items), `scripts/check-adr-index.py` (OK), `./scripts/verify-monorepo-layout.sh` (ok), JSON contract + 20/20 direct + 4/4 nested child coverage check (PASS).
-- `git diff --stat origin/develop` shows strictly `ATTEMPT-RETRO.md`, `docs/planning/epic-20-slices.json`, and `docs/planning/epic-20-slices.md` — zero product code changes.
+- Dedicated pg18 container on port 15945 avoided touching the shared `maistro-postgres` (5433) and another lane's `auto-22-slice4-pg` (15944).
+- All 319 test executions passed; the only skip is by design (memory leg of the two-process convergence test cannot share memory state — sqlite+postgres legs passed).
+- Zero product-code changes needed: the anchors genuinely pin the claimed behavior on this tree.
 
 ## What didn't
-
-- No `check-*.log` verifier files were present in `/home/dev/maistro/jobs/83d532881b7644c6bbf9cc3f4ba1d171/`; ran the full local pytest and CI-gate battery directly.
-- Playwright browser e2e specs (`dag-builder-unmount-cleanup.spec.ts`, canvas e2e) were verified present on tree rather than executed in a headless browser stack in this docs-only decomposition round.
+- `uv run python scripts/check-suite-inventory.py` locally ends with "One or more suites failed to collect. That is a broken suite, not inventory drift" — the pre-existing ~34 local collection errors without services up (AGENTS.md); not caused by this lane (docs-only diff). CI runs it with services up.
+- No `check-*.log` verifier files exist in the job directory (consistent with all three prior retros); ran the battery directly.
 
 ## What might work next
-
-- Supervisor validates `docs/planning/epic-20-slices.json` (5 items, exact `{slug,title,p}`, P0–P2) and seeds the slices into the backlog; owner reviews the updated `docs/planning/epic-20-slices.md`.
-- Slice 5 (`epic-20-d5-product-truth-semantics`) should repair the stale `#346`/`#347` references in `KNOWN-GAPS.md:293-306` and reconcile `KNOWN-GAPS.md:368-381` against `test_entra_entitlements.py`.
+- Lanes D2 (canvas/design-studio), D3 (conductor stability), D4 (identity) run the same re-proof pattern with their own anchors; D5 then consolidates the deferral log and repairs the stale `#346`/`#347` cites in `KNOWN-GAPS.md:293-306`.
+- Slice 5 should also re-check `KNOWN-GAPS.md` release-notes truth for #96/#440.
+- For PG-backed anchors, export `MAISTRO_TEST_PG_DSN` first; an unmigrated/no-DSN run silently skips and can masquerade as green.

@@ -87,14 +87,46 @@ Scope:
   real load** through #92/#850/#1200.
 
 Acceptance criteria:
-- [ ] Cross-replica `GET /v1/tasks/{id}` and result reads converge on canonical Run
+- [x] Cross-replica `GET /v1/tasks/{id}` and result reads converge on canonical Run
       truth; the named tests pass on this tree and cover the replica and restart paths.
-- [ ] Recurrence evaluation is canonical-due based (per #1199), replica-safe, and
+- [x] Recurrence evaluation is canonical-due based (per #1199), replica-safe, and
       bounded under load (frequency floor + bounded tick tests green).
-- [ ] Timezone/DST handling proven by `test_scheduler_timezone_health.py`; schedule
+- [x] Timezone/DST handling proven by `test_scheduler_timezone_health.py`; schedule
       projection authority held to the same tests across stores.
-- [ ] Any residual gap found during re-proof is moved to the Slice 5 deferral log with
+- [x] Any residual gap found during re-proof is moved to the Slice 5 deferral log with
       owner + rationale, not silently absorbed.
+
+**Slice 1 re-proof evidence (2026-12-11, lane L20/D1):** every anchor executed on this
+worktree against a real migrated PostgreSQL (`MAISTRO_TEST_PG_DSN`; the #91 suites skip
+without one, so an unmigrated run is not evidence). Results:
+
+- #91 anchors — 3 passed: `test_queued_task_survives_sigkill_and_executes_exactly_once_after_restart`
+  (forced SIGKILL, rehydration through `queue.recover`, exactly-once execution,
+  idempotent recovery + #1176 idempotent resubmission) and the two
+  `test_task_cross_replica_visibility.py` scenarios (replica A→B durable read, SIGKILL
+  failover, exactly-once claim race across C1/C2 with the loser answering the winner's
+  converged truth, foreign-principal durable-tier denial).
+- #92/#850/#1200 anchors — 150 passed: `test_scheduler_bounded_tick.py` (#1200 bounded
+  catch-up: budget-cut walk re-armed, clamped window reported, zero window honored,
+  seven-day stale backlog tick bounded in wall time with the 512-occurrence walk cap),
+  `test_schedule_frequency_floor.py` (#1200 floor/cap refusals at create and update,
+  safe startup bounds), `test_scheduler_timezone_health.py` (13 tz-probe/health tests),
+  `test_schedule_canonical_definitions.py` (#1199 canonical-row writes, backfill-once,
+  drift repair, concurrent-update agreement), `test_scheduler_canonical_due.py`
+  (durable due state on both SQL backends; stale due snapshot cannot override a locked
+  edit; restart consumes the queued run without refiring), and
+  `test_schedule_projection_authority.py` (parametrized memory/sqlite/pg).
+- Cross-store replica safety — `test_independent_processes_racing_startup_converge_on_canonical_truth`
+  passed on the sqlite and postgres legs (the memory leg skips by design: two OS
+  processes need durable state to share); 114 more passed across `test_scheduler.py`,
+  `test_manual_fire_canonical.py`, `test_scheduler_projection_authority.py` (occurrence
+  owed/resolved/cursor-claimed identity per #850).
+- DST math beyond the tz-health surface — `packages/maistro-core/tests/scheduling/test_cron.py`
+  (dedicated DST section; naive-wall-time search so the nominal hour does not drift)
+  plus `test_cron_interval.py`: 52 passed.
+- Residual gaps found during re-proof: **none** — nothing appended to the Slice 5
+  deferral log; the only skip observed is the designed memory-leg skip above, which is
+  a store-capability statement, not a product gap.
 
 ### Slice 2 — `epic-20-d2-canvas-design-studio` (P0)
 
