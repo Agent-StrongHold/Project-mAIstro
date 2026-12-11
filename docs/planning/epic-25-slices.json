@@ -1,0 +1,8 @@
+[
+  {"slug": "epic-25-arrangement-type-foundation", "title": "Arrangement type system and content-addressed compilation", "p": "P0"},
+  {"slug": "epic-25-graph-edit-tool-vertical", "title": "Graph editing tool: three modes over one versioned authority", "p": "P0"},
+  {"slug": "epic-25-self-edit-envelope-vertical", "title": "Bounded self-edit envelope with Warden/Persona gates", "p": "P0"},
+  {"slug": "epic-25-arrangement-promotion-pipeline", "title": "Governed Arrangement promotion through candidate/eval/#116 door", "p": "P1"},
+  {"slug": "epic-25-turing-self-edit-extension", "title": "Turing cognitive extension composing over the self-edit envelope", "p": "P1"},
+  {"slug": "epic-25-negative-oracles-and-epic-closure", "title": "Negative oracles, resume pinning, and epic acceptance evidence pass", "p": "P0"}
+]
