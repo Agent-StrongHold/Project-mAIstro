@@ -1,0 +1,9 @@
+[
+  {"slug": "m4-gate-a-acceptance", "title": "Certify Gate A: governed candidate/evaluation/promotion loop (#21)", "p": "P0"},
+  {"slug": "m4-gate-b-ratification", "title": "Ratify collective-learning contract and measured effect (#22)", "p": "P1"},
+  {"slug": "m4-population-benchmark-truth", "title": "Epic evidence for population search and external benchmarks (#23, #104)", "p": "P1"},
+  {"slug": "m4-generation-execution-contracts", "title": "Ratify curriculum/retrieval/verification contracts with measured evidence (#24, #26, #106)", "p": "P1"},
+  {"slug": "m4-memory-evidence", "title": "Durable working-memory proof on real PostgreSQL (#105)", "p": "P2"},
+  {"slug": "m4-harness-eval-workspaces", "title": "Root-Agent harness adaptation and persistent/forkable eval workspaces (#25, #107)", "p": "P2"},
+  {"slug": "m4-eventually-exit-governance", "title": "EVENTUALLY closeout tranche and #450/#8 exit governance", "p": "P2"}
+]
