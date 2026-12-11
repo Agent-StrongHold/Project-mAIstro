@@ -1,0 +1,9 @@
+[
+  {"slug": "epic-14-c5-conductor-run-inspection-closeout", "title": "Certify Conductor Run inspection/control on canonical truth (#1036)", "p": "P0"},
+  {"slug": "epic-14-c4-canvas-generation-job-recert", "title": "Re-certify Canvas generation jobs on canonical execution (#735)", "p": "P0"},
+  {"slug": "epic-14-c3-evolve-restart-replay-certification", "title": "Certify Evolve replay-safe recovery and chartered cadence (#51/#1064/#1867)", "p": "P1"},
+  {"slug": "epic-14-c6-turing-dormancy-inventory-seam-gate", "title": "Prove Turing dormancy at the seam with an entry-point inventory (#54)", "p": "P2"},
+  {"slug": "epic-14-truthful-surface-matrix-gate-d", "title": "Reconcile the surface-truth matrix and run the Gate D truth sweep (#465)", "p": "P1"},
+  {"slug": "epic-14-m1-strict-parity-supported-profile", "title": "Strict cross-product parity on the supported durable profile (#459)", "p": "P0"},
+  {"slug": "epic-14-epic-acceptance-evidence-pass", "title": "Epic #14 acceptance evidence and final authority census", "p": "P0"}
+]
