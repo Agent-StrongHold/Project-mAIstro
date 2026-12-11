@@ -1,0 +1,37 @@
+[
+  {
+    "slug": "workspace-import-authority",
+    "title": "Complete canonical Workspace recovery and representation ownership",
+    "p": "P0"
+  },
+  {
+    "slug": "root-project-integrity",
+    "title": "Prove Root Project lifecycle and orphan disposition",
+    "p": "P1"
+  },
+  {
+    "slug": "workspace-admission-fences",
+    "title": "Fence scoped admission across caches and concurrent revocation",
+    "p": "P0"
+  },
+  {
+    "slug": "turing-shared-workspace-owner",
+    "title": "Converge reachable Turing onto the shared Workspace owner",
+    "p": "P0"
+  },
+  {
+    "slug": "persona-legacy-definition-convergence",
+    "title": "Verify Persona ownership and legacy definition projections",
+    "p": "P1"
+  },
+  {
+    "slug": "template-runtime-boundaries",
+    "title": "Complete structural runtime exclusion at template boundaries",
+    "p": "P0"
+  },
+  {
+    "slug": "canonical-ownership-acceptance",
+    "title": "Certify canonical ownership and reusable definitions end to end",
+    "p": "P1"
+  }
+]
