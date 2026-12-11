@@ -1,0 +1,32 @@
+[
+  {
+    "slug": "m2-hierarchy-and-closeout-ledger",
+    "title": "Reconcile M2 hierarchy and exit evidence",
+    "p": "P0"
+  },
+  {
+    "slug": "sandbox-one-canonical-authority",
+    "title": "Verify canonical sandbox routing and resource parity",
+    "p": "P0"
+  },
+  {
+    "slug": "sandbox-containment-hardening",
+    "title": "Prove selected-backend containment and lifecycle",
+    "p": "P0"
+  },
+  {
+    "slug": "operative-security-real-paths",
+    "title": "Verify real-path security and signed decisions",
+    "p": "P1"
+  },
+  {
+    "slug": "durability-scope-and-floors",
+    "title": "Verify durable scope accounting and resource floors",
+    "p": "P1"
+  },
+  {
+    "slug": "enterprise-closeout-evidence-gates",
+    "title": "Certify M2 enterprise and identity closeout",
+    "p": "P2"
+  }
+]
