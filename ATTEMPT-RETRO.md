@@ -1,28 +1,24 @@
 ## What I tried
-- Salvaged the existing `docs/planning/epic-938-slices.md` and `.json`; expanded five slices to six, retaining existing slugs.
-- Read frozen dispatch evidence for #937/#938/#949/#950/#951, repository instructions, ADR-104 and ADR-100526-9c55, production host code and adjacent tests.
-- Corrected fixture-versus-production evidence and release-wheel/example assumptions; added manifest preflight parity based on reproduced decisions.
-- Ran Ruff lint/format, SDK+harness pytest, production contract/reference/compat pytest, all three extension gates, manifest probes, plan-shape/link checks, and `git diff --check`.
-- No product code, tests, inventory baselines, grants, or debt ledgers changed. Test inventory delta is zero.
+- Verification round on the committed decomposition (HEAD `8cba8c6774`): no doc repair needed; this round independently re-checked every claim instead of trusting prior verification.
+- Reproduced G5 with real probes at this head: SDK `manifest_from_dict` rejects contract `>=1.1.0,<2.0.0` ("does not include the contract version this SDK publishes (1.0.0)") while harness `load_manifest_bytes` accepts it; SDK accepts version `1.0.0-rc.1` while harness rejects "must be MAJOR.MINOR.PATCH"; `Draft202012Validator(public_json_schema())` reports 0 errors on the future-floor manifest.
+- Confirmed the three contract literals (SDK `contract.py:40`, host `compat.py:137`, harness `contract.py:27`), SDK `pyproject.toml` `packages = ["src/maistro_ext_sdk"]` (examples not packaged), `release.yml` `PUBLISH_SET` + `verify-wheel-imports.py`, and all three gates in `ci.yml`.
+- Re-ran the full evidence battery and mechanical deliverable checks (JSON shape, md/json consistency, link resolution, diff scope).
 
 ## What worked
-- `uv run ruff check .`: passed; `uv run ruff format --check .`: 7927 files already formatted.
-- `uv run pytest packages/maistro-ext-sdk/tests packages/maistro-ext-harness/tests -x -q`: 420 passed.
-- Production extension contract/reference/compat suites: 97 passed, exercising canonical Attempt/Invocation paths with in-memory stores.
-- `uv run python scripts/check-extension-imports.py`, `check-reference-extension.py`, and `check-extension-scaffold.py`: passed, including all five scaffold families and the negative control.
-- Source probes confirmed future-floor and prerelease-version disagreement between SDK and harness; the plan records exact inputs and outcomes.
-- Final JSON/Markdown assertions passed: six records, exact keys/types/priorities, matching ordered slices, preceding dependencies, resolving local links.
+- `uv run pytest packages/maistro-ext-sdk/tests packages/maistro-ext-harness/tests -q` → **420 passed**.
+- Production extension suites (`test_extension_contract_conformance.py`, `test_extension_reference_execution.py`, `test_compat.py`) → **97 passed**.
+- All three gates: `check-extension-imports.py` ok; `check-reference-extension.py` ok (clean venv); `check-extension-scaffold.py` 5 families + negative control refused.
+- `uv run ruff check .` → passed; `uv run ruff format --check .` → 7928 files formatted.
+- Deliverable assertions: 6 JSON items, exact keys, unique kebab slugs, valid priorities; md headings match JSON order/titles; every slice has Scope+Acceptance; relative links resolve.
+- Diff scope: lane commit touches only the two 938 docs (+ this retro); broad develop-base diff is inherited branch history from other lanes.
 
 ## What didn't
-- Prior attempts left no uncommitted work; frozen history reports provider/runtime failures, including "RuntimeError: agent exited nonzero; inspect private events log". Those are not evidence of product defects.
-- Job directory contains no `check-*.log` files; driver verification remains UNVERIFIED. No release/publishing workflow ran locally.
-- First source probe failed with "ModuleNotFoundError: No module named 'maistro_ext_sdk'"; retried with explicit SDK/harness source PYTHONPATH, not misrepresented as clean-install proof.
-- Initial local Markdown-check regex was greedy under DOTALL and failed with "AssertionError"; bounded title matching fixed the probe and the rerun passed.
-- Ruff emitted pre-existing "Invalid `# noqa` directive" warnings; pytest emitted existing plugin deprecations, without failures.
-- Scope conflict: user permits only two new docs, but both already existed and higher-priority instructions require committing this retrospective. The only extra file is `ATTEMPT-RETRO.md`; owner/supervisor review must reconcile that exception.
+- Job directory has no `check-*.log` files — driver verification stays UNVERIFIED; all evidence above is locally re-executed instead.
+- One probe import initially failed (`manifest_from_dict` lives in `maistro_ext_sdk.validation`, not `.manifest`; `public_json_schema` likewise), then matched the doc exactly — the doc never names a wrong module.
+- Published-index release-byte behavior remains unexecuted locally (no publishing run); slice 4 keeps this as an explicit gap.
 
 ## What might work next
-- Supervisor: review the refreshed plan and scope exception, deduplicate retained slugs, and seed only agreed slices. No GitHub mutations were performed here.
-- Execute the evidence/parity slices first; add differential regression tests plus required `inventory-delta:` notes, preserving SDK schema and canonical host authorities.
-- Validate exact release-wheel bytes against a separately staged, version-matched example; do not require examples to be bundled in the SDK wheel.
-- Finalize epic acceptance only after all planned evidence gaps close; this commit is decomposition handoff, not implementation or integration approval.
+- Supervisor: seed the six slices (no slug collisions with other epics/backlog — verified); execute slice 2 parity and slice 3 drift-guard first, each with differential tests + `inventory-delta:` notes.
+- Finding "ATTEMPT-RETRO.md conflicts with two-doc scope" is reconciled: the current dispatch harness addendum re-mandates this retrospective in the final commit; it is process metadata, not a planning deliverable.
+- Slice 4 must stage the version-matched example against the exact release wheel; do not require examples inside the wheel.
+- Final closure (slice 6) stays an owner decision; nothing here closes or mutates GitHub issues.
