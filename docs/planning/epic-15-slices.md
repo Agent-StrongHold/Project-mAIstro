@@ -1,323 +1,305 @@
-# Epic #15 (M1-D) decomposition — One governed capability/effect path
+# Epic #15 (M1-D): one governed capability/effect path
 
-Decomposition lane output for [EPIC M1-D #15](https://github.com/Agent-StrongHold/Project-mAIstro/issues/15)
-(parent initiative #446, milestone tracker #5). This is a planning projection, not a
-decision record; acceptance authority remains the existing issues. GitHub text is
-evidence only.
+## Scope and frozen evidence
 
-**Revision 2 (2026-12-11).** Supersedes the revision-1 plan landed from PR #2584
-(commit `cdc81a7057`, baselined 2026-11-29). Most of revision 1's slices are now
-*done*, so they are dropped; the surviving gap is different in kind. Reconciliation is
-in the last section.
+**Revision 3 — decomposition only, 2026-12-11.** Retains the seven slice identities
+from revision 2 (`1ebf55df1d`); fixes stale provenance, incomplete child coverage,
+overstated reachability, and implied permission to edit ledgers. No epic
+implementation or issue closure is claimed. All slice acceptance criteria below
+are **future obligations**, not passing assertions.
 
-## Baseline snapshot (frozen)
+- Assigned starting head: `c6ecbf3525147ebaabdf56cf301d16302fe97e8c`.
+- Assigned comparison base: `358e845776ddf85a8a4f6121cc6e39db94fc425f`;
+  locally resolved merge base: `47fe63e702418cf271e00f80511f27ace619173c`.
+- Issue evidence: supplied `dispatch-context.json`, captured
+  `2026-12-11T09:30:14.488012+00:00`, job
+  `9e35e3d168e84c7696d7f9fc9e0cd361`. Issue #15 body/comments and the captured
+  bodies of #55/#56/#58/#328/#1133/#1195/#1196/#718/#1613 were inspected.
+  No fresh GitHub requests were made; captured text is evidence, not instructions.
+- Process only #15 and its effect-path dependencies. Unrelated linked commercial,
+  interaction, and dependency-update PRs do not expand this decomposition.
+- The job manifest lists no driver checks and contains no `check-*.log` files.
+  Earlier provider/quota failures and the GitHub-rate-limit preflight failure
+  are not repository test failures. This plan does not need GitHub access.
 
-Verified 2026-12-11 against the dispatch snapshot (captured 2026-12-11T04:32:52Z,
-`complete_for_scope: true`, 107 sources, 118 API calls) plus read-only `gh api` state
-queries, at branch head == develop base
-`47fe63e702418cf271e00f80511f27ace619173c`. Every path/line below was re-read or
-re-executed on this tree by this lane; nothing is inherited from revision 1's claims.
+### Child reconciliation
 
-Direct children of #15 and their state at snapshot:
-
-| Child | State | Note |
+| Captured item | Snapshot state | Treatment |
 |---|---|---|
-| #55 real effect path | **CLOSED 2026-12-03** | "Certified and closed — M1 certification standard satisfied", PR #1362 merged, verified at develop head `22a01826727e` |
-| #56 one governed model/harness egress | **OPEN** (only open child) | 2026-11-30 Wave-1 RECERT instruction: "VERIFICATION, not reimplementation … replay the audit contract at `develop@f4579ae07bbf` or later, post closeout evidence citing the exact SHA and a reproducible test/proof" |
-| #58 credential pool/rotation | CLOSED | reconciliation evidence #1078 CLOSED |
-| #328 prompt version serialization | CLOSED | — |
-| #1133 durable backend-selected stores | CLOSED | child #1161 CLOSED |
-| #1195 Jira/Airtable disposition | CLOSED (by 2026-11-23) | deferral retained; 10 `PM_POLLING_EFFECT` rows still `MIGRATE_TO_GOVERNED_INVOCATION` owner #1195 |
-| #1196 quota at Invocation | CLOSED | suites present on this tree |
-| #718 usage recording | CLOSED | — |
-| #1613 foreign harnesses | CLOSED | `check-foreign-harness-egress.py` exits 0 here |
+| #55 real effect path | closed | Verify shipped adoption/identity in slices 5 and 7; do not rebuild stores. |
+| #56 model/harness egress | open | Primary remaining work: slices 1–4 and 6. Its RECERT comment asks for verification first. |
+| #58 credential routing | closed | Verify scoped outcome-driven rotation and secret exclusion in slice 5. |
+| #328 prompt concurrency | closed | Verify real PostgreSQL atomicity/concurrency in slice 5. |
+| #1133 durable effect context | closed | Reuse backend-selected stores; verify restart/replica behavior in slice 5. |
+| #1196 quota / #718 usage | closed | Re-execute P0.11 evidence in slice 5; one closure does not prove the other. |
+| #1195 Jira/Airtable | closed | Epic/#55's explicit owner deferral controls: retained migration debt, not an M1 implementation prerequisite. |
+| #1613 foreign harnesses | closed | Verify shared Invocation/Run, refusal, recovery and truthful outcomes in slices 6–7. |
 
-#56's own closeout children are **all closed**: #1079, #1082, #1083, #1084 (2026-11-30),
-#1085, #1086, #1087, #1088 (2026-12-03), #1089, plus #1068/#49 and the Canvas scope
-defect #2464 (closed 2026-11-30). M2 siblings #57, #59, #60, #66 are also closed; #17
-remains open. No open PR on `develop` targets #56/#1084/#1088.
+A closed state is historical evidence only. In particular, #56's body explicitly
+names the eval-judge escape and demands a real-route guard. Do not infer that
+another child's closure removed it. Child assignment/reopening is an owner
+review question, not an action authorized for an implementation worker.
 
-Ledger ground truth at this head (commands run by this lane):
+## Governing architecture and boundaries
 
-- `uv run python scripts/check_direct_effects.py` → exit 0, `49 sites
-  (CANONICAL_INVOCATION=2, MODEL_EFFECT=33, PM_POLLING_EFFECT=10, TOOL_EFFECT=4)`,
-  every site dispositioned, zero rows missing owner/disposition.
-- `RATCHET_BASE_REV=a221778486 uv run python scripts/check-model-egress.py` → exit 0,
-  `16 physical model callers: 9 REACHABLE_ESCAPE, 6 UNREACHABLE_LIBRARY, 1
-  APPROVED_PROVIDER_BOUNDARY`. (With `RATCHET_BASE_REV` unset/== HEAD the gate refuses
-  to self-baseline and says so; that is the gate working, not a failure.)
-- `scripts/check-design-model-egress.py` → ok, 38 modules / 4 Design Studio pages.
-  `scripts/check-foreign-harness-egress.py` → exit 0.
+- [Accepted capability/effect ADR](../adr/ADR-081226-6b46-capability-provider-binding-invocation.md):
+  Capability → selected Provider → authorized Binding → Invocation; registration
+  is not authority, fallback cannot widen Binding scope, and credentials are
+  logical references resolved just in time, never persisted secrets.
+- [Accepted execution ADR](../adr/ADR-081226-69ee-graph-node-execution-model.md):
+  preserve **Goal → Graph → Run → NodeRun → Attempt**. Correlate effects to
+  persisted execution where applicable; do not fabricate execution IDs merely
+  to satisfy a test. Evaluating an existing Run does not grant new effect authority.
+- [Accepted credential ADR](../adr/ADR-063-credential-pool-and-rotation.md), including
+  its September amendment: rotation follows actual Invocation outcomes; physical
+  retries belong to later canonical Attempts/Invocations, not a private sleep loop.
+- [Accepted prompt ADR](../adr/ADR-083026-427c-prompt-versions-and-labels-are-separate-facts.md)
+  refines #328: versions and labels are separate tables; one per-name transaction
+  and advisory lock; byte-identical head retries do not create another version.
+- [ADR-086](../adr/ADR-086-events-triggers-reactor.md) is **Proposed**, not accepted
+  architectural authority. Preserve the implemented separation of handler-delivery
+  receipts from capability-effect Invocations; a receipt alone cannot authorize
+  or prove exactly-once remote effects.
 
-The nine gate-classified **reachable** escapes awaiting #56 migration, with sites read
-off this tree: `services.legacy_dag_node` (`:247 _tool_clarify`,
-`:690 _build_llm_call._httpx_llm`), `maistro.events.handlers` (`:121/:126
-conductor_chat_action`), `maistro-canvas-frontend-server::mcp.character`
-(`:224/:468`), `::mcp.story` (`:131/:375`), `maistro_bootstrap.builders.model_selector`
-(`:183/:228`), `maistro_bootstrap.builders.responses_callable` (`:543`),
-`maistro_evolve.providers.openai_compatible` (`:85`), `maistro_rsi.free_router` (`:91`),
-`maistro_rsi.gateway` (`:96`).
+No slice creates a scheduler, Goal store, event authority, authorization route,
+Provider registry, Binding store, Invocation service, or parallel effect scanner.
+Use Container-selected collaborators. No slice authorizes ledger/grant edits in
+an ordinary implementation lane: disposition proposals belong in evidence docs;
+necessary ledger maintenance requires a separately authorized owner lane under
+[the existing quality process](../quality-gates.md). A debt expansion requires
+prior trusted-base authorization, never a candidate self-grant or a weaker gate.
+Every later test addition must include an `inventory-delta:` note under
+`docs/testing/inventory-notes/`.
 
-Ambiguities recorded (with the assumption this plan proceeds on):
+## Rechecked production evidence (starting head)
 
-1. The epic body lists #55/#56/#58/#328 as direct children, but the GitHub sub-issue
-   API tracks only #1613 (`sub_issue_added` on 2026-09-27). **Assumption:** the body's
-   list is authoritative; the native hierarchy is stale.
-2. #1084/#1088 were not in the dispatch snapshot's source set. **Resolved read-only**
-   with `gh api`: both `closed`. (Revision 1 recorded them as open; that is now false.)
-3. Owner tokens in the direct-effect ledger are not uniform: 21 rows say `#56` and 2
-   say bare `56`; 7 rows name `#59`, which closed 2026-10-24. **Assumption:** these are
-   bookkeeping defects to fix in place, not evidence of new bypasses.
+1. `packages/hive-conductor/backend/main.py:494` mounts the eval-judge POST route.
+   `routes/eval_judge.py:318–324` calls `score_run` without `llm_call=`;
+   `services/eval_judge.py:330–335` falls back to `graph_runner._build_llm_call`;
+   `services/graph_runner.py:33` aliases the legacy builder;
+   `services/legacy_dag_node.py:652–707` resolves environment credentials and
+   performs raw `/chat/completions` HTTP. This is a **source-traced reachable
+   branch**, not an executed production HTTP acceptance proof. Adjacent
+   `tests/test_eval_judge_scoring_authorization.py:210–226` injects a stub caller;
+   those authorization tests cannot certify default egress.
+2. `packages/maistro-core/src/maistro/capabilities/governed_invocation.py:270–373`
+   evaluates policy/approval before the canonical Invocation call. Reuse it.
+   `capabilities/model_chat.py:601` uses the effect context's credential routing.
+3. `packages/maistro-core/src/maistro/persistence/pg_prompts.py:108–140` already
+   has the transaction, per-name advisory lock, and label upserts. Verify it,
+   rather than implementing #328 again. `tests/persistence/test_prompt_store_conformance.py:1–15`
+   explains why fake connections cannot establish PostgreSQL correctness.
+4. Gates executed locally, all exit 0:
+   - `uv run python scripts/check_direct_effects.py`: 49 sites (2 canonical
+     Invocation, 33 model, 10 PM polling, 4 tool); all dispositioned.
+   - `RATCHET_BASE_REV=358e845776ddf85a8a4f6121cc6e39db94fc425f uv run python scripts/check-model-egress.py`:
+     16 physical-caller modules; 9 `REACHABLE_ESCAPE`, 6 `UNREACHABLE_LIBRARY`,
+     1 `APPROVED_PROVIDER_BOUNDARY`; no candidate-approved expansion.
+   - `uv run python scripts/check-design-model-egress.py`: 38 Python modules,
+     4 Design Studio pages checked.
+   - `uv run python scripts/check-foreign-harness-egress.py`: exit 0.
+
+**Limits/ambiguities:** the model gate joins reviewed reachability artifacts; its
+nine escape labels are not nine independently demonstrated M1 runtime bypasses.
+#56's older body describes event handlers/Evolve as unreachable while the current
+gate labels them reachable. Assume neither proves shipped scope: require a
+current entry-point/configuration trace before migration. Canvas book-maker and
+RSI are downstream unless an M1 caller is demonstrated. Unknown owner/status or
+scope remains UNRESOLVED, not permission to relabel debt. A green curated census
+is not proof that all possible external effects are covered.
 
 ## Slice plan (dependency order)
 
-### Slice 1 — `epic-15-eval-judge-egress-regression` (P0, owner #56, re-discharges #1088)
+### 1. `epic-15-eval-judge-egress-regression` — P0
 
-Close the one *shipped-route* raw model escape this lane proved live at this head.
+**Depends on:** existing #55/#1079 composition; no new slice prerequisite.
+**Owner alignment:** #56/#1088; preserve #2470 scoring authorization.
 
-Evidence: `packages/hive-conductor/backend/main.py:494` mounts
-`POST /v1/eval-judge/{run_id}` → `routes/eval_judge.py:318` calls
-`services.eval_judge.score_run(...)` **without** `llm_call=` →
-`services/eval_judge.py:331-333` imports `graph_runner._build_llm_call` (aliased at
-`graph_runner.py:33` from `legacy_dag_node._build_llm_call`, defined at
-`legacy_dag_node.py:652`) → `_httpx_llm` posts to
-`{base}/chat/completions` with a bearer read from `LITELLM_API_KEY`
-(`legacy_dag_node.py:690`; the ledger row records it one line stale at `:689`,
-`MODEL_EFFECT`/`MIGRATE_TO_GOVERNED_INVOCATION`).
-Unlike `legacy_dag_node.py:575`'s governed branch and `graph_runner.execute_dag`'s
-documented fallback, the eval-judge call never constructs a canonical Invocation. Only
-tests inject `llm_call=` (`tests/test_eval_judge_scoring_authorization.py`), and no
-eval-judge test references Invocation/governed egress. `services/evolution_graph.py:250-257`
-already carries the pattern to copy: `_model_call_context` raises
-`"governed Evolve model work requires a canonical NodeContext"` instead of falling back,
-and `tests/test_evolution_service.py:13` records that contract ("no canonical model
-authority fails closed, without raw fallback").
+**Scope:** first reproduce the source-traced default eval-judge branch through the
+mounted POST path. Route scoring through Container-selected governed model egress,
+or refuse before transport if canonical authority cannot be established. Preserve
+verdict idempotency and scoring authorization; never revive the raw builder as a
+configuration/restart fallback.
 
-Scope:
-- Route the shipped eval-judge scoring call through the canonical governed model
-  egress (Container-selected Provider/Binding/Invocation), or fail closed — never
-  silently fall back to the raw builder.
-- Add the live-route guard #1088 asked for: a test on the real `POST /v1/eval-judge/…`
-  path that fails if the raw HTTP builder is entered.
-- Do not build a second egress seam, adapter authority, or scoring authorizer; M2 #2470
-  owns authorization to initiate scoring and is already closed.
+**Acceptance:**
+- Authorized terminal-Run POST either creates a properly scoped Invocation with
+  principal and applicable Run/NodeRun/Attempt provenance, or fails closed with
+  zero physical dispatch; missing/wrong-scope/revoked Binding refuses.
+- A real-route regression test forbids legacy builder entry, is shown failing
+  against the pre-fix behavior and passing after repair, and fakes only the far
+  provider. Do not replace `score_run` or inject the caller being tested.
+- Existing scoring authorization/idempotency tests pass; failure/timeout cannot
+  yield a successful score. Both effect gates remain honest; any surviving legacy
+  row is assessed across **all** its consumers before retirement is proposed.
 
-Acceptance criteria:
-- [ ] eval-judge scoring produces a canonical Invocation correlated to
-      Workspace/Project/principal + Run/NodeRun/Attempt, or refuses.
-- [ ] New test fails when `legacy_dag_node._build_llm_call` is reachable from that route
-      (shown failing against the current head, then passing).
-- [ ] `check_direct_effects.py` and `check-model-egress.py` stay green; the legacy
-      builder row is retired or truthfully re-dispositioned with current-code evidence.
+### 2. `epic-15-reachable-egress-migration` — P0
 
-### Slice 2 — `epic-15-reachable-egress-migration` (P0, owner #56)
+**Depends on:** slice 1 (established repair pattern).
+**Owner alignment:** #56, coordinating Builders with #1068/#49.
 
-Burn down the remaining gate-classified reachable escapes that are genuinely M1-shipped.
+**Scope:** trace the baseline's nine gate-labelled modules, including other legacy
+builder consumers, from shipped entry points and supported configurations. Audit
+`maistro.events.handlers`, Evolve's `providers.openai_compatible`, bootstrap
+`builders.responses_callable`/`model_selector`, Canvas `mcp.character`/`mcp.story`,
+and RSI `free_router`/`gateway`. Migrate or retire demonstrated M1 bypasses only;
+record evidence-backed downstream/diagnostic exclusions rather than wiring
+unreachable libraries into product execution. Non-model handler siblings belong
+to slice 4, avoiding overlapping ownership.
 
-Scope:
-- Migrate `maistro.events.handlers::conductor_chat_action` (`:121/:126`) onto canonical
-  model egress, together with its unledgered siblings in the same file:
-  `webhook_action` (`:58`, raw `client.request` at `:85`),
-  `coinswarm_action` (`:134`, `svc.post`/`client.post` at `:150/:153`),
-  `ha_action` (`:157`, `:179/:182`) and `ntfy_action` (`:186`, `:219`) — none of which
-  the ledger carries (see slice 4).
-- Decide M1 vs. downstream for `maistro_rsi.free_router:91` and `maistro_rsi.gateway:96`
-  with fresh reachability. #56's body already says RSI egress belongs to its downstream
-  convergence milestone "unless fresh reachability proves it is already an M1-shipped
-  path", yet both rows are owned `#56` — the ledger and the contract disagree.
-- Disposition the two bootstrap modules through one reviewed decision:
-  `builders/responses_callable.py:543` (coordination with closed #1068/#49 — no second
-  Builders execution architecture) and `builders/model_selector.py:183/:228` (governed
-  supported CLI vs. intentional non-product operator diagnostic; the ledger rationale
-  already claims the latter).
-- Preserve router/fallback/model-selection semantics; ship a real Container-path
-  integration test per closed #1083 for each migration, not class-level fixtures.
+**Acceptance:**
+- Every module has entry point → physical call → authority evidence and an explicit
+  M1/downstream/non-product decision; zero reachable **in-scope** raw model escapes
+  remain, without pretending the entire inventory must be empty.
+- Each migration has a real Container-path integration test plus missing/revoked
+  Binding and failed-provider cases. No local registry/effect-context fallback.
+- Pin versus alias, known/unknown and available/unavailable selection, retries,
+  streaming and usage attribution preserve documented router semantics. Unknown
+  Binding pins refuse; request aliases are not silently reinterpreted as pins.
 
-Acceptance criteria:
-- [ ] `check-model-egress.py` reports zero REACHABLE_ESCAPE entries that are M1-shipped,
-      with each survivor explicitly owned/approved/dispositioned.
-- [ ] No migration introduces a local Provider registry, Binding store, Invocation
-      service, or model gateway.
-- [ ] Router/fallback parity tests exist, or behaviour is centralized in the canonical
-      router and documented.
+### 3. `epic-15-egress-ledger-dispositions` — P1
 
-### Slice 3 — `epic-15-egress-ledger-dispositions` (P1, owner #56)
+**Depends on:** slices 1–2.
+**Owner alignment:** #56; ledger ownership review separate from implementation.
 
-Make the two ledgers say something true and actionable at the closeout head.
+**Scope:** produce a module/site → disposition → owner → current-code/test evidence
+matrix for both existing ledgers. Reconcile approved Provider boundaries,
+unreachable libraries, downstream code, retired callers and migrated callers.
+Check owner references rather than assuming old closed issue numbers remain
+active migration assignments. Preserve #1195's narrow retained PM-polling debt.
+Request any required ledger maintenance through its authorized owner; this slice
+is not permission for an ordinary worker to edit `quality/*.json`.
 
-Scope:
-- Reconcile all 16 `quality/model-egress.json` modules under #56's disposition rule:
-  reachable migrated / approved Provider boundary / unreachable non-product /
-  downstream-owned / pruned false positive. The six `UNREACHABLE_LIBRARY` rows are
-  annotated by the gate itself as `maistro_rsi.autorun [reviewed CONNECT -- RSI autorun]`
-  plus five `reviewed RETIRE -- Agent Conductor services`
-  (`services.canonical_corpus`, `eval_bootstrap`, `skill_optimizer`, `ui_auto_climb`,
-  `ui_hill_climber`) — confirm each against current entry points rather than trusting
-  the annotation.
-- Fix the ownership bookkeeping found by this lane: 7 rows still `MIGRATE…` owned by
-  **#59, which closed 2026-10-24** (Canvas `mcp/character.py`, `mcp/story.py`,
-  `mcp/image_provider.py`) — re-point to a live owner (open #735, Canvas generation jobs
-  onto canonical Run/NodeRun/Attempt, is the candidate this lane found; final assignment
-  is the owner's call) with the retained-deferral rationale spelled out, exactly as
-  #1195's 10 `PM_POLLING_EFFECT` rows already do; normalize owner tokens `56` → `#56` so
-  a gate can resolve them; and resolve the internal contradiction where
-  `llm_gateway.py::_dispatch_adapter_model_chat` is `MIGRATE_TO_GOVERNED_INVOCATION`
-  while its siblings in the same approved Provider module are
-  `INTENTIONAL_LIBRARY/INFRASTRUCTURE`. `image_gateway.py::execute_image_generation`
-  is likewise owned by closed `#286`.
-- Do not edit any `quality/*.json` grant/authorization file; ledger edits here are
-  dispositions, and must follow the documented two-merge ratchet process.
+**Acceptance:**
+- All 16 model modules and 49 direct-effect baseline sites are accounted for,
+  including any disappeared sites and sites exposed by subsequent scanner work;
+  zero unowned reachable bypasses. Unresolved ownership blocks certification.
+- The matrix distinguishes retained debt from completed migration and includes
+  proof for exclusions. Approved physical Provider code is below Binding/Invocation,
+  never an alternate product entry point.
+- Both gates pass using a resolved trusted comparison base after authorized
+  maintenance, with no new debt hidden by relabelling or candidate grants.
 
-Acceptance criteria:
-- [ ] Every surviving row in both ledgers has an explicit, current owner and rationale;
-      zero rows name a closed issue as if it could still act (this includes the 7 Canvas
-      `MIGRATE…` rows and `image_gateway.py`'s `#286` row).
-- [ ] Both check scripts green at the same head, with the reachable count strictly lower
-      than this baseline of 9 and no candidate-approved expansion.
-- [ ] A short table of module → disposition → evidence is recorded on #56.
+### 4. `epic-15-direct-effect-scanner-coverage` — P1
 
-### Slice 4 — `epic-15-direct-effect-scanner-coverage` (P1, owner #15/#56)
+**Depends on:** slice 3 (initial scope/disposition matrix).
+**Owner alignment:** #15/#56, existing direct-effect scanner owner.
 
-Extend the *existing* two-way AST ratchet instead of adding a competing scanner.
+**Scope:** check four concrete raw-effect families not generically covered by the
+curated model/PM detector: `agents/strategies/tool_http.py:24` dynamic tool POST;
+`integrations/home_assistant.py:83` service POST; `events/handlers.py:82–85`,
+`:150–153`, `:179–182`, `:219` service-client/raw HTTP actions; and
+`tools/git/github.py:25–36`, `:55` subprocess `gh pr create`. Paths are relative
+to `packages/maistro-core/src/maistro/`. These are source candidates, not asserted
+shipped violations. Prove reachability and distinguish read-only, mutating,
+idempotent and irreversible behavior. Extend the existing scanner where warranted;
+coordinate discovered migrations and authorized ledger maintenance, then update
+slice 3's matrix. Do not create another inventory or grant path.
 
-Scope (all four re-confirmed present at this head and absent from
-`quality/direct-effect-call-sites.json`):
-- `packages/maistro-core/src/maistro/agents/strategies/tool_http.py:24` —
-  `HTTPToolExecutor.call` posts to a dynamic tool URL; constructed at
-  `agents/wiring.py:118`, no non-test `.call` consumer found.
-- `packages/maistro-core/src/maistro/integrations/home_assistant.py:83` —
-  `call_service` POST; no non-test consumer found.
-- `packages/maistro-core/src/maistro/events/handlers.py` — `webhook_action:85`,
-  `coinswarm_action:150/:153`, `ha_action:179/:182`, `ntfy_action:219`: trigger side
-  effects each with a raw `httpx` fallback when no service client is configured; only
-  `conductor_chat_action` (`:121/:126`) is ledgered.
-- `packages/maistro-core/src/maistro/tools/git/github.py:25 _run_gh` — subprocess
-  `gh`, including the **mutating** `gh pr create` at `:55` alongside read-only
-  `pr view` (`:117`) / `issue list` (`:152`).
+**Acceptance:**
+- Each family has a supported-consumer trace or explicit evidence of non-product
+  reachability; each retained reachable effect is governed or explicitly owned.
+- Scanner tests demonstrate an unowned product effect fails and an approved
+  Provider implementation remains correctly classified; use synthetic fixtures,
+  not real external mutations. Prior-authorization requirements stay intact.
+- One scanner/ledger remains; negative tests prevent hiding calls behind dynamic
+  URLs, service clients or subprocess helpers within the reviewed semantic scope.
 
-Produce a consumer/call-graph reachability proof from real entry points per family,
-classify read-only / mutating / idempotent / irreversible, then migrate or retire any
-genuinely reachable unsafe call and extend `scripts/check_direct_effects.py` coverage
-through its established ratchet process.
+### 5. `epic-15-identity-and-p011-evidence` — P0
 
-Acceptance criteria:
-- [ ] Each of the four families is ledgered with a disposition+owner, or documented as
-      proven unreachable.
-- [ ] A synthetic unowned reachable effect site makes `check_direct_effects.py` fail
-      (demonstrated, not asserted).
-- [ ] One effect scanner remains: no second inventory, ledger, or authority added.
+**Depends on:** slice 1; may run alongside slices 2–4.
+**Owner alignment:** #55/#58/#328/#1133/#1194/#1196/#718.
 
-### Slice 5 — `epic-15-identity-and-p011-evidence` (P1, owner #15)
+**Scope:** verify landed identity, credential, prompt and accounting behavior, then
+repair only demonstrated failures on their existing seams. Start with core suites:
+`tests/test_container_quota_admission.py`, `tests/quota/test_invocation_quota_boundary.py`,
+`tests/quota/test_pg_invocation_quota_boundary.py`, `tests/quota/test_durable_quota_contract.py`,
+`tests/capabilities/test_effect_replica_conformance.py`,
+`tests/capabilities/test_credential_routing.py`, and
+`tests/persistence/test_prompt_store_conformance.py` under `packages/maistro-core/`.
+Class-level tests supplement, not replace, shipped Container/route evidence.
 
-Discharge the epic's durability/identity/accounting boxes at one exact head.
+**Acceptance:**
+- At one named SHA, demonstrate selected SQLite/PostgreSQL stores, DB-enforced
+  logical effect identity across independent replicas/restart, durable approval
+  consumption, and no fallback to a process-private authority. Separate handler
+  delivery receipts remain correct.
+- P0.11 prevents over-quota physical transport and records/reconciles ordinary
+  provider spend on that Invocation, including concurrency/replay, unknown-bound
+  refusal, unknown-outcome holds, missing usage and reconciliation outage/drift.
+  Alternative strategies cannot bypass admission or recording.
+- #58: actual provider outcomes select/rotate only Binding-authorized credentials;
+  429/402 cooldown, 401/403 blocking, transient failures, exhaustion and later
+  Attempts retain truthful evidence. Invocation/events contain no secret values.
+- #328: real PostgreSQL independent-connection same-name/different-name writers,
+  rollback, first production label, uniqueness and identical-content retry prove
+  the accepted schema/transaction contract. Skipped PostgreSQL tests do not count.
+- A shipped Canvas `image.generate` proof joins non-default Workspace/Project,
+  principal, Binding, Provider, Invocation and applicable Run/NodeRun/Attempt;
+  mismatched scope refuses. Reconstructed compatibility adapters cannot regain
+  raw provider authority. Database service prerequisites/results are explicit.
 
-Scope:
-- Re-run the named P0.11 suites — all present on this tree:
-  `packages/maistro-core/tests/test_container_quota_admission.py`,
-  `packages/maistro-core/tests/quota/test_invocation_quota_boundary.py`,
-  `packages/maistro-core/tests/quota/test_pg_invocation_quota_boundary.py` (the PG one
-  needs the compose Postgres) — and record commands + results with the SHA.
-- Verify #1133/#1194 effect identity and idempotency survive supported restart/replica
-  races through DB-enforced identity, not process-local locks or test-only fixtures.
-- Verify the #55 2026-11-22 epic-closure note with the *current* code: a real Canvas
-  `image.generate` Run → authorized Binding → Attempt → Invocation with non-default
-  scope, storage/restart, and a negative mismatched-scope test (#2464 is closed; the
-  proof must be re-executed, not cited). Audit the surviving
-  `project_id="default"` construction sites this lane found —
-  `adapters/llm_http.py:99,112`, `services/capabilities_wiring.py:111`,
-  `routes/credentials.py:300`, `routes/harness.py:78`,
-  `maistro/container.py:3409,3422` — and justify or correct each.
-  Related: `image_gateway.py::execute_image_generation` is ledgered `INTENTIONAL…`
-  owner `#286`; confirm that owner is still the right live escalation.
-- Confirm compatibility/adapters cannot regain effect authority after
-  restart/fallback (`llm_http.py` and `adapters/maistro_core.py:169` already compose
-  through `build_model_chat_client`; prove the negative case).
+### 6. `epic-15-issue-56-certification` — P0
 
-Acceptance criteria:
-- [ ] Exact-head commands and outputs recorded; over-quota physical dispatch prevented
-      and usage recorded on the same Invocation, with no alternate route bypassing
-      either half.
-- [ ] Canvas image correlation proof passes with non-default Workspace/Project and the
-      mismatched-scope negative case fails closed.
-- [ ] Restart/replica identity test evidence cites DB-enforced constraints.
+**Depends on:** slices 1–5.
+**Owner alignment:** #56 RECERT; #1613 harness evidence.
 
-### Slice 6 — `epic-15-issue-56-certification` (P0, owner #56; starts after slices 1–3)
+**Scope:** replay #56's written audit contract on the resulting exact head, rather
+than rebuilding closed child work. Cover chat/voice/Agent/conductor, DAG/tool,
+Canvas, Evolve, evaluators/control plane, Builders and foreign harnesses, with
+explicit scope decisions for non-M1 callers. Near-side composition must be real;
+only far-side model/harness transport may be faked.
 
-Run the Wave-1 RECERT the issue actually asks for: verification, not reimplementation.
+**Acceptance:**
+- Every #56 box maps to executed exact-head evidence: actual Container registry,
+  router, Binding bootstrap, scoped Invocation, physical metadata/usage, selection
+  parity, failure/timeout/cancel/retry truthfulness and prevention gates.
+- Foreign harness dispatch/resume checks current Binding/provider identity,
+  same-parent Run correlation, restart recovery and truthful failed terminal state;
+  foreign session handles never become execution or authorization authority.
+- No reachable in-scope raw model escape survives. Unit-only registries, source
+  probes, abstaining tests, skipped backends and old closure comments cannot pass.
+  Produce an owner-reviewable certification packet or precise reproducible gaps;
+  workers do not close/reopen issues or mutate GitHub.
 
-Scope:
-- Replay #56's written audit contract at a head at or after `develop@f4579ae07bbf`
-  (this decomposition's base already qualifies), producing closeout evidence that
-  cites the exact SHA plus a reproducible test or proof per acceptance box — the #1199
-  precedent says a lane verdict or an AC count does not close an issue.
-- Explicitly test #56's own closing invariant: **zero reachable in-scope raw model
-  escapes outside the canonical Provider/Binding/Invocation boundary**; the inventory
-  need not be literally empty because approved Provider code and truthful
-  unreachable/downstream rows may remain.
-- Slice 1's guard is the blocking item: #1088 was certified closed on 2026-12-03 while
-  this lane reproduced a live reachable raw route on 2026-12-11. If the contract cannot
-  be satisfied at head, the honest outcome is reopening #1088/#56 with the cited
-  evidence, not a downward reinterpretation of the gate.
+### 7. `epic-15-epic-acceptance-closeout` — P0
 
-Acceptance criteria:
-- [ ] Every #56 acceptance box has exact-head evidence, including the timeout/retry
-      truthfulness box (a failed physical model effect cannot yield a success-shaped
-      Invocation/Attempt/product result).
-- [ ] Closeout proof executes real shipped composition; test-only registry/Binding
-      construction, importability probes, and abstaining integration tests are rejected.
-- [ ] #56 closes, or a reopen note names the unmet contract with reproduction steps.
+**Depends on:** slices 1–6.
+**Owner alignment:** #15; M2 #57/#59/#60/#66 attachability review only.
 
-### Slice 7 — `epic-15-epic-acceptance-closeout` (P0, owner #15; starts after 1–6)
+**Scope:** consolidate one-head evidence for all eight epic boxes and every direct
+child, including #58/#328. Demonstrate that M2 hardened the established effect
+seam without a second execution/security migration. Record #1195's narrowly
+retained debt and explicit owner rationale; do not implement deferred PM migration.
 
-Epic verification pass and M2 same-seam attachability.
+**Acceptance:**
+- Complete the following coverage matrix with commands/results, code/test paths,
+  exact SHA and non-skipped backend evidence; any missing proof remains UNVERIFIED.
+- Shipped behavior, not merged titles or an empty known-gaps list, discharges each
+  box. Zero unowned reachable effects, no alternate restart/fallback authority.
+- Deliver a review packet and remaining owner decisions. Epic closure, backlog
+  seeding, merge and release approval remain supervisor/owner actions.
 
-Scope:
-- Walk #15's 8 acceptance boxes and its closure rule ("implemented + tested + not
-  consumed by a shipped path is incomplete") on one exact head; the merged/closed
-  titles of #55/#58/#328/#1079–#1089/#2464 are not evidence by themselves.
-- Confirm the last box from landed state rather than intent: #57/#59/#60/#66 all closed
-  (2026-10-24 → 2026-12-01) and hardened this same seam; #60's approvals path and #57's
-  tool path must not have created a parallel Invocation architecture
-  (`GovernedInvocationExecutionService.invoke` and
-  `HarnessSessionManager.send_invocation` remain the only `CANONICAL_INVOCATION` rows).
-- Record the retained Jira/Airtable deferral as explicitly owned migration debt under
-  #1195's rationale, and state plainly that it is not a general exception.
-- Empty KNOWN-GAPS lists, skipped backends, and unmerged PRs are not closure evidence.
-
-Acceptance criteria:
-- [ ] All 8 #15 boxes dischargeable with exact-head commands and outputs; #15 then
-      closeable.
-- [ ] Direct-effect inventory shows zero unowned reachable bypasses, including PM
-      polling dispositioned through #1195.
-- [ ] A written statement that M2 work attached to this seam without a second
-      architecture, with the code references that prove it.
-
-## Explicitly out of scope
-
-- Security enforcement beyond establishing the canonical seam (M2, under #17) —
-  #57/#59/#60/#66 are already closed; nothing here reopens their scope.
-- The Jira/Airtable migration itself: #1195's 2026-09-30 owner deferral stands; this
-  plan only requires the disposition to stay explicit and owned.
-- #1867 background Evolution authority — separate, not an M1 tag blocker.
-- Any new scheduler, Goal store, event authority, authorization path, or second effect
-  ledger/scanner.
-
-## Reconciliation vs. revision 1 (PR #2584)
-
-| Revision-1 slice | Status now | Action |
+| #15 acceptance criterion | Owning slices | Required closeout evidence |
 |---|---|---|
-| 1 `epic-15-d1-effect-path-adoption` (close #55) | #55 certified closed 2026-12-03 | dropped |
-| 2 `epic-15-d2-hive-agent-egress` (#1084) | #1084 closed 2026-11-30; `adapters/llm_http.py`, `adapters/maistro_core.py:169`, `maistro/agents/conductor.py:255` compose through `build_model_chat_client`, and `services.chat_completion` holds no `MODEL_EFFECT` rows | dropped as done |
-| 3 `epic-15-d2-evaluator-probe-egress` (#1088) | #1088 *closed 2026-12-03*, but its named live route is still raw here | **kept and sharpened as slice 1** |
-| 4 direct-effect ledger closeout | 49 rows still all dispositioned; orphan-owner and coverage defects found | split into slices 3 + 4 |
-| 5 model-egress ledger closeout | metric v2 landed via #1089 (16 modules, false positive pruned) | slice 3, refreshed |
-| 6 seam closeout verification | #56 still open with an explicit RECERT contract | split into slices 5 + 6 + 7 |
+| 1. Real shipped canonical composition | 1, 2, 5, 6 | Mounted routes/Container dispatch using selected authority. |
+| 2. Distinct connected capability/provider/binding/invocation/credential identities | 5, 6 | Same-effect joins and scoped credential selection, secrets excluded. |
+| 3. All in-scope effects governed or retired, narrow PM exception | 1–4, 6 | Per-caller physical evidence and explicit #1195 retained disposition. |
+| 4. Zero unowned reachable inventory bypasses | 3, 4 | Evidence matrix plus honest two-way census. |
+| 5. Durable restart/replica identity | 5 | Independent durable replicas and DB-enforced identity. |
+| 6. P0.11 admission plus usage on same Invocation | 5 | Exhaustion, concurrent admission, replay and usage/error observations. |
+| 7. CI rejects new raw product callers | 4, 6 | Synthetic negative scanner tests and trusted-base gates. |
+| 8. M2 strengthens same seam | 7 | Code/runtime joins for tools, scope, approvals and policy, no second authority. |
 
-Two facts revision 1 could not have stated, now verified here and recorded so nobody
-re-inherits them: (a) it named `adapters.llm_http` / `services.chat_completion` /
-`adapters.maistro_core` / `maistro.agents.conductor` as pending Phase-1 retirement — that
-migration has landed, and none of them carries a `MODEL_EFFECT` row anymore
-(`services.chat_completion`'s 4 rows are all `PM_POLLING_EFFECT` under #1195); (b) it
-treated `quality/model-egress.json` as a plain frozen source ratchet — #1089 is closed and
-the file is `metric_definition_version: 2`, so the gate now reports per-caller
-reachability classes, which is what makes slices 2/3 mechanically checkable.
+## Deliverable validation and non-goals
+
+The paired JSON is an ordered seed list of these same seven slugs/titles/priorities,
+not a new backlog authority. This lane changes planning documents only, plus the
+mandatory attempt retrospective. It adds no tests, so no suite-inventory delta is
+needed. Schema/parity checks, documentation links and relevant existing gates/tests
+validate the **plan**, not the future epic implementation.
+
+Excluded: reimplementing closed stores/credential pools/prompt managers; general
+M2 hardening; downstream RSI/Canvas convergence without demonstrated M1 scope;
+#1867 background Evolution authority; Jira/Airtable migration; new schedulers,
+execution/security stores, event authorities or scanners. All product acceptance
+remains unproven until the slices execute their stated evidence contracts.
