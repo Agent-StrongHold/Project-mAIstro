@@ -1,30 +1,21 @@
+# ATTEMPT RETRO — lane L107 (epic #107 decomposition, M4-J)
+
 ## What I tried
-- Froze scope to #107 and its existing two planning documents at starting head a7ab92afbc; initial `git log --oneline -20`, `git diff --stat`, and `git status --short` showed a clean, committed prior plan.
-- Read repository instructions, the supplied dispatch's #107 body/comments/empty sub-issues, #18/#76 evidence, PR #1744 merge metadata, and prior result a750b30c. No GitHub calls or mutations.
-- Read accepted ADR-093, ADR-054, ADR-083026-e602; inspected eval_workspace model/digest/store/service/pool, CLI, and adjacent lifecycle/fork/conformance tests.
-- Updated `docs/planning/epic-107-slices.md`: refreshed snapshot, corrected stale-fence acceptance, added ADR-054 gate, durable snapshot locators, production reachability, consistent dependencies and epic coverage.
-- Updated `docs/planning/epic-107-slices.json`: preserved six slugs/priorities and shortened titles. No product/test/backlog/ledger edits.
-- Ran `uv sync --locked --extra dev`, targeted pytest, fake conformance, sandbox status, ruff check/format-check, backlog consistency, inline JSON/Markdown/diff assertions and `git diff --check`.
-- Retained this mandatory retrospective despite the user's two-doc-only instruction (higher-priority worker requirement); documented the exception in the plan.
+- Diagnosed the inherited state first: HEAD was the prior lane's two decomposition commits (`a7ab92afbc`, `6110664a60`) plus an **in-flight, unresolved `git merge` of develop tip `358e845776`** (PR #2756, supervisor-seeded slice plans for epics 2703/2704/789/905/909/911/942/945) with one conflict: `ATTEMPT-RETRO.md` (AA — this lane's retro vs lane L905's retro that reached develop via its own commit). This matches the dispatch's "recovery budget exhausted / develop sync conflict" block.
+- Resolved the conflict in place per instructions: kept this lane's L107 retro (L905's remains in develop history, `git show 358e845776:ATTEMPT-RETRO.md`); wrote the file with the editor tool, no forbidden git commands; committed merge `0619f9e7b3`.
+- Independently re-validated the deliverables instead of trusting prior claims: JSON schema assertions (6 items, exact `{slug,title,p}`, P0–P3, unique kebab slugs, md parity), full md read, code-anchor spot checks, targeted pytest, backlog/doc-link gates, whitespace check, and diff-scope proof.
 
 ## What worked
-- Salvaged existing planning commit rather than restarting. Local dispatch evidence avoided the prior GitHub API-rate-limit blocker.
-- `uv run pytest packages/maistro-core/tests/eval_workspace -x -q -rs`: 69 passed, 1 skipped; adjacent tests cover record semantics and fake-backend faults.
-- `uv run maistro eval-workspace conformance --allow-fake`: passed and explicitly SHAPE ONLY; environment pause/resume unsupported, not disguised as production proof.
-- `uv run ruff check .`: passed with existing invalid-noqa warnings; `uv run ruff format --check .`: 7929 files already formatted.
-- `uv run python scripts/check-backlog-consistency.py`: OK (167 items).
-- Inline `uv run python` assertions: six items, exact keys, unique kebab slugs, short titles, priorities, Markdown parity and scope/acceptance passed.
-- Verified merge base 47fe63e702: diff is two planning docs plus this required retrospective. No tests added, so no inventory delta required.
+- Merge commit `0619f9e7b3`; tree clean; `git diff --stat 358e845776 HEAD` = exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-107-slices.{md,json}`. Merge changed nothing under `packages/`, `scripts/`, `quality/`.
+- JSON contract validated: 6 slices, keys exactly {slug,title,p}, priorities P0×5+P1, unique kebab slugs; every slug present in the md; S1→S6 dependency table present.
+- Anchors verified live: `store.py:70` (only in-memory store), `service.py:139` claim, `:211` restore, `:273` `del label`, `:372` fork AVAILABLE; `pool.py:34` claim; `digest.py:108` mutable `"image": image`; `model.py:71/116` caller-declared hash / mutable `EvalWorkspace`; `_eval_workspace.py:492` restart check writes fixed `START_STATE`; `cli/__init__.py:67` command; durable-store precedents (`scheduling/pg_store.py`, `personas/{sqlite,pg}_store.py`, `memory/working/{sqlite,pg}_store.py`) all exist.
+- Fresh re-runs: `pytest packages/maistro-core/tests/eval_workspace -x -q` → **69 passed, 1 skipped** (matches plan); `check-backlog-consistency.py` → OK (167 items); `check-doc-links.py` → 0 broken (3977 files); `git diff --check` clean.
 
 ## What didn't
-- Prior result records provider failure: "Function call is missing a thought_signature in functionCall parts." Its checks list is empty; earlier verification claims were not trusted.
-- No `check-*.log` files exist in this job directory; ran validation locally instead.
-- Sandbox status: "No sandbox backend is available." Bubblewrap reports "Resource temporarily unavailable"; runsc absent; KVM inaccessible. Real-backend epic acceptance remains UNVERIFIED.
-- Initial inline scope assertion raised "AssertionError" because direct comparison with dispatch develop base included other lanes' docs. Corrected to the verified merge-base comparison, which passed; no unrelated files changed.
-- Source inspection shows CLI restart writes a fixed START_STATE in the same process, and no retained production evaluation consumer calls this service. The plan now requires real process restart and production-path proof.
+- No `check-*.log` files exist in the job dir (driver ran none); all validation was executed locally.
+- Real-backend epic acceptance remains UNVERIFIED by design: `sandbox status` has no backend here and Slice 6 explicitly requires the actual supported backend — a plan prerequisite recorded in the md, not a decomposition blocker.
 
 ## What might work next
-- Supervisor validates/seeds the six JSON slices; owner reviews the plan. This handoff is not epic acceptance, integration approval or issue closure.
-- Start S1 by consuming M2 backend/conformance disposition and obtaining ADR-054 compatibility or an accepted amendment before retained environments/warm pools.
-- Implement S2/S3 before S4, then S5 and S6. Prove canonical ownership, durable artifact recovery and stale-fence rejection without another execution authority.
-- Execute S6 on the actual supported production backend with durable storage, real identities, failure/cleanup evidence and measured costs; do not count fake runs or skips.
+- Supervisor validates `docs/planning/epic-107-slices.json` and seeds the six slices into the backlog; owner reviews. This handoff is not epic acceptance, integration approval, or issue closure.
+- Slice 1 starts by consuming M2 #76/#80 disposition and obtaining ADR-054 compatibility or an accepted amendment before retained environments/warm pools.
+- Implement S2/S3 before S4, then S5, then S6 on the real backend with measured costs; never count fake runs or skips as proof.
