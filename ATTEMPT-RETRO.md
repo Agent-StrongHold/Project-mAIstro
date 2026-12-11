@@ -1,48 +1,46 @@
-# ATTEMPT-RETRO — lane L940, issue #940 epic decomposition (job 4460d02b)
-
 ## What I tried
-- Read `dispatch-context.json` (73 sources) for #940 body, children #955/#956/#957, parent #937, timeline, 16 comments.
-- Found the lane deliverable **already existed and was merged**: PR #2585 → `c79324b04c` added
-  `docs/planning/epic-940-slices.{md,json}`. Prior two attempts died on provider 429/404 before writing anything.
-- Chose to re-verify that plan against baseline `47fe63e702` instead of re-emitting it, then rewrote both docs.
-- Executed: `uv sync --locked --extra dev`; `uv run pytest packages/maistro-ext-sdk/tests -q`; the six core M9-C
-  suites (`test_compat/test_cli_compat/test_resolution/test_lock_reinstall/test_cli_lock/test_preflight`);
-  `uv run python scripts/check-extension-imports.py`; `uv run python scripts/extension_lifecycle_proof.py --out /tmp/lp-940`;
-  `uv run python scripts/check-doc-links.py`.
-- Grepped every claimed call site to test reachability from production code (`resolve_lock`, `materialize_lock`,
-  `negotiate`, `run_preflight`, `evaluate_compatibility`).
-- Wrote a citation checker that resolves each `file:line` in the md against the tree and asserts a non-blank line.
+- Preserved the clean starting head `1d43ee233c`; inspected `git log --oneline -20`, diff, prior
+  retrospective, supplied result, and captured dispatch evidence. No GitHub calls or mutations.
+- Frozen scope: #940, captured #937/#955/#956/#957, `docs/planning/epic-940-slices.{md,json}`,
+  and this required retrospective. Reused the existing seven slices rather than implementing the epic.
+- Read repository instructions and ADR-100526-9c55, ADR-073126-c4e1, ADR-105, ADR-082826-d9f5.
+- Read production compatibility/install/upgrade seams and adjacent tests; scanned resolver/preflight
+  call sites to distinguish passing pure models from reachable lifecycle behavior.
+- Edited the two planning docs: explicit grammar profiles, verified-manifest negotiation, dependency
+  authorization fences, update handling, migration reporting, behavior mutations, acceptance mapping.
+- Ran `uv sync --locked --extra dev`; SDK tests, six core M9-C suites, import-gate tests, ruff check
+  and format check, import gate, lifecycle proof, doc links, JSON/Markdown structural assertions.
 
 ## What worked
-- Reachability greps, not test counts, were the decisive evidence: `resolve_lock`/`materialize_lock` have **zero**
-  production callers (only `extensions/__init__.py:456-457` re-exports and `_vulture_whitelist.py:81`), and
-  `grep -n extension packages/maistro-core/src/maistro/cli/_upgrade.py` returns nothing — so the epic's headline
-  bullets are unmet even though every unit suite is green.
-- Discovered a second, weaker compatibility authority actually wired into install: `compatibility.py:94-115` via
-  `service.py:457/808/1323`, whose range grammar is only exact/`^X.Y.Z`/`*` (`compatibility.py:25-45`). That is a
-  #937 "no parallel authorities" violation and became slice 2.
-- Reproduced the merged plan's numbers exactly: ext-sdk **147 passed**, core M9-C **192 passed**,
-  lifecycle proof **PROVED: 13/13 stages, 62/62 checks**, import gate `ok: 1 extension package(s)`, exit 0.
-- `lineage.json` stage names proved G5 mechanically: 13 stages, none matching resol|preflight|lock|compat|conflict|cycle.
-- Contract self-check passed: 7 JSON items with exactly `{slug,title,p}`, kebab slugs, md slice headings and
-  priorities identical in order; `check-doc-links.py` exit 0 (3973 md files, 0 broken links).
+- SDK: 147 passed; six core suites: 192 passed; `tests/test_check_extension_imports.py`: 45 passed.
+- Ruff check/format, import gate, and doc-link gate exited 0. Lifecycle proof: 13/13 stages,
+  62/62 checks, written to `/tmp/epic-940-0e233f32-proof`; no M9-C proof stages yet.
+- Source scans confirmed no production calls to `resolve_lock`/`materialize_lock`, no lock state in
+  service/store, and no extension phase in `_upgrade.py`. Preserved these as explicit unmet criteria.
+- Found existing negative gate tests at `tests/test_check_extension_imports.py:123/:393/:442`;
+  narrowed slice 6 to reuse them instead of duplicating coverage.
+- Seven JSON items satisfy exact keys, unique kebab slugs, permitted priorities, ordered Markdown
+  parity, and per-slice scope/acceptance/dependency sections. No product, test, ledger, or grant edits.
 
 ## What didn't
-- First pytest run reported `1 failed, 146 passed` —
-  `test_scaffold.py::TestGeneratedImportsStayPublic::test_scaffolded_tool_project_runs_harness_conformance`:
-  `ModuleNotFoundError: No module named 'maistro_ext_harness'`. This was my own env error (plain `uv run` synced
-  base deps only), not a regression; after `uv sync --locked --extra dev` it is 147 passed. Recorded as an env note
-  in the plan so slice runners don't chase it.
-- My first citation checker mis-resolved `extensions/__init__.py:456` to `maistro_ext_sdk/__init__.py` (filename
-  collision) and reported a false "OUT OF RANGE"; re-checked with explicit paths.
-- I initially cited `compatibility.py:94-118`; the file is 115 lines. Corrected to `:94-115`.
-- No `check-*.log` files existed in the job directory despite the prompt referencing them — nothing to reproduce there.
+- Previous supplied result ended with `"code":"insufficient_quota"`; earlier retries also hit API
+  rate limits. Reusing captured evidence and finishing a small committed docs change avoids that loop.
+- No `check-*.log` files were supplied; driver-check claims could not be inherited.
+- The inherited plan demanded grammar identity without behavior changes despite existing caret,
+  wildcard, bare-pin, and `!=` differences. Replaced this contradiction with explicit input profiles.
+- Its G6 assertion, "The import gate is only proven in its passing direction", was false: all 45
+  gate tests pass, including negative cases. Corrected the plan, not the already-working product.
+- An exploratory search reported `rg: scripts/tests: No such file or directory (os error 2)`;
+  corrected to the existing `tests/` directory. Two guessed ADR filenames returned `ENOENT`;
+  resolved actual filenames with bounded finds. One stale exact-text edit failed and was corrected.
+- Existing pytest deprecation and malformed-noqa warnings remain; no validation failures were masked.
 
 ## What might work next
-- Implement in the printed dependency order: 1 grammar → 2 compat authority → 3 install resolution+lock →
-  4 upgrade preflight → 5 proof stages → 7 convergence; slice 6 is independent and can land anytime.
-- Slice 3 should delete the `_vulture_whitelist.py:81` exemption in the same commit that gives `resolve_lock` a
-  real caller, so the reachability ratchet records the change rather than the workaround.
-- Slice 5 must show the new proof stages fail when inverted; a stage that only ever passes proves nothing.
-- Reviewer note: `ATTEMPT-RETRO.md` is committed alongside the two docs because the role prompt mandates it; the
-  lane's "only allowed diff is the two new docs" refers to product/docs scope, and no product code was touched.
+- Supervisor may seed the seven JSON slices for owner review; this is not epic acceptance or closure.
+- Implement grammar profiles first, then unified negotiation, governed install/update resolution and
+  locks, target-upgrade preflight, lifecycle proof stages, and convergence. Slice 6 is independent.
+- Remove the resolver exemption only with a real caller; do not edit quality ledgers in ordinary work.
+- Require tests at production seams and inventory-delta notes; mutate the behavior, not an assertion,
+  to demonstrate regression detection. Never let dependency selection authorize activation.
+- Scope reconciliation: this worker's higher-priority mandatory retrospective requires this third
+  file alongside the two planning docs. Their existing content was salvaged, not recreated as new files.

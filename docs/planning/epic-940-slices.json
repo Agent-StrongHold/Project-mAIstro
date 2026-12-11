@@ -1,5 +1,5 @@
 [
-  {"slug":"m9c-version-grammar-consolidation","title":"One version-range grammar behind compat, resolution, and preflight","p":"P2"},
+  {"slug":"m9c-version-grammar-consolidation","title":"Unify host version comparison with explicit public grammar profiles","p":"P2"},
   {"slug":"m9c-single-compat-authority","title":"Make the M9-C contract model the install path's only compatibility authority","p":"P1"},
   {"slug":"m9c-install-resolution-lock","title":"Resolve dependencies and persist reproducible lock state during install","p":"P1"},
   {"slug":"m9c-upgrade-preflight-wiring","title":"Gate maistro upgrade on installed-extension compatibility preflight","p":"P1"},
