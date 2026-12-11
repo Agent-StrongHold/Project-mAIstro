@@ -9,7 +9,20 @@
 
 ## Overview
 
-This epic decomposes into **8 research slices** (A–H), each corresponding to a candidate family from the research plan. Each slice is a **bounded research leaf** that must end in one of four dispositions: **GRADUATE**, **INCUBATE**, **REJECT**, or **WATCH**. Per the epic contract, no slice may become a second promotion authority — all candidates flow through `maistro.governance.promotion` (ADR-100126-a9c4).
+This epic decomposes into **7 research slices** (A–G). The epic lists eight candidate families; families *multi-objective optimization* and *archive/novelty methods* are delivered as one slice (E) because they meet at the same seam — evolve's tournament selection over the immutable archive — share the same dependency (Slice A), the same dependency posture (algorithmic only, no new libraries), the same priority (P1), and the same deciding question (how candidates are *selected*, not how they are *proposed*). No scope item or acceptance criterion is dropped by that merge; the family→slice mapping is:
+
+| Epic candidate family | Slice |
+|---|---|
+| Evolutionary Graph/prompt search | A |
+| Bayesian / black-box optimization | B |
+| Program / prompt synthesis | C |
+| Reinforcement learning / preference optimization from Run outcomes | D |
+| Multi-objective optimization (quality/cost/latency) | E |
+| Archive / novelty methods | E (merged — see Slice E) |
+| Search over tool / delegation policies | F |
+| Transfer of improvements across task families | G |
+
+Each slice is a **bounded research leaf** that must end in one of four dispositions: **GRADUATE**, **INCUBATE**, **REJECT**, or **WATCH**. Per the epic contract, no slice may become a second promotion authority — all candidates flow through `maistro.governance.promotion` (ADR-100126-a9c4).
 
 **Comparison dimensions** (required for every slice):
 1. **Improvement yield** — measurable delta vs. manual iteration baseline
@@ -134,30 +147,41 @@ This epic decomposes into **8 research slices** (A–H), each corresponding to a
 
 ---
 
-## Slice E: Multi-Objective Optimization (Quality / Cost / Latency)
+## Slice E: Multi-Objective, Archive, and Novelty Search
 
-**Priority:** P1 — Pareto vs. scalarized weights is a fundamental architectural question
+**Priority:** P1 — Pareto vs. scalarized weights is a fundamental architectural question, and archive/novelty methods are the other known escape from local optima on the same selection seam
+
+*Covers two epic candidate families: multi-objective optimization, and archive/novelty methods.*
 
 ### Scope
 - Current state: `FitnessTermWeights` scalarizes cost/latency into fixed weights; `CostAwareRouter` and `maistro.router` do multi-factor *selection* at inference, not multi-objective *search*
 - Implement **Pareto-front machinery** (non-dominated sorting, hypervolume, ε-indicator) for evolve tournaments
 - Compare **Pareto-based selection** vs. **scalarized weights** on the quality/cost/latency front at equal evaluation budget
-- Candidate seam: evolve's tournament (`EloTournament`, `EvolutionCycle`)
+- Explore **novelty search** (behavior characterization → novelty metric), **quality-diversity** (MAP-Elites over the archive), and **complementarity objectives** beyond the fixed 0.05 diversity bonus
+- `maistro_evolve.archive`: immutable append-only candidate archive with a **historical-retention gate** (prior-scenario regression blocks promotion unless a `GovernanceDecision` changes the objective)
+- Candidate seam: evolve's tournament (`EloTournament`, `EvolutionCycle`) plus `maistro_evolve.archive` / `diversity.py`
+- Verify the pessimistic missing-evidence policy (`MISSING_EVIDENCE_CREDIT = 0.0`, per #853) still holds under novelty/QD objectives rather than being rewarded for absent evidence
 
 ### Dependencies
 - Slice A (genome encoding and tournament infrastructure)
-- No new dependencies (algorithmic only)
+- No new dependencies (algorithmic only); archive and diversity modules already shipped (experimental per ADR-088)
 
 ### Acceptance Criteria
 - [ ] Pareto-front machinery integrated into `EvolutionCycle` / tournament selection
 - [ ] Quality/cost/latency Pareto front computed and visualized for each campaign
 - [ ] Pareto selection vs. scalarized weights compared at matched evaluation budget
 - [ ] Does Pareto dominate? Quantified answer required
+- [ ] Novelty search / quality-diversity algorithm integrated into the same tournament
+- [ ] Historical-retention gate verified: no promotion regresses a prior scenario without a `GovernanceDecision`
+- [ ] Missing-evidence pessimistic credit (0.0) verified under novelty/QD selection
+- [ ] Improvement yield and generalization measured vs. fitness-only baseline
 - [ ] Disposition documented with evidence
 
 ### Risk Notes
 - Multi-objective optimization increases computational overhead per generation
 - Decision: if Pareto does not dominate at equal budget, scalarized weights remain justified
+- Novelty search can drift arbitrarily far from the true objective — the historical-retention gate is the primary guardrail
+- Archive growth is unbounded; retention policy must be explicit
 
 ---
 
@@ -188,34 +212,7 @@ This epic decomposes into **8 research slices** (A–H), each corresponding to a
 
 ---
 
-## Slice G: Archive / Novelty Methods
-
-**Priority:** P1 — experimental substrate exists (`maistro_evolve.archive`, `diversity.py`)
-
-### Scope
-- `maistro_evolve.archive`: immutable append-only candidate archive with **historical-retention gate** (prior-scenario regression blocks promotion unless `GovernanceDecision` changes objective)
-- `diversity.py`: diversity bonus term in `FitnessTermWeights` (0.05)
-- Explore: **novelty search** (behavioral characterization → novelty metric), **quality-diversity** (MAP-Elites), **complementarity objectives** (beyond diversity bonus)
-- **Missing-evidence credit** is already pessimistic (0.0, per #853) — verify this holds under novelty search
-
-### Dependencies
-- Slice A (evolutionary infrastructure)
-- Archive and diversity modules already shipped (experimental per ADR-088)
-
-### Acceptance Criteria
-- [ ] Novelty search / quality-diversity algorithm integrated into evolve tournament
-- [ ] Historical-retention gate verified: no promotion regresses prior scenarios without `GovernanceDecision`
-- [ ] Missing-evidence pessimistic credit (0.0) verified under novelty search
-- [ ] Improvement yield and generalization measured vs. fitness-only baseline
-- [ ] Disposition documented with evidence
-
-### Risk Notes
-- Novelty search can drift arbitrarily far from the true objective — historical-retention gate is the primary guardrail
-- Archive growth is unbounded; retention policy must be explicit
-
----
-
-## Slice H: Transfer of Improvements Across Task Families
+## Slice G: Transfer of Improvements Across Task Families
 
 **Priority:** P2 — generalization beyond optimization set is the deciding metric
 
@@ -249,25 +246,24 @@ This epic decomposes into **8 research slices** (A–H), each corresponding to a
 Slice A (Evolutionary Graph/Prompt Search)          ← Foundation
     │
     ├─→ Slice B (Bayesian/Black-Box Optimization)   ← Needs search space from A
-    ├─→ Slice E (Multi-Objective Optimization)      ← Needs tournament from A
-    ├─→ Slice F (Search Over Tool/Delegation Policies) ← Needs A or B
-    └─→ Slice G (Archive/Novelty Methods)           ← Needs archive/diversity from A
+    ├─→ Slice E (Multi-Objective + Archive/Novelty) ← Needs tournament/archive from A
+    └─→ Slice F (Search Over Tool/Delegation Policies) ← Needs A or B
 
 Slice C (Program/Prompt Synthesis)                  ← Independent (RSI + prompt store)
     │
 Slice D (RL/Preference Optimization)                ← Independent (RLPHD + governance)
     │
-Slice H (Transfer Across Task Families)             ← Needs optimized artifacts from A/C
+Slice G (Transfer Across Task Families)             ← Needs optimized artifacts from A/C
 ```
 
-**Recommended execution order:** A → (B, E, G in parallel) → F → (C, D in parallel) → H
+**Recommended execution order:** A → (B, E in parallel) → F → (C, D in parallel) → G
 
 ---
 
 ## Epic Exit Criteria
 
 The epic is **done** when:
-- [ ] All 8 slices (A–H) carry a documented disposition (GRADUATE / INCUBATE / REJECT / WATCH)
+- [ ] All 7 slices (A–G) carry a documented disposition (GRADUATE / INCUBATE / REJECT / WATCH)
 - [ ] Every slice reports all 6 comparison dimensions with evidence
 - [ ] Any GRADUATE result has a production adoption path through `maistro.governance.promotion` (ADR-100126-a9c4) — **never self-authorized**
 - [ ] No slice introduces a second promotion authority, a competing scheduler, or a bypass of the `PromotionContract` fences
@@ -280,3 +276,4 @@ The epic is **done** when:
 - The research plan document (`docs/research/911-optimization-search-synthesis-learned-improvement.md`) is the canonical reference; this slice plan operationalizes it.
 - All slices are **WATCH** at epic level until individual dispositions are recorded.
 - Negative findings (REJECT) are first-class results and do not indicate failure of the epic.
+- **Slice-count reconciliation:** this plan first landed (PR #2588) as 8 slices (A–H), one per candidate family. It is consolidated here to 7 so the markdown plan fits the decomposition bound of 3–7 slices, with `docs/planning/epic-911-slices.json` kept in lockstep (the JSON contract allows 3–10; every other `docs/planning/epic-*-slices.json` in the repo is ≤7). Only the two family-as-slice boundaries moved — priorities are unchanged (P0: A; P1: B, D, E; P2: C, F, G) and every scope item and acceptance criterion of the former archive/novelty slice survives inside Slice E.
