@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-turing/tests: +15
+  packages/maistro-turing/tests: +16
 ---
 
 # Epic #27 slice 1 - Turing cognitive persistence on the canonical Goal model
@@ -26,22 +26,28 @@ becomes a verified reconstruction of provenance-carrying records.
   ADR) and optional canonical scope/agent attribution (`scope`/`agent_id`);
   blank values keep the previous behavior, so all pre-existing callers are
   unchanged.
-- `packages/maistro-turing/tests/test_goal_persistence.py` (new, 15 tests):
+- `packages/maistro-turing/tests/test_goal_persistence.py` (new, 16 tests):
   durable restart read-back over the SQLite Goal twin without forking;
   CAS/terminal-only lifecycle discipline through the authorized seam;
-  composition-by-identity and fail-closed identity refusals; composition
-  onto the landed `self_edit` install (capability-gated); temporal
-  self-context reconstruction with ambient and explicit producing-Run
-  provenance; unprovenanced episodes excluded; forged/stale/foreign
-  summaries refused; degenerate path without an episodic store; two-Workspace
+  composition-by-identity and fail-closed identity refusals (including a
+  scope-less episodic read surface); composition onto the landed `self_edit`
+  install (capability-gated); temporal self-context reconstruction with
+  ambient and explicit producing-Run provenance; unprovenanced episodes
+  excluded; forged/stale/foreign summaries refused (goals, transitions, and
+  episodes); a revision pointer outside its chain refuses the derivation;
+  degenerate path without an episodic store; two-Workspace
   unreadable/unwritable negatives (goals and shared-store episode scope);
   structural scans pinning "no second Goal model/runtime" and "no self-model
   writes" on the package source.
 
-Validation: `uv run pytest packages/maistro-turing -q` 398 passed (383
-baseline + 15); `packages/maistro-turing/backend/tests/test_state_scoping.py
+Validation: `uv run pytest packages/maistro-turing -q` 399 passed (383
+baseline + 16); `packages/maistro-turing/backend/tests/test_state_scoping.py
 test_scope_isolation.py test_state.py` 45 passed (#859 regressions green);
 `packages/maistro-core/tests/goals` 224 passed, 24 skipped; `uv run ruff
-check .` and `uv run ruff format --check .` clean on the package; CI's exact
+check .` and `uv run ruff format --check .` clean; CI's exact
 `uv run mypy packages/maistro-core/src ... packages/maistro-turing/src ...`
-battery: no issues in 1213 source files.
+battery: no issues in 1213 source files; vulture per-identity ledger with
+ci.yml's exact arguments: 1196 reviewed identities -> 1196 findings, no new
+debt; reachability: no newly-unreachable modules; diff-coverage (turing
+producer): every measured changed file >= 90% lines / >= 80% branch arcs,
+`goal_persistence.py` fully covered.

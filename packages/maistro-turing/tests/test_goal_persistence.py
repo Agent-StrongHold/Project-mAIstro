@@ -335,6 +335,16 @@ async def test_composition_refuses_lookalike_stores_and_blank_identity() -> None
             project_id=PROJECT_A,
             desired_state="x",
         )
+    # An episodic read surface without scope-filtered reads would create
+    # ambient visibility — refused, not silently tolerated.
+    with pytest.raises(TypeError, match="scope-filtered"):
+        await temporal_self_context(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+            episodic=object(),
+        )
 
 
 async def test_persistence_composes_onto_the_landed_self_edit_install() -> None:
@@ -530,6 +540,21 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
         project_id=PROJECT_A,
         desired_state="the real goal",
     )
+    finished = await hold_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        project_id=PROJECT_A,
+        desired_state="the finished goal",
+    )
+    await close_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        goal_id=finished.goal_id,
+        to_status=GoalStatus.SATISFIED,
+        expected_revision=1,
+    )
     await bridge.store_episode(
         content="a real observation",
         tier="observation",
@@ -551,7 +576,7 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
         candidate=honest,
         episodic=episodic_store,
     )
-    del goal
+    del goal, finished
 
     # A fabricated goal entry.
     forged_goal_entry = replace(
@@ -614,6 +639,30 @@ async def test_verify_rejects_a_forged_self_summary() -> None:
             episodic=episodic_store,
         )
     assert any("forged-memory" in reason for reason in refused_again.value.reasons)
+
+    # A forged transition the records never made — the recorded mutation
+    # history is part of the reconstruction, not decoration.
+    forged_transition = replace(
+        honest.transitions[0],
+        goal_id=honest.transitions[0].goal_id,
+        actor="someone-who-never-acted",
+    )
+    with_transitions = TemporalSelfContext(
+        workspace_id=honest.workspace_id,
+        derived_at=honest.derived_at,
+        goals=honest.goals,
+        transitions=(*honest.transitions, forged_transition),
+        episodes=honest.episodes,
+    )
+    with pytest.raises(UnverifiableSelfContextError) as refused_third:
+        await verify_temporal_self_context(
+            seam,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            candidate=with_transitions,
+            episodic=episodic_store,
+        )
+    assert any("someone-who-never-acted" in reason for reason in refused_third.value.reasons)
 
     # And a candidate that is not a reconstruction at all.
     with pytest.raises(UnverifiableSelfContextError):
@@ -691,6 +740,39 @@ async def test_verify_rejects_a_stale_summary_after_the_records_move() -> None:
         ),
         episodic=episodic_store,
     )
+
+
+async def test_a_revision_pointer_outside_the_chain_refuses_the_derivation() -> None:
+    """A Goal whose pointer names a revision the chain does not hold is not
+    a record to project: the derivation refuses instead of reconstructing
+    from a corrupted store.
+    """
+    workspaces = await _two_workspaces()
+    seam = _seam(workspaces)
+    goal = await hold_goal(
+        seam,
+        principal_id=PRINCIPAL_A,
+        agent_id=ROOT_AGENT,
+        workspace_id=WORKSPACE_A,
+        project_id=PROJECT_A,
+        desired_state="the goal",
+    )
+
+    class ChainTamperedSeam(ScopedGoalStore):
+        """The canonical seam with a corrupted revision chain behind it."""
+
+        async def list_goal_revisions(self, goal_id: str, *, principal_id: str):
+            return []
+
+    tampered = ChainTamperedSeam(seam.goal_store, seam.workspace_store)
+    with pytest.raises(UnverifiableSelfContextError, match="not in the revision chain"):
+        await temporal_self_context(
+            tampered,
+            principal_id=PRINCIPAL_A,
+            agent_id=ROOT_AGENT,
+            workspace_id=WORKSPACE_A,
+        )
+    del goal
 
 
 async def test_self_context_degrades_to_goal_records_without_a_memory_store() -> None:
