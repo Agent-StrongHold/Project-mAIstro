@@ -1,0 +1,9 @@
+[
+  {"slug": "m1-ownership-integrity", "title": "Canonical ownership integrity closeout", "p": "P0"},
+  {"slug": "m1-execution-universe-closeout", "title": "Execution fencing, physical recovery and schedule truth", "p": "P0"},
+  {"slug": "m1-conductor-run-inspection", "title": "Canonical Run inspection and authorized control", "p": "P1"},
+  {"slug": "m1-product-truthful-execution", "title": "Truthful canonical execution on shipped product paths", "p": "P1"},
+  {"slug": "m1-effect-door-egress-tails", "title": "Governed effect scope, egress and usage closeout", "p": "P1"},
+  {"slug": "m1-recovery-event-plane", "title": "Canonical Event, recovery and memory provenance proof", "p": "P0"},
+  {"slug": "m1-strict-closeout-proof", "title": "Strict PostgreSQL parity and final authority evidence", "p": "P0"}
+]

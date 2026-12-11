@@ -1,20 +1,20 @@
-# ATTEMPT RETRO — lane L948 (epic #948 decomposition, repair round)
-
 ## What I tried
-- Resolved the preserved develop-sync conflict in this worktree: `ATTEMPT-RETRO.md` (both added — mine vs the L905 lane's retro already in develop history) resolved to my lane's version; committed merge of `5d9a3e73b1`, then merged origin/develop tip `358e845776` (the declared develop base, #942 re-verify) — clean, ort strategy.
-- Confirmed zero product-code diff from the MD's verified baseline `47fe63e702` → current head (`git diff 47fe63e702...HEAD -- packages/ scripts/ .github/ pyproject.toml` is empty); only sibling planning docs changed on develop.
-- Re-checked every line ref named in `docs/planning/epic-948-slices.md` at the synced head (`catalog_service.py:31/52/151/167`, `store.py:18`, proof `:912/:941/:1072/:1221/:1368/:1563/:1628/:1854/:1936/:1946`, `lifecycle-proof.md:63-64/:71/:83-84/:95/:105`, `ci.yml:166-168`, `formal-conformance.yml:160`, `pyproject.toml:100/:591`, `tool_skill/registration.py:271-290/:290`, `tool_skill/execution.py:20/:608`) — all exact except two citation imprecisions, fixed.
-- Re-executed all evidence at the synced head: proof → `PROVED: 13/13 stages, 62/62 checks`; extensions suite → 1351 passed, 5 skipped; attribution → 16 passed; catalog suites → 44 passed; gallery → 20 passed. After `uv sync --locked --extra dev` (venv was already complete here).
-- Ran gates with CI's arguments: `check-doc-links.py` 0 broken; `check-adr-index.py` OK; `check-backlog-consistency.py` OK (167 items); `ruff check`/`format --check` clean; JSON contract re-validated (6 slices, exact keys, unique slugs, P1–P3).
+- Snapshot: resolve the preserved develop-sync conflict block on `auto-5-5-decomposition`, then re-verify the already-committed epic #5 decomposition deliverables (`docs/planning/epic-5-slices.md`, `.json` from commits `30e2ec994e`/`e2ff269634`) at the new assigned develop base `574e7ddd04`.
+- Resolved the in-progress merge of `e9457ee8da` (conflict: `ATTEMPT-RETRO.md` both-added) to this lane's retro via `git show :2:ATTEMPT-RETRO.md`; committed `dfe4bcc817`.
+- Merged `origin/develop` (`574e7ddd04`) — second `ATTEMPT-RETRO.md` conflict resolved identically (develop-side L905 retro preserved in history at `e9457ee8da`); committed `4e2b217efa`. Delta `5c384ac6e2..4e2b217efa` is docs/planning-only (epic-2703/789/880/905/906/911/942/945/948 slices), verified with `git diff --name-only` — no product code moved.
+- Cross-checked the frozen issue #5 body in `dispatch-context.json` (16 exit conditions) against the plan's exit table; ran full structural assertions (JSON schema/order/uniqueness, MD/JSON priority match, backward-only deps, 16 exits, 10 local link targets).
+- Fresh validation battery at head `4e2b217efa`: `check-doc-links.py` (0 broken), `ruff check .` (passed), `ruff format --check .` (7933 files), `check-backlog-consistency.py` (OK, 167 items), `check-convergence-matrix.py` (OK, 52 subsystems/1611 modules), `git diff --check`, focused pytest on the four plan-cited seam files (91 passed, 6 PG skips), and `scripts/run-m1-closeout.py`.
 
 ## What worked
-- The merge-resolution path: conflict resolved in place, both merges committed, tree clean; net diff vs origin/develop is exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-948-slices.md`.
-- Every headline claim in the revision-2 MD reproduced at the new head; product-code identity made the old line refs structurally valid, and the ref sweep caught the two real imprecisions.
+- Conflict resolution was purely additive: no reset/clean/restore used; both merges committed; tree clean.
+- All assertions green at the new head; the plan's code anchors (admission fence, template record shape, recovery Event seam, cancellation receipt) still pass: `91 passed, 6 skipped in 5.85s`.
+- `run-m1-closeout.py` reproduced the documented terminal gap verbatim: `2 failed, 24 passed` — `test_463_golden_fixtures_are_consumed_as_independent_oracle` and `test_golden_real_observation_emits_strict_closeout_evidence`. The plan's "epic completion UNVERIFIED" claim is honest, and S7 remains the terminal proof gate.
 
 ## What didn't
-- Two citation errors found in revision 2 and fixed: the public-catalog quote sits at `docs/extensions/lifecycle-proof.md:81-82` (was cited `:80`), and `test_catalog_service.py`/`test_catalog_json.py` live under `packages/maistro-core/tests/extensions/` (MD had all three suites under `maistro-server/tests/api/`). The "44 passed" aggregate was correct once run with real paths.
-- No driver check-*.log files exist in the job dir (prior attempt died on a 429 quota error in ~2s per result.json) — so all validation here was run locally, by hand.
+- Nothing blocked. Manifest `checks: []` and no driver `check-*.log` in the job dir — recorded, per prior attempts; all evidence here is freshly executed locally.
+- The supplied prior base `e9457ee8da` was superseded by `574e7ddd04`; handled by completing the preserved merge, then merging `origin/develop` on top rather than restarting the merge.
 
 ## What might work next
-- Supervisor: validate `epic-948-slices.json` (unchanged vs develop; contract-valid) and seed/refresh the six slices into the backlog; owner reviews the MD (revision 2 + citation repair, re-verified at `358e845776`).
-- Slice implementers: start with Slices 1–4 (independent, parallelizable); run `uv sync --locked --extra dev` first (Slice 1's environment note).
+- Supervisor validates `docs/planning/epic-5-slices.json` (7 slices, JSON order: ownership → execution → inspection → products → effects → recovery/provenance → strict closeout) and seeds the backlog; owner reviews.
+- S7 owner (`m1-strict-closeout-proof`) executes real PG/process golden observation under #459/#1069 without weakening fail-closed mode; #465 owner performs the shipped-surface truth sweep.
+- Handoff only: this lane made no GitHub mutations, no product code, test, ledger, or inventory changes; no inventory-delta note needed for a docs-only diff.
