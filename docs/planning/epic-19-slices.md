@@ -15,6 +15,17 @@ ownership or policy. Acceptance authority remains the existing issues and
 [ADR-073126-c4e1](../adr/ADR-073126-c4e1-release-and-versioning-process.md).
 The machine-readable companion is `epic-19-slices.json` in this directory.
 
+**Revision 2 — re-verified 2026-12-11** after merging `develop`
+`574e7ddd0438eff00c88e96e15c94c1a33e0d0c8` (the declared base) into this
+branch. Develop's delta since `47fe63e702` is `docs/planning/**` plus
+`ATTEMPT-RETRO.md` only, so no code citation moved. Every gate and test
+command listed under "Executed" was re-run on the merged tree with identical
+output; direct-child and nested-leaf issue state was re-read from the
+dispatch snapshot captured 2026-12-11T11:58:35Z (unchanged). Three statements
+that did not survive re-verification were corrected in place: the count of
+`replica` references under `scripts/`, the #88 hermetic-test count, and the
+wording of the evidence-file absence claim.
+
 ## State at the decomposition base (evidence, not assumptions)
 
 The epic's goal is to "make release state authoritative and prove the
@@ -25,8 +36,8 @@ it against a real tag:
 - **The repository has never cut a release tag.** All 36 local tags are
   backup markers (`backup/*`, `orphan-bak/*`, `auto-82-pre-rebase-backup`);
   `git ls-remote --tags origin` returns **zero** tag refs. The long-lived
-  remote branches are `develop` (`7a040339a4`) and `main` (`2ca2ae3642`);
-  there is no `integration`.
+  remote branches are `develop` (`574e7ddd0438` at revision 2) and `main`
+  (`2ca2ae3642`); there is no `integration`.
 - **The publish path says so itself.** `.github/workflows/release.yml:33` —
   "NOT YET EXERCISED. At the time this landed the repository had zero tags and
   no registered PyPI trusted publisher, so this workflow has never run."
@@ -45,8 +56,11 @@ it against a real tag:
   `scripts/promote_release.py:150` requires five soak checks — `clean_install`,
   `real_model`, `security_hot_path`, `backup_restore`, `multi_replica_soak` —
   each `status == "pass"` and bound to the exact artifact digests. No
-  `soak-evidence.json`, `release-evidence.json`, `execution.json`,
-  `restart.json` or `isolation.json` exists anywhere in the tree.
+  `soak-evidence.json` or `release-evidence.json`, and none of the
+  installed-proof bundle's `execution.json`, `restart.json`, `isolation.json`
+  or `fail-closed.json`, exists anywhere in the tree (the tracked
+  `quality/shell-execution.json` is the shell-execution ledger, not a proof
+  bundle).
 - **The installed-proof validator is proven only against a synthetic bundle.**
   `.github/workflows/quality.yml:2158`–`2170` builds a synthetic envelope,
   passes `--mode structural`, and requires `--mode closeout` to fail with
@@ -56,8 +70,13 @@ it against a real tag:
   `workflow_dispatch`-only and dispositioned `MANUAL_DIAGNOSTIC` in
   `quality/workflow-inventory.json`; `scripts/soak-compose-pressure.py` replays
   one service's cgroup ceiling. No script under `scripts/` drives replica
-  count or concurrent load; the only `replica` reference is a resource-policy
-  row (`scripts/check-compose-resources.py:65`).
+  count or concurrent load. The only deployment-topology `replica` references
+  are the `postgres-replica` resource-policy row
+  (`scripts/check-compose-resources.py:65`) and the Postgres
+  streaming-replication secret (`scripts/check-compose-secrets.py:296`);
+  `scripts/promote_release.py` only names the `multi_replica_soak` check, and
+  the `replica` at `scripts/extension_lifecycle_proof.py:1912` is a scratch
+  registry copy inside a test harness.
 - **The live merge boundary is recorded, not decided.** Gate output at this
   head: "branch-protection ruleset agrees with the workflows (21 on develop, 35
   on main) … recorded divergences are NOT approval of the live policy"
@@ -84,27 +103,30 @@ proofs are this epic's remaining work.
 | #87 real-model canonical Graph E2E | CLOSED | 2026-12-01 | "PR #1701 merged" | Hermetic suite only (local gateway, fixed `GATEWAY_CONTENT`, per the issue's own clarification). Provider-backed installed leg: **never run**. Declared dep #56 open/reopened. |
 | #88 backup/restore of converged state | CLOSED | 2026-10-25 | "no feature diff against develop" | Conductor-data + escrow capture and decrypt drill are implemented and hermetic-tested. Drill on an installed RC: **not recorded**. Declared dep #62 open/reopened. |
 | #89 RC soak / byte-equivalent promotion | CLOSED | 2026-12-01 | "PR #2536 merged" | `promote_release.py` adopt-wheels/record-evidence unit-proven. Soak evidence: **none**. Child #860 **open**. |
-| #90 truthfulness sweep | CLOSED | 2026-10-23 | "PR #1703 merged" | Gates `check-deployment-claims.py` and `check-shipped-surface-truth.py` green. Claim ledger the issue requires: **not in tree** (no "claim ledger" document). |
+| #90 truthfulness sweep | CLOSED | 2026-10-23 | "PR #1703 merged" | Gates `check-deployment-claims.py` and `check-shipped-surface-truth.py` green. Claim ledger the issue requires: **not in tree** (no claim-ledger document under `docs/`). |
 | #443 first-run wizard convergence | CLOSED | 2026-10-24 | bot closeout vs inventory notes | Shared defaults + payload parity tested (`test_setup_first_run_questions.py`). Effective-config parity for non-default provider after restart: installed leg **not run**. |
 
 ### Open items in the child chain
 
-State below comes from the dispatch snapshot (direct children) and the local
-supervisor cache `board/campaign-map.json` (generated 2026-12-11T07:51:17Z;
-lives outside the repository) for nested leaves — not a live GitHub read,
-because the API is rate-limited.
+Issue state was re-read from the dispatch snapshot captured
+2026-12-11T11:58:35Z (unchanged since the first read). PR numbers and their
+check status come from the local supervisor cache `board/campaign-map.json`
+(generated 2026-12-11T12:06:53Z; lives outside the repository) — not a live
+GitHub read, because the REST API is rate-limited. PR #1672 is also named in
+`scripts/promote_release.py` ("Cross-lane contract (#860 / PR #1672)").
 
 | Issue | State | Position in chain | In-tree state at this head |
 |---|---|---|---|
-| #339 PostgreSQL readiness waits for completed initialization | OPEN (PR #2395 open) | leaf under #86 | `docker-compose.yml:231` healthcheck is `pg_isready -U maistro`, i.e. readiness only |
-| #346 build and scan every shipped Docker image | OPEN (PR #2402 open; #2307/#2400/#593 merged) | leaf under #86 | `quality/image-inventory.json`: `sbx-template` and `sbx-tests` are DISTRIBUTED with empty `built_by`/`scanned_by`, carried by a `coverage_exception` naming #346 |
-| #860 multi-replica load and concurrency soak | OPEN (PR #1672 open) | only child of #89 | no multi-replica driver (see above) |
+| #339 PostgreSQL readiness waits for completed initialization | OPEN (PR #2395 open, red: 6 of 81 checks failing) | leaf under #86 | `docker-compose.yml:231` healthcheck is `pg_isready -U maistro`, i.e. readiness only |
+| #346 build and scan every shipped Docker image | OPEN (PR #2402 open, red: 22 of 80 checks failing; #2307/#2400/#593 merged) | leaf under #86 | `quality/image-inventory.json`: `sbx-template` and `sbx-tests` are DISTRIBUTED with empty `built_by`/`scanned_by`, carried by a `coverage_exception` naming #346 |
+| #860 multi-replica load and concurrency soak | OPEN (PR #1672 open, red: 8 of 85 checks failing) | only child of #89 | no multi-replica driver (see above) |
 | #564 declared branch-protection would freeze agent PRs | OPEN (PR #2515 merged 2026-12-06) | related to #85, labeled `epic:M3-A` | live read-back unchanged since 2026-11-25 |
 | #56 one governed model/harness egress | OPEN/reopened | declared dependency of #87 (unsatisfied) | #1084 closed; residual owned by M1-D |
 | #62 checkpoints/crash recovery convergence | OPEN/reopened | declared dependency of #88 (unsatisfied) | owned by M1-E |
 | #1036 Conductor Run inspection | OPEN/reopened | named owner for #86/#87 inspection evidence | owned by M1-C5 |
 
-### Executed at this head (all at `47fe63e702`, tree left clean)
+### Executed (first at `47fe63e702`; every command re-run on the revision-2
+merge `fae260b1d9` with identical output; tree left clean)
 
 - `uv run python scripts/bump_version.py --check` → exit 0, "42 sites agree on '0.9.0'".
 - `uv run python scripts/check-release-consistency.py` → exit 0, "ok: released none, shipping 0.9.0, working toward 1.0.0" (`--releasing v1.0.0-rc1` also exit 0).
@@ -114,6 +136,9 @@ because the API is rate-limited.
 - `python3 scripts/check-deployment-claims.py` → exit 0; `uv run python scripts/check-shipped-surface-truth.py` → exit 0.
 - `uv run pytest tests/test_release_guard.py tests/test_promote_release.py tests/test_check_release_consistency.py tests/release tests/test_backup_restore_oracle.py tests/test_restore_oracle_characterization.py tests/test_restore_oracle_readiness_gate.py tests/test_backup_permissions.py -q` → **509 passed**.
 - `uv run pytest tests/test_check_workflow_inventory.py tests/test_check_branch_protection.py packages/hive-conductor/backend/tests/test_setup_first_run_questions.py packages/hive-conductor/backend/tests/test_e2e_authenticated_real_model_graph.py -q` → **196 passed**.
+- `uv run python scripts/check-doc-links.py` → exit 0, "Every relative markdown link resolves."; `uv run python scripts/check-backlog-consistency.py` → exit 0 (167 items); `uv run maistro-registry lint . --strict` → exit 0 (0 errors, 0 warnings).
+- `uv run python scripts/check-suite-inventory.py` → exit 0, "ok: 21 suite(s) match the recorded inventory" (after `uv sync --locked --extra dev`; `uv.lock` unchanged).
+- `uv run ruff check .` and `uv run ruff format --check .` → exit 0 (no Python changed).
 
 ### Ambiguities recorded (proceeding assumptions)
 
@@ -123,8 +148,10 @@ because the API is rate-limited.
 2. **Closed children with unexecuted proofs.** This plan does not reopen
    children. Each slice names the child whose acceptance it discharges, so the
    owner can reopen or credit as they choose.
-3. **Nested-leaf state is cache-sourced.** Re-read #339, #346, #860 and #564
-   before seeding; if one has since closed, drop that scope from its slice.
+3. **Nested-leaf PR status is cache-sourced.** Issue state for #339, #346,
+   #860 and #564 was re-read (all still open); their PR numbers and check
+   status were not read live. Re-read before seeding; if one has since
+   closed, drop that scope from its slice.
 4. **Maintainer prerequisites are not observable from the repo.** Whether the
    PyPI/TestPyPI trusted publishers and the `release` environment now exist is
    UNVERIFIED here; Slice 3 verifies by read-back rather than assumption.
@@ -303,8 +330,11 @@ Depends on: Slice 3 (published, tag-pinned artifacts) and Slice 2.
 
 ### Slice 5 — `epic-19-installed-backup-restore-drill` (P1)
 
-Owner issue #88. The scripts and fourteen hermetic tests exist; the drill has
-not been run against an installed candidate.
+Owner issue #88. The scripts and 38 hermetic tests across four modules exist
+(collected at this head: `tests/test_backup_restore_oracle.py` 21,
+`tests/test_restore_oracle_characterization.py` 6,
+`tests/test_restore_oracle_readiness_gate.py` 5, `tests/test_backup_permissions.py`
+6); the drill has not been run against an installed candidate.
 
 Scope:
 
@@ -386,8 +416,9 @@ Scope:
   notes: claim and location → shipped route/profile/artifact → exact promoted
   revision → evidence link (Slices 3–6) → retained / narrowed / removed.
   Include unavailable and degraded paths. Keep valid `develop → main` guidance
-  (ADR-095); fix the product or narrow the claim rather than softening
-  evidence.
+  (accepted ADR-095 retires `integration`, which overrides #90's older
+  "`develop → integration → main`" wording); fix the product or narrow the
+  claim rather than softening evidence.
 - **#85 residual**: the owner decides the live review requirement for
   `develop` and `main`. Either quality/governance paths mechanically require
   reviewer separation, or the CODEOWNERS prose is corrected and the residual
