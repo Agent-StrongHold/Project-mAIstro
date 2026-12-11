@@ -334,3 +334,13 @@ behavioral gap under its existing slice owner rather than declaring closure.
 - Corrected slice 6's seam path: `test_graph_definitions.py` lives at
   `packages/maistro-core/tests/test_graph_definitions.py`, not `tests/graph/`.
   JSON re-validated against the seed contract (7 items, exact keys, P0-P3).
+- Synced branch with `origin/develop` (`444e6f4a5d`; resolved `ATTEMPT-RETRO.md`
+  add/add conflict in place; zero product-code/test/ADR diff vs `47fe63e702`)
+  and independently re-verified at the merged tree: all 9 doc links, 7 ADR
+  statuses, 10 code-anchor line ranges, 17 test-seam paths and 20 `#N` refs
+  grounded against the 171-source `dispatch-context.json` (95 issue comments;
+  8 newer entries are automated progress/retro posts with no scope changes);
+  `ruff check`/`format --check`, `check-doc-links.py`,
+  `check-backlog-consistency.py`, `check-adr-index.py` clean; 4-suite pytest
+  **93 passed, 12 skipped**; both slice 6 instantiate-mutation probes
+  reproduced.

@@ -1,19 +1,19 @@
 ## What I tried
-- Snapshot first: `git log --oneline -20` + `git diff --stat` at assigned head a08c78faaa (clean tree) revealed the prior round DID commit both planning docs + this retro; later "no-commit" retros were provider-death runs, not lost work.
-- Read prior result.json (job 13a173934): claimed MERGE-READY. Treated every claim as unproven and re-verified independently instead of rebuilding.
-- Re-validated the deliverable contract: epic-12-slices.json = 7 items, exact {slug,title,p} keys, kebab slugs, P0-P3, unique, order matches the 7 MD slice sections; each slice has Scope+Acceptance.
-- Grounded every citation: 8 ADR/SPEC files exist; all 7 code anchors exist at the cited line ranges (incl. CONVERGENCE-MATRIX.md:133, which still lists the missing Project→Workspace FK and Turing private store); all 17 cited test-seam files exist.
-- Audited all 21 external #N refs against frozen dispatch-context.json (163 sources, 87 comments, timeline, 13 linked PRs): #753/#2209 grounded in the epic body; #1845 absent everywhere.
-- Reproduced the validation battery: ruff check/format clean, check-doc-links 0 broken, 4-suite pytest 93 passed/12 skipped, and both slice 6 instantiate-mutation probes leak runtime records at HEAD.
+- Audited worktree state first (`git status`, `git log --oneline -20`, `git diff --stat`): found preserved in-progress merge of `574e7ddd04` with a single `both added: ATTEMPT-RETRO.md` conflict; prior job `733deb33` died in ~2s on HTTP 429 quota exhaustion.
+- Resolved `ATTEMPT-RETRO.md` in place, committed the `574e7ddd04` merge (`55dde4e821`), ran `git fetch origin`, merged `origin/develop` (`444e6f4a5d`), resolved the `ATTEMPT-RETRO.md` content conflict cleanly, and committed (`199e64ab45`).
+- Verified zero product-code/ADR/test diff between `47fe63e702` and merged HEAD (`git diff --stat 47fe63e702 HEAD -- packages/ scripts/ .github/ alembic/ docs/adr/ docs/specs/ docs/architecture/ pyproject.toml` empty); net diff vs `origin/develop` is strictly 3 files (`docs/planning/epic-12-slices.md`, `docs/planning/epic-12-slices.json`, `ATTEMPT-RETRO.md`).
+- Independently re-verified every claim on the merged tree: JSON contract (7 items, exact `{slug,title,p}` keys, unique kebab slugs, P0–P3, 1:1 MD heading/slug/priority match), all 9 doc links, all 7 ADR statuses, all 10 code-anchor line ranges, all 17 test-seam paths, and all 20 `#N` refs against the 171-source `dispatch-context.json` (95 comments; 8 newest are bot progress/retro posts).
+- Re-executed validation gates and runtime checks: `ruff check .`, `ruff format --check .`, `check-doc-links.py`, `check-backlog-consistency.py`, `check-adr-index.py`, 4-suite pytest sample, and both slice 6 instantiate-mutation probes.
+
 ## What worked
-- Prior work was salvage, not waste: the committed plan is nearly verbatim grounded in the epic body (children #37/#38/#39/#40/#556, nested #516/#1149, #158/#1147/#1148/#234, #297, #1150, #54/#753, #859/#2209, #1419).
-- Probe construction order matters: GraphTemplate REFUSES a tainted node at construction; the leak needs clean construction then embedded-Node mutation before instantiate — exactly as the plan phrased it.
-- Evidence-based repairs only: docs/planning/epic-12-slices.md — removed the unresolvable #1845 citation (replaced by grounded `admitter_for`, tasks/admission.py:565-623 anchor) and corrected test_graph_definitions.py path (tests/, not tests/graph/); added dated re-verification section.
+- Merge-conflict resolution landed cleanly on top of `origin/develop@444e6f4a5d` with zero product-code changes.
+- All 5 gates passed: `ruff check` ("All checks passed!"), `ruff format --check` ("7934 files already formatted"), `check-doc-links.py` (0 broken across 3980 files), `check-backlog-consistency.py` (OK: 167 items), `check-adr-index.py` (OK).
+- 4-suite pytest sample reproduced **93 passed, 12 skipped** (PG variants, no DSN) in 10.76s; both slice 6 probes (`NodeTemplate.instantiate()` and `GraphTemplate.instantiate(project_id="p")` after clean construction + in-place mutation) reproduced verbatim.
+
 ## What didn't
-- Job directory has no check-*.log files; driver verification unavailable this round.
-- First probe attempt failed: "ValueError: template content carries live execution state" — my mutation-before-construction order was wrong, not the plan.
-- A blanket `git diff 574e7ddd..HEAD` shows 21 files (other lanes' planning docs); merge-base is 47fe63e702, so branch-local diff must be checked per-commit (a08c78faaa = 3 files only).
+- Job directory `/home/dev/maistro/jobs/3c2c796582e841b58c80641d6a4f6df1` contains no `check-*.log` files; all validation was executed locally.
+- First probe attempt imported `Node` from nonexistent `maistro.graph.models` (`ModuleNotFoundError`) and second used `kind="task"` instead of `node_type="task"` (`ValidationError`); fixed by reading `definitions.py` directly.
+
 ## What might work next
-- Supervisor: third-file exception (this retro) remains — diff is exactly epic-12-slices.md + epic-12-slices.json + ATTEMPT-RETRO.md.
-- Seed the 7 slices into the backlog from epic-12-slices.json (supervisor-owned validation step).
-- Slice implementers must run real PG/HTTP/multiprocess acceptance; all PG/race legs remain UNVERIFIED here by design of a docs-only lane.
+- Supervisor: validate `docs/planning/epic-12-slices.json` and seed the 7 slices into the backlog; net diff vs `origin/develop@444e6f4a5d` is strictly `epic-12-slices.md`, `epic-12-slices.json`, and `ATTEMPT-RETRO.md`.
+- Slice implementers: begin with Slice 1 (`workspace-import-authority`) and execute real PG, HTTP, and multiprocess legs (all PG/race legs remain UNVERIFIED by design in this docs-only decomposition lane).
