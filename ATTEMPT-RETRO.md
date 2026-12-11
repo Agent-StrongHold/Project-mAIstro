@@ -4,7 +4,9 @@
   the job directory (`salvage/`) before touching anything. No reset/restore/checkout/clean/stash.
 - Resolved the conflict to this lane's own retro (develop's copy is lane L905's, merged with #2770)
   and committed the merge `1df782c9e1`; then merged the declared base `e9457ee8da` cleanly (`c0866f0bf6`).
-  Remote develop was confirmed unchanged via `git ls-remote` (no fetch needed).
+  Remote develop was confirmed at that base via `git ls-remote`. After my commit, develop advanced by
+  `d24d159c8b` (#2760), which rewrote the root retro again; merged it too (`0e29f98718` is my doc commit),
+  resolving the retro to this lane's copy (develop's L948 copy preserved under `salvage/`).
 - Independently re-verified every file:line citation in `docs/planning/epic-940-slices.md` with line
   printers, then re-ran every command it claims: ext-sdk tests, six core M9-C suites, import-gate
   tests, `check-extension-imports.py`, `extension_lifecycle_proof.py`, `check-doc-links.py`,
