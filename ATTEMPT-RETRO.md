@@ -1,30 +1,26 @@
+# ATTEMPT-RETRO — issue #2724 lane (L2724)
+
 ## What I tried
 
-- Preserved committed salvage at e5d20deeaf24124ef72085a23a4afe5ae367a5d6; clean starting tree. Froze scope to #2724 and read dispatch evidence, instructions, Accepted ADR-077 and Proposed federation/interaction context.
-- Ran CI-exact Vulture first: 1196/1196, so no guessed scanner repair or ledger edits.
-- Added 11 real-JWKS regression cases in existing core/server OIDC suites and inventory note `docs/testing/inventory-notes/2724-a10-oidc-claim-integrity.md`.
-- Fixed only `packages/maistro-core/src/maistro/interactions/oidc.py`: preserve opaque signed subject; require literal JSON true for verified-email evidence.
-- Wrote command/results/AC limits in `docs/testing/issue-2724-repair-e5d20dee.md`; retained existing canonical settlement and authority.
+- Verifier+writer round. Started from an in-progress develop-sync merge (MERGE_HEAD = declared base `f53fbc96120b` = origin/develop tip) with the recurring `ATTEMPT-RETRO.md` cross-lane conflict; resolved it in place by writing back this lane's committed retro (ours side), committed merge `a359246bab`. Incoming side is sibling-lane planning docs only (epic-20/epic-552 slices); verified zero product-code delta vs `HEAD~1` → `MERGE_HEAD` (`git diff --name-only`).
+- Read the full dispatch context (issue body, latest comments), prior `result.json`, and the earlier failed `check-1.log` (C901 at `hive-conductor/backend/main.py:213` — already repaired by commit `9608d72475`, not re-treated as evidence).
+- Re-ran the whole local battery from scratch at the merged head instead of trusting prior claims: ruff check/format (clean, 8030 files), CI-exact vulture (1196/1196), canonical mypy (1038 files, clean), suite inventory (21 suites match, no note needed — merge added no tests).
+- Stood up fresh `pgvector/pgvector:pg18` `maistro-2724-1c7016b9-pg` on 55571, migrated empty→077 via alembic (83 steps), then ran the fail-loud lifecycle pack (`MAISTRO_REQUIRE_PG_LEGS=1`): 136 passed, 0 skipped. Broad regression 1984 passed / 93 skipped / 5 xfailed; certification unit tests 154 passed; Hive invitation lifecycle 43 passed; focused OIDC 37 passed / 1 skipped.
+- Recorded the round in `docs/testing/issue-2724-validation-a359246bab.md`; stopped only my issue-specific container (data retained); touched no other lane's containers (`auto-22-slice4-pg` left alone).
 
 ## What worked
 
-- Regression-before: 10 failed, 1 passed. Distinct signed subjects obtained HTTP 200/201 before repair, and now receive uniform 404 with no consumed use; legitimate recipient still resolves.
-- Fresh PG18 container, empty-to-077 migration, actual RSA/JWKS verifier + HTTP + PG lifecycle pack: 136 passed, zero skipped; repeated 136/0 at committed implementation SHA `93d4985fad5f950d40346afd5857c87e28e1504f`. Stopped only the issue-specific container afterwards; data retained.
-- Broader durable-runs/server API/certification/vector regression: 1984 passed, 93 skipped, 5 xfailed (PG legs separately executed, not claimed from skips).
-- Hive invitation lifecycle: 43 passed. Full canonical mypy source list: 1038 files pass.
-- Root Ruff lint/format, Vulture 1196/1196, Radon 124/124, doc links, suite inventory (21 suites, no duplicate evidence) and diff whitespace checks pass.
+- Merge resolution and full battery reproduce every prior claim exactly at the merged head: 136/0 PG-OIDC-HTTP lifecycle, 1984/93/5 broad, 43 Hive, 1038-file mypy, 1196/1196 vulture, 21-suite inventory.
+- Certification preflight reports ADMISSIBLE at `a359246bab…` with landed=9/9, missing=none; `--gate` still exits 1 by design and `docs/testing/issue-2724-certification-evidence.json` keeps `exit_ready: false`, `candidate_sha: null` — no false certification claim anywhere.
+- Claim-integrity fix verified in source: `packages/maistro-core/src/maistro/interactions/oidc.py:336-342` returns the raw signed `sub` (whitespace-distinct subjects stay distinct), `:352` requires `email_verified is True`; regressions in `2724-a10-oidc-claim-integrity.md` cover both.
 
 ## What didn't
 
-- Driver `check-*.log` files absent; prior verification reports alone were not evidence. Fresh local logs under `/tmp/2724-*.log`, summaries in the report.
-- Before repair: `assert 200 == 201` in the test expecting both HTTP statuses 404; signed subject whitespace was stripped. `"email_verified": "false"` became True through `bool()`.
-- First format check: `2 files would be reformatted`; corrected the two test hunks, full format check then passed.
-- Narrow mypy: `Cannot find implementation or library stub for module named "maistro_bootstrap.cli"` plus six related dependency errors. Documented full source-list invocation passed without suppression.
-- First committed-head PG replay reused a stale Docker ephemeral port: `ConnectionRefusedError: [Errno 111] Connect call failed ('127.0.0.1', 55540)`. Resolved `docker port` after restart and repeated all 136 tests successfully; no code changes.
-- Strict certification command still exits 1: `ADMISSIBLE` / `landed=9/9`, not CERTIFIED. Hosted CI and deployed email/Entra/Google/UI/signing UAT remain UNVERIFIED; lane cannot push or invent that evidence.
+- The supplied job directory had **no `check-*.log` files** again (only `dispatch-context.json`, `events.jsonl`, `manifest.json`, `prompt.txt`, `state.json`); all deterministic checks were re-executed locally, logs under `/tmp/2724-*-verify.log`.
+- Hosted CI at the candidate SHA and deployed email → Entra/Google → scoped UI → policy-required signing → real-PG UAT remain UNVERIFIED: the lane cannot push/PR and no deployed provider/browser environment exists in this environment. This is the only remaining acceptance gap.
 
 ## What might work next
 
-- Owner: execute hosted CI and deployed/provider-test-environment whole-path certification at the locally committed repair SHA; include signing, scoped UI, email and real process-restart evidence.
-- Preserve false certification ledger and empty claims until every acceptance requirement is actually demonstrated; do not rerun no-op ledger repairs when exact scan is already green.
-- Read the focused report for commands, acceptance limits and candidate pin. Existing URL-token-carriage/retention divergences are unchanged, not silently certified.
+- Owner: execute hosted CI and deployed/provider-test-environment whole-path certification at pinned candidate `93d4985fad…` (this head is code-identical), then flip `exit_ready`/pin `candidate_sha` only with that evidence — the strict gate verifies the claim against the tree at that point.
+- Keep `ATTEMPT-RETRO.md` conflict resolution convention: each sync writes back the ours-side lane retro; sibling planning docs ride the merge untouched.
+- Do not repeat local scanner/ledger rounds — exact vulture/radon/inventory already pass; the residual gap is certification evidence, not code.
