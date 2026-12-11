@@ -84,3 +84,18 @@ fail against the pre-salvage head (`TypeError: ... unexpected keyword
 argument 'projects'`); suite count unchanged (19 tests in the file, 264 in
 `packages/maistro-turing/tests`, +138 in `backend/tests` = the 402 recorded
 above), so the inventory delta stands as written.
+
+Merge-queue repair round 2026-12-12 (head `def3c211afad` = develop sync to
+`7375160644a6` merged; only conflict: the shared root `ATTEMPT-RETRO.md`,
+resolved to this lane's retro per the per-lane pattern — develop adds only
+the unrelated `docs/planning/epic-878-slices.*`; zero product-code delta):
+the full battery was re-run at the merged head — `uv run pytest
+packages/maistro-turing -q` 402 passed; goal-persistence file 19 passed;
+#859 regressions 45 passed; ruff check + format clean (7940 files); CI-exact
+10-package mypy battery: no issues in 1213 files; vulture CI-exact 1196 →
+1196; radon ledger 124 → 124; reachability 75 unchanged; suite inventory
+`packages/maistro-turing/tests` matches the recorded 264; merge-marker,
+cross-package-imports, and backlog checks ok. The regression-pin claim was
+independently re-proved in a throwaway worktree at `a787e1fd13`: the
+strengthened two-Workspace test fails there with exactly `TypeError:
+temporal_self_context() got an unexpected keyword argument 'projects'`.
