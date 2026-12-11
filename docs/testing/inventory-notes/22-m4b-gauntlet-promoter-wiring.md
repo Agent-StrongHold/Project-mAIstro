@@ -69,3 +69,16 @@ principal would silently move who promotes.
   pruned so `scripts/check-ratchet-provenance.py` passes at EXIT 0 alongside
   the vulture (CI args, 1196→1193), shipped-surface, radon, xenon (124 =
   baseline), mypy --strict, pyright (22 ≤ 23) and suite-inventory gates.
+- Post-develop-sync verification round (head f53d29b629 = merge of origin/develop
+  f53fbc9612, docs-only delta; Python identical to 8bb6672b33): the develop-sync
+  conflict in `ATTEMPT-RETRO.md` was resolved in place, and every gate re-ran
+  EXIT 0 with CI's exact arguments — check-ratchet-provenance (reachability
+  dispositions 75→72, 72/1611 unreachable), check-vulture-baseline (1196→1193),
+  shipped-surface-truth, suite-inventory (21 suites), ruff check/format, doc-links,
+  backlog-consistency (167 items), mypy (915 files), pyright ratchet (22 ≤ 23
+  after `uv sync --locked --all-extras` then install), xenon (124 = baseline,
+  module/average clean). Focused tests re-passed: wiring file 6/6 including the
+  PostgreSQL leg against migrated PG 18 (alembic head 076), test_base.py 95,
+  stage-grants + durable-hybrid 19 passed/1 skipped (PG leg without DSN), hive
+  adapter trio 57, learning lifecycle/promoter/gauntlet/evidence 112. No
+  inventory-delta change: still +11.

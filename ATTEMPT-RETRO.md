@@ -1,22 +1,24 @@
-# ATTEMPT-RETRO — lane `L22` (m4b-gauntlet-promoter-pr-4), epic #22 slice 4 — verification/repair round
+# ATTEMPT-RETRO — lane `L22` (m4b-gauntlet-promoter-pr-4), epic #22 slice 4 — develop-sync + verification round
 
 ## What I tried
-- Verified the committed slice-4 branch (8eb9ea6fc67c) against the slice-plan acceptance criteria rather than trusting prior claims: read the full diff (`container.py` `_wire_learning_promoter` + `learning_evaluator` param + `Container.learning_promoter`, `promoter.py` `Actor.SYSTEM` promotion + per-candidate containment, `agents/base.py` `_run_promotion_pass`/`_run_anti_pattern_capture`, `LearningsConfig` gauntlet knobs, hive bridge read-through, protocol `actor`/`authority` params) and mapped each criterion to its test.
-- Reproduced the known prior finding first: `uv run python scripts/check-ratchet-provenance.py` EXIT 1 — `memory-advanced-retrieval` still dispositioned `maistro.memory.learnings.approval`/`.promoter`/`maistro.memory.mutations`, pruned from `reachability-baseline.json` by the wiring. Confirmed via the scan that all three became reachable (promoter wired in shipped composition; 72 unreachable of 1611).
-- Repaired `quality/reachability-dispositions.json`: pruned the 3 stale rows, recorded the slice-4 event in the rationale. Gate re-run EXIT 0 (72 dispositioned = 72 unreachable).
-- Ran every CI gate with its exact workflow arguments: vulture (`packages/*/src --min-confidence 60 --exclude '*/third_party/*'`, 1196→1193, EXIT 0), shipped-surface-truth, suite-inventory, radon baseline (124→124), xenon (124 = baseline, module/average clean), mypy --strict (915 files clean), pyright ratchet, ruff check/format — all EXIT 0.
-- Ran tests: the new wiring file (16 passed + postgres leg 1 passed on real migrated PG 18 via `auto-22-slice4-pg`, port 15944, alembic head), `test_base.py` (95), `test_durable_hybrid.py`, `test_stage_grants_no_authority.py` (3), sqlite/pg learning-lifecycle persistence (47), hive `test_effective_gateway_key.py` + `test_maistro_core_adapter.py` + `test_materialized_model_authority.py` (57), then both full suites.
-- Updated `docs/testing/inventory-notes/22-m4b-gauntlet-promoter-wiring.md` with the independent verification record (no inventory-delta change: still +11).
+- Resolved the preserved develop-sync block: completed the in-progress merge of `origin/develop` (`f53fbc9612`, epic-552 decomposition docs) into this branch; sole conflict was `ATTEMPT-RETRO.md` (both-modified vs the L552 lane's retro). Resolved in place to this lane's committed retro content (no destructive git), commit `f53d29b629`. `git diff 8bb6672b33..HEAD -- '*.py'` is empty — merge is docs-only.
+- Verified the job directory had no `check-*.log` verifier files (confirmed again this round); re-ran the full deterministic battery locally at the merged head.
+- Re-ran every CI gate with CI's exact arguments: `check-ratchet-provenance.py` (reachability-dispositions 75→72, 72/1611 unreachable, no candidate-approved expansion), `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (1196→1193), shipped-surface-truth, suite-inventory (21 suites), ruff check + format (7938 files), doc-links, backlog-consistency (167 items), mypy strict (915 files), pyright ratchet with CI's sync-then-install ordering (`uv sync --locked --all-extras` then `uv pip install pyright`, 22 ≤ 23), xenon exact scan (124 block = baseline 124, 0 module, 0 average).
+- Re-ran the meaningful tests: wiring file 6/6 including the PostgreSQL leg against the real migrated PG 18 (`auto-22-slice4-pg`, 127.0.0.1:15944, `alembic_version` 076 = in-tree head `076_referral_attribution`); `test_base.py` 95; stage-grants + durable-hybrid 19 passed/1 skipped (skip = PG leg without DSN); hive adapter trio 57; learning lifecycle/promoter/gauntlet/evidence suites 112 with PG DSN.
+- Spot-checked reachable production behavior: `container.py:2703` `_wire_learning_promoter` builds `ChainedGauntlet(IndependentTrialsGauntlet(evaluator, run_store), OutcomeEvidenceGauntlet())` only when an evaluator exists, else `None`; called at `container.py:3597`; hive bridge `adapters/maistro_core.py:221` forwards `container.learning_promoter`; `promoter.py:223` promotes as `Actor.SYSTEM`.
+- Appended the post-sync verification record to `docs/testing/inventory-notes/22-m4b-gauntlet-promoter-wiring.md` (inventory-delta unchanged: +11).
 
 ## What worked
-- The disposition prune is exactly what the provenance gate demanded ("prune the disposition"); removals need no authorization, only shape consistency — EXIT 0 immediately after the edit.
-- Pyright reproduces the retro consensus: before `uv sync --locked --all-extras` it reported 24 errors (> baseline 23) from 3 `reportMissingImports` in the incomplete venv; after CI's sync-then-install ordering, 22 ≤ 23, EXIT 0. Not a branch regression.
-- Full maistro-core suite: 19417 passed / 1416 skipped / 9 xfailed (4 skipped-for-implementer tests ran with the local service stack up — zero failures either way). Full hive-conductor backend suite: 5298 passed / 121 skipped, matching the note exactly.
+- Both previously-failing gates hold at the merged head: provenance EXIT 0 (the 8bb6672b33 disposition prune is real, 72 dispositioned = 72 unreachable) and vulture EXIT 0 (ledger 1193 = scan; no unbanked identities, so no ledger amendment was needed this round).
+- Pyright reproduces the retro consensus: with CI's ordering, 22 ≤ 23 EXIT 0; the pre-existing findings are the documented baseline debt (workflow comment at `quality.yml:3002-3005`).
+- The PG wiring leg passed against a genuinely migrated backend — container DB at alembic head 076, matching the inventory note's claim.
 
 ## What didn't
-- The job directory contained no `check-*.log` files despite the brief saying to inspect them; all validation was re-run from scratch.
-- First xenon attempt reported 0 violations because xenon was absent from the venv and the workflow's `|| true` masks that; installed xenon and re-ran to get the real 124 = baseline 124.
+- No `check-*.log` verifier files exist in the job directory despite the dispatch naming them (third consecutive round); all validation re-executed locally.
+- `ATTEMPT-RETRO.md` conflicts on every sibling-lane merge (fourth occurrence across lanes); resolved again this round.
+- xenon/pyright are not in the locked dev venv — both needed explicit `uv pip install`; the xenon workflow's `|| true` would otherwise mask absence.
 
 ## What might work next
-- Slice 3 (`m4b-canonical-trial-evaluator`, P1) is the natural follow-up: the container door accepts any `LearningEvaluator`; a production evaluator makes shipped promotion actually fire. Slices 5-7 (lifecycle wiring, effect traceability, closeout evidence) follow per `docs/planning/epic-22-slices.md`.
-- No code changes were needed in this round beyond the ledger repair; the branch diff vs develop is review-ready on the evidence above.
+- Slice 3 (`m4b-canonical-trial-evaluator`, P1): the door accepts any `LearningEvaluator`; a production evaluator makes shipped promotion actually fire. Slices 5-7 per `docs/planning/epic-22-slices.md` follow.
+- Branch is merge-clean vs `origin/develop` (net diff: slice-4 wiring + ledger repair + inventory note + this retro); supervisor review can proceed on the recorded evidence.
+- Per-lane retro filenames (e.g. `ATTEMPT-RETRO-<lane>.md`) would stop the recurring cross-lane conflict.
