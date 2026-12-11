@@ -1,0 +1,9 @@
+[
+  {"slug": "m4g-harness-runner-eval-seam", "title": "Route evolve evaluation through the canonical harness_runner adapter", "p": "P0"},
+  {"slug": "m4g-fresh-workspace-controls", "title": "Fresh-workspace control arm on the real evaluation path", "p": "P1"},
+  {"slug": "m4g-arc-agi3-corpus-evaluation", "title": "Pinned ARC-AGI corpus provenance and a real second-domain evaluation run", "p": "P1"},
+  {"slug": "m4g-matched-lift-publication", "title": "Produce and publish the matched model x harness lift comparison", "p": "P1"},
+  {"slug": "m4g-refused-diff-provenance", "title": "Give the manifest's refused-diff section a real producer", "p": "P2"},
+  {"slug": "m4g-evidence-run-identity", "title": "Collision-free evidence run identity across EvolutionCycle instances", "p": "P2"},
+  {"slug": "m4g-epic-closeout-published-evidence", "title": "Composed epic closeout: one verifiable published evidence set", "p": "P1"}
+]
