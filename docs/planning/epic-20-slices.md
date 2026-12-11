@@ -7,11 +7,15 @@ is evidence only.
 
 ## Baseline snapshot (frozen)
 
-Verified 2026-12-11 against the dispatch snapshot captured **2026-12-11T08:31:12Z**
-(94 API calls) at lane head `947bc307ad` (merge of this lane with develop base
-`5d9a3e73b1dd6611a5886785af1a287a073ce37c`); every child-state claim was re-checked
-against that capture's per-issue sources this round. All cited files resolve on this
-tree.
+Verified 2026-12-11 against the dispatch snapshot captured **2026-12-11T16:13:36Z**
+(129 API calls, 111 sources) at synced lane head `7e0321c183` (merge of this lane with
+develop base `321354779fd11d8005736791e01a99f598c11ed2`; zero product-code delta since
+`5d9a3e73b1`). Every child-state claim — including `#1200`, `#346`, `#347`, `#1195`, and
+`#1867`, which were absent from earlier captures — was re-checked against that capture's
+per-issue sources this round. All cited files resolve on this tree, and all 24 cited
+Python anchor test modules executed green (**456 passed, 37 skipped, 0 failed**;
+`scripts/check-design-model-egress.py` OK across 38 python modules and 4 Design Studio
+pages).
 
 **Correction vs. earlier drafts:** an earlier iteration of this plan marked most
 children OPEN. The capture evidence contradicts that: every direct child of #20 is
@@ -46,7 +50,8 @@ initiative #449 remain open. The epic's own AC audit landed via PR #1700 (merged
 | #440 Truthful voice/intent product semantics | 2026-08-29 | Completed per prior round |
 
 Nested children: #1179 under #333 (closed 2026-10-24), #1178 under #1135 (closed
-2026-10-24), #850/#1200 under #92 (closed 2026-10-24 / tracked under #92).
+2026-10-24), #850 under #92 (closed 2026-10-24), and #1200 under #92 (closed 2026-10-23,
+landed via PR #1704).
 
 Out-of-scope links per the epic body: M2 security/isolation leaves are dependencies, not
 M3 hierarchy children; RSI work remains M5 #552 (open); M1 #1199 (closed 2026-12-03)
@@ -127,6 +132,9 @@ Scope:
 - **#97**: degraded-mode surface names every diminished capability with reason;
   `/health`, UI banner, and `hctl status` agree; recovery without restart.
   Anchor: `packages/hive-conductor/backend/tests/test_degraded_mode_surface.py`.
+- **#1181**: atomic `EngineService` startup and health visibility on partial
+  initialization failure. Anchor:
+  `packages/hive-conductor/backend/tests/test_engine_startup_atomicity.py`.
 - **#1180/#1183/#1184**: streaming off blocking sync I/O; live, keepalive-aware DAG
   streaming with explicit dropped-event handling; effective cycle/node-timeout config.
   Anchors: `test_chat_streaming.py`, `test_dag_*` family,
@@ -144,8 +152,8 @@ Scope:
   to their routing/failure domain.
 
 Acceptance criteria:
-- [ ] Degraded-mode surface tests green and banner/`hctl` claims match the surfaced
-      reasons.
+- [ ] Degraded-mode surface tests and `test_engine_startup_atomicity.py` green;
+      banner/`hctl` claims match surfaced reasons and partial startup fails atomically.
 - [ ] Circuit-breaker isolation tests green: one failing provider leaves healthy
       providers usable; shared-domain failures representable intentionally.
 - [ ] DAG streaming keepalive/dropped-event and unmount-cleanup e2e green on this tree.
@@ -182,22 +190,29 @@ Acceptance criteria:
 Explicit deferral log and final disposition. Dependencies: Slices 1–4.
 
 Scope:
+- **#96** (HTTP content negotiation, landed via PR #1736; `ADR-076` Implemented) and
+  **#440** (truthful voice/intent product semantics, completed 2026-08-29): confirm
+  `KNOWN-GAPS.md` entries and release-notes text reflect current shipped truth.
 - Consolidate every residual gap from Slices 1–4 into the deferral log below; nothing
   stays implicit.
 - Confirm KNOWN-GAPS.md entries that remain unshipped are dispositioned (deferred with
-  owner, or removed as out-of-scope per ADR) — this is the epic's own title criterion.
+  owner, or removed as out-of-scope per ADR) — this is the epic's own title criterion,
+  including reconciling stale issue cross-references (`#346`/`#347` in
+  `KNOWN-GAPS.md:293-306` and `#492` admission-only wording vs. `test_entra_entitlements.py`).
 
 **Explicit deferral log** (every entry: owner = tracking issue/initiative; rationale =
 not required for v1.1 product completion per the cited tracker):
 
 | Deferred gap | Owner / target | Rationale (traceable) |
 |---|---|---|
-| Signed code registry wiring (`code_registry/verify.py` unused in production) | #346 | KNOWN-GAPS.md "Security controls specified but not reachable"; needs a wiring design, not a call site |
-| Plan-approval gates (`tools/approval/gate.py` has no implementation) | #346 | Same KNOWN-GAPS.md entry |
-| Elevation grants (store wired via #347, no issuing surface) | #346 | Same KNOWN-GAPS.md entry |
+| Signed code registry wiring (`code_registry/verify.py` unused in production) | M2 security under #17 *(reconcile stale `#346` cite in `KNOWN-GAPS.md:293-306`)* | `KNOWN-GAPS.md` "Security controls specified but not reachable" prints `#346`, but GitHub issue `#346` is open Docker image scanning (`[M1 closeout]`); needs an M2 wiring owner and doc-ref repair |
+| Plan-approval gates (`tools/approval/gate.py` has no implementation) | M2 security under #17 *(reconcile stale `#346` cite in `KNOWN-GAPS.md:293-306`)* | Same `KNOWN-GAPS.md:293-306` entry and `#346` cross-reference mismatch |
+| Elevation grants (store wired in container, no issuing surface) | M2 security under #17 *(reconcile stale `#346`/`#347` cites in `KNOWN-GAPS.md:293-306`)* | Same `KNOWN-GAPS.md:293-306` entry (`#347` on GitHub is closed RSI quarantine spec reconciliation, not elevation grants) |
 | Memory write-authority product E2E (denied-write proof) | SPEC-062126-6a31 follow-ups under #333 chain | KNOWN-GAPS.md: three-backend conformance proven; no product E2E proves a denied write |
-| Jira/Airtable migration disposition | #1195 (governed PM polling) | Epic requires the disposition stay explicit, not the migration |
-| Evolution authority / cadence charter | #1867 | The #1867 owner decision (2026-12-01) charters the cadence actor under ADR-113026-8c41; cadence authority stays separate from manual execution (packages/hive-conductor/backend/services/evolution.py), outside M3-B scope |
+| Workspace PM polling cutover (10 `hive-conductor` direct Jira/Airtable HTTP sites) | Workspace cutover debt (`quality/direct-effect-call-sites.json`, provenance #1195 closed 2026-10-23 via PR #1321) | `#1195` migrated graph nodes (`docs/testing/inventory-notes/issue-1195-governed-pm-polling.md`); the 10 remaining `hive-conductor` PM sites stay explicitly dispositioned `MIGRATE_TO_GOVERNED_INVOCATION` |
+| Generic Workspace backlog PostgreSQL backend + autonomous Run admission | #82 / #103 | `KNOWN-GAPS.md:308-345`: SQLite control plane ships; PostgreSQL BacklogItem backend and autonomous claim-to-Run consumer remain deferred |
+| Adaptive-Workspace user-model autonomous producer | #1046 / #1047 | `KNOWN-GAPS.md:347-366`: owner-controlled HTTP plane ships; Dreaming/consolidation producer (`promote_evidence`) and agent-runtime recall seam remain deferred |
+| Evolution authority / cadence charter | #1867 (open, M1-C3 / #51) | The #1867 owner decision (2026-12-01) charters `svc-evolution-cadence` (Option B, capability-enumerated least privilege) under accepted `ADR-113026-8c41`; cadence authority stays separate from manual execution (`packages/hive-conductor/backend/services/evolution.py`), outside M3-B scope |
 | RSI containment and governed re-enable | #552 (M5-B, open) | Epic body: "RSI-specific work remains M5 #552" |
 | M2 security/isolation leaves | M2 epics under #17 | Epic body: dependencies, not M3 hierarchy children |
 
@@ -215,8 +230,10 @@ Acceptance criteria:
 ## Explicitly out of scope (per epic)
 
 - Security enforcement beyond the canonical seam stays M2 (#57/#59/#60/#66 under #17).
-- Jira/Airtable migration itself stays deferred under #1195's owner decision; this epic
-  requires the disposition to stay explicit, not the migration.
+- Jira/Airtable graph-node migration closed under #1195 (2026-10-23, PR #1321); the 10
+  remaining `hive-conductor` Workspace PM sites stay explicitly dispositioned
+  `MIGRATE_TO_GOVERNED_INVOCATION` in `quality/direct-effect-call-sites.json` rather
+  than being migrated inside this epic.
 - #1867 Evolution authority is dispositioned by its own owner decision and
   ADR-113026-8c41 (chartered cadence actor), separate from this epic's scope.
 - pdf/svg canvas export explicitly refused as out of scope, not "temporarily unavailable".
