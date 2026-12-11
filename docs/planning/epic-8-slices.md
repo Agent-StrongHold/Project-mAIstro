@@ -401,3 +401,8 @@ Depends on: Slices 1–6 (exit conditions reference them).
   A green result at one layer is never accepted as substitute for another.
 - No product code changes are made by this decomposition lane; this file and
   `epic-8-slices.json` are the entire diff.
+- Branch provenance: this plan was authored at `47fe63e702`; the lane branch was
+  subsequently synced to the declared develop base `574e7ddd04` (merging
+  `5d9a3e73b1`, then develop tip). Verified zero product-code diff over
+  `packages/ scripts/ alembic/ pyproject.toml .github/` between the two heads,
+  so every substrate claim above holds at the synced head.
