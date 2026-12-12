@@ -1,5 +1,75 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Bounded evidence assessment at `f0030e5ff1dc` — job `1430e7546b6e41009f9ba8b8e5a86197`
+
+**BLOCKED: certification evidence is still incomplete; no reproduced exact-debt defect.**
+Frozen scope: #2724 only, assigned worktree, tested SHA
+`f0030e5ff1dcc6508797eccca2d970c6f03789cf`, supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4` (both resolved locally).
+Incoming tree was clean; preserved all prior commits. The delta since the
+previous tested candidate `ddfe762b6ec6` is only this document and the retro.
+No remote fetch or GitHub mutation. Current job snapshot has no driver
+`check-*.log`, and `manifest.json` records `checks: []`: driver verification
+is **UNVERIFIED**, not passing. Read the supplied prior BLOCKED result and
+historical `jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`: its
+`C901 lifespan is too complex (12 > 10)` does not reproduce with fresh ruff.
+
+### Executed validation
+
+All commands below used `uv run`, with long command timeouts. Raw output and
+exit summaries are in this job directory's `worker-*.log` and
+`worker-results.txt` (worker evidence, not driver logs).
+
+| Command | Fresh outcome |
+| --- | --- |
+| `ruff check .`; `ruff format --check .` | Both exit 0; 8048 files already formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | Exit 0; 1196 reviewed identities = 1196 findings, unclassified 0; no ledger amendment justified |
+| `python scripts/check-suite-inventory.py` | Exit 0; 21 suites match, 41340 unique test identities, no duplicate evidence |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | Exit 0; ADMISSIBLE, landed 9/9 |
+| Same script `--json` (CI's default gate semantics) | Exit 0; `admissible:true`, `certified:false`, `verdict:ADMISSIBLE` at the tested SHA |
+| Same script `--gate` | **Exit 1**; not CERTIFIED. Ledger still `exit_ready:false`, `candidate_sha:null`, `claims:{}` |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -x -q` | 50 passed |
+| `pytest packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 39 passed |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 188 passed, 1 xfailed (reference reconstruction; not certification evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed, 5358 deselected |
+| `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py -x -q -rs` | 14 passed, **0 skipped** |
+| `pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_process_restart_2724.py -x -q -rs` | 9 passed, **0 skipped**, including real SIGKILL/restart |
+
+For both PG commands, inspected and reused the existing
+`maistro-2724-fe241628-pg` container; direct asyncpg read confirmed migration
+`077`. Set `MAISTRO_TEST_PG_DSN` and `MAISTRO_REQUIRE_PG_LEGS=1` before running,
+so a missing PG leg could not silently skip. No migration or service changes.
+
+### Acceptance and production-boundary assessment
+
+Read accepted ADRs 081426-1f7c, 082826-d9f5 and 090726-9a4e, and proposed
+ADR-120826-b7f4 (not treated as accepted authority). Inspected startup PG/OIDC
+composition and `ExternalCanonicalSettlement.continue_settlement`: the latter
+still calls canonical `settle_interaction`; no second execution authority was
+introduced. The real-PG OIDC test reconstructs three pools and completes the
+same canonical Run; the process test kills uvicorn A and settles from uvicorn B.
+Neither test delivers an email, exercises a browser UI, or signs an exact
+approval payload. OIDC `amr` step-up is not the Hybrid ADR's payload signature.
+
+| Criterion | Fresh evidence / remaining limit |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Router vectors plus 14 real-PG core tests and 9 server OIDC/restart tests pass. Whole deployed email/provider/UI lifecycle **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Negative vectors, real OIDC refusal tests and real-PG cancellation tests pass. Whole-path policy-required exact-payload signing **UNVERIFIED**. |
+| AC3: preserve internal HITL regression | 90 HITL tests pass at the tested SHA; hosted CI **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested SHA and commands recorded above. Exact-candidate hosted CI and whole-path Entra/Google UAT **UNVERIFIED**; strict gate exits 1. |
+| DOD | Canonical forwarding inspected, preflight 9/9; merged and certified production whole path **UNVERIFIED**. |
+
+Changed only this report and `ATTEMPT-RETRO.md`; no test additions, so no
+inventory delta note required. No source, quality-ledger, grant or certification
+claim edits. Prior attempts already established that unchanged local reruns
+cannot supply owner-side artifacts. Next: an authorized release owner must
+supply exact-candidate CI and whole-path Entra **and** Google UAT (provider test
+environments permitted), covering delivered email, scoped UI, required signing
+and real-PG continuation/refusals; only then record claims and require the
+existing `--gate` to exit 0. Do not dispatch another identical repair without
+those artifacts or a concrete new failing command. Progress: checked=1,
+done=1 assessment, skipped=0 issues, errors=0 unexpected validation failures.
+
 ## Focused validation with fresh real-PG leg at `ddfe762b6ec6` — job `ebe2378e4bfc44c38fbe0ab72fa716fb`
 
 **Disposition: BLOCKED on owner-side certification evidence (AC4); no reproduced local defect.**

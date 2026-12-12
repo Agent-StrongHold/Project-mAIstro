@@ -1,25 +1,27 @@
 ## What I tried
-- Frozen scope: issue #2724 only; assigned worktree, starting/tested HEAD `ddfe762b6ec60df2345d5b034bbf5682f9b500a3`, supplied base `c1ebe17811a90545f90de14710878cd3246d88a4`.
-- Snapshot first: `git log --oneline -20`, `git diff --stat`, `git status` — clean incoming tree; prior commits preserved; prior supplied result (`e8247864317d`) died on `429 insufficient_quota` before any work, so nothing to salvage.
-- Read job dir: no driver `check-*.log` (14th round; `manifest.json` has `checks: []`), so driver verification is UNVERIFIED and I executed the acceptance validation in-lane.
-- Read-only `git fetch origin develop`: `origin/develop` == supplied base (zero drift). Delta since last fully validated `3aef8546c6` is docs-only.
-- Ran the full locally-executable battery (`worker-*.log` in job dir): ruff check/format, CI-exact vulture, suite inventory, certification preflight + strict gate, core/server/vectors/HITL pytest packs.
-- New evidence this round: real-PG leg on retained container `maistro-2724-fe241628-pg` (alembic `077 (head)`), the real-process SIGKILL restart node, and the fail-loud no-DSN negative control.
-- Updated only `docs/testing/issue-2724-current-attempt.md` (new round section) and this retro. No tests added → no inventory delta; no source, quality-ledger or certification-claim edits.
+- Frozen scope: #2724 only, assigned worktree, starting/tested HEAD `f0030e5ff1dcc6508797eccca2d970c6f03789cf`, supplied base `c1ebe17811a90545f90de14710878cd3246d88a4`.
+- First ran `git log --oneline -20`, `git diff --stat`, `git status --short`: clean incoming tree; all prior work preserved. Delta since prior tested `ddfe762b6ec6` is docs-only.
+- Read repository instructions, supplied dispatch/prior result and historical driver failure; current job snapshot has no driver `check-*.log` (`checks: []`). No network enumeration or GitHub mutation.
+- Read accepted runtime/canonical-store/Hybrid ADRs and proposed asynchronous-interaction ADR; inspected PG/OIDC startup composition, canonical forwarding, and adjacent tests.
+- Ran `uv run` ruff check/format, CI-exact vulture, inventory, certification preflight/default/strict gate, targeted core/server/vector/HITL tests and real-PG core/OIDC/process-restart tests (long timeouts).
+- Updated only `docs/testing/issue-2724-current-attempt.md` and this retro. No source/test/quality-ledger/claim changes. No tests added, so no inventory delta note needed.
 
 ## What worked
-- Fast gates all green at HEAD: ruff/format exit 0 (8048 files); CI-exact vulture exit 0 (1196 reviewed = 1196 findings, no amendment justified); suite inventory exit 0 (21 suites).
-- Preflight `--require-admissible` exit 0: ADMISSIBLE at `ddfe762b6ec6`, landed=9/9. Strict `--gate` exit 1 fail-closed with ledger `exit_ready:false`, `candidate_sha:null`, `claims:{}` — the honest state.
-- Core 50 passed; server 39 passed; certification/vectors 188 passed + 1 xfailed; HITL 90 passed, 5358 deselected.
-- Real PG 14 passed, 0 skipped (race/cancel/independent human-branch progress); SIGKILL restart node 1 passed (uvicorn A killed → uvicorn B settles 201, replay 404, budget+audit in PG, recovery tick completes the Run); fail-loud guard errors 12 without DSN under `MAISTRO_REQUIRE_PG_LEGS=1`.
+- Fresh ruff/format exit 0 (8048 files); exact vulture exit 0 (1196 reviewed = 1196 findings, unclassified 0). No evidence warrants a debt-ledger amendment.
+- Suite inventory exit 0: 21 suites match, 41340 unique identities, no duplicate evidence.
+- Preflight exit 0: ADMISSIBLE 9/9; default CI gate exit 0 honestly reports `certified:false`. Strict `--gate` exits 1 rather than certifying empty claims.
+- Core OIDC/canonical/seam tests: 50 passed; server composition/gateway: 39 passed; certification/vector pack: 188 passed + 1 xfailed; internal HITL: 90 passed.
+- Inspected retained PG container, direct asyncpg read confirmed migration 077. With `MAISTRO_REQUIRE_PG_LEGS=1` and DSN: core PG 14 passed, server real OIDC/restart 9 passed, zero skips. SIGKILL restart verifies persisted one-use/audit state and canonical completion.
+- Raw per-command output/exits: `/home/dev/maistro/jobs/1430e7546b6e41009f9ba8b8e5a86197/worker-*.log`, `worker-results.txt`; precise acceptance limits in the new report section.
 
 ## What didn't
-- No driver `check-*.log` supplied in this job either (`checks: []`); driver verification remains UNVERIFIED — all evidence is worker-executed.
-- The SIGKILL restart node first banked `1 skipped` exit 0 because `MAISTRO_TEST_PG_DSN` was unset (skip guard at `packages/maistro-server/tests/api/test_process_restart_2724.py:281`); caught per the "a skip must never be banked as a battery pass" rule and re-run with the DSN to a real pass.
-- AC4 remains unmet by construction: exact-SHA hosted CI and whole-path Entra/Google UAT require push/hosted CI/deployment, which are hard-prohibited for workers. The strict gate therefore correctly exits 1; no claim may be recorded in-lane.
+- Historical driver error "C901 `lifespan` is too complex (12 > 10)" does not reproduce; no new driver logs were supplied, so driver verification remains UNVERIFIED.
+- Strict certification command exits 1: report is "ADMISSIBLE", not "CERTIFIED"; ledger is `exit_ready:false`, `candidate_sha:null`, `claims:{}`.
+- Current local tests do not prove delivered email, scoped browser UI, policy-required exact-payload signing, or whole-path Entra AND Google UAT. OIDC step-up is not a payload signature under the accepted Hybrid ADR.
+- Prior attempts stalled on missing release evidence, not debt findings. Repeating a full local battery cannot produce exact-candidate hosted CI/UAT, and workers may not push/deploy or fabricate claims.
 
 ## What might work next
-- Authorized release owner: obtain hosted CI at pinned candidate `ddfe762b6ec60df2345d5b034bbf5682f9b500a3` (or successor) and execute shipped Entra AND Google whole-path UAT (provider test environments permitted), including delivered email, scoped UI, policy-required exact-payload signing, real-PG continuation/restart/refusals.
-- Record claims only with actual evidence in `docs/testing/issue-2724-certification-evidence.json` and require the existing `scripts/check-external-interaction-certification.py --gate` to exit 0.
-- Supply missing release artifacts or a concrete new failing command before dispatching another unchanged local repair battery.
-- Progress: checked=1, done=1 focused validation, skipped=0 issues, errors=0 unexpected validation failures; BLOCKED on owner-side certification evidence (AC4).
+- Authorized release owner: provide hosted CI at an exact candidate SHA plus shipped whole-path Entra AND Google UAT (provider test environments permitted), including delivered email, scoped UI, required signing and real-PG continuation/refusals.
+- Record only actually executed claims in `docs/testing/issue-2724-certification-evidence.json`, then require `uv run python scripts/check-external-interaction-certification.py --gate` to exit 0.
+- Supply those artifacts or a concrete new failing command before another identical repair dispatch. No guessed source repair or ledger amendment is justified by this round.
+- Progress: checked=1, done=1 assessment, skipped=0 issues, errors=0 unexpected validation failures; BLOCKED on certification evidence. Final commit contains both documentation changes; no integration approval claimed.
