@@ -99,6 +99,35 @@ def authorized_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo
 
 
+@pytest.fixture(autouse=True)
+def _tier_evidence_vm(monkeypatch: pytest.MonkeyPatch):
+    """Deterministic Tier 1 evidence for every test in this module.
+
+    Since the ADR-093 slice-2 reconciliation, attestation includes the
+    canonical isolation tier, and `container_argv` names the daemon runtime
+    that tier evidences. The real probe would make these unit tests depend on
+    what the CI host happens to have installed, so the module-wide default is
+    a Kata-evidenced host; the tests that need a different host patch
+    `_tier_evidence` themselves. The module-level containment cache is reset
+    around each test so one test's evidence cannot leak into the next.
+    """
+    global _REAL_TIER_EVIDENCE
+    from services import rsi_container_dispatch as dispatch
+
+    if _REAL_TIER_EVIDENCE is None:
+        _REAL_TIER_EVIDENCE = dispatch._tier_evidence
+    monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ("vm",))
+    dispatch._containment_cache = None
+    yield
+    dispatch._containment_cache = None
+
+
+#: The pristine canonical probe, captured by the autouse fixture on first use
+#: — before any per-test patch — so the tests that must exercise the REAL
+#: import path can restore it.
+_REAL_TIER_EVIDENCE = None
+
+
 def _cleanup_run(run_id: str, repo: Path, **overrides: Any):
     from services.rsi import RunState
 
@@ -259,6 +288,206 @@ class TestTheAttestation:
 
         with pytest.raises(policy.RsiPolicyError, match="probe itself failed"):
             policy.require_isolation()
+
+
+# ─── the ADR-093 isolation floor (epic #552 slice 2) ─────────────────
+
+
+class TestTheIsolationFloor:
+    """Attestation used to stop at "CLI, daemon, image" — three probes that
+    say nothing about the BOUNDARY the guest launches under. Since slice 2,
+    the floor is part of the answer: the canonical substrate's tier evidence
+    selects the daemon's OCI runtime, and a Tier 3-only host refuses.
+    """
+
+    def test_a_tier3_only_host_is_named_as_the_floor_it_fails(
+        self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services import rsi_container_dispatch as dispatch
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ())
+        dispatch._containment_cache = None
+
+        reason = dispatch.unavailability_reason()
+
+        assert reason and "isolation floor" in reason and "Tier 2+" in reason
+        assert dispatch.backend_available() is False
+
+    def test_a_tier3_only_host_refuses_the_run_gate(
+        self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The acceptance shape the slice plan names: "Tier 3-only, unavailable
+        and unattested cases refuse". Docker being present and the image built
+        must not be enough on a host with no Tier 2+ backend."""
+        from services import rsi_container_dispatch as dispatch
+        from services import rsi_execution_policy as policy
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ("bubblewrap",))
+        dispatch._containment_cache = None
+
+        with pytest.raises(policy.RsiPolicyError, match=r"Tier 2\+"):
+            policy.require_isolation()
+
+    def test_the_evidenced_tier_selects_the_daemon_runtime(
+        self, fake_docker: FakeDocker, report_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services import rsi_container_dispatch as dispatch
+
+        spec = dispatch.build_spec(
+            run_id="abc123",
+            repo=Path("/srv/repos/checkout"),
+            test_argv=("python", "-m", "pytest", "-q"),
+            cycles=1,
+            agent_turns=1,
+            model=None,
+            objective="",
+            targets=[],
+            use_fitness=False,
+            coverage_source=".",
+            coverage_pytest_args="",
+            scout=False,
+            genome_models=[],
+            roster_size=4,
+        )
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ("gvisor",))
+        dispatch._containment_cache = None
+        assert "--runtime" in dispatch.container_argv(spec)
+        assert (
+            dispatch.container_argv(spec)[dispatch.container_argv(spec).index("--runtime") + 1]
+            == "runsc"
+        )
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ("vm", "gvisor"))
+        dispatch._containment_cache = None
+        argv = dispatch.container_argv(spec)
+        # The strongest evidenced tier wins (ADR-093 decision 5's ladder).
+        assert argv[argv.index("--runtime") + 1] == "kata"
+
+    def test_launch_refuses_on_a_tier3_only_host(
+        self, fake_docker: FakeDocker, report_root: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An in-process caller that hands the service `isolation="container"`
+        without having passed the route's gate must still hit the floor at
+        launch: the boundary is chosen where the argv is built."""
+        from services import rsi_container_dispatch as dispatch
+
+        spec = dispatch.build_spec(
+            run_id="abc123",
+            repo=Path("/srv/repos/checkout"),
+            test_argv=("python", "-m", "pytest", "-q"),
+            cycles=1,
+            agent_turns=1,
+            model=None,
+            objective="",
+            targets=[],
+            use_fitness=False,
+            coverage_source=".",
+            coverage_pytest_args="",
+            scout=False,
+            genome_models=[],
+            roster_size=4,
+        )
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ())
+        dispatch._containment_cache = None
+
+        with pytest.raises(dispatch.ContainmentUnavailable, match="Tier 3-only host"):
+            dispatch.launch(spec)
+        assert "runtime=?" in dispatch.describe(spec)
+
+    def test_the_tier_answer_is_cached_across_the_attestation_questions(
+        self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """One tier answer serves the launch gate, the argv build and the
+        status surface within its TTL; the probe spawns a real guest on the
+        Kata path, so per-call re-probing would make every POST pay for a
+        boot. `refresh` is the explicit way to re-measure."""
+        from services import rsi_container_dispatch as dispatch
+
+        probes: list[tuple[str, ...]] = []
+
+        def _probe() -> tuple[str, ...]:
+            probes.append(("vm",))
+            return ("vm",)
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", _probe)
+        dispatch._containment_cache = None
+
+        first = dispatch.containment()
+        second = dispatch.containment()
+        assert first == second == dispatch.Containment(tier="vm", runtime="kata")
+        assert len(probes) == 1
+
+        refreshed = dispatch.containment(refresh=True)
+        assert refreshed == first
+        assert len(probes) == 2
+
+    def test_a_missing_substrate_reads_as_a_refusal_not_a_crash(
+        self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A requirements-only backend deploy that ships without maistro-core
+        cannot attest a boundary it cannot measure — the answer is the same
+        operator-facing refusal as any other missing piece, never an unhandled
+        ImportError turning a 400 into a 500."""
+        import sys
+
+        from services import rsi_container_dispatch as dispatch
+
+        # The autouse fixture patches the seam; this test needs the REAL
+        # import path underneath it.
+        monkeypatch.setattr(dispatch, "_tier_evidence", _REAL_TIER_EVIDENCE)
+        monkeypatch.setitem(sys.modules, "maistro.sandbox.detect", None)
+        dispatch._containment_cache = None
+
+        with pytest.raises(dispatch.ContainmentUnavailable, match="canonical isolation substrate"):
+            dispatch.containment(refresh=True)
+
+    def test_an_unexpected_probe_failure_is_a_refusal_not_a_crash(
+        self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from services import rsi_container_dispatch as dispatch
+
+        def _exploding() -> tuple[str, ...]:
+            raise OSError("the probe subprocess could not be created")
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", _exploding)
+        dispatch._containment_cache = None
+
+        with pytest.raises(dispatch.ContainmentUnavailable, match="probe itself failed"):
+            dispatch.containment(refresh=True)
+
+    def test_the_http_route_refuses_a_tier3_only_host_before_any_dispatch(
+        self,
+        admin_client,
+        rsi_activated,
+        authorized_repo,
+        fake_docker: FakeDocker,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The real entry path, on a host whose tier evidence names no Tier 2+
+        backend: the refusal is the same kind-only 400 as every other policy
+        refusal, and `launch` is never reached."""
+        from services import rsi_container_dispatch as dispatch
+
+        monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ())
+        dispatch._containment_cache = None
+        launched: list[object] = []
+
+        def _no_launch(spec: object) -> str:
+            launched.append(spec)
+            return "container-x"
+
+        monkeypatch.setattr(dispatch, "launch", _no_launch)
+
+        response = admin_client.post(
+            "/v1/rsi/runs",
+            json={"mode": "cleanup", "repo_path": str(authorized_repo), "test_profile": "pytest"},
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "RsiPolicyError: run refused; see server logs"
+        assert launched == []
 
 
 # ─── the dispatch itself ─────────────────────────────────────────────────
@@ -1397,3 +1626,99 @@ class TestTheReportChannel:
         from services import rsi_container_dispatch as dispatch
 
         assert dispatch.poll_reports(tmp_path) == {"cycles_run": 5, "promotions": 2}
+
+    def test_a_flooded_report_dir_scans_only_the_newest_checkpoints(self, tmp_path: Path) -> None:
+        """The report mount is candidate-adjacent output this process parses;
+        a container that writes thousands of checkpoints must not turn the
+        poll into an unbounded read. The cap is far above what a real run
+        writes between polls, and the NEWEST checkpoint is what survives —
+        progress never regresses because of the bound."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        flooded = dispatch.MAX_CHECKPOINTS_SCANNED + 50
+        for n in range(flooded):
+            (tmp_path / f"checkpoint-{n:05d}.json").write_text(
+                _json.dumps({"cycles_run": n, "promotions": n}), encoding="utf-8"
+            )
+
+        counts = dispatch.poll_reports(tmp_path)
+
+        assert counts == {"cycles_run": flooded - 1, "promotions": flooded - 1}
+
+    def test_an_oversized_checkpoint_is_skipped_unread(self, tmp_path: Path) -> None:
+        """A checkpoint is a handful of integers; a megabyte file is not one.
+        Skipping it unread keeps the parse bounded, and progress falls back to
+        the newest readable checkpoint instead of trusting the big one."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        (tmp_path / "checkpoint-2.json").write_text(
+            _json.dumps({"cycles_run": 999, "promotions": 999}), encoding="utf-8"
+        )
+        # Pad it past the size cap AFTER writing valid JSON, so the content is
+        # genuinely parseable — the skip must be the size bound, not the shape.
+        with (tmp_path / "checkpoint-2.json").open("a", encoding="utf-8") as padded:
+            padded.write(" " * (dispatch.MAX_CHECKPOINT_BYTES + 1))
+        (tmp_path / "checkpoint-1.json").write_text(
+            _json.dumps({"cycles_run": 3, "promotions": 1}), encoding="utf-8"
+        )
+
+        assert dispatch.poll_reports(tmp_path) == {"cycles_run": 3, "promotions": 1}
+
+    def test_a_negative_checkpoint_never_becomes_progress(self, tmp_path: Path) -> None:
+        """Shape validation is the trust boundary for untrusted output: a
+        negative count is not a state this run can be in, so it is not
+        reported — and not used to roll the best-known progress back."""
+        import json as _json
+
+        (tmp_path / "checkpoint-1.json").write_text(
+            _json.dumps({"cycles_run": -1, "promotions": -5}), encoding="utf-8"
+        )
+
+        from services import rsi_container_dispatch as dispatch
+
+        assert dispatch.poll_reports(tmp_path) == {}
+
+    def test_unpadded_cycle_names_are_ordered_numerically_past_100(self, tmp_path: Path) -> None:
+        """The loop writes unpadded names (`checkpoint-cycle-1.json` ..
+        `checkpoint-cycle-100.json`). Lexicographic sorting places
+        `checkpoint-cycle-100.json` before `checkpoint-cycle-99.json`, so the
+        bounded scan window must order by numeric cycle index instead."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        total_cycles = max(100, dispatch.MAX_CHECKPOINTS_SCANNED + 36)
+        for cycle in range(1, total_cycles + 1):
+            (tmp_path / f"checkpoint-cycle-{cycle}.json").write_text(
+                _json.dumps({"cycles_run": cycle, "promotions": cycle}), encoding="utf-8"
+            )
+
+        assert dispatch.poll_reports(tmp_path) == {
+            "cycles_run": total_cycles,
+            "promotions": total_cycles,
+        }
+
+    def test_final_and_cycle_checkpoints_survive_non_cycle_noise(self, tmp_path: Path) -> None:
+        """`checkpoint-final.json` sorts above cycle checkpoints, and both sort
+        above arbitrary non-numeric `checkpoint-*.json` filenames so untrusted
+        noise in the report mount cannot evict real run progress."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        for idx in range(dispatch.MAX_CHECKPOINTS_SCANNED + 10):
+            (tmp_path / f"checkpoint-zzz-noise-{idx}.json").write_text(
+                _json.dumps({"cycles_run": 0, "promotions": 0}), encoding="utf-8"
+            )
+        (tmp_path / "checkpoint-cycle-12.json").write_text(
+            _json.dumps({"cycles_run": 12, "promotions": 3}), encoding="utf-8"
+        )
+        (tmp_path / "checkpoint-final.json").write_text(
+            _json.dumps({"cycles_run": 15, "promotions": 4}), encoding="utf-8"
+        )
+
+        assert dispatch.poll_reports(tmp_path) == {"cycles_run": 15, "promotions": 4}

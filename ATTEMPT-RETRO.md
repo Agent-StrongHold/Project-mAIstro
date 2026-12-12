@@ -1,54 +1,54 @@
-# ATTEMPT-RETRO — epic #552 CI-repair lane (slice `rsi-activation-contract`, L552)
+# Attempt retro — lane L552 CI-repair (job 8d7fd7097fe94ed7b0b7fa7dc53695f6)
 
 ## What I tried
-- Completed the preserved in-progress merge of `7375160644` (only conflict:
-  `ATTEMPT-RETRO.md` vs lane L878; resolved in place, commit `c33677b1fc`) and
-  merged `origin/develop` (`e8bc35e646`, commit `982a911683`), resolving the
-  same root `ATTEMPT-RETRO.md` conflict without any destructive git commands.
-- Inspected the job's 7 deterministic check logs (all green) and read the exact
-  failing CodeQL check-run (`150329571399`) annotation:
-  `packages/hive-conductor/backend/routes/rsi.py:85` — `py/stack-trace-exposure`
-  ("Information exposure through an exception").
-- Traced the dataflow: `services/rsi_activation.py::activation_report()` returned
-  `str(refused).split(" — ")[0]`, flowing exception text (including host file
-  paths from `_read_contract_file()`'s `OSError`) into `services/rsi.py::status()`
-  and `GET /v1/rsi/status` (`routes/rsi.py:85`).
-- Added regression test `test_status_reason_never_exposes_exception_paths_or_recorded_values`
-  in `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` and
-  proved it failed on the unfixed code (leaked `OSError` path verbatim).
-- Fixed `services/rsi_activation.py::activation_report()` to log the refusal at
-  debug level and return kind-only fixed text
-  (`f"{type(refused).__name__}: RSI is not activated; see server logs"`), matching
-  `routes/rsi.py` and `services/engine.py`.
-- Updated `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+28 -> +29
-  for `packages/hive-conductor/backend/tests`, total 48 added node IDs).
+- Extracted the check-runs captured in `dispatch-context.json` for head `5fc158f9a9`: ALL
+  coverage producers green (`coverage (no services)`, `(MinIO)`, `(Hive backend)`,
+  `(PostgreSQL)`, `(registry+ext)`, `(root gates tree)`, `(server/Turing/Design)`) and
+  `exact-debt-ledger` / `Quality / Vulture` green — only the
+  `Coverage gate (publish-set floor + diff coverage)` collector itself failed.
+- Reproduced the gate locally with CI's exact mechanics: ran the hive backend suite under
+  `coverage run --branch --source=packages/hive-conductor/backend` (10:23, 5359 passed, 121
+  skipped, 1 unrelated timeout flake) and the full maistro-core suite under
+  `coverage run --branch --source=packages/maistro-core/src/maistro` (20:42, 19418 passed,
+  1409 skipped, 9 xfailed, all green), wrote `coverage xml`, then
+  `scripts/check-diff-coverage.py <xml> --base c1ebe17811a9` — **reproduced**:
+  `detect.py: 88.1% of 42 changed lines (need 90%); uncovered 246, 300, 301, 324, 325`.
+- Fixed by covering the uncovered paths with 4 meaningful tests in
+  `packages/maistro-core/tests/sandbox/test_real_backend.py`: the openable-device +
+  daemon-reported-Kata fast path (no spawn probe paid for), an `image inspect` failure
+  reading as absent-with-reason, a wedged guest boot (`TimeoutExpired`) reading as
+  absent-with-reason, and a silent daemon failure naming the exit code (covers the
+  line-329 ternary else arc).
+- Amended the branch's own inventory note `docs/testing/inventory-notes/552-rsi-canonical-containment.md`
+  (`+5` -> `+9` core tests) with prose naming the diff-coverage motivation.
+- Ran `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+  with CI's exact args: exit 0, 1196/1196 reviewed identities, unclassified 0 — no ledger
+  amendment needed (nothing eliminated).
 
 ## What worked
-- `git merge-base --is-ancestor origin/develop HEAD` confirmed `e8bc35e646` is
-  an ancestor (PR #2804's dirty merge conflict on `ATTEMPT-RETRO.md` resolved).
-- Regression test failed against unfixed code with verbatim path leak
-  (`.../secret-dir/rsi-contract.json`), then passed after fix (29/29 passed,
-  99% coverage on `rsi_activation.py`, 100% on edited lines).
-- Full validation passed: `ruff check .` (clean), `ruff format --check .` (7944
-  files), maistro-rsi tests (101 passed), Conductor RSI/auth/public-failure tests
-  (174 passed), `check-suite-inventory.py` (Conductor 5448 ok, maistro-rsi 1906
-  ok), `check-vulture-baseline.py` CI-exact (1196 -> 1196, no ledger edit needed),
-  `check-radon-baseline.py` (124 -> 124), `check-promotion-surface.py` (ok),
-  `check-reachability.py` (1613/75), `check-public-routes.py` (11/11),
-  `check-route-permissions.py` (43/0), `check-doc-links.py` (3986 files, 0
-  broken), `check-backlog-consistency.py` (167 items ok), `check-merge-markers.py`
-  (clean), `mypy` on `rsi_activation.py` (0 issues).
+- Post-fix, appended the re-run core leg into the same `.coverage` (union is faithful:
+  new tests only add hits), regenerated the XML, and the diff gate printed:
+  `ok: every measured file this change touches is at or above 90% lines / 80% branch arcs` (exit 0).
+- `check-suite-inventory.py --suite packages/maistro-core/tests` and `--suite packages/hive-conductor/backend/tests`
+  both `ok` with the amended note (collected 20840 / 5481).
+- `detect.py` file coverage is 98.45% lines / 93.18% branches (129 statements): the added
+  statements are covered above the ~88.2% publish-set aggregate, so the 87% floor cannot
+  flip to failure from this branch (hive changes are non-publish, outside the floor).
+- `ruff check .` and `ruff format --check .` clean; targeted sandbox suite 47 passed, 7 skipped.
 
 ## What didn't
-- `scripts/check-enumerations.py` and `scripts/check-reachability-baseline.py`
-  do not exist under those names; ran `scripts/check-reachability.py` and
-  `scripts/check-merge-markers.py` instead.
-- Running `mypy packages/maistro-rsi/src` surfaced 18 pre-existing `no-any-return`
-  errors outside this slice's files (that package is not in AGENTS.md's mypy
-  target list); `mypy` on `rsi_activation.py` passed cleanly.
+- Full-suite local run of `packages/hive-conductor/backend/tests` hit the known 30s
+  pytest-timeout flake on unrelated
+  `test_evolution_cadence_charter.py::test_valid_charter_admits_a_canonical_run_with_chartered_provenance`
+  (same failure the previous two retros hit; the prior retro confirms it passes standalone
+  in ~50s). Coverage data was still collected; the file is test code (exempt) so the diff
+  gate was unaffected.
+- The `uv pip install -r packages/hive-conductor/backend/requirements.txt` CI parity step
+  downgrades structlog 26.1.0 -> 25.5.0 in the shared venv; must `uv sync --locked --extra dev`
+  back before running maistro-core legs.
 
 ## What might work next
-- Re-run GitHub CodeQL on the pushed head to verify check-run `CodeQL` clears
-  with 0 alerts (PR #2804 had 84/85 green checks before this fix).
-- Proceed with epic #552 slice 2 (`rsi-canonical-containment`) once slice 1
-  merges.
+- CI on the new commit should now be green on `Coverage gate (publish-set floor + diff coverage)`;
+  watch `test`, `coverage (Hive backend)`, `coverage (no services)` and `integration-scope`
+  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`).
+- Next slice in epic #552: slice 3 (`rsi-canonical-work-consumer`, #50) once slice 2 merges.
