@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +11
+  packages/maistro-core/tests: +12
 ---
-# 2828 Needs-you decision stream: shared contract tests (+11)
+# 2828 Needs-you decision stream: shared contract tests (+12)
 
 <!-- Say what moved and why, not just how much. The count alone hides
      compensating changes; that is the case these notes exist for. -->
@@ -14,12 +14,15 @@ claims in its retros refer to the pre-existing suite, none of which touch the
 new module. This change adds the contract tests the issue asks for, mapped to
 the criteria they prove:
 
-- `packages/maistro-core/tests/fleet_comms/test_decision_stream.py` (+8):
+- `packages/maistro-core/tests/fleet_comms/test_decision_stream.py` (+9):
   two surfaces deciding one ask get exactly one outcome with an
   `already_decided` echo carrying the first decision (AC-1, including the
   global-stream variant for surfaces that only import the module); the
   rejection reason reaches the requesting lane's next turn as a corrective
-  tool result carrying the reason verbatim (AC-2); a new revision of a
+  tool result carrying the reason verbatim, and the rejection reflects on
+  the one shared inbox with the outcome and reason verbatim, so both the
+  deciding surface and the requesting lane read the same correction (AC-2,
+  "both reflect it"); a new revision of a
   subject ends an earlier approval, stamps the stale record with the
   superseding revision, and the lane is told the approval no longer applies
   (AC-3); every decision writes an audit event, invalidations are audited,

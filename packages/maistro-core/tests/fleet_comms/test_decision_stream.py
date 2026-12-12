@@ -8,9 +8,12 @@ stream extends #1049's attention ledger — one inbox, never a second one.
 
 Issue #2828 criteria mapped:
 - AC-1 two surfaces, one decision -> test_two_surfaces_get_one_decision,
-  test_global_stream_is_shared_across_surfaces
+  test_global_stream_is_shared_across_surfaces,
+  test_rejected_ask_reflects_the_reason_on_the_shared_inbox (both surfaces
+  reading the one inbox reflect the same outcome, with the reason verbatim)
 - AC-2 rejection reason reaches the lane's next turn ->
-  test_rejection_reason_composes_the_corrective_tool_result
+  test_rejection_reason_composes_the_corrective_tool_result,
+  test_rejected_ask_reflects_the_reason_on_the_shared_inbox
 - AC-3 revision change invalidates an earlier approval ->
   test_revision_change_invalidates_an_earlier_approval
 - AC-4 every decision writes an audit event -> test_every_decision_writes_an_audit_event
@@ -312,3 +315,46 @@ def test_decisions_land_on_the_shared_attention_ledger() -> None:
     assert len(entries) == 1
     assert entries[0].subject == "deploy/db-migration"
     assert entries[0].occurrences == 2
+
+
+def test_rejected_ask_reflects_the_reason_on_the_shared_inbox() -> None:
+    """AC-1 "both reflect it" + AC-2: a rejection decided from a different
+    surface than the one that asked is visible to every surface reading the
+    one inbox, carrying the outcome and the reason verbatim. The ledger keys
+    its rows by (lane, kind, subject), so the deciding surface's write lands
+    under its own lane — still the same single ledger, never a second inbox —
+    and the correction the lane's next turn fetches says the same thing."""
+    layer = FleetComms()
+    rejection = "cost guard: the staging quota is exhausted this week"
+    layer.report_attention(
+        fleet_comms.AttentionEvent(
+            lane="worksurface", kind="tool-permission", subject="shell.exec"
+        ),
+        at=f"{DAY}T08:00:00",
+    )
+    layer.decide(
+        lane="chat",
+        kind="tool-permission",
+        subject="shell.exec",
+        revision="rev-3",
+        outcome="rejected",
+        reason=rejection,
+        at=f"{DAY}T09:00:00",
+    )
+
+    entries = layer.attention.entries()
+    # One ledger: the ask entry (the asking lane) and the decision entry (the
+    # deciding surface) are both rows of the same inbox — no second inbox.
+    assert {(entry.lane, entry.kind, entry.subject) for entry in entries} == {
+        ("worksurface", "tool-permission", "shell.exec"),
+        ("chat", "tool-permission", "shell.exec"),
+    }
+    decision_entry = next(entry for entry in entries if entry.lane == "chat")
+    # The decision entry reflects the outcome and the reason verbatim — any
+    # surface reading the inbox sees the same correction.
+    assert "decision rejected" in decision_entry.detail
+    assert rejection in decision_entry.detail
+    # And the corrective result the lane's next turn fetches says the same thing.
+    correction = layer.corrective_result("tool-permission", "shell.exec", "rev-3")
+    assert correction is not None
+    assert rejection in correction
