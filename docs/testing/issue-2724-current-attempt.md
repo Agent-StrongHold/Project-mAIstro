@@ -1,5 +1,69 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused repair assessment — job `1a2c249bc380415d8023d1e56225fdf1`
+
+Frozen scope: #2724 at `c701b735f9d7964e2941ee91e82be8eb1f06f464`, base
+`7375160644a66d5c269c60251504119f13f06aef`; no ref refresh or GitHub mutation.
+Existing repairs were committed and the initial worktree was clean. The supplied
+job directory contained **no driver `check-*.log` files**. No prior test result
+was accepted as fresh evidence. Prior attempts stalled on evidence that local
+validation cannot supply, not on newly reproduced dead-code findings.
+
+### Executed at the exact starting head
+
+Logs: `/home/dev/maistro/jobs/1a2c249bc380415d8023d1e56225fdf1/worker-*.log`.
+
+- `uv run ruff check .`: exit 0; `uv run ruff format --check .`: exit 0,
+  8032 files already formatted.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  exit 0, 1196 reviewed identities = 1196 findings, unclassified=0. The assigned
+  exact-debt check reproduces **no unbanked identities**; no ledger amendment or
+  speculative dead-code deletion is justified.
+- Fresh isolated `pgvector/pgvector:pg18` container; `uv run alembic upgrade head`:
+  empty database -> 077, exit 0. Both package packs below used
+  `MAISTRO_TEST_PG_DSN` and `MAISTRO_REQUIRE_PG_LEGS=1` (no skipped PG legs).
+- `uv run pytest packages/maistro-core/tests/interactions packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py packages/maistro-core/tests/graph/durable_runs/test_mixed_frontier_independence.py packages/maistro-core/tests/graph/durable_runs/test_parked_pause_guards_2724.py packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py -x -q`:
+  **228 passed, 0 skipped**.
+- `uv run pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q`:
+  **49 passed, 0 skipped** (real RSA/JWKS over loopback HTTP, durable invite store,
+  canonical continuation and third-pool recovery).
+- `uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q`:
+  **188 passed, 1 xfailed**. The xfail explicitly constructs the in-memory reference
+  store; it is not deployed restart evidence (`test_external_interaction_production_vectors_2724.py:895`).
+  Its exact node, run with `--runxfail -q`, still fails at line 954:
+  `_OutstandingInviteLost: a previously usable invite returned 404 after gateway/store reconstruction, while a fresh invite returned 200`
+  (exit 1, deliberate expected-failure liveness check).
+- `uv run pytest packages/hive-conductor/backend/tests/test_hitl_timeout_cancel.py packages/hive-conductor/backend/tests/test_hitl_authorization_service.py packages/hive-conductor/backend/tests/test_hitl_door.py packages/hive-conductor/backend/tests/test_hitl_durable_approval.py packages/hive-conductor/backend/tests/test_interaction_invitation_lifecycle.py -x -q`:
+  **107 passed**.
+- `uv run python scripts/check-suite-inventory.py`: exit 0, 21 suites match;
+  no tests changed, so no inventory-delta note is needed.
+- `uv run python scripts/check-route-permissions.py`: exit 0, 43 declared,
+  0 undeclared. `uv run python scripts/check_enumerations.py`: exit 0, no new
+  gaps (1 pre-existing tolerated gap). `git diff --check`: exit 0.
+- Isolated PG container stopped after validation with its data retained; shared
+  services untouched.
+- `uv run python scripts/check-external-interaction-certification.py --gate`:
+  **exit 1**, `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`,
+  landed=9/9. Preflight explicitly disclaims production/provider certification.
+
+### AC-by-AC disposition and handoff
+
+| Criterion | Fresh local evidence | Remaining limit |
+| --- | --- | --- |
+| AC1 | Real-PG invite reconstruction, single-use/cross-replica races, branch progress and HTTP continuation pass; vectors exercise no-account, replay, revoked and forwarded links. | Whole deployed email/provider/browser lifecycle and real process restart **UNVERIFIED**. Pool reconstruction is not a process restart. |
+| AC2 | Real OIDC wrong-subject/weak-factor/tampering refusal, HTTP cancellation and named cross-tenant/payload-change/scanner/malicious-input vectors pass. | Deployed Entra/Google, scoped UI and policy-required exact-payload signing as one path **UNVERIFIED**; generic local issuer and deterministic fixtures do not prove these. |
+| AC3 | 107 internal HITL/invitation tests plus core HITL settlement and external-door isolation vector pass. | Local regression evidence only; no candidate hosted CI claim. |
+| AC4 | Exact tested SHA and commands published above. | Candidate hosted CI/UAT **UNVERIFIED**. Dispatch checks are at a different PR head (`fc8b692a57433c34296d4b37be81f0875d85a360`: 75 success, 9 failure, 1 skipped), not this head. |
+| DOD | Canonical adapter calls `settle_interaction` (`canonical_settlement.py:121`), not a new scheduler or lifecycle store; preflight sees 9/9 surfaces. | Merged certified production path **UNVERIFIED**: supplied snapshot has PR #2751 draft/open/unmerged. |
+
+**BLOCKED**, not a local gate repair. Keep `exit_ready: false`, `candidate_sha: null`
+and empty claims. An authorized owner must pin a candidate, obtain hosted CI at
+that SHA, and publish whole-path deployed/provider-test-environment evidence
+covering email delivery, both IdPs, scoped UI, required signing, process restart
+and canonical Run continuation. Repair only concrete failures from that evidence.
+Do not dispatch another unchanged local-only round to manufacture these facts.
+No product/test/quality-ledger/grant changes made by this assessment.
+
 ## Repair round 2026-12-11 — shipped OIDC consumer closes certification gap (1); `exit_ready` stays false on AC4 only
 
 Round at this working tree on branch `auto-2724-2724-certify-external-interaction-production` (base head `7f0267435cba`). The lane's remaining wiring gap — recorded in the ledger as gap (1): A2's OIDC producer had **no shipped production consumer** and startup composed `RefusingExternalPrincipalVerifier` unconditionally — is closed with a real, config-gated Entra/Google verifier at the host seam, without any `maistro-server` dependency on hive-conductor (the browser producer flow stays with the deployment, exactly as the prior rounds' retros directed) and without a new dependency (PyJWT[crypto] was already a core requirement).
