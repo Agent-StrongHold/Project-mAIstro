@@ -23,9 +23,13 @@ effect/content/background path does not consume the enforcement."
 
 **Child-state ground truth.** All 90 issue numbers named in the epic body were
 queried live (`gh api repos/Agent-StrongHold/Project-mAIstro/issues/<n>`,
-2026-12-11): **85 closed, 5 open**. Two of the five open are not children at all
-(#448 is the parent initiative, #18 is the sibling M2-B epic), leaving exactly
-three open leaves under #17:
+2026-12-11): **85 closed, 5 open**. Re-verified against the fresh dispatch
+capture (2026-12-12T02:22Z): 78 of the 91 distinct `#` refs in the body resolve
+in that snapshot — 72 closed, 6 open including milestone tracker #6 — and the
+remaining 13 refs (#285, #336, #368, #844, #845, #857, #1150, #1152, #1155–#1157,
+#1171, #1174) were resolved only by the live query above. Two of the open
+non-tracker issues are not children at all (#448 is the parent initiative, #18
+is the sibling M2-B epic), leaving exactly three open leaves under #17:
 
 | Open leaf | What is genuinely unfinished |
 |---|---|
