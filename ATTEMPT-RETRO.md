@@ -1,29 +1,22 @@
 ## What I tried
-- Frozen scope: issue #2724 only; starting HEAD `c701b735f9d7964e2941ee91e82be8eb1f06f464`, base `7375160644a66d5c269c60251504119f13f06aef`, supplied dispatch snapshot in job `1a2c249bc380415d8023d1e56225fdf1`. No live re-enumeration or GitHub mutation.
-- Initial `git log --oneline -20`, `git diff --stat`, `git status --short`: existing repairs committed, worktree clean; no uncommitted salvage needed.
-- Read repository instructions, prior retrospective, certification ledger/gate and dispatch metadata. Prior rounds produced commits but could not establish hosted/deployed acceptance; repeating the entire local battery cannot supply that evidence.
-- Job directory contains no supplied `check-*.log` files. Assumption: writer role; independently validate the exact-debt gate and relevant acceptance seams, without inventing scanner findings or certification claims.
+- Frozen scope: issue #2724 only; exact starting head `47e4b32cd7adb0fe0c05a6171c7ccc680ab18952`, stated develop base `e8bc35e646792a9c08fab26174e183dde726ad2d`; no GitHub mutation; no product/test/ledger edits. Snapshot taken once from the supplied job `7be6863383674f429fa51d29951cb4f0`; no re-enumeration.
+- `git log --oneline -20` / `git diff --stat` / `git status --short`: worktree clean at the exact head; six prior rounds' commits and docs present; no uncommitted salvage.
+- Supplied driver evidence: job directory contains **0 `check-*.log` files** (verified with `find`); nothing consumed as driver evidence this round.
+- Develop sync: `origin/develop` = `e8bc35e646` (Turing goal-persistence #2799) was one commit past the previously merged `7375160644a`. `git merge origin/develop`; sole conflict was the shared root `ATTEMPT-RETRO.md`; resolved to this lane's retro via `git cat-file blob HEAD:ATTEMPT-RETRO.md` (sibling-lane precedent; no destructive git). Merge commit `e9f442f41175bafa7f3bac89d17b8aaf2cc5cd71` (parents `47e4b32cd7` + `e8bc35e646`); `git merge-base --is-ancestor origin/develop HEAD` -> exit 0.
+- Full focused battery at merged head `e9f442f41175`: ruff check (0) + format --check (8035 files); CI-exact vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196=1196; suite inventory 21/21; route permissions 43/0; enumerations no new gaps; mypy 7-package line clean (1039 files); preflight ADMISSIBLE landed=9/9, `--gate` exit 1 fail-closed; gate+vectors 188 passed 1 xfailed (xfail live under `--runxfail`: 1 failed); HITL pack 107 passed; server door pack 46 passed 3 skipped; merged Turing suite 19 passed.
+- Real-PG legs: fresh container `maistro-2724-7be68633-pg` (pgvector/pg18, :55566), scratch DB `maistro_cert2724_e9f442f4`, `alembic upgrade head` empty DB -> 077; `MAISTRO_REQUIRE_PG_LEGS=1` + both DSN vars: core pack **228 passed, 0 skipped**, server pack **49 passed, 0 skipped**. Scratch DB dropped, container stopped.
+- Recorded the round in `docs/testing/issue-2724-current-attempt.md` (newest section) and this retro; committed both.
 
 ## What worked
-- Existing implementation and honest `exit_ready: false`, `candidate_sha: null`, `claims: {}` preserved.
-- Fresh `uv run ruff check .` and `uv run ruff format --check .`: both exit 0. CI-exact `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed identities = 1196 findings, unclassified=0. No ledger amendment warranted.
-- Fresh strict certification gate at the exact starting SHA: surfaces landed=9/9; logs saved as `worker-*.log` in the supplied job directory.
-- `git diff --quiet 93d4985fad c701b735f9d7964e2941ee91e82be8eb1f06f464 -- packages/ alembic/ scripts/ .github/ tests/`: exit 0 (product unchanged since existing claim-integrity repair).
-- Read accepted ADR-081226-9944 (canonical hierarchy), ADR-083026-6c72 (canonical serialized HITL settlement), and interaction assurance policy; ADR-120826-b7f4 is Proposed, not overriding authority.
-- Isolated PG18 container `maistro-2724-1a2c249b-pg`, loopback port 55545; `uv run alembic upgrade head`: empty database -> 077, exit 0.
-- With `MAISTRO_TEST_PG_DSN` and `MAISTRO_REQUIRE_PG_LEGS=1`, core interactions + real-PG settlement/branch + mixed-frontier/park guards + HITL settlement: **228 passed, 0 skipped**; server OIDC door + real-PG HTTP continuation + invite composition + gateway: **49 passed, 0 skipped**. Real RSA/JWKS fetch and canonical third-pool recovery, not deployed-provider/browser certification.
-- Certification/vector pack: **188 passed, 1 xfailed**; internal HITL/invitation pack: **107 passed**. Exact commands and AC-by-AC evidence recorded in `docs/testing/issue-2724-current-attempt.md` (only other changed file).
-- `check-suite-inventory.py`: 21/21 match (no test edits, no delta note); `check-route-permissions.py`: 43 declared, 0 undeclared; `check_enumerations.py`: no new gaps. All exit 0. `git diff --check`: exit 0.
-- Stopped this attempt's PG container after validation, retaining its data; no shared service modified.
+- The develop-sync merge was clean except the known shared-retro conflict; the merged Turing suite passes (19) and every ratchet reconciles at the merged head (vulture 1196=1196 against new base `e8bc35e64679`, inventory 21/21 including develop's new note).
+- All locally executable #2724 evidence reproduced byte-identical at the merged head: 188+1x vectors, 228+49 real-PG (0 skipped, no PG leg silently skipped), 107 HITL, preflight ADMISSIBLE 9/9, gate fail-closed exit 1.
+- The reconstruction-boundary xfail still fails live under `--runxfail` — the pack is not vacuous.
+- Ledger preserved fail-closed: `exit_ready: false`, `candidate_sha: null`, `claims: {}` untouched; no gate weakened.
 
 ## What didn't
-- Supplied driver evidence: `check-*.log` not found; skipped. A mistyped worker-log read returned `ENOENT` and was corrected to the supplied job directory.
-- `uv run python scripts/check-external-interaction-certification.py --gate`: exit 1, `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`. Not a vulture failure; hosted CI/UAT evidence is not established by this attempt.
-- Supplied dispatch has hosted checks at PR head `fc8b692a57433c34296d4b37be81f0875d85a360` (75 success, 9 failure, 1 skipped), NOT this tested head. PR #2751 is draft/open/unmerged in the frozen snapshot. These cannot prove candidate CI or merged-path acceptance.
-- Deliberate `--runxfail` liveness probe: 1 failed, `_OutstandingInviteLost: a previously usable invite returned 404 after gateway/store reconstruction, while a fresh invite returned 200` at vectors file line 954. Expected reference-store limitation, not durable production evidence.
-- No reproduced product defect or unbanked identity warrants a repair. AC1/AC2 whole deployed lifecycle and AC4 CI/UAT remain UNVERIFIED; local success must not flip certification.
+- Supplied driver `check-*.log` files absent again (4th consecutive round) — no driver evidence existed to reconcile.
+- AC4 and the whole-path deployed lifecycle remain **UNVERIFIED by design**: hosted CI at a pinned candidate SHA requires a push (workers prohibited from GitHub mutations) and Entra/Google UAT requires a live provider test bed. No local round can manufacture this; the certification gate correctly stays exit 1 (`certified=False`) with `ADMISSIBLE landed=9/9`.
 
 ## What might work next
-- Authorized owner: pin this candidate or a successor; supply hosted CI at that exact SHA and whole-path deployed/provider-test-environment evidence for email, Entra AND Google, scoped UI, policy-required exact-payload signing, process restart and canonical Run continuation.
-- Repair only failures exposed by that evidence. Preserve the fail-closed ledger until then; do not repeat unchanged local validation expecting it to establish hosted/deployed facts.
-- checked=1 issue, done=1 focused assessment, skipped=0 issues (driver logs absent), errors=0 unexpected validation failures; next=owner-provided certification evidence. Verdict BLOCKED; no GitHub mutations or integration approval.
+- Authorized owner: pin this candidate (`e9f442f41175bafa7f3bac89d17b8aaf2cc5cd71` or a successor), push, run hosted CI at that exact SHA, and execute whole-path deployed/provider-test-environment certification: email delivery, Entra AND Google verification, scoped UI, policy-required signing, real process restart/replay/race, revoked/forwarded links, cancellation, canonical Run continuation. Publish the evidence and then flip `issue-2724` ledger fields per process.
+- Repair only failures that evidence exposes; preserve the fail-closed ledger until then; do not dispatch another unchanged local-only round — the locally executable surface is exhausted and green.

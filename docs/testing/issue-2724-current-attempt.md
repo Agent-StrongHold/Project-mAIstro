@@ -1,5 +1,87 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Develop-sync + focused validation round — job `7be6863383674f429fa51d29951cb4f0`
+
+Frozen scope: #2724 at exact starting head `47e4b32cd7adb0fe0c05a6171c7ccc680ab18952`,
+develop base `e8bc35e646792a9c08fab26174e183dde726ad2d`; no GitHub mutation; no
+product/test/ledger edits this round. The supplied job directory again contained
+**no driver `check-*.log` files** (0 found), so no driver evidence was consumed.
+
+### Develop sync (the only structural work this round)
+
+`origin/develop` had advanced one commit past the previously merged base
+(`e8bc35e646792a9c08fab26174e183dde726ad2d`, "Turing cognitive persistence on the
+canonical Goal/root-Agent model" #2799, on top of `7375160644a`). Merged via
+`git merge origin/develop`; the sole conflict was the shared root sibling-lane file
+`ATTEMPT-RETRO.md` (both sides edited it since merge-base `7375160644a`), resolved to **this lane's** retro per the
+established sibling-lane precedent (`git cat-file blob HEAD:ATTEMPT-RETRO.md`,
+no destructive git commands). Merge committed as `e9f442f41175bafa7f3bac89d17b8aaf2cc5cd71`
+(parents `47e4b32cd7` + `e8bc35e646`). Develop-side delta is exactly the Turing
+slice: `packages/maistro-turing/src/maistro_turing/goal_persistence.py`,
+`bridge.py`/`__init__.py` updates, `tests/test_goal_persistence.py`,
+`CHANGELOG.md`, `docs/planning/27-turing-canonical-goal-persistence.md`, its
+inventory note, and its `ATTEMPT-RETRO.md` — zero product delta on the #2724
+surfaces (`git diff --stat origin/develop HEAD` shows only this branch's slice
+files plus prior merged work).
+
+### All checks executed fresh at merge head `e9f442f41175bafa7f3bac89d17b8aaf2cc5cd71`
+
+- `uv run ruff check .`: exit 0, "All checks passed!"; `uv run ruff format --check .`:
+  exit 0, 8035 files already formatted.
+- CI-exact `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  exit 0, base `e8bc35e64679` -> candidate `e9f442f41175`, **1196 reviewed
+  identities = 1196 findings**, unclassified=0. No ledger amendment warranted.
+- `uv run python scripts/check-suite-inventory.py`: exit 0, 21 suites match
+  (develop's Turing suite + its merged inventory note reconcile cleanly).
+  `check-route-permissions.py`: 43 declared, 0 undeclared. `check_enumerations.py`:
+  no new enumeration gaps.
+- `uv run mypy` over the canonical 7-package line: **Success, no issues found in
+  1039 source files** (1038 -> 1039 from the merged Turing bridge).
+- Certification preflight `scripts/check-external-interaction-certification.py`:
+  exit 0, **ADMISSIBLE at e9f442f41175, landed=9/9, missing=none**. Gate mode
+  `--gate`: **exit 1, fail-closed as designed** (`certified=False` — the ledger
+  still holds no hosted-CI/deployed-UAT evidence; `exit_ready: false`,
+  `candidate_sha: null`, `claims: {}` untouched this round).
+- `uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q`:
+  **188 passed, 1 xfailed** (46.77s), byte-identical to prior rounds. Xfail
+  liveness re-proved under `--runxfail`:
+  `TestInviteReconstructionBoundary::test_restart_store_reconstruction_preserves_outstanding_invite`
+  **fails live** (exit non-zero) — the reconstruction boundary is not vacuous.
+- AC3 HITL pack (`test_hitl_timeout_cancel/test_hitl_authorization_service/test_hitl_door/
+test_hitl_durable_approval/test_interaction_invitation_lifecycle`): **107 passed** (15.52s).
+- Server door pack without PG DSN: **46 passed, 3 skipped** (the skips are the
+  real-PG legs below).
+- Merged develop Turing suite sanity: `packages/maistro-turing/tests/test_goal_persistence.py`:
+  **19 passed**.
+- **Real-PG legs (fail-loud):** fresh container `maistro-2724-7be68633-pg`
+  (`pgvector/pgvector:pg18`, loopback 55566); scratch DB `maistro_cert2724_e9f442f4`;
+  `DATABASE_URL=...maistro_cert2724_e9f442f4 uv run alembic upgrade head`:
+  empty database -> **revision 077** (`076 -> 077, Durable external-interaction
+  invite and settlement state (A10, #2724)`), exit 0. With
+  `MAISTRO_REQUIRE_PG_LEGS=1`, `MAISTRO_TEST_PG_DSN` and `MAISTRO_TEST_DATABASE_URL`:
+  core interactions + real-PG settlement/branch + mixed-frontier/park guards +
+  HITL settlement: **228 passed, 0 skipped** (41.77s); server OIDC door +
+  real-PG HTTP continuation + invite composition + gateway: **49 passed,
+  0 skipped** (15.71s). Scratch DB dropped; container stopped; shared services untouched.
+
+### AC-by-AC disposition (unchanged in substance, refreshed evidence)
+
+| Criterion | Fresh local evidence at `e9f442f411` | Remaining limit |
+| --- | --- | --- |
+| AC1 | Real-PG invite reconstruction, single-use/cross-replica races, independent-branch progress and HTTP continuation: 228+49 passed, 0 skipped; vectors exercise no-account, replay, revoked and forwarded links (188+1x). | Whole deployed email/provider/browser lifecycle and real process restart **UNVERIFIED** (pool reconstruction is not process restart; the reconstruction-boundary xfail fails live). |
+| AC2 | Real OIDC door refusals and weak-factor/wrong-subject/tamper vectors pass with the shipped verifier; 46+49 server door tests. | Deployed Entra/Google, scoped UI and policy-required exact-payload signing as one path **UNVERIFIED** (local issuer/provider-test-environment only). |
+| AC3 | 107 internal HITL/invitation tests + core HITL settlement in the 228-pack pass at this SHA. | Local regression evidence only; no candidate hosted CI claim. |
+| AC4 | Exact tested SHA (`e9f442f41175bafa7f3bac89d17b8aaf2cc5cd71`) and commands published here. | Hosted CI at a pinned candidate SHA and deployed/UAT evidence **UNVERIFIED** — requires owner-side push and provider test bed. |
+| DOD | Canonical adapter `settle_interaction` untouched; preflight sees 9/9 surfaces at the merged head; develop sync introduces no competing authority (Turing goal persistence rides the canonical Goal/root-Agent model). | Merged certified production path **UNVERIFIED** (PR #2751 draft/unmerged in snapshot). |
+
+**BLOCKED** on the same owner-side evidence as all prior rounds: an authorized
+owner must pin a candidate, run hosted CI at that exact SHA, and publish
+whole-path deployed/provider-test-environment evidence (email delivery, Entra
+AND Google, scoped UI, policy-required signing, process restart, canonical Run
+continuation). The fail-closed ledger is preserved; repair only concrete
+failures exposed by that evidence. No product/test/quality-ledger/grant changes
+made by this round (docs + develop-sync merge only).
+
 ## Focused repair assessment — job `1a2c249bc380415d8023d1e56225fdf1`
 
 Frozen scope: #2724 at `c701b735f9d7964e2941ee91e82be8eb1f06f464`, base
