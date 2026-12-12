@@ -1,0 +1,9 @@
+[
+  {"slug": "epic-26-ratify-retrieval-contract", "title": "Ratify retrieval metric/target, corpus inclusion rules, public seam and authority rule as ADR", "p": "P1"},
+  {"slug": "epic-26-corpus-ingestion-correctness", "title": "Corpus ingestion from registry walk with fence-aware, front-matter-titled extraction", "p": "P2"},
+  {"slug": "epic-26-no-answer-abstention", "title": "Measured no-answer abstention so missing evidence yields no citation", "p": "P1"},
+  {"slug": "epic-26-authority-classification", "title": "Machine-readable authority class and active replacement on every result", "p": "P1"},
+  {"slug": "epic-26-result-location", "title": "In-document match location (heading path and line span) on ADR/spec results", "p": "P2"},
+  {"slug": "epic-26-measured-ablation-ci-gate", "title": "Reproducible ablation/latency report on pinned corpus revision with CI eval gate", "p": "P1"},
+  {"slug": "epic-26-acceptance-evidence-closeout", "title": "Epic acceptance evidence assembly and closeout handoff", "p": "P2"}
+]
