@@ -1,5 +1,70 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused assessment at `e7678d93fc` — job `ade7d5f533184f368994bd44d552a61e`
+
+**Disposition: BLOCKED on release evidence; no reproduced implementation or exact-debt defect.**
+Frozen item: #2724 only, assigned branch/worktree, tested starting HEAD
+`e7678d93fc1836d85dbbc8696501601b3453dfc3`; supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4` resolves and is an ancestor. Incoming tree
+was clean. Existing commits, including the previous round's real-process restart test,
+were preserved. This section supersedes historical status wording, not measurements.
+
+### Evidence and repair decision
+
+- Assigned job directory contains no `check-*.log`; driver verification is **UNVERIFIED**.
+  Read the frozen dispatch and previous result artifact; neither supplies new exact-SHA
+  hosted CI or deployed whole-path UAT. Earlier local pass claims were not assumed true.
+- Read accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e and proposed
+  ADR-120826-b7f4. Inspected shipped startup composition (`maistro_server/main.py`),
+  verified-binding/assurance checks (`api/interactions.py`) and canonical forwarding
+  (`maistro/interactions/canonical_settlement.py`). The forwarding uses
+  `settle_interaction`, not another scheduler or execution store. OIDC authentication
+  does **not** establish exact-payload signing under the accepted Hybrid ADR.
+- CI-exact vulture scan reports no unbanked identities: no dead-code fix or ledger
+  amendment is warranted. No product code, tests, grants or quality ledgers changed.
+  No tests added; inventory remains unchanged, so no new inventory delta is needed.
+
+### Fresh executed validation
+
+All commands below use `uv run`; pytest commands use `-x -q`. Logs from this round
+are `/tmp/2724-ade7-{migration,core-pg,server-pg,vectors,seams,hitl,inventory,preflight,gate}.log`.
+Required-PG runs set `MAISTRO_REQUIRE_PG_LEGS=1`, `MAISTRO_TEST_PG_DSN` and
+`DATABASE_URL` from inspected retained container `maistro-2724-fe241628-pg` (observed
+port 55558). Container stopped after validation; data preserved.
+
+| Command / explicit paths | Actual outcome |
+| --- | --- |
+| `ruff check .`; `ruff format --check .` | both exit 0; 8048 files formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0; 1196 reviewed identities / 1196 findings; unclassified 0 |
+| `alembic current` | exit 0; `077 (head)` |
+| `pytest packages/maistro-core/tests/interactions/test_pg_invite_store.py packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py` | 31 passed, zero skipped |
+| `pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py packages/maistro-server/tests/api/test_process_restart_2724.py` | 50 passed, zero skipped; includes real SIGKILL/restart |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py` | 188 passed, 1 xfailed; xfail is not certification evidence |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py` | 50 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl` | 90 passed, 5358 deselected |
+| `python scripts/check-suite-inventory.py` | exit 0; 21 suites / 41340 unique identities, zero duplicate evidence |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0; ADMISSIBLE, 9/9 surfaces, certified=False |
+| Same script, CI-exact default invocation | exit 0; preflight only, not certification (`/tmp/2724-ade7-ci-gate.log`) |
+| Same script, `--gate` | **exit 1**, expected fail-closed; ledger remains `exit_ready:false`, `candidate_sha:null`, `claims:{}` |
+| `git diff --check` | exit 0 |
+
+### Acceptance disposition
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Required-PG core/server packs and vectors pass, including shipped HTTP view → SIGKILL → new process settlement 201 → replay 404 → canonical recovery COMPLETED. **UNVERIFIED:** deployed email/provider/UI whole path. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Vectors, OIDC/principal/canonical seams and required-PG packs pass. Loopback RSA/JWKS issuer is a provider test environment, not deployed Entra AND Google; scoped UI and policy-required exact-payload signing remain **UNVERIFIED**. |
+| AC3: preserve internal HITL | 90 internal HITL tests passed; exact-SHA hosted result **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT evidence | Exact tested SHA above plus local command evidence. Hosted CI there and deployed Entra/Google whole-path UAT **UNVERIFIED**; pushing is prohibited and no deployed provider test bed is supplied. |
+| DOD: merged production path, canonical authority, no M1 expansion | Canonical seam inspected, preflight 9/9, no authority changes. Merged certified whole path **UNVERIFIED** pending release evidence. |
+
+Authorized release operator action is required: publish/pin a candidate, obtain hosted CI
+at that exact SHA, and execute deployed Entra AND Google UAT (delivered email, scoped UI,
+required exact-payload signing, restart, revocation/forwarding). Supply artifacts or a concrete
+new failure before another repair round. Another unchanged local validation cannot satisfy AC4.
+Progress: checked=1, done=1 assessment, skipped=0 issues, errors=0 unexpected failures;
+certification BLOCKED. This evidence section and `ATTEMPT-RETRO.md` are the only changes.
+
 ## Focused assessment at `be147ecf` — job `dc7e80373a5842538206cc3667a77c50`
 
 **Disposition: BLOCKED; the AC1 restart vector gained real-process evidence; AC4 remains owner-side.**
