@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +5
+  packages/maistro-core/tests: +9
   packages/hive-conductor/backend/tests: +33
 ---
 
@@ -51,13 +51,20 @@ Tier 3 container past it. Lane `auto-552-552-rsi-canonical-containmen-2`.
 
 ## Tests
 
-- `packages/maistro-core/tests/sandbox/test_real_backend.py` (+5): the
+- `packages/maistro-core/tests/sandbox/test_real_backend.py` (+9): the
   daemon-evidenced Tier 1 probe (mocked subprocess), a failed guest boot
   reading as absent-with-reason, never pulling a probe image, the
-  `SANDBOX_KATA_PROBE_IMAGE` override, and a LIVE receipt test that really
+  `SANDBOX_KATA_PROBE_IMAGE` override, a LIVE receipt test that really
   boots a Kata guest through the daemon (skip without the deployment
-  profile). The kvm-unopenable test was updated for the refined contract:
+  profile), the openable-device + daemon-reported-runtime fast path (no
+  spawn probe paid for), an `image inspect` failure reading as
+  absent-with-reason, a wedged guest boot (probe timeout) reading as
+  absent-with-reason, and a silent daemon failure naming the exit code.
+  The kvm-unopenable test was updated for the refined contract:
   with the profile absent the device note still dominates.
+  The four probe-failure tests exist because the CI diff-coverage gate
+  scored the probe's changed error paths at 88.1% (< 90% floor); they cover
+  every exception/ternary arc `_probe_kata_daemon_spawn` added.
 - `packages/hive-conductor/backend/tests/test_rsi_container_dispatch.py`
   (+12): Tier 3-only refusal at the reason, the gate, launch and the HTTP
   route; tier→runtime selection (gvisor→`runsc`, strongest-wins); the

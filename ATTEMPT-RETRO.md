@@ -1,46 +1,54 @@
-# Attempt retro — lane L552 salvage (job 94095d3232534b179031f4fdbfa1609b)
+# Attempt retro — lane L552 CI-repair (job 8d7fd7097fe94ed7b0b7fa7dc53695f6)
 
 ## What I tried
-- Inspected PR #2805 CI check-runs and Codex review comments in `dispatch-context.json`:
-  on `148730f88d`, `integration-scope` concluded `success`, while `test`, `coverage (Hive backend)`,
-  and `Coverage gate` failed because `test_rsi_tier2_receipt_live.py` raised
-  `ContainmentUnavailable` instead of skipping on non-Kata/gVisor CI hosts.
-- Salvaged the uncommitted working-tree edit to
-  `packages/hive-conductor/backend/tests/test_rsi_tier2_receipt_live.py` (backed up to
-  `../incoming-552.patch`) and added an `(OSError, subprocess.SubprocessError)` skip guard
-  on `docker image inspect` for `runsc`-without-`docker` hosts.
-- Addressed Codex P2 on `packages/hive-conductor/backend/services/rsi_container_dispatch.py`
-  (`poll_reports`): added `_checkpoint_sort_key` (`final > numeric cycle > other`) so unpadded
-  `checkpoint-cycle-100.json` sorts after `checkpoint-cycle-99.json` and `checkpoint-final.json`
-  survives noise under the `MAX_CHECKPOINTS_SCANNED` cap.
-- Added 2 regression tests in `test_rsi_container_dispatch.py` (confirmed failing first:
-  returned `cycles_run=99` vs `100` and `0` vs `15`), 1 standalone file-path grammar test in
-  `test_rsi_execution_containment.py` (covering workspace fallback, `RSI_MODEL_GRAMMAR_FILE`,
-  and missing-override refusal), and a `describe(spec)` fallback assertion.
-- Updated `docs/testing/inventory-notes/552-rsi-canonical-containment.md` (`+30` -> `+33`).
+- Extracted the check-runs captured in `dispatch-context.json` for head `5fc158f9a9`: ALL
+  coverage producers green (`coverage (no services)`, `(MinIO)`, `(Hive backend)`,
+  `(PostgreSQL)`, `(registry+ext)`, `(root gates tree)`, `(server/Turing/Design)`) and
+  `exact-debt-ledger` / `Quality / Vulture` green — only the
+  `Coverage gate (publish-set floor + diff coverage)` collector itself failed.
+- Reproduced the gate locally with CI's exact mechanics: ran the hive backend suite under
+  `coverage run --branch --source=packages/hive-conductor/backend` (10:23, 5359 passed, 121
+  skipped, 1 unrelated timeout flake) and the full maistro-core suite under
+  `coverage run --branch --source=packages/maistro-core/src/maistro` (20:42, 19418 passed,
+  1409 skipped, 9 xfailed, all green), wrote `coverage xml`, then
+  `scripts/check-diff-coverage.py <xml> --base c1ebe17811a9` — **reproduced**:
+  `detect.py: 88.1% of 42 changed lines (need 90%); uncovered 246, 300, 301, 324, 325`.
+- Fixed by covering the uncovered paths with 4 meaningful tests in
+  `packages/maistro-core/tests/sandbox/test_real_backend.py`: the openable-device +
+  daemon-reported-Kata fast path (no spawn probe paid for), an `image inspect` failure
+  reading as absent-with-reason, a wedged guest boot (`TimeoutExpired`) reading as
+  absent-with-reason, and a silent daemon failure naming the exit code (covers the
+  line-329 ternary else arc).
+- Amended the branch's own inventory note `docs/testing/inventory-notes/552-rsi-canonical-containment.md`
+  (`+5` -> `+9` core tests) with prose naming the diff-coverage motivation.
+- Ran `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+  with CI's exact args: exit 0, 1196/1196 reviewed identities, unclassified 0 — no ledger
+  amendment needed (nothing eliminated).
 
 ## What worked
-- `.venv/bin/python -m pytest packages/hive-conductor/backend/tests/test_rsi_{container_dispatch,execution_containment,tier2_receipt_live}.py`
-  with coverage: **146 passed** (including live Kata receipt), 100% coverage on
-  `rsi_container_dispatch.py` (256/256) and 99% on `rsi_execution_policy.py` (100% of diff).
-- Simulated non-Kata/gVisor CI host (`PATH=/nonexistent`): `test_rsi_tier2_receipt_live.py`
-  cleanly skipped (**2 skipped, 0 errors** in 1.13s).
-- `uv run pytest packages/maistro-core/tests/sandbox/test_real_backend.py packages/maistro-rsi/tests/test_non_production_reachability.py`: **56 passed, 7 skipped**.
-- All gates green: `ruff check`, `ruff format --check`, `check-suite-inventory.py` x3
-  (`5481`, `20836`, `1906`), `check-radon-baseline.py` (124/124), `check-vulture-baseline.py`
-  (`packages/*/src`, 1196/1196), `check-build-context.py`, `check-image-inventory.py`,
-  `mypy detect.py`, `node --test tests/ci/integration-scope.test.cjs` (14/14).
+- Post-fix, appended the re-run core leg into the same `.coverage` (union is faithful:
+  new tests only add hits), regenerated the XML, and the diff gate printed:
+  `ok: every measured file this change touches is at or above 90% lines / 80% branch arcs` (exit 0).
+- `check-suite-inventory.py --suite packages/maistro-core/tests` and `--suite packages/hive-conductor/backend/tests`
+  both `ok` with the amended note (collected 20840 / 5481).
+- `detect.py` file coverage is 98.45% lines / 93.18% branches (129 statements): the added
+  statements are covered above the ~88.2% publish-set aggregate, so the 87% floor cannot
+  flip to failure from this branch (hive changes are non-publish, outside the floor).
+- `ruff check .` and `ruff format --check .` clean; targeted sandbox suite 47 passed, 7 skipped.
 
 ## What didn't
-- Running the entire 5480-test `packages/hive-conductor/backend/tests` directory locally with
-  `--timeout=30` hit a 30s per-test timeout under load on unrelated
+- Full-suite local run of `packages/hive-conductor/backend/tests` hit the known 30s
+  pytest-timeout flake on unrelated
   `test_evolution_cadence_charter.py::test_valid_charter_admits_a_canonical_run_with_chartered_provenance`
-  (passed 11/11 when run standalone in 50.75s) and exceeded the 300s bash timeout.
-- Running `check-vulture-baseline.py` without CI's `packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
-  args failed on default test paths (`rc=1`); with CI's exact args it exited `0`.
+  (same failure the previous two retros hit; the prior retro confirms it passes standalone
+  in ~50s). Coverage data was still collected; the file is test code (exempt) so the diff
+  gate was unaffected.
+- The `uv pip install -r packages/hive-conductor/backend/requirements.txt` CI parity step
+  downgrades structlog 26.1.0 -> 25.5.0 in the shared venv; must `uv sync --locked --extra dev`
+  back before running maistro-core legs.
 
 ## What might work next
-- Wait for CI `test`, `coverage (Hive backend)`, `Coverage gate`, and `integration-scope`
-  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`) on the
-  new commit to confirm green across non-Kata GitHub runners.
+- CI on the new commit should now be green on `Coverage gate (publish-set floor + diff coverage)`;
+  watch `test`, `coverage (Hive backend)`, `coverage (no services)` and `integration-scope`
+  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`).
 - Next slice in epic #552: slice 3 (`rsi-canonical-work-consumer`, #50) once slice 2 merges.

@@ -284,6 +284,108 @@ def test_a_real_daemon_mediated_kata_spawn_evidences_the_tier(
     assert ok is True, note
 
 
+def test_kvm_usable_with_a_daemon_evidenced_kata_profile_is_tier_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When this process can open /dev/kvm itself and the daemon lists Kata,
+    the tier is claimed without paying for a guest boot: the device the probe
+    checked and the runtime the daemon reported are the evidence."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (True, ""))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+    spawned: list[list[str]] = []
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        spawned.append(argv)
+        raise AssertionError(f"no spawn should be attempted, got {argv}")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_vm(SandboxConfig())
+
+    assert ok is True
+    assert note == ""
+    assert not spawned, "an openable device must not pay for a guest boot"
+
+
+def test_the_daemon_spawn_probe_survives_an_inspect_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docker CLI that cannot even answer `image inspect` — a daemon that
+    vanished mid-probe — reads as Tier 1 absent with the reason. Like every
+    probe here, detection never aborts the caller that asked the question."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert argv[1:3] == ["image", "inspect"]
+        raise OSError("docker daemon vanished mid-probe")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "could not inspect images" in note
+    assert "vanished mid-probe" in note
+
+
+def test_the_daemon_spawn_probe_survives_a_spawn_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guest boot that wedges past the probe's bounded timeout — the exact
+    case KATA_SPAWN_PROBE_TIMEOUT_S exists for — reads as Tier 1 absent with
+    the timeout in the reason, and never hangs detection."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        assert argv[1] == "run" and "--runtime" in argv
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=detect.KATA_SPAWN_PROBE_TIMEOUT_S)
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "could not run" in note
+    assert str(detect.KATA_SPAWN_PROBE_TIMEOUT_S) in note
+
+
+def test_the_daemon_spawn_probe_names_the_exit_code_when_the_daemon_is_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Kata runtime that fails without writing to stderr still gets a usable
+    reason: the exit code, not an empty string."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(args=argv, returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "Kata daemon spawn probe failed" in note
+    assert "exit code 1" in note
+
+
 def test_kvm_without_a_vmm_is_not_hardware_virtualization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
