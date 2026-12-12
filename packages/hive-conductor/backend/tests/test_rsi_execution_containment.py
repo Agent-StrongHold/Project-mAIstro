@@ -20,6 +20,23 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _tier_evidence_vm(monkeypatch: pytest.MonkeyPatch):
+    """Deterministic Tier 1 evidence for this module's argv-building tests.
+
+    `container_argv` names the daemon runtime the canonical tier evidence
+    selects; without injected evidence these tests would depend on whatever
+    isolation the CI host happens to have. The dispatch module's containment
+    cache is reset around each test for the same reason.
+    """
+    from services import rsi_container_dispatch as dispatch
+
+    monkeypatch.setattr(dispatch, "_tier_evidence", lambda: ("vm",))
+    dispatch._containment_cache = None
+    yield
+    dispatch._containment_cache = None
+
+
 @pytest.fixture
 def authorized_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A git repository the deployment has actually authorized."""
@@ -552,6 +569,158 @@ class TestTheServiceRefusesWhatTheRouteWouldNotSend:
         loop_cmd = argv[image_at + 1 :]
         assert loop_cmd[0] == "/workspace/.venv/bin/python"
         assert loop_cmd[1:4] == ["-m", "maistro_rsi", "run"]
+
+
+class TestModelIdentifiersCrossTheBoundaryValidated:
+    """#309 on the dispatch path. The wrapper validated its own roster before
+    mounting gateway credentials; the Conductor route forwarded `model` and
+    `genome_models` from the request body into the launch argv with no
+    grammar at all. The boundary is here, before any launch — a refusal while
+    the blast radius is a 400, not inside the container that already holds
+    the credentials."""
+
+    @pytest.mark.parametrize(
+        "hostile",
+        [
+            "openrouter/model'; id",  # quote breakout (the #309 payload)
+            "model$(id)",  # command substitution
+            "model`id`",  # backtick substitution
+            "model\nid",  # newline
+            "model\u2028id",  # Unicode line separator
+            "model\u00a0id",  # non-breaking space
+            "-model",  # option injection
+            "model;id",  # separator
+        ],
+    )
+    def test_a_hostile_single_model_is_refused(self, monkeypatch, hostile: str) -> None:
+        from services import rsi_execution_policy as policy
+
+        with pytest.raises(policy.RsiPolicyError):
+            policy.resolve_model(hostile)
+
+    @pytest.mark.parametrize(
+        "hostile",
+        [
+            "code,gemini/x'; id",  # one bad entry poisons the roster
+            "code,code,code,code,code,code,code,code,code,code,code,code,code,code,"
+            "code,code,code,code,code,code,code,code,code,code,code,code,code,code,"
+            "code,code,code,code,code",  # 33 entries, over the roster limit
+            "code,,gemini/flash",  # empty entry
+        ],
+    )
+    def test_a_hostile_roster_is_refused(self, monkeypatch, hostile: str) -> None:
+        from services import rsi_execution_policy as policy
+
+        with pytest.raises(policy.RsiPolicyError):
+            policy.resolve_genome_roster(hostile)
+
+    def test_a_valid_roster_is_canonicalized_not_echoed(self, monkeypatch) -> None:
+        """What crosses is the parsed-and-rejoined form the grammar vouched
+        for, so whitespace an entry carried cannot travel onward."""
+        from services import rsi_execution_policy as policy
+
+        assert policy.resolve_genome_roster(" code , gemini/gemini-2.5-flash ") == (
+            "code,gemini/gemini-2.5-flash"
+        )
+        assert policy.resolve_model(" gemini/gemini-2.5-flash:free ") == (
+            "gemini/gemini-2.5-flash:free"
+        )
+
+    def test_blank_identifiers_forward_as_nothing(self, monkeypatch) -> None:
+        from services import rsi_execution_policy as policy
+
+        assert policy.resolve_model(None) is None
+        assert policy.resolve_model("") is None
+        assert policy.resolve_genome_roster(None) == ""
+
+    def test_a_missing_grammar_refuses_rather_than_forwards(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """The grammar reaches this process by file path (maistro-rsi is
+        deliberately not a backend dependency); when it cannot be found, a
+        supplied identifier is REFUSED — forwarding an unvalidated model name
+        to a container holding gateway credentials is the defect, absent
+        validation tooling does not excuse it."""
+        import sys
+
+        from services import rsi_execution_policy as policy
+
+        monkeypatch.setattr(policy, "_MODEL_GRAMMAR", [])
+        monkeypatch.setattr(policy, "_model_grammar_path", lambda: None)
+        monkeypatch.setitem(sys.modules, "maistro_rsi.model_identifiers", None)
+
+        with pytest.raises(policy.RsiPolicyError, match="cannot be validated"):
+            policy.resolve_model("gemini/gemini-2.5-flash")
+        with pytest.raises(policy.RsiPolicyError, match="cannot be validated"):
+            policy.resolve_genome_roster("code")
+
+    def test_the_grammar_is_the_canonical_module_not_a_copy(self) -> None:
+        """One authority: whatever module the loader binds must be the
+        maistro_rsi grammar FILE itself, not a re-implementation that can
+        drift from the wrapper's rules."""
+        from services import rsi_execution_policy as policy
+
+        grammar = policy._require_model_grammar()
+
+        assert str(getattr(grammar, "__file__", "")).endswith(
+            "maistro_rsi" + os.sep + "model_identifiers.py"
+        )
+
+    @pytest.fixture
+    def started(self, monkeypatch: pytest.MonkeyPatch, rsi_activated) -> list:
+        """The success-path harness, mirroring the route tests above: the
+        containment gate's attestation is short-circuited so these tests
+        exercise the grammar boundary, not the backend probe."""
+        from services import rsi_execution_policy as policy
+        from services.rsi import RunState, get_rsi_service
+
+        monkeypatch.setattr(policy, "IN_PROCESS_ISOLATION_AVAILABLE", True)
+
+        configs: list[dict] = []
+
+        def _start(mode: str, config: dict) -> RunState:
+            configs.append(config)
+            return RunState(run_id="started", mode=mode, config=config)
+
+        monkeypatch.setattr(get_rsi_service(), "start_run", _start)
+        monkeypatch.setattr(type(get_rsi_service()), "available", property(lambda _self: True))
+        return configs
+
+    def test_the_route_refuses_a_hostile_model_before_anything_starts(
+        self, admin_client, authorized_repo: Path, started: list, rsi_activated
+    ) -> None:
+        """HTTP-level: the #309 payload aimed at the dispatch path comes back
+        as the same kind-only 400 as every other policy refusal."""
+        response = admin_client.post(
+            "/v1/rsi/runs",
+            json={
+                "mode": "cleanup",
+                "repo_path": str(authorized_repo),
+                "test_profile": "pytest",
+                "model": "openrouter/model'; id",
+            },
+        )
+
+        assert response.status_code == 400
+        assert response.json()["detail"] == "RsiPolicyError: run refused; see server logs"
+        assert started == []
+
+    def test_the_route_forwards_the_canonical_forms(
+        self, admin_client, authorized_repo: Path, started: list, rsi_activated
+    ) -> None:
+        admin_client.post(
+            "/v1/rsi/runs",
+            json={
+                "mode": "cleanup",
+                "repo_path": str(authorized_repo),
+                "test_profile": "pytest",
+                "model": "gemini/gemini-2.5-flash",
+                "genome_models": "code, gemini/gemini-2.5-flash:free",
+            },
+        )
+
+        assert started[0]["model"] == "gemini/gemini-2.5-flash"
+        assert started[0]["genome_models"] == "code,gemini/gemini-2.5-flash:free"
 
 
 class TestTheAuthorizedRootsComeFromConfiguration:

@@ -75,6 +75,15 @@ CONFINED_RSI_PRODUCT_SURFACES = frozenset(
     {
         "packages/hive-conductor/backend/services/rsi.py",
         "packages/hive-conductor/backend/routes/rsi.py",
+        # The execution policy is the gate the two seams above sit behind;
+        # since the #309 dispatch-path repair it also binds the model-
+        # identifier grammar. That reach is deliberately narrower than an
+        # import of the loop: the grammar module is stdlib-only and is loaded
+        # BY FILE PATH (falling back to an installed-package import only for
+        # deployments that ship it), so no candidate-facing surface of the
+        # package initializes in the Conductor process — and a missing
+        # grammar refuses rather than forwarding an unvalidated model name.
+        "packages/hive-conductor/backend/services/rsi_execution_policy.py",
     }
 )
 

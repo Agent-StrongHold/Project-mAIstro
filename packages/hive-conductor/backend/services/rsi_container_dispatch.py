@@ -55,21 +55,20 @@ Trust decisions this module makes explicit
   gap, not a silent one — surfacing it in ``list_runs`` needs durable run
   records, which is its own change.
 
-Isolation posture (ADR-093 reconciliation)
-------------------------------------------
-ADR-093's aspiration for *unattended untrusted code* is a microVM (Tier 2+).
-This backend is Tier 3 — a hardened container (``--cap-drop=ALL``,
-``no-new-privileges``, memory/cpu/pids ceilings, read-only source mount) —
-which ADR-093 itself calls "a guardrail against accidents and
-prompt-injection mistakes". It is deployed anyway, deliberately, because the
-RSI stack carries containment layers a bare exec sandbox does not: Warden
-quarantine, the fitness scorecard, the protected-test-inventory gate, the
-promotion review, and the harvest boundary all stand between a candidate and
-anything leaving the loop — and the issue (#509, under epic #552) names this
-wrapper model as the supported isolated path. The docker invocation is
-confined to this module so a microVM backend (the ``sbx/`` kit, or a
-SPEC-190 selector backend) can replace the runtime without touching the
-policy, the routes, or the service.
+Isolation posture (ADR-093 reconciliation, epic #552 slice 2)
+----------------------------------------------------------
+ADR-093's floor for *unattended untrusted code* is Tier 2 (gVisor) or better;
+Tier 3 (a hardened shared-kernel container) is "a guardrail against accidents
+and prompt-injection mistakes, not a security boundary". This backend now
+enforces that floor instead of documenting its way past it: the tier evidence
+comes from the canonical substrate (``maistro.sandbox.``
+``detect_host_capabilities`` — device node, runtime binaries, and on hosts
+where the device is not openable by this process, a real daemon-mediated Kata
+spawn probe), the strongest evidenced tier selects the daemon's OCI runtime
+(``--runtime kata`` for Tier 1, ``--runtime runsc`` for Tier 2), and a
+Tier 3-only host refuses before anything launches. The docker invocation is
+confined to this module; the boundary decision is not invented here, only
+consumed.
 """
 
 from __future__ import annotations
@@ -80,9 +79,11 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 #: Image that bakes the maistro toolchain (maistro_rsi and its workspace deps)
 #: plus the fitness toolchain. Built from ``Dockerfile.rsi-runner``.
@@ -124,6 +125,13 @@ WORK_ROOT_IN_CONTAINER = "/tmp/rsi-work"  # nosec B108 — container-internal wo
 #: durable run store) can find the containers this backend started.
 RUN_ID_LABEL = "maistro.rsi.run-id"
 
+#: Bounds on the untrusted checkpoint channel the container writes and this
+#: process parses (`poll_reports`). A checkpoint is a handful of integers;
+#: anything bigger is not a checkpoint, and 64 is far above the number of
+#: files a real run's report dir accumulates between polls.
+MAX_CHECKPOINTS_SCANNED: Final = 64
+MAX_CHECKPOINT_BYTES: Final = 262_144
+
 #: Source paths that make the workspace packages importable inside the runner
 #: image. The image bakes the workspace source (`COPY packages`) but `uv sync
 #: --frozen` installs only the root meta-package's dependencies — and
@@ -157,6 +165,113 @@ GIT_CONFIG_FILENAME = "gitconfig"
 
 class DispatchError(RuntimeError):
     """The container backend could not start or lost a run. Surfaces as `errored`."""
+
+
+class ContainmentUnavailable(RuntimeError):
+    """The host evidences no ADR-093 Tier 2+ boundary for an unattended run.
+
+    This is the slice-2 reconciliation of epic #552: the dispatch used to
+    launch its hardened container on whatever runtime the daemon defaults to
+    (``runc`` — Tier 3), which ADR-093 itself calls "a guardrail against
+    accidents and prompt-injection mistakes, not a security boundary". An
+    HTTP-initiated RSI run is unattended candidate execution, so its floor is
+    the autonomous one: Tier 2 (gVisor) or better, or the run refuses.
+    """
+
+
+@dataclass(frozen=True)
+class Containment:
+    """The evidenced boundary one contained run launches under.
+
+    ``tier`` is the canonical substrate's tier literal (``maistro.sandbox``);
+    ``runtime`` is the OCI runtime the daemon must be told to use — the same
+    names the canonical backends launch under (``KataSandboxBackend`` runs
+    ``--runtime=kata``; the gVisor ladder runs ``--runtime=runsc``).
+    """
+
+    tier: str
+    runtime: str
+
+
+#: Canonical isolation tier → the OCI runtime that provides it. Order matters:
+#: the strongest evidenced tier wins, mirroring ADR-093 decision 5's ladder.
+_TIER_RUNTIMES: Final[tuple[tuple[str, str], ...]] = (("vm", "kata"), ("gvisor", "runsc"))
+
+#: How long one tier-evidence answer is reused. The canonical probe spawns a
+#: real guest on the Kata path (seconds, not milliseconds), and it runs on
+#: every attestation question — the launch gate, the status surface — so it
+#: is cached briefly rather than re-answered per call. ``refresh=True``
+#: forces a re-probe (used by the receipt tests and an operator who just
+#: installed a runtime).
+CONTAINMENT_CACHE_TTL_S: Final = 300.0
+
+_containment_lock = threading.Lock()
+_containment_cache: tuple[float, Containment | None, str] | None = None
+
+
+def _tier_evidence() -> tuple[str, ...]:
+    """The isolation tiers the canonical substrate evidences for this host.
+
+    A seam, deliberately: the answer is a measurement (``maistro.sandbox.``
+    ``detect_host_capabilities`` — device node, runtime binaries, functional
+    probes), never a configuration value, so there is nothing for a request
+    or an env var to widen. Tests inject evidence; production always runs the
+    canonical probe. Deferred import: a requirements-only backend deploy that
+    ships without maistro-core must read as "cannot attest", not crash the
+    route.
+    """
+    try:
+        from maistro.sandbox.detect import detect_host_capabilities
+    except ImportError as exc:
+        raise ContainmentUnavailable(
+            f"the canonical isolation substrate is not importable in this "
+            f"process ({exc.__class__.__name__}); install maistro-core"
+        ) from exc
+    return tuple(detect_host_capabilities().tiers)
+
+
+def containment(*, refresh: bool = False) -> Containment:
+    """The Tier 2+ boundary this host evidences, or `ContainmentUnavailable`.
+
+    Consumes the canonical substrate's detection — not a Conductor-owned
+    selector, which is exactly the private-authority shape the slice plan
+    retires. The strongest evidenced tier wins (ADR-093 decision 5); anything
+    below the autonomous floor refuses with the probe's own reasons attached,
+    so the operator's next step is named rather than implied.
+    """
+    global _containment_cache
+    now = time.monotonic()
+    with _containment_lock:
+        if not refresh and _containment_cache is not None and _containment_cache[0] > now:
+            evidence, reason = _containment_cache[1], _containment_cache[2]
+        else:
+            evidence, reason = None, None
+            try:
+                tiers = _tier_evidence()
+            except ContainmentUnavailable as exc:
+                reason = str(exc)
+            except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+                reason = f"the canonical isolation probe itself failed: {exc}"
+            else:
+                for tier, runtime in _TIER_RUNTIMES:
+                    if tier in tiers:
+                        evidence = Containment(tier=tier, runtime=runtime)
+                        break
+                else:
+                    reason = (
+                        "the host evidences no ADR-093 Tier 2+ isolation backend "
+                        f"(strongest available: {', '.join(tiers) if tiers else 'none'}); "
+                        "autonomous RSI runs refuse on a Tier 3-only host — install "
+                        "gVisor (runsc) or the Kata deployment profile"
+                    )
+            _containment_cache = (
+                now + CONTAINMENT_CACHE_TTL_S,
+                evidence,
+                reason or "the canonical isolation probe itself failed",
+            )
+        if evidence is None:
+            raise ContainmentUnavailable(reason)
+        return evidence
 
 
 def _settings() -> Any:
@@ -229,6 +344,13 @@ def unavailability_reason() -> str | None:
             f"runner image {runner_image()} is not present — build it with "
             f"`docker build -f Dockerfile.rsi-runner -t {runner_image()} .`"
         )
+    # The ADR-093 autonomous floor (epic #552 slice 2): CLI, daemon and image
+    # together still say nothing about the BOUNDARY the guest launches under.
+    # A daemon whose only runtime is runc contains accidents, not adversaries.
+    try:
+        containment()
+    except ContainmentUnavailable as refused:
+        return f"the isolation floor is not met — {refused}"
     return None
 
 
@@ -368,6 +490,11 @@ def container_argv(spec: DispatchSpec) -> list[str]:
     if not network:
         network = _detect_gateway_network()
     image = runner_image()
+    # The boundary is the daemon's runtime, and it comes from the canonical
+    # tier evidence, not from a default: on a Tier 3-only host this raises
+    # (ContainmentUnavailable) and the run refuses instead of launching a
+    # shared-kernel container behind the autonomous floor (ADR-093, slice 2).
+    runtime = containment().runtime
     resolved_argv = _resolve_runner_interpreter(spec.test_argv)
 
     loop_cmd: list[str] = [
@@ -436,6 +563,11 @@ def container_argv(spec: DispatchSpec) -> list[str]:
         f"{RUN_ID_LABEL}={spec.run_id}",
         "--network",
         network,
+        # The evidenced Tier 2+ boundary: the daemon boots the guest under the
+        # runtime the canonical substrate evidenced (kata = hardware VM,
+        # runsc = gVisor user-space kernel). Never a bare `runc` default.
+        "--runtime",
+        runtime,
         # The gateway is published to host-loopback only; this is the fallback
         # route to it when the container is NOT on the gateway's compose
         # network.
@@ -613,31 +745,40 @@ def poll_reports(report_dir: Path) -> dict[str, int]:
     """Cycle/promotion counts from the newest checkpoint the container wrote.
 
     The container writes ``checkpoint-*.json`` into the mounted report dir —
-    the only channel through which run progress crosses back to the host. A
-    missing or half-written checkpoint is not an error: the poller reads
-    again on its next tick, and an unreadable *newest* checkpoint falls back
-    to the newest readable one rather than reporting zeros the UI would read
-    as "no progress".
+    the only channel through which run progress crosses back to the host.
+    That channel is ALSO the one place a contained-but-curious candidate can
+    write data this process will parse, so the poll is bounded and skeptical:
+    only the newest checkpoints are read, oversized files are skipped unread,
+    and a missing or half-written checkpoint is not an error — the poller
+    reads again on its next tick, and an unreadable *newest* checkpoint falls
+    back to the newest readable one rather than reporting zeros the UI would
+    read as "no progress".
     """
     if not report_dir.is_dir():
         return {}
     best: dict[str, int] = {}
     best_cycles = -1
-    for path in report_dir.glob("checkpoint-*.json"):
+    # Bounded: a report dir flooded with checkpoints (or one giant file) is
+    # untrusted output, and parsing it without a ceiling would turn the
+    # container's filesystem into this process's memory budget.
+    checkpoints = sorted(report_dir.glob("checkpoint-*.json"))[-MAX_CHECKPOINTS_SCANNED:]
+    for path in checkpoints:
         try:
+            if path.stat().st_size > MAX_CHECKPOINT_BYTES:
+                continue
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
             continue
         cycles = data.get("cycles_run")
-        if not isinstance(cycles, int) or cycles < best_cycles:
+        if not isinstance(cycles, int) or cycles < 0 or cycles < best_cycles:
             continue
         best_cycles = cycles
         promotions = data.get("promotions")
         best = {
             "cycles_run": cycles,
-            "promotions": promotions if isinstance(promotions, int) else 0,
+            "promotions": promotions if isinstance(promotions, int) and promotions >= 0 else 0,
         }
     return best
 
@@ -654,8 +795,12 @@ def final_summary(report_dir: Path) -> str | None:
 
 def describe(spec: DispatchSpec) -> str:
     """Human-readable echo of what would run, for logs — never a command line."""
+    try:
+        runtime = containment().runtime
+    except ContainmentUnavailable:
+        runtime = "?"
     return (
-        f"run={spec.run_id} image={runner_image()} repo={spec.repo} "
+        f"run={spec.run_id} image={runner_image()} runtime={runtime} repo={spec.repo} "
         f"test_argv={shlex.join(_resolve_runner_interpreter(spec.test_argv))} "
         f"cycles={spec.cycles} report_dir={spec.report_dir}"
     )

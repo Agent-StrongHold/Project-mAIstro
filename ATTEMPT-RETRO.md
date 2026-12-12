@@ -1,54 +1,75 @@
-# ATTEMPT-RETRO — epic #552 CI-repair lane (slice `rsi-activation-contract`, L552)
+# ATTEMPT-RETRO — epic #552 lane `rsi-canonical-containment` (slice 2, L552)
 
 ## What I tried
-- Completed the preserved in-progress merge of `7375160644` (only conflict:
-  `ATTEMPT-RETRO.md` vs lane L878; resolved in place, commit `c33677b1fc`) and
-  merged `origin/develop` (`e8bc35e646`, commit `982a911683`), resolving the
-  same root `ATTEMPT-RETRO.md` conflict without any destructive git commands.
-- Inspected the job's 7 deterministic check logs (all green) and read the exact
-  failing CodeQL check-run (`150329571399`) annotation:
-  `packages/hive-conductor/backend/routes/rsi.py:85` — `py/stack-trace-exposure`
-  ("Information exposure through an exception").
-- Traced the dataflow: `services/rsi_activation.py::activation_report()` returned
-  `str(refused).split(" — ")[0]`, flowing exception text (including host file
-  paths from `_read_contract_file()`'s `OSError`) into `services/rsi.py::status()`
-  and `GET /v1/rsi/status` (`routes/rsi.py:85`).
-- Added regression test `test_status_reason_never_exposes_exception_paths_or_recorded_values`
-  in `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` and
-  proved it failed on the unfixed code (leaked `OSError` path verbatim).
-- Fixed `services/rsi_activation.py::activation_report()` to log the refusal at
-  debug level and return kind-only fixed text
-  (`f"{type(refused).__name__}: RSI is not activated; see server logs"`), matching
-  `routes/rsi.py` and `services/engine.py`.
-- Updated `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+28 -> +29
-  for `packages/hive-conductor/backend/tests`, total 48 added node IDs).
+- Started at `c1ebe17811a` (slice-1 head, clean tree). No `check-*.log` files
+  existed in the job directory (5th consecutive round) — ran all deterministic
+  validation myself.
+- Read the full slice plan (`docs/planning/epic-552-slices.md`) and confirmed
+  the named reconciliation target: the dispatch **deployed Tier 3 despite
+  ADR-093**. Implemented slice 2 (`rsi-canonical-containment`, children
+  #305/#308/#309/#509).
+- Probed the host honestly: `/dev/kvm` unopenable by uid 1000, no runsc, bwrap
+  EAGAIN — but `kata-runtime` + docker daemon **with a registered Kata runtime
+  genuinely boots guests** (`docker run --runtime kata hello-world` exit 0).
+- `packages/maistro-core/src/maistro/sandbox/detect.py`: `_probe_vm` now
+  evidences Tier 1 via a real daemon-mediated Kata spawn when the static
+  profile is present but the device is unopenable by this process
+  (`_probe_kata_daemon_spawn`; no image pulls, `--network none`, bounded).
+- `rsi_container_dispatch.py`: `containment()` consumes the canonical probe,
+  strongest tier → `--runtime kata|runsc`, Tier 3-only refuses at
+  reason/gate/argv/launch/route (TTL-cached); `poll_reports` bounds the
+  untrusted checkpoint channel (64 files, 256 KiB, non-negative).
+- `rsi_execution_policy.py` + route + service: #309 grammar
+  (`resolve_model`/`resolve_genome_roster`) loads canonical
+  `maistro_rsi.model_identifiers` BY FILE PATH and validates at the trust
+  boundary before credentials mount; service re-validates for in-process
+  callers; missing grammar refuses.
+- Updated the RSI confinement pin allowlist (`test_non_production_reachability.py`)
+  for the policy file with the narrower-than-an-import justification.
+- Tests: +5 core detect, +10 dispatch (floor/runtime/cache/bounds),
+  +18 containment (grammar boundary), +2 LIVE receipt
+  (`test_rsi_tier2_receipt_live.py`: real argv flags vs a real Kata guest —
+  checkout write refused, no sockets, CapEff 0, NoNewPrivs 1, only report
+  mount reachable); inventory note `552-rsi-canonical-containment.md` (+5/+30
+  recorded via `--update --note`); new doc
+  `docs/planning/epic-552-canonical-containment.md` (reconciliation + gateway
+  access contract + UNVERIFIED list).
 
 ## What worked
-- `git merge-base --is-ancestor origin/develop HEAD` confirmed `e8bc35e646` is
-  an ancestor (PR #2804's dirty merge conflict on `ATTEMPT-RETRO.md` resolved).
-- Regression test failed against unfixed code with verbatim path leak
-  (`.../secret-dir/rsi-contract.json`), then passed after fix (29/29 passed,
-  99% coverage on `rsi_activation.py`, 100% on edited lines).
-- Full validation passed: `ruff check .` (clean), `ruff format --check .` (7944
-  files), maistro-rsi tests (101 passed), Conductor RSI/auth/public-failure tests
-  (174 passed), `check-suite-inventory.py` (Conductor 5448 ok, maistro-rsi 1906
-  ok), `check-vulture-baseline.py` CI-exact (1196 -> 1196, no ledger edit needed),
-  `check-radon-baseline.py` (124 -> 124), `check-promotion-surface.py` (ok),
-  `check-reachability.py` (1613/75), `check-public-routes.py` (11/11),
-  `check-route-permissions.py` (43/0), `check-doc-links.py` (3986 files, 0
-  broken), `check-backlog-consistency.py` (167 items ok), `check-merge-markers.py`
-  (clean), `mypy` on `rsi_activation.py` (0 issues).
+- Real Tier 2+ receipts on this workstation: canonical probe test
+  (`test_a_real_daemon_mediated_kata_spawn_evidences_the_tier`, 7 s real boot)
+  and the boundary receipt (2 passed). Full battery green: 404 passed / 7
+  pre-existing skips across the RSI+containment+receipt suites;
+  maistro-rsi package 1902 passed; core sandbox 253 passed.
+- Gates (CI-exact where known): ruff check/format clean (7947 files);
+  vulture CI-exact 1196→1196; radon 124→124 (after restructuring `_probe_vm`
+  to drop back under C); suite-inventory matches for core/rsi/backend;
+  promotion-surface, reachability (1613/75), public-routes (11/11),
+  route-permissions (43/0), doc-links (0 broken), backlog (167), build-context
+  (60 rules/27 secrets), merge-markers clean; mypy clean on detect.py (the
+  only maistro-core file touched).
 
 ## What didn't
-- `scripts/check-enumerations.py` and `scripts/check-reachability-baseline.py`
-  do not exist under those names; ran `scripts/check-reachability.py` and
-  `scripts/check-merge-markers.py` instead.
-- Running `mypy packages/maistro-rsi/src` surfaced 18 pre-existing `no-any-return`
-  errors outside this slice's files (that package is not in AGENTS.md's mypy
-  target list); `mypy` on `rsi_activation.py` passed cleanly.
+- First `_probe_vm` restructure scored C(11) — radon gate refused it
+  ("Land a grant keyed as '<qualified-block>@<new-complexity>' first");
+  no-ledger-edit rule meant I split `_kata_runtime_evidence` out instead
+  (B-grade, 124→124). Two test bugs of my own fixed en route (roster literal
+  had 32 not 33 entries; PosixPath `__file__` needs `str()`).
+- `test_rsi_tier2_receipt_live` first failed because the production argv is
+  `--detach` (rc 0 = started, not finished); receipt now drops `--detach` and
+  waits for the guest's real exit code.
+- The pin test correctly caught the policy file reaching `maistro_rsi` —
+  resolved by extending the confined set with justification, not by hiding
+  the reference.
+- mypy on hive-conductor backend files shows 16 pre-existing errors (files
+  not in the AGENTS.md mypy target list); 2 new `no-any-return` were fixed.
 
 ## What might work next
-- Re-run GitHub CodeQL on the pushed head to verify check-run `CodeQL` clears
-  with 0 alerts (PR #2804 had 84/85 green checks before this fix).
-- Proceed with epic #552 slice 2 (`rsi-canonical-containment`) once slice 1
-  merges.
+- Slice 3 (`rsi-canonical-work-consumer`, #50): needs verified canonical
+  Invocation/Event seams + M3 work-source contracts; the durable-run-record
+  gap this slice documents (restart sees containers only via Docker label
+  `maistro.rsi.run-id`) is its entry point.
+- gVisor path: a `runsc` host would let the same receipt run with
+  `--runtime runsc`; unit coverage already pins the mapping.
+- Full-loop-under-Kata receipt (build `maistro-rsi-runner:latest`, live
+  gateway) remains slice-7 re-enable evidence.
