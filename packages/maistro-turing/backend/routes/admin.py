@@ -10,6 +10,11 @@ self model changes. Admin power gates *whether* you may call these routes, not
 *whose* mind they edit — one admin's PATCH cannot reach another principal's
 snapshot, and every write traverses the one validated ``set_mood``/``set_facet``
 mutation path on the scoped state.
+
+The mutation routes carry the #54 dormancy gate (2026-12-01 ruling): while
+Turing's cognitive surface is dormant the self-model is preserved, read-only
+domain state — PATCHes are refused fail-closed at the seam, like every other
+cognitive-surface route. The GET stays served.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from maistro.identity import Principal
 from maistro_turing.self_model import FACET_TO_TRAIT
 
+from ..dormancy import require_cognition_enabled
 from ..execution import get_execution_plane
 from ..middleware.auth import require_admin
 from ..state import get_state
@@ -52,7 +58,7 @@ async def get_self_model(admin: Principal = Depends(require_admin)) -> dict:
     }
 
 
-@router.patch("/mood")
+@router.patch("/mood", dependencies=[Depends(require_cognition_enabled)])
 async def patch_mood(patch: MoodPatch, admin: Principal = Depends(require_admin)) -> dict:
     fields = {k: v for k, v in patch.model_dump().items() if v is not None}
     if not fields:
@@ -67,7 +73,7 @@ async def patch_mood(patch: MoodPatch, admin: Principal = Depends(require_admin)
     }
 
 
-@router.patch("/facet")
+@router.patch("/facet", dependencies=[Depends(require_cognition_enabled)])
 async def patch_facet(patch: FacetPatch, admin: Principal = Depends(require_admin)) -> dict:
     if patch.facet_id not in FACET_TO_TRAIT:
         raise HTTPException(status_code=400, detail=f"unknown facet: {patch.facet_id}")

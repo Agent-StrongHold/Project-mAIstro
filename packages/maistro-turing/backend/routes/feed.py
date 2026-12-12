@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from maistro.auth import Scope
 
+from ..dormancy import require_cognition_enabled
 from ..middleware.auth import require_turing_scope, require_user_or_turing_scope
 from ..state import ARTIFACT_KINDS, get_state
 
@@ -57,7 +58,7 @@ def get_artifact(
     return artifact.to_dict()
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, dependencies=[Depends(require_cognition_enabled)])
 def publish_artifact(
     body: PublishArtifactBody,
     _service=Depends(require_turing_scope(Scope.TURING_VAULT_WRITE)),  # type: ignore[no-untyped-def]
