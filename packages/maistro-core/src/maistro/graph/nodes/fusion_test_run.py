@@ -32,7 +32,6 @@ class TestResult(BaseModel):
     total_tests: int = 0
     passed_tests: int = 0
     failed_tests: int = 0
-    skipped_tests: int = 0
     duration_seconds: float = 0.0
     output: str = ""
     error: str | None = None
@@ -61,8 +60,6 @@ class FusionTestRunOut(BaseModel):
     """Output from the fusion test-run stage."""
 
     test_results: list[TestResult] = Field(default_factory=list)
-    candidates_with_passing_required: int = 0
-    total_candidates: int = 0
 
 
 @register_node
@@ -126,7 +123,6 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
             total = output.count("passed") + output.count("failed") + output.count("error")
             passed_count = output.count("passed")
             failed_count = output.count("failed") + output.count("error")
-            output.count("skipped")
 
             return passed, total, passed_count, failed_count, 0.0, output
 
@@ -137,7 +133,6 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
 
     async def _execute(self, inputs: FusionTestRunIn, ctx: NodeContext) -> FusionTestRunOut:
         test_results: list[TestResult] = []
-        passing_required = 0
 
         for lane_data in inputs.lanes:
             lane_id = lane_data.get("lane_id", "")
@@ -198,11 +193,4 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
             )
             test_results.append(result)
 
-            if req_passed:
-                passing_required += 1
-
-        return FusionTestRunOut(
-            test_results=test_results,
-            candidates_with_passing_required=passing_required,
-            total_candidates=len(inputs.lanes),
-        )
+        return FusionTestRunOut(test_results=test_results)

@@ -7,6 +7,7 @@ A rejection carries a reason and becomes a correction to the judge or the lane.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any, ClassVar, Literal
 
@@ -63,7 +64,7 @@ class FusionDecideOut(BaseModel):
     accepted_hunks: list[HunkDecision] = Field(default_factory=list)
     rejected_hunks: list[HunkDecision] = Field(default_factory=list)
     deferred_hunks: list[HunkDecision] = Field(default_factory=list)
-    decision_summary: dict[str, int] = Field(default_factory=dict)
+    decision_summary: dict[str, Any] = Field(default_factory=dict)
     timed_out: bool = False
 
 
@@ -93,6 +94,55 @@ def _file_overall(hunks: list[HunkDecision]) -> Literal["accept", "reject", "par
     return "defer"
 
 
+def _classify_hunks(
+    hunks: list[HunkDecision],
+) -> tuple[list[HunkDecision], list[HunkDecision], list[HunkDecision]]:
+    """Split one file's hunks into accepted / rejected / deferred outcomes."""
+
+    accepted: list[HunkDecision] = []
+    rejected: list[HunkDecision] = []
+    deferred: list[HunkDecision] = []
+    for hunk in hunks:
+        if hunk.decision == "accept":
+            accepted.append(hunk)
+        elif hunk.decision == "reject":
+            rejected.append(hunk)
+        else:
+            deferred.append(hunk)
+    return accepted, rejected, deferred
+
+
+def _corrections_by_lane(rejected_hunks: list[HunkDecision]) -> dict[str, int]:
+    """Rejected hunks grouped by their lane: the correction signal (stage 5)."""
+
+    corrections: dict[str, int] = {}
+    for hunk in rejected_hunks:
+        lane = hunk.candidate_lane_id or "unknown"
+        corrections[lane] = corrections.get(lane, 0) + 1
+    return corrections
+
+
+def _decision_summary(
+    file_decisions: list[FileDecision],
+    accepted_hunks: list[HunkDecision],
+    rejected_hunks: list[HunkDecision],
+    deferred_hunks: list[HunkDecision],
+) -> dict[str, Any]:
+    """The decide surface's rollup: file outcomes, hunk counts, corrections."""
+
+    overall_counts = Counter(fd.overall for fd in file_decisions)
+    return {
+        "total_files": len(file_decisions),
+        "accepted_files": overall_counts.get("accept", 0),
+        "rejected_files": overall_counts.get("reject", 0),
+        "partial_files": overall_counts.get("partial", 0),
+        "accepted_hunks": len(accepted_hunks),
+        "rejected_hunks": len(rejected_hunks),
+        "deferred_hunks": len(deferred_hunks),
+        "corrections_by_lane": _corrections_by_lane(rejected_hunks),
+    }
+
+
 def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> FusionDecideOut:
     """Parse the human decision Attention returned for this proposal."""
 
@@ -102,14 +152,17 @@ def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> Fu
     deferred_hunks: list[HunkDecision] = []
 
     for fd in resumed.get("file_decisions", []):
-        hunks = [_hunk_decision(hunk) for hunk in fd.get("hunks", [])]
-        for hunk in hunks:
-            if hunk.decision == "accept":
-                accepted_hunks.append(hunk)
-            elif hunk.decision == "reject":
-                rejected_hunks.append(hunk)
-            else:
-                deferred_hunks.append(hunk)
+        # Canonical hunk order (by the proposal's hunk index) so the accepted
+        # hunk sequence — and therefore merge-back — replays identically
+        # regardless of the order the surface serialized the answers in (AC 1).
+        hunks = sorted(
+            (_hunk_decision(hunk) for hunk in fd.get("hunks", [])),
+            key=lambda hunk: hunk.hunk_index,
+        )
+        accepted, rejected, deferred = _classify_hunks(hunks)
+        accepted_hunks.extend(accepted)
+        rejected_hunks.extend(rejected)
+        deferred_hunks.extend(deferred)
         file_decisions.append(
             FileDecision(
                 file_path=str(fd.get("file_path", "")),
@@ -118,18 +171,17 @@ def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> Fu
             )
         )
 
+    decision_summary = _decision_summary(
+        file_decisions, accepted_hunks, rejected_hunks, deferred_hunks
+    )
+
     return FusionDecideOut(
         proposal_id=proposal_id,
         file_decisions=file_decisions,
         accepted_hunks=accepted_hunks,
         rejected_hunks=rejected_hunks,
         deferred_hunks=deferred_hunks,
-        decision_summary={
-            "total_files": len(file_decisions),
-            "accepted_hunks": len(accepted_hunks),
-            "rejected_hunks": len(rejected_hunks),
-            "deferred_hunks": len(deferred_hunks),
-        },
+        decision_summary=decision_summary,
         timed_out=bool(resumed.get("timed_out", False)),
     )
 

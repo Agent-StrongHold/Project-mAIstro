@@ -362,22 +362,25 @@ def _scored_candidates(
     for rank, entry in enumerate(raw_ranked, 1):
         anon_id = str(entry.get("candidate_id", f"candidate_{rank}"))
         lane_id = lane_id_map.get(anon_id, "unknown")
+        candidate_lane_id = lane_id
+        file_provenance = [
+            FileProvenance(
+                file_path=str(fp.get("file_path", "")),
+                candidate_lane_id=candidate_lane_id,
+                score=float(fp.get("score", 0.0)),
+                rationale=str(fp.get("rationale", "")),
+                hunks=list(fp.get("hunks", [])),
+            )
+            for fp in entry.get("file_provenance", [])
+        ]
+        test_results_summary = test_summary_by_anon.get(anon_id, {})
         scored.append(
             CandidateScore(
                 candidate_id=anon_id,
                 lane_id=lane_id,
                 overall_score=float(entry.get("overall_score", 0.0)),
-                file_provenance=[
-                    FileProvenance(
-                        file_path=str(fp.get("file_path", "")),
-                        candidate_lane_id=lane_id,
-                        score=float(fp.get("score", 0.0)),
-                        rationale=str(fp.get("rationale", "")),
-                        hunks=list(fp.get("hunks", [])),
-                    )
-                    for fp in entry.get("file_provenance", [])
-                ],
-                test_results_summary=test_summary_by_anon.get(anon_id, {}),
+                file_provenance=file_provenance,
+                test_results_summary=test_results_summary,
                 # An anon id the judge invented that maps to no real candidate
                 # counts as required-failing: it cannot outrank proven ones.
                 required_tests_passed=required_by_anon.get(anon_id, False),
@@ -458,15 +461,17 @@ class FusionJudgeNode(BaseNode[FusionJudgeIn, FusionJudgeOut]):
             judge_model, fallback_used = "", True
 
         ranked = _scored_candidates(raw_ranked, lane_id_map, inputs.candidates)
-        ranked, rule_enforced = _apply_required_test_rule(
+        rubric_used = inputs.rubric_id
+        blind_judgment = inputs.blind_judge
+        ranked, required_test_rule_enforced = _apply_required_test_rule(
             ranked, allow_override=inputs.allow_failing_required_to_outrank
         )
 
         return FusionJudgeOut(
             ranked_candidates=ranked,
             judge_model=judge_model,
-            rubric_used=inputs.rubric_id,
-            blind_judgment=inputs.blind_judge,
+            rubric_used=rubric_used,
+            blind_judgment=blind_judgment,
             fallback_used=fallback_used,
-            required_test_rule_enforced=rule_enforced,
+            required_test_rule_enforced=required_test_rule_enforced,
         )

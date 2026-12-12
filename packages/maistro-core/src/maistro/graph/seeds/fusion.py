@@ -16,7 +16,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from maistro.graph.nodes.fusion_decide import FusionDecideNode
+from maistro.graph.nodes.fusion_fan_out import FusionFanOutNode
+from maistro.graph.nodes.fusion_judge import FusionJudgeNode
+from maistro.graph.nodes.fusion_merge_back import FusionMergeBackNode
 from maistro.graph.nodes.fusion_paths import FUSION_WORKTREE_ROOT
+from maistro.graph.nodes.fusion_propose import FusionProposeNode
+from maistro.graph.nodes.fusion_test_run import FusionTestRunNode
 
 
 def fusion_seed() -> dict[str, Any]:
@@ -34,11 +40,13 @@ def fusion_seed() -> dict[str, Any]:
         ),
         "use_case": "factory_fusion",
         # Six stages = six traversal waves minimum; budget covers parallel fan-out.
+        # The stage kinds come from the registered node classes themselves, not
+        # string literals: the seed cannot drift from the registry silently.
         "max_cycles": 12,
         "nodes": [
             {
                 "id": "fusion_fan_out",
-                "kind": "fusion.fan_out",
+                "kind": FusionFanOutNode.kind,
                 "inputs": {
                     "pack_id": "",
                     "brief": "",
@@ -49,7 +57,7 @@ def fusion_seed() -> dict[str, Any]:
             },
             {
                 "id": "fusion_test_run",
-                "kind": "fusion.test_run",
+                "kind": FusionTestRunNode.kind,
                 "inputs": {
                     "required_test_patterns": ["test_*.py"],
                     "timeout_seconds": 300,
@@ -57,7 +65,7 @@ def fusion_seed() -> dict[str, Any]:
             },
             {
                 "id": "fusion_judge",
-                "kind": "fusion.judge",
+                "kind": FusionJudgeNode.kind,
                 "inputs": {
                     "rubric_id": "",
                     "model": "gpt-4o",
@@ -71,14 +79,14 @@ def fusion_seed() -> dict[str, Any]:
             },
             {
                 "id": "fusion_propose",
-                "kind": "fusion.propose",
+                "kind": FusionProposeNode.kind,
                 "inputs": {
                     "max_candidates": 4,
                 },
             },
             {
                 "id": "fusion_decide",
-                "kind": "fusion.decide",
+                "kind": FusionDecideNode.kind,
                 "inputs": {
                     "timeout_seconds": 86400,
                     "per_file_decision": True,
@@ -86,7 +94,7 @@ def fusion_seed() -> dict[str, Any]:
             },
             {
                 "id": "fusion_merge_back",
-                "kind": "fusion.merge_back",
+                "kind": FusionMergeBackNode.kind,
                 "inputs": {
                     "target_branch": "main",
                     "conflict_strategy": "return_to_propose",

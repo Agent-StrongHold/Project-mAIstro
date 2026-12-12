@@ -7,6 +7,8 @@ per-file provenance for human review.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
@@ -81,6 +83,25 @@ def _test_results_by_lane(test_results: list[dict[str, Any]]) -> dict[str, Any]:
     return by_lane
 
 
+def _deterministic_proposal_id(
+    candidates: list[dict[str, Any]], test_results: list[dict[str, Any]]
+) -> str:
+    """Derive the proposal id from the proposal's content.
+
+    The propose stage is PURE: its replay contract (AC 1) is that identical
+    inputs reproduce identical output, so the id is a content hash, not a
+    random mint. Two fusion cycles that judge the same candidates over the
+    same test results propose the same bytes and therefore the same id.
+    """
+
+    payload = json.dumps(
+        {"candidates": candidates, "test_results": test_results},
+        sort_keys=True,
+        default=str,
+    )
+    return f"fusion-prop-{hashlib.sha256(payload.encode()).hexdigest()[:12]}"
+
+
 def _add_provenance_hunks(
     proposed_file: ProposedFile,
     provenance: Mapping[str, Any],
@@ -90,16 +111,19 @@ def _add_provenance_hunks(
     """Fold one judged file's hunks into the proposal, provenance attached."""
 
     for hunk_data in provenance.get("hunks", []):
+        hunk_index = len(proposed_file.hunks)
+        candidate_lane_id = lane_id
+        judge_rationale = str(provenance.get("rationale", ""))
         proposed_file.hunks.append(
             ProposedHunk(
                 file_path=proposed_file.file_path,
-                hunk_index=len(proposed_file.hunks),
+                hunk_index=hunk_index,
                 old_content=str(hunk_data.get("old_content", "")),
                 new_content=str(hunk_data.get("new_content", "")),
-                candidate_lane_id=lane_id,
+                candidate_lane_id=candidate_lane_id,
                 candidate_score=overall_score,
                 judge_score=float(provenance.get("score", 0.0)),
-                judge_rationale=str(provenance.get("rationale", "")),
+                judge_rationale=judge_rationale,
             )
         )
 
@@ -145,23 +169,22 @@ class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
     )
 
     async def _execute(self, inputs: FusionProposeIn, ctx: NodeContext) -> FusionProposeOut:
-        import uuid
-
-        proposal_id = f"fusion-prop-{uuid.uuid4().hex[:12]}"
-
         # Limit to max_candidates
         candidates = inputs.ranked_candidates[: inputs.max_candidates]
+        proposal_id = _deterministic_proposal_id(candidates, inputs.test_results)
+        test_results_by_lane = _test_results_by_lane(inputs.test_results)
+        judge_metadata = {
+            "judge_model": candidates[0].get("judge_model", "") if candidates else "",
+            "rubric_used": candidates[0].get("rubric_used", "") if candidates else "",
+            "blind_judgment": candidates[0].get("blind_judgment", True) if candidates else True,
+        }
 
         proposal = FusionProposal(
             proposal_id=proposal_id,
             ranked_candidates=candidates,
             proposed_files=_collect_proposed_files(candidates),
-            test_results_by_lane=_test_results_by_lane(inputs.test_results),
-            judge_metadata={
-                "judge_model": candidates[0].get("judge_model", "") if candidates else "",
-                "rubric_used": candidates[0].get("rubric_used", "") if candidates else "",
-                "blind_judgment": candidates[0].get("blind_judgment", True) if candidates else True,
-            },
+            test_results_by_lane=test_results_by_lane,
+            judge_metadata=judge_metadata,
         )
 
         return FusionProposeOut(proposal=proposal, proposal_id=proposal_id)

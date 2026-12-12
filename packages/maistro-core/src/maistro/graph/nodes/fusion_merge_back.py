@@ -30,7 +30,6 @@ class MergeResult(BaseModel):
     file_path: str
     status: Literal["merged", "conflict", "skipped", "error"]
     hunks_applied: int = 0
-    hunks_conflicted: int = 0
     error: str | None = None
 
 
@@ -189,10 +188,11 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
                     error=result.stderr.strip(),
                 )
 
+            hunks_applied = len(hunks)
             return MergeResult(
                 file_path=file_path,
                 status="merged",
-                hunks_applied=len(hunks),
+                hunks_applied=hunks_applied,
             )
 
         finally:
@@ -276,23 +276,126 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
         except subprocess.CalledProcessError as exc:
             raise FusionMergeBackFailed(f"Failed to commit merge: {exc}") from exc
 
+    async def _admit_merge_back_run(
+        self,
+        inputs: FusionMergeBackIn,
+        ctx: NodeContext,
+        file_hunks: Mapping[str, list[dict[str, Any]]],
+    ) -> str | None:
+        """Record the merge-back as a canonical child Run on the spine (stage 6).
+
+        The merge-back work is applied here, but the Run that owns it is a
+        first-class child of the fusion Run: admitted before the apply with
+        the full merge plan in its provenance, then transitioned to its
+        terminal state with the outcome. Without a canonical run store there
+        is no spine to record on and the node degrades to applying directly.
+        """
+
+        if self._canonical_run_store is None:
+            return None
+
+        # Imported lazily (agent_synth_dag / fusion.fan_out precedent):
+        # maistro.graph.definitions transitively imports maistro.runs.store,
+        # which the eager node sweep must not walk back into.
+        from maistro.graph.definitions import Graph, Node
+        from maistro.runs.model import RunStatus
+
+        child_graph = Graph(
+            workspace_id=str(ctx.workspace_id),
+            project_id=str(ctx.project_id),
+            name=f"fusion-merge-back-{inputs.proposal_id}",
+            nodes=[
+                Node(
+                    node_id="merge_back_apply",
+                    node_type="fusion.merge_back",
+                    parameters={
+                        "proposal_id": inputs.proposal_id,
+                        "target_branch": inputs.target_branch,
+                        "conflict_strategy": inputs.conflict_strategy,
+                    },
+                )
+            ],
+            metadata={"entry_node": "merge_back_apply"},
+        )
+        admitted = await self._canonical_run_store.create_run(
+            child_graph,
+            parent_run_id=ctx.run_id,
+            parent_node_run_id=ctx.node_run_id or None,
+            actor_principal_id=ctx.user_id,
+            provenance={
+                "admission_source": "fusion.merge_back",
+                "proposal_id": inputs.proposal_id,
+                "target_branch": inputs.target_branch,
+                "conflict_strategy": inputs.conflict_strategy,
+                "files": sorted(file_hunks),
+                "hunk_count": sum(len(hunks) for hunks in file_hunks.values()),
+            },
+            initial_status=RunStatus.QUEUED,
+        )
+        return str(admitted.run_id)
+
+    async def _settle_merge_back_run(
+        self,
+        child_run_id: str | None,
+        *,
+        result: Mapping[str, Any] | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Transition the merge-back child Run to its terminal state."""
+
+        if child_run_id is None or self._canonical_run_store is None:
+            return
+
+        from maistro.runs.model import RunStatus
+
+        # The run lifecycle requires the RUNNING hop before any terminal state
+        # (RUN_TRANSITIONS: queued -> running -> completed/failed).
+        await self._canonical_run_store.transition_run(child_run_id, RunStatus.RUNNING)
+        if error is None:
+            await self._canonical_run_store.transition_run(
+                child_run_id, RunStatus.COMPLETED, result=dict(result or {})
+            )
+        else:
+            await self._canonical_run_store.transition_run(
+                child_run_id, RunStatus.FAILED, error=error
+            )
+
     async def _execute(self, inputs: FusionMergeBackIn, ctx: NodeContext) -> FusionMergeBackOut:
         worktree_path = inputs.worktree_base_path
 
         file_hunks = self._group_hunks_by_file(inputs.accepted_hunks)
-        merge_results, merged, conflicted, skipped, errored = self._apply_hunks_to_files(
-            file_hunks, worktree_path
+        child_run_id = await self._admit_merge_back_run(inputs, ctx, file_hunks)
+
+        try:
+            merge_results, merged_files, conflicted_files, skipped_files, error_files = (
+                self._apply_hunks_to_files(file_hunks, worktree_path)
+            )
+            self._handle_conflicts(conflicted_files, inputs.conflict_strategy)
+            merge_commit_sha = await self._commit_merge(worktree_path, merged_files)
+        except FusionMergeBackFailed as exc:
+            await self._settle_merge_back_run(child_run_id, error=str(exc))
+            # The failure carries the identity of the child Run it failed, so
+            # callers can find the terminal record on the spine.
+            exc.child_run_id = child_run_id or ""
+            raise
+
+        await self._settle_merge_back_run(
+            child_run_id,
+            result={
+                "merge_commit_sha": merge_commit_sha,
+                "merged_files": merged_files,
+                "conflicted_files": conflicted_files,
+                "skipped_files": skipped_files,
+                "error_files": error_files,
+            },
         )
-
-        self._handle_conflicts(conflicted, inputs.conflict_strategy)
-
-        merge_commit_sha = await self._commit_merge(worktree_path, merged)
 
         return FusionMergeBackOut(
             merge_results=merge_results,
-            merged_files=merged,
-            conflicted_files=conflicted,
-            skipped_files=skipped,
-            error_files=errored,
+            merged_files=merged_files,
+            conflicted_files=conflicted_files,
+            skipped_files=skipped_files,
+            error_files=error_files,
             merge_commit_sha=merge_commit_sha,
+            child_run_id=child_run_id,
         )

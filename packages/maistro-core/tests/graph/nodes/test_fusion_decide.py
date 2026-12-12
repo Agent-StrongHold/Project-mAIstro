@@ -78,12 +78,16 @@ async def test_resume_parses_per_file_decisions() -> None:
     assert len(out.rejected_hunks) == 1
     assert out.decision_summary == {
         "total_files": 1,
+        "accepted_files": 0,
+        "rejected_files": 0,
+        "partial_files": 1,
         "accepted_hunks": 1,
         "rejected_hunks": 1,
         "deferred_hunks": 0,
+        "corrections_by_lane": {"lane-001-4f19c2ab": 1},
     }
     # The rejection carries its reason — the correction signal back to the
-    # judge or the lane (#2827 stage 5).
+    # judge or the lane (#2827 stage 5), grouped by lane in the summary.
     assert out.rejected_hunks[0].reason == "wrong error path"
     assert out.rejected_hunks[0].candidate_lane_id == "lane-001-4f19c2ab"
 

@@ -54,8 +54,6 @@ class FusionFanOutOut(BaseModel):
     """Output from the fusion fan-out stage."""
 
     lanes: list[FanOutLane] = Field(default_factory=list)
-    total_lanes: int = 0
-    launched_lanes: int = 0
 
 
 class FusionFanOutFailed(RuntimeError):
@@ -285,8 +283,4 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
         if launched == 0:
             raise FusionFanOutFailed("No lanes launched successfully", lanes_launched=0)
 
-        return FusionFanOutOut(
-            lanes=lanes,
-            total_lanes=inputs.lane_count,
-            launched_lanes=launched,
-        )
+        return FusionFanOutOut(lanes=lanes)

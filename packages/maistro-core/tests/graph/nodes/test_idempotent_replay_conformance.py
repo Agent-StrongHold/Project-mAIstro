@@ -328,6 +328,51 @@ async def test_design_explore_replay_leaves_one_wave_envelope(
     assert not ledger, sorted(ledger)
 
 
+@pytest.mark.asyncio
+async def test_fusion_test_run_replay_is_stable() -> None:
+    """The stage-2 test runner replays its recorded verdicts byte-identically.
+
+    Both lanes take the runner's deterministic absent-worktree paths, so the
+    two executions observe identical results without paying a pytest run.
+    The subprocess path's replay stability is bounded by the runner's own
+    output; the IDEMPOTENT claim it owes is the recorded verdict, which is
+    what replay must reproduce.
+    """
+    import os
+    import tempfile
+
+    kind = "fusion.test_run"
+    node = get_node(kind)()
+    inputs = {
+        "lanes": [
+            {
+                "lane_id": "lane-a",
+                "worktree_path": os.path.join(
+                    tempfile.gettempdir(), "fusion-conformance-absent-lane-a"
+                ),
+            },
+            {"lane_id": "lane-b"},
+        ],
+        "required_test_patterns": ["test_*.py"],
+        "timeout_seconds": 30,
+    }
+
+    first = await node.run(inputs, _ctx(node_run_id="node-run-1"))
+    second = await node.run(inputs, _ctx(node_run_id="node-run-retry-2"))
+
+    assert first.success and second.success
+    out_model = node.output_schema
+    assert isinstance(first.output, out_model) and isinstance(second.output, out_model)
+    assert second.output == first.output
+    # The absent worktrees took the runner's deterministic not-found paths.
+    assert [r.output for r in first.output.test_results] == [
+        "Worktree does not exist\nWorktree does not exist",
+        "",
+    ]
+    assert [r.error for r in first.output.test_results] == [None, "No worktree path"]
+    assert all(not r.required_tests_passed for r in second.output.test_results)
+
+
 # --- the registry sweep -----------------------------------------------------
 
 
