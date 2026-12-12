@@ -7,6 +7,7 @@ A rejection carries a reason and becomes a correction to the judge or the lane.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
@@ -66,11 +67,71 @@ class FusionDecideOut(BaseModel):
     timed_out: bool = False
 
 
-class FusionDecideFailed(RuntimeError):
-    """Decision failed or timed out without resolution."""
+def _hunk_decision(hunk: Mapping[str, Any]) -> HunkDecision:
+    """One human hunk decision as recorded by Attention."""
 
-    def __init__(self, reason: str) -> None:
-        super().__init__(f"fusion.decide: {reason}")
+    return HunkDecision(
+        file_path=str(hunk.get("file_path", "")),
+        hunk_index=int(hunk.get("hunk_index", 0)),
+        decision=hunk.get("decision", "defer"),
+        reason=str(hunk.get("reason", "")),
+        candidate_lane_id=str(hunk.get("candidate_lane_id", "")),
+    )
+
+
+def _file_overall(hunks: list[HunkDecision]) -> Literal["accept", "reject", "partial", "defer"]:
+    """Roll per-hunk decisions up to the file-level outcome."""
+
+    accept_count = sum(1 for h in hunks if h.decision == "accept")
+    reject_count = sum(1 for h in hunks if h.decision == "reject")
+    if hunks and accept_count == len(hunks):
+        return "accept"
+    if hunks and reject_count == len(hunks):
+        return "reject"
+    if accept_count > 0:
+        return "partial"
+    return "defer"
+
+
+def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> FusionDecideOut:
+    """Parse the human decision Attention returned for this proposal."""
+
+    file_decisions: list[FileDecision] = []
+    accepted_hunks: list[HunkDecision] = []
+    rejected_hunks: list[HunkDecision] = []
+    deferred_hunks: list[HunkDecision] = []
+
+    for fd in resumed.get("file_decisions", []):
+        hunks = [_hunk_decision(hunk) for hunk in fd.get("hunks", [])]
+        for hunk in hunks:
+            if hunk.decision == "accept":
+                accepted_hunks.append(hunk)
+            elif hunk.decision == "reject":
+                rejected_hunks.append(hunk)
+            else:
+                deferred_hunks.append(hunk)
+        file_decisions.append(
+            FileDecision(
+                file_path=str(fd.get("file_path", "")),
+                hunks=hunks,
+                overall=_file_overall(hunks),
+            )
+        )
+
+    return FusionDecideOut(
+        proposal_id=proposal_id,
+        file_decisions=file_decisions,
+        accepted_hunks=accepted_hunks,
+        rejected_hunks=rejected_hunks,
+        deferred_hunks=deferred_hunks,
+        decision_summary={
+            "total_files": len(file_decisions),
+            "accepted_hunks": len(accepted_hunks),
+            "rejected_hunks": len(rejected_hunks),
+            "deferred_hunks": len(deferred_hunks),
+        },
+        timed_out=bool(resumed.get("timed_out", False)),
+    )
 
 
 @register_node
@@ -93,72 +154,7 @@ class FusionDecideNode(BaseNode[FusionDecideIn, FusionDecideOut]):
         resumed = answers.get(ctx.node_id)
 
         if resumed is not None:
-            # Parse human decision from Attention response
-            decisions = resumed.get("file_decisions", [])
-            timed_out = bool(resumed.get("timed_out", False))
-
-            file_decisions = []
-            accepted_hunks = []
-            rejected_hunks = []
-            deferred_hunks = []
-
-            for fd in decisions:
-                file_path = fd.get("file_path", "")
-                hunks = []
-                for hunk in fd.get("hunks", []):
-                    decision = HunkDecision(
-                        file_path=file_path,
-                        hunk_index=hunk.get("hunk_index", 0),
-                        decision=hunk.get("decision", "defer"),
-                        reason=hunk.get("reason", ""),
-                        candidate_lane_id=hunk.get("candidate_lane_id", ""),
-                    )
-                    hunks.append(decision)
-                    if decision.decision == "accept":
-                        accepted_hunks.append(decision)
-                    elif decision.decision == "reject":
-                        rejected_hunks.append(decision)
-                    else:
-                        deferred_hunks.append(decision)
-
-                # Determine overall file decision
-                accept_count = sum(1 for h in hunks if h.decision == "accept")
-                reject_count = sum(1 for h in hunks if h.decision == "reject")
-                defer_count = sum(1 for h in hunks if h.decision == "defer")
-
-                if accept_count == len(hunks) and hunks:
-                    overall = "accept"
-                elif reject_count == len(hunks) and hunks:
-                    overall = "reject"
-                elif accept_count > 0 and (reject_count > 0 or defer_count > 0):
-                    overall = "partial"
-                else:
-                    overall = "defer"
-
-                file_decisions.append(
-                    FileDecision(
-                        file_path=file_path,
-                        hunks=hunks,
-                        overall=overall,
-                    )
-                )
-
-            decision_summary = {
-                "total_files": len(file_decisions),
-                "accepted_hunks": len(accepted_hunks),
-                "rejected_hunks": len(rejected_hunks),
-                "deferred_hunks": len(deferred_hunks),
-            }
-
-            return FusionDecideOut(
-                proposal_id=inputs.proposal_id,
-                file_decisions=file_decisions,
-                accepted_hunks=accepted_hunks,
-                rejected_hunks=rejected_hunks,
-                deferred_hunks=deferred_hunks,
-                decision_summary=decision_summary,
-                timed_out=timed_out,
-            )
+            return _parse_resumed_decisions(resumed, inputs.proposal_id)
 
         # Build Attention payload for human review
         pause_metadata = {

@@ -21,6 +21,7 @@ from maistro.graph.nodes.base import (
     NodeContext,
     ReplaySemantics,
 )
+from maistro.graph.nodes.fusion_paths import FUSION_WORKTREE_ROOT
 
 
 class MergeResult(BaseModel):
@@ -45,7 +46,7 @@ class FusionMergeBackIn(BaseModel):
         default="return_to_propose", description="How to handle merge conflicts"
     )
     worktree_base_path: str = Field(
-        default="/tmp/maistro-fusion", description="Base path for worktrees"
+        default=str(FUSION_WORKTREE_ROOT), description="Base path for worktrees"
     )
 
 
@@ -197,7 +198,9 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
         finally:
             Path(patch_file).unlink(missing_ok=True)
 
-    def _group_hunks_by_file(self, accepted_hunks: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    def _group_hunks_by_file(
+        self, accepted_hunks: list[dict[str, Any]]
+    ) -> dict[str, list[dict[str, Any]]]:
         """Group accepted hunks by file path."""
         file_hunks: dict[str, list[dict[str, Any]]] = {}
         for hunk in accepted_hunks:
@@ -240,7 +243,9 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
             "return_to_human": f"{conflicted} file(s) had merge conflicts; returning to human for resolution",
             "abort": f"{conflicted} file(s) had merge conflicts; aborting merge",
         }
-        raise FusionMergeBackFailed(messages.get(strategy, f"{conflicted} file(s) had merge conflicts"))
+        raise FusionMergeBackFailed(
+            messages.get(strategy, f"{conflicted} file(s) had merge conflicts")
+        )
 
     async def _commit_merge(self, worktree_path: str, merged: int) -> str | None:
         """Commit the merge if there are changes, return commit SHA."""

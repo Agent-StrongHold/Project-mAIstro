@@ -34,4 +34,10 @@ def list_seeds_for(use_case: str) -> list[Callable[[], dict[str, Any]]]:
     return list(SEEDS_BY_USE_CASE.get(use_case, ()))
 
 
-__all__ = ["SEEDS_BY_USE_CASE", "daily_status_seed", "fusion_seed", "list_seeds_for", "proactive_discovery_seed"]
+__all__ = [
+    "SEEDS_BY_USE_CASE",
+    "daily_status_seed",
+    "fusion_seed",
+    "list_seeds_for",
+    "proactive_discovery_seed",
+]

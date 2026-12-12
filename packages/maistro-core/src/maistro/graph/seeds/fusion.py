@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from maistro.graph.nodes.fusion_paths import FUSION_WORKTREE_ROOT
+
 
 def fusion_seed() -> dict[str, Any]:
     """Return a fresh fusion DAG spec ready to feed to validate_dag() + run_durable_dag() + register().
@@ -42,7 +44,7 @@ def fusion_seed() -> dict[str, Any]:
                     "brief": "",
                     "lane_count": 4,
                     "total_budget_seconds": 3600,
-                    "worktree_base_path": "/tmp/maistro-fusion",
+                    "worktree_base_path": str(FUSION_WORKTREE_ROOT),
                 },
             },
             {
@@ -60,6 +62,11 @@ def fusion_seed() -> dict[str, Any]:
                     "rubric_id": "",
                     "model": "gpt-4o",
                     "blind_judge": True,
+                    # Empty = deterministic offline ranking (fallback_used in the
+                    # output). A governed completion requires a pre-authorized
+                    # model.chat binding; the judge never silently fakes one.
+                    "binding_id": "",
+                    "allow_failing_required_to_outrank": False,
                 },
             },
             {

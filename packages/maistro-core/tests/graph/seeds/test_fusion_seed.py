@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from maistro.graph.dag_validator import validate_dag
-from maistro.graph.nodes import get_node, list_kinds
+from maistro.graph.nodes import get_node
 from maistro.graph.seeds import fusion_seed, list_seeds_for
 
 
@@ -18,7 +18,9 @@ def test_fusion_seed_validates() -> None:
     """The fusion seed passes DAG validation."""
     seed = fusion_seed()
     report = validate_dag(seed)
-    assert report.is_valid, f"Validation errors: {[f.message for f in report.findings if f.severity == 'error']}"
+    assert report.is_valid, (
+        f"Validation errors: {[f.message for f in report.findings if f.severity == 'error']}"
+    )
 
 
 def test_fusion_nodes_registered() -> None:
@@ -69,7 +71,6 @@ def test_fusion_seed_edges_sequential() -> None:
 def test_fusion_node_categories() -> None:
     """Fusion nodes have appropriate categories."""
     from maistro.graph.nodes import get_node
-    from maistro.graph.nodes.base import KindCategory
 
     # fan_out and merge_back are composite (spawn child runs)
     assert get_node("fusion.fan_out").kind_category == "composite"

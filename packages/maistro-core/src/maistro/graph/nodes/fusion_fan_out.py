@@ -16,13 +16,13 @@ from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
 
-from maistro.graph.durable_runs import run_durable_graph
 from maistro.graph.nodes import register_node
 from maistro.graph.nodes.base import (
     BaseNode,
     NodeContext,
     ReplaySemantics,
 )
+from maistro.graph.nodes.fusion_paths import FUSION_WORKTREE_ROOT
 
 
 class FanOutLane(BaseModel):
@@ -43,7 +43,7 @@ class FusionFanOutIn(BaseModel):
     lane_count: int = Field(default=4, ge=1, le=16, description="Number of lanes (N)")
     total_budget_seconds: int = Field(default=3600, gt=0, description="Total budget for all lanes")
     worktree_base_path: str = Field(
-        default="/tmp/maistro-fusion", description="Base path for isolated worktrees"
+        default=str(FUSION_WORKTREE_ROOT), description="Base path for isolated worktrees"
     )
     lane_graph_id: str = Field(
         default="", description="Graph ID for the lane graph (pack-driven lane graph)"
@@ -135,17 +135,6 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
 
         return worktree_path
 
-    def _cleanup_worktree(self, worktree_path: str) -> None:
-        """Clean up a worktree after lane completion."""
-        import contextlib
-        with contextlib.suppress(Exception):
-            subprocess.run(
-                ["git", "worktree", "remove", "--force", worktree_path],
-                capture_output=True,
-                cwd=os.getcwd(),
-            )
-        shutil.rmtree(worktree_path, ignore_errors=True)
-
     async def _launch_lane(
         self,
         lane_id: str,
@@ -156,7 +145,12 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
         ctx: NodeContext,
     ) -> FanOutLane:
         """Launch a single lane as a child Run."""
+        # Imported lazily (agent_synth_dag precedent): maistro.graph.durable_runs
+        # transitively imports maistro.runs.store, which imports
+        # maistro.graph.definitions — a top-level import here would close a
+        # cycle the eager node sweep walks straight into.
         from maistro.graph.definitions import Graph, Node
+        from maistro.graph.durable_runs import run_durable_graph
 
         # TODO: Load the actual lane graph from pack_id
         # For now, create a minimal graph that represents the lane work
@@ -214,7 +208,11 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
                     lane_graph,
                     store=self._run_store,
                     node_resolver=self._node_resolver
-                    or (lambda node_id, graph: __import__("maistro.graph.nodes", fromlist=["get_node"]).get_node("agent.spawn_harness")()),
+                    or (
+                        lambda node_id, graph: __import__(
+                            "maistro.graph.nodes", fromlist=["get_node"]
+                        ).get_node("agent.spawn_harness")()
+                    ),
                     actor_principal_id=ctx.user_id,
                     run_id=child_run_id,
                     runtime=self._runtime,

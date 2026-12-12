@@ -20,6 +20,7 @@ from maistro.graph.nodes.base import (
     NodeContext,
     ReplaySemantics,
 )
+from maistro.graph.nodes.fusion_paths import FUSION_WORKTREE_ROOT
 
 
 class TestResult(BaseModel):
@@ -52,7 +53,7 @@ class FusionTestRunIn(BaseModel):
     )
     timeout_seconds: int = Field(default=300, gt=0, description="Timeout per candidate test run")
     worktree_base_path: str = Field(
-        default="/tmp/maistro-fusion", description="Base path for isolated worktrees"
+        default=str(FUSION_WORKTREE_ROOT), description="Base path for isolated worktrees"
     )
 
 
@@ -99,7 +100,9 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
 
         # Run pytest with JSON output
         cmd = [
-            "uv", "run", "pytest",
+            "uv",
+            "run",
+            "pytest",
             "--tb=short",
             "-q",
             f"--timeout={timeout_seconds}",
@@ -154,28 +157,38 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
                 continue
 
             # Run required tests
-            req_passed, req_total, req_passed_count, req_failed, req_duration, req_output = (
-                await self._run_tests_in_worktree(
-                    worktree_path, inputs.required_test_patterns, inputs.timeout_seconds
-                )
+            (
+                req_passed,
+                req_total,
+                req_passed_count,
+                req_failed,
+                req_duration,
+                req_output,
+            ) = await self._run_tests_in_worktree(
+                worktree_path, inputs.required_test_patterns, inputs.timeout_seconds
             )
 
             # Run optional tests
-            opt_passed, opt_total, opt_passed_count, opt_failed, opt_duration, opt_output = (
-                await self._run_tests_in_worktree(
-                    worktree_path, inputs.optional_test_patterns, inputs.timeout_seconds
-                )
+            (
+                opt_passed,
+                opt_total,
+                opt_passed_count,
+                opt_failed,
+                opt_duration,
+                opt_output,
+            ) = await self._run_tests_in_worktree(
+                worktree_path, inputs.optional_test_patterns, inputs.timeout_seconds
             )
 
             total_tests = req_total + opt_total
             passed_tests = req_passed_count + opt_passed_count
             failed_tests = req_failed + opt_failed
-            all_passed = req_passed and opt_passed
+            both_passed = req_passed and opt_passed
 
             result = TestResult(
                 lane_id=lane_id,
                 run_id=run_id,
-                passed=all_passed,
+                passed=both_passed,
                 total_tests=total_tests,
                 passed_tests=passed_tests,
                 failed_tests=failed_tests,

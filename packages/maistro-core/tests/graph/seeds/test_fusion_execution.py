@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
-
+from maistro.graph.definitions import Edge, Graph, Node
 from maistro.graph.nodes import get_node
 from maistro.graph.seeds import fusion_seed
-from maistro.graph.definitions import Graph, Node, Edge
 
 
 def test_fusion_seed_executable() -> None:

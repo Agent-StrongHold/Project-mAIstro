@@ -7,6 +7,7 @@ per-file provenance for human review.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from pydantic import BaseModel, Field
@@ -69,6 +70,65 @@ class FusionProposeOut(BaseModel):
     proposal_id: str = ""
 
 
+def _test_results_by_lane(test_results: list[dict[str, Any]]) -> dict[str, Any]:
+    """Index the test-run stage's results by lane for the proposal surface."""
+
+    by_lane: dict[str, Any] = {}
+    for tr in test_results:
+        lane_id = tr.get("lane_id", "")
+        if lane_id:
+            by_lane[lane_id] = tr
+    return by_lane
+
+
+def _add_provenance_hunks(
+    proposed_file: ProposedFile,
+    provenance: Mapping[str, Any],
+    lane_id: str,
+    overall_score: float,
+) -> None:
+    """Fold one judged file's hunks into the proposal, provenance attached."""
+
+    for hunk_data in provenance.get("hunks", []):
+        proposed_file.hunks.append(
+            ProposedHunk(
+                file_path=proposed_file.file_path,
+                hunk_index=len(proposed_file.hunks),
+                old_content=str(hunk_data.get("old_content", "")),
+                new_content=str(hunk_data.get("new_content", "")),
+                candidate_lane_id=lane_id,
+                candidate_score=overall_score,
+                judge_score=float(provenance.get("score", 0.0)),
+                judge_rationale=str(provenance.get("rationale", "")),
+            )
+        )
+
+
+def _collect_proposed_files(
+    candidates: list[dict[str, Any]],
+) -> list[ProposedFile]:
+    """Build per-file hunks from every candidate's per-file provenance."""
+
+    file_map: dict[str, ProposedFile] = {}
+    for candidate in candidates:
+        lane_id = str(candidate.get("lane_id", ""))
+        overall_score = float(candidate.get("overall_score", 0.0))
+
+        for provenance in candidate.get("file_provenance", []):
+            file_path = str(provenance.get("file_path", ""))
+            if not file_path:
+                continue
+
+            if file_path not in file_map:
+                file_map[file_path] = ProposedFile(file_path=file_path)
+
+            proposed_file = file_map[file_path]
+            proposed_file.candidates_affected.append(lane_id)
+            _add_provenance_hunks(proposed_file, provenance, lane_id, overall_score)
+
+    return list(file_map.values())
+
+
 @register_node
 class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
     kind: ClassVar[str] = "fusion.propose"
@@ -92,53 +152,11 @@ class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
         # Limit to max_candidates
         candidates = inputs.ranked_candidates[: inputs.max_candidates]
 
-        # Build test results map by lane_id
-        test_results_by_lane = {}
-        for tr in inputs.test_results:
-            lane_id = tr.get("lane_id", "")
-            if lane_id:
-                test_results_by_lane[lane_id] = tr
-
-        # Build proposed files with hunks from all candidates
-        file_map: dict[str, ProposedFile] = {}
-
-        for candidate in candidates:
-            lane_id = candidate.get("lane_id", "")
-            overall_score = candidate.get("overall_score", 0.0)
-            file_provenance = candidate.get("file_provenance", [])
-
-            for fp in file_provenance:
-                file_path = fp.get("file_path", "")
-                if not file_path:
-                    continue
-
-                if file_path not in file_map:
-                    file_map[file_path] = ProposedFile(file_path=file_path)
-
-                proposed_file = file_map[file_path]
-                proposed_file.candidates_affected.append(lane_id)
-
-                for hunk_data in fp.get("hunks", []):
-                    proposed_file.hunks.append(
-                        ProposedHunk(
-                            file_path=file_path,
-                            hunk_index=len(proposed_file.hunks),
-                            old_content=hunk_data.get("old_content", ""),
-                            new_content=hunk_data.get("new_content", ""),
-                            candidate_lane_id=lane_id,
-                            candidate_score=overall_score,
-                            judge_score=fp.get("score", 0.0),
-                            judge_rationale=fp.get("rationale", ""),
-                        )
-                    )
-
-        proposed_files = list(file_map.values())
-
         proposal = FusionProposal(
             proposal_id=proposal_id,
             ranked_candidates=candidates,
-            proposed_files=proposed_files,
-            test_results_by_lane=test_results_by_lane,
+            proposed_files=_collect_proposed_files(candidates),
+            test_results_by_lane=_test_results_by_lane(inputs.test_results),
             judge_metadata={
                 "judge_model": candidates[0].get("judge_model", "") if candidates else "",
                 "rubric_used": candidates[0].get("rubric_used", "") if candidates else "",
