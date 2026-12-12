@@ -105,6 +105,12 @@ from pathlib import Path
 os.environ["TURING_ALLOW_INSECURE_TRANSPORT"] = "1"
 os.environ["TURING_ALLOW_DEV_AUTH"] = "1"
 os.environ["TURING_SERVICE_KEY"] = "test-turing-service-key"
+# The mutated application is the enabled cognitive surface, exactly as the
+# suite's conftest opts in per request: the warden-removal mutation is what
+# must surface here, not the #54 dormancy gate. The harness sets this itself
+# (its env block is this subprocess's app-construction seam) rather than
+# relying on inheriting the parent test's request-time opt-in.
+os.environ["TURING_COGNITION_ENABLED"] = "1"
 
 import backend.security as security
 exec(compile(Path(sys.argv[1]).read_text(), sys.argv[1], "exec"), security.__dict__)
