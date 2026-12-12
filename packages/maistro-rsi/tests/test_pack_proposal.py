@@ -689,6 +689,8 @@ class TestMidRunCrashRecovery:
                 str(state_dir),
                 "--target-dir",
                 str(target_dir),
+                "--audit-log",
+                str(tmp_path / "cli-audit.jsonl"),
                 "--json",
             ]
         )
@@ -697,6 +699,21 @@ class TestMidRunCrashRecovery:
         assert set(payload["recovered_proposal_ids"]) == {"prop-existing", "prop-new"}
         assert live.read_bytes() == baseline
         assert not stray_new.exists()
+        assert (tmp_path / "cli-audit.jsonl").exists()
+        # Also verify the non-audit-log CLI path (idempotent second run).
+        assert (
+            cli_main(
+                [
+                    "recover-proposals",
+                    "--state-dir",
+                    str(state_dir),
+                    "--target-dir",
+                    str(target_dir),
+                    "--json",
+                ]
+            )
+            == 0
+        )
 
     def test_unpromoted_proposal_cannot_be_applied(self, tmp_path: Path) -> None:
         base = _pack_bytes(version="1.0.0")

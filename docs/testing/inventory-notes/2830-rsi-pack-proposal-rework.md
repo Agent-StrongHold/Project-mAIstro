@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-rsi/tests: +21
+  packages/maistro-rsi/tests: +23
 ---
 
 # 2830: RSI rework — candidate pack proposals, governed egress, and crash-safe recovery
@@ -16,13 +16,15 @@ Implements issue #2830 (`[M3-E][Factory] RSI rework: a proposal is a candidate p
 - `packages/maistro-rsi/src/maistro_rsi/pack_proposal.py` (new) — pack-driven RSI proposals (`PackProposal`, `produce_pack_proposal`, validated via `maistro.extensions.packs.inspect_pack_manifest`, never importing `maistro_bootstrap.builders`); canonical `Invocation` telemetry refinery (`analyze_invocation_telemetry`, `propose_from_telemetry`, unmeasured metrics stay `None`); validation gate composing `ProposalEvalEvidence`/`EvalSummary`, `SandboxedTestEvidence`, Warden `quarantine_scan`, and optional `FusionJudge`; tier promotion gated by the operator-recorded activation contract file + matching passing eval + shared M4 `PromotionContract` (`promote_pack_proposal`, nothing self-activates); crash-safe write-ahead journal and idempotent recovery (`PackProposalTransaction`, `recover_interrupted_proposals`); chartered unattended principal (`svc-rsi-refinery`, `resolve_rsi_refinery_charter`); append-only JSONL audit trail (`ProposalAuditTrail`, `verify_audit_chain`).
 - `packages/maistro-rsi/src/maistro_rsi/__init__.py` & `cli.py` — exported the pack-proposal contract and wired the `maistro-rsi recover-proposals` CLI subcommand.
 
-## Tests added (+21 node IDs)
+## Tests added (+23 node IDs)
 
 - `packages/maistro-rsi/tests/test_pack_proposal.py` (+21, new):
   - `TestNoRawModelHttpOrBuildersLoop` (3): zero raw model HTTP call sites across `maistro-rsi`; `pack_proposal.py` never imports `maistro_bootstrap.builders`; invalid candidate pack manifests fail closed at creation.
   - `TestPromotionContractAndEvalRefusals` (6): refusal without activation contract file; refusal on expired/wrong-token contract file; refusal without matching eval (missing + stale/diff-mismatched); refusal on self-approval and fusion-judge rejection; happy-path tier promotion via canonical `EvalSummary` + `PromotionLedger`; schema parity against `services/rsi_activation.py`.
-  - `TestMidRunCrashRecovery` (4): mid-run kill during staging leaves target intact and recovers idempotently; corrupted-target restore + partial-new-target cleanup via `maistro-rsi recover-proposals` CLI; unpromoted proposal cannot be applied; full atomic apply commits candidate bytes and cleans staging.
+  - `TestMidRunCrashRecovery` (4): mid-run kill during staging leaves target intact and recovers idempotently; corrupted-target restore + partial-new-target cleanup via `maistro-rsi recover-proposals` CLI (with and without `--audit-log`); unpromoted proposal cannot be applied; full atomic apply commits candidate bytes and cleans staging.
   - `TestTelemetryRefineryAndAuditTrail` (2): end-to-end `telemetry -> proposal -> eval -> decision` durable JSONL audit chain verification (plus tamper detection); empty/unmeasured telemetry metrics stay `None`.
   - `TestCharteredUnattendedPrincipal` (1): absent, incomplete, valid (excluding activate/promote grants), and deny-wins charter resolution over canonical `ProjectScopeStore`.
   - `TestDeferredRsiRoadmapDecisionUnchanged` (1): `rsi_activation_contract_file` default remains `""` (disabled).
   - `TestFailClosedEdgeCases` (4): unreadable/malformed/non-object/bad-timestamp activation contracts; invalid proposal inputs and mismatched `pack_id`; validation refusal matrix; unresolvable charter and incomplete audit chain detection.
+- `packages/maistro-rsi/tests/test_free_router.py` (+1): `test_resolve_degrades_on_provider_error_and_works_inside_running_loop`.
+- `packages/maistro-rsi/tests/test_gateway.py` (+1): `test_reasoning_token_split_and_starvation_branches`.

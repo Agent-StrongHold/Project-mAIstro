@@ -121,3 +121,29 @@ async def test_unconfigured_gateway_raises(monkeypatch):
     llm_call = make_gateway_llm_call("m")
     with pytest.raises(RuntimeError, match="not configured"):
         await llm_call([{"role": "user", "content": "q"}])
+
+
+@pytest.mark.asyncio
+async def test_reasoning_token_split_and_starvation_branches(monkeypatch):
+    starved = {
+        "choices": [{"message": {"content": "   "}}],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 50,
+            "completion_tokens_details": {"reasoning_tokens": 50},
+        },
+    }
+    _patch_gateway_transport(monkeypatch, _CapturingTransport(starved))
+    llm_call = make_gateway_llm_call("reasoning/model")
+    assert await llm_call([{"role": "user", "content": "q"}]) == "   "
+
+    normal = {
+        "choices": [{"message": {"content": "answer"}}],
+        "usage": {
+            "prompt_tokens": 10,
+            "completion_tokens": 50,
+            "completion_tokens_details": {"reasoning_tokens": 20},
+        },
+    }
+    _patch_gateway_transport(monkeypatch, _CapturingTransport(normal))
+    assert await llm_call([{"role": "user", "content": "q"}]) == "answer"

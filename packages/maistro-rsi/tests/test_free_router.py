@@ -88,6 +88,30 @@ def test_resolve_rejects_third_party_free_picks(monkeypatch: pytest.MonkeyPatch)
     assert fr.resolve_concrete_free_model() is None
 
 
+def test_resolve_degrades_on_provider_error_and_works_inside_running_loop(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import asyncio
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+
+    async def boom(*a, **k):  # type: ignore[no-untyped-def]
+        raise RuntimeError("gateway error")
+
+    monkeypatch.setattr(fr, "execute_model_chat", boom)
+    assert fr.resolve_concrete_free_model() is None
+
+    async def ok(*a, **k):  # type: ignore[no-untyped-def]
+        return {"model": "openrouter/google/gemini-2.5-flash"}
+
+    monkeypatch.setattr(fr, "execute_model_chat", ok)
+
+    async def _call_from_loop() -> str | None:
+        return fr.resolve_concrete_free_model()
+
+    assert asyncio.run(_call_from_loop()) == "openrouter/google/gemini-2.5-flash"
+
+
 # --- register (litellm admin API) ------------------------------------------------
 
 
