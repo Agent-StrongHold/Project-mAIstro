@@ -80,6 +80,15 @@ their stamp/upload steps ever ran, so the missing `.coverage` upload was this
 same root cause, not the stamp (which writes `evidence.json` beside, never
 consuming, `.coverage`).
 
+The second CI round exposed the other half of the same environment
+difference: in that job the started app carries no
+`app.state.turing_service_registry` at all (which is exactly why `ready()`'s
+`getattr(..., None)` had answered 503), so a strict `monkeypatch.setattr`
+raised AttributeError. The seam writes now use `raising=False` — they create
+the attribute when absent and restore either shape at teardown — and the test
+was verified locally against the forced absent-attribute shape before the
+full-suite rerun.
+
 ## Standing clauses honored
 
 1. No activation consent: the env var is an operator declaration that presumes M5

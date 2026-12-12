@@ -111,11 +111,16 @@ def test_probes_auth_and_reads_served_while_dormant(
     # route. Its 200/503 is decided solely by the readiness predicate
     # (whether a governed Turing service identity is usable), so pin the
     # predicate's input through its own seam — app.state.
-    # turing_service_registry, exactly what ready() reads — instead of
-    # trusting whatever registry state earlier tests or the host
-    # environment left behind. A real registry built through the real
-    # config scopes serves 200; a degenerate one answers 503 with the
-    # readiness payload, never the dormancy refusal.
+    # turing_service_registry, the exact attribute ready() reads via
+    # getattr(..., None) — instead of trusting whatever registry state
+    # earlier tests or the host environment left behind. The attribute
+    # itself may or may not pre-exist on the started app (it does when the
+    # app composed a registry at import; CI has started the app without
+    # one), so the seam writes use raising=False: they create the
+    # attribute when absent and monkeypatch restores either shape. A real
+    # registry built through the real config scopes serves 200; a
+    # degenerate one answers 503 with the readiness payload, never the
+    # dormancy refusal.
     from maistro.auth import ServiceKeyRegistry
 
     from ..config import TURING_SERVICE_NAME, canonical_turing_scopes
@@ -130,14 +135,14 @@ def test_probes_auth_and_reads_served_while_dormant(
             }
         }
     )
-    monkeypatch.setattr(app.state, "turing_service_registry", governed)
+    monkeypatch.setattr(app.state, "turing_service_registry", governed, raising=False)
     ready = client.get("/health/ready")
     assert ready.status_code == 200
     ready_body = ready.json()
     assert ready_body["status"] == "ok"
     assert ready_body["service_identity"] == TURING_SERVICE_NAME
 
-    monkeypatch.setattr(app.state, "turing_service_registry", ServiceKeyRegistry())
+    monkeypatch.setattr(app.state, "turing_service_registry", ServiceKeyRegistry(), raising=False)
     unready = client.get("/health/ready")
     assert unready.status_code == 503
     unready_body = unready.json()
