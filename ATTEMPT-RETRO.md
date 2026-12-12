@@ -1,23 +1,23 @@
+# ATTEMPT RETRO — auto-2824 repair round (2026-12-12)
+
 ## What I tried
-- Read #2824 dispatch context, issue body, ADR/SPEC refs (SPEC-180, ADR-033), bootstrap package layout, consumer imports, and model-egress gate.
-- Mapped consumers of `maistro_bootstrap.builders`: maistro-core builders TUI, maistro-rsi `local_loop`/`contained_validation`/`__main__`/competitors, maistro-evolve example/fixer_genome, and their tests; confirmed install-wizard modules had no builders imports.
-- Added `scripts/check-bootstrap-boundary.py` (AST import scan) that fails on install->loop or loop->install cross-imports.
-- Fixed the one boundary violation: `builders/responses_callable.py` imported `maistro_bootstrap.repo_root.find_maistro_engine_root`; inlined a small local helper (marked #2824/deprecated) so the loop no longer depends on install-wizard modules.
-- Marked all `maistro_bootstrap.builders.*` modules as DEPRECATED/FROZEN (retirement target 2026-06-30, no new consumers) and annotated the bootstrap `builders` extra as deprecated.
-- Updated `packages/maistro-bootstrap/tests/test_responses_callable.py` monkeypatch target to the inlined helper (behavior under test unchanged). Added `docs/testing/inventory-notes/auto-2824-bootstrap-split.md`.
+- Read the prior verify job's check logs (`/home/dev/maistro/jobs/46940c99…/check-4.log`): the only deterministic failure was `scripts/check-suite-inventory.py --suite packages/maistro-bootstrap/tests` → "cannot read `- suite: packages/maistro-bootstrap/tests` as `<suite>: <±count>`" (malformed `inventory-delta:` front matter in `docs/testing/inventory-notes/auto-2824-bootstrap-split.md`).
+- Rewrote the note's front matter to the ledger grammar (`inventory-delta:` + `  packages/maistro-bootstrap/tests: +0`); removed the `scripts:` entry (`scripts` has no collection recipe and would fail `expected_counts()`); corrected false prose (the `builders` extra was deprecated in place, not removed; SPEC-180 marked PARTIAL since the wizard was not relocated; refreshed counts 274 passed/5 skipped).
+- Ran the full battery: `uv run ruff check .` (pass), `uv run ruff format --check .` (7952 files formatted), `uv run pytest packages/maistro-bootstrap/tests -q` (274 passed, 5 skipped), the suite-inventory gate (ok: 279 = expected), `scripts/check-model-egress.py` (OK, 16 callers), `scripts/check-bootstrap-boundary.py` (OK: 12 install, 8 builders, no cross-imports).
+- Negative-validated the boundary gate in /tmp with redirected ROOT/PKG: synthetic INSTALL→LOOP and LOOP→INSTALL imports both produce violations and `main()` exits 1; builders→builders and builders→maistro-core imports correctly allowed.
+- Verified criterion 5 (wizard unchanged): empty diff for all non-builders `maistro_bootstrap` sources vs base 5eb65539; verified freeze: DEPRECATED markers with 2026-06-30 retirement target on all 8 builders modules; `builders` extra kept-with-deprecation so `maistro-core[builders]` consumers resolve.
+- Grepped develop (`origin/develop` = base 5eb65539): no pack-driven lanes / governed one-shot seam exists yet — consumer migration (criterion 3) has no upstream seam to land on.
 
 ## What worked
-- `python3 scripts/check-bootstrap-boundary.py` => `bootstrap boundary OK: 12 install modules, 8 builders modules, no cross-imports.`
-- `uv run pytest packages/maistro-bootstrap/tests -q` => `273 passed, 5 skipped, 1 warning in 25.32s` (SPEC-180/bootstrap suite green).
-- `uv run pytest packages/maistro-bootstrap/tests/test_responses_callable.py -q` => `10 passed, 1 warning`.
-- `uv run ruff check ...` / `uv run ruff format --check ...` on touched files => clean.
+- The suite-inventory ledger gate now passes: `ok: 1 suite(s) match the recorded inventory` (279 collected = baseline 234 + unfolded deltas).
+- The boundary check is proven in both directions (negative harness above), satisfying criterion 1's enforceability.
+- `--show` ledger-only mode parses all 1536 unfolded notes cleanly — my note no longer poisons the whole-gate parse.
 
 ## What didn't
-- Full issue acceptance not met. Consumer migration/deletion not done: maistro-core/rsi/evolve still import `maistro_bootstrap.builders` and need the sibling pack-driven lanes / governed one-shot completion seam (#2824 references "sibling lanes issue"); migrating without that seam would break consumers or fabricate a replacement.
-- Model-egress entries (`maistro_bootstrap.builders.model_selector`, `maistro_bootstrap.builders.responses_callable`) not removed from `quality/model-egress.json` because raw model HTTP still exists in `responses_callable.py` (LiteLLMCallable). Removing entries would be dishonest; schema has no disposition field.
-- Did not create a separate `maistro-builders` package / physically relocate loop out of bootstrap (would require consumer migration + dep/lock updates across packages). Boundary is enforced instead.
+- Criteria 2 (relocation), 3 (consumer migration/no imports), 4 (model-egress entries removed / no raw HTTP in retired path) remain unmet in the branch; `maistro-core/src/maistro/cli/_builders_tui.py:192-202`, `maistro-rsi/src/maistro_rsi/__main__.py:561`, `local_loop.py:815-816`, `maistro-evolve/examples/builders_swebench_live.py:36-38` still import `maistro_bootstrap.builders`, and `builders/responses_callable.py` still does raw gateway HTTP, so its `quality/model-egress.json` entry cannot be truthfully removed (the ratchet fails on a pruned entry whose caller still exists).
+- `check-bootstrap-boundary.py` is not wired into any `.github/workflows/*.yml` job.
 
 ## What might work next
-- Land the sibling pack-driven lanes / governed one-shot completion seam, then migrate `maistro-core` builders TUI, `maistro-rsi` local_loop/contained_validation/__main__/competitors, and `maistro-evolve` example/fixer_genome off `maistro_bootstrap.builders` one consumer at a time with tests.
-- After consumers are migrated, delete `maistro_bootstrap/builders/`, remove the deprecated `builders` extra, and prune the two model-egress entries (or record truthful disposition) with the ratchet-provenance authorization flow.
-- Wire `scripts/check-bootstrap-boundary.py` into CI (and optionally add a "no new imports of maistro_bootstrap.builders outside approved legacy consumers" check) once migration starts.
+- Land the sibling lanes issue (pack-driven lanes + governed one-shot completion seam), then migrate core TUI, rsi local_loop/__main__/contained_validation, evolve example; delete `maistro_bootstrap/builders/`, drop the `builders` extra, prune the two model-egress entries, and remove `sensitive_paths.py`'s builders entries.
+- Wire `scripts/check-bootstrap-boundary.py` into ci.yml next to the other `check-*.py` gates.
+- Perform the wizard relocation into a dedicated package (e.g. `packages/maistro-install`) with SPEC-180 parity tests moved/kept green — that is criterion 2's remaining half.

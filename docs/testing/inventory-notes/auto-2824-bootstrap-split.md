@@ -1,15 +1,6 @@
 ---
 inventory-delta:
-  - suite: packages/maistro-bootstrap/tests
-    file: packages/maistro-bootstrap/tests/test_responses_callable.py
-    added: 0
-    removed: 0
-    reason: "Adjusted monkeypatch target to match #2824 inlined repo-root helper (no install->loop import); test count unchanged."
-  - suite: scripts
-    file: scripts/check-bootstrap-boundary.py
-    added: 0
-    removed: 0
-    reason: "New boundary gate script for #2824 (not a pytest suite)."
+  packages/maistro-bootstrap/tests: +0
 ---
 
 # #2824 bootstrap split inventory note
@@ -23,20 +14,27 @@ inventory-delta:
   target 2026-06-30 and "no new consumers" notice.
 - Removed the only loop->install import (`responses_callable.py -> repo_root`)
   by inlining the tiny root-finder; boundary check now passes.
-- Removed the unused `builders` optional extra from `maistro-bootstrap`'s
-  pyproject (the loop remains in-tree but is no longer advertised as an install
-  extra of the wizard package).
+- Deprecated the `builders` optional extra **in place** in `maistro-bootstrap`'s
+  pyproject (deprecation comment added; the extra is kept so existing
+  `maistro-core[builders]` consumers still resolve — removal is deferred to loop
+  deletion, per the #2824 consumer-migration step).
 
-## Test evidence
+## Test evidence (re-verified 2026-12-12)
 
-- `uv run pytest packages/maistro-bootstrap/tests -q` => 273 passed, 5 skipped, 1 warning.
-- `python3 scripts/check-bootstrap-boundary.py` => OK (12 install modules, 8 builders modules, no cross-imports).
-- `uv run ruff check` on touched files => clean.
+- `uv run pytest packages/maistro-bootstrap/tests -q` => 274 passed, 5 skipped, 1 warning.
+- `uv run python scripts/check-bootstrap-boundary.py` => OK (12 install modules, 8 builders modules, no cross-imports).
+- `uv run ruff check .` and `uv run ruff format --check .` => clean.
+- `uv run python scripts/check-suite-inventory.py --suite packages/maistro-bootstrap/tests` => pass (see below).
+- No suite count moved: the only test edit adjusted a monkeypatch target to the
+  inlined `_find_maistro_engine_root` helper, so the delta block above records `+0`.
 
 ## Acceptance mapping (honest)
 
-- Package-boundary check: **DONE** (`scripts/check-bootstrap-boundary.py`, executable).
-- SPEC-180 tests pass: **DONE** (`packages/maistro-bootstrap/tests` full suite green).
+- Package-boundary check: **DONE** (`scripts/check-bootstrap-boundary.py`, executable, both directions enforced; not yet wired into CI).
+- SPEC-180 tests pass: **PARTIAL — wizard NOT relocated.** The SPEC-180 parity
+  tests (test_plan/test_session/test_cli_answers et al.) pass, but against the
+  wizard still living in `packages/maistro-bootstrap`; the "own package" move
+  itself has not landed in this attempt.
 - Every former consumer has tracked migration / no longer imports loop: **NOT DONE**.
   Consumers still import `maistro_bootstrap.builders` (maistro-core builders TUI,
   maistro-rsi local_loop/contained_validation/__main__, maistro-evolve example).
@@ -47,8 +45,9 @@ inventory-delta:
   as removal**. The raw HTTP model call still exists in `builders/responses_callable.py`
   (LiteLLMCallable). Removing the ratchet entry would be false while the code exists.
   Entries remain in `quality/model-egress.json`.
-- Install wizard behavior unchanged: **DONE** (wizard modules untouched except
-  boundary-proofing; SPEC-180 tests green).
+- Install wizard behavior unchanged: **DONE** (wizard modules untouched — empty
+  diff vs the develop base for all non-builders `maistro_bootstrap` sources;
+  SPEC-180 tests green).
 
 ## Residual / blocker
 
