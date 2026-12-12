@@ -18,6 +18,7 @@ import type {
   ToolStep,
 } from "../lib/chatUi";
 import { useWorkspaces } from "../context/WorkspaceContext";
+import { VoiceLiveControls } from "../components/VoiceLiveControls";
 
 const SOURCE_LABEL: Record<BriefField["source"], string> = {
   user: "you",
@@ -475,7 +476,15 @@ export default function ChatPage() {
   ]);
 
   const sendMessage = useCallback(
-    async (text: string) => {
+    async (
+      text: string,
+      opts?: {
+        /** Voice-mode linkage (#2810): reports the canonical Run id when the
+         * turn commits, or failure when the stream never completes. The
+         * callback fires exactly once per send. */
+        onDone?: (runId?: string, failed?: boolean) => void;
+      },
+    ) => {
       if (
         !text.trim() ||
         streaming ||
@@ -483,12 +492,15 @@ export default function ChatPage() {
         !activeWorkspaceId ||
         !activeId
       ) {
+        opts?.onDone?.(undefined, true);
         return;
       }
       sendInFlightRef.current = true;
       const sessionId = activeId;
       const turnId = generateId();
       const epoch = streamEpochRef.current;
+      // Voice-mode linkage (#2810): onDone fires exactly once per send.
+      const settledRef = { current: false };
       streamAbortRef.current?.abort();
       const abort = new AbortController();
       streamAbortRef.current = abort;
@@ -547,7 +559,6 @@ export default function ChatPage() {
         let buffer = "";
         let gotContent = false;
         let streamed = false; // any content tokens arrived via `delta`
-
         for (;;) {
           const { value, done } = await reader.read();
           if (done) break;
@@ -610,6 +621,10 @@ export default function ChatPage() {
                 status: undefined,
                 content: streamed ? m.content : evt.content || m.content || "",
               }));
+              if (!settledRef.current) {
+                settledRef.current = true;
+                opts?.onDone?.(typeof evt.run_id === "string" ? evt.run_id : undefined, false);
+              }
             }
           }
         }
@@ -653,9 +668,26 @@ export default function ChatPage() {
           setStreaming(false);
           setTimeout(() => textareaRef.current?.focus(), 0);
         }
+        // Voice-mode linkage (#2810): a stream that ended without a `done`
+        // frame (abort, transport error, server failure) is a failed turn.
+        if (!settledRef.current) {
+          settledRef.current = true;
+          opts?.onDone?.(undefined, true);
+        }
       }
     },
     [activeId, streaming, model, sessions, updateSession, activeWorkspaceId],
+  );
+
+  /** The voice mode's only send path (#2810): one finalized audio transcript
+   * joins the same durable session and the same canonical Run admission as
+   * typed text. `onSettled` reports the Run id or failure, which VoiceLive
+   * turns into turn_committed / turn_failed telemetry. */
+  const sendVoiceTranscript = useCallback(
+    (text: string, onSettled: (runId?: string, failed?: boolean) => void) => {
+      void sendMessage(text, { onDone: onSettled });
+    },
+    [sendMessage],
   );
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -920,6 +952,12 @@ export default function ChatPage() {
             <div ref={listEndRef} />
           </div>
           <div className="chat-input-bar">
+            <VoiceLiveControls
+              chatSessionId={activeId}
+              workspaceId={activeWorkspaceId}
+              projectId={null}
+              sendTranscript={sendVoiceTranscript}
+            />
             <textarea
               ref={textareaRef}
               className="chat-textarea"
