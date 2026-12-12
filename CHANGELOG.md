@@ -25,6 +25,25 @@ or placeholder-only section.
 
 ### Added
 
+- **Turing cognitive persistence on the canonical Goal model (#27, slice 1).**
+  The optional Turing extension gains a stateless persistence surface
+  (`maistro_turing.goal_persistence`) over the canonical authorized
+  `ScopedGoalStore`: a Turing-extended root Agent's persistent active goals
+  are canonical `maistro.goals` Goals — Project-parented, append-only
+  revisions, compare-and-set mutations, terminal-only lifecycle moves — so
+  they survive restarts on the deployment's durable Goal store instead of a
+  Turing-owned one. Its temporal self-context
+  (`temporal_self_context`) is reconstructed only from provenance-carrying
+  records (Goal revisions, recorded transitions, episodic memory naming its
+  producing Run per ADR-090226-9c3f) and `verify_temporal_self_context`
+  refuses forged, unprovenanced, stale, or foreign-Workspace summaries
+  (`UnverifiableSelfContextError`). Every call names its principal and agent
+  fail-closed (#858 posture), Workspace isolation rides the canonical
+  WorkspaceAuthorizer (#1150), and no Goal store, reconciler, scheduler, or
+  second agent identity is introduced. The episodic write seam
+  (`TuringMemoryBridge.store_episode`) gains optional producing-Run naming
+  and canonical scope/agent attribution; blank values keep prior behavior.
+
 - **Third-party provider adapter SDK with canonical routing and usage semantics (#961).**
   An out-of-tree provider package implements the `ProviderAdapter` normalization
   protocol over a declarative `ProviderAdapterSpec` and registers through
