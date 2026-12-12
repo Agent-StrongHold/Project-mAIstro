@@ -1102,7 +1102,7 @@ class SqliteEvolveDomainStore:
                 f"""
                 SELECT max(seq) AS head FROM evolve_domain_publications
                 WHERE workspace_id = ? AND effect_kind IN ({placeholders})
-                """,
+                """,  # nosec B608 - interpolation is ?-placeholders only (one per PACK_EFFECT_KINDS member); every value is bound
                 (workspace_id, *PACK_EFFECT_KINDS),
             ).fetchone()
         return int(row["head"]) if row and row["head"] is not None else 0

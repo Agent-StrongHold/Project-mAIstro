@@ -1,66 +1,22 @@
-# Attempt retro — lane L2829 (issue #2829, evidence-gated pack search)
+# Attempt retrospective — #2829 repair round (writer)
 
 ## What I tried
-- Salvaged the prior attempt's uncommitted implementation (pack_search.py + evolution
-  graph/service/store/attention/routes + 2 test files), backed up to `../incoming-2829.patch`.
-- Read issue #2829 + dispatch context; comments contained no contract refinements (only
-  automation progress notes and mis-pasted #552 retros).
-- Verified and repaired one real production bug found in the salvage:
-  `services/evolution.py` `record_pack_approval_decision` imported `EvolveDomainPublication`
-  from `services.pack_search` (no such attribute → ImportError on the
-  `/pack-promotions/{id}/approve|reject` routes); now imports it from
-  `services.evolve_domain_store`. Regression test covers the seam the routes call.
-- Repaired the `TypeError` regression the protocol widening caused in
-  `test_evolution_startup_wiring.py` `_BrokenStore` doubles (gained the `exclude_kinds`
-  kwarg; test semantics unchanged — still asserts the store's own honest failure text).
-- Made the pack-mode availability reason truthful ("pack search domain is not initialized"
-  instead of the tournament wording), mode-gated so tournament messages are unchanged.
-- Closed the local diff-coverage gate failures with meaningful tests: the exactly-once
-  fence loser/race paths, evaluate-node process-loss adoption without re-charging, the
-  pack recovery resolver's fail-closed latches + dispatch, pack store methods on
-  memory/sqlite/PG (PG legs ran against the live `maistro-postgres` compose container),
-  the approve/reject route status-code mappings, the Attention seam, service restore
-  failure/replay-integrity branches, env-derived cycle config, seed materialization and
-  proposal-ref derivation.
-- Updated `docs/adr/ADR-088-maistro-evolve-experimental.md` with the pack-search contract
-  and the retirement path (mode flag, 2027-03-31 retirement date); recorded the suite
-  delta (+68) in `docs/testing/inventory-notes/2829-evidence-gated-pack-search.md`.
-- Validation: `ruff check .` + `ruff format --check .` clean repo-wide; full hive backend
-  suite: 5424 passed / 123 skipped with 2 standalone-green flakes (the documented 30s
-  timeout flake on the charter test and an unrelated hypothesis property test); targeted
-  charter/recovery/replay/store suites 69→251 passed; inventory gate ok (5549);
-  `check-diff-coverage.py --base 5eb65539` ok (90% lines / 80% branches per changed file,
-  PG legs included via the live compose container).
+- Read dispatch-context.json (issue #2829, PR #2841, check-runs at 9f638d5920df) and the prior verify result; confirmed the verifier's MERGE-READY was a fast-path that never ran the failing CI gates.
+- Fixed the 8 failing gates with 3 surgical edits, validating each against CI's exact commands:
+  - `packages/maistro-core/tests/graph/durable_runs/test_pause_reason_wakers.py`: extended the pinned `_EVOLVE_KINDS` frozenset with `evolve.pack.propose/evaluate/promote` — the mechanical check reads `node_type=` args from `evolution_graph.py`, which now builds both the quarantined tournament graphs and the new pack-search graphs (#2829); pack Runs never pause (approvals ride Attention routes, not parked Runs).
+  - `quality/shipped-surface-truth.json`: classified the two new POST `/pack-promotions/{request_id}/approve|reject` routes as `domain-state` with truthful effect_owner (`services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal`).
+  - `packages/hive-conductor/backend/services/evolve_domain_store.py:1102`: `# nosec B608` on the `pack_journal_head` f-string — interpolation is ?-placeholders only (count from the `PACK_EFFECT_KINDS` constant), every value bound; matches the repo's existing pg_store/durable_log convention. First attempt put the comment inside the f-string (would corrupt the SQL); caught it before running anything and moved it outside the string.
+- Ran CI-exact gates locally: `scripts/check-shipped-surface-truth.py`, `tests/test_shipped_surface_truth.py`, `scripts/check-ratchet-provenance.py`, `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (CI's exact argv), bandit with the workflow's exact args, the pause-waker suite, full `packages/maistro-core/tests`, root `tests/` suite, full hive backend suite.
 
 ## What worked
-- Building on the salvage; only the broken approval import, the store-double conformance,
-  the availability wording and coverage gaps needed work.
-- `git diff > ../incoming-2829.patch` first, per the salvage rule; no destructive git ops.
-- Checking reachable production behavior (route → service seam) instead of trusting
-  passing tests: the domain-only approval test bypassed `record_pack_approval_decision`
-  via a local `_decide` helper, hiding the ImportError.
-- The gate's MEASURED_ROOTS + exempt-test design made "write the missing meaningful test"
-  the only acceptable repair; PG coverage locally via the existing `maistro-postgres`
-  compose container (DSN from the container env, port 5433) reproduced CI's producer.
+- Every repair is local-evidence-driven: each failing gate was reproduced locally first, then re-run green after the fix.
+- `packages/maistro-core/tests`: 19422 passed / 1409 skipped (pause-wakers fix). Root gates tree: 7235 passed. Hive backend: 5426 passed. `tests/test_shipped_surface_truth.py`: 45 passed. Vulture: 1196 reviewed identities -> 1196 findings, unclassified 0 — the ledger needs NO amendment; exact-debt-ledger's failure was its `check-shipped-surface-truth.py` step, now green.
+- Bandit on the three CI-scanned trees: 0 Medium+ findings. ruff check + format --check: clean. Suite inventory: all three suites still match the recorded baseline (no test additions).
 
 ## What didn't
-- `uv run python` from `packages/hive-conductor/backend` fails (hatchling editable-build
-  error); use repo-root invocations.
-- `check-suite-inventory.py --update` without `--suite` fails (known ~34 full-tree
-  collection errors without services up); scoped `--suite ... --note ...` works.
-- `check-diff-coverage.py --base <develop>` scores nothing before committing (it diffs
-  `<base>...HEAD`) — run it after each commit.
-- Two full-suite runs hit: `test_evolution_cadence_charter.py::test_valid_charter_admits_a_canonical_run_with_chartered_provenance`
-  (the documented 30s `--timeout=30` flake; passes standalone in ~58s) and
-  `test_vocabulary_property.py::test_keywords_any_word_present_returns_true`
-  (hypothesis flake; passes standalone). Both files are untouched by this diff.
+- The prior verify pass claimed MERGE-READY on 5 deterministic checks only; it missed all 8 CI gate failures. Nothing wrong with the implementation itself — the failures were cross-cutting mechanical gates the branch never ran.
+- The Coverage gate and SAST aggregate failures were pure downstream consequences of producer job failures (pause-wakers, shipped-surface-truth) plus the one real Bandit finding; no separate fix needed beyond the producers.
 
 ## What might work next
-- CI: watch `test`, `coverage (Hive backend)`, `coverage (PostgreSQL)`,
-  `Coverage gate (publish-set floor + diff coverage)`, `integration-scope`
-  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`).
-- Branch is 1 develop commit behind (`5eb65539` Turing route-seam fix); merge origin/develop
-  if the supervisor requires a synced PR base.
-- Residual: pack proposal sources are deterministic proxies (retired eval failures +
-  tournament export) until the pack-contract issue lands richer telemetry plumbing.
-- Residual: the charter-test 30s timeout flake is a pre-existing suite-infra issue.
+- Watch CI on the new commit: `coverage (no services)`, `coverage (PostgreSQL)`, `coverage (root gates tree)`, `test`, `SAST / Bandit`, `exact-debt-ledger`, `Coverage gate (publish-set floor + diff coverage)`, `SAST (bandit + semgrep + gitleaks)` — all eight should flip green; the remaining producer legs were already green.
+- Residual (per prior retros, non-blocking): pack proposal sources remain deterministic proxies (retired eval failures + telemetry refs) until the pack contract issue lands real eval gates; `EVOLVE_SEARCH_MODE` default stays `tournament` until the ADR-088 closeout records the flip.
