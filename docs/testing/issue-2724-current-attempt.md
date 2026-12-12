@@ -1,5 +1,57 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused revalidation at exact head `3fc8146f91` — job `d04b065a00d4444bba474b24506b3286`
+
+**Disposition: BLOCKED on AC4 production certification evidence; no reproduced local defect.**
+Frozen item: issue #2724 only, assigned worktree/branch, starting and tested HEAD
+`3fc8146f91986d145d13b12378127c2e4fa6ae9a`; supplied base `c1ebe17811a90545f90de14710878cd3246d88a4`
+confirmed ancestor and prior tested SHA `d0b8d661331e79c918e5a2a728d11a5f56c0a48b` confirmed ancestor
+of this head with a **docs-only delta** (`git diff --stat d0b8d661..3fc8146f91`: only
+`ATTEMPT-RETRO.md` and this history file). Incoming tree clean; prior commits preserved.
+
+The assigned job directory again contains **no `check-*.log` files** (9th consecutive round): the
+driver's deterministic checks cannot be inspected, so every result below is a fresh in-lane execution,
+not a restatement of earlier claims.
+
+| Command (after `uv run`) | Outcome |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | both exit 0; 8046 files already formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0; base `c1ebe17811a9` → candidate `3fc8146f9198`, 1196 reviewed identities → 1196 findings |
+| `python scripts/check-suite-inventory.py` | exit 0; 21 suites match the recorded inventory, zero redundant files |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0; ADMISSIBLE, landed=9/9 missing=none |
+| `python scripts/check-external-interaction-certification.py` (CI-exact no-arg step) | exit 0; same preflight at this SHA |
+| `python scripts/check-external-interaction-certification.py --gate` | **exit 1, fail-closed** while `exit_ready:false` (full output in `/tmp/2724-gate-full.log`: ADMISSIBLE 9/9, certified=False) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 188 passed, 1 xfailed |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -x -q` | 50 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed (internal HITL regression, AC3) |
+| `mypy --strict packages/maistro-core/src` | exit 0, 919 files, **after** `uv sync --locked --all-extras`. First attempt under the lane's `--extra dev` env failed on `maistro_bootstrap.cli` import-not-found in `packages/maistro-core/src/maistro/cli/_install.py:20` — CI installs `--all-extras`, so this is an environment gap, not a code defect; recorded so future rounds reproduce CI's env before trusting a mypy status |
+| `alembic current` | `077 (head)`, no-op upgrade needed |
+| Required PG core pack: `test_pg_invite_store.py` + `test_pg_external_settlement_replicas.py` + `test_pg_external_human_branch_requirements_2724.py` | **31 passed, zero skipped** |
+| Required PG server pack: `test_external_oidc_door_2724.py` + `test_pg_external_continuation_2724.py` + `test_interaction_invite_store_composition.py` + `test_interactions_gateway_2719.py` | **49 passed, zero skipped** |
+
+Retained PG18 container `maistro-2724-fe241628-pg` restarted and reused (mapped port observed before
+use), stopped after the packs; data preserved, no credentials published. The OIDC provider test
+environment drives the shipped verifier over real RSA/JWKS loopback HTTP — not a verifier double, and
+not deployed Entra/Google UAT. Measurement-method note: a first `--gate` invocation piped through
+`tail` reported exit 0 from the pipe rather than the script; re-measured with output redirection, the
+strict `--gate` exit 1 stands (fail-closed) — a reminder to capture exit codes without pipelines.
+
+### Acceptance disposition (evidenced at `3fc8146f91`)
+
+| Criterion | Fresh executed evidence | Still UNVERIFIED |
+| --- | --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | vectors, real-PG invite/replica/human-branch packs and shipped HTTP continuation pass | deployed whole path (email delivery, scoped UI) and actual process restart; pool reconstruction is not process restart |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | vectors, verifier contract and required-PG HTTP/cancellation packs pass | deployed Entra AND Google verification, scoped UI, policy-required exact-payload signing |
+| AC3: preserve internal HITL | 90 internal HITL tests passed at this SHA | hosted result at the tested SHA |
+| AC4: exact SHA and CI/UAT evidence | exact tested SHA and itemized battery recorded above | exact-SHA hosted CI and deployed whole-path UAT — neither is obtainable from a lane that may not push and has no deployed provider test bed |
+| DOD: merged production path, AC evidence, canonical authority | 9/9 preflight surfaces, canonical forwarding intact, no authority changes | merged certified whole path; no merge or integration approval performed |
+
+Ledger remains `exit_ready: false`, `candidate_sha: null`, `claims: {}` — nothing observed warrants an
+amendment, and the CI-repair vulture-ledger exception is not exercised (the exact scan reports no
+unbanked identities). Remaining blockers are owner-side: pin/publish a candidate SHA, obtain hosted
+CI at that SHA, execute deployed Entra/Google whole-path UAT, and repair the concrete failures those
+runs expose. Progress: checked=1, done=1, skipped=0, errors=0; certification remains blocked.
+
 ## Focused exact-debt and acceptance assessment — job `2fb97172a5404f6481c2ef3581767ec6`
 
 **Disposition: BLOCKED on production certification evidence; no reproduced local defect.**
