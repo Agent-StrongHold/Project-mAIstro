@@ -6,11 +6,21 @@ name: Cross-product parity (strict)
 # MAISTRO_PARITY_STRICT=1 turns every remaining blocker into a failure
 # instead, per #459's two-mode evidence rule.
 #
-# It is expected to fail today on the CONDUCTOR_INSPECTION blocker (#1036)
-# and is deliberately its own workflow rather than a job in ci.yml: a job
-# gated `if: github.event_name == 'workflow_dispatch'` inside a workflow
-# that also has a `pull_request:` trigger is still reachable from a PR by
-# `scripts/check-required-checks.py`'s generator (it does not parse job-level
+# The #1036 CONDUCTOR_INSPECTION blocker this workflow once predicted failure
+# on is satisfied: routes/dag_runs.py resolves canonical Run evidence through
+# the run_store seam. The expected failure today is the golden-real-observation
+# scenario: the manifest requires a recorded product observation for every
+# product, and only the Builders half is recorded so far (#459) -- the
+# conductor, evolve, and schedules observations remain, and the strict run
+# stays red until they land. #459's 2026-10-03 clarification requires JUnit
+# emission for exactly this reason: the run's evidence must be consumable
+# per-scenario, not just a pass/fail boolean, so the JUnit report is written
+# and uploaded even when the run fails (if: always()).
+#
+# The strict invocation is deliberately its own workflow rather than a job in
+# ci.yml: a job gated `if: github.event_name == 'workflow_dispatch'` inside a
+# workflow that also has a `pull_request:` trigger is still reachable from a PR
+# by `scripts/check-required-checks.py`'s generator (it does not parse job-level
 # `if:` conditions), so it would be mislabeled "every PR" in
 # docs/ci/REQUIRED-CHECKS.md despite never running there. A workflow with
 # only `workflow_dispatch:` has no PR trigger for that generator to find, so
@@ -34,8 +44,18 @@ jobs:
       - uses: ./.github/actions/setup-uv
       - run: uv sync --locked --extra dev
       - name: Cross-product spine parity suite (#459, M1 closeout / strict mode)
-        run: uv run pytest tests/cross_product_parity -v --tb=short
+        run: |
+          mkdir -p parity
+          uv run pytest tests/cross_product_parity -v --tb=short \
+            --junitxml=parity/cross-product-parity-strict.xml
         env:
           REQUIRE_AUTH: "false"
           MAISTRO_DRY_RUN: "1"
           MAISTRO_PARITY_STRICT: "1"
+      - name: Upload strict parity JUnit evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: cross-product-parity-strict-results
+          retention-days: 30
+          path: parity/cross-product-parity-strict.xml
