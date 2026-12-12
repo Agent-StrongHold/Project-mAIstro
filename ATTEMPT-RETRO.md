@@ -1,28 +1,27 @@
+# ATTEMPT-RETRO — issue #2724 lane (auto-2724-2724-certify-external-interaction-production), develop-sync verification round
+
 ## What I tried
-- Preserved the clean branch at `2f555c98d84909b8196d78ba94b88aec98ccdef3`; read history, dispatch snapshot, prior result and retrospective before editing. Processed only issue #2724.
-- Read repository instructions, accepted Graph/runtime ADRs and the proposed asynchronous-interaction ADR; inspected shipped OIDC composition, canonical forwarding and adjacent tests.
-- Ran exact CI vulture scan, promotion-surface gate, full-tree ruff check/format check, suite inventory, certification preflight and strict certification gate.
-- Ran focused core OIDC/principal/forwarding tests, server gateway/composition tests, certification/vectors tests and internal HITL regression.
-- Restarted the prior lane's stopped PG18 container `maistro-2724-fe241628-pg`, resolved its port, confirmed alembic 077, ran upgrade head and mandatory-PG tests; stopped it afterward without deleting data.
-- Added `docs/testing/issue-2724-validation-2f555c98d8.md`; no source/tests/quality-ledger changes because no current repairable defect reproduced. No test addition means no inventory delta.
+- Snapshot first: starting head `b3112c71be`, supplied develop base `c1ebe17811`; found `origin/develop` had advanced exactly 1 commit (#2804, RSI activation/containment contract) — the named base — so merged it (`6af71460e7`). Sole conflict: shared root `ATTEMPT-RETRO.md`; resolved to the lane's own retro per prior-round precedent (both blobs preserved in history at `b3112c71be`/`c1ebe17811`).
+- Verified ledger integrity post-merge: `git diff --numstat origin/develop -- quality/` → `24 0 durable-table-retention.json` (nothing lost).
+- Ran the full battery at `6af71460e7`: ruff check/format, check-promotion-surface.py (RSI boundary repair holds), CI-exact vulture 1196→1196, check-suite-inventory.py (21 suites/41339 nodes), check-merge-markers.py, AGENTS.md mypy battery (1039 files clean), certification preflight + strict gate.
+- Ran focused packs: core OIDC/principal/canonical 50; server composition/gateway 39; certification+vectors 188/1x; `-k hitl` 90; develop's new `test_rsi_activation_contract.py` 29 (merge insurance).
+- Real-PG18: restarted prior lane's stopped container `maistro-2724-fe241628-pg` (port 55550, creds from container env), `alembic current` = `077 (head)`, ran mandatory-leg packs with `MAISTRO_REQUIRE_PG_LEGS=1` (31 core + 10 server, zero skips), stopped container, data retained.
+- Wrote `docs/testing/issue-2724-validation-6af71460e7.md`, prepended this round to `docs/testing/issue-2724-current-attempt.md`, no product/test/ledger edits beyond the merge.
 
 ## What worked
-- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`: 1196 reviewed identities / 1196 findings, `unclassified: 0`, exit 0; ledger amendment unjustified.
-- `uv run python scripts/check-promotion-surface.py`: `promotion surface: ok`; prior OIDC settings-boundary repair holds.
-- `uv run ruff check .` and `uv run ruff format --check .`: exit 0, 8037 files formatted. Historical `C901 lifespan` error in supplied prior check log does not reproduce.
-- `uv run python scripts/check-suite-inventory.py`: 21 suites / 41291 unique nodes, exit 0.
-- Focused core tests: 50 passed; server gateway/composition: 39 passed; mandatory real-PG pack: 31 core + 10 server passed, zero skips.
-- Certification/vectors: 188 passed, 1 strict expected failure for in-memory reference reconstruction (not certification evidence); hive-conductor `-k hitl`: 90 passed, zero skips.
-- Total executed: 408 passed, 1 xfailed. Certification preflight exit 0: `ADMISSIBLE`, 9/9 landed surfaces at the exact starting SHA.
+- Develop sync clean except ATTEMPT-RETRO.md; no quality-ledger row lost; inventory consistent (develop's 48 new RSI nodes carry their own note).
+- All gates green at merged head: promotion surface ok (OIDC-settings repair `2f555c98d8` survives develop's `maistro_rsi` changes), vulture `unclassified: 0` (ledger-amendment exception NOT triggered), mypy "Success: no issues found in 1039 source files".
+- Certification preflight exit 0: `ADMISSIBLE`, landed=9/9, missing=none, at `6af71460e7203c3ac3eb079f4a1a30c40ffae7a2`.
+- Real-PG mandatory legs: 31+10 passed, zero skipped — restart reconstruction, one-use race, revocation, settlement replicas, both human-branch progress parameters, HTTP continuation, shipped-verify OIDC door over real loopback JWKS.
+- DSN pitfall documented: `MAISTRO_TEST_PG_DSN` feeds raw asyncpg → must be plain `postgresql://`; `+asyncpg` form errored with `invalid DSN: scheme ... got 'postgresql+asyncpg'` (environment misuse, not a defect).
 
 ## What didn't
-- `uv run python scripts/check-external-interaction-certification.py --gate`: exit 1, `ADMISSIBLE (admissible=True, certified=False)`; ledger honestly retains `exit_ready: false`, `candidate_sha: null`, `claims: {}`.
-- Current supplied job directory has no `check-*.log`: "not found; skipped". No driver pass inferred.
-- Local ASGI/pool-reconstruction/loopback-JWKS tests cannot prove deployed email delivery, Entra AND Google browser UAT, scoped UI, policy-required signing, full process restart, or hosted CI at this candidate. These are environment/evidence blockers, not vulture debt.
-- Earlier no-artifact/provider-quota failures and repeated local passes do not remove those owner-side prerequisites; broad speculative code or ledger edits would not help.
+- Strict gate: `uv run python scripts/check-external-interaction-certification.py --gate` → exit 1, `#2724 ADMISSIBLE at 6af71460e7…: landed=9/9 missing=none` — fail-closed by design while ledger retains `exit_ready: false`, `candidate_sha: null`. AC4 (hosted CI at pinned candidate + deployed Entra/Google UAT: email, scoped UI, exact-payload signing, graph continuation) is owner-side and unclaimable by a no-push lane.
+- This round's job directory (`48cfe7cf…`) again has **no `check-*.log` files** — driver evidence missing for the 6th consecutive round; all validation was executed in-lane.
+- 5 prior no-artifact cycles: their cause was not the approach but repeated provider quota death before commit; this round committed early and incrementally to break that pattern.
 
 ## What might work next
-- Authorized release operator: obtain hosted CI at a pinned candidate and deployed whole-path Entra AND Google UAT, including email, scoped UI, policy-required exact-payload signing, graph continuation and adversarial/restart/cancellation cases.
-- Repair actual observed failures; publish exact SHA/evidence. Only then record authentic certification claims and require `--gate` to pass. Do not flip the ledger merely to pass CI.
-- Retain existing URL-token carriage and undecided invite-retention risks for owner assessment; no claim of resolution here.
-- Progress: checked=1, done=1 focused assessment, skipped=0 issues, errors=0 reproduced repairable defects; next=owner-hosted CI/UAT. Verdict BLOCKED; no push/merge/GitHub mutations.
+- Authorized release operator: pin a candidate, obtain hosted CI at that exact SHA and deployed whole-path Entra AND Google UAT (delivered email, scoped UI, policy-required exact-payload signing, graph continuation, adversarial/restart/cancellation cases); repair only failures observed there; then set `exit_ready`/`candidate_sha` with authentic evidence — the gate verifies the claim against the tree.
+- Drivers: actually emit `check-*.log` into the job directory; six rounds of "no driver pass inferred" is a recurring dispatch defect, not a code one.
+- If a future develop sync recurs, expect the same ATTEMPT-RETRO.md cross-lane conflict; resolve to the lane's own retro as done here.
+- Progress: checked=1, done=1 (sync + full revalidation), skipped=0, errors=0 repairable defects; next=owner-hosted CI/UAT. Verdict BLOCKED; no push/merge/GitHub mutations performed.

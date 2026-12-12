@@ -1,5 +1,58 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Develop-sync verification round — job `48cfe7cf13aa47119b413b2c3d866853` (merged head `6af71460e7203c3ac3eb079f4a1a30c40ffae7a2`)
+
+**Disposition: BLOCKED on AC4 evidence only; every locally executable probe re-proven green after the develop sync.** Starting SHA
+`b3112c71bed736df2a623f8729305267290ac598`; supplied develop base
+`c1ebe17811a90545f90de14710878cd3246d88a4` had moved one commit ahead of the
+branch (`git rev-list --count origin/develop ^HEAD` = 1), so this round merged
+`origin/develop` (#2804, RSI activation/containment contract) into the branch —
+merge commit `6af71460e7`; the sole conflict was the shared root
+`ATTEMPT-RETRO.md` (resolved to the lane's own retro per precedent; both
+sides' blobs remain in history at `b3112c71be`/`c1ebe17811`). The job directory
+again contained **no `check-*.log` files** — driver evidence missing, not
+passing; everything below was executed in-lane at the exact recorded SHAs.
+
+- Post-merge ledger integrity: `git diff --numstat origin/develop -- quality/`
+→ `24 0 quality/durable-table-retention.json` — this lane's 24 banked rows
+retained, none lost; #2804 touches no `quality/` file.
+- Static gates at `6af71460e7`: `ruff check .` pass; `ruff format --check .`
+8041 files; `check-promotion-surface.py` ok — the OIDC-settings promotion-boundary
+repair (`2f555c98d8`) survives develop's `maistro_rsi` changes; CI-exact vulture
+1196 → 1196 (`unclassified: 0`, base `c1ebe17811a9` / candidate `6af71460e720`) —
+no unbanked identity, so the CI-repair ledger-amendment exception is NOT
+triggered; `check-suite-inventory.py` 21 suites / 41339 nodes (develop's 48 new
+RSI nodes arrive with their own inventory note); `check-merge-markers.py` ok;
+mypy battery success in 1039 files.
+- Certification: preflight exit 0, `ADMISSIBLE`, surfaces landed=9/partial=0/
+absent=0 at the merged SHA; strict `--gate` **exit 1** — `#2724 ADMISSIBLE at
+6af71460e7203c3ac3eb079f4a1a30c40ffae7a2: landed=9/9 missing=none` — fail-closed
+because the ledger honestly retains `exit_ready: false`, `candidate_sha: null`.
+AC4 (hosted CI at a pinned candidate + deployed Entra/Google UAT) remains the
+only unmet criterion and stays owner-side.
+- Focused tests at the merged head: core OIDC/principal/canonical 50 passed;
+server composition/gateway 39 passed; certification+vectors 188 passed /
+1 strict xfail (in-memory reference-store reconstruction, not the shipped path);
+hive-conductor `-k hitl` 90 passed; develop's new
+`test_rsi_activation_contract.py` 29 passed (merge insurance).
+- Real PG18 (reused prior lane's stopped container `maistro-2724-fe241628-pg`,
+started on `127.0.0.1:55550`, credentials read from the container env, no data
+discarded; `alembic current` = `077 (head)`, upgrade head no-op): with
+`MAISTRO_REQUIRE_PG_LEGS=1`, core pack (invite store, settlement replicas,
+human-branch requirements both parameters) 31 passed / **0 skipped**; server
+pack (HTTP continuation + shipped-verify OIDC door over real loopback JWKS) 10
+passed / **0 skipped**; container stopped afterward, data retained.
+- DSN note recorded for future rounds in
+`docs/testing/issue-2724-validation-6af71460e7.md`: `MAISTRO_TEST_PG_DSN` goes
+to raw asyncpg and must be plain `postgresql://`; the `+asyncpg` form only for
+`MAISTRO_TEST_DATABASE_URL`/`DATABASE_URL`. The resulting
+`ClientConfigurationError: invalid DSN: scheme ... got 'postgresql+asyncpg'` is
+an environment misuse, not a product defect.
+- No product/test/ledger/grant edits beyond the merge; no GitHub mutation.
+Ledger untouched (convention: measurement history lives here, waiting_on notes
+unchanged because no blocker changed state). Focused total: 437 passed /
+1 xfailed / 0 failed / 0 skipped.
+
 ## Exact-debt repair assessment — job `fe24162875b242f9872ad2819be34f27`
 
 **Disposition: BLOCKED on production certification evidence, not a reproduced
