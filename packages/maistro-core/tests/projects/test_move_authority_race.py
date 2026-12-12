@@ -98,9 +98,7 @@ async def durable_spine(request, tmp_path) -> AsyncIterator[tuple[Any, Any]]:
         await pool.close()
 
 
-async def _two_owner_workspace(
-    projects: Any, workspaces: Any
-) -> tuple[str, str, str, str, str]:
+async def _two_owner_workspace(projects: Any, workspaces: Any) -> tuple[str, str, str, str, str]:
     """One Workspace with two owners, a Root, and two movable children.
 
     Two owners so the revocation below is a legal membership removal through
@@ -144,16 +142,12 @@ async def test_a_revoked_admin_cannot_complete_a_move(durable_spine) -> None:
         authorized = await original(project_id, principal_id)
         if not revoked and principal_id == owner and project_id == second_id:
             revoked.append(True)
-            await workspaces.remove_membership(
-                workspace_id, user_id=owner, principal_id=peer
-            )
+            await workspaces.remove_membership(workspace_id, user_id=owner, principal_id=peer)
         return authorized
 
     projects._authorize_administer = authorize_then_revoke  # type: ignore[method-assign]
     with pytest.raises(ProjectScopeDenied):
-        await projects.move_project(
-            second_id, parent_project_id=first_id, principal_id=owner
-        )
+        await projects.move_project(second_id, parent_project_id=first_id, principal_id=owner)
 
     assert revoked == [True], "the revocation never happened, so the test proves nothing"
     # The refused move left the tree where it was: Second still hangs off the
@@ -170,9 +164,7 @@ async def test_an_admin_with_intact_authority_still_moves(durable_spine) -> None
         projects, _workspaces
     )
 
-    moved = await projects.move_project(
-        second_id, parent_project_id=first_id, principal_id=_owner
-    )
+    moved = await projects.move_project(second_id, parent_project_id=first_id, principal_id=_owner)
 
     assert moved.parent_project_id == first_id
     reread = await projects.get(second_id)
