@@ -607,24 +607,35 @@ class CanvasCanonicalExecution:
                     timeout_s=timeout_s,
                 )
             if captured:
-                # The executor captured output, but local evidence is not the
-                # fence (#735): an Attempt reclaimed (or fenced) while the
-                # provider call was in flight settles CANCELLED, and that
-                # persisted record outranks the late output. Projecting it
-                # here would return stale provider work as the stage result
-                # -- or, for an empty hero list, complete the Run.
-                if attempt.status is not AttemptStatus.COMPLETED:
-                    raise RunIntegrityError(
-                        f"Canvas stage {stage!r} captured output but its Attempt is "
-                        f"{attempt.status.value!r}; persisted evidence refuses "
-                        "the late projection"
-                    )
-                return await self._project_stage_result(run_id, stage, captured[0])
+                return await self._project_late_captured_output(run_id, stage, attempt, captured)
             if attempt.status is AttemptStatus.COMPLETED:
                 return await self._project_stage_result(run_id, stage, cast(T, attempt.result))
             raise RunIntegrityError(
                 f"Canvas stage {stage!r} returned without a completed Attempt result"
             )
+
+    async def _project_late_captured_output(
+        self,
+        run_id: str,
+        stage: str,
+        attempt: Attempt,
+        captured: list[T],
+    ) -> T:
+        """Project the executor's captured output only behind a COMPLETED Attempt.
+
+        Captured output is local evidence, not the fence (#735): an Attempt
+        reclaimed (or fenced) while the provider call was in flight settles
+        CANCELLED, and that persisted record outranks the late output.
+        Projecting it would return stale provider work as the stage result --
+        or, for an empty hero list, complete the Run.
+        """
+        if attempt.status is not AttemptStatus.COMPLETED:
+            raise RunIntegrityError(
+                f"Canvas stage {stage!r} captured output but its Attempt is "
+                f"{attempt.status.value!r}; persisted evidence refuses "
+                "the late projection"
+            )
+        return await self._project_stage_result(run_id, stage, captured[0])
 
     async def cancel(self, run_id: str) -> None:
         """Cancel live physical work and terminalize observed logical work."""
