@@ -1,24 +1,65 @@
-# ATTEMPT-RETRO — lane L878, epic decomposition for #878 (develop-sync repair round)
+# ATTEMPT-RETRO — epic #27 slice 1 lane (turing-canonical-goal-persistence), merge-queue repair round
 
 ## What I tried
-- Found the worktree mid-merge (MERGE_HEAD = declared develop base `28e0b3ed4f`, the lane's assigned base) with the recurring `ATTEMPT-RETRO.md` both-modified conflict (HEAD = my L878 retro, incoming = sibling lane L20's retro, merge base = old tip `321354779f` = lane L27's retro); resolved to my lane's retro per the established per-lane pattern and committed (`eae4ff3731`).
-- `origin/develop` advanced again mid-round (lane L552, PR #2800); merged the new tip `f53fbc9612`, resolving the same root-filename retro conflict to my side, and committed (`34f9467e88`).
-- Proved `git merge-base --is-ancestor origin/develop HEAD` → develop tip is an ancestor; PR #2763's CONFLICTING status is resolved.
-- Verified the net branch diff vs `origin/develop` is exactly `docs/planning/epic-878-slices.md`, `docs/planning/epic-878-slices.json`, `ATTEMPT-RETRO.md`; `git diff origin/develop HEAD -- packages/ scripts/ .github/ pyproject.toml uv.lock alembic/ docs/adr/` is empty (0 lines — no product code).
-- Re-validated `docs/planning/epic-878-slices.json`: 6 items (3–10 allowed), exact `{"slug","title","p"}` keys, unique kebab-case slugs, priorities P1/P1/P2/P2/P2/P3; all 6 slugs present in the MD; MD has Scope + Acceptance criteria per slice and a dependency graph (S1 → S2–S5 parallel → S6).
-- Spot-checked the MD's evidence at the merged head: `docs/research/README.md` disposition table + 8-element contract (README:63), GRADUATE rows #882/#893, INCUBATE rows (#881/#894/#896/#914/#916/#928/#929), `packages/maistro-rsi/tests/test_m8*_research.py`, `formal/`, and `docs/planning/epic-908-slices.md` (Slice 5 reference) all exist; issue #878 title matches the dispatch capture verbatim.
-- Ran CI gates: `uv run ruff check .` (passed), `uv run ruff format --check .` (7937 files clean), `scripts/check-doc-links.py` (0 broken), `scripts/check-backlog-consistency.py` (OK, 167 items), `scripts/check-adr-index.py` (OK), `scripts/verify-monorepo-layout.sh` (ok).
+- Resolved the preserved develop-sync block in place: the worktree was mid-merge
+  (MERGE_HEAD = `7375160644a6`); only conflict was the shared root
+  `ATTEMPT-RETRO.md` (ours = this lane's retro, theirs = lane L878's). Restored
+  the ours-side blob from the index (`git cat-file blob`, after a `2:` vs `:2:`
+  redirect mistake briefly emptied the worktree file — index/HEAD were intact)
+  and committed the merge (`def3c211af`). `git merge-base --is-ancestor
+  origin/develop HEAD` → exit 0. No destructive git commands; no `--abort`.
+- Verified the merged diff vs `origin/develop` adds only
+  `docs/planning/epic-878-slices.{json,md}` (develop side) on top of this
+  branch's slice-1 change — zero product-code delta from the merge.
+- Re-ran the full battery at the merged head: `uv sync --locked --extra dev`;
+  ruff check + format (7940 files clean); `pytest packages/maistro-turing -q`
+  402 passed (goal-persistence file 19, #859 regressions
+  test_state_scoping/test_scope_isolation/test_state 45); CI-exact 10-package
+  mypy battery — no issues in 1213 files; vulture CI-exact
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196 → 1196;
+  radon ledger 124 → 124; reachability 75 unreachable unchanged;
+  `check-suite-inventory.py --suite packages/maistro-turing/tests` matches 264;
+  merge-markers, cross-package-imports, backlog consistency all ok.
+- Read `goal_persistence.py` (730 lines) against the slice-plan acceptance
+  criteria: canonical `maistro.goals.ScopedGoalStore` composition with
+  fail-closed `_require_seam`/identity checks; capability-gated
+  `ensure_cognitive_persistence_enabled`; `temporal_self_context` derives from
+  Goal revisions/recorded transitions + provenance-carrying episodes
+  partitioned by the Workspace's canonical Project tree (bounded BFS,
+  `MAX_WORKSPACE_PROJECTS=32`); `verify_temporal_self_context` re-derives with
+  windows ≥ candidate's and refuses forged/omitted/diverged via multiset diff.
+- Independently re-proved the salvage-round regression pin in a throwaway
+  worktree at `a787e1fd13` (old source + current test):
+  `test_self_context_of_one_workspace_is_invisible_to_another` fails there with
+  exactly `TypeError: temporal_self_context() got an unexpected keyword
+  argument 'projects'`; throwaway removed afterwards.
+- Appended this round's evidence to
+  `docs/testing/inventory-notes/27-turing-canonical-goal-persistence.md`.
 
 ## What worked
-- Two develop-sync merges committed cleanly; the only conflict in both was the shared root `ATTEMPT-RETRO.md` (every decomposition lane ships one) — resolved to my lane's version each time; sibling retros remain in develop history, nothing discarded.
-- The two planning docs survived every develop sync untouched and remain contract-valid; no edits to them were needed this round.
-- All six CI gates reproduced green at the synced head with zero product-code delta.
+- The merge resolution unblocked the develop-sync block with the branch's only
+  real content intact; develop adds nothing that touches this slice.
+- Every deterministic gate is green at the exact merged head — nothing was
+  being masked by the conflict state.
+- The two-Workspace isolation test is decisive: one principal in two
+  Workspaces on one episodic store, partitioned by Project tree, with the
+  cross-partition forgery refused; and it demonstrably fails on the pre-salvage
+  source, so it pins the regression it names.
 
 ## What didn't
-- Nothing failed this round. Prior attempts died on provider quota/429 errors, not code. Recurring noise: develop tip keeps moving during the run (2 new lane commits landed mid-round), each re-conflicting only on `ATTEMPT-RETRO.md`.
+- No `check-*.log` files in this round's job directory either (the prior job's
+  result.json shows its 5 deterministic checks all passed at `32ddc8fae8`, then
+  the agent died on a gemini provider error) — validation was executed
+  manually, as in the last three rounds.
+- `integration-scope` on the merge queue is `in_progress`, not failed: per
+  `.github/workflows/integration-scope.yml` it is an evidence aggregator that
+  waits on required producers (docker-build et al.) and has repeatedly failed
+  on runner starvation, not code. Not locally repairable; consensus is to
+  re-run at the queue's exact head.
 
 ## What might work next
-- Supervisor validates `docs/planning/epic-878-slices.json` (6 slices, contract-valid) and seeds them into the backlog; owner reviews the MD.
-- Slice 1 (`m8-research-contract-compliance-audit`) is the keystone — later slices' terminal-disposition evidence depends on the 8-point contract audit.
-- M8-I (#908) already has its own slice plan (`docs/planning/epic-908-slices.md`); keep it consistent with slice 5 during execution.
-- Expect one more `ATTEMPT-RETRO.md` conflict per future develop sync; resolve to the active lane's retro each time.
+- Re-enqueue: this head is develop-synced and battery-green; the only open CI
+  item is the integration-scope aggregator's own evidence window.
+- Slice 2 (`turing-canonical-event-sensing`) per `docs/planning/epic-27-slices.md`.
+- If a future round must touch `ATTEMPT-RETRO.md` across lanes again, expect
+  the same both-modified conflict — resolve to the lane's own retro.
