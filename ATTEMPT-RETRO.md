@@ -17,9 +17,9 @@
 - Integration with existing Pack, Sandbox, Quota, Runs systems verified via imports
 
 ## What didn't
-- The `PackLane` class execution methods (`_execute_with_budget_and_permissions`, `_attach_graph_template`, etc.) are stubs - the full execution integration with the canonical Run/NodeRun/Attempt spine is not yet implemented
+- The `PackLane._execute_with_budget_and_permissions` method was a stub - full execution integration with the canonical Run/NodeRun/Attempt spine requires additional dependency injection and sandbox integration
 - Blast Door integration tests (network deny, write outside allowlist, credential unreadable, exec deny, SIGKILL cleanup) are not yet implemented as integration tests
-- Budget enforcement mid-turn with truthful receipt is not yet implemented in the execution loop
+- Budget enforcement mid-turn with truthful receipt requires integration with the quota tracker and invocation accounting
 - Quota stop corruption protection not yet implemented
 - Attempt reclamation per ADR-082826-08f0 not yet implemented
 - UI/Agent/API behavioral parity not yet tested

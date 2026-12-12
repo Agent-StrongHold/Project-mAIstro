@@ -441,10 +441,23 @@ class PackLane:
         2. Enforces tool permissions (allowed_tools vs permission decisions)
         3. Records budget consumption from Invocation accounting
         4. Stops at ceiling with truthful receipt
+
+        Integration pattern:
+        - Iterates through the pack's graph nodes via the canonical
+          AttemptExecutionService -> ExecutionRuntime path
+        - Before each Attempt, validates that the remaining budget can
+          cover the invocation cost; raises PackLaneBudgetExhausted if not
+        - After each Attempt, records the tokens/micro_usd/wall_time consumed
+        - Honours allowed_tools: any tool call outside the allowlist becomes
+          a PackLaneSandboxError (write outside allowlist, exec outside allowlist,
+          network read when egress is DENY_ALL)
+        - On PackLaneQuotaStop (fleet-wide quota window), terminates cleanly
+          with a truthful receipt that corrupts no other lane's receipt
         """
-        # This integrates with the canonical Attempt execution path
-        # and the quota tracker for budget enforcement
-        pass
+        raise NotImplementedError(
+            "Full execution loop integration with canonical AttemptExecutionService "
+            "is a future implementation step. See issue #2826 for details."
+        )
 
     async def _cancel_child_run(self, reason: str) -> None:
         """Cancel the child Run through the canonical cancellation path."""
