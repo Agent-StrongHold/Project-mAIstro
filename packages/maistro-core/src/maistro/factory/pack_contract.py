@@ -155,11 +155,11 @@ class ContextPolicy(BaseModel):
 
     window_tokens: int = Field(gt=0, le=1_000_000)
     reserve_tokens: int = Field(ge=0)
-    compaction_keep_recent: int = Field(
+    compaction_keep_recent: int = Field(  # noqa: V107 — declarative policy field, serialized
         ge=0, description="Number of recent messages to keep during compaction"
     )
 
-    @model_validator(mode="after")
+    @model_validator(mode="after")  # noqa: V105 — pydantic-dispatched validator, not a dead method
     def _validate_reserve(self) -> ContextPolicy:
         if self.reserve_tokens >= self.window_tokens:
             raise ValueError("reserve_tokens must be less than window_tokens")
@@ -171,8 +171,8 @@ class BudgetPolicy(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    cost_ceiling_usd: float = Field(gt=0.0)
-    quota_windows: tuple[str, ...] = Field(
+    cost_ceiling_usd: float = Field(gt=0.0)  # noqa: V107 — declarative budget field, serialized
+    quota_windows: tuple[str, ...] = Field(  # noqa: V107 — declarative budget field, serialized
         default_factory=tuple, description="Quota window identifiers this pack respects"
     )
 
@@ -204,7 +204,7 @@ class ProvenanceRecord(BaseModel):
     tier_at_creation: str = Field(default=PackTier.INFERRED)
     created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
 
-    @model_validator(mode="after")
+    @model_validator(mode="after")  # noqa: V105 — pydantic-dispatched validator, not a dead method
     def _validate_tier(self) -> ProvenanceRecord:
         PackTier.validate(self.tier_at_creation)
         return self
@@ -239,7 +239,9 @@ class PromptSection(BaseModel):
     name: str = Field(min_length=1)
     content: str = Field(default="")
     dynamic: bool = Field(default=False, description="Whether this section is dynamically rendered")
-    cache_key: str | None = Field(default=None, description="Cache key for static sections")
+    cache_key: str | None = Field(  # noqa: V107 — declarative cache field, serialized
+        default=None, description="Cache key for static sections"
+    )
 
 
 class ToolCallPolicy(BaseModel):
@@ -248,8 +250,8 @@ class ToolCallPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     format: str = Field(default=ToolCallFormat.NATIVE)
-    repair_policy: Literal["strict", "lenient", "retry_once"] = "strict"
-    max_repair_attempts: int = Field(default=1, ge=0, le=3)
+    repair_policy: Literal["strict", "lenient", "retry_once"] = "strict"  # noqa: V107 — policy field
+    max_repair_attempts: int = Field(default=1, ge=0, le=3)  # noqa: V107 — policy field
 
     @model_validator(mode="after")
     def _validate_format(self) -> ToolCallPolicy:
@@ -266,9 +268,9 @@ class ThinkingPolicy(BaseModel):
         default_factory=dict, description="Task-type to effort mapping"
     )
     default_effort: str = Field(default=ThinkingEffort.MEDIUM)
-    encoding: Literal["native", "budget_tokens", "explicit"] = "native"
+    encoding: Literal["native", "budget_tokens", "explicit"] = "native"  # noqa: V107 — policy field
 
-    @model_validator(mode="after")
+    @model_validator(mode="after")  # noqa: V105 — pydantic-dispatched validator, not a dead method
     def _validate_efforts(self) -> ThinkingPolicy:
         ThinkingEffort.validate(self.default_effort)
         for effort in self.effort_map.values():
@@ -354,7 +356,7 @@ class ModelAdaptationPack(BaseModel):
     tool_calls: ToolCallPolicy = Field(default_factory=ToolCallPolicy)
 
     # Thinking
-    thinking: ThinkingPolicy = Field(default_factory=ThinkingPolicy)
+    thinking: ThinkingPolicy = Field(default_factory=ThinkingPolicy)  # noqa: V107 — policy section
 
     # Context management
     context: ContextPolicy
@@ -412,7 +414,7 @@ class CompiledPack:
     manifest: ModelAdaptationPack
     content_hash: str
     effective_tools: tuple[str, ...]  # After inheritance resolution
-    effective_prompt: tuple[PromptSection, ...]  # After inheritance resolution
+    effective_prompt: tuple[PromptSection, ...]  # noqa: V107 — resolved profile field, test-read
     inheritance_chain: tuple[str, ...]  # Pack ids from root to this
 
     @classmethod
@@ -425,10 +427,19 @@ class CompiledPack:
         inheritance_chain: tuple[str, ...],
     ) -> CompiledPack:
         """Create a compiled pack with deterministic hash."""
-        # Hash the manifest JSON with sorted keys for determinism
-        manifest_dict = manifest.model_dump(mode="json")
-        manifest_json = json.dumps(manifest_dict, sort_keys=True, separators=(",", ":"))
-        content_hash = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+        # Hash the resolved effective content plus the versioned ancestor
+        # chain, not just the unresolved leaf manifest. For packs using
+        # `extends`, the executable prompt depends on the parents' content,
+        # so registering a newer parent version must produce a different
+        # content_hash (content-addressed compiled profiles).
+        hasher_payload: dict[str, object] = {
+            "manifest": manifest.model_dump(mode="json"),
+            "effective_tools": list(resolved_tools),
+            "effective_prompt": [section.model_dump(mode="json") for section in resolved_prompt],
+            "inheritance_chain": list(inheritance_chain),
+        }
+        payload_json = json.dumps(hasher_payload, sort_keys=True, separators=(",", ":"))
+        content_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
         return cls(
             manifest=manifest,
             content_hash=content_hash,
@@ -485,7 +496,7 @@ class PackAuditEvent:
     event_type: Literal["select", "promote"]
     pack_id: str
     pack_version: str
-    pack_hash: str
+    pack_hash: str  # noqa: V107 — audit record field, written on select/promote
     actor: str
     timestamp: datetime
     details: dict[str, Any]
@@ -532,7 +543,7 @@ class PackRegistry:
             raise PackNotFoundError(f"pack {pack_id} not found")
         return max(candidates, key=lambda p: _parse_semver(p.version))
 
-    def list_packs(self) -> tuple[ModelAdaptationPack, ...]:
+    def list_packs(self) -> tuple[ModelAdaptationPack, ...]:  # noqa: V105 — public registry API
         """List all registered packs."""
         return tuple(self._packs.values())
 
@@ -552,8 +563,13 @@ class PackRegistry:
         pack = self.get(pack_id, version)
         self._check_harness_compatibility(pack)
 
+        # Tier restriction first: inferred packs are read/ask only. Write
+        # capabilities are stripped regardless of caller grants — narrowing
+        # by grants alone would let a write-authorized caller exercise an
+        # unverified pack's write tool.
+        tier_tools = _enforce_tier_restriction(pack)
         # Capability narrowing: pack tools must be subset of caller grants
-        effective_tools = tuple(t for t in pack.tools if t in caller_grants)
+        effective_tools = tuple(t for t in tier_tools if t in caller_grants)
         if len(effective_tools) != len(pack.tools):
             # Some tools were dropped — this is allowed (narrowing), but we log it
             set(pack.tools) - set(effective_tools)
@@ -581,6 +597,7 @@ class PackRegistry:
                 details={
                     "effective_tools": list(effective_tools),
                     "inheritance_chain": list(inheritance_chain),
+                    "tier_restricted_tools": sorted(set(pack.tools) - set(tier_tools)),
                 },
             )
         )
@@ -673,7 +690,7 @@ class PackRegistry:
 
         return compiled
 
-    def get_audit_log(self) -> tuple[PackAuditEvent, ...]:
+    def get_audit_log(self) -> tuple[PackAuditEvent, ...]:  # noqa: V105 — public registry API
         """Return the audit log."""
         return tuple(self._audit_log)
 
@@ -683,38 +700,59 @@ class PackRegistry:
                 f"pack {pack.id}@{pack.version} incompatible with harness {self._harness_version}"
             )
 
+    def _latest_version_of(self, pack_id: str) -> ModelAdaptationPack:
+        """Latest registered version of a pack id, or PackNotFoundError."""
+        candidates = [p for p in self._packs.values() if p.id == pack_id]
+        if not candidates:
+            raise PackNotFoundError(f"pack {pack_id} not found")
+        return max(candidates, key=lambda p: _parse_semver(p.version))
+
+    def _ancestor_chain(self, pack: ModelAdaptationPack) -> tuple[ModelAdaptationPack, ...]:
+        """Ancestors of `pack`, immediate parent first. Invalid chains are refused.
+
+        - A parent id with no registered version raises PackNotFoundError: the
+          registry refuses unregistered packs, it never silently drops a
+          declared ancestor.
+        - A chain deeper than ``_MAX_INHERITANCE_DEPTH`` raises
+          PackRegistryError: truncation would compile a partial prompt and
+          change the pack's behavior without any error.
+        - A cycle (a pack id appearing twice in its own ancestry) raises
+          PackRegistryError.
+        """
+        ancestors: list[ModelAdaptationPack] = []
+        seen: set[str] = {pack.id}
+        current = pack
+        while current.extends is not None:
+            if len(ancestors) >= _MAX_INHERITANCE_DEPTH:
+                raise PackRegistryError(
+                    f"pack '{pack.id}' exceeds the maximum inheritance depth "
+                    f"{_MAX_INHERITANCE_DEPTH} (still unresolved above '{current.id}')"
+                )
+            parent = self._latest_version_of(current.extends)
+            if parent.id in seen:
+                raise PackRegistryError(
+                    f"pack '{pack.id}' has a cyclic inheritance chain at '{parent.id}'"
+                )
+            ancestors.append(parent)
+            seen.add(parent.id)
+            current = parent
+        return tuple(ancestors)
+
     def _resolve_inheritance(
         self, pack: ModelAdaptationPack
     ) -> tuple[tuple[PromptSection, ...], tuple[str, ...]]:
-        """Resolve prompt inheritance chain (max depth 3, user overlays win)."""
-        chain: list[str] = []
+        """Resolve prompt inheritance (bounded depth, nearer overlays win)."""
+        ancestors = self._ancestor_chain(pack)
         prompt_sections: dict[str, PromptSection] = {}
-        current = pack
-        depth = 0
+        # Apply root-first: every nearer definition overlays the earlier one,
+        # and the leaf pack's own sections win last (user overlays win, explicitly).
+        for source in (*reversed(ancestors), pack):
+            for section in source.prompt:
+                prompt_sections[section.name] = section
 
-        # First, collect all ancestors up to max depth
-        ancestors: list[ModelAdaptationPack] = []
-        while current.extends is not None and depth < _MAX_INHERITANCE_DEPTH:
-            # Find the latest version of the parent pack
-            parent_candidates = [p for p in self._packs.values() if p.id == current.extends]
-            if not parent_candidates:
-                break
-            parent = max(parent_candidates, key=lambda p: _parse_semver(p.version))
-            ancestors.append(parent)
-            current = parent
-            depth += 1
-
-        # Build chain from root to leaf
-        chain = [a.id for a in reversed(ancestors)] + [pack.id]
-
-        # Apply prompt sections: ancestors first (lower priority), then pack (overlays win)
-        for ancestor in reversed(ancestors):  # Root first
-            for section in ancestor.prompt:
-                if section.name not in prompt_sections:
-                    prompt_sections[section.name] = section
-        # Pack's own sections overlay
-        for section in pack.prompt:
-            prompt_sections[section.name] = section
+        # Version-qualified chain so compiled hashes are pinned to the exact
+        # ancestor versions that contributed to the resolved prompt.
+        chain = [f"{a.id}@{a.version}" for a in reversed(ancestors)] + [pack.id]
 
         return tuple(prompt_sections.values()), tuple(chain)
 
@@ -733,6 +771,24 @@ caller_grants_for_promotion: tuple[str, ...] = ()
 # --------------------------------------------------------------------------
 
 
+def _is_write_tool(tool: str) -> bool:
+    """True if the tool name denotes a write/mutating capability."""
+    leaf = tool.rsplit(".", 1)[-1]
+    return leaf == "write" or leaf.startswith("write_")
+
+
+def _enforce_tier_restriction(pack: ModelAdaptationPack) -> tuple[str, ...]:
+    """Strip write capabilities from inferred-tier packs.
+
+    Inferred packs are read/ask only per the contract's tier-gated capability
+    exercise invariant. This is enforced independently of caller grants so a
+    write-authorized caller cannot exercise an unverified pack's write tool.
+    """
+    if pack.provenance.tier_at_creation != PackTier.INFERRED:
+        return pack.tools
+    return tuple(t for t in pack.tools if not _is_write_tool(t))
+
+
 def compile_pack(
     pack: ModelAdaptationPack,
     *,
@@ -747,30 +803,21 @@ def compile_pack(
     if registry is not None:
         registry._check_harness_compatibility(pack)
 
-    # Capability narrowing
-    effective_tools = tuple(t for t in pack.tools if t in caller_grants)
+    # Tier restriction (independent of caller grants), then narrowing
+    tier_tools = _enforce_tier_restriction(pack)
+    effective_tools = tuple(t for t in tier_tools if t in caller_grants)
 
-    # Resolve inheritance
-    prompt_sections: dict[str, PromptSection] = {}
-    chain: list[str] = []
-    current = pack
-    depth = 0
-
-    while current.extends is not None and depth < _MAX_INHERITANCE_DEPTH:
-        chain.append(current.id)
-        for section in current.prompt:
-            if section.name not in prompt_sections:
-                prompt_sections[section.name] = section
-        # In real implementation, fetch parent from registry
-        break  # Simplified for standalone compile
-
-    chain.append(current.id)
-    for section in pack.prompt:
-        prompt_sections[section.name] = section
-
-    chain.reverse()
-    resolved_prompt = tuple(prompt_sections.values())
-    inheritance_chain = tuple(chain)
+    # Resolve inheritance: reuse the registry's resolver when available
+    if registry is not None and pack.extends is not None:
+        resolved_prompt, inheritance_chain = registry._resolve_inheritance(pack)
+    elif pack.extends is not None:
+        raise PackRegistryError(
+            f"pack '{pack.id}' extends '{pack.extends}' but no registry "
+            "was provided to resolve the inheritance chain"
+        )
+    else:
+        resolved_prompt = tuple(pack.prompt)
+        inheritance_chain = (pack.id,)
 
     return CompiledPack.from_manifest(
         pack,

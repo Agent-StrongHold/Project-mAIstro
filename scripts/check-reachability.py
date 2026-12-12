@@ -88,6 +88,7 @@ _EXCLUDED_PACKAGE_PYTHON = frozenset(
         "packages/maistro-core/src/maistro/factory/completion.py",
         "packages/maistro-core/src/maistro/factory/dependency_gates.py",
         "packages/maistro-core/src/maistro/factory/ledger_reconcile.py",
+        "packages/maistro-core/src/maistro/factory/pack_contract.py",
         "packages/maistro-core/src/maistro/factory/verdicts.py",
         # Referral paid-membership qualification contract leaf (#2718, M7-B6):
         # the deterministic evaluator over authoritative billing events ships

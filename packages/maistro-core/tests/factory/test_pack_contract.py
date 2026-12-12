@@ -61,13 +61,15 @@ def _valid_eval_hash() -> str:
     return "a" * 64  # Valid SHA-256 hex
 
 
-def _valid_provenance() -> ProvenanceRecord:
-    return ProvenanceRecord(
-        created_by="test-user",
-        evidence_refs=("evidence-1",),
-        tier_at_creation=PackTier.INFERRED,
-        created_at=datetime.now(UTC),
-    )
+def _valid_provenance(**overrides: Any) -> ProvenanceRecord:
+    defaults: dict[str, Any] = {
+        "created_by": "test-user",
+        "evidence_refs": ("evidence-1",),
+        "tier_at_creation": PackTier.INFERRED,
+        "created_at": datetime.now(UTC),
+    }
+    defaults.update(overrides)
+    return ProvenanceRecord(**defaults)
 
 
 def _valid_context() -> ContextPolicy:
@@ -158,10 +160,10 @@ class TestSchemaValidation:
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_over_deep_inheritance_is_rejected_at_compile_time(self) -> None:
-        """Inheritance depth > 3 is rejected during compilation."""
-        # Create a chain of 4 packs (depth 4)
+        """Inheritance deeper than 3 ancestors is rejected, never truncated."""
+        # Create a chain of 5 packs: level-4 has 4 ancestors (depth 4 > 3)
         packs = {}
-        for i in range(4):
+        for i in range(5):
             pack_id = f"pack-{i}"
             parent = f"pack-{i - 1}" if i > 0 else None
             packs[pack_id] = _valid_pack(
@@ -170,17 +172,63 @@ class TestSchemaValidation:
                 prompt=[PromptSection(name=f"section-{i}", content=f"content {i}")],
             )
 
-        # Compile the deepest pack - should fail due to depth limit
         registry = PackRegistry(harness_version="1.5.0")
         for p in packs.values():
             registry.register(p)
 
-        # The compile function has a hardcoded break, but registry._resolve_inheritance
-        # enforces the depth limit. Let's test that.
+        with pytest.raises(PackRegistryError, match="maximum inheritance depth"):
+            registry.select_pack("pack-4", actor="test", caller_grants=(), version="1.0.0")
+
+        # The public compile entry point refuses the same chain via the registry
+        with pytest.raises(PackRegistryError, match="maximum inheritance depth"):
+            compile_pack(
+                packs["pack-4"],
+                caller_grants=(),
+                registry=registry,
+            )
+
+    @pytest.mark.contract("behavioral")
+    @pytest.mark.scope("unit")
+    def test_max_depth_chain_is_allowed(self) -> None:
+        """A chain of exactly 3 ancestors (the bound) still compiles."""
+        packs = {}
+        for i in range(4):  # pack-3 has ancestors pack-2, pack-1, pack-0 (depth 3)
+            pack_id = f"pack-{i}"
+            parent = f"pack-{i - 1}" if i > 0 else None
+            packs[pack_id] = _valid_pack(
+                id=pack_id,
+                extends=parent,
+                prompt=[PromptSection(name=f"section-{i}", content=f"content {i}")],
+            )
+
+        registry = PackRegistry(harness_version="1.5.0")
+        for p in packs.values():
+            registry.register(p)
+
         compiled = registry.select_pack("pack-3", actor="test", caller_grants=(), version="1.0.0")
-        # The chain should only include up to max depth (3) + the leaf
-        # Since depth limit is 3, we should have at most 4 in chain (root + 3 ancestors)
-        assert len(compiled.inheritance_chain) <= 4
+        assert len(compiled.inheritance_chain) == 4  # 3 ancestors + leaf
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_cyclic_inheritance_is_rejected(self) -> None:
+        """A self-referencing pack is refused, not compiled against itself."""
+        pack = _valid_pack(id="self-loop", extends="self-loop")
+        registry = PackRegistry(harness_version="1.5.0")
+        registry.register(pack)
+
+        with pytest.raises(PackRegistryError, match="cyclic inheritance"):
+            registry.select_pack("self-loop", actor="test", caller_grants=())
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_unregistered_parent_is_refused(self) -> None:
+        """A pack extending an unregistered id is refused, not silently unlinked."""
+        pack = _valid_pack(id="orphan", extends="never-registered")
+        registry = PackRegistry(harness_version="1.5.0")
+        registry.register(pack)
+
+        with pytest.raises(PackNotFoundError):
+            registry.select_pack("orphan", actor="test", caller_grants=())
 
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
@@ -282,16 +330,29 @@ class TestDeterministicCompilation:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
     def test_hash_is_content_addressed(self) -> None:
-        """The hash is derived from the manifest content (sorted keys)."""
+        """The hash is derived from the resolved profile content (sorted keys).
+
+        The compiled profile is content-addressed over what will actually
+        execute — the manifest plus the resolved tools, prompt and ancestor
+        chain — not just the unresolved leaf manifest, so registering a
+        different parent version yields a different hash.
+        """
         pack = _valid_pack()
         caller_grants = ("tool.read",)
 
         compiled = compile_pack(pack, caller_grants=caller_grants)
 
         # Verify the hash matches what we'd compute manually
-        manifest_dict = pack.model_dump(mode="json")
-        manifest_json = json.dumps(manifest_dict, sort_keys=True, separators=(",", ":"))
-        expected_hash = hashlib.sha256(manifest_json.encode("utf-8")).hexdigest()
+        hasher_payload: dict[str, object] = {
+            "manifest": pack.model_dump(mode="json"),
+            "effective_tools": list(compiled.effective_tools),
+            "effective_prompt": [
+                section.model_dump(mode="json") for section in compiled.effective_prompt
+            ],
+            "inheritance_chain": list(compiled.inheritance_chain),
+        }
+        payload_json = json.dumps(hasher_payload, sort_keys=True, separators=(",", ":"))
+        expected_hash = hashlib.sha256(payload_json.encode("utf-8")).hexdigest()
         assert compiled.content_hash == expected_hash
 
     @pytest.mark.contract("behavioral")
@@ -525,17 +586,20 @@ class TestTierTransitions:
         registry = PackRegistry(harness_version="1.5.0")
         registry.register(pack)
 
-        # When selected, the effective tools are intersected with caller grants
-        # For an inferred pack, the system should label it loudly and restrict
-        # In our implementation, the narrowing happens at selection time based on caller grants
-        # The tier itself doesn't automatically strip tools, but the convention is:
-        # inferred = read/ask only, verified = read/write, preferred = all
-        caller_grants = ("tool.read", "tool.ask")  # No write grant
+        # Tier restriction is enforced independently of caller grants: even a
+        # write-authorized caller cannot exercise an inferred pack's write tool.
+        caller_grants = ("tool.read", "tool.write", "tool.ask")
         compiled = registry.select_pack("test-pack", actor="user", caller_grants=caller_grants)
 
-        # The effective tools should only include what caller granted
+        # The write tool is stripped by the inferred-tier restriction, not by
+        # caller-grant narrowing.
         assert "tool.write" not in compiled.effective_tools
+        assert "tool.write" in pack.tools
         assert set(compiled.effective_tools) <= set(caller_grants)
+
+        # compile_pack enforces the same restriction
+        compiled_direct = compile_pack(pack, caller_grants=caller_grants)
+        assert "tool.write" not in compiled_direct.effective_tools
 
 
 # --------------------------------------------------------------------------
@@ -735,8 +799,17 @@ class TestCapabilityNarrowing:
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
     def test_caller_grants_superset_results_in_full_pack_tools(self) -> None:
-        """If caller grants include all pack tools, all are effective."""
-        pack = _valid_pack(tools=("tool.read", "tool.write"))
+        """If caller grants include all pack tools, all are effective.
+
+        Uses a verified-tier pack; inferred packs additionally strip write
+        tools via the tier restriction (tested separately).
+        """
+        pack = _valid_pack(
+            tools=("tool.read", "tool.write"),
+            provenance=_valid_provenance(
+                created_by="eval-runner", tier_at_creation=PackTier.VERIFIED
+            ),
+        )
         registry = PackRegistry(harness_version="1.5.0")
         registry.register(pack)
 
@@ -920,7 +993,10 @@ class TestInheritance:
         """Inheritance chain is resolved correctly."""
         grandparent = _valid_pack(
             id="grandparent",
-            prompt=[PromptSection(name="base", content="grandparent")],
+            prompt=[
+                PromptSection(name="base", content="grandparent"),
+                PromptSection(name="shared", content="grandparent"),
+            ],
         )
         parent = _valid_pack(
             id="parent",
@@ -928,6 +1004,7 @@ class TestInheritance:
             prompt=[
                 PromptSection(name="base", content="parent"),
                 PromptSection(name="middle", content="parent"),
+                PromptSection(name="shared", content="parent"),
             ],
         )
         child = _valid_pack(
@@ -946,14 +1023,21 @@ class TestInheritance:
 
         compiled = registry.select_pack("child", actor="user", caller_grants=())
 
-        # Chain should be grandparent -> parent -> child
-        assert compiled.inheritance_chain == ("grandparent", "parent", "child")
+        # Chain should be grandparent -> parent -> child. Ancestors are
+        # version-qualified so the compiled profile pins the exact parent
+        # versions that contributed to the resolved prompt.
+        assert compiled.inheritance_chain == (
+            "grandparent@1.0.0",
+            "parent@1.0.0",
+            "child",
+        )
 
         # Child's sections should win (user overlays win)
         prompt_map = {s.name: s.content for s in compiled.effective_prompt}
         assert prompt_map["base"] == "child"  # Child overrides
         assert prompt_map["middle"] == "parent"  # Parent's unique section
         assert prompt_map["leaf"] == "child"  # Child's unique section
+        assert prompt_map["shared"] == "parent"  # Parent overrides grandparent
 
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
@@ -974,12 +1058,10 @@ class TestInheritance:
         for p in packs.values():
             registry.register(p)
 
-        compiled = registry.select_pack("level-4", actor="user", caller_grants=())
-
-        # Depth limit is 3, so chain should have at most 4 entries (root + 3 ancestors)
-        # level-4 extends level-3 extends level-2 extends level-1 extends level-0
-        # But we only follow 3 levels up: level-4 -> level-3 -> level-2 -> level-1 (stop)
-        assert len(compiled.inheritance_chain) <= 4
+        # Depth limit is 3: level-4 would need 4 ancestors, so resolution is
+        # refused rather than silently compiling a truncated prompt.
+        with pytest.raises(PackRegistryError, match="maximum inheritance depth"):
+            registry.select_pack("level-4", actor="user", caller_grants=())
 
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
