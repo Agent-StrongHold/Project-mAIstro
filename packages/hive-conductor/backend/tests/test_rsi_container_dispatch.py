@@ -645,10 +645,12 @@ class TestTheDispatchedLifecycle:
         assert "*" not in gitconfig
 
     def test_the_run_refuses_when_the_backend_cannot_attest(
-        self, admin_client, authorized_repo: Path, monkeypatch: pytest.MonkeyPatch
+        self, admin_client, authorized_repo: Path, monkeypatch: pytest.MonkeyPatch, rsi_activated
     ) -> None:
         """An unavailable backend is a refusal, not a downgrade to the host —
-        and the refusal says which piece is missing."""
+        and the refusal says which piece is missing. rsi_activated: with the
+        #552 activation gate in place, activation must PASS here so this test
+        keeps proving the backend attestation — not the earlier gate."""
         from services import rsi_container_dispatch as dispatch
         from services import rsi_execution_policy as policy
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from maistro.security._types import WardenVerdict
-from maistro_rsi.quarantine import _touches_sensitive_surface, quarantine_scan
+from maistro_rsi.quarantine import _touches_sensitive_surface, diff_sha256, quarantine_scan
 
 
 class FakeWarden:
@@ -105,6 +105,42 @@ class TestQuarantineScan:
         verdict = await quarantine_scan("diff", ORDINARY_PATHS, FakeWarden(flagged))
 
         assert verdict.flags == ("secret_leak", "prompt_injection")
+
+
+class TestEveryVerdictIsBoundToTheDiffItJudged:
+    """#552 activation slice (#347 semantics, now digest-enforced): a verdict
+    is only refusable-stale/mismatched if it names the content it judged.
+    quarantine_scan stamps `diff_sha256` on EVERY verdict it returns — clear
+    or refused — so downstream gates can compare it against the diff that
+    ships and refuse evidence for any other content."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "scenario",
+        ["warden_flagged", "clean_ordinary", "sensitive_pending", "sensitive_rejected"],
+    )
+    async def test_the_verdict_carries_the_judged_diffs_digest(self, scenario):
+        clean = WardenVerdict(clean=True, flags=())
+        flagged = WardenVerdict(clean=False, flags=("secret_leak",))
+        kwargs: dict = {}
+        if scenario == "warden_flagged":
+            warden, paths = FakeWarden(flagged), ORDINARY_PATHS
+        elif scenario == "clean_ordinary":
+            warden, paths = FakeWarden(clean), ORDINARY_PATHS
+        elif scenario == "sensitive_pending":
+            warden, paths = FakeWarden(clean), SENSITIVE_PATHS
+        else:
+            warden, paths = FakeWarden(clean), SENSITIVE_PATHS
+            kwargs = {"adversarial_review": FakeAdversarialReview(approve=False)}
+
+        diff = f"diff --git a/f b/f\n--- scenario {scenario}\n"
+        verdict = await quarantine_scan(diff, paths, warden, **kwargs)
+
+        assert verdict.diff_sha256 == diff_sha256(diff)
+        # And distinct content yields a distinct binding — the stamp is of the
+        # diff actually judged, not a constant.
+        other = await quarantine_scan(diff + "\n+more", paths, warden, **kwargs)
+        assert other.diff_sha256 != verdict.diff_sha256
 
 
 class TestSensitiveSurfaceCoverage:

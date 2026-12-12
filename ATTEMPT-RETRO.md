@@ -1,65 +1,54 @@
-# ATTEMPT-RETRO — epic #27 slice 1 lane (turing-canonical-goal-persistence), merge-queue repair round
+# ATTEMPT-RETRO — epic #552 CI-repair lane (slice `rsi-activation-contract`, L552)
 
 ## What I tried
-- Resolved the preserved develop-sync block in place: the worktree was mid-merge
-  (MERGE_HEAD = `7375160644a6`); only conflict was the shared root
-  `ATTEMPT-RETRO.md` (ours = this lane's retro, theirs = lane L878's). Restored
-  the ours-side blob from the index (`git cat-file blob`, after a `2:` vs `:2:`
-  redirect mistake briefly emptied the worktree file — index/HEAD were intact)
-  and committed the merge (`def3c211af`). `git merge-base --is-ancestor
-  origin/develop HEAD` → exit 0. No destructive git commands; no `--abort`.
-- Verified the merged diff vs `origin/develop` adds only
-  `docs/planning/epic-878-slices.{json,md}` (develop side) on top of this
-  branch's slice-1 change — zero product-code delta from the merge.
-- Re-ran the full battery at the merged head: `uv sync --locked --extra dev`;
-  ruff check + format (7940 files clean); `pytest packages/maistro-turing -q`
-  402 passed (goal-persistence file 19, #859 regressions
-  test_state_scoping/test_scope_isolation/test_state 45); CI-exact 10-package
-  mypy battery — no issues in 1213 files; vulture CI-exact
-  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196 → 1196;
-  radon ledger 124 → 124; reachability 75 unreachable unchanged;
-  `check-suite-inventory.py --suite packages/maistro-turing/tests` matches 264;
-  merge-markers, cross-package-imports, backlog consistency all ok.
-- Read `goal_persistence.py` (730 lines) against the slice-plan acceptance
-  criteria: canonical `maistro.goals.ScopedGoalStore` composition with
-  fail-closed `_require_seam`/identity checks; capability-gated
-  `ensure_cognitive_persistence_enabled`; `temporal_self_context` derives from
-  Goal revisions/recorded transitions + provenance-carrying episodes
-  partitioned by the Workspace's canonical Project tree (bounded BFS,
-  `MAX_WORKSPACE_PROJECTS=32`); `verify_temporal_self_context` re-derives with
-  windows ≥ candidate's and refuses forged/omitted/diverged via multiset diff.
-- Independently re-proved the salvage-round regression pin in a throwaway
-  worktree at `a787e1fd13` (old source + current test):
-  `test_self_context_of_one_workspace_is_invisible_to_another` fails there with
-  exactly `TypeError: temporal_self_context() got an unexpected keyword
-  argument 'projects'`; throwaway removed afterwards.
-- Appended this round's evidence to
-  `docs/testing/inventory-notes/27-turing-canonical-goal-persistence.md`.
+- Completed the preserved in-progress merge of `7375160644` (only conflict:
+  `ATTEMPT-RETRO.md` vs lane L878; resolved in place, commit `c33677b1fc`) and
+  merged `origin/develop` (`e8bc35e646`, commit `982a911683`), resolving the
+  same root `ATTEMPT-RETRO.md` conflict without any destructive git commands.
+- Inspected the job's 7 deterministic check logs (all green) and read the exact
+  failing CodeQL check-run (`150329571399`) annotation:
+  `packages/hive-conductor/backend/routes/rsi.py:85` — `py/stack-trace-exposure`
+  ("Information exposure through an exception").
+- Traced the dataflow: `services/rsi_activation.py::activation_report()` returned
+  `str(refused).split(" — ")[0]`, flowing exception text (including host file
+  paths from `_read_contract_file()`'s `OSError`) into `services/rsi.py::status()`
+  and `GET /v1/rsi/status` (`routes/rsi.py:85`).
+- Added regression test `test_status_reason_never_exposes_exception_paths_or_recorded_values`
+  in `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` and
+  proved it failed on the unfixed code (leaked `OSError` path verbatim).
+- Fixed `services/rsi_activation.py::activation_report()` to log the refusal at
+  debug level and return kind-only fixed text
+  (`f"{type(refused).__name__}: RSI is not activated; see server logs"`), matching
+  `routes/rsi.py` and `services/engine.py`.
+- Updated `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+28 -> +29
+  for `packages/hive-conductor/backend/tests`, total 48 added node IDs).
 
 ## What worked
-- The merge resolution unblocked the develop-sync block with the branch's only
-  real content intact; develop adds nothing that touches this slice.
-- Every deterministic gate is green at the exact merged head — nothing was
-  being masked by the conflict state.
-- The two-Workspace isolation test is decisive: one principal in two
-  Workspaces on one episodic store, partitioned by Project tree, with the
-  cross-partition forgery refused; and it demonstrably fails on the pre-salvage
-  source, so it pins the regression it names.
+- `git merge-base --is-ancestor origin/develop HEAD` confirmed `e8bc35e646` is
+  an ancestor (PR #2804's dirty merge conflict on `ATTEMPT-RETRO.md` resolved).
+- Regression test failed against unfixed code with verbatim path leak
+  (`.../secret-dir/rsi-contract.json`), then passed after fix (29/29 passed,
+  99% coverage on `rsi_activation.py`, 100% on edited lines).
+- Full validation passed: `ruff check .` (clean), `ruff format --check .` (7944
+  files), maistro-rsi tests (101 passed), Conductor RSI/auth/public-failure tests
+  (174 passed), `check-suite-inventory.py` (Conductor 5448 ok, maistro-rsi 1906
+  ok), `check-vulture-baseline.py` CI-exact (1196 -> 1196, no ledger edit needed),
+  `check-radon-baseline.py` (124 -> 124), `check-promotion-surface.py` (ok),
+  `check-reachability.py` (1613/75), `check-public-routes.py` (11/11),
+  `check-route-permissions.py` (43/0), `check-doc-links.py` (3986 files, 0
+  broken), `check-backlog-consistency.py` (167 items ok), `check-merge-markers.py`
+  (clean), `mypy` on `rsi_activation.py` (0 issues).
 
 ## What didn't
-- No `check-*.log` files in this round's job directory either (the prior job's
-  result.json shows its 5 deterministic checks all passed at `32ddc8fae8`, then
-  the agent died on a gemini provider error) — validation was executed
-  manually, as in the last three rounds.
-- `integration-scope` on the merge queue is `in_progress`, not failed: per
-  `.github/workflows/integration-scope.yml` it is an evidence aggregator that
-  waits on required producers (docker-build et al.) and has repeatedly failed
-  on runner starvation, not code. Not locally repairable; consensus is to
-  re-run at the queue's exact head.
+- `scripts/check-enumerations.py` and `scripts/check-reachability-baseline.py`
+  do not exist under those names; ran `scripts/check-reachability.py` and
+  `scripts/check-merge-markers.py` instead.
+- Running `mypy packages/maistro-rsi/src` surfaced 18 pre-existing `no-any-return`
+  errors outside this slice's files (that package is not in AGENTS.md's mypy
+  target list); `mypy` on `rsi_activation.py` passed cleanly.
 
 ## What might work next
-- Re-enqueue: this head is develop-synced and battery-green; the only open CI
-  item is the integration-scope aggregator's own evidence window.
-- Slice 2 (`turing-canonical-event-sensing`) per `docs/planning/epic-27-slices.md`.
-- If a future round must touch `ATTEMPT-RETRO.md` across lanes again, expect
-  the same both-modified conflict — resolve to the lane's own retro.
+- Re-run GitHub CodeQL on the pushed head to verify check-run `CodeQL` clears
+  with 0 alerts (PR #2804 had 84/85 green checks before this fix).
+- Proceed with epic #552 slice 2 (`rsi-canonical-containment`) once slice 1
+  merges.

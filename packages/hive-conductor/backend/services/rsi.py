@@ -330,8 +330,15 @@ class _RsiService:
 
 def status() -> dict[str, Any]:
     svc = get_rsi_service()
+    from services.rsi_activation import activation_report
+
     return {
         "available": svc.available,
+        # Truthful activation state (#552 slice rsi-activation-contract): a
+        # disabled deployment must be labeled disabled — "available" only
+        # means the package imports; it says nothing about whether candidate
+        # code may run here.
+        "activation": activation_report(),
         "active_runs": sum(1 for r in svc._runs.values() if r.status == "running"),
         "total_runs": len(svc._runs),
     }
