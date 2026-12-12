@@ -1,4 +1,87 @@
-# Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
+# Issue #2724 — production certification evidence remains incomplete
+
+## Salvaged develop sync and focused validation at `9cb219c44bf5` — job `752c04cb4cff466ebcb73482eb688c58`
+
+**BLOCKED: local checks pass; the deployed lifecycle and exact-candidate CI/UAT
+are not certified.** Frozen assignment: #2724 only, starting head
+`96b1f350926e2c23253f674b55fb7ebd18174b72`, supplied base
+`b51b303cfaced2402ce528fe1c4ab2a3850e9c94`. On arrival a merge of that exact
+base was already in progress: `UU ATTEMPT-RETRO.md`, with the base's
+`docs/coordination/41-draft.md` amendment staged. Preserved both diffs in
+`../incoming-2724.patch` and `../incoming-2724-index.patch`, resolved only the
+shared retrospective conflict, and committed the merge as
+**`9cb219c44bf547f1668aa0b6f33e035c9e09c705`**, the tested SHA below. The #41
+amendment was retained unchanged, not expanded into this lane's work.
+No fetch, GitHub mutation, source/test edit, grant or quality-ledger edit.
+
+### Evidence inspected and commands actually executed
+
+The supplied job manifest has `checks: []` and the directory has no driver
+`check-*.log`; driver verification is **UNVERIFIED**, not green. Read the
+supplied prior result and the actual historical
+`jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`, which reports
+`C901 lifespan is too complex (12 > 10)` at backend `main.py:213`.
+That error does not reproduce after the already-committed helper extraction.
+Raw fresh output is in this job's `worker-*.log` and `worker-results.txt`,
+not driver logs. All Python validation used `uv run`, with long timeouts.
+
+| Executed command | Actual outcome |
+| --- | --- |
+| `uv sync --locked --extra dev` | Exit 0 |
+| `uv run ruff check .`; `uv run ruff format --check .` | Both exit 0 |
+| `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | Exit 0: 1196 reviewed identities = 1196 findings, unclassified 0; no justified ledger amendment |
+| `uv run python scripts/check-radon-baseline.py`, `check-route-permissions.py`, `check-promotion-surface.py`, `check-reachability.py`, `check_direct_effects.py`, `check_enumerations.py` (each script separately) | Each exit 0 |
+| `uv run python scripts/check-external-interaction-certification.py --require-admissible` | Exit 0: ADMISSIBLE, 9/9 surfaces; a source/composition preflight, not certification |
+| Same certification script `--gate` | **Exit 1**, expected fail-closed: `certified=False`; ledger retains `exit_ready:false`, `candidate_sha:null`, `claims:{}` |
+| `uv run pytest packages/maistro-core/tests/interactions packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py packages/maistro-core/tests/graph/durable_runs/test_mixed_frontier_independence.py packages/maistro-core/tests/graph/durable_runs/test_parked_pause_guards_2724.py -x -q -rs` | **147 passed, 0 skipped**, real PG |
+| `uv run pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_process_restart_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q -rs` | **50 passed, 0 skipped**, real PG, including real SIGKILL/restart |
+| `uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q -rx` | **188 passed, 1 strict xfailed**; the in-memory reconstruction limitation is not counted as evidence of durable restart |
+| `uv run pytest packages/hive-conductor/backend/tests -k hitl -x -q` | **90 passed**, 5391 deselected |
+| `uv run python scripts/check-suite-inventory.py` in the normal collection environment | Exit 0: **21 suites match**, no duplicate evidence |
+
+PG commands reused the existing `maistro-2724-fe241628-pg` container on
+`127.0.0.1:55560`, with `MAISTRO_TEST_PG_DSN` set directly and
+`MAISTRO_REQUIRE_PG_LEGS=1`. An independent asyncpg query read migration
+**077**. Credentials were obtained from existing container configuration and
+are not published here. No service restart, migration or database reset.
+
+One invocation error is deliberately not hidden: the first inventory command
+inherited the PG-test environment and exited 1 with
+`DRIFT packages/maistro-core/tests: expected 20928, collected 20949`.
+A scoped run without those overrides collected exactly 20928; the full normal
+environment rerun passed all 21 suites. This is an environment-sensitive
+collection count, not evidence for adding 21 inventory rows. No tests were
+added or removed, so no inventory delta was written.
+
+### Acceptance assessment against reachable behavior
+
+Read accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e and proposed
+ADR-120826-b7f4 (not treated as accepted authority). Inspected shipped startup
+composition (`maistro_server/main.py:96,722,862`), the external routes
+(`api/interactions.py:469,501`), canonical forwarding
+(`maistro/interactions/canonical_settlement.py:94`), and the real-PG/OIDC and
+restart test bodies. The adapter calls the canonical `settle_interaction`
+verb; it does not add another scheduler or lifecycle authority. The stronger
+approval path is not replaced: governed approvals are refused by this plain
+answer adapter. OIDC `amr=mfa` is identity assurance, **not** the Hybrid ADR's
+signature over the exact effect.
+
+| Criterion | Executed evidence and limit |
+| --- | --- |
+| AC1: no account, independent branches, restart/replay/race, revoked/forwarded links | Router vectors plus 147 core / 50 server tests above pass. The server restart test kills uvicorn A, settles from B, and recovers the same canonical Run to COMPLETED. Whole deployed email / Entra and Google / scoped-UI lifecycle **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious input, cancellation | Named vectors and real-PG cancellation refusal pass; the real OIDC test uses an RSA/JWKS loopback issuer, not a verifier double. `test_payload_change_cannot_redirect_the_interaction` proves target binding, not exact-payload approval signing. Whole-path policy-required signing and deployed-provider negatives **UNVERIFIED**. |
+| AC3: internal HITL regression | 90 selected backend HITL tests pass; the external boundary vector also passes. Hosted CI remains **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT evidence | Exact locally tested SHA is recorded above. Hosted CI and whole-path Entra **and** Google UAT at that candidate are **UNVERIFIED**; the strict gate exits 1. |
+| DOD: merged production whole path and one authority | Canonical forwarding inspected and tested; preflight 9/9. No parallel authority introduced. Merged, deployed and certified whole path **UNVERIFIED**. |
+
+This round does not claim the local issuer exercises delivered email, browser
+UI, Entra/Google tenants, or payload-bound signing. Previous reruns cannot
+supply those missing artifacts. Next action is an authorized release owner's
+exact-candidate CI and complete provider/UAT evidence; only then populate the
+existing ledger and demand `--gate` exit 0. Do not repeat this repair without
+those artifacts or a concrete new failure. Progress: checked=1 issue,
+done=1 bounded salvage/assessment, skipped=0 issues, errors=1 corrected
+inventory invocation; next=owner-side certification evidence.
 
 ## Independent verifier/writer round at head `08eb0fab7f` — job `45275d95b9694921a3968f7861a7c00c`
 
