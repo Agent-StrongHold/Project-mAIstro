@@ -58,7 +58,7 @@ the routes inventoried above.
   non-affirmative flag values; config default-off.
 - Before the fix: `5 failed, 3 passed in 2.81s` (the gate tests red against the
   ungated seam). After: `8 passed in 1.71s`.
-- Full package suite: `410 passed, 1 warning in 8.55s`
+- Full package suite: `410 passed, 1 warning in 8.35s`
   (`packages/maistro-turing/backend/tests` + `packages/maistro-turing/tests`),
   with the suite conftest opting in to the enabled posture the way a governed
   deployment would — the ruling's disabled default is asserted, not assumed.
@@ -84,10 +84,50 @@ The second CI round exposed the other half of the same environment
 difference: in that job the started app carries no
 `app.state.turing_service_registry` at all (which is exactly why `ready()`'s
 `getattr(..., None)` had answered 503), so a strict `monkeypatch.setattr`
-raised AttributeError. The seam writes now use `raising=False` — they create
-the attribute when absent and restore either shape at teardown — and the test
-was verified locally against the forced absent-attribute shape before the
-full-suite rerun.
+raised AttributeError.
+
+The third CI round found the single root cause behind every symptom, and it
+was the locked pytest itself: 9.2.0's `monkeypatch.setattr` records an
+attribute's old value from the target's instance `__dict__` — and Starlette's
+`State` is a dict-backed store whose keys never appear in an instance
+`__dict__`. Every setattr on a State attribute therefore records "absent",
+so teardown deletes instead of restoring: the pre-existing readiness test in
+`test_auth.py` silently removed `app.state.turing_service_registry` for the
+rest of the run (the "missing attribute" of rounds one and two), and the
+dormancy test's two seam writes double-deleted the same key at teardown —
+`KeyError` — which aborted `undo()` before it restored the delenv'd
+`TURING_COGNITION_ENABLED`. The suite's import-time opt-in then vanished
+mid-run: every later enabled-surface test (admin mood, feed publish, scope
+isolation) answered dormant, and the mutation harness inherited a flag-less
+environment, so its mutated app refused chat as dormant instead of surfacing
+the warden-removal block.
+
+The repair, test-only and verified against the exact CI invocation under the
+locked pytest (9.2.0) before the harness rerun:
+
+- The suite's opt-in is now a request-time seam — an autouse conftest fixture
+  `monkeypatch.setenv("TURING_COGNITION_ENABLED", "1")` restored per test —
+  not an import-time environment variable, so no import order, no cross-test
+  leak, and the process's honest baseline between tests stays dormant. The
+  gate still reads its flag from the one explicit source
+  (`config.cognition_enabled()`) at request time; default dormant unchanged.
+- The readiness seam is driven by plain assignment with an explicit
+  save/restore of the exact prior shape (`State` is dict-backed; attribute
+  writes are key writes), never `monkeypatch.setattr` on a `State`. The
+  pre-existing `test_auth.py` seam was converted for the same reason.
+- The literal-mutation harness passes the opt-in through its own mechanism —
+  its env block, the subprocess's app-construction seam — so the mutated app
+  is the enabled surface regardless of what the parent test inherited.
+
+Both assertions of the dormancy readiness test are unchanged in intent: a
+governed registry serves 200 while dormant; a degenerate registry answers 503
+carrying the readiness payload and never the dormancy detail.
+
+Evidence: the exact CI invocation (`pytest
+packages/maistro-turing/backend/tests -v --tb=short`, `REQUIRE_AUTH=false`,
+`MAISTRO_DRY_RUN=1`) under the locked pytest 9.2.0 — **146 passed**, zero
+failures — plus the full package suite via the migration harness:
+`410 passed, 1 warning in 8.35s`.
 
 ## Standing clauses honored
 
