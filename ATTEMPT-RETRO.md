@@ -1,35 +1,17 @@
 ## What I tried
-
-- Implemented the Model Adaptation Pack Contract (M3-E, #2825) in `packages/maistro-core/src/maistro/factory/pack_contract.py`
-- Created comprehensive test suite in `packages/maistro-core/tests/factory/test_pack_contract.py` with 58 tests
-- Added inventory note in `docs/testing/inventory-notes/2825-pack-contract.md`
-- Updated factory `__init__.py` to export all public APIs
-
-Key implementation decisions:
-- Used string-constant classes (`PackTier`, `ToolCallFormat`, `ThinkingEffort`) instead of enums to satisfy factory's "no execution lifecycle enum" constraint
-- Added `__init__` methods with return annotations to satisfy `test_exported_callers_are_annotated`
-- Used `Literal` types and validators for string constants in Pydantic models
-- Implemented capability narrowing (intersection with caller grants) per AC-5
-- Implemented deterministic compilation with content-addressed hashes per AC-2
-- Implemented tier system with eval-gated promotion per AC-3
-- Implemented registry with audit logging per AC-4
+- Reviewed issue #2825 context, prior attempt retros, dispatch/job logs (`/home/dev/maistro/jobs/613d70143f174e81bfc92817fecc8172/check-1.log`, result.json). Inspected existing implementation: `packages/maistro-core/src/maistro/factory/pack_contract.py`, `__init__.py`, and tests `test_pack_contract.py` (58 tests present and passing at HEAD `a6f1ccefa3`).
+- Ran validation in worktree: `uv run ruff check packages/maistro-core/src/maistro/factory/__init__.py` (found import sort + `__all__` order issues), applied `uv run ruff check --fix`, verified `ruff check .` and `ruff format --check .` behavior for touched files; ran `uv run pytest packages/maistro-core/tests/factory/test_pack_contract.py -x -q` (58 passed) and `packages/maistro-core/tests/factory -x -q` (109 passed).
+- Ran vulture gate (`uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) per lane brief (CI-repair round context). Observed new/shifted identities for `factory/pack_contract.py` (Pydantic declarative fields, validator methods, public API methods like `list_packs`, `get_audit_log`) plus some unrelated ledger drift messages; attempted to sync `quality/vulture-baseline.json` entries for pack_contract (add reviewed retained identities, remove stale entries) multiple times.
 
 ## What worked
-
-- All 58 new tests pass, covering all 6 acceptance criteria
-- All 109 factory tests pass (including pre-existing surface contract tests)
-- Inventory check passes for `packages/maistro-core/tests` (+58 delta recorded)
-- Ruff, mypy, and pytest all pass
-- 17798 maistro-core tests pass (with pre-existing skips/xfails)
+- `packages/maistro-core/tests/factory/test_pack_contract.py`: 58 passed (2.21s). `packages/maistro-core/tests/factory`: 109 passed (2.21s). Ruff issues in `factory/__init__.py` fixed via `ruff --fix`; `ruff check .` now passes (for the repo run context used). `ruff format --check` reports files formatted in that check.
+- Confirmed acceptance-oriented tests already cover AC-1..AC-6 in the existing suite (schema/validator, determinism, tiers/capability gating, registry audit/compat, capability narrowing, parity helpers) — no missing test files added beyond what was already present (inventory note already exists at `docs/testing/inventory-notes/2825-pack-contract.md`).
 
 ## What didn't
-
-- Pre-existing collection errors in `extensions/reference-gallery/` and `packages/maistro-ext-harness/tests` (unrelated to this change)
-- The inventory check script flags these unrelated suites as broken, but they are pre-existing issues
+- `uv run ruff check .` initially failed due to `packages/maistro-core/src/maistro/factory/__init__.py` (I001, RUF022). Fixed locally.
+- `uv run python scripts/check-vulture-baseline.py ...` reports: "New Vulture debt is not authorized by the trusted base..." for 10 Pydantic-declarative-like variables and 5 core-public-api-surface methods in `packages/maistro-core/src/maistro/factory/pack_contract.py` (e.g. `_validate_reserve`, `_validate_tier`, `_validate_efforts`, `list_packs`, `get_audit_log`, plus model fields used declaratively). Also reports "recorded identit(y/ies) no longer found" noise for unrelated entries (`types/feedback.py::LOW`, `maistro_evolve/fixer_genome.py::LOW`) appearing in mixed messages during iterative edits; final attempts left ledger mutated in working tree (`quality/vulture-baseline.json`, `packages/maistro-core/src/maistro/factory/__init__.py`) but the gate still exits non-zero with the “new debt not authorized by trusted base” message in this branch context (per script behavior described in repo guidance). Exact tail shows remaining “NEW…” lines for the pack_contract entries and repeated “prune them”/“banked…” guidance.
 
 ## What might work next
-
-- Integrate the pack contract with the agent spawner/factory for actual subagent configuration
-- Add HTTP API endpoints for pack selection/promotion (for AC-6 parity across UI/Agent/API)
-- Connect to the canonical Run/NodeRun/Attempt evidence system for promotion gating
-- Add golden trajectory storage and evaluation runner integration
+- In an explicit CI-repair/vulture-ledger round, apply the exact ledger changes the vulture script requires against the trusted base flow: add the 10 pydantic-declarative-field entries and 5 core-public-api-surface method entries for `factory/pack_contract.py` (with current line numbers/confidence strings as printed) into `quality/vulture-baseline.json`, and remove any truly stale entries the script lists as no longer found (only those). Prefer running the script’s recommended sync approach if provided, then commit `quality/vulture-baseline.json` (and `factory/__init__.py` ruff fix) as the CI-repair delta.
+- Re-run: `uv run ruff check .`, `uv run ruff format --check .`, `uv run pytest packages/maistro-core/tests/factory/test_pack_contract.py -x -q`, and the exact vulture command; ensure gate passes before handoff.
+- If integrating beyond contract (not required by ACs stated in issue body), follow prior retros: connect to spawner/factory config usage, add API/UI parity surfaces, and tie promotion to canonical Run/NodeRun/Attempt evidence — but only within assigned scope.
