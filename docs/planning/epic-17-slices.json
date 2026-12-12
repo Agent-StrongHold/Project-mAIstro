@@ -1,0 +1,9 @@
+[
+  {"slug": "epic-17-trust-pipeline-production-proof", "title": "Prove the strategy-independent trust pipeline on shipped production paths (user turn, tool results, final assistant, Sentinel default-deny, audit redaction)", "p": "P0"},
+  {"slug": "epic-17-outbound-transport-enumeration", "title": "Govern and actually execute browser/Chromium egress containment and enumerate every supported outbound transport (#155/#855)", "p": "P0"},
+  {"slug": "epic-17-scheduled-and-durable-authority", "title": "Certify scheduled authority, tenant/user durable-store scope, reversible lockouts and race-safe quota snapshots on real backends", "p": "P1"},
+  {"slug": "epic-17-declarations-are-not-authority", "title": "Structurally prove effect, trust and approval authority is enforced rather than declared in model/strategy/config objects", "p": "P1"},
+  {"slug": "epic-17-resource-and-admission-certification", "title": "Convert landed resource, admission and deployment floors into demonstrated containment and resolve the #860 soak dependency to close #75", "p": "P1"},
+  {"slug": "epic-17-identity-and-registration-closeout", "title": "Close race-safe bootstrap/registration policy across every account-creation entry point and the #1248 duplicate-identity defect", "p": "P1"},
+  {"slug": "epic-17-exit-evidence-and-hierarchy", "title": "Assemble per-child executed acceptance evidence and reconcile #17 parent/sub-issue hierarchy plus shipped-claim documentation drift", "p": "P2"}
+]
