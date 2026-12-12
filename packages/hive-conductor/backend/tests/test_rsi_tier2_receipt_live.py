@@ -32,6 +32,7 @@ runs under.
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -81,9 +82,15 @@ def real_container(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, receipt_repo
     cannot evidence a Tier 2+ boundary."""
     from services import rsi_container_dispatch as dispatch
 
-    evidence = dispatch.containment(refresh=True)
+    try:
+        evidence = dispatch.containment(refresh=True)
+    except dispatch.ContainmentUnavailable as refused:
+        pytest.skip(f"host cannot evidence a Tier 2+ boundary: {refused}")
     image = "python:3.12-slim"
-    probe = dispatch._run_docker(["image", "inspect", image], timeout_s=30)
+    try:
+        probe = dispatch._run_docker(["image", "inspect", image], timeout_s=30)
+    except (OSError, subprocess.SubprocessError) as exc:
+        pytest.skip(f"docker CLI is not usable on this host: {exc}")
     if probe.returncode != 0:
         pytest.skip(f"probe image {image} is not present locally; pull it to run the receipt")
 

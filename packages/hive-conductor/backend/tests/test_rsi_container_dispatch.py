@@ -394,6 +394,7 @@ class TestTheIsolationFloor:
 
         with pytest.raises(dispatch.ContainmentUnavailable, match="Tier 3-only host"):
             dispatch.launch(spec)
+        assert "runtime=?" in dispatch.describe(spec)
 
     def test_the_tier_answer_is_cached_across_the_attestation_questions(
         self, fake_docker: FakeDocker, monkeypatch: pytest.MonkeyPatch
@@ -1680,3 +1681,44 @@ class TestTheReportChannel:
         from services import rsi_container_dispatch as dispatch
 
         assert dispatch.poll_reports(tmp_path) == {}
+
+    def test_unpadded_cycle_names_are_ordered_numerically_past_100(self, tmp_path: Path) -> None:
+        """The loop writes unpadded names (`checkpoint-cycle-1.json` ..
+        `checkpoint-cycle-100.json`). Lexicographic sorting places
+        `checkpoint-cycle-100.json` before `checkpoint-cycle-99.json`, so the
+        bounded scan window must order by numeric cycle index instead."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        total_cycles = max(100, dispatch.MAX_CHECKPOINTS_SCANNED + 36)
+        for cycle in range(1, total_cycles + 1):
+            (tmp_path / f"checkpoint-cycle-{cycle}.json").write_text(
+                _json.dumps({"cycles_run": cycle, "promotions": cycle}), encoding="utf-8"
+            )
+
+        assert dispatch.poll_reports(tmp_path) == {
+            "cycles_run": total_cycles,
+            "promotions": total_cycles,
+        }
+
+    def test_final_and_cycle_checkpoints_survive_non_cycle_noise(self, tmp_path: Path) -> None:
+        """`checkpoint-final.json` sorts above cycle checkpoints, and both sort
+        above arbitrary non-numeric `checkpoint-*.json` filenames so untrusted
+        noise in the report mount cannot evict real run progress."""
+        import json as _json
+
+        from services import rsi_container_dispatch as dispatch
+
+        for idx in range(dispatch.MAX_CHECKPOINTS_SCANNED + 10):
+            (tmp_path / f"checkpoint-zzz-noise-{idx}.json").write_text(
+                _json.dumps({"cycles_run": 0, "promotions": 0}), encoding="utf-8"
+            )
+        (tmp_path / "checkpoint-cycle-12.json").write_text(
+            _json.dumps({"cycles_run": 12, "promotions": 3}), encoding="utf-8"
+        )
+        (tmp_path / "checkpoint-final.json").write_text(
+            _json.dumps({"cycles_run": 15, "promotions": 4}), encoding="utf-8"
+        )
+
+        assert dispatch.poll_reports(tmp_path) == {"cycles_run": 15, "promotions": 4}

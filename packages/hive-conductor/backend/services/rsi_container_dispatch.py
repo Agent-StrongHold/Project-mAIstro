@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -131,6 +132,7 @@ RUN_ID_LABEL = "maistro.rsi.run-id"
 #: files a real run's report dir accumulates between polls.
 MAX_CHECKPOINTS_SCANNED: Final = 64
 MAX_CHECKPOINT_BYTES: Final = 262_144
+_CHECKPOINT_NUMBER_RE: Final = re.compile(r"^checkpoint-(?:cycle-)?(\d+)\.json$")
 
 #: Source paths that make the workspace packages importable inside the runner
 #: image. The image bakes the workspace source (`COPY packages`) but `uv sync
@@ -741,6 +743,24 @@ def _inspect_exit_code(container_id: str) -> int | None:
     return None
 
 
+def _checkpoint_sort_key(path: Path) -> tuple[int, int, str]:
+    """Order checkpoints by cycle recency instead of filename order.
+
+    The loop writes unpadded names (``checkpoint-cycle-100.json``) plus a
+    terminal ``checkpoint-final.json``. Lexicographic sorting places
+    ``cycle-100`` before ``cycle-99`` and drops it once the directory exceeds
+    ``MAX_CHECKPOINTS_SCANNED``; ranking ``final`` above numeric cycle indices
+    above arbitrary names retains the newest progress under the same bound.
+    """
+    name = path.name
+    if name == "checkpoint-final.json":
+        return (2, 0, name)
+    match = _CHECKPOINT_NUMBER_RE.match(name)
+    if match is not None:
+        return (1, int(match.group(1)), name)
+    return (0, 0, name)
+
+
 def poll_reports(report_dir: Path) -> dict[str, int]:
     """Cycle/promotion counts from the newest checkpoint the container wrote.
 
@@ -761,7 +781,9 @@ def poll_reports(report_dir: Path) -> dict[str, int]:
     # Bounded: a report dir flooded with checkpoints (or one giant file) is
     # untrusted output, and parsing it without a ceiling would turn the
     # container's filesystem into this process's memory budget.
-    checkpoints = sorted(report_dir.glob("checkpoint-*.json"))[-MAX_CHECKPOINTS_SCANNED:]
+    checkpoints = sorted(report_dir.glob("checkpoint-*.json"), key=_checkpoint_sort_key)[
+        -MAX_CHECKPOINTS_SCANNED:
+    ]
     for path in checkpoints:
         try:
             if path.stat().st_size > MAX_CHECKPOINT_BYTES:

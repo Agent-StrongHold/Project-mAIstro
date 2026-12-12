@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-core/tests: +5
-  packages/hive-conductor/backend/tests: +30
+  packages/hive-conductor/backend/tests: +33
 ---
 
 # 552 slice `rsi-canonical-containment`: the ADR-093 floor on the dispatch path
@@ -59,17 +59,20 @@ Tier 3 container past it. Lane `auto-552-552-rsi-canonical-containmen-2`.
   profile). The kvm-unopenable test was updated for the refined contract:
   with the profile absent the device note still dominates.
 - `packages/hive-conductor/backend/tests/test_rsi_container_dispatch.py`
-  (+10): Tier 3-only refusal at the reason, the gate, launch and the HTTP
+  (+12): Tier 3-only refusal at the reason, the gate, launch and the HTTP
   route; tier→runtime selection (gvisor→`runsc`, strongest-wins); the
   TTL cache; a missing canonical substrate reading as refusal-not-crash; the
   bounded checkpoint channel (flooded dir, oversized file skipped unread,
-  negative counts refused).
+  negative counts refused, unpadded `checkpoint-cycle-100.json` numeric
+  ordering, and `checkpoint-final.json`/cycle retention over non-cycle noise).
 - `packages/hive-conductor/backend/tests/test_rsi_execution_containment.py`
-  (+18): the #309 grammar at the boundary — quotes, substitutions, newlines,
+  (+19): the #309 grammar at the boundary — quotes, substitutions, newlines,
   Unicode separators, option injection, oversized rosters, empty entries;
   canonicalization-not-echo; refusal when the grammar cannot be loaded; the
-  loaded module proven to be the canonical FILE; route-level refusal and
-  canonical forwarding.
+  loaded module proven to be the canonical FILE; standalone file-path loading
+  when `maistro_rsi` is not installed (workspace layout, `RSI_MODEL_GRAMMAR_FILE`
+  runtime image override, and missing-override refusal); route-level refusal
+  and canonical forwarding.
 - `packages/hive-conductor/backend/tests/test_rsi_tier2_receipt_live.py`
   (+2, new file): the LIVE containment receipt — the real `container_argv`
   flags against a real Tier 2+ guest, proving from the host that a

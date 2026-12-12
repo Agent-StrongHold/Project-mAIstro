@@ -666,6 +666,48 @@ class TestModelIdentifiersCrossTheBoundaryValidated:
             "maistro_rsi" + os.sep + "model_identifiers.py"
         )
 
+    def test_the_grammar_loads_from_file_path_when_package_is_not_installed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """In the shipped Conductor runtime image (`packages/hive-conductor/`
+        `Dockerfile`), `maistro_rsi` is not installed; `_model_grammar()` falls
+        back to loading the canonical stdlib-only file via workspace layout or
+        `RSI_MODEL_GRAMMAR_FILE`."""
+        import shutil
+        import sys
+
+        from services import rsi_execution_policy as policy
+
+        # Block package import so only the file-path loader can resolve it.
+        monkeypatch.setitem(sys.modules, "maistro_rsi.model_identifiers", None)
+
+        # 1. Workspace layout fallback (no env override).
+        monkeypatch.delenv(policy._MODEL_GRAMMAR_ENV, raising=False)
+        monkeypatch.setattr(policy, "_MODEL_GRAMMAR", [])
+        assert policy.resolve_model("gemini/gemini-2.5-flash") == "gemini/gemini-2.5-flash"
+
+        # 2. Explicit RSI_MODEL_GRAMMAR_FILE override (exact Dockerfile shape).
+        canonical = Path(policy.__file__).resolve().parents[3] / (
+            "maistro-rsi/src/maistro_rsi/model_identifiers.py"
+        )
+        shipped_copy = tmp_path / "maistro_rsi_grammar" / "model_identifiers.py"
+        shipped_copy.parent.mkdir(parents=True)
+        shutil.copy2(canonical, shipped_copy)
+
+        monkeypatch.setenv(policy._MODEL_GRAMMAR_ENV, str(shipped_copy))
+        monkeypatch.setattr(policy, "_MODEL_GRAMMAR", [])
+        assert policy.resolve_genome_roster(" code , gemini/gemini-2.5-flash ") == (
+            "code,gemini/gemini-2.5-flash"
+        )
+        with pytest.raises(policy.RsiPolicyError):
+            policy.resolve_model("openrouter/model'; id")
+
+        # 3. Missing env-override path refuses rather than silently falling back.
+        monkeypatch.setenv(policy._MODEL_GRAMMAR_ENV, str(tmp_path / "absent.py"))
+        monkeypatch.setattr(policy, "_MODEL_GRAMMAR", [])
+        with pytest.raises(policy.RsiPolicyError, match="cannot be validated"):
+            policy.resolve_model("gemini/gemini-2.5-flash")
+
     @pytest.fixture
     def started(self, monkeypatch: pytest.MonkeyPatch, rsi_activated) -> list:
         """The success-path harness, mirroring the route tests above: the

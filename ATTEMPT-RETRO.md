@@ -1,46 +1,46 @@
-# Attempt retro — lane L552 salvage (job 1082f4e630a24ded8685320e806c1003)
+# Attempt retro — lane L552 salvage (job 94095d3232534b179031f4fdbfa1609b)
 
 ## What I tried
-- Found one uncommitted salvage file: `packages/hive-conductor/Dockerfile` (adds
-  `RSI_MODEL_GRAMMAR_FILE=/app/maistro_rsi_grammar/model_identifiers.py` to the runtime
-  ENV and copies `packages/maistro-rsi/src/maistro_rsi/model_identifiers.py` into the
-  image). Backed it up to `~/Git/wt/incoming-552-dockerfile.patch` before touching it.
-- Verified the fix against the committed slice (07fae6d821): `rsi_execution_policy.py`
-  `_model_grammar_path()` prefers the env override; in the image,
-  `/app/backend/services/rsi_execution_policy.py` → `parents[3]` = `/`, so the
-  workspace-layout fallback cannot find the grammar — the env override is required.
-- Normalized the salvage's two-line COPY to one line: two line-based parsers
-  (`test_workspace_authority_durable.py::_image_path_of_default_roster`,
-  `scripts/check-build-context.py::_copy_sources`) only tolerated the multi-line form
-  by accident (trailing `\` tokenized, bogus `copies['\\']` entry banked).
-- Validated: `uv run ruff check .`, `uv run ruff format --check .`,
-  `scripts/check-build-context.py`, `scripts/check-image-inventory.py`,
-  `scripts/check-suite-inventory.py` ×3 suites,
-  `.venv/bin/python -m pytest` on the 3 backend RSI test files,
-  `uv run pytest` core sandbox + maistro-rsi reachability,
-  standalone grammar load via `spec_from_file_location`,
-  `DOCKER_HOST=... docker build --check -f packages/hive-conductor/Dockerfile .`.
+- Inspected PR #2805 CI check-runs and Codex review comments in `dispatch-context.json`:
+  on `148730f88d`, `integration-scope` concluded `success`, while `test`, `coverage (Hive backend)`,
+  and `Coverage gate` failed because `test_rsi_tier2_receipt_live.py` raised
+  `ContainmentUnavailable` instead of skipping on non-Kata/gVisor CI hosts.
+- Salvaged the uncommitted working-tree edit to
+  `packages/hive-conductor/backend/tests/test_rsi_tier2_receipt_live.py` (backed up to
+  `../incoming-552.patch`) and added an `(OSError, subprocess.SubprocessError)` skip guard
+  on `docker image inspect` for `runsc`-without-`docker` hosts.
+- Addressed Codex P2 on `packages/hive-conductor/backend/services/rsi_container_dispatch.py`
+  (`poll_reports`): added `_checkpoint_sort_key` (`final > numeric cycle > other`) so unpadded
+  `checkpoint-cycle-100.json` sorts after `checkpoint-cycle-99.json` and `checkpoint-final.json`
+  survives noise under the `MAX_CHECKPOINTS_SCANNED` cap.
+- Added 2 regression tests in `test_rsi_container_dispatch.py` (confirmed failing first:
+  returned `cycles_run=99` vs `100` and `0` vs `15`), 1 standalone file-path grammar test in
+  `test_rsi_execution_containment.py` (covering workspace fallback, `RSI_MODEL_GRAMMAR_FILE`,
+  and missing-override refusal), and a `describe(spec)` fallback assertion.
+- Updated `docs/testing/inventory-notes/552-rsi-canonical-containment.md` (`+30` -> `+33`).
 
 ## What worked
-- All green: 143 backend RSI tests, 56 passed + 7 skipped core/rsi, ruff clean,
-  build-context/image-inventory/suite-inventory gates ok, BuildKit `--check`:
-  "Check complete, no warnings found."
-- Standalone load evidence: grammar module imports stdlib-only, `validate_identifier`
-  works from the exact path the image will use — the comment's claim holds.
-- Committed tests already pin the regression: missing grammar refuses
-  (`test_a_missing_grammar_refuses_rather_than_forwards`) and the bound module is the
-  canonical file (`test_the_grammar_is_the_canonical_module_not_a_copy`).
+- `.venv/bin/python -m pytest packages/hive-conductor/backend/tests/test_rsi_{container_dispatch,execution_containment,tier2_receipt_live}.py`
+  with coverage: **146 passed** (including live Kata receipt), 100% coverage on
+  `rsi_container_dispatch.py` (256/256) and 99% on `rsi_execution_policy.py` (100% of diff).
+- Simulated non-Kata/gVisor CI host (`PATH=/nonexistent`): `test_rsi_tier2_receipt_live.py`
+  cleanly skipped (**2 skipped, 0 errors** in 1.13s).
+- `uv run pytest packages/maistro-core/tests/sandbox/test_real_backend.py packages/maistro-rsi/tests/test_non_production_reachability.py`: **56 passed, 7 skipped**.
+- All gates green: `ruff check`, `ruff format --check`, `check-suite-inventory.py` x3
+  (`5481`, `20836`, `1906`), `check-radon-baseline.py` (124/124), `check-vulture-baseline.py`
+  (`packages/*/src`, 1196/1196), `check-build-context.py`, `check-image-inventory.py`,
+  `mypy detect.py`, `node --test tests/ci/integration-scope.test.cjs` (14/14).
 
 ## What didn't
-- My first standalone-load probe expected `validate_identifier('../etc/passwd')` to
-  raise — it didn't. Reading the grammar: `.` and `/` are in `ALLOWED_CHARACTERS`
-  (`A-Za-z0-9._/:+-`) by design (gateway aliases like `openai/gpt-4o`); traversal
-  semantics are out of the grammar's scope. My expectation was wrong, not the code.
+- Running the entire 5480-test `packages/hive-conductor/backend/tests` directory locally with
+  `--timeout=30` hit a 30s per-test timeout under load on unrelated
+  `test_evolution_cadence_charter.py::test_valid_charter_admits_a_canonical_run_with_chartered_provenance`
+  (passed 11/11 when run standalone in 50.75s) and exceeded the 300s bash timeout.
+- Running `check-vulture-baseline.py` without CI's `packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
+  args failed on default test paths (`rc=1`); with CI's exact args it exited `0`.
 
 ## What might work next
-- An image build + smoke (`docker build … && docker run … python -c "import services.rsi_execution_policy"`)
-  would prove the in-container grammar resolution end-to-end; `--check` lint + the
-  standalone load are the evidence here.
-- Slice 3 (`rsi-canonical-work-consumer`, #50) still needs verified canonical
-  Invocation/Event seams + M3 work-source contracts and the durable-run-record.
-- A gvisor/`runsc` host would let the same receipt run without Kata.
+- Wait for CI `test`, `coverage (Hive backend)`, `Coverage gate`, and `integration-scope`
+  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`) on the
+  new commit to confirm green across non-Kata GitHub runners.
+- Next slice in epic #552: slice 3 (`rsi-canonical-work-consumer`, #50) once slice 2 merges.
