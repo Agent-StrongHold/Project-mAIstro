@@ -29,9 +29,15 @@ Two movements, both for #38 closeout:
   shape — because the durable `create_root` fences on canonical existence
   (#37) and a routed submission must find its Workspace there. The test
   bodies are unchanged; the memory leg is unchanged (no authority bound, so
-  it keeps the pre-#37 create-any-root behaviour). The `_AuthorizedSpine`
-  fence tests stay in-memory-only: they model fence semantics through a
-  Workspace store the durable legs already exercise in
+  it keeps the pre-#37 create-any-root behaviour). The PostgreSQL leg admits
+  under a fresh principal of its own — exactly the shared default-actor
+  stamp is remapped — because the battery shares one migrated database and
+  the per-principal active-Run ceiling counts across every Workspace, so a
+  leg must neither spend the shared budget nor inherit what an earlier
+  suite left on it (`test_pg_spine_crash_windows.py`'s filler-Run
+  isolation; the production ceilings stay the defaults). The
+  `_AuthorizedSpine` fence tests stay in-memory-only: they model fence
+  semantics through a Workspace store the durable legs already exercise in
   `tests/persistence/test_workspace_scope_fence_pg.py`.
 
 No existing test was removed, renamed, or weakened.

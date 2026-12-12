@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import asyncio
 import os
+from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -30,6 +32,7 @@ from maistro.tasks.admission import (
 )
 from maistro.tasks.models import TaskCreate, TaskStatus
 from maistro.tasks.queue import TaskQueue
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
 from maistro.testing.postgres import postgres_dsn
 from maistro.workspaces.model import WorkspaceNotFound
 
@@ -108,26 +111,52 @@ async def spine(request: pytest.FixtureRequest, tmp_path):
         pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
 
     asyncpg = pytest.importorskip("asyncpg")
+    from maistro.graph import Graph
     from maistro.projects.pg_scope_store import PgProjectScopeStore
-    from maistro.runs.concurrency import RunConcurrencyLimits
+    from maistro.runs.model import Run
     from maistro.runs.pg_store import PgRunStore
     from maistro.testing.postgres import provision_workspace
+
+    class _LegPrincipalRunStore(PgRunStore):
+        """This leg's Run store: admissions carry a principal it alone owns.
+
+        The battery shares one migrated PostgreSQL between suites, and the
+        per-principal active-Run ceiling counts across every Workspace, so
+        the default actor the tasks conftest stamps on every submission is
+        one budget the whole battery spends together. A routing leg must
+        neither spend that budget nor inherit what an earlier suite left
+        on it: exactly that one shared stamp is remapped to a fresh
+        principal of the leg's own — the isolation
+        `test_pg_spine_crash_windows.py` gives its filler Runs — and the
+        production ceilings stay the defaults. A principal any caller
+        chose explicitly passes through untouched.
+        """
+
+        def __init__(
+            self, pool: Any, *, project_store: PgProjectScopeStore, principal: str
+        ) -> None:
+            super().__init__(pool, project_store=project_store)
+            self._leg_principal = principal
+
+        async def create_run(
+            self,
+            graph: Graph,
+            *,
+            actor_principal_id: str | None = None,
+            **kwargs: Any,
+        ) -> Run:
+            if actor_principal_id == DEFAULT_TEST_ACTOR_PRINCIPAL_ID:
+                actor_principal_id = self._leg_principal
+            return await super().create_run(graph, actor_principal_id=actor_principal_id, **kwargs)
 
     pool = await asyncpg.create_pool(dsn, min_size=1, max_size=8)
     try:
         projects = PgProjectScopeStore(pool)
         for workspace_id in _ROUTED_WORKSPACE_IDS:
             await provision_workspace(pool, workspace_id)
-        # Headroom, not a weakened fence: the concurrency ceilings are the
-        # admission gate's own subject
-        # (tests/runs/test_run_concurrency_limits.py), while this leg shares
-        # one migrated database with the rest of the suite, whose earlier
-        # legs leave active Runs under the suite's single default actor. A
-        # routing test must fail on routing, not on a principal budget some
-        # other suite spent — the same headroom test_pg_spine_crash_windows.py
-        # gives its shared-database legs.
-        limits = RunConcurrencyLimits(per_principal=512, per_workspace=512)
-        runs = PgRunStore(pool, project_store=projects, concurrency_limits=limits)
+        runs = _LegPrincipalRunStore(
+            pool, project_store=projects, principal=f"routing-leg-{uuid4().hex}"
+        )
         router = WorkspaceRoutingAdmitter(runs, projects, default_workspace_id="default")
         yield projects, runs, router
     finally:
