@@ -335,3 +335,74 @@ Repeated local-only rechecks cannot establish these missing acceptance facts.
 
 Progress: checked=1 issue, done=1 focused validation round, skipped=0 issues,
 errors=0 unexpected validation failures; next=owner-provided CI/UAT evidence.
+
+## Independent verification round at `571e491ccac704ce517ee16d7360323d1f12618b`
+
+Job `c1d842aab5b44fe18497839e2fb8c2d5`, assigned issue #2724 only, verifier+writer
+role. Starting head was the clean `d21dac3329`; `origin/develop` had advanced one
+docs-only commit (`7375160644a`, epic #878 slice plans), so it was merged as
+`571e491cca` (ATTEMPT-RETRO.md cross-lane conflict resolved by writing back this
+lane's committed retro). Product diff `93d4985fad..571e491cca` over `packages/`,
+`alembic/`, `scripts/`, `.github/` and all tests is **empty** — byte-identical to
+the validated implementation candidate. The assigned job directory again
+contained **no `check-*.log` files** (fourth consecutive round); every check below
+was executed locally at this head, not inherited. Local logs: `/tmp/2724-c1d8/`.
+
+### Executed commands and outcomes
+
+- `git fetch origin` + `git rev-list --count origin/develop ^HEAD` — 1; merged as
+  above; `git status` clean afterwards.
+- `uv run ruff check .` — exit 0, all checks passed.
+- `uv run ruff format --check .` — exit 0, 8032 files already formatted.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence
+  60 --exclude '*/third_party/*'` — exit 0; 1196 reviewed identities = 1196
+  findings, unclassified=0. No unbanked identity; no ledger amendment made.
+- `uv run mypy packages/maistro-core/src … packages/maistro-ext-sdk/src` — exit 0,
+  no issues in 1038 source files.
+- `uv run python scripts/check-suite-inventory.py` — exit 0; 21 suites match.
+- `uv run python scripts/check-backlog-consistency.py` — exit 0.
+- Fresh `pgvector/pgvector:pg18` container `maistro-2724-c1d8-pg` on loopback
+  55561; `uv run alembic upgrade head` — exit 0, empty → `077` (A10 schema).
+- Real-PG pack `MAISTRO_REQUIRE_PG_LEGS=1 uv run pytest
+  packages/maistro-core/tests/interactions
+  packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py
+  packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py
+  packages/maistro-server/tests/api/test_pg_external_continuation_2724.py
+  packages/maistro-server/tests/api/test_external_oidc_door_2724.py -x -q` —
+  **136 passed, 0 skipped** in 43.6s.
+- `uv run pytest tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py -q` — **188 passed,
+  1 xfailed** in 35.5s.
+- `uv run pytest packages/hive-conductor/backend/tests/
+  test_interaction_invitation_lifecycle.py -x -q` — **43 passed** (internal HITL).
+- `uv run python scripts/check-external-interaction-certification.py` — exit 0,
+  ADMISSIBLE at `571e491cca…`, landed=9/9, missing=none. `--gate` — **exit 1**:
+  `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`. Fail-closed by
+  design; not a gate regression and not vulture debt.
+- Claim-integrity seam re-read at this head: `oidc.py::_subject` returns the raw
+  signed `sub` (no normalization) and `_email_policy` requires
+  `claims.get("email_verified") is True` — string/numeric `"false"` can never
+  become verified-contact evidence.
+
+### Acceptance disposition at this head (unchanged limits, re-executed)
+
+| Criterion | Evidence and limit |
+| --- | --- |
+| AC1 no account / independent branches / restart-replay-race / revoked-forwarded links | 136/0 real-PG-OIDC-HTTP pack green at this head. Deployed provider/browser lifecycle and real process restart **UNVERIFIED** (owner environment). |
+| AC2 cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Vectors present and executed in the 188-test pack (named tests for each). Exact-payload signature binding and deployed UAT **UNVERIFIED** (owner environment). |
+| AC3 internal HITL preserved | 43-test invitation lifecycle pack green; durable-admission pin included in the certification pack. |
+| AC4 exact SHA and CI/UAT evidence | Exact SHAs published here (`93d4985fad` candidate, `571e491cca` head). Hosted CI at the candidate and whole-path deployed UAT **UNVERIFIED** — this lane cannot push or deploy. |
+| DOD merged production path, executable tests, canonical authority | Composition preflight ADMISSIBLE 9/9; canonical `Goal -> Graph -> Run -> NodeRun -> Attempt` untouched; executable positive/negative tests land with the branch. Merge/deployment certification **UNVERIFIED**. |
+
+Disposition: **BLOCKED**, unchanged. No concrete implementation, test or ledger
+failure was reproduced at this head, so no repair was warranted (speculative or
+cosmetic changes are prohibited). `issue-2724-certification-evidence.json`
+remains honestly fail-closed (`exit_ready: false`, `candidate_sha: null`). Four
+consecutive verification rounds now reproduce the identical result; the missing
+acceptance facts (hosted CI run + whole-path deployed/provider-test-environment
+certification at a pinned candidate) can only be produced by the authorized
+owner.
+
+Progress: checked=1 issue, done=1 verification round (+1 develop docs sync
+merge), skipped=0, errors=0 unexpected validation failures; next=owner-provided
+hosted CI + deployed UAT evidence at the pinned candidate.

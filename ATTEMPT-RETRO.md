@@ -1,27 +1,20 @@
 ## What I tried
-- Froze scope to #2724, assigned branch/worktree, starting SHA `b1a1d54824541e985fffdb0b5a9c566013d8d2c9`; supplied base `7375160644a66d5c269c60251504119f13f06aef` resolves locally. Starting tree clean; preserved all implementation commits.
-- Read AGENTS.md, supplied dispatch-context.json, prior result/retro, accepted ADR-077, ADR-083026-6c72, ADR-090726-9a4e, production startup/canonical settlement and adjacent tests. Product diff from `93d4985fad` to HEAD is docs-only.
-- Inspected assigned job directory: no `check-*.log` files available. Writer role assumed; ran checks directly rather than trusting prior claims.
-- Ran `uv run ruff check .`, `uv run ruff format --check .`, CI-exact `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`.
-- Fresh isolated PG18 container `maistro-2724-17329-pg`, port 55544; `uv run alembic upgrade head` then required-PG interactions/replicas/independent-branch/HTTP/OIDC pytest pack. Stopped only this container afterwards; data retained.
-- Ran certification/vector pytest pack, internal HITL/invitation/assurance pytest pack, suite inventory, certification preflight and strict `--gate`. Exact paths/commands in `docs/testing/issue-2724-validation-a359246bab.md`.
-- Appended evidence/AC limits to that existing validation record; this retrospective is the only other changed file. No production/test/ledger/grant edits or GitHub mutations.
+- Froze scope to issue #2724 at clean start head `d21dac3329`; base supplied `7375160644a`. Job dir again had **no `check-*.log` files** (4th consecutive round) — ran every check myself instead of trusting prior claims.
+- `git fetch origin`: `origin/develop` = `7375160644a`, 1 commit ahead of branch. Merged it as `571e491cca`; the only conflict was the recurring cross-lane `ATTEMPT-RETRO.md` clash, resolved by writing back this lane's committed retro (no work discarded; both versions in history). Merge delta is docs-only (epic-878 slices); `git diff 93d4985fad 571e491cca` over `packages/`, `alembic/`, `scripts/`, `.github/`, all tests = **empty**.
+- Full battery at `571e491cca`: ruff check/format, CI-exact vulture, mypy (7 packages), suite inventory, backlog consistency; fresh PG18 container `maistro-2724-c1d8-pg` + `alembic upgrade head` (empty→077); real-PG pack (136), certification+vectors (188+1x), HITL pack (43); certification preflight and strict `--gate`.
+- Appended this round's evidence to `docs/testing/issue-2724-validation-a359246bab.md`. No product/test/ledger/grant edits; no GitHub mutations.
 
 ## What worked
-- Ruff passes, 8031 files formatted; Vulture passes, 1196 reviewed identities = 1196 findings, unclassified=0. No justified exact-debt-ledger repair.
-- Empty PG database migrated to 077; real-PG/OIDC/HTTP pack 136 passed, zero skips. Actual shipped verifier uses real RSA/JWKS over loopback HTTP; canonical Run recovers after pool reconstruction.
-- Certification/vectors 188 passed, 1 xfailed; internal HITL/assurance 137 passed; inventory 21 suites match, 41268 unique identities. No test delta.
-- Certification preflight exits 0: ADMISSIBLE, landed=9/9. Logs under `/tmp/2724-17329-*.log`; independently executed at assigned HEAD.
-- Startup/canonical forwarding preserves Goal -> Graph -> Run -> NodeRun -> Attempt. Certification ledger remains unchanged: exit_ready=false, candidate_sha=null, claims={}.
+- All locally executable gates green at the merged head: ruff (8032 files), vulture 1196=1196 unclassified=0, mypy 1038 files clean, inventory 21/21, backlog OK.
+- Real-PG pack **136 passed, 0 skipped** (43.6s) with real RSA/JWKS over loopback HTTP; vectors **188 passed, 1 xfailed**; HITL **43 passed**. Preflight exit 0: ADMISSIBLE, landed=9/9.
+- Claim-integrity seam re-verified: `oidc.py::_subject` returns raw signed `sub`; `_email_policy` requires `email_verified is True`.
+- Strict gate reproduced exit 1: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)` — fail-closed by design, not a regression.
 
 ## What didn't
-- `uv run python scripts/check-external-interaction-certification.py --gate` exits 1: `Verdict: **ADMISSIBLE** (admissible=True, certified=False)`.
-- AC1/AC2 complete deployed email/provider/browser/signing lifecycle, real process restart, AC4 hosted CI/UAT and DOD merged-production certification remain UNVERIFIED. Local pool reconstruction, injected floor and retargeting refusal do not prove those requirements.
-- No driver logs available; cannot inspect claimed driver checks or infer whether checks ran elsewhere.
-- One ADR filename lookup returned `ENOENT`; resolved actual path with `find` and read the accepted ADR. No code defect reproduced; speculative changes would not address missing evidence.
+- `scripts/check-external-interaction-certification.py --gate` exits 1 exactly as in all prior rounds. The certification ledger stays `exit_ready: false, candidate_sha: null` because AC4 (and deployed portions of AC1/AC2) require hosted CI + whole-path deployed/provider-test-environment evidence (email, Entra/Google, scoped UI, exact-payload signing, real process restart) that only an authorized owner can produce. No local defect was reproduced, so any code "repair" would be speculative/cosmetic — prohibited.
 
 ## What might work next
-- Authorized owner: provide hosted CI and whole-path deployed/provider-test-environment evidence at an exact pinned candidate (email, Entra and Google, scoped UI, policy-required exact-payload signing, actual process restart, canonical PG continuation and negative vectors).
-- Repair any actual deployed-path failures and revalidate before updating certification claims. Keep the ledger fail-closed until the full evidence exists.
-- Do not dispatch another unchanged local-only validation round expecting it to establish hosted/deployed acceptance facts.
-- checked=1 issue, done=1 focused validation round, skipped=0 issues, errors=0 unexpected validation failures; next=owner-provided CI/UAT evidence.
+- Authorized owner: run hosted CI and whole-path deployed/provider-test-environment certification at the pinned candidate `93d4985fad` (or a successor), publish evidence, and only then flip `issue-2724-certification-evidence.json` claims.
+- If that evidence exposes failures, repair against the actual failures and re-run this battery before changing claims. Keep the ledger fail-closed meanwhile.
+- Do not dispatch another unchanged local-only validation round expecting it to establish hosted/deployed acceptance facts (now confirmed across 4 rounds with identical results).
+- checked=1 issue, done=1 verification round (+1 develop docs sync), skipped=0, errors=0; next=owner-provided CI/UAT evidence.
