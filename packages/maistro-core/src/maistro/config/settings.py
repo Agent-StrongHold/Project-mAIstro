@@ -287,9 +287,11 @@ class ExternalOidcProviderSettings(BaseModel):
     Compose the shipped OIDC verifier (``maistro.interactions.oidc``) by
     naming issuers here; the deployment flow (the browser callback that makes
     Entra ID or Google mint an ID token for this client) stays with the host.
-    Either name a ``preset`` or give the full contract explicitly; a config
-    that names neither fails at resolve time rather than composing a verifier
-    that vouches for nothing.
+    Either name a ``preset`` or give the full contract explicitly; resolution
+    into a frozen ``OidcProvider`` lives in
+    ``maistro.interactions.oidc.resolve_oidc_provider_settings`` so this
+    configuration module (on the RSI promotion closure) never imports runtime
+    interaction or graph modules.
     """
 
     provider: str = Field(
@@ -331,52 +333,6 @@ class ExternalOidcProviderSettings(BaseModel):
         default_factory=lambda: ["mfa"],
         description="`amr` values that vouch the STEP_UP assurance floor",
     )
-
-    def resolve(self) -> Any:
-        """Build the verifier's frozen provider spec from this configuration.
-
-        Returns the ``maistro.interactions.oidc.OidcProvider``; import is
-        lazy so config stays import-light. A config that names neither a
-        preset nor a full explicit contract raises instead of resolving to a
-        spec that would vouch for nothing.
-        """
-        from maistro.interactions.oidc import OidcProvider, entra_provider, google_provider
-
-        step_up = frozenset(self.step_up_amr)
-        if self.preset == "google":
-            if not self.client_id:
-                raise ValueError("external_oidc provider 'google' preset requires client_id")
-            return google_provider(
-                self.client_id,
-                provider=self.provider,
-                require_email_verified=self.require_email_verified,
-                step_up_amr=step_up,
-            )
-        if self.preset == "entra":
-            if not (self.tenant_id and self.client_id):
-                raise ValueError(
-                    "external_oidc provider 'entra' preset requires tenant_id and client_id"
-                )
-            return entra_provider(
-                self.tenant_id,
-                self.client_id,
-                provider=self.provider,
-                require_email_verified=self.require_email_verified,
-                step_up_amr=step_up,
-            )
-        if not (self.issuer and self.audience and self.jwks_url):
-            raise ValueError(
-                f"external_oidc provider {self.provider!r} needs a preset or an explicit "
-                "issuer, audience and jwks_url"
-            )
-        return OidcProvider(
-            provider=self.provider,
-            issuer=self.issuer,
-            audience=self.audience,
-            jwks_url=self.jwks_url,
-            require_email_verified=self.require_email_verified,
-            step_up_amr=step_up,
-        )
 
 
 class Settings(BaseSettings):

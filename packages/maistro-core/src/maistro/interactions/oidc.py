@@ -43,7 +43,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -54,6 +54,9 @@ from maistro.interactions.principal import (
     VerifiedExternalPrincipal,
 )
 
+if TYPE_CHECKING:
+    from maistro.config.settings import ExternalOidcProviderSettings
+
 __all__ = [
     "ENTRA_ISSUER_TEMPLATE",
     "ENTRA_JWKS_TEMPLATE",
@@ -63,6 +66,7 @@ __all__ = [
     "OidcProvider",
     "entra_provider",
     "google_provider",
+    "resolve_oidc_provider_settings",
 ]
 
 #: The uniform refusal detail. Every rejected credential raises the same
@@ -220,6 +224,51 @@ def entra_provider(
         jwks_url=ENTRA_JWKS_TEMPLATE.format(tenant=tenant_id),
         require_email_verified=require_email_verified,
         step_up_amr=step_up_amr,
+    )
+
+
+def resolve_oidc_provider_settings(spec: ExternalOidcProviderSettings) -> OidcProvider:
+    """Build a frozen :class:`OidcProvider` from :class:`ExternalOidcProviderSettings`.
+
+    A config that names neither a preset nor a full explicit contract raises
+    instead of resolving to a spec that would vouch for nothing. Kept in this
+    module rather than on ``ExternalOidcProviderSettings`` so
+    :mod:`maistro.config.settings` stays free of runtime interaction imports.
+    """
+    step_up = frozenset(spec.step_up_amr)
+    if spec.preset == "google":
+        if not spec.client_id:
+            raise ValueError("external_oidc provider 'google' preset requires client_id")
+        return google_provider(
+            spec.client_id,
+            provider=spec.provider,
+            require_email_verified=spec.require_email_verified,
+            step_up_amr=step_up,
+        )
+    if spec.preset == "entra":
+        if not (spec.tenant_id and spec.client_id):
+            raise ValueError(
+                "external_oidc provider 'entra' preset requires tenant_id and client_id"
+            )
+        return entra_provider(
+            spec.tenant_id,
+            spec.client_id,
+            provider=spec.provider,
+            require_email_verified=spec.require_email_verified,
+            step_up_amr=step_up,
+        )
+    if not (spec.issuer and spec.audience and spec.jwks_url):
+        raise ValueError(
+            f"external_oidc provider {spec.provider!r} needs a preset or an explicit "
+            "issuer, audience and jwks_url"
+        )
+    return OidcProvider(
+        provider=spec.provider,
+        issuer=spec.issuer,
+        audience=spec.audience,
+        jwks_url=spec.jwks_url,
+        require_email_verified=spec.require_email_verified,
+        step_up_amr=step_up,
     )
 
 

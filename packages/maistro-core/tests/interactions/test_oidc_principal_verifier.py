@@ -16,6 +16,8 @@ verifier actually does.
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import threading
 import time
@@ -27,6 +29,8 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from jwt.algorithms import RSAAlgorithm
 
+from maistro.config import settings as settings_module
+from maistro.config.settings import ExternalOidcProviderSettings
 from maistro.graph.durable_runs.interaction import InteractionAssuranceFloor
 from maistro.interactions.oidc import (
     ENTRA_ISSUER_TEMPLATE,
@@ -37,6 +41,7 @@ from maistro.interactions.oidc import (
     OidcProvider,
     entra_provider,
     google_provider,
+    resolve_oidc_provider_settings,
 )
 from maistro.interactions.principal import (
     ExternalPrincipalUnverified,
@@ -398,3 +403,97 @@ class TestProviderConfigurationContract:
                 audience="a",
                 jwks_url="https://issuer.example/jwks.json",
             )
+
+    def test_resolve_settings_google_preset_and_missing_client_id(self) -> None:
+        spec = resolve_oidc_provider_settings(
+            ExternalOidcProviderSettings(
+                provider="google",
+                preset="google",
+                client_id="apps-client",
+                require_email_verified=True,
+                step_up_amr=["mfa", "hwk"],
+            )
+        )
+        assert spec.issuer == GOOGLE_ISSUER
+        assert spec.jwks_url == GOOGLE_JWKS_URL
+        assert spec.audience == "apps-client"
+        assert spec.require_email_verified is True
+        assert spec.step_up_amr == frozenset({"mfa", "hwk"})
+
+        with pytest.raises(ValueError, match="client_id"):
+            resolve_oidc_provider_settings(
+                ExternalOidcProviderSettings(provider="google", preset="google")
+            )
+
+    def test_resolve_settings_entra_preset_and_missing_components(self) -> None:
+        spec = resolve_oidc_provider_settings(
+            ExternalOidcProviderSettings(
+                provider="entra",
+                preset="entra",
+                tenant_id="contoso.onmicrosoft.com",
+                client_id="entra-client",
+            )
+        )
+        assert spec.issuer == ENTRA_ISSUER_TEMPLATE.format(tenant="contoso.onmicrosoft.com")
+        assert spec.jwks_url == ENTRA_JWKS_TEMPLATE.format(tenant="contoso.onmicrosoft.com")
+        assert spec.audience == "entra-client"
+
+        with pytest.raises(ValueError, match="tenant_id and client_id"):
+            resolve_oidc_provider_settings(
+                ExternalOidcProviderSettings(
+                    provider="entra", preset="entra", tenant_id="contoso.onmicrosoft.com"
+                )
+            )
+        with pytest.raises(ValueError, match="tenant_id and client_id"):
+            resolve_oidc_provider_settings(
+                ExternalOidcProviderSettings(
+                    provider="entra", preset="entra", client_id="entra-client"
+                )
+            )
+
+    def test_resolve_settings_explicit_contract_and_missing_fields(self) -> None:
+        spec = resolve_oidc_provider_settings(
+            ExternalOidcProviderSettings(
+                provider="custom",
+                issuer="https://issuer.example/realm",
+                audience="aud-1",
+                jwks_url="https://issuer.example/jwks.json",
+                require_email_verified=True,
+            )
+        )
+        assert spec.provider == "custom"
+        assert spec.issuer == "https://issuer.example/realm"
+        assert spec.audience == "aud-1"
+        assert spec.jwks_url == "https://issuer.example/jwks.json"
+        assert spec.require_email_verified is True
+
+        with pytest.raises(ValueError, match="preset or an explicit"):
+            resolve_oidc_provider_settings(
+                ExternalOidcProviderSettings(
+                    provider="custom",
+                    issuer="https://issuer.example/realm",
+                    audience="aud-1",
+                )
+            )
+
+    def test_config_settings_keeps_interactions_off_promotion_surface(self) -> None:
+        tree = ast.parse(inspect.getsource(settings_module))
+        interaction_imports: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                interaction_imports.extend(
+                    alias.name
+                    for alias in node.names
+                    if alias.name == "maistro.interactions"
+                    or alias.name.startswith("maistro.interactions.")
+                )
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (
+                    node.module == "maistro.interactions"
+                    or node.module.startswith("maistro.interactions.")
+                )
+            ):
+                interaction_imports.append(node.module)
+        assert interaction_imports == []

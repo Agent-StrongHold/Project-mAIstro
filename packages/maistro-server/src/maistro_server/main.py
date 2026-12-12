@@ -730,13 +730,18 @@ def _compose_principal_verifier(settings: Settings) -> Any:
     issuer's published JWKS — the production consumer the certification ledger
     recorded as missing, composed without any dependency on hive-conductor.
     """
-    from maistro.interactions.oidc import OidcExternalPrincipalVerifier
+    from maistro.interactions.oidc import (
+        OidcExternalPrincipalVerifier,
+        resolve_oidc_provider_settings,
+    )
     from maistro.interactions.principal import RefusingExternalPrincipalVerifier
 
     if not settings.external_oidc_providers:
         return RefusingExternalPrincipalVerifier()
     return OidcExternalPrincipalVerifier(
-        providers=[spec.resolve() for spec in settings.external_oidc_providers]
+        providers=[
+            resolve_oidc_provider_settings(spec) for spec in settings.external_oidc_providers
+        ]
     )
 
 
