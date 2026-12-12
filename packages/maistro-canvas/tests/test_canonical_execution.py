@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -38,9 +39,9 @@ class _QueueTransitionFailingRunStore(InMemoryRunStore):
             raise RuntimeError("queue transition failed")
         return await super().transition_run(run_id, target, **kwargs)
 
-    async def delete_run(self, run_id: str) -> bool:
+    async def delete_run(self, run_id: str, *, force: bool = False) -> bool:
         self.deleted_runs.append(run_id)
-        return await super().delete_run(run_id)
+        return await super().delete_run(run_id, force=force)
 
 
 async def _adapter() -> tuple[CanvasCanonicalExecution, InMemoryRunStore, str]:
@@ -271,6 +272,118 @@ async def test_reclaimed_worker_attempt_is_fenced_before_retry() -> None:
     run = await runs.get_run(run_id)
     assert run is not None
     assert run.status is RunStatus.COMPLETED
+
+
+async def _racing_worker_after_reclaim(
+    adapter: CanvasCanonicalExecution,
+    runs: InMemoryRunStore,
+    run_id: str,
+    stage: str,
+    output: list[str],
+) -> asyncio.Task[Any]:
+    """A worker whose executor output arrives after its lease was reclaimed.
+
+    The only double is the executor ``operation``: it blocks until released,
+    then hands back provider output, exactly like a provider call whose HTTP
+    response lands after another process already reclaimed the Attempt's
+    lease. The fence is the adapter's real lease-reclaim writer
+    (``_reclaim_recovered_attempt`` -- the same authorized path the retry
+    branch and the failure path use); neither the fences nor the store are
+    mocked. In-memory store writes never suspend the loop, so the
+    interleaving is deterministic: the reclaim lands while the worker is
+    suspended between its executor's return and the Attempt settle.
+    """
+    release = asyncio.Event()
+    returning = asyncio.Event()
+
+    async def operation() -> list[str]:
+        await release.wait()
+        # Announce the provider effect finished; the worker has NOT yet
+        # settled its Attempt when this fires.
+        returning.set()
+        return output
+
+    worker = asyncio.create_task(adapter.execute_stage(run_id, stage, operation))
+    launched: Attempt | None = None
+    for _ in range(500):
+        for node_run in await runs.list_node_runs(run_id):
+            for attempt in await runs.list_attempts(node_run.node_run_id):
+                if attempt.status is AttemptStatus.RUNNING:
+                    launched = attempt
+        if launched is not None:
+            break
+        await asyncio.sleep(0)
+    assert launched is not None, "racing worker never launched a physical Attempt"
+
+    release.set()
+    await returning.wait()
+
+    persisted = await runs.get_attempt(launched.attempt_id)
+    assert persisted is not None
+    terminal = await adapter._reclaim_recovered_attempt(persisted)
+    assert terminal.status is AttemptStatus.CANCELLED
+    return worker
+
+
+async def test_captured_output_for_a_reclaimed_attempt_is_not_projected() -> None:
+    """A fenced Attempt outranks the executor output it captured in-flight.
+
+    The zombie worker's late provider result must not be returned as the
+    stage result after the lease reaper fenced the Attempt CANCELLED (#735).
+    """
+    adapter, runs, _project_id = await _adapter()
+    run_id = await adapter.admit(
+        job_id="job-late-output",
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action="generate",
+        actor_principal_id="user-1",
+    )
+
+    worker = await _racing_worker_after_reclaim(adapter, runs, run_id, "generate", ["image://late"])
+
+    with pytest.raises(RunIntegrityError, match="refuses the late projection"):
+        await worker
+
+    node_runs = await runs.list_node_runs(run_id)
+    assert len(node_runs) == 1
+    attempts = await runs.list_attempts(node_runs[0].node_run_id)
+    assert [attempt.status for attempt in attempts] == [AttemptStatus.CANCELLED]
+    run = await runs.get_run(run_id)
+    assert run is not None
+    assert run.status is RunStatus.RUNNING
+
+
+async def test_captured_empty_hero_output_for_a_reclaimed_attempt_does_not_complete_the_run() -> (
+    None
+):
+    """The reference-hero short-circuit cannot complete a Run on fenced output.
+
+    An empty hero list captured by a fenced Attempt would otherwise
+    transition the still-RUNNING Run to COMPLETED with status-only checks,
+    erasing the reclaim's authority (#735).
+    """
+    adapter, runs, _project_id = await _adapter()
+    run_id = await adapter.admit(
+        job_id="job-late-hero",
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action="reference",
+        actor_principal_id="user-1",
+    )
+
+    worker = await _racing_worker_after_reclaim(adapter, runs, run_id, "reference.hero", [])
+
+    with pytest.raises(RunIntegrityError, match="refuses the late projection"):
+        await worker
+
+    node_runs = await runs.list_node_runs(run_id)
+    assert len(node_runs) == 1
+    attempts = await runs.list_attempts(node_runs[0].node_run_id)
+    assert [attempt.status for attempt in attempts] == [AttemptStatus.CANCELLED]
+    run = await runs.get_run(run_id)
+    assert run is not None
+    assert run.status is RunStatus.RUNNING
 
 
 async def test_requested_cancel_fences_active_attempt_and_cancels_logical_identity() -> None:

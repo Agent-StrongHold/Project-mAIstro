@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeVar, cast, runtime_checkable
 
 from maistro.capabilities.binding_store import BindingResolutionError
 from maistro.runs.store import RunIntegrityError
@@ -720,7 +720,12 @@ class CanvasExecutor:
         return updated_job, updated_layer
 
     async def cancel_job(self, job_id: str, *, org_id: str) -> GenerationJobRecord:
-        """Cancel a pending or running Canvas receipt and its canonical execution."""
+        """Cancel a pending or running Canvas receipt and its canonical execution.
+
+        A receipt whose bound canonical Run already terminalized (the worker
+        completed or failed it while the receipt lagged) adopts the Run's
+        terminal state instead of being relabelled CANCELLED over it (#735).
+        """
         job = await self._store.get_job(job_id, org_id=org_id)
         if job is None:
             raise JobNotFoundError(f"job {job_id!r} not found")
@@ -737,7 +742,15 @@ class CanvasExecutor:
                     f"Canvas job {job.id!r} names canonical Run {run_id!r} but no adapter is bound"
                 )
             await self._canonical_execution.cancel(run_id)
-
+            # cancel() is a durable no-op once the Run is terminal: the worker
+            # can have completed or failed it while this receipt still read
+            # PENDING/RUNNING. Re-project the receipt from the Run's terminal
+            # state -- the same table reconciliation uses -- so the receipt
+            # follows canonical truth rather than relabelling completed work
+            # as cancelled (#735).
+            projected = await self._canonical_execution.project_receipt(job, self._store)
+            if projected is not None:
+                return cast(GenerationJobRecord, projected)
         job.status = JobStatus.CANCELLED
         job.completed_at = datetime.now(UTC)
         return await self._store.update_job(job, org_id=org_id)

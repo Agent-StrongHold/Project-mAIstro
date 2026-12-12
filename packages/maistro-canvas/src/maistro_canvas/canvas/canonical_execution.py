@@ -458,6 +458,26 @@ class CanvasCanonicalExecution:
                 return await canvas_store.get_job(job.id, org_id=job.org_id)
         return job
 
+    async def project_receipt(self, job: Any, canvas_store: Any) -> Any | None:
+        """Re-project one non-terminal receipt from its Run's terminal truth.
+
+        ``cancel`` is a durable no-op once the Run is terminal, so a receipt
+        that still reads PENDING/RUNNING while its bound Run already completed
+        or failed cannot learn that from ``cancel`` itself. This projects the
+        receipt through the same state table admission recovery uses, so the
+        receipt adopts the Run's terminal state instead of being relabelled
+        over it (#735). Returns ``None`` when the Run is not terminal or the
+        receipt carries no Run correlation; the caller then keeps its own
+        disposition.
+        """
+        run_id = canonical_run_id(job.params)
+        if run_id is None:
+            return None
+        run = await self._require_run(run_id)
+        if run.status not in TERMINAL_RUN_STATUSES:
+            return None
+        return await self._project_receipt(job, run, canvas_store)
+
     async def _completed_paths(self, run_id: str) -> list[str] | None:
         """Read result paths only from completed canonical Attempts."""
         paths: list[str] = []
@@ -587,6 +607,18 @@ class CanvasCanonicalExecution:
                     timeout_s=timeout_s,
                 )
             if captured:
+                # The executor captured output, but local evidence is not the
+                # fence (#735): an Attempt reclaimed (or fenced) while the
+                # provider call was in flight settles CANCELLED, and that
+                # persisted record outranks the late output. Projecting it
+                # here would return stale provider work as the stage result
+                # -- or, for an empty hero list, complete the Run.
+                if attempt.status is not AttemptStatus.COMPLETED:
+                    raise RunIntegrityError(
+                        f"Canvas stage {stage!r} captured output but its Attempt is "
+                        f"{attempt.status.value!r}; persisted evidence refuses "
+                        "the late projection"
+                    )
                 return await self._project_stage_result(run_id, stage, captured[0])
             if attempt.status is AttemptStatus.COMPLETED:
                 return await self._project_stage_result(run_id, stage, cast(T, attempt.result))
