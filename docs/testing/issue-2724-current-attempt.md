@@ -1,5 +1,43 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier round at `d2c225dd3e` — job `db05012fd3d44f0f82ab39aa41a22167` (no new owner artifacts; battery carried over)
+
+**BLOCKED (unchanged): AC4 hosted CI and deployed Entra/Google UAT remain
+owner-side.** Frozen assignment: #2724 only, head `d2c225dd3e`, supplied base
+`b51b303cfa` (= `origin/develop`, re-fetched and confirmed an ancestor — no
+drift since the completed sync merge `9cb219c44b`). PR #2751's head `fc8b692a`
+also resolves as an ancestor of this tree. The job manifest has `checks: []`
+and the directory contains **no driver `check-*.log`** (16th consecutive round),
+so driver verification stays UNVERIFIED and the battery remains lane-executed.
+
+This round deliberately did **not** rerun the full local battery. Per the
+standing consensus (three retros), identical local reruns are redispatched only
+with new artifacts or a concrete failing command. Neither exists: a scan of the
+dispatch context found 1552 issue comments — all lane progress/retro markers
+plus nine Codex review summaries about unrelated surfaces (chat sessions, goal
+pagination, episodic context) — and **no owner-supplied hosted-CI or UAT
+evidence**. The delta from battery SHA `9cb219c44b` to `d2c225dd3e` is
+docs-only (`ATTEMPT-RETRO.md`, this file), so the recorded green battery at
+`9cb219c44b` (147 core + 50 server real-PG, 90 HITL, zero skips) still applies
+to this source tree byte-for-byte. Fresh focused instruments at `d2c225dd3e`:
+
+| Executed command (after `uv run`) | Outcome |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | exit 0 / 8055 files already formatted |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; verdict `ADMISSIBLE`, counts `{absent:0, landed:9, partial:0}`, `certified:false`, sha pinned to this head; all AC1–AC4+DOD rows `EXECUTABLE` |
+| Same script `--gate` | **exit 1**, expected fail-closed (`ADMISSIBLE ... landed=9/9 missing=none`, no claim) |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q -rx` | **188 passed, 1 xfailed** (the documented strict xfail: in-memory reference reconstruction) |
+| `python scripts/check-suite-inventory.py` | exit 0: 21 suites match, no duplicate evidence |
+
+Ledger unchanged: `exit_ready:false`, `candidate_sha:null`, `claims:{}`. No
+source/test/ledger edit, no fetch beyond the read-only develop check, no GitHub
+mutation. Acceptance disposition is identical to the `9cb219c44b` round below:
+AC1–AC3 and DOD carry executed local evidence; AC4 (hosted CI at the candidate
+SHA and full email/Entra/Google/UI/required-signing UAT) remains UNVERIFIED and
+unclaimable from this lane. Next action is unchanged: a release owner supplies
+hosted CI and deployed UAT at an exact candidate SHA, then the existing ledger
+is populated and `--gate` must exit 0.
+
 ## Salvaged develop sync and focused validation at `9cb219c44bf5` — job `752c04cb4cff466ebcb73482eb688c58`
 
 **BLOCKED: local checks pass; the deployed lifecycle and exact-candidate CI/UAT

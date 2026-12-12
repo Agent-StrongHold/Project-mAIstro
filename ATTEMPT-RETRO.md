@@ -1,27 +1,22 @@
+# ATTEMPT-RETRO — issue #2724 verifier round at head `d2c225dd3e` (job `db05012fd3d44f0f82ab39aa41a22167`)
+
 ## What I tried
-- Froze scope to #2724, starting `96b1f350926e`, supplied base `b51b303cfaced`; read repository instructions, dispatch evidence, prior result and historical C901 log.
-- Preserved inherited work in `../incoming-2724.patch` and `../incoming-2724-index.patch` before resolving `ATTEMPT-RETRO.md`.
-- Finished the already-started exact-base merge as `9cb219c44bf547f1668aa0b6f33e035c9e09c705`; retained the incoming `docs/coordination/41-draft.md` unchanged.
-- Read accepted runtime/store/Hybrid ADRs and proposed interaction ADR; inspected shipped PG/OIDC composition, canonical forwarding and test bodies.
-- Ran `uv sync --locked --extra dev`, ruff check/format, CI-exact vulture, radon, route-permissions, promotion, reachability, direct-effects, enumerations, inventory and certification preflight/strict gate.
-- Reused existing PG18 at migration 077; ran scoped core/server PG tests, certification vectors and backend HITL tests via `uv run pytest` with long timeouts.
-- Updated `docs/testing/issue-2724-current-attempt.md` with exact commands, acceptance limits and job-local `worker-*.log` locations; no source/test/ledger changes.
+- Froze scope to #2724 at head `d2c225dd3e`; verified supplied base `b51b303cfa` still equals `origin/develop` after a read-only fetch (`git fetch origin develop`) — no drift, so the develop-sync block from the prior round is already resolved by merge `9cb219c44b` and no conflict resolution was needed.
+- Scanned the supplied dispatch context (79 sources, 1552 issue comments) for new owner-supplied hosted-CI/UAT artifacts: only lane progress/retro bot markers and nine unrelated Codex review summaries. No new evidence exists.
+- Confirmed the job directory has no driver `check-*.log` (`checks: []`) — 16th consecutive round; driver verification remains UNVERIFIED, battery remains lane-executed.
+- Confirmed the delta from battery SHA `9cb219c44b` (whose green full battery is recorded in `docs/testing/issue-2724-current-attempt.md` and job `752c04cb`'s `worker-*.log`) is docs-only: `git diff --stat 9cb219c44b d2c225dd3e` = ATTEMPT-RETRO.md + issue-2724-current-attempt.md. Per standing consensus, did NOT redispatch the identical full-battery rerun.
+- Ran fresh focused instruments at `d2c225dd3e` (all `uv run`): `ruff check .` exit 0; `ruff format --check .` exit 0 (8055 files); `python scripts/check-external-interaction-certification.py --json` exit 0 (ADMISSIBLE, landed 9/9, absent 0, certified=false, AC1–AC4+DOD rows EXECUTABLE); same script `--gate` exit 1 (expected fail-closed while `exit_ready:false`); `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q -rx` → 188 passed, 1 xfailed (documented strict xfail, in-memory reference reconstruction); `python scripts/check-suite-inventory.py` exit 0 (21 suites match).
+- Prepended this round to `docs/testing/issue-2724-current-attempt.md`; no source, test, or quality-ledger edits; no GitHub mutation.
 
 ## What worked
-- Merge conflict resolved without discarding work; first durable artifact committed before further validation.
-- Fresh ruff and exact-CI vulture pass: 1196 reviewed identities = 1196 findings, unclassified 0; no ledger amendment justified. All other listed static gates pass.
-- At tested merge SHA: 147 core + 50 server passed with required PG legs and zero skips; server suite includes actual SIGKILL/restart and canonical Run completion.
-- Certification/vector pack: 188 passed, 1 documented strict xfail (reference-store reconstruction, not counted as durable evidence); backend HITL: 90 passed.
-- Normal-environment inventory: all 21 suites match; preflight ADMISSIBLE 9/9; strict gate honestly exits 1, not CERTIFIED.
+- All deterministic instruments reproduce the recorded fail-closed contract at this head: report exit 0 `ADMISSIBLE {absent:0, landed:9, partial:0}`, gate exit 1, 188+1x vectors, inventory 21 suites — byte-identical outcomes to the `9cb219c44b` battery round on the same source tree.
+- Ledger state is honest and unchanged: `exit_ready:false`, `candidate_sha:null`, `claims:{}`; nothing is claimed, so the CI step passes by design.
+- Carry-over reasoning is sound and documented: docs-only delta means the recorded green battery (147 core + 50 server real-PG, 90 HITL, zero skips) applies to this tree without a rerun.
 
 ## What didn't
-- Initial status was `UU ATTEMPT-RETRO.md`: the prior merge was unfinished, not a new production defect.
-- Manifest has `"checks": []`; no driver `check-*.log` exists in this job. Historical `C901 lifespan is too complex (12 > 10)` does not reproduce.
-- First inventory run inherited PG overrides: `DRIFT packages/maistro-core/tests: expected 20928, collected 20949`. Scoped and full reruns without those overrides pass; no invented +21 delta.
-- Ledger still has `"exit_ready": false`, `"candidate_sha": null`; `--gate` exits 1 as intended.
-- No executed evidence of delivered email, browser UI, deployed Entra/Google, exact-payload approval signing, or hosted CI at this candidate. Loopback OIDC/MFA does not prove those.
+- No owner artifacts arrived: AC4 (hosted CI at an exact candidate SHA and full email/Entra/Google/UI/required-signing UAT for both providers) remains unproducible from a lane that cannot push and has no deployed provider test bed. This is the sole blocker; it is not locally repairable.
+- The dispatch supplied no `check-*.log` files, so nothing new could be verified from the driver side either.
 
 ## What might work next
-- Release owner: supply hosted CI and full email/provider/UI/required-signing UAT for both Entra and Google at an exact candidate SHA; then populate the existing ledger and require `--gate` exit 0.
-- Preserve canonical settlement and stronger approval refusal; do not equate OIDC `amr=mfa` with a signature over the exact effect.
-- Do not redispatch identical local reruns without new artifacts or a concrete failing command. No local production repair is evidenced here.
+- Release owner: run hosted CI and complete deployed UAT (email delivery, Entra AND Google verification, scoped UI, policy-required signing) at an exact candidate SHA; then populate `docs/testing/issue-2724-certification-evidence.json` (set `exit_ready`, `candidate_sha`, claims) and require `scripts/check-external-interaction-certification.py --gate` exit 0.
+- Do not redispatch identical local reruns without new artifacts or a concrete failing command; preserve canonical settlement forwarding and the stronger approval refusal; never equate OIDC `amr=mfa` with a signature over the exact effect.
