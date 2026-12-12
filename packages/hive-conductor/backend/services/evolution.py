@@ -479,7 +479,12 @@ class _EvolutionService:
         self._availability_reason = None
 
     def _domain_state_reason(self) -> str:
-        reason = "Evolution population is not initialized"
+        if self.search_mode == "pack" and getattr(self, "_pack_domain", None) is None:
+            # Pack mode (#2829): the search domain is the missing piece, not
+            # the retired tournament population.
+            reason = "Evolution pack search domain is not initialized"
+        else:
+            reason = "Evolution population is not initialized"
         if self._last_cycle_error:
             reason = f"{reason}: {self._last_cycle_error}"
         return reason

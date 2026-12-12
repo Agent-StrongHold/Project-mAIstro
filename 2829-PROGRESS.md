@@ -8,9 +8,13 @@
 - Ambiguity: supplied path is under ~/Git/wt rather than ~/Git/worktrees; use assigned worktree as explicitly required. Writer role applies (implementation assignment).
 - Dispatch snapshot read locally; no check-*.log files in job directory. No GitHub actions or list refreshes.
 - Acceptance snapshot: unchanged charter/recovery/replay tests; evidence/hash gated benchmark promotion; ledger-bounded truthful stop; identical restart/replay state; ADR-088 search/retirement update. Human preferred approval, archived populations, governed-call/charter continuity are proposed-contract checks.
-- Status: implementation complete; repairs verified (approval-route import bug fixed with
-  regression test; store-double protocol conformance); ADR-088 updated; inventory note
-  recorded (+28); full hive backend suite 5388 passed / 121 skipped; ruff clean; committed.
+- Status: implementation complete and committed. Repairs verified: the approval-route
+  ImportError fixed with a regression test; store-double protocol conformance; truthful
+  pack-mode availability reason. Diff-coverage gate ok (90%/80% per changed file, PG legs
+  included via the live compose container). ADR-088 updated; inventory note +68; full hive
+  backend suite 5424 passed / 123 skipped (2 standalone-green flakes, untouched files);
+  ruff clean; inventory gate ok (5549).
 - Acceptance evidence: AC1 charter/recovery/replay unchanged and passing; AC2 promotion +
   eval-hash refusal tests; AC3 budget ledger truthful-stop tests; AC4 restart/replay
-  identical-domain tests (SQLite + service restore); AC5 ADR-088 search/retirement section.
+  identical-domain tests (SQLite + service restore + journal replay); AC5 ADR-088
+  search/retirement section.
