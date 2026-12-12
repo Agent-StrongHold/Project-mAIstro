@@ -28,6 +28,13 @@ from maistro.fleet_comms.decision_relay import (
     UnknownRuling,
     classify_ruling,
 )
+from maistro.fleet_comms.decision_stream import (
+    DecisionRecord,
+    DecisionStreamId,
+    DecisionStreamRegistry,
+    get_decision_registry,
+    record_decision,
+)
 from maistro.fleet_comms.digest import OwnerDigest, OwnerDigestBuilder
 from maistro.fleet_comms.escalation import (
     PAGE_CONDITIONS,
@@ -70,6 +77,9 @@ __all__ = [
     "BoardActivity",
     "CertEvidence",
     "DecisionLedger",
+    "DecisionRecord",
+    "DecisionStreamId",
+    "DecisionStreamRegistry",
     "DependencyDeclaration",
     "EscalationAction",
     "EscalationDecision",
@@ -93,4 +103,6 @@ __all__ = [
     "UnattributedRelay",
     "UnknownRuling",
     "classify_ruling",
+    "get_decision_registry",
+    "record_decision",
 ]
