@@ -66,9 +66,24 @@ _FRONTEND_STATUS_RE = re.compile(
     r"\b(?:complete|completed|success|succeeded|building|running|started|done|progress)\b",
     re.IGNORECASE,
 )
+# A timer callback's body is what the timer itself executes, so the capture
+# must stay inside that one statement: an unbraced arrow body cannot cross a
+# `;` or a newline, and the delay lookahead may run to the next `;` but no
+# farther. The previous shape captured `.*?` under DOTALL with a
+# numeric-literal-only delay lookahead, so a re-arm timer whose delay is a
+# call (`setTimeout(() => void run(false), backoffDelayMs())`, the #359
+# resilient-poll backoff) never satisfied the lookahead at its own argument
+# list -- instead the lazy body grew across hundreds of unrelated lines until
+# some distant `, 500)` completed it, and status words rendered from *backend*
+# run state inside that swallowed region were misattributed to the timer as a
+# client-side success animation. Bounding both sides keeps the signal's
+# meaning: it fires when the timer's own callback body says success/done, and
+# a non-numeric delay is matched from the callback's real argument boundary
+# instead of leaking the capture (a status word in the callback still fires,
+# whatever computes the delay).
 _TIMER_CALLBACK_RE = re.compile(
     r"setTimeout\s*\(\s*(?:\(\s*\)\s*=>|function\s*\([^)]*\))\s*"
-    r"(?P<body>\{.*?\}|.*?)(?=,\s*\d[\d_]*\s*\))",
+    r"(?P<body>\{.*?\}|[^;\n]*)(?=,\s*[^;]*\))",
     re.DOTALL,
 )
 _FETCH_RE = re.compile(
