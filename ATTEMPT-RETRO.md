@@ -1,21 +1,24 @@
-# ATTEMPT-RETRO — issue #2724 lane (auto-2724-2724-certify-external-interaction-production), verifier/writer round at d34a5ca4c2
-
 ## What I tried
-- Snapshot: sole frozen item #2724 at exact HEAD `d34a5ca4c2b9dead1c875426e9da272c98262426`, base `c1ebe17811a9` confirmed ancestor; tree clean; prior commits preserved.
-- Read job dispatch-context.json (75 sources), issue body/ACs, certification ledger `docs/testing/issue-2724-certification-evidence.json` (`exit_ready: false`, `candidate_sha: null`, `claims: {}`), gate `scripts/check-external-interaction-certification.py`, CI step `.github/workflows/quality.yml:2601`.
-- Job dir had **no `check-*.log`** (8th round) → ran the whole battery in-lane: ruff check/format (pass, 8045 files); suite inventory 21/21; CI-exact vulture `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196→1196, unclassified 0; preflight `--require-admissible` exit 0 (ADMISSIBLE 9/9 at this SHA); CI-exact no-arg gate step exit 0; strict `--gate` exit 1 (designed fail-closed); vectors 188+1x; HITL `-k hitl` 90; core 50; server 46+1skip; real PG18 (retained container `maistro-2724-fe241628-pg`, port 55554, alembic `077 (head)`, no-op upgrade) core 31/0-skip, server 10/0-skip with `MAISTRO_REQUIRE_PG_LEGS=1`; container stopped, data preserved.
-- Wrote `docs/testing/issue-2724-validation-d34a5ca4c2.md`, prepended the round section to `docs/testing/issue-2724-current-attempt.md` (noting the prior round skipped it), rewrote this retro; committed all three. No test nodes changed → no inventory delta note needed.
+- Frozen scope: issue #2724 only, assigned worktree, tested HEAD `d0b8d661331e79c918e5a2a728d11a5f56c0a48b`, supplied base `c1ebe17811a90545f90de14710878cd3246d88a4` resolved and confirmed ancestor; clean incoming tree, prior work preserved.
+- Read repository instructions, supplied dispatch/issue ACs, previous retro/result, certification harness/ledger, accepted runtime/store/crypto ADRs and Proposed interaction ADR. Inspected shipped verified-principal router, canonical settlement and OIDC test composition.
+- Ran ruff check/format, CI-exact vulture, suite inventory, certification preflight/no-argument/strict gates, certification+vectors, focused core and internal HITL packs; required real-PG core/server packs at Alembic 077.
+- Reused retained PG18 container `maistro-2724-fe241628-pg`, observed mapped port 55555, stopped in finally, data preserved; no credentials published.
+- Updated only `docs/testing/issue-2724-current-attempt.md` and this retro. No new validation file, speculative product repair, test nodes, inventory delta, quality ledger or grants. Local commit is the deliverable, not certification.
 
 ## What worked
-- Every locally executable gate and test pack is green at the exact SHA — identical counts to prior rounds (188+1x, 90, 50, 46+1, 31+10, 0 skipped), so the tree has not regressed since `4acf92d0f7`.
-- `git ls-remote origin develop` still `c1ebe17811a9` — no drift, no merge needed (verified, not assumed).
-- CI's exact A10 step (no args) passes locally at this tree; strict gate fail-closed exactly per ledger spec.
-- Retained PG reuse worked with image-default user (`POSTGRES_USER` unset → `postgres`) and observed mapped port 55554.
+- CI-exact vulture exits 0: 1196 reviewed identities -> 1196 findings, unclassified 0. No ledger amendment warranted despite repair authorization.
+- Ruff check/format exit 0 (8046 files); inventory matches 21 suites / 41339 unique nodes.
+- Preflight and no-argument gate exit 0: ADMISSIBLE 9/9, certified=False.
+- Fresh tests: 188 passed / 1 xfailed certification+vectors; 50 passed focused core; 90 passed internal HITL; required PG core 31 passed and server 49 passed, zero skips.
+- Real-PG server pack exercises shipped RSA/JWKS verification and canonical HTTP continuation/cancellation. Exact commands and AC-by-AC limitations are recorded in the current-attempt entry for job `2fb97172a5404f6481c2ef3581767ec6`.
 
 ## What didn't
-- AC4 remains unprovable from this lane: no hosted CI exists at any pinned candidate SHA (pushing is prohibited) and no deployed Entra/Google whole-path UAT exists. Strict `--gate` exits 1: `#2724 ADMISSIBLE at d34a5ca4c2…: landed=9/9 missing=none` while the ledger stays fail-closed — by design, not a defect. Driver again supplied no `check-*.log`, so "driver checks executed" stays unverified.
-- Alembic initially errored: `ConfigError: No database configured` — needs `DATABASE_URL`, not only `MAISTRO_TEST_PG_DSN`. Corrected; not a product defect.
+- Assigned job directory contains no `check-*.log`; driver verification claims cannot be inspected.
+- `uv run python scripts/check-external-interaction-certification.py --gate` exits 1; output: `#2724 ADMISSIBLE at d0b8d661331e79c918e5a2a728d11a5f56c0a48b: landed=9/9 missing=none`. Ledger retains `"exit_ready": false`, `"candidate_sha": null`, `"claims": {}`; fail-closed by design, not a reproduced defect.
+- Exact-SHA hosted CI and deployed whole-path Entra/Google UAT remain UNVERIFIED. Pool reconstruction is not actual process restart; loopback JWKS is not delivered email, scoped UI or policy-required exact-payload signing.
+- Earlier repeated local-only cycles could not obtain those release artifacts. This round finds no evidence supporting speculative code or ledger changes and does not claim every possible local check ran.
 
 ## What might work next
-- Owner/release-operator action only: pin/publish a candidate SHA, obtain hosted CI at that exact SHA, run deployed Entra AND Google whole-path UAT (delivered email, scoped UI, policy-required signing, real process restart, security negatives, canonical continuation). Repair concrete failures there; only then flip the ledger with a fresh battery at the pinned SHA.
-- In-lane: do not repeat unchanged local-only rounds; nothing locally executable remains unproven. If a future round gets driver `check-*.log` files, diff them against this note instead of re-running everything.
+- Authorized release operator: publish/pin candidate SHA, obtain hosted CI there, execute Entra AND Google deployed whole-path UAT (email delivery, scoped UI, required signing, real process restart, replay/race and security negatives, canonical continuation).
+- Repair actual failures exposed by those runs; record exact-SHA evidence before claiming certification. Keep ledger fail-closed until then.
+- Do not repeat unchanged local-only rounds. Resume this lane when missing CI/UAT artifacts or concrete failing logs are supplied; preserve prior implementation and commits.

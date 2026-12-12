@@ -1,5 +1,83 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused exact-debt and acceptance assessment — job `2fb97172a5404f6481c2ef3581767ec6`
+
+**Disposition: BLOCKED on production certification evidence; no reproduced local defect.**
+Frozen item: issue #2724 only, assigned worktree/branch, starting and tested HEAD
+`d0b8d661331e79c918e5a2a728d11a5f56c0a48b`; supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4` resolves and is an ancestor (exit 0).
+Incoming tree was clean. Existing implementations and prior commits were preserved.
+This round updates only this existing history and `ATTEMPT-RETRO.md`, rather than
+creating another validation file or speculatively changing working product code.
+
+### Inputs and authority
+
+- Read repository instructions, supplied `dispatch-context.json` (75 sources),
+  issue body/ACs, prior retro and supplied prior result. No remote enumeration,
+  GitHub mutations, develop sync, or claim that current remote CI is green.
+- The assigned job directory contains **no `check-*.log` files**. Driver checks
+  are unavailable for inspection, not passed. All results below are fresh local
+  executions; earlier notes are context, not execution evidence for this SHA.
+- Read accepted ADR-081426-1f7c (mechanics only), ADR-082826-d9f5 (canonical
+  Run-store projection), ADR-090726-9a4e (exact-payload approval evidence), and
+  Proposed ADR-120826-b7f4 (interaction projection; not overriding authority).
+- Inspected the shipped router's verified binding/assurance-floor enforcement,
+  `ExternalCanonicalSettlement` forwarding to `settle_interaction`, and the OIDC
+  test issuer/route composition. No new scheduler, authorization path, execution
+  store or authority is introduced. Policy-required signing is not satisfied by
+  merely verifying an OIDC token or by a route-admissibility result.
+
+### Executed commands and outcomes
+
+All pytest commands below use `uv run pytest ... -x -q`. Required PG runs set
+`MAISTRO_REQUIRE_PG_LEGS=1`, `MAISTRO_TEST_PG_DSN` and `DATABASE_URL` from the
+retained container configuration without publishing credentials.
+
+| Command / explicit test paths | Outcome |
+| --- | --- |
+| `uv run ruff check .` | exit 0, all checks passed |
+| `uv run ruff format --check .` | exit 0, 8046 files already formatted |
+| `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0, base `c1ebe17811a9` to candidate `d0b8d661331e`, 1196 reviewed identities to 1196 findings, unclassified 0 |
+| `uv run python scripts/check-suite-inventory.py` | exit 0, 21 suites / 41339 unique nodes; zero duplicate evidence |
+| `uv run python scripts/check-external-interaction-certification.py --require-admissible` | exit 0, ADMISSIBLE, landed=9/9, certified=False |
+| `uv run python scripts/check-external-interaction-certification.py` | exit 0, same preflight; not hosted CI evidence |
+| `uv run python scripts/check-external-interaction-certification.py --gate` | **exit 1**, fail-closed while ledger is unclaimed; output `#2724 ADMISSIBLE at d0b8d661331e79c918e5a2a728d11a5f56c0a48b: landed=9/9 missing=none` |
+| `tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py` | 188 passed, 1 xfailed; xfail is not counted as certification |
+| `packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py` | 50 passed |
+| `packages/hive-conductor/backend/tests -k hitl` | 90 passed, 5358 deselected |
+| `uv run alembic current`; `uv run alembic upgrade head` | both exit 0, `077 (head)`, no-op upgrade |
+| Required PG: `packages/maistro-core/tests/interactions/test_pg_invite_store.py packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py` | 31 passed, zero skipped |
+| Required PG: `packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py` | 49 passed, zero skipped |
+
+Retained PG18 container `maistro-2724-fe241628-pg` was validated by inspect before
+start, reused at observed mapped port 55555, then stopped in `finally`; data
+preserved. The OIDC provider test environment uses real RSA/JWKS over loopback
+HTTP. It is neither a verifier double nor deployed Entra/Google whole-path UAT.
+Dependency deprecation warnings did not fail the packs; no test nodes changed,
+so no inventory delta note is needed. The CI-repair ledger exception is permitted
+but no amendment is warranted: the exact scan reports no unbanked identities.
+
+### Acceptance disposition and next action
+
+| Criterion | Fresh executed evidence | Still UNVERIFIED |
+| --- | --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Vectors, real-PG invite/replica/human-branch packs and shipped HTTP continuation pass | Deployed email/provider/browser whole path and actual process restart; pool reconstruction is not process restart |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Vectors, verifier and required-PG HTTP/cancellation packs pass | Whole-path Entra AND Google verification, scoped UI and policy-required exact-payload signing |
+| AC3: preserve internal HITL | 90 internal HITL tests passed locally | Hosted result at tested SHA |
+| AC4: exact SHA and CI/UAT evidence | Exact tested SHA and local commands recorded above | Exact-SHA hosted CI and deployed whole-path UAT; neither supplied nor executed in this round |
+| DOD: merged production path, AC evidence, canonical authority | 9/9 preflight surfaces, canonical forwarding inspected, no authority changes | Merged certified whole path; no merge or integration approval performed |
+
+Ledger remains `exit_ready: false`, `candidate_sha: null`, `claims: {}`. Nothing
+observed justifies changing it or guessing a scanner repair. Prior attempts did
+not produce certification because repeating local gates cannot create the missing
+release evidence. An authorized release operator must pin/publish a candidate,
+obtain hosted CI at that SHA, execute the deployed whole-path UAT including real
+process restart and security negatives, and repair concrete failures exposed
+there. Do not repeat unchanged local-only rounds as a substitute.
+
+Progress: checked=1 issue, done=1 focused assessment, skipped=0, errors=0;
+certification remains blocked. No product, test, quality-ledger or grant edits.
+
 ## Independent verifier/writer round — job `5b5bf484de91487ca98b027076f5a177` (tested head `d34a5ca4c2b9dead1c875426e9da272c98262426`)
 
 **Disposition: BLOCKED on AC4 evidence only; full battery re-executed green at the exact head; no develop drift.** (The intervening round at `4acf92d0f7`, job `bb56ad464f14426ea6ee8f67ddb793e2`, published its evidence in `docs/testing/issue-2724-validation-4acf92d0f7.md` but recorded no section here — noted for completeness, not rewritten.) Job directory again contained **no `check-*.log` files** (8th consecutive round), so all evidence is in-lane, fresh at this SHA. Full command table and AC mapping: `docs/testing/issue-2724-validation-d34a5ca4c2.md`.
