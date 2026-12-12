@@ -1,0 +1,9 @@
+[
+  {"slug": "m8h-harness-baseline", "title": "Comparative harness and serial single-worker baseline over a real issue sample", "p": "P0"},
+  {"slug": "m8h-merge-readiness-and-revalidation", "title": "Merge-readiness prediction precision and rebase/revalidation cost", "p": "P1"},
+  {"slug": "m8h-collision-and-recovery", "title": "Lane collision, duplicate work, and abandoned-lane recovery", "p": "P1"},
+  {"slug": "m8h-pool-topologies-and-parallelism", "title": "Worker-pool topologies and throughput vs quality under parallelism levels", "p": "P1"},
+  {"slug": "m8h-dependency-selection-and-assignment", "title": "Dependency-aware issue selection and assignment from repository evidence", "p": "P2"},
+  {"slug": "m8h-reviewer-specialization", "title": "Reviewer specialization and adversarial review vs one competent reviewer", "p": "P2"},
+  {"slug": "m8h-dispositions-closeout", "title": "Evidence synthesis, terminal dispositions, and productization routing", "p": "P3"}
+]
