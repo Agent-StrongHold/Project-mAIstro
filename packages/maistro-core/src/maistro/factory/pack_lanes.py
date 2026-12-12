@@ -6,23 +6,29 @@ A **lane** is a delegated child Run (per ADR-062, issue #47) that:
 - Operates under a budget ledger (tokens, micro-USD, wall-time from Invocation accounting)
 - Has permissioned tool calls (every tool call is a canonical Attempt behind a permission decision)
 
-This module defines the lane contract and execution surface. Canonical execution
-remains ``Goal -> Graph -> Run -> NodeRun -> Attempt``; the lane is a child Run
-spawned through the governed seam, not a competing scheduler.
+The lane owns *delegation and accounting* for exactly one child Run; it never
+schedules, owns, or replays the canonical spine. Every Attempt it accounts for
+is created through the canonical Run/Attempt services — the deployment wires
+:class:`PackLaneAttemptRunner` to that path (``RunExecutionService.execute_node`` /
+``AttemptExecutionService.execute``). Canonical execution remains
+``Goal -> Graph -> Run -> NodeRun -> Attempt``.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
+
+from maistro.runs.model import TERMINAL_ATTEMPT_STATUSES, RunStatus
 
 if TYPE_CHECKING:
     from maistro.extensions.packs import PackManifest
-    from maistro.runs.model import Run
-    from maistro.sandbox.protocol import SandboxConfig
+    from maistro.runs.model import Attempt
+    from maistro.sandbox.protocol import SandboxConfig, SandboxInstance
 
 
 class PackLaneState(StrEnum):
@@ -36,6 +42,17 @@ class PackLaneState(StrEnum):
     CANCELLED = "cancelled"
     BUDGET_EXHAUSTED = "budget_exhausted"
     QUOTA_STOP = "quota_stop"
+
+
+TERMINAL_LANE_STATES: frozenset[PackLaneState] = frozenset(
+    {
+        PackLaneState.COMPLETED,
+        PackLaneState.FAILED,
+        PackLaneState.CANCELLED,
+        PackLaneState.BUDGET_EXHAUSTED,
+        PackLaneState.QUOTA_STOP,
+    }
+)
 
 
 class PackLaneError(RuntimeError):
@@ -112,13 +129,76 @@ class PackLaneReceipt:
     attempt_ids: tuple[str, ...] = ()
 
     def is_terminal(self) -> bool:
-        return self.state in {
-            PackLaneState.COMPLETED,
-            PackLaneState.FAILED,
-            PackLaneState.CANCELLED,
-            PackLaneState.BUDGET_EXHAUSTED,
-            PackLaneState.QUOTA_STOP,
-        }
+        return self.state in TERMINAL_LANE_STATES
+
+
+@dataclass(frozen=True, slots=True)
+class PackLaneAttemptUsage:
+    """What one Attempt consumed, in the lane's three ledger units."""
+
+    tokens: int
+    micro_usd: int
+    wall_time_seconds: int
+
+
+@dataclass(frozen=True, slots=True)
+class PackLaneAttemptRequest:
+    """The delegation payload for one canonical Attempt inside the lane.
+
+    ``budget_remaining`` is the ceiling snapshot the physical executor may
+    check *during* its turn — that is how a lane stops at its ceiling
+    mid-turn rather than only between Attempts. ``permission_gate`` is the
+    lane's tool allowlist decision: awaiting it with a tool name either
+    returns normally (allowed) or raises :class:`PackLaneSandboxError`
+    (denied, fail closed — an empty allowlist denies everything).
+    """
+
+    lane_id: str
+    run_id: str
+    node_id: str
+    attempt_index: int
+    budget_remaining: PackLaneBudget
+    permission_gate: Callable[[str], Awaitable[None]]
+
+
+#: The canonical Attempt seam. A deployment wires this to the Run/Attempt
+#: services (``RunExecutionService.execute_node``); the lane never fabricates
+#: Attempt identity itself.
+PackLaneAttemptRunner = Callable[[PackLaneAttemptRequest], Awaitable["Attempt"]]
+
+#: A read-only view of the fleet quota window. ``True`` means the window is
+#: exhausted and the lane must hard-stop with an honest reason. The lane reads
+#: this; it never decides quota policy.
+PackLaneQuotaGate = Callable[[], Awaitable[bool]]
+
+#: Maps one finished canonical Attempt onto the lane's ledger units.
+PackLaneUsageExtractor = Callable[["Attempt"], PackLaneAttemptUsage]
+
+#: ``Attempt.metrics`` key carrying the lane's ledger units. The executor
+#: records it from the provider's Invocation accounting.
+PACK_LANE_USAGE_METRICS_KEY = "pack_lane_usage"
+
+
+def default_usage_extractor(attempt: Attempt) -> PackLaneAttemptUsage:
+    """Read :data:`PACK_LANE_USAGE_METRICS_KEY` from a canonical Attempt.
+
+    Missing or malformed metrics read as zero consumption — never negative,
+    never guessed. Deployments whose Attempts carry usage elsewhere (e.g. an
+    ``InvocationUsage`` projection) supply their own extractor.
+    """
+
+    def _non_negative_int(raw: object) -> int:
+        return raw if type(raw) is int and raw >= 0 else 0
+
+    metrics = attempt.metrics
+    usage = metrics.get(PACK_LANE_USAGE_METRICS_KEY) if isinstance(metrics, dict) else None
+    if not isinstance(usage, dict):
+        return PackLaneAttemptUsage(tokens=0, micro_usd=0, wall_time_seconds=0)
+    return PackLaneAttemptUsage(
+        tokens=_non_negative_int(usage.get("tokens")),
+        micro_usd=_non_negative_int(usage.get("micro_usd")),
+        wall_time_seconds=_non_negative_int(usage.get("wall_time_seconds")),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,7 +206,9 @@ class PackLaneSpec:
     """The immutable specification for a pack-driven lane.
 
     A lane is created from this spec and executes as a child Run. The spec
-    carries the pack reference, budget, sandbox profile, and tool permissions.
+    carries the pack reference, the acting principal, the Goal revision the
+    child Run is admitted against, the budget, the sandbox profile, and the
+    tool permissions.
     """
 
     # Required fields (no defaults)
@@ -134,6 +216,7 @@ class PackLaneSpec:
     pack_asset_id: str
     budget: PackLaneBudget = field(repr=False)
     sandbox_config: SandboxConfig = field(repr=False)
+    actor_principal_id: str
     parent_run_id: str
     workspace_id: str
     project_id: str
@@ -144,20 +227,22 @@ class PackLaneSpec:
     pack_asset_version: str | None = None
     allowed_tools: tuple[str, ...] = ()
     execution_mode: str = "interactive"
+    goal_revision: int = 1
 
     def __post_init__(self) -> None:
-        if not self.lane_id.strip():
-            raise ValueError("lane_id must be non-empty")
-        if not self.pack_asset_id.strip():
-            raise ValueError("pack_asset_id must be non-empty")
-        if not self.parent_run_id.strip():
-            raise ValueError("parent_run_id must be non-empty")
-        if not self.workspace_id.strip():
-            raise ValueError("workspace_id must be non-empty")
-        if not self.project_id.strip():
-            raise ValueError("project_id must be non-empty")
-        if not self.goal_id.strip():
-            raise ValueError("goal_id must be non-empty")
+        for name in (
+            "lane_id",
+            "pack_asset_id",
+            "actor_principal_id",
+            "parent_run_id",
+            "workspace_id",
+            "project_id",
+            "goal_id",
+        ):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name} must be non-empty")
+        if self.goal_revision < 1:
+            raise ValueError("goal_revision must be a positive integer")
         if self.execution_mode not in ("interactive", "autonomous"):
             raise ValueError(f"invalid execution_mode: {self.execution_mode!r}")
 
@@ -166,8 +251,10 @@ class PackLane:
     """A pack-driven lane: a child Run executing a Pack inside a Blast Door on a budget.
 
     The lane manages the child Run's lifecycle, budget accounting, sandbox
-    enforcement, and tool permissions. It does not schedule or execute directly;
-    it coordinates through the canonical Run/Attempt seam.
+    enforcement, and tool permissions. It does not schedule or execute the
+    canonical spine; it delegates each Attempt through
+    :data:`PackLaneAttemptRunner` — the deployment's wiring of the canonical
+    Run/Attempt services — and accounts for what comes back.
     """
 
     def __init__(
@@ -175,15 +262,22 @@ class PackLane:
         spec: PackLaneSpec,
         *,
         run_store: Any,  # RunStore protocol
-        quota_tracker: Any,  # QuotaTracker protocol
         sandbox_selector: Any,  # SandboxSelector protocol
+        attempt_runner: PackLaneAttemptRunner,
+        quota_gate: PackLaneQuotaGate | None = None,
+        usage_extractor: PackLaneUsageExtractor | None = None,
     ) -> None:
         self._spec = spec
         self._run_store = run_store
-        self._quota_tracker = quota_tracker
         self._sandbox_selector = sandbox_selector
-        self._child_run: Run | None = None
-        self._sandbox_instance: Any = None
+        self._attempt_runner = attempt_runner
+        self._quota_gate = quota_gate
+        self._usage_extractor: PackLaneUsageExtractor = (
+            usage_extractor if usage_extractor is not None else default_usage_extractor
+        )
+        self._child_run: Any | None = None
+        self._sandbox_instance: SandboxInstance | None = None
+        self._sandbox_backend: Any | None = None
         self._state = PackLaneState.CREATED
         self._attempt_ids: list[str] = []
         self._budget_consumed = PackLaneBudget(
@@ -207,7 +301,7 @@ class PackLane:
         return self._state
 
     @property
-    def child_run(self) -> Run | None:
+    def child_run(self) -> Any | None:
         return self._child_run
 
     @property
@@ -231,15 +325,33 @@ class PackLane:
         )
 
     async def admit(self) -> PackLaneReceipt:
-        """Admit the lane: create the child Run and spawn the Blast Door sandbox."""
+        """Admit the lane: resolve the pack asset, create the child Run, spawn the Blast Door.
+
+        The pack's graph asset instantiates as the child Run's canonical Graph
+        (``GraphTemplate.instantiate`` → Run); a persona asset instantiates as
+        a canonical Persona bound onto the child Run at admission; a rubric
+        asset instantiates to prove it resolves in canonical shape (the eval
+        seam re-instantiates it when scoring). Unknown assets fail admission
+        with :class:`PackLanePackError`.
+        """
         if self._state != PackLaneState.CREATED:
             raise PackLaneError(f"lane already admitted, state={self._state.value}")
 
-        # Create child Run through the governed delegation seam
-        self._child_run = await self._create_child_run()
+        graph, persona_id = await self._resolve_pack_asset()
+
+        # Create the child Run through the store's governed delegation seam.
+        self._child_run = await self._run_store.create_run(
+            graph,
+            parent_run_id=self._spec.parent_run_id,
+            persona_id=persona_id,
+            actor_principal_id=self._spec.actor_principal_id,
+            provenance=self._delegation_provenance(),
+            goal_id=self._spec.goal_id,
+            goal_revision=self._spec.goal_revision,
+        )
         self._state = PackLaneState.ADMITTED
 
-        # Spawn the sandbox with the Blast Door profile
+        # Spawn the sandbox with the Blast Door profile.
         self._sandbox_instance = await self._spawn_sandbox()
 
         return self._build_receipt("admitted")
@@ -247,58 +359,67 @@ class PackLane:
     async def execute(self) -> PackLaneReceipt:
         """Execute the lane's pack through the child Run in the sandbox.
 
-        This is the main execution entry point. It runs the pack's graph/persona/rubric
-        through the canonical execution model, with budget enforcement and tool
-        permission checks at every Attempt.
+        This is the main execution entry point. Each of the child Run's graph
+        nodes becomes exactly one canonical Attempt through the wired
+        runner, gated by the budget check before it, the tool permission
+        gate inside it, and the fleet quota gate ahead of it. The lane stops
+        itself at its ceiling with a truthful receipt; a fleet-wide quota
+        stop yields a distinct, equally truthful one.
         """
         if self._state != PackLaneState.ADMITTED:
             raise PackLaneError(f"lane not admitted, state={self._state.value}")
 
         self._state = PackLaneState.RUNNING
-
+        reason = "pack execution completed"
         try:
-            # Instantiate the pack asset (graph/persona/rubric) into the child Run
-            await self._instantiate_pack_asset()
-
-            # Execute through the canonical Run -> NodeRun -> Attempt path
-            # with budget and permission checks at each Attempt
+            await self._transition_child_run(RunStatus.RUNNING)
             await self._execute_with_budget_and_permissions()
-
             self._state = PackLaneState.COMPLETED
-            return self._build_receipt("pack execution completed")
-
         except PackLaneBudgetExhausted as e:
             self._state = PackLaneState.BUDGET_EXHAUSTED
-            return self._build_receipt(f"budget exhausted: {e}")
+            reason = f"budget exhausted: {e}"
         except PackLaneQuotaStop as e:
             self._state = PackLaneState.QUOTA_STOP
-            return self._build_receipt(f"quota stop: {e}")
+            reason = f"quota stop: {e}"
         except Exception as e:
             self._state = PackLaneState.FAILED
-            return self._build_receipt(f"execution failed: {e}")
+            reason = f"execution failed: {e}"
         finally:
+            try:
+                await self._settle_child_run(reason)
+            except Exception as e:
+                # The lane's own decision stands, but the receipt must tell
+                # the truth about the child Run's settlement too.
+                self._state = PackLaneState.FAILED
+                reason = f"{reason}; child run settlement failed: {e}"
             await self._cleanup_sandbox()
+        return self._build_receipt(reason)
 
     async def stop(self, reason: str = "stop requested") -> PackLaneReceipt:
         """Stop the lane gracefully: cancel the child Run and reclaim Attempts."""
-        if self._state in {PackLaneState.COMPLETED, PackLaneState.FAILED, PackLaneState.CANCELLED}:
+        if self._state in TERMINAL_LANE_STATES:
             return self._build_receipt(f"already terminal: {self._state.value}")
 
         self._state = PackLaneState.CANCELLED
-
-        if self._child_run:
-            await self._cancel_child_run(reason)
-
-        await self._cleanup_sandbox()
+        try:
+            await self._settle_child_run(reason)
+        finally:
+            await self._cleanup_sandbox()
         return self._build_receipt(reason)
 
     async def reclaim_attempts(self) -> PackLaneReceipt:
-        """Reclaim any in-flight Attempts per ADR-082826-08f0 recovery semantics.
+        """Reclaim the child Run's in-flight Attempts per lease-lapse recovery semantics.
 
-        Returns a receipt with the reclaimed Attempt IDs and final state.
+        Attempts whose execution lease has lapsed settle ``CANCELLED`` with a
+        ``RECOVERED`` cause through the store's canonical reclaim; Attempts
+        with a live lease stay untouched (they are still owned and may
+        resume). Attempt ids the lane did not record itself (written after a
+        process death) join the receipt so recovery evidence is complete.
         """
         reclaimed = await self._reclaim_inflight_attempts()
-        self._attempt_ids.extend(reclaimed)
+        for attempt_id in reclaimed:
+            if attempt_id not in self._attempt_ids:
+                self._attempt_ids.append(attempt_id)
         return self._build_receipt(f"reclaimed {len(reclaimed)} attempts")
 
     def _build_receipt(self, reason: str) -> PackLaneReceipt:
@@ -311,53 +432,91 @@ class PackLane:
             attempt_ids=tuple(self._attempt_ids),
         )
 
-    async def _create_child_run(self) -> Run:
-        """Create the child Run through the governed delegation seam."""
-        # This integrates with maistro.runs.store for child Run creation
-        # with provenance linking to parent Run and pack identity
-        from maistro.graph.definitions import Graph
-        from maistro.runs.model import GraphSnapshot, Run
-
-        provenance = {
+    def _delegation_provenance(self) -> dict[str, Any]:
+        manifest = self._spec.pack_manifest
+        return {
             "parent_run_id": self._spec.parent_run_id,
             "delegation_key": f"pack-lane:{self._spec.lane_id}",
-            "pack_id": self._spec.pack_manifest.pack_id,
-            "pack_version": self._spec.pack_manifest.version,
+            "pack_id": manifest.pack_id,
+            "pack_version": manifest.version,
             "pack_asset_id": self._spec.pack_asset_id,
+            "pack_asset_version": self._spec.pack_asset_version,
         }
 
-        # A minimal GraphSnapshot is needed for Run creation
-        graph = Graph(
-            graph_id=f"pack-lane-graph-{uuid.uuid4().hex[:8]}",
-            workspace_id=self._spec.workspace_id,
-            project_id=self._spec.project_id,
-            version=1,
-            name=f"pack-lane-{self._spec.pack_asset_id}",
-            description="",
-            nodes=(),
-            edges=(),
+    async def _resolve_pack_asset(self) -> tuple[Any, str | None]:
+        """Resolve the pack asset into the child Run's Graph and persona binding."""
+        from maistro.extensions.packs import (
+            PackAssetKind,
+            PackAssetUnknown,
+            instantiate_graph_asset,
+            instantiate_persona_asset,
+            instantiate_rubric_asset,
         )
-        graph_snapshot = GraphSnapshot.from_graph(graph)
+        from maistro.graph.definitions import Graph
 
-        child_run = Run(
-            run_id=f"run-{uuid.uuid4().hex[:12]}",
-            workspace_id=self._spec.workspace_id,
-            project_id=self._spec.project_id,
-            graph=graph_snapshot,
-            parent_run_id=self._spec.parent_run_id,
-            goal_id=self._spec.goal_id,
-            provenance=provenance,
-            status="CREATED",
-        )
+        try:
+            asset = self._spec.pack_manifest.asset(
+                self._spec.pack_asset_id, self._spec.pack_asset_version
+            )
+        except PackAssetUnknown as e:
+            raise PackLanePackError(str(e)) from e
 
-        await self._run_store.create_run(child_run)
-        return child_run
+        graph: Graph
+        persona_id: str | None = None
+        if asset.kind is PackAssetKind.GRAPH_TEMPLATE:
+            template = instantiate_graph_asset(
+                self._spec.pack_manifest,
+                self._spec.pack_asset_id,
+                workspace_id=self._spec.workspace_id,
+                version=self._spec.pack_asset_version,
+            )
+            graph = template.instantiate(
+                project_id=self._spec.project_id,
+                name=f"pack-lane:{asset.asset_id}",
+            )
+        else:
+            if asset.kind is PackAssetKind.PERSONA:
+                persona = instantiate_persona_asset(
+                    self._spec.pack_manifest,
+                    self._spec.pack_asset_id,
+                    workspace_id=self._spec.workspace_id,
+                    version=self._spec.pack_asset_version,
+                )
+                persona_id = persona.id
+            elif asset.kind is PackAssetKind.RUBRIC:
+                # Prove the rubric resolves in canonical shape; the eval seam
+                # re-instantiates it when it scores, so nothing is stored here.
+                instantiate_rubric_asset(
+                    self._spec.pack_manifest,
+                    self._spec.pack_asset_id,
+                    goal_id=self._spec.goal_id,
+                    goal_revision=self._spec.goal_revision,
+                    workspace_id=self._spec.workspace_id,
+                    project_id=self._spec.project_id,
+                    authored_by=self._spec.parent_run_id,
+                    version=self._spec.pack_asset_version,
+                )
+            # A persona/rubric lane carries no graph of its own: its child Run
+            # holds an empty Graph as identity, and the delegation happens
+            # through the wired runner without graph traversal.
+            graph = Graph(
+                graph_id=f"pack-lane-graph-{uuid.uuid4().hex[:8]}",
+                workspace_id=self._spec.workspace_id,
+                project_id=self._spec.project_id,
+                name=f"pack-lane-{self._spec.pack_asset_id}",
+                description="",
+                nodes=[],
+                edges=[],
+            )
+        return graph, persona_id
 
-    async def _spawn_sandbox(self) -> Any:
-        """Spawn the Blast Door sandbox with the lane's configuration."""
-        # Select the backend per ADR-093 fallback ladder
-        from typing import cast
+    async def _spawn_sandbox(self) -> SandboxInstance:
+        """Spawn the Blast Door sandbox and keep the selected backend handle.
 
+        Both the instance and the backend that produced it are retained:
+        teardown must go through the very backend that spawned the instance,
+        otherwise cleanup silently does nothing.
+        """
         from maistro.sandbox.policy import ExecutionMode, IsolationTier, WorkloadPolicy
 
         mode = ExecutionMode(self._spec.execution_mode)
@@ -372,107 +531,147 @@ class PackLane:
         )
         _tier, backend = self._sandbox_selector.select(policy)
         config = self._sandbox_selector.build_config(policy)
-        instance = await backend.spawn(config=config)
+        instance = cast("SandboxInstance", await backend.spawn(config=config))
+        self._sandbox_backend = backend
         return instance
 
-    async def _instantiate_pack_asset(self) -> None:
-        """Instantiate the pack asset (graph/persona/rubric) into the child Run."""
-        from maistro.extensions.packs import (
-            instantiate_graph_asset,
-            instantiate_persona_asset,
-            instantiate_rubric_asset,
-        )
-
-        manifest = self._spec.pack_manifest
-        asset_id = self._spec.pack_asset_id
-        version = self._spec.pack_asset_version
-
-        # The pack manifest tells us the asset kind; instantiate accordingly
-        asset = manifest.asset(asset_id, version)
-
-        if asset.kind.value == "graph":
-            template = instantiate_graph_asset(
-                manifest,
-                asset_id,
-                workspace_id=self._spec.workspace_id,
-                version=version,
-            )
-            # Attach template to child Run for execution
-            await self._attach_graph_template(template)
-        elif asset.kind.value == "persona":
-            persona = instantiate_persona_asset(
-                manifest,
-                asset_id,
-                workspace_id=self._spec.workspace_id,
-                version=version,
-            )
-            await self._attach_persona(persona)
-        elif asset.kind.value == "rubric":
-            rubric = instantiate_rubric_asset(
-                manifest,
-                asset_id,
-                goal_id=self._spec.goal_id,
-                goal_revision=1,
-                workspace_id=self._spec.workspace_id,
-                project_id=self._spec.project_id,
-                authored_by=self._spec.parent_run_id,
-                version=version,
-            )
-            await self._attach_rubric(rubric)
-
-    async def _attach_graph_template(self, template: Any) -> None:
-        """Attach a GraphTemplate to the child Run for execution."""
-        # Implementation depends on the Graph execution integration
-        pass
-
-    async def _attach_persona(self, persona: Any) -> None:
-        """Attach a Persona to the child Run for execution."""
-        pass
-
-    async def _attach_rubric(self, rubric: Any) -> None:
-        """Attach a Rubric to the child Run for execution."""
-        pass
-
     async def _execute_with_budget_and_permissions(self) -> None:
-        """Execute the child Run with budget enforcement and tool permission checks.
+        """Execute the child Run's graph nodes with budget and permission enforcement.
 
-        This is the core execution loop that:
-        1. Checks budget before each Attempt
-        2. Enforces tool permissions (allowed_tools vs permission decisions)
-        3. Records budget consumption from Invocation accounting
-        4. Stops at ceiling with truthful receipt
+        For each node, in the pack graph's definition order:
+        1. the fleet quota gate is consulted — an exhausted window is a hard
+           stop (:class:`PackLaneQuotaStop`);
+        2. the remaining budget is checked — a zero ceiling stops the lane
+           before the Attempt starts (:class:`PackLaneBudgetExhausted`);
+        3. one canonical Attempt is delegated through the wired runner, which
+           receives the remaining-budget snapshot (for mid-turn ceiling
+           checks) and the permission gate (for every tool call);
+        4. the Attempt's usage is extracted and added to the ledger.
 
-        Integration pattern:
-        - Iterates through the pack's graph nodes via the canonical
-          AttemptExecutionService -> ExecutionRuntime path
-        - Before each Attempt, validates that the remaining budget can
-          cover the invocation cost; raises PackLaneBudgetExhausted if not
-        - After each Attempt, records the tokens/micro_usd/wall_time consumed
-        - Honours allowed_tools: any tool call outside the allowlist becomes
-          a PackLaneSandboxError (write outside allowlist, exec outside allowlist,
-          network read when egress is DENY_ALL)
-        - On PackLaneQuotaStop (fleet-wide quota window), terminates cleanly
-          with a truthful receipt that corrupts no other lane's receipt
+        The lane never creates or owns Attempt identity; the runner wired to
+        the canonical Run/Attempt services does. A lane whose pack asset is a
+        persona or rubric runs a zero-node graph and completes without
+        Attempts — the traversal semantics of a non-trivial graph remain with
+        the canonical graph executor.
         """
-        raise NotImplementedError(
-            "Full execution loop integration with canonical AttemptExecutionService "
-            "is a future implementation step. See issue #2826 for details."
-        )
+        assert self._child_run is not None  # admitted
+        graph = self._child_run.graph.materialize()
+        for index, node in enumerate(graph.nodes, start=1):
+            if self._quota_gate is not None and await self._quota_gate():
+                raise PackLaneQuotaStop(
+                    f"fleet quota window exhausted before attempt {index} (node {node.node_id!r})"
+                )
+            remaining = self.budget_remaining
+            if (
+                remaining.tokens <= 0
+                or remaining.micro_usd <= 0
+                or remaining.wall_time_seconds <= 0
+            ):
+                raise PackLaneBudgetExhausted(
+                    f"lane {self._spec.lane_id} hit its budget ceiling before attempt "
+                    f"{index} (node {node.node_id!r}); remaining tokens={remaining.tokens} "
+                    f"micro_usd={remaining.micro_usd} wall_time_s={remaining.wall_time_seconds}"
+                )
+            request = PackLaneAttemptRequest(
+                lane_id=self._spec.lane_id,
+                run_id=self._child_run.run_id,
+                node_id=node.node_id,
+                attempt_index=index,
+                budget_remaining=remaining,
+                permission_gate=self._permission_gate,
+            )
+            attempt = await self._attempt_runner(request)
+            self._attempt_ids.append(attempt.attempt_id)
+            usage = self._usage_extractor(attempt)
+            self._budget_consumed = PackLaneBudget(
+                tokens=self._budget_consumed.tokens + usage.tokens,
+                micro_usd=self._budget_consumed.micro_usd + usage.micro_usd,
+                wall_time_seconds=self._budget_consumed.wall_time_seconds + usage.wall_time_seconds,
+                workspace_id=self._spec.budget.workspace_id,
+                project_id=self._spec.budget.project_id,
+                goal_id=self._spec.budget.goal_id,
+                parent_run_id=self._spec.budget.parent_run_id,
+                pack_id=self._spec.budget.pack_id,
+                model_id=self._spec.budget.model_id,
+            )
 
-    async def _cancel_child_run(self, reason: str) -> None:
-        """Cancel the child Run through the canonical cancellation path."""
-        if self._child_run:
-            await self._run_store.cancel_run(self._child_run.run_id, reason)
+    async def _permission_gate(self, tool_name: str) -> None:
+        """Fail closed on any tool outside the lane's allowlist."""
+        if tool_name not in self._spec.allowed_tools:
+            raise PackLaneSandboxError(
+                f"tool {tool_name!r} is outside the lane allowlist "
+                f"{sorted(self._spec.allowed_tools)}; denied"
+            )
+
+    async def _transition_child_run(
+        self,
+        target: RunStatus,
+        *,
+        error: str | None = None,
+        result: object | None = None,
+    ) -> None:
+        """Walk the child Run along the canonical lifecycle path to ``target``.
+
+        The Run lifecycle table (``RUN_TRANSITIONS``) is the authority: the
+        lane never invents a jump (created -> running is illegal), it follows
+        ``transition_path`` and stops on the first store refusal.
+        """
+        from maistro.runs.lifecycle import transition_path
+
+        if self._child_run is None:
+            return
+        current = await self._run_store.get_run(self._child_run.run_id)
+        if current is None:
+            raise PackLaneError(f"child run {self._child_run.run_id!r} disappeared from the store")
+        path = transition_path(current.status, target)
+        for index, step in enumerate(path):
+            last = index == len(path) - 1
+            await self._run_store.transition_run(
+                self._child_run.run_id,
+                step,
+                error=error if last else None,
+                result=result if last else None,
+            )
+
+    async def _settle_child_run(self, reason: str) -> None:
+        """Map the lane's terminal state onto the child Run's canonical status."""
+        if self._state is PackLaneState.COMPLETED:
+            await self._transition_child_run(
+                RunStatus.COMPLETED,
+                result={"lane_id": self._spec.lane_id, "termination_reason": reason},
+            )
+        elif self._state is PackLaneState.CANCELLED:
+            await self._transition_child_run(RunStatus.CANCELLED, error=reason)
+        elif self._state in {
+            PackLaneState.FAILED,
+            PackLaneState.BUDGET_EXHAUSTED,
+            PackLaneState.QUOTA_STOP,
+        }:
+            await self._transition_child_run(RunStatus.FAILED, error=reason)
 
     async def _cleanup_sandbox(self) -> None:
-        """Destroy the sandbox instance."""
-        if self._sandbox_instance and hasattr(self, "_sandbox_backend"):
-            await self._sandbox_backend.destroy(self._sandbox_instance)
+        """Destroy the sandbox through the backend that spawned it. Idempotent."""
+        instance = self._sandbox_instance
+        backend = self._sandbox_backend
+        if instance is None or backend is None:
+            return
+        self._sandbox_instance = None
+        self._sandbox_backend = None
+        await backend.destroy(instance)
 
     async def _reclaim_inflight_attempts(self) -> list[str]:
-        """Reclaim in-flight Attempts per recovery semantics (ADR-082826-08f0)."""
-        # Implementation integrates with maistro.runs.recovery_events
-        return []
+        """Settle the child Run's lapsed-lease Attempts through the store's reclaim."""
+        if self._child_run is None:
+            return []
+        reclaimed: list[str] = []
+        for node_run in await self._run_store.list_node_runs(self._child_run.run_id):
+            for attempt in await self._run_store.list_attempts(node_run.node_run_id):
+                if attempt.status in TERMINAL_ATTEMPT_STATUSES:
+                    continue
+                settled = await self._run_store.reclaim_expired_attempt(attempt.attempt_id)
+                if settled is not None:
+                    reclaimed.append(settled.attempt_id)
+        return reclaimed
 
 
 def create_pack_lane(
@@ -480,6 +679,7 @@ def create_pack_lane(
     pack_asset_id: str,
     budget: PackLaneBudget,
     sandbox_config: SandboxConfig,
+    actor_principal_id: str,
     parent_run_id: str,
     workspace_id: str,
     project_id: str,
@@ -488,6 +688,7 @@ def create_pack_lane(
     allowed_tools: tuple[str, ...] = (),
     pack_asset_version: str | None = None,
     execution_mode: str = "interactive",
+    goal_revision: int = 1,
 ) -> PackLaneSpec:
     """Factory function to create a PackLaneSpec with validated inputs."""
     return PackLaneSpec(
@@ -498,23 +699,32 @@ def create_pack_lane(
         sandbox_config=sandbox_config,
         allowed_tools=allowed_tools,
         execution_mode=execution_mode,
+        actor_principal_id=actor_principal_id,
         parent_run_id=parent_run_id,
         workspace_id=workspace_id,
         project_id=project_id,
         goal_id=goal_id,
+        goal_revision=goal_revision,
     )
 
 
 __all__ = [
+    "PACK_LANE_USAGE_METRICS_KEY",
     "PackLane",
+    "PackLaneAttemptRequest",
+    "PackLaneAttemptRunner",
+    "PackLaneAttemptUsage",
     "PackLaneBudget",
     "PackLaneBudgetExhausted",
     "PackLaneError",
     "PackLanePackError",
+    "PackLaneQuotaGate",
     "PackLaneQuotaStop",
     "PackLaneReceipt",
     "PackLaneSandboxError",
     "PackLaneSpec",
     "PackLaneState",
+    "PackLaneUsageExtractor",
     "create_pack_lane",
+    "default_usage_extractor",
 ]
