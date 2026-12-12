@@ -1,26 +1,49 @@
+# ATTEMPT-RETRO — issue #2724 lane, verifier/writer round at `be147ecf` (job `dc7e8037`)
+
 ## What I tried
-- Frozen scope: issue #2724 only, assigned worktree at e0a5ff5012b482124787d01bce1832f41e193be4, base c1ebe17811a90545f90de14710878cd3246d88a4; no remote enumeration or GitHub mutations.
-- Initial git log --oneline -20 / diff --stat / status: prior implementation retained, clean tree; no salvage patch needed. Supplied base resolves and is an ancestor.
-- Read AGENTS.md, frozen dispatch issue/ACs and relevant prior evidence, supplied prior result, certification script/ledger, accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e and proposed 120826-b7f4.
-- Inspected startup verifier/gateway, router identity/assurance enforcement, canonical forwarding and loopback provider-test issuer. OIDC authentication is not exact-payload signing; pool reconstruction is not process restart.
-- Ran uv run ruff check .; uv run ruff format --check .; CI-exact vulture scan; certification preflight/no-arg/strict gates; targeted pytest core seams, server composition, internal HITL and certification/vectors; suite inventory. Full commands/results are in docs/testing/issue-2724-current-attempt.md.
-- Updated only docs/testing/issue-2724-current-attempt.md and this retrospective; no product, test, ledger or grant edits. No test additions, no inventory delta needed.
-- Deliberately reduced the prior broad repeated validation strategy: verify actual supplied failure and focused gates, explicitly leave real-PG and deployed certification unverified instead of restating historical results.
+- Snapshot: sole frozen item #2724 at exact HEAD `be147ecf284e402252e745e69a89092d61dc63d6` (prior round's
+  end head, unchanged), base `c1ebe17811a9` confirmed ancestor; fresh `git fetch origin develop` shows
+  origin/develop still at `c1ebe17811a9` — no drift, no sync needed. Tree clean, prior work preserved.
+- Read job `dispatch-context.json`, issue ACs, prior result.json (job `6456c9b8`), 9 prior retros, the
+  certification ledger + gate script, and the supplied prior failing artifact
+  (`jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`, verify phase at PR #2751 head `fc8b692a5743`).
+- Resolved the stale prior finding: that log's C901 (`lifespan` complexity) does not reproduce at this
+  head (`ruff check packages/hive-conductor/backend/main.py` exit 0); recorded in the attempt doc.
+- Deliberately broke the no-change cycle: instead of re-running only the static battery, implemented the
+  one AC1 evidence upgrade the ledger itself names ("pool reconstruction is not a full process restart"):
+  new `packages/maistro-server/tests/api/test_process_restart_2724.py` — real uvicorn subprocess (shipped
+  `maistro_server.main.app`, real PG spine via `DATABASE_URL`, shipped OIDC verifier composed from
+  `EXTERNAL_OIDC_PROVIDERS`) → external view 200 → **SIGKILL** → fresh subprocess settles with a newly
+  minted token (201), replay 404, `uses=1` + settlement row from PG → operator recovery tick → COMPLETED.
+- Reused retained container `maistro-2724-fe241628-pg` (port 55557, alembic 077, data preserved), stopped
+  after use. Added inventory note `docs/testing/inventory-notes/2724-a10-real-process-restart.md`
+  (`inventory-delta: packages/maistro-server/tests: +1`), appended a dated repair note to the ledger's
+  AC1 waiting_on (minimal 1-line diff, original serialization preserved), wrote this round's section in
+  `docs/testing/issue-2724-current-attempt.md`. No product code changed; no grants; no GitHub mutations.
 
 ## What worked
-- Fresh CI-exact vulture scan: 1196 reviewed identities / 1196 findings, unclassified 0; no ledger amendment justified. Ruff check and format check pass (8046 files).
-- Fresh certification preflight: ADMISSIBLE 9/9, certified=False; --require-admissible and CI-exact no-arg exit 0; --gate exits 1 (expected fail-closed).
-- Fresh pytest: core OIDC/canonical/principal seams 50 passed; server OIDC/composition 12 passed, 1 skipped; internal HITL 90 passed; certification/vectors 188 passed, 1 xfailed. Suite inventory: 21 suites / 41339 unique identities / zero duplicate evidence.
-- Canonical Goal -> Graph -> Run -> NodeRun -> Attempt and settlement forwarding remain unchanged. Prior result.json reports BLOCKED and checks: []; it was not accepted as fresh verification.
+- The new restart node passed first try and again inside the required-PG server pack: **50 passed,
+  0 skipped** (was 49 + this node), core pack **31 passed, 0 skipped**, alembic 077.
+- Full fresh battery green at this SHA: ruff check/format exit 0 (8048 files); CI-exact vulture 1196=1196;
+  inventory 21 suites / 41340 nodes with the delta note accepted; certification preflight ADMISSIBLE 9/9
+  exit 0; CI-exact no-arg gate exit 0; `--gate` exit 1 fail-closed as designed; certification+vectors
+  188+1x; core seams 50; internal HITL 90.
+- Ledger edit kept to exactly one changed line by reproducing the original 1-space-indent JSON
+  serialization (first `json.dump` attempt reformatted 46 lines — caught by `git diff --stat` and redone).
 
 ## What didn't
-- Assigned job directory has no check-*.log files; driver verification is unavailable, not green.
-- Historical failed log /home/dev/maistro/jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log says "C901 `lifespan` is too complex (12 > 10)" at packages/hive-conductor/backend/main.py:213. Fresh Ruff passes: historical failure not reproduced.
-- Strict gate prints "Verdict: **ADMISSIBLE** (admissible=True, certified=False)" and exits 1; production certification remains unclaimed.
-- Server PG leg skipped without configured PG. Real-PG battery was not rerun; previous real-PG claims do not prove this SHA. The xfail documents in-memory reconstruction loss, not production restart evidence.
-- Exact-SHA hosted CI and deployed Entra/Google email/UI/signing/restart UAT remain UNVERIFIED; local tests cannot create those artifacts and this lane may not push.
+- The assigned job directory again has **no `check-*.log`** (10th consecutive round): driver verification
+  remains uninspectable, so all green evidence above is fresh in-lane execution, not driver confirmation.
+- AC4 is still structurally impossible from this lane: hosted CI at the tested SHA `be147ecf` requires a
+  push (prohibited) and deployed Entra/Google whole-path UAT (delivered email, scoped UI, required
+  exact-payload signing) needs a deployed provider test bed the lane does not have. PR #2751's last
+  hosted run predates this head; no new hosted evidence appeared.
 
 ## What might work next
-- Authorized release operator: publish/pin candidate SHA, obtain hosted CI there, run deployed Entra AND Google whole-path UAT (delivered email, scoped UI, required exact-payload signing, actual process restart, negative security probes).
-- Supply those artifacts or concrete new failing logs to this lane; repair observed defects and rerun required-PG tests before recording any claim. Keep ledger fail-closed until evidence qualifies.
-- Do not schedule another unchanged local-only certification round. Progress: checked=1, done=1 focused assessment, skipped=0 issues, errors=0 unexpected failures; certification BLOCKED.
+- Authorized release operator only: publish/pin candidate SHA `be147ecf284e402252e745e69a89092d61dc63d6`,
+  obtain hosted CI at that exact SHA, execute deployed Entra AND Google whole-path UAT (delivered email,
+  scoped UI, required exact-payload signing, real process restart, revocation/forwarding), then flip
+  `exit_ready` per the ledger contract and let `--gate` verify the claim.
+- If another local round is admitted: the remaining in-lane divergences recorded in the ledger are the
+  URL token-carriage divergence (A4's door refuses URL carriage) and the `interaction_invites` retention
+  decision owned by #325 — both need an owner decision, not another validation pass.

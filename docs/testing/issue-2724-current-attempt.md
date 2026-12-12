@@ -1,6 +1,69 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
-## Focused assessment at `e0a5ff5012` — job `6456c9b8aacf457abe81d30c2ea6468b`
+## Focused assessment at `be147ecf` — job `dc7e80373a5842538206cc3667a77c50`
+
+**Disposition: BLOCKED; the AC1 restart vector gained real-process evidence; AC4 remains owner-side.**
+This section supersedes historical status wording above, not prior measurement records. Frozen scope:
+issue #2724 only, assigned worktree and branch, tested HEAD `be147ecf284e402252e745e69a89092d61dc63d6`
+(the prior round's end head, unchanged); supplied base `c1ebe17811a90545f90de14710878cd3246d88a4` resolves,
+is an ancestor, and `origin/develop` still points at it (fresh fetch this round — no drift). Incoming
+tree was clean; existing implementation and commits were preserved.
+
+### What this round did differently
+
+The prior three rounds converged on the same verdict by re-running the static battery. This round instead
+resolved the two open items the evidence actually named:
+
+- **The driver-supplied "prior finding" is stale, resolved.** The only failing log ever supplied to this
+  lane (`/home/dev/maistro/jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`, verify phase at PR #2751
+  head `fc8b692a5743`) reports ``C901 `lifespan` is too complex (12 > 10)`` at
+  `packages/hive-conductor/backend/main.py:213`. Fresh `ruff check packages/hive-conductor/backend/main.py`
+  at this head exits 0 — the failure does not reproduce on this branch; no repair is warranted.
+- **The AC1 restart vector's recorded evidence limit is closed in-lane.** The ledger said pool
+  reconstruction "is not a full process restart". New node
+  `packages/maistro-server/tests/api/test_process_restart_2724.py` SIGKILLs a real uvicorn subprocess
+  serving the shipped door (real PG spine, shipped OIDC verifier fetching the provider test issuer's JWKS
+  over real loopback HTTP) after an external view, then a brand-new process settles the same outstanding
+  invite with a freshly minted token (201), refuses the replay (uniform 404), `uses=1` and the settlement
+  audit row are read from PostgreSQL, and the ordinary operator recovery tick completes the canonical Run
+  to `COMPLETED` (second tick a no-op). Inventory note `2724-a10-real-process-restart.md` (+1 node);
+  ledger AC1 note updated in place; `exit_ready` stays false, claims stay empty.
+
+### Fresh executed validation
+
+All commands use `uv run`; pytest uses `-x -q`; exit codes captured without pipelines. Required PG runs
+set `MAISTRO_REQUIRE_PG_LEGS=1` and `MAISTRO_TEST_PG_DSN` from the retained container.
+
+| Command / paths | Outcome |
+| --- | --- |
+| `ruff check .`; `ruff format --check .` | both exit 0; 8048 files formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0; 1196 reviewed identities / 1196 findings |
+| `python scripts/check-suite-inventory.py` | exit 0; 21 suites, 41340 unique nodes (was 41339; +1 = the new restart node), zero duplicate evidence |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0; ADMISSIBLE at `be147ecf`, landed=9/9, certified=False |
+| Same script, CI-exact no-arg invocation | exit 0; preflight only, not certification |
+| Same script, `--gate` | **exit 1**, expected fail-closed; ADMISSIBLE is not CERTIFIED |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py` | 188 passed, 1 xfailed |
+| `pytest packages/maistro-core/tests/interactions/{test_oidc_principal_verifier,test_external_canonical_settlement_2724,test_principal_seam_2724}.py` | 50 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl` | 90 passed, 5358 deselected |
+| Required PG core: `test_pg_invite_store.py` `test_pg_external_settlement_replicas.py` `test_pg_external_human_branch_requirements_2724.py` | 31 passed, zero skipped (retained PG18 container `maistro-2724-fe241628-pg` at observed port 55557, alembic 077 head) |
+| Required PG server: `test_external_oidc_door_2724.py` `test_pg_external_continuation_2724.py` `test_interaction_invite_store_composition.py` `test_interactions_gateway_2719.py` **`test_process_restart_2724.py`** | **50 passed, zero skipped** (was 49 + the new real-process-restart node) |
+
+### AC-by-AC disposition
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1: no account required; independent branches progress; restart/replay/race; revoked/forwarded links fail safely | Shipped-door positives and negatives pass, now including a **real SIGKILL/restart cycle** through the shipped composition on real PG (new node above); replay refused across the restart. **UNVERIFIED:** deployed lifecycle with delivered email and a real provider (AC4). |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Vectors, verifier contract and required-PG HTTP/cancellation packs pass; OIDC door exercises genuine claim checks (wrong subject 404, tamper 401, single-factor refusal under STEP_UP). **UNVERIFIED:** deployed Entra AND Google whole-path flow, scoped UI and policy-required exact-payload signing. |
+| AC3: preserve internal HITL regression | 90 passed (`-k hitl`), 5358 deselected; certification gate refuses to cite them for external vectors. |
+| AC4: publish exact SHA and CI/UAT evidence | Tested SHA `be147ecf284e402252e745e69a89092d61dc63d6` published here and in the ledger. **BLOCKED owner-side:** hosted CI at this exact SHA requires a push this lane is prohibited from performing (PR #2751's last hosted run predates it), and deployed Entra/Google UAT needs a deployed provider test bed the lane does not have. |
+| DOD | Canonical forwarding and the certification harness inspected unchanged; the production path is not merged as a certified whole while AC4 is unmet. |
+
+**Remaining blocker (unchanged, structural):** AC4 requires an authorized release operator to publish/pin
+the candidate SHA, obtain hosted CI at that exact SHA, and execute deployed Entra AND Google whole-path
+UAT. Every locally executable criterion is green at this SHA; `--gate` stays fail-closed until that
+evidence exists.
+
+## Prior round — focused assessment at `e0a5ff5012` — job `6456c9b8aacf457abe81d30c2ea6468b`
 
 **Disposition: BLOCKED; production certification remains unverified.** This section supersedes
 historical status wording above, not prior measurement records. Frozen scope: issue #2724 only,
