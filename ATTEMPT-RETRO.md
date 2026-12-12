@@ -1,35 +1,22 @@
 ## What I tried
-- Created `maistro.factory.pack_lanes` module implementing the pack-driven lane contract for issue #2826
-- Defined core data structures: `PackLaneState`, `PackLaneBudget`, `PackLaneReceipt`, `PackLaneSpec`, `PackLane`
-- Implemented budget ledger with tokens, micro-USD, wall-time tagged by Workspace/Project/Goal/Run/pack/model
-- Integrated with existing systems: Pack instantiation (maistro.extensions.packs), Blast Door sandbox (maistro.sandbox), quota tracking (maistro.quota), child Runs (maistro.runs)
-- Added factory function `create_pack_lane` for validated spec creation
-- Added comprehensive unit tests in `test_pack_lanes.py` (13 tests covering budget, spec, receipt, state, errors)
-- Fixed mypy type errors for GraphSnapshot, WorkloadPolicy, IsolationTier
-- Fixed ruff linting issues (import sorting, unused variables, formatting)
+- Inspected assigned worktree at `fe33eed799` (issue #2826, pack-driven lanes) and prior job artifacts (`/home/dev/maistro/jobs/a6a5a445d7aa4df8b5acf2dc8371b831/check-1.log`, prior result).
+- Confirmed actual CI/check failure: ruff I001 unsorted imports in `packages/maistro-core/tests/factory/test_pack_lanes.py`.
+- Applied ruff fix (`uv run ruff check --fix ...`) and re-ran formatting/checks.
+- Ran targeted validation: `uv run pytest packages/maistro-core/tests/factory/test_pack_lanes.py -x -q` and `uv run pytest packages/maistro-core/tests/factory/ -x -q`; `uv run ruff check` on factory src/tests; `uv run python -m mypy packages/maistro-core/src/maistro/factory/pack_lanes.py --ignore-missing-imports`.
 
 ## What worked
-- All factory tests pass (64 tests including 13 new pack lane tests)
-- All sandbox tests pass (257 passed, 40 skipped)
-- All pack contract tests pass (134 tests)
-- mypy type checking passes on the new module
-- ruff linting and formatting passes
-- Integration with existing Pack, Sandbox, Quota, Runs systems verified via imports
+- Ruff import-order failure fixed; `uv run ruff check packages/maistro-core/src/maistro/factory/ packages/maistro-core/tests/factory/` passes.
+- `uv run pytest packages/maistro-core/tests/factory/test_pack_lanes.py -x -q` -> 13 passed.
+- `uv run pytest packages/maistro-core/tests/factory/ -x -q` -> 64 passed.
+- `uv run python -m mypy packages/maistro-core/src/maistro/factory/pack_lanes.py --ignore-missing-imports` -> Success.
 
 ## What didn't
-- The `PackLane._execute_with_budget_and_permissions` method was a stub - full execution integration with the canonical Run/NodeRun/Attempt spine requires additional dependency injection and sandbox integration
-- Blast Door integration tests (network deny, write outside allowlist, credential unreadable, exec deny, SIGKILL cleanup) are not yet implemented as integration tests
-- Budget enforcement mid-turn with truthful receipt requires integration with the quota tracker and invocation accounting
-- Quota stop corruption protection not yet implemented
-- Attempt reclamation per ADR-082826-08f0 not yet implemented
-- UI/Agent/API behavioral parity not yet tested
+- Issue #2826 acceptance criteria remain unmet beyond contract scaffolding. `PackLane._execute_with_budget_and_permissions` raises `NotImplementedError` (`packages/maistro-core/src/maistro/factory/pack_lanes.py:~470-520`) so no end-to-end pack execution on a real repo, no egress-ratchet proof, no budget-mid-turn/quota-stop enforcement, no attempt reclamation, no UI/Agent/API parity evidence.
+- No Blast Door integration tests for the lane (network denied, write outside allowlist denied, credential unreadable, exec outside allowlist denied, SIGKILL no leaked process/mount).
+- "Every consumer named in the install split issue is migrated here" cannot be verified from supplied context (install split issue not identified).
 
 ## What might work next
-1. Implement the core execution loop in `PackLane._execute_with_budget_and_permissions` with budget checks before each Attempt
-2. Implement tool permission enforcement (allowed_tools vs permission decisions)
-3. Integrate with `maistro.runs.store` for actual child Run creation and Attempt tracking
-4. Add integration tests for Blast Door conformance (using existing sandbox test patterns)
-5. Add budget exhaustion tests that verify truthful receipt emission
-6. Add quota stop tests that verify receipt integrity
-7. Add Attempt reclamation tests per ADR-082826-08f0
-8. Add end-to-end test running a first-party pack through a lane on a real repository
+- Implement real execution loop in `PackLane._execute_with_budget_and_permissions`: create/track canonical Attempts via Run/Attempt services, check budget before each Attempt, record Invocation-accounting consumption, enforce allowed_tools/permission decisions, emit truthful receipts on budget exhaustion/quota stop.
+- Wire sandbox cleanup to the selected backend handle (currently `_cleanup_sandbox` references `_sandbox_backend` not stored).
+- Add integration tests: end-to-end first-party pack run on real repo with egress ratchet; Blast Door deny/credential/SIGKILL cleanup; budget ceiling mid-turn receipt; quota-stop receipt integrity; killed-mid-run Attempt reclamation per ADR-082826-08f0; UI/Agent/API parity harness.
+- Identify the "install split issue" consumers and migrate them to the lane seam.
