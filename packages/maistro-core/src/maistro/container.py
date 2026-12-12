@@ -2710,8 +2710,8 @@ def _wire_learning_promoter(
 
     One door: the shipped composition constructs a `LearningPromoter` only
     with a Gauntlet — `ChainedGauntlet(IndependentTrialsGauntlet(evaluator,
-    run_store=...), OutcomeEvidenceGauntlet())` — so nothing reaches
-    `status='promoted'` without validation provenance. With no learning
+    run_store=...), OutcomeEvidenceGauntlet(min_confidence=...))` — so nothing
+    reaches `status='promoted'` without validation provenance. With no learning
     evaluator there is no door: a promoter without a Gauntlet would promote
     on the legacy evidence verdict alone, which is exactly the second,
     ungated promotion path this wiring exists to close, so ``None`` is
@@ -2736,7 +2736,7 @@ def _wire_learning_promoter(
             min_success_rate=promotion.gauntlet_min_success_rate,
             run_store=run_store,
         ),
-        OutcomeEvidenceGauntlet(),
+        OutcomeEvidenceGauntlet(min_confidence=promotion.promotion_min_confidence),
     )
     return LearningPromoter(
         learning_store,

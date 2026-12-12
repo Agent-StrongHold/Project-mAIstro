@@ -30,6 +30,7 @@ import pytest
 
 from maistro.container import create_container
 from maistro.graph import Graph, Node
+from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.learnings.gauntlet import (
     GAUNTLET_TRIAL_PURPOSE,
     ChainedGauntlet,
@@ -39,10 +40,12 @@ from maistro.memory.learnings.gauntlet import (
     TrialResult,
 )
 from maistro.memory.learnings.promoter import LearningPromoter
+from maistro.memory.learnings.store import InMemoryLearningStore
 from maistro.memory.types import Learning, LearningStage
 from maistro.runs import RunExecutionService
 from maistro.runtime import PythonExecutionRuntime
 from maistro.types.config import AgentConfig, LearningsConfig
+from maistro.types.memory import ANTI_PATTERN_CONFIDENCE_FLOOR, EpistemicType
 
 PRODUCER_RUN = "run-producer-m4b-slice4"
 
@@ -148,12 +151,15 @@ def postgres_dsn() -> str:
     return os.getenv("MAISTRO_TEST_PG_DSN", "").strip()
 
 
-def _config(backend: str, dsn: str) -> AgentConfig:
+def _config(backend: str, dsn: str, *, learnings: LearningsConfig | None = None) -> AgentConfig:
     url = {"sqlite": "sqlite://", "postgres": dsn}.get(backend, "")
-    return AgentConfig(
-        router_api_key="test-key",
-        database_url=url,  # type: ignore[arg-type]
-    )
+    kwargs: dict[str, Any] = {
+        "router_api_key": "test-key",
+        "database_url": url,
+    }
+    if learnings is not None:
+        kwargs["learnings"] = learnings
+    return AgentConfig(**kwargs)
 
 
 async def _container_with_promotion_door(
@@ -162,7 +168,7 @@ async def _container_with_promotion_door(
     """A container whose promotion door is armed with the container-trials evaluator."""
     evaluator = ContainerTrialEvaluator()
     container = await create_container(
-        _config(backend, dsn),
+        _config(backend, dsn, learnings=learnings),
         learning_evaluator=evaluator,  # type: ignore[arg-type]
     )
     # Provision the Workspace the trial Graph runs in, the way the product
@@ -252,9 +258,154 @@ async def test_promoter_is_gauntlet_configured_with_explicit_knobs() -> None:
         assert trials_gauntlet._min_trials == 3
         assert trials_gauntlet._min_contexts == 3
         assert trials_gauntlet._min_success_rate == 0.9
-        assert isinstance(gauntlet._members[1], OutcomeEvidenceGauntlet)
+        outcome_gauntlet = gauntlet._members[1]
+        assert isinstance(outcome_gauntlet, OutcomeEvidenceGauntlet)
+        assert outcome_gauntlet._min_confidence == 0.6
     finally:
         await container.aclose()
+
+
+async def test_wired_promoter_enforces_configured_min_confidence() -> None:
+    """Configured ``promotion_min_confidence`` is enforced by the wired Gauntlet.
+
+    A candidate whose measured confidence clears OutcomeEvidenceGauntlet's
+    library default (0.4) but falls below the deployment's configured
+    ``promotion_min_confidence`` must stay active and local even when its
+    independent trials succeed.
+    """
+    container, _evaluator = await _container_with_promotion_door(
+        "memory",
+        "",
+        learnings=LearningsConfig(promotion_min_confidence=0.9),
+    )
+    try:
+        store = container.learning_store
+        below_floor = make_learning(
+            trigger_keys=["below-floor"],
+            success_after_use=3,
+            failure_after_use=1,
+            confidence=0.75,
+        )
+        above_floor = make_learning(
+            trigger_keys=["above-floor"],
+            success_after_use=4,
+            failure_after_use=0,
+            confidence=1.0,
+        )
+        below_id = await store.store(below_floor)
+        above_id = await store.store(above_floor)
+
+        promoter = container.learning_promoter
+        assert promoter is not None
+        promoted = await promoter.check_and_promote()
+
+        assert [row.id for row in promoted] == [above_id]
+        all_rows = await store.list_all()
+        rejected_row = next(r for r in all_rows if r.id == below_id)
+        assert rejected_row.status == "active"
+        assert rejected_row.stage is LearningStage.MEMORY
+    finally:
+        await container.aclose()
+
+
+# --- Promoter fault containment (inline turn-path safety) -------------------
+
+
+async def test_promoter_contains_store_failure_on_validated_promotion() -> None:
+    """A store fault during validated promotion is contained to that candidate.
+
+    When ``promote_learning`` raises on one Gauntlet-accepted candidate, the
+    pass does not abort: the failing candidate remains active for retry and
+    subsequent accepted candidates still promote cleanly.
+    """
+
+    class _FlakyPromoteStore(InMemoryLearningStore):
+        def __init__(self, failing_id: int) -> None:
+            super().__init__(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+            self._failing_id = failing_id
+            self.failed_attempts: list[int] = []
+
+        async def promote_learning(self, learning_id: int, *args: Any, **kwargs: Any) -> Any:
+            if learning_id == self._failing_id:
+                self.failed_attempts.append(learning_id)
+                raise RuntimeError("transient store write failure")
+            return await super().promote_learning(learning_id, *args, **kwargs)
+
+    store = _FlakyPromoteStore(failing_id=-1)
+    first_id = await store.store(make_learning(trigger_keys=["flaky-first"]))
+    second_id = await store.store(make_learning(trigger_keys=["healthy-second"]))
+    store._failing_id = first_id
+
+    promoter = LearningPromoter(store, gauntlet=OutcomeEvidenceGauntlet())
+    promoted = await promoter.check_and_promote()
+
+    assert store.failed_attempts == [first_id]
+    assert [row.id for row in promoted] == [second_id]
+    all_rows = await store.list_all()
+    first_row = next(r for r in all_rows if r.id == first_id)
+    assert first_row.status == "active"
+    assert first_row.stage is LearningStage.MEMORY
+
+
+async def test_capture_anti_patterns_persists_through_sink_and_contains_write_faults() -> None:
+    """Anti-pattern write-back persists via AntiPatternSink and contains faults.
+
+    A store implementing ``AntiPatternSink`` receives ``mark_anti_pattern``
+    calls during ``capture_anti_patterns``. If one row's write-back raises,
+    the failure is contained to that row: the pass finishes, both rows carry
+    their in-memory reclassification, and the remaining row persists cleanly.
+    """
+
+    class _FlakyAntiPatternSinkStore(InMemoryLearningStore):
+        def __init__(self) -> None:
+            super().__init__(exposure_mode=MemoryExposureMode.AGENT_MANAGED)
+            self.failing_id: int = -1
+            self.attempted: list[int] = []
+            self.persisted: list[tuple[int, float, str]] = []
+
+        async def mark_anti_pattern(
+            self,
+            learning_id: int,
+            confidence_floor: float,
+            *,
+            org_id: str = "",
+        ) -> bool:
+            self.attempted.append(learning_id)
+            if learning_id == self.failing_id:
+                raise RuntimeError("transient anti-pattern write-back fault")
+            self.persisted.append((learning_id, confidence_floor, org_id))
+            return True
+
+    store = _FlakyAntiPatternSinkStore()
+    first_id = await store.store(
+        make_learning(
+            trigger_keys=["bad-first"],
+            success_after_use=0,
+            failure_after_use=4,
+            confidence=0.1,
+        )
+    )
+    second_id = await store.store(
+        make_learning(
+            trigger_keys=["bad-second"],
+            success_after_use=0,
+            failure_after_use=4,
+            confidence=0.2,
+        )
+    )
+    store.failing_id = first_id
+
+    promoter = LearningPromoter(store)
+    captured = await promoter.capture_anti_patterns(min_uses=3)
+
+    assert [row.id for row in captured] == [first_id, second_id]
+    assert all(row.epistemic_type is EpistemicType.ANTI_PATTERN for row in captured)
+    assert all(
+        row.confidence is not None and row.confidence >= ANTI_PATTERN_CONFIDENCE_FLOOR
+        for row in captured
+    )
+    assert store.attempted == [first_id, second_id]
+    assert store.persisted == [(second_id, ANTI_PATTERN_CONFIDENCE_FLOOR, "")]
 
 
 # --- The door promotes through the Gauntlet, per backend --------------------
