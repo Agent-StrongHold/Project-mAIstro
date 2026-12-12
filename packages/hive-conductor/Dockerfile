@@ -270,6 +270,12 @@ ENV PATH="/app/venv/bin:$PATH" \
     # by rename, and a mount point cannot be renamed (EBUSY). See README.md,
     # "Persistent state".
     CONDUCTOR_DATA_DIR=/data/conductor \
+    # #309 grammar (rsi-canonical-containment): the runtime stage ships only
+    # packages/hive-conductor/backend, so the policy's workspace-layout lookup
+    # cannot find packages/maistro-rsi/src/maistro_rsi/model_identifiers.py.
+    # Copy the canonical grammar file and point RSI_MODEL_GRAMMAR_FILE at it —
+    # the module is stdlib-only by design, safe to load standalone.
+    RSI_MODEL_GRAMMAR_FILE=/app/maistro_rsi_grammar/model_identifiers.py \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     # Timezone source contract (#290): the pinned `tzdata` wheel inside the
@@ -293,6 +299,7 @@ COPY --from=pybuild /usr/local/lib/python3.13 /usr/local/lib/python3.13
 RUN ldconfig
 COPY --from=pybuild /app/venv /app/venv
 COPY --from=agebuild /out/age /out/age-keygen /usr/bin/
+COPY packages/maistro-rsi/src/maistro_rsi/model_identifiers.py /app/maistro_rsi_grammar/model_identifiers.py
 COPY packages/hive-conductor/backend/ /app/backend/
 COPY packages/hive-conductor/cage/ /app/cage/
 COPY packages/hive-conductor/eval/ /app/eval/
