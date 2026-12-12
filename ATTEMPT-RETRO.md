@@ -1,54 +1,21 @@
-# Attempt retro — lane L552 CI-repair (job 8d7fd7097fe94ed7b0b7fa7dc53695f6)
+# Attempt Retrospective — Issue #2830
 
 ## What I tried
-- Extracted the check-runs captured in `dispatch-context.json` for head `5fc158f9a9`: ALL
-  coverage producers green (`coverage (no services)`, `(MinIO)`, `(Hive backend)`,
-  `(PostgreSQL)`, `(registry+ext)`, `(root gates tree)`, `(server/Turing/Design)`) and
-  `exact-debt-ledger` / `Quality / Vulture` green — only the
-  `Coverage gate (publish-set floor + diff coverage)` collector itself failed.
-- Reproduced the gate locally with CI's exact mechanics: ran the hive backend suite under
-  `coverage run --branch --source=packages/hive-conductor/backend` (10:23, 5359 passed, 121
-  skipped, 1 unrelated timeout flake) and the full maistro-core suite under
-  `coverage run --branch --source=packages/maistro-core/src/maistro` (20:42, 19418 passed,
-  1409 skipped, 9 xfailed, all green), wrote `coverage xml`, then
-  `scripts/check-diff-coverage.py <xml> --base c1ebe17811a9` — **reproduced**:
-  `detect.py: 88.1% of 42 changed lines (need 90%); uncovered 246, 300, 301, 324, 325`.
-- Fixed by covering the uncovered paths with 4 meaningful tests in
-  `packages/maistro-core/tests/sandbox/test_real_backend.py`: the openable-device +
-  daemon-reported-Kata fast path (no spawn probe paid for), an `image inspect` failure
-  reading as absent-with-reason, a wedged guest boot (`TimeoutExpired`) reading as
-  absent-with-reason, and a silent daemon failure naming the exit code (covers the
-  line-329 ternary else arc).
-- Amended the branch's own inventory note `docs/testing/inventory-notes/552-rsi-canonical-containment.md`
-  (`+5` -> `+9` core tests) with prose naming the diff-coverage motivation.
-- Ran `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
-  with CI's exact args: exit 0, 1196/1196 reviewed identities, unclassified 0 — no ledger
-  amendment needed (nothing eliminated).
+- Migrated all three raw model HTTP callers in `maistro-rsi` (`gateway.py`, `free_router.py`, and both sites in `autorun.py`) onto the approved `maistro.capabilities.providers.llm_gateway.execute_model_chat` seam and pruned the three migrated entries from `quality/model-egress.json` and `quality/direct-effect-call-sites.json`.
+- Implemented `packages/maistro-rsi/src/maistro_rsi/pack_proposal.py` (exported in `__init__.py` and wired into `cli.py` via `recover-proposals`) covering: pack-driven lane proposals validated by `inspect_pack_manifest` (no `maistro_bootstrap.builders` imports), canonical `Invocation` telemetry refinery, fail-closed validation (`ProposalEvalEvidence`/`EvalSummary`, sandboxed tests, Warden `quarantine_scan`, optional `FusionJudge`), tier promotion gated by the operator-recorded activation contract file + matching eval + shared M4 `PromotionContract`, write-ahead crash-safe staged apply & idempotent recovery, chartered unattended principal (`svc-rsi-refinery`, excluding activate/promote grants), and durable JSONL audit chain (`telemetry -> proposal -> eval -> decision`).
+- Added 21 tests in `packages/maistro-rsi/tests/test_pack_proposal.py`, updated affected gateway/free_router/autorun/intervention tests to the governed `execute_model_chat` seam, and recorded `docs/testing/inventory-notes/2830-rsi-pack-proposal-rework.md`.
 
 ## What worked
-- Post-fix, appended the re-run core leg into the same `.coverage` (union is faithful:
-  new tests only add hits), regenerated the XML, and the diff gate printed:
-  `ok: every measured file this change touches is at or above 90% lines / 80% branch arcs` (exit 0).
-- `check-suite-inventory.py --suite packages/maistro-core/tests` and `--suite packages/hive-conductor/backend/tests`
-  both `ok` with the amended note (collected 20840 / 5481).
-- `detect.py` file coverage is 98.45% lines / 93.18% branches (129 statements): the added
-  statements are covered above the ~88.2% publish-set aggregate, so the 87% floor cannot
-  flip to failure from this branch (hive changes are non-publish, outside the floor).
-- `ruff check .` and `ruff format --check .` clean; targeted sandbox suite 47 passed, 7 skipped.
+- `RATCHET_BASE_REV=b5f8b725a95f uv run python scripts/check-model-egress.py`: passed (`16 -> 13` callers, `0` remaining in `maistro-rsi`; `46` direct-effect call sites, `0` in `maistro-rsi`).
+- Full `packages/maistro-rsi/tests` suite: `1918 passed, 4 skipped` (before +5 edge tests; +21 total = 1927 collected, `163 passed` across targeted + new suites with `pack_proposal.py` at 97% branch coverage).
+- Gate unit tests (`tests/test_check_model_egress.py`, `tests/test_check_promotion_surface.py`, `tests/test_check_enumerations.py`): `93 passed`.
+- All static/ratchet gates passed: `ruff check .`, `ruff format --check .`, `check-reachability.py` (75 unreachable unchanged), `check-promotion-surface.py` (ok), `check-radon-baseline.py` (124->124), `check-vulture-baseline.py` CI-exact args (1196->1196), `check_enumerations.py`, `check-suite-inventory.py` (1927), `check-merge-markers.py`, `check-doc-links.py`.
 
 ## What didn't
-- Full-suite local run of `packages/hive-conductor/backend/tests` hit the known 30s
-  pytest-timeout flake on unrelated
-  `test_evolution_cadence_charter.py::test_valid_charter_admits_a_canonical_run_with_chartered_provenance`
-  (same failure the previous two retros hit; the prior retro confirms it passes standalone
-  in ~50s). Coverage data was still collected; the file is test code (exempt) so the diff
-  gate was unaffected.
-- The `uv pip install -r packages/hive-conductor/backend/requirements.txt` CI parity step
-  downgrades structlog 26.1.0 -> 25.5.0 in the shared venv; must `uv sync --locked --extra dev`
-  back before running maistro-core legs.
+- First draft of `pack_proposal.py` tripped `check-radon-baseline.py` (5 functions at C(11)-C(20)), `check-vulture-baseline.py` (10 unused declarative fields/methods), and `pack_proposal.py` line coverage at 87% (<90% diff-coverage floor).
+- Resolved by decomposing helpers (`_partition_grants`, `_threshold_signal`, `_latest_entry`, `_eval_metadata`, `_read_contract_payload`, `_validation_matches_proposal`), consuming every field in audit/integrity paths, and adding 5 fail-closed edge/apply tests (lifting `pack_proposal.py` to 97%).
+- Note on ledgers: shrinking `quality/model-egress.json` and `quality/direct-effect-call-sites.json` was required by the two-way egress ratchets (`candidate inventory is stale; this module no longer performs direct egress`); no debt-expansion or grant files were modified.
 
 ## What might work next
-- CI on the new commit should now be green on `Coverage gate (publish-set floor + diff coverage)`;
-  watch `test`, `coverage (Hive backend)`, `coverage (no services)` and `integration-scope`
-  (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `wheel-imports`).
-- Next slice in epic #552: slice 3 (`rsi-canonical-work-consumer`, #50) once slice 2 merges.
+- Run an owner walkthrough of `maistro-rsi recover-proposals` and the pack-proposal promotion gate against a real operator-recorded activation contract file.
+- If a future slice retires `local_loop.py` and `maistro_bootstrap.builders` entirely, migrate existing `LocalRsiLoop` callers and tests onto `pack_proposal` in a dedicated breaking-retirement PR.

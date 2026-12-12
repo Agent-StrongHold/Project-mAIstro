@@ -23,6 +23,7 @@ from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
 from maistro_rsi.local_loop import make_builders_apply_patch
+from maistro_rsi.pack_proposal import ProposalAuditTrail, recover_interrupted_proposals
 from maistro_rsi.quota_burn import QuotaBurnScheduler, discover_models
 from maistro_rsi.runner import DEFAULT_WORKSPACE_ROOT, RsiCycle, RsiCycleConfig, build_harness
 from maistro_rsi.selfbranch import QuarantineCheckFn
@@ -151,6 +152,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="Keep the cloned workspace after the cycle instead of deleting it (debugging)",
     )
     run.add_argument("--json", action="store_true", help="Print a machine-readable JSON summary")
+
+    recover = subparsers.add_parser(
+        "recover-proposals",
+        help="Recover interrupted pack-proposal transactions without partial application",
+    )
+    recover.add_argument("--state-dir", required=True, help="Proposal journal/staging directory")
+    recover.add_argument("--target-dir", required=True, help="Target pack directory")
+    recover.add_argument("--audit-log", default=None, help="Optional JSONL audit trail path")
+    recover.add_argument(
+        "--json", action="store_true", help="Print a machine-readable JSON summary"
+    )
 
     return parser
 
@@ -282,6 +294,20 @@ async def _run(args: argparse.Namespace) -> int:
     return 0 if result.branch_result.tests_passed else 1
 
 
+def _recover_proposals(args: argparse.Namespace) -> int:
+    trail = ProposalAuditTrail(args.audit_log) if args.audit_log else None
+    report = recover_interrupted_proposals(args.state_dir, args.target_dir, audit_trail=trail)
+    _print_summary(
+        {
+            "recovered_proposal_ids": list(report.recovered_proposal_ids),
+            "cleaned_staging_dirs": list(report.cleaned_staging_dirs),
+            "restored_targets": list(report.restored_targets),
+        },
+        args.json,
+    )
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     # structlog is unconfigured by default and prints to stdout, which would
     # interleave log lines with --json's machine-readable summary. Route
@@ -291,6 +317,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "run":
         return asyncio.run(_run(args))
+    if args.command == "recover-proposals":
+        return _recover_proposals(args)
     parser.error(f"unknown command: {args.command}")
     return 2  # unreachable — parser.error() exits
 

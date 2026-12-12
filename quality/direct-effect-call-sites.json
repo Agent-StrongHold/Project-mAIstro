@@ -474,39 +474,6 @@
       "owner": "#56",
       "rationale": "Terminal model-provider adapter egress; #56 owns ensuring callers reach it through governed Binding/Invocation."
     },
-    "packages/maistro-rsi/src/maistro_rsi/autorun.py::make_llm_proposer._propose::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-rsi/src/maistro_rsi/autorun.py",
-      "qualname": "make_llm_proposer._propose",
-      "line": 449,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "_post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
-    "packages/maistro-rsi/src/maistro_rsi/free_router.py::resolve_concrete_free_model::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-rsi/src/maistro_rsi/free_router.py",
-      "qualname": "resolve_concrete_free_model",
-      "line": 91,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "_post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
-    "packages/maistro-rsi/src/maistro_rsi/gateway.py::make_gateway_llm_call.llm_call::MODEL_EFFECT:openai-compatible-http#1": {
-      "path": "packages/maistro-rsi/src/maistro_rsi/gateway.py",
-      "qualname": "make_gateway_llm_call.llm_call",
-      "line": 96,
-      "category": "MODEL_EFFECT",
-      "entry_point": "openai-compatible-http",
-      "callee": "client.post",
-      "disposition": "MIGRATE_TO_GOVERNED_INVOCATION",
-      "owner": "#56",
-      "rationale": "Shipped model call bypasses canonical Provider/Binding/Invocation execution; #56 owns governed model egress."
-    },
     "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py::_dispatch_adapter_model_chat::MODEL_EFFECT:openai-compatible-http#1": {
       "path": "packages/maistro-core/src/maistro/capabilities/providers/llm_gateway.py",
       "qualname": "_dispatch_adapter_model_chat",

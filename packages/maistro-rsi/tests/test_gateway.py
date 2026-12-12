@@ -5,10 +5,12 @@ httpx.MockTransport; no real network."""
 from __future__ import annotations
 
 import json
+from contextlib import asynccontextmanager
 
 import httpx
 import pytest
 
+from maistro.capabilities.providers import llm_gateway as llm_gateway_module
 from maistro_rsi.gateway import make_gateway_llm_call
 
 
@@ -29,6 +31,17 @@ class _CapturingTransport(httpx.MockTransport):
         super().__init__(handler)
 
 
+def _patch_gateway_transport(
+    monkeypatch: pytest.MonkeyPatch, transport: httpx.MockTransport
+) -> None:
+    @asynccontextmanager
+    async def fake_shared_client(*, timeout: float = 120.0):
+        async with httpx.AsyncClient(transport=transport, timeout=timeout) as client:
+            yield client
+
+    monkeypatch.setattr(llm_gateway_module, "shared_client", fake_shared_client)
+
+
 @pytest.mark.asyncio
 async def test_request_shape_and_usage_accumulation(monkeypatch):
     body = {
@@ -36,13 +49,7 @@ async def test_request_shape_and_usage_accumulation(monkeypatch):
         "usage": {"prompt_tokens": 11, "completion_tokens": 7},
     }
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     llm_call = make_gateway_llm_call("groq/kimi-k2")
     assert llm_call.usage_input == 0
@@ -75,13 +82,7 @@ async def test_on_response_hook_receives_body_and_response(monkeypatch):
         "usage": {"prompt_tokens": 11, "completion_tokens": 7},
     }
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     captured = {}
 
@@ -101,13 +102,7 @@ async def test_on_response_hook_receives_body_and_response(monkeypatch):
 async def test_on_response_hook_failure_is_swallowed(monkeypatch):
     body = {"choices": [{"message": {"content": "the answer"}}]}
     transport = _CapturingTransport(body)
-    real_client = httpx.AsyncClient
-
-    def client_factory(*args, **kwargs):
-        kwargs["transport"] = transport
-        return real_client(*args, **kwargs)
-
-    monkeypatch.setattr("maistro_rsi.gateway.httpx.AsyncClient", client_factory)
+    _patch_gateway_transport(monkeypatch, transport)
 
     def broken_hook(data, response):
         raise RuntimeError("recording hook blew up")
