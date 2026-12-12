@@ -1,0 +1,8 @@
+[
+  {"slug": "m8-research-contract-compliance-audit", "title": "Audit all research notes against the 8-point research contract", "p": "P1"},
+  {"slug": "m8-verification-assurance-closeout", "title": "Drive M8-A verification family to terminal dispositions per leaf", "p": "P1"},
+  {"slug": "m8-routing-inference-closeout", "title": "Drive M8-B routing and M8-F inference families to terminal dispositions", "p": "P2"},
+  {"slug": "m8-cognition-families-closeout", "title": "Drive M8-C memory, M8-D planning, M8-E calibration families to terminal dispositions", "p": "P2"},
+  {"slug": "m8-emerging-directions-disposition", "title": "Drive M8-G through M8-M emerging-direction families to terminal dispositions", "p": "P2"},
+  {"slug": "m8-milestone-reconciliation-closeout", "title": "Reconcile all dispositions, route GRADUATE leaves, produce milestone closeout evidence", "p": "P3"}
+]
