@@ -37,6 +37,14 @@ os.environ["TURING_ALLOW_DEV_AUTH"] = "1"
 # suite supplies a test-only value rather than relying on a production fallback.
 os.environ.setdefault("TURING_SERVICE_KEY", "test-turing-service-key")
 
+# The #54 owner ruling (2026-12-01) leaves the Turing cognitive surface
+# dormant by default. This suite exercises the enabled surface — the same
+# routes the ruling keeps gated — so it opts in explicitly, the same way a
+# governed deployment would. The dormant default itself is asserted by
+# test_dormancy_gate.py, which deletes this variable per test to drive the
+# real fail-closed posture.
+os.environ["TURING_COGNITION_ENABLED"] = "1"
+
 
 @pytest.fixture(autouse=True)
 def _reset_state():
