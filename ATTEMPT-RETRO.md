@@ -1,19 +1,20 @@
-# ATTEMPT RETRO — lane L907 (repair round: develop sync + re-validation of epic #907 decomposition)
+# ATTEMPT RETRO — lane L907 (repair round: develop sync 7375160644 + re-validation of epic #907 decomposition)
 
 ## What I tried
-- Diagnosed the inherited worktree: merge of `574e7ddd` in progress, one unmerged path (`ATTEMPT-RETRO.md`, both added — L907 retro vs L948 retro from develop). Resolved to this lane's version (`git show :2:` → `git add`), committed merge `3fd9ab1a48`.
-- `git fetch origin develop` → tip `321354779f` (the declared base; `574e7ddd` is its ancestor). Merged `origin/develop` → one content conflict again on `ATTEMPT-RETRO.md`; resolved to this lane's version; committed `f9af74810a`. `git diff --stat origin/develop..HEAD` = exactly `ATTEMPT-RETRO.md` + `docs/planning/epic-907-slices.{json,md}`; `git diff origin/develop...HEAD -- packages/ scripts/ .github/ pyproject.toml uv.lock` empty (zero product code).
-- Re-validated the deliverables: JSON contract script (7 items, exact keys slug/title/p, kebab slugs, P0–P3, unique; every slug+priority heading present in the MD), `check-doc-links.py` (0 broken), `check-backlog-consistency.py` (OK: 167 items), `ruff check .` (passed), `ruff format --check .` (7935 files formatted). Job dir has no `check-*.log` files (CI gate section: green); no driver checks to triage.
+- Diagnosed the inherited mid-merge worktree (`HEAD=ca724885ef`, `MERGE_HEAD=origin/develop=7375160644`): the sole unmerged path was `ATTEMPT-RETRO.md` (both modified: L907 retro vs L878 retro from develop), with 6 sibling `docs/planning/epic-{20,552,878}-slices.{md,json}` additions staged cleanly.
+- Verified `git fetch origin develop` confirmed `7375160644` is current tip and zero product/script/quality/ADR changes landed between `47fe63e702` and `7375160644`.
+- Resolved `ATTEMPT-RETRO.md` to this lane's version (`git show :2:ATTEMPT-RETRO.md`), committed merge `382bba2124`, and proved `git merge-base --is-ancestor origin/develop HEAD`.
+- Verified net branch diff vs `origin/develop` is strictly `ATTEMPT-RETRO.md`, `docs/planning/epic-907-slices.json`, and `docs/planning/epic-907-slices.md` (0 lines across `packages/`, `scripts/`, `.github/`, `quality/`, `pyproject.toml`, `uv.lock`, `alembic/`, `docs/adr/`).
+- Re-validated deliverables and CI gates at `382bba2124`: JSON+MD contract script (7 slices, exact keys `{slug,title,p}`, unique kebab slugs, priorities `P0/P1/P1/P1/P2/P2/P3`, 1:1 heading match), 21 cited seam paths exist, `uv run ruff check .`, `uv run ruff format --check .` (7938 files), `scripts/check-doc-links.py` (3983 md files, 0 broken), `scripts/check-backlog-consistency.py` (167 items), `scripts/check-adr-index.py`, `./scripts/verify-monorepo-layout.sh`, and `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (1196 reviewed -> 1196 findings, 0 unclassified).
 
 ## What worked
-- The in-progress merge was salvageable without any reset/clean: both merges committed, tree clean, net diff vs origin/develop is exactly the allowed set (two planning docs + lane retro).
-- Deliverables were already correct from commit `fed0cc65` — re-validation reproduced every prior claim (JSON contract, doc links, backlog, ruff) at the new synced head; epic-907 files are byte-identical to `fed0cc65`.
+- In-place merge resolution cleanly eliminated PR #2765's develop-sync conflict without any destructive git operation or edits to the already-reviewed epic #907 slice docs.
+- Every structural, seam-existence, doc-link, backlog, ADR, layout, ruff, and vulture gate passed at the merged head with zero product-code or ledger delta.
 
 ## What didn't
-- Nothing failed this round. Prior rounds died on provider quota/429, not on content.
-- Note: develop now carries other lanes' `ATTEMPT-RETRO.md`; the per-lane scratch-file conflict recurs on every sync and resolves to the current lane's version (same choice the L948 lane made).
+- Nothing failed this round. Recurring friction: sibling decomposition PRs landing on `origin/develop` conflict solely on the shared root `ATTEMPT-RETRO.md` filename.
 
 ## What might work next
-- Supervisor: push branch auto-907-907-decomposition (conflict vs develop is resolved locally at `f9af74810a`) and validate/seed the 7 slices from `docs/planning/epic-907-slices.json`; S1 (`m8h-harness-baseline`, P0) is the only gate — nothing comparative should be admitted before it lands.
-- S1 implementer: reuse `maistro_evolve/lane_comparison.py` and `packages/maistro-core/tests/research/`; the Goal-store drift (#1572/#804/#805/#806) makes the pool-worker arm runnable — update `docs/research/907-…md` dispositions rather than writing a second note.
-- If develop moves again before merge, repeat: merge origin/develop, resolve `ATTEMPT-RETRO.md` to this lane's version, verify net diff stays exactly the three files.
+- Supervisor: push branch `auto-907-907-decomposition` (develop `7375160644` is now merged cleanly) and validate/seed the 7 slices from `docs/planning/epic-907-slices.json`; S1 (`m8h-harness-baseline`, P0) is the sole prerequisite gate.
+- S1 implementer: reuse `maistro_evolve/lane_comparison.py` and `packages/maistro-core/tests/research/`; update `docs/research/907-autonomous-swe-orchestration-multi-agent-repo-execution.md` dispositions rather than adding a second note.
+- If `origin/develop` advances again before merge, repeat: merge `origin/develop`, resolve `ATTEMPT-RETRO.md` to this lane's version, and confirm net diff stays strictly the 3 files.
