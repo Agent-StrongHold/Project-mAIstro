@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +2
+  packages/maistro-core/tests: +3
 ---
 
 # 41 — defect A: the bind's bound-row replay must be fenced to the caller's own generation
 
-Two new `tests/tasks` node IDs pin #41 defect A, certified by closed #1845:
+Three `tests/tasks` node IDs pin #41 defect A, certified by closed #1845:
 in a claim-lease takeover between claim and bind, a superseded owner that
 walks up with its ORIGINAL ticket must lose cleanly — the successor commits
 exactly one Run — instead of receiving the successor's binding as a replay.
@@ -28,6 +28,16 @@ binds B's Run in the joint commit; A then binds with its original ticket.
   a row bound by A's own generation still replays honestly as
   `AdmissionAlreadyBound` with A's Run, and still exactly one Run exists.
 
+The third node ID lives where the coverage gate measures PG-live task
+  admission: `test_pg_admission_atomicity_live.py` gains
+  `test_a_late_owner_of_a_superseded_bound_row_loses_cleanly`, the same
+  takeover shape (real claim store, real takeover SQL, coordinator bind)
+  asserting `AdmissionRowReplaced` names the successor's binding and exactly
+  one canonical Run — the branch the `coverage (PostgreSQL)` producer's
+  atomicity-live selection scores, so the diff-coverage gate sees the fence
+  exercised where it runs (the takeover file's PG legs skip in the
+  no-services producer and are not in that producer's selection).
+
 Reproduced first against `pg_admission._bind_locked` as shipped: the bound
 branch answered `AdmissionAlreadyBound` for ANY bound row before the
 generation fence ran, so the failing line was the assertion naming defect A
@@ -37,4 +47,4 @@ the queue's documented re-claim path — the file passes
 (`2 passed`), with the unbound-row behavior and `IdempotencyKeyMismatch`
 ordering unchanged. Live PostgreSQL only, via the disposable
 migrated-server harness; collection reconciles the ledger
-(20831 expected + 2).
+(20831 expected + 3).
