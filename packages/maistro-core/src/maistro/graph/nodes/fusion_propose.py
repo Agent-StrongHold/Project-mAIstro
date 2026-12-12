@@ -1,0 +1,149 @@
+"""`fusion.propose` — Create ranked proposal with diffs and test results.
+
+This is stage 4 of the Best-of-N fusion contract (#2827). The node takes the judge's
+ranked candidates and creates a structured proposal with diffs, test results, and
+per-file provenance for human review.
+"""
+
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+from pydantic import BaseModel, Field
+
+from maistro.graph.nodes import register_node
+from maistro.graph.nodes.base import (
+    BaseNode,
+    NodeContext,
+    ReplaySemantics,
+)
+
+
+class ProposedHunk(BaseModel):
+    """A proposed hunk with provenance."""
+
+    file_path: str
+    hunk_index: int
+    old_content: str
+    new_content: str
+    candidate_lane_id: str
+    candidate_score: float
+    judge_score: float
+    judge_rationale: str = ""
+
+
+class ProposedFile(BaseModel):
+    """A file with proposed hunks from multiple candidates."""
+
+    file_path: str
+    hunks: list[ProposedHunk] = Field(default_factory=list)
+    candidates_affected: list[str] = Field(default_factory=list)
+
+
+class FusionProposal(BaseModel):
+    """Complete fusion proposal for human review."""
+
+    proposal_id: str
+    ranked_candidates: list[dict[str, Any]] = Field(default_factory=list)
+    proposed_files: list[ProposedFile] = Field(default_factory=list)
+    test_results_by_lane: dict[str, Any] = Field(default_factory=dict)
+    judge_metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class FusionProposeIn(BaseModel):
+    """Inputs for the fusion propose stage."""
+
+    ranked_candidates: list[dict[str, Any]] = Field(
+        default_factory=list, description="Ranked candidates from judge"
+    )
+    test_results: list[dict[str, Any]] = Field(
+        default_factory=list, description="Test results from test_run stage"
+    )
+    max_candidates: int = Field(default=4, ge=1, le=8, description="Max candidates in proposal")
+
+
+class FusionProposeOut(BaseModel):
+    """Output from the fusion propose stage."""
+
+    proposal: FusionProposal
+    proposal_id: str = ""
+
+
+@register_node
+class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
+    kind: ClassVar[str] = "fusion.propose"
+    kind_category: ClassVar = "sync.transform"
+    input_schema: ClassVar[type[BaseModel]] = FusionProposeIn
+    output_schema: ClassVar[type[BaseModel]] = FusionProposeOut
+    cost_hint: ClassVar[float] = 1.0
+    replay_semantics: ClassVar[ReplaySemantics] = ReplaySemantics.PURE
+    external_io: ClassVar[bool] = False
+    display_name: ClassVar[str] = "Fusion: Propose"
+    description: ClassVar[str] = (
+        "Create ranked proposal with diffs, test results, and per-file provenance "
+        "for human per-file accept/reject decision."
+    )
+
+    async def _execute(self, inputs: FusionProposeIn, ctx: NodeContext) -> FusionProposeOut:
+        import uuid
+
+        proposal_id = f"fusion-prop-{uuid.uuid4().hex[:12]}"
+
+        # Limit to max_candidates
+        candidates = inputs.ranked_candidates[: inputs.max_candidates]
+
+        # Build test results map by lane_id
+        test_results_by_lane = {}
+        for tr in inputs.test_results:
+            lane_id = tr.get("lane_id", "")
+            if lane_id:
+                test_results_by_lane[lane_id] = tr
+
+        # Build proposed files with hunks from all candidates
+        file_map: dict[str, ProposedFile] = {}
+
+        for candidate in candidates:
+            lane_id = candidate.get("lane_id", "")
+            overall_score = candidate.get("overall_score", 0.0)
+            file_provenance = candidate.get("file_provenance", [])
+
+            for fp in file_provenance:
+                file_path = fp.get("file_path", "")
+                if not file_path:
+                    continue
+
+                if file_path not in file_map:
+                    file_map[file_path] = ProposedFile(file_path=file_path)
+
+                proposed_file = file_map[file_path]
+                proposed_file.candidates_affected.append(lane_id)
+
+                for hunk_data in fp.get("hunks", []):
+                    proposed_file.hunks.append(
+                        ProposedHunk(
+                            file_path=file_path,
+                            hunk_index=len(proposed_file.hunks),
+                            old_content=hunk_data.get("old_content", ""),
+                            new_content=hunk_data.get("new_content", ""),
+                            candidate_lane_id=lane_id,
+                            candidate_score=overall_score,
+                            judge_score=fp.get("score", 0.0),
+                            judge_rationale=fp.get("rationale", ""),
+                        )
+                    )
+
+        proposed_files = list(file_map.values())
+
+        proposal = FusionProposal(
+            proposal_id=proposal_id,
+            ranked_candidates=candidates,
+            proposed_files=proposed_files,
+            test_results_by_lane=test_results_by_lane,
+            judge_metadata={
+                "judge_model": candidates[0].get("judge_model", "") if candidates else "",
+                "rubric_used": candidates[0].get("rubric_used", "") if candidates else "",
+                "blind_judgment": candidates[0].get("blind_judgment", True) if candidates else True,
+            },
+        )
+
+        return FusionProposeOut(proposal=proposal, proposal_id=proposal_id)

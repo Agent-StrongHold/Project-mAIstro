@@ -438,6 +438,7 @@ def test_every_idempotent_kind_has_a_conformance_case() -> None:
     covered = {
         "dashboard.append_section",
         "design.explore",
+        "fusion.test_run",
         "jira.poll",
         "airtable.poll",
         "jira.wait_for_subtasks",
