@@ -1,5 +1,43 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Independent verifier/writer round at head `08eb0fab7f` — job `45275d95b9694921a3968f7861a7c00c`
+
+Fresh in-lane validation of the lane head `08eb0fab7f4550f383e4f2ea3c13b2a9f4b5c65d`
+(develop `5eb655390f` merged in; carries the C901 `lifespan` refactor
+`719f5f8452`). Merge-base with base `5eb655390f` equals the base: **zero develop
+drift**; tree arrived clean; docs-only delta here. Driver job has **no
+`check-*.log`** (`checks: []`) — verification below is in-lane executed, not
+driver-supplied. Full detail: `docs/testing/issue-2724-validation-08eb0fab7f45.md`.
+
+Key results: ruff check/format clean (the historical `C901 lifespan is too
+complex (12 > 10)` from job `a4641f06`'s `check-1.log` does not reproduce at
+this head); CI-exact vulture **1196 = 1196** (no ledger amendment justified);
+radon 124 = 124; route-permissions 43 declared; reachability 75;
+promotion-surface, direct-effects (49 dispositioned), enumerations,
+suite-inventory (21 suites) all exit 0; **mypy --strict: 0 issues in 919
+files** after a CI-exact `--all-extras` sync. Preflight **ADMISSIBLE 9/9** at
+this exact SHA; `--require-admissible` exit 0; `--gate` **exit 1 fail-closed**
+(ledger `exit_ready: false`, `candidate_sha: null`).
+
+Executed battery (real PG18 container `maistro-2724-fe241628-pg`, port moved to
+`127.0.0.1:55560`, `alembic current` = `077 (head)`, `MAISTRO_REQUIRE_PG_LEGS=1`):
+certification pack **154 passed**; vectors **34 passed + 1 documented strict
+xfail** (in-memory reconstruction; production durable-store leg covers it);
+PG legs (HTTP/PG continuation, SIGKILL real-process restart, OIDC door,
+cross-replica settlement) **23 passed 0 skipped**; core interactions **116
+passed 0 skipped**; server gateway/composition/door **47 passed 0 skipped**;
+HITL regression **79 + 179 passed**; durable-runs/seam/gateway/invite-store
+**99 passed 0 skipped**. Two invocation notes recorded for honesty: exit codes
+must be captured with direct redirection (a `| tail` pipe reports tail's
+status), and maestro-core PG fixtures need `MAISTRO_TEST_PG_DSN` exported
+directly (a same-command `A=x B="$A"` export expands the old value).
+
+Acceptance: AC1/AC2 vectors executed green locally with named test nodes;
+AC3 internal HITL regression green; AC4 exact SHA recorded and the full
+CI-equivalent battery executed in-lane, but **hosted CI and deployed UAT
+remain owner-side BLOCKED** — the ledger stays honest and the gate refuses
+closure. Nothing is claimed; #2724 stays open.
+
 ## Bounded evidence assessment at `f0030e5ff1dc` — job `1430e7546b6e41009f9ba8b8e5a86197`
 
 **BLOCKED: certification evidence is still incomplete; no reproduced exact-debt defect.**
