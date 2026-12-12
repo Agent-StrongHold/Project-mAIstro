@@ -1,5 +1,65 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused validation with fresh real-PG leg at `ddfe762b6ec6` — job `ebe2378e4bfc44c38fbe0ab72fa716fb`
+
+**Disposition: BLOCKED on owner-side certification evidence (AC4); no reproduced local defect.**
+Frozen scope: #2724 only, assigned worktree, starting/tested SHA
+`ddfe762b6ec60df2345d5b034bbf5682f9b500a3`, supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4`. Incoming tree clean; nothing to
+salvage. Read-only `git fetch origin develop` confirms `origin/develop` still
+equals the supplied base — zero drift, no sync merge needed. Delta since the
+last fully validated SHA `3aef8546c6` is docs-only
+(`ATTEMPT-RETRO.md`, this file), so code is unchanged and a focused battery
+re-establishes HEAD green. 14th consecutive round with no driver `check-*.log`
+in the job directory (`manifest.json` has `checks: []`); driver verification
+remains UNVERIFIED and every check below was executed in-lane this round.
+Prior supplied result `jobs/e8247864317d41809fbd028b6e9667e1/result.json`
+failed with `429 insufficient_quota` before doing any work — no lost work
+existed to salvage.
+
+### Fresh executed validation (all `uv run`; raw logs `worker-*.log` in job dir)
+
+| Command | Outcome |
+| --- | --- |
+| `ruff check .` | exit 0, all checks passed |
+| `ruff format --check .` | exit 0, 8048 files already formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0, 1196 reviewed = 1196 findings; no unbanked identities, no ledger amendment justified |
+| `python scripts/check-suite-inventory.py` | exit 0, 21 suites match the recorded inventory |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0, ADMISSIBLE at `ddfe762b6ec6`, landed=9/9, missing=none |
+| Same script `--gate` | exit 1, fail-closed: ledger `exit_ready:false`, `candidate_sha:null`, `claims:{}` |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -x -q` | 50 passed |
+| `pytest packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 39 passed |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 188 passed, 1 xfailed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed, 5358 deselected |
+| Real PG: retained container `maistro-2724-fe241628-pg` (port now 127.0.0.1:55559, data preserved), `alembic current` = `077 (head)`, `upgrade head` no-op; `pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py -q -rs` with `MAISTRO_TEST_PG_DSN` | **14 passed, 0 skipped** (cross-replica race, cancellation typed-contract refusal, independent human-branch progress) |
+| Real process restart: `pytest packages/maistro-server/tests/api/test_process_restart_2724.py -q` with `MAISTRO_TEST_PG_DSN` + `DATABASE_URL` | **1 passed** (uvicorn A → SIGKILL → uvicorn B settles same invite 201, replay 404, one-use budget + audit row in PG, operator recovery tick completes the canonical Run) |
+| Fail-loud guard: `env -u MAISTRO_TEST_PG_DSN MAISTRO_REQUIRE_PG_LEGS=1 pytest packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py -q -rs` | 12 errors, exit 1 — a missing DSN can never bank a silent skip |
+
+Process correction this round: the restart node initially banked `1 skipped`
+with exit 0 because `MAISTRO_TEST_PG_DSN` was unset; per the "a skip must never
+be banked as a battery pass" rule it was re-run with the DSN and passed. The
+skip reason is confirmed to be the DSN guard (`test_process_restart_2724.py:281`),
+not a code defect.
+
+### Acceptance disposition at the tested SHA
+
+| Criterion | Executed evidence and unverified remainder |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | 188+1x vectors; real-PG 14 passed (race/cancel/independent progress); SIGKILL restart node 1 passed; fail-loud guard errors. Deployed whole path **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Negative vectors and OIDC/canonical refusal tests pass; provider/UI/policy-required exact-payload signing whole path **UNVERIFIED**. |
+| AC3: internal HITL regression preserved | 90 HITL tests passed this round at the tested SHA; exact-SHA hosted CI **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT evidence | Tested SHA `ddfe762b6ec60df2345d5b034bbf5682f9b500a3` recorded above with per-command exits; exact-SHA hosted CI and whole-path Entra/Google UAT **UNVERIFIED** — strict gate exits 1 fail-closed (`exit_ready:false`, `candidate_sha:null`, `claims:{}`). |
+| DOD | Preflight ADMISSIBLE 9/9 and canonical forwarding intact; no execution changes made. Merged certified whole path **UNVERIFIED**. |
+
+Next: authorized release owner must supply exact-candidate hosted CI and
+whole-path Entra/Google UAT evidence (provider test environments permitted,
+including delivered email, scoped UI, required signing, real-PG
+continuation/restart/refusals), then record claims and require the existing
+`--gate` to exit 0. No worker push, PR, merge, issue closure or other GitHub
+mutation performed. Progress: checked=1, done=1 focused validation,
+skipped=0 issues, errors=0 unexpected validation failures. Certification
+remains BLOCKED.
+
 ## Bounded repair assessment at `3aef8546c682` — job `ecdcc2243b9c47f68e7c487e08b0c05e`
 
 **Disposition: BLOCKED on certification evidence; no reproduced local defect.**
