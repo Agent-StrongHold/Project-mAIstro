@@ -28,6 +28,13 @@ import stores  # noqa: E402
 from main import app  # noqa: E402
 from services import conversation_sessions, voice_live, workspace_authority  # noqa: E402
 
+# ADR-121226-9f2e declares `contracts: [behavioral]`, and ADR-032's cross-check
+# (`scripts/check-contract-markers.py`) requires the claim to name a test that
+# carries the marker. This module exercises the wire behaviour of the live
+# session authority — consent, credentials, release, telemetry — against the
+# real routes, which is the behavioural half of what the ADR claims.
+pytestmark = [pytest.mark.contract("behavioral")]
+
 BOB_ID = "user-bob-2810"
 BOB_USERNAME = "bob-2810"
 BOB_PASSWORD = "bob-password-2810"
