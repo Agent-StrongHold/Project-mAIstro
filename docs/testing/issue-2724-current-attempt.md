@@ -1,5 +1,55 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused validation at `6ac56ee091` — job `d6ac938418d84d4aa343908ac9f70c26`
+
+**Disposition: BLOCKED on unverified release evidence; no reproduced code defect.**
+Frozen scope: #2724 only, assigned worktree, starting/tested SHA
+`6ac56ee09159a9a306f1876e1a84e364c883d82a`, supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4`. Incoming tree clean (prior round
+ended without uncommitted work; nothing to salvage). Read-only fetch confirms
+`origin/develop` still resolves to the supplied base — zero drift, no sync merge
+needed. 13th consecutive round with no driver `check-*.log` in the job directory;
+the historical C901 `lifespan` failure (jobs/a4641f06.../check-1.log) still does
+not reproduce on a fresh whole-tree scan. The delta since the prior tested SHA
+`63b80d24da` is docs-only (`git diff 63b80d24da..HEAD --name-only` → docs +
+retro), so a bounded fast-gate round re-establishes HEAD green without claiming
+fresh PG coverage; the real-PG/restart evidence recorded for `63b80d24da`/`9ab1da272e`
+remains the latest PG proof and is not re-claimed here. Changed only this evidence
+document and `ATTEMPT-RETRO.md`; no test additions (suite inventory matched, so no
+inventory delta note required), no quality/grant/claim edits, no code edits.
+
+### Fresh validation (all commands prefixed `uv run`)
+
+| Command | Outcome |
+| --- | --- |
+| `ruff check .` | exit 0, all checks passed |
+| `ruff format --check .` | exit 0, 8048 files formatted |
+| `python scripts/check-suite-inventory.py` | exit 0, 21 suites match, 0 redundant files |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0, 1196 reviewed identities = 1196 findings |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 188 passed, 1 xfailed |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -x -q` | 50 passed |
+| `pytest packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 39 passed |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed, 5358 deselected |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0, ADMISSIBLE 9/9 surfaces, missing=none, certified=False |
+| Same script `--gate` | exit 1, expected fail-closed: no certification claim evidence exists, so the gate refuses to certify |
+| `git diff --check` | exit 0 |
+
+### Acceptance checked against evidence limits
+
+| Criterion | Fresh evidence / unverified remainder |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | 188+1x vectors and 50 canonical/OIDC/seam tests green at this SHA. Real-PG restart, cross-replica race and independent progress last proven at `63b80d24da` (docs-only delta since); deployed email/provider/UI whole path **UNVERIFIED**. |
+| AC2: tenant/factor/payload/identity/scanner/input/cancel | Negative vectors green at this SHA; deployed provider, scoped UI and policy-required exact-payload signing **UNVERIFIED**. |
+| AC3: preserve internal HITL | 90 passing HITL tests at this SHA; exact-SHA hosted CI **UNVERIFIED**. |
+| AC4: publish exact SHA and CI/UAT | Tested SHA `6ac56ee09159a9a306f1876e1a84e364c883d82a` recorded above; `--gate` fail-closed exit 1 confirms no certification claim. Exact-SHA hosted CI and deployed Entra AND Google UAT **UNVERIFIED** — publishing/deploying is prohibited in-lane. |
+| DOD: merged production path, canonical authority, no scope expansion | 9/9 preflight ADMISSIBLE, canonical `settle_interaction` remains the sole write path, merge-base equals supplied base. Merged, certified whole production path **UNVERIFIED**. |
+
+Next action remains with an authorized release operator: obtain hosted CI at the
+pinned candidate SHA and execute deployed whole-path Entra AND Google UAT
+(delivered email, scoped UI, required exact-payload signing, restart,
+revocation/forwarding), then record the certification claim the existing gate can
+verify. A further in-lane rerun cannot supply those artifacts.
+
 ## Focused exact-debt assessment at `63b80d24da` — job `d0e7090963f54714989784edf7af9ace`
 
 **Disposition: BLOCKED on unverified release evidence; no reproduced exact-debt defect.**
