@@ -159,6 +159,11 @@ class TuringMemoryBridge:
         context: dict[str, Any] | None = None,
         user_id: str | None = None,
         project_id: str | None = None,
+        scope: str | None = None,
+        agent_id: str | None = None,
+        run_id: str | None = None,
+        node_run_id: str | None = None,
+        attempt_id: str | None = None,
     ) -> str:
         """The single validated write seam for Turing episodic memories.
 
@@ -174,6 +179,22 @@ class TuringMemoryBridge:
         onto the persisted row; when supplied, scoped readers can filter this
         episode to its own principal, and blank rows never masquerade as
         another principal's memory.
+
+        ``run_id``/``node_run_id``/``attempt_id`` name the execution that
+        produced the memory (ADR-090226-9c3f): what the caller names wins,
+        what it leaves blank comes from the ambient execution context inside
+        the store, and a write with neither stores absence. Writers that know
+        their producing Run — or replay one — name it; the tier/weight
+        validation above is unchanged by the naming.
+
+        ``scope`` selects the canonical visibility scope the row carries
+        (``user`` with ``user_id`` is how a principal-scoped cognitive trace
+        is written so the principal's own scope-filtered reads find it);
+        blank keeps the ``MemoryScope.AGENT`` default the bridge has always
+        written. ``agent_id`` attributes the row to a canonical Agent when
+        the caller names one. Both resolve against ``maistro.types.memory``
+        before persistence — an unknown scope fails the write, like an
+        unknown tier.
         """
         if self._episodic is None:
             logger.warning("no episodic store configured; memory write dropped")
@@ -194,6 +215,9 @@ class TuringMemoryBridge:
         canonical_tier = TierBoundsTier(tier)
         clamped = clamp_weight(canonical_tier, weight)
 
+        from maistro.types.memory import MemoryScope
+
+        resolved_scope = MemoryScope(scope) if scope else MemoryScope.AGENT
         mem = EpisodicMemory(
             content=content,
             tier=CoreMemoryTier(canonical_tier.value),
@@ -202,6 +226,11 @@ class TuringMemoryBridge:
             context=context or {},
             user_id=user_id,
             project_id=project_id or "",
+            scope=resolved_scope,
+            agent_id=agent_id,
+            run_id=run_id or "",
+            node_run_id=node_run_id or "",
+            attempt_id=attempt_id or "",
         )
         return str(await self._episodic.store(mem))
 
