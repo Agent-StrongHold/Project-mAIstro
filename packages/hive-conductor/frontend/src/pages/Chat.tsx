@@ -481,8 +481,10 @@ export default function ChatPage() {
       opts?: {
         /** Voice-mode linkage (#2810): reports the canonical Run id when the
          * turn commits, or failure when the stream never completes. The
+         * persisted assistant text is reported with it so the live voice
+         * transport can voice the canonical turn (#2810 review). The
          * callback fires exactly once per send. */
-        onDone?: (runId?: string, failed?: boolean) => void;
+        onDone?: (runId?: string, failed?: boolean, assistantText?: string) => void;
       },
     ) => {
       if (
@@ -499,8 +501,13 @@ export default function ChatPage() {
       const sessionId = activeId;
       const turnId = generateId();
       const epoch = streamEpochRef.current;
-      // Voice-mode linkage (#2810): onDone fires exactly once per send.
+      // Voice-mode linkage (#2810): onDone fires exactly once per send, and
+      // only after `sendInFlightRef` has been released in `finally` so a
+      // queued next turn can re-enter `sendMessage` without tripping the
+      // in-flight guard.
       const settledRef = { current: false };
+      let donePayload: { runId?: string; text?: string } | null = null;
+      let streamedText = ""; // accumulated deltas, for the voice-mode callback
       streamAbortRef.current?.abort();
       const abort = new AbortController();
       streamAbortRef.current = abort;
@@ -589,6 +596,7 @@ export default function ChatPage() {
             } else if (evt.type === "delta") {
               if (evt.content) {
                 streamed = true;
+                streamedText += evt.content;
                 patchAssistant((m) => ({ ...m, status: undefined, content: m.content + evt.content }));
               }
             } else if (evt.type === "thinking") {
@@ -623,7 +631,10 @@ export default function ChatPage() {
               }));
               if (!settledRef.current) {
                 settledRef.current = true;
-                opts?.onDone?.(typeof evt.run_id === "string" ? evt.run_id : undefined, false);
+                donePayload = {
+                  runId: typeof evt.run_id === "string" ? evt.run_id : undefined,
+                  text: streamed ? streamedText : evt.content || "",
+                };
               }
             }
           }
@@ -670,9 +681,14 @@ export default function ChatPage() {
         }
         // Voice-mode linkage (#2810): a stream that ended without a `done`
         // frame (abort, transport error, server failure) is a failed turn.
+        // onDone is deferred to here — after the send guard is released —
+        // so the dispatcher's next queued turn is not rejected (and dropped)
+        // by the guard on synchronous re-entry.
         if (!settledRef.current) {
           settledRef.current = true;
           opts?.onDone?.(undefined, true);
+        } else if (donePayload) {
+          opts?.onDone?.(donePayload.runId, false, donePayload.text);
         }
       }
     },
@@ -681,10 +697,12 @@ export default function ChatPage() {
 
   /** The voice mode's only send path (#2810): one finalized audio transcript
    * joins the same durable session and the same canonical Run admission as
-   * typed text. `onSettled` reports the Run id or failure, which VoiceLive
-   * turns into turn_committed / turn_failed telemetry. */
+   * typed text. `onSettled` reports the Run id, the persisted assistant text
+   * (for canonical read-back over the live transport, #2810 review) or
+   * failure, which VoiceLive turns into turn_committed / turn_failed
+   * telemetry. */
   const sendVoiceTranscript = useCallback(
-    (text: string, onSettled: (runId?: string, failed?: boolean) => void) => {
+    (text: string, onSettled: (runId?: string, failed?: boolean, assistantText?: string) => void) => {
       void sendMessage(text, { onDone: onSettled });
     },
     [sendMessage],

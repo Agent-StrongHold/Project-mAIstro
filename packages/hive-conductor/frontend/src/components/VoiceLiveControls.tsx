@@ -27,10 +27,11 @@ type Props = {
   workspaceId: string | null;
   projectId: string | null;
   /** Send one finalized transcript through the canonical chat stream.
-   * `onSettled` reports the canonical Run id, or failure. */
+   * `onSettled` reports the canonical Run id, the persisted assistant text
+   * for read-back over the live transport (#2810 review), or failure. */
   sendTranscript: (
     text: string,
-    onSettled: (runId?: string, failed?: boolean) => void,
+    onSettled: (runId?: string, failed?: boolean, assistantText?: string) => void,
   ) => void;
 };
 
@@ -60,6 +61,10 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
   const phaseRef = useRef<Phase>("off");
   const endingRef = useRef(false);
   const startingRef = useRef(false);
+  // Bumped by every teardown (release) so an in-flight startSession /
+  // beginListening continuation can detect that it was cancelled or
+  // superseded and must not open capture or activate the phase (#2810).
+  const startEpochRef = useRef(0);
   const replyStartedAtRef = useRef<number | null>(null);
   const queueRef = useRef<PendingTurn[]>([]);
   const sendingRef = useRef(false);
@@ -92,6 +97,7 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
   const release = useCallback(
     (reason: "ended" | "hidden" | "disconnected") => {
       endingRef.current = true;
+      startEpochRef.current += 1;
       const session = sessionRef.current;
       const transport = transportRef.current;
       const played = typeof transport?.playedSeconds === "number" ? transport.playedSeconds : 0;
@@ -135,12 +141,17 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
     const next = queueRef.current.shift();
     if (!next) return;
     sendingRef.current = true;
-    sendTranscriptRef.current(next.text, (runId, failed) => {
+    sendTranscriptRef.current(next.text, (runId, failed, assistantText) => {
       sendingRef.current = false;
       if (failed) {
         postEvent("turn_failed", { outcome: "stream_failed" });
       } else if (runId) {
         postEvent("turn_committed", { run_id: runId, latency_ms: Date.now() - next.sentAt });
+        // Canonical-voice binding (#2810 review): the audio the user hears is
+        // the persisted Workspace Agent reply, not a provider-native
+        // response — native generation is cancelled by the transport and
+        // this is the only path that produces spoken output.
+        transportRef.current?.speakReply?.(assistantText ?? "");
       }
       dispatchRef.current();
     });
@@ -212,11 +223,27 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
 
   const beginListening = useCallback(
     async (start: VoiceLiveStart) => {
-      const transport = createVoiceLiveTransport(start, transportEvents);
-      transportRef.current = transport;
+      const epoch = startEpochRef.current;
+      // Record the issued session before any fallible transport
+      // initialization: if construction, connect, or capture fails, the
+      // catch block must still send a terminal event to the server so the
+      // active-chat reservation is not leaked (409 on later starts).
+      sessionRef.current = start;
       try {
+        const transport = createVoiceLiveTransport(start, transportEvents);
+        transportRef.current = transport;
         await transport.connect();
+        if (startEpochRef.current !== epoch) {
+          // Cancelled while connecting: never open capture.
+          transport.close();
+          return;
+        }
         await transport.startCapture();
+        if (startEpochRef.current !== epoch) {
+          transport.close();
+          void endVoiceLiveSession(start.live_session_id, start.control_token).catch(() => {});
+          return;
+        }
       } catch (e) {
         release("disconnected");
         setAlertText(
@@ -226,7 +253,6 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
         );
         return;
       }
-      sessionRef.current = start;
       setPhaseSafe("listening");
       setNotice("Live voice on — listening");
       postEvent("listening");
@@ -264,6 +290,7 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
       return;
     }
     setPhaseSafe("connecting");
+    const epoch = startEpochRef.current;
     try {
       const res = await startVoiceLiveSession({
         chat_session_id: chatSessionId,
@@ -283,6 +310,12 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
         return;
       }
       const start = (await res.json()) as VoiceLiveStart;
+      if (startEpochRef.current !== epoch) {
+        // Cancelled/superseded while the request was in flight: release the
+        // issued session instead of opening the transport.
+        void endVoiceLiveSession(start.live_session_id, start.control_token).catch(() => {});
+        return;
+      }
       await beginListening(start);
     } catch {
       setAlertText("Live voice could not start: the server could not be reached.");
@@ -311,10 +344,12 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
 
   const cancelConnecting = useCallback(() => {
     if (phaseRef.current === "connecting") {
-      setPhaseSafe("off");
+      // Invalidate the pending start and tear down any partially created
+      // transport/session, not just the displayed phase (#2810).
+      release("ended");
       setNotice("Live voice start cancelled");
     }
-  }, [setPhaseSafe]);
+  }, [release]);
 
   const toggleMute = useCallback(() => {
     const transport = transportRef.current;
@@ -338,7 +373,7 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
   // Default stop when the tab hides (#2810): deliberate restart only.
   useEffect(() => {
     const onVisibility = () => {
-      if (document.hidden && ACTIVE.includes(phaseRef.current)) {
+      if (document.hidden && (phaseRef.current === "connecting" || ACTIVE.includes(phaseRef.current))) {
         release("hidden");
         setNotice("Live voice stopped — the tab was hidden");
       }
@@ -347,14 +382,14 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
     return () => {
       document.removeEventListener("visibilitychange", onVisibility);
       // Unmount (Workspace switch, route change) must never orphan the mic.
-      if (ACTIVE.includes(phaseRef.current)) release("ended");
+      if (phaseRef.current === "connecting" || ACTIVE.includes(phaseRef.current)) release("ended");
     };
   }, [release]);
 
   // Reset when the chat session under us changes; the old live session is
   // bound to the old chat session and must not leak into the new one.
   useEffect(() => {
-    if (ACTIVE.includes(phaseRef.current)) release("ended");
+    if (phaseRef.current === "connecting" || ACTIVE.includes(phaseRef.current)) release("ended");
   }, [chatSessionId, workspaceId, release]);
 
   const latched = ACTIVE.includes(phase);

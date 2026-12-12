@@ -4923,6 +4923,102 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/voice/live/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Manifest
+         * @description What the consent sheet must show, or 409 when the mode does not exist.
+         *
+         *     A 409 — not a success body with `available: false` — is deliberate: the
+         *     only client-side behaviour an unregistered provider authorizes is the
+         *     explicit "unavailable" state, never a fallback to a different mode.
+         */
+        get: operations["manifest_v1_voice_live_manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/live/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Report
+         * @description AC2 telemetry for this caller: distributions and failures, not averages.
+         */
+        get: operations["report_v1_voice_live_report_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/live/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Session */
+        post: operations["start_session_v1_voice_live_sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/live/sessions/{live_session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Session */
+        get: operations["get_session_v1_voice_live_sessions__live_session_id__get"];
+        put?: never;
+        post?: never;
+        /** End Session */
+        delete: operations["end_session_v1_voice_live_sessions__live_session_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/voice/live/sessions/{live_session_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Event */
+        post: operations["post_event_v1_voice_live_sessions__live_session_id__events_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/widgets/airtable": {
         parameters: {
             query?: never;
@@ -7059,6 +7155,34 @@ export interface components {
             /** Expectedrevision */
             expectedRevision?: number | null;
         };
+        /** ConsentBody */
+        ConsentBody: {
+            /**
+             * Acknowledges Destination
+             * @default false
+             */
+            acknowledges_destination: boolean;
+            /**
+             * Acknowledges Metering
+             * @default false
+             */
+            acknowledges_metering: boolean;
+            /**
+             * Acknowledges Retention
+             * @default false
+             */
+            acknowledges_retention: boolean;
+            /**
+             * Acknowledges Transcript Policy
+             * @default false
+             */
+            acknowledges_transcript_policy: boolean;
+            /**
+             * Provider
+             * @default
+             */
+            provider: string;
+        };
         /** Container */
         Container: {
             /**
@@ -7978,6 +8102,15 @@ export interface components {
             subject: string;
             /** Ttl Seconds */
             ttl_seconds?: number | null;
+        };
+        /** LiveEventBody */
+        LiveEventBody: {
+            /** Kind */
+            kind: string;
+            /** Payload */
+            payload?: {
+                [key: string]: unknown;
+            } | null;
         };
         /** LoginBody */
         LoginBody: {
@@ -9002,6 +9135,16 @@ export interface components {
              * @default .
              */
             workdir: string;
+        };
+        /** StartLiveBody */
+        StartLiveBody: {
+            /** Chat Session Id */
+            chat_session_id: string;
+            consent: components["schemas"]["ConsentBody"];
+            /** Project Id */
+            project_id?: string | null;
+            /** Workspace Id */
+            workspace_id: string;
         };
         /** StartRunBody */
         StartRunBody: {
@@ -18187,6 +18330,184 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["VoiceIntentResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    manifest_v1_voice_live_manifest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    report_v1_voice_live_report_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    start_session_v1_voice_live_sessions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartLiveBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_session_v1_voice_live_sessions__live_session_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                live_session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_session_v1_voice_live_sessions__live_session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                live_session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_event_v1_voice_live_sessions__live_session_id__events_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                live_session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LiveEventBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

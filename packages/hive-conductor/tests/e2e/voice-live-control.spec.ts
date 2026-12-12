@@ -21,8 +21,14 @@ import { loginAsPM, setupIfNeeded } from "./session";
 
 test.describe.configure({ mode: "serial" });
 
-// Chromium's fake media device: the microphone exists, is silent, and needs
-// no user gesture beyond the real Start click the consent sheet provides.
+// Chromium's fake media device is the preferred microphone source: silent,
+// and no user gesture needed beyond the real Start click the consent sheet
+// provides. It is also secure-context-gated: the compose harness serves the
+// SPA over plain http on a non-localhost hostname, where neither
+// `navigator.mediaDevices` nor AudioWorklet exists — see the beforeAll
+// init script that shims exactly that boundary on insecure origins. On a
+// secure origin (the local lane) the real fake-device mic and real WebAudio
+// pipeline are exercised instead.
 test.use({
   launchOptions: {
     args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
@@ -127,6 +133,92 @@ test.beforeAll(async ({ browser }) => {
   });
   await context.addInitScript(() => {
     window.localStorage.setItem("hive_onboarded", "1");
+  });
+  await context.addInitScript(() => {
+    if (typeof navigator.mediaDevices?.getUserMedia === "function") return;
+    // Insecure harness origin: getUserMedia and AudioWorklet are
+    // secure-context-only (and --unsafely-treat-insecure-origin-as-secure has
+    // no effect in this Chromium build, verified firsthand), so the test
+    // browser shims the audio layer at the same boundary this spec already
+    // intercepts (control-plane routes, provider WebSocket). The silent
+    // stream stands in for the fake media device, and the AudioContext
+    // surface the transport touches is stubbed with the same shapes — only
+    // the audio I/O is shimmed. Everything downstream of those boundaries
+    // (transport state machine, WS framing, VAD/barge-in handling, mute/end,
+    // control-plane calls) is the product code under test. On a secure
+    // origin (the local lane) none of this runs: the real fake-device mic
+    // and real WebAudio pipeline are exercised.
+    const zero = new AudioContext();
+    const dest = zero.createMediaStreamDestination();
+    const osc = zero.createOscillator();
+    const mute = zero.createGain();
+    mute.gain.value = 0;
+    osc.connect(mute);
+    mute.connect(dest);
+    osc.start();
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => dest.stream },
+      configurable: true,
+    });
+    class FakePort {
+      onmessage: ((evt: unknown) => void) | null = null;
+      postMessage(): void {}
+    }
+    class FakeAudioNode {
+      port = new FakePort();
+      connect(): FakeAudioNode {
+        return this;
+      }
+      disconnect(): void {}
+    }
+    class FakeBufferSource extends FakeAudioNode {
+      buffer: unknown = null;
+      onended: (() => void) | null = null;
+      start(): void {}
+      stop(): void {}
+    }
+    class FakeBuffer {
+      numberOfChannels: number;
+      length: number;
+      sampleRate: number;
+      duration: number;
+      constructor(channels: number, length: number, sampleRate: number) {
+        this.numberOfChannels = channels;
+        this.length = length;
+        this.sampleRate = sampleRate;
+        this.duration = length / sampleRate;
+      }
+      copyToChannel(): void {}
+    }
+    class FakeAudioContext {
+      sampleRate: number;
+      currentTime = 0;
+      destination = new FakeAudioNode();
+      constructor(options?: { sampleRate?: number }) {
+        this.sampleRate = options?.sampleRate ?? 48000;
+      }
+      get audioWorklet() {
+        return { addModule: async () => undefined };
+      }
+      createBuffer(channels: number, length: number, sampleRate: number) {
+        return new FakeBuffer(channels, length, sampleRate);
+      }
+      createBufferSource() {
+        return new FakeBufferSource();
+      }
+      createMediaStreamSource() {
+        return new FakeAudioNode();
+      }
+      close(): void {}
+    }
+    Object.defineProperty(window, "AudioContext", {
+      value: FakeAudioContext,
+      configurable: true,
+    });
+    Object.defineProperty(window, "AudioWorkletNode", {
+      value: FakeAudioNode,
+      configurable: true,
+    });
   });
   page = await context.newPage();
   await setupIfNeeded(page);
@@ -351,7 +443,16 @@ test("one activation latches, a partial transcript is never sent, a finalized on
   // Events carry { kind, payload }; the Run linkage lives in the payload.
   expect((committed?.body.payload as Record<string, unknown> | undefined)?.run_id).toBe(RUN_ID);
 
-  // Reply audio: the plate switches to Speaking, then speech barge-ins it.
+  // Reply audio: the canonical read-back contract (#2810 review) means the
+  // persisted reply text was handed to the provider via speakReply —
+  // conversation.item.create + response.create — and only a self-initiated
+  // response's audio is ever played. The mock answers that response.create
+  // the way the real provider would, then streams its audio; the plate
+  // switches to Speaking, then speech barge-ins it.
+  await expect
+    .poll(() => sentProviderTypes().includes("response.create"), { timeout: 5000 })
+    .toBe(true);
+  providerSocket?.send(JSON.stringify({ type: "response.created" }));
   providerSocket?.send(JSON.stringify({ type: "response.audio_delta", delta: base64Pcm() }));
   await expect(toggle).toHaveText(/Speaking · interrupt/);
   providerSocket?.send(JSON.stringify({ type: "input_audio_buffer.speech_started" }));

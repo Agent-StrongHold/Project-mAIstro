@@ -163,6 +163,16 @@ class OpenAICompatibleRealtimeProvider:
         self.transcript_policy = transcript_policy
         self.metering = metering
 
+    def current_api_key(self) -> str:
+        """The credential currently held, for rotation comparison."""
+
+        return self._api_key
+
+    def set_api_key(self, api_key: str) -> None:
+        """Swap in a rotated credential (registered_provider re-resolution)."""
+
+        self._api_key = api_key
+
     async def create_ephemeral_session(self) -> ProviderEphemeral:
         import httpx
 
@@ -297,7 +307,23 @@ def registered_provider() -> NativeAudioProvider | None:
     if not provider_name:
         return None
     if provider_name in _PROVIDERS:
-        return _PROVIDERS[provider_name]
+        provider = _PROVIDERS[provider_name]
+        # Re-resolve the credential on every issuance so a vault rotation or
+        # removal of VOICE_LIVE_PROVIDER_API_KEY takes effect on the next
+        # session start (SPEC-003) instead of at process restart.
+        from services.secrets import resolve_secret
+
+        key = resolve_secret(
+            "VOICE_LIVE_PROVIDER_API_KEY",
+            config_value=_resolve_settings()["key"],
+            env_var="VOICE_LIVE_PROVIDER_API_KEY",
+        )
+        if key != provider.current_api_key():
+            if not key:
+                del _PROVIDERS[provider_name]
+                return None
+            provider.set_api_key(key)
+        return provider
     if provider_name != "openai-realtime":
         return None
     return _configured_openai_realtime()
@@ -384,6 +410,13 @@ async def start_live_session(
 
     conversation_sessions.require_owned(user_id, chat_session_id, workspace_id=workspace_id)
 
+    # Sweep any previous session for this chat before rejecting: after a
+    # reload the client has lost the old live-session ID, so if nothing
+    # terminal ever arrived the reservation would otherwise linger past its
+    # idle timeout and TTL and block every restart with 409 forever.
+    stale = _LIVE.get(_ACTIVE_BY_CHAT.get(chat_session_id, ""))
+    if stale is not None:
+        _sweep(stale)
     if chat_session_id in _ACTIVE_BY_CHAT:
         raise SessionAlreadyActive()
 

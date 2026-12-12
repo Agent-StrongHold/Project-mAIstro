@@ -12,7 +12,22 @@
  * `input_audio_buffer.speech_started` event stops queued playback the moment
  * speech is heard, and a `response.cancel` is sent so the stale reply stops
  * being generated. Chained transcription + TTS is deliberately
- * unrepresentable here — this transport only ever speaks native duplex. */
+ * unrepresentable here — this transport only ever speaks native duplex.
+ *
+ * Canonical-voice binding (#2810 review): the provider's server VAD would
+ * auto-generate its own reply to buffered mic audio — a *second*, unrelated
+ * conversation the user would hear instead of the Workspace Agent turn that
+ * was persisted. Two guards close that hole:
+ *
+ *  1. Every provider-native `response.created` that this client did not
+ *     initiate is cancelled immediately (`response.cancel`), and reply audio
+ *     from non-initiated responses is never scheduled. The provider speaks
+ *     only when this client tells it to.
+ *  2. When the canonical turn settles, the persisted assistant text is fed
+ *     back through the same realtime session (`speakReply`): the text is
+ *     inserted as a conversation item and a single response is requested so
+ *     the provider voices exactly what the chat shows, grounded by session
+ *     instructions that confine the model to verbatim read-back. */
 
 export type VoiceLiveTransportEvents = {
   onOpen?: () => void;
@@ -37,6 +52,10 @@ export interface VoiceLiveTransport {
   setMuted(muted: boolean): void;
   /** Stop queued playback and tell the provider to stop generating. */
   interrupt(): void;
+  /** Voice the persisted assistant text of the canonical turn (#2810).
+   * The text is inserted as a conversation item and one response is
+   * requested, so the audio heard is the chat's own reply. */
+  speakReply(text: string): void;
   close(): void;
 }
 
@@ -129,6 +148,12 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   private playbackSources: Set<AudioBufferSourceNode> = new Set();
   private nextPlaybackTime = 0;
   private replyQueueBusy = false;
+  /** Set while a response was initiated by this client (`speakReply`);
+   * provider-native responses are cancelled instead of played. */
+  private selfInitiated = false;
+  /** True between a self-initiated `response.created` and its end: the only
+   * window in which reply audio may be scheduled. */
+  private replyAudioAllowed = false;
   private _playedSeconds = 0;
   private closed = false;
 
@@ -165,6 +190,13 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
               // Barge-in is a provider-side requirement (#2810): VAD runs on
               // the incoming audio so speech during output interrupts.
               turn_detection: { type: "server_vad" },
+              // The realtime model never converses (#2810 review): it only
+              // voices the canonical assistant text handed to `speakReply`.
+              instructions:
+                "You are a text-to-speech relay. The conversation contains one " +
+                "assistant message written by the Workspace Agent. Respond by " +
+                "speaking that message aloud, verbatim and in full, in the same " +
+                "language. Never add, omit, paraphrase or answer anything yourself.",
             },
           }),
         );
@@ -188,8 +220,23 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
       return; // non-JSON frame: not a protocol we speak, not an error to raise
     }
     switch (data.type) {
+      case "response.created":
+        if (this.selfInitiated) {
+          // Our own read-back response: unlock reply audio for it.
+          this.selfInitiated = false;
+          this.replyAudioAllowed = true;
+        } else {
+          // Provider-native generation (server VAD fired): never played and
+          // never allowed to become a second conversation (#2810 review).
+          this.replyAudioAllowed = false;
+          if (this.ws?.readyState === WebSocket.OPEN) {
+            this.ws.send(JSON.stringify({ type: "response.cancel" }));
+          }
+        }
+        break;
       case "input_audio_buffer.speech_started":
         // Barge-in: stop playback locally, cancel the in-flight reply.
+        this.replyAudioAllowed = false;
         this.stopPlayback();
         this.events.onSpeechStarted?.();
         break;
@@ -203,6 +250,7 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
         if (data.delta) this.scheduleReplyAudio(data.delta);
         break;
       case "response.audio_done":
+        this.replyAudioAllowed = false;
         this.events.onReplyDone?.();
         break;
       case "error":
@@ -214,6 +262,15 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   }
 
   async startCapture(): Promise<void> {
+    // getUserMedia lives on `navigator.mediaDevices`, which exists only in a
+    // secure context (https, or a localhost origin). An insecure deployment
+    // origin must read as an explicit "cannot capture" — not as a TypeError
+    // about an undefined property (#2810: the plate states what is real).
+    if (!navigator.mediaDevices?.getUserMedia) {
+      throw new Error(
+        "this page was served over an insecure origin, so the microphone cannot be opened",
+      );
+    }
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
     });
@@ -246,10 +303,32 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   }
 
   interrupt(): void {
+    this.replyAudioAllowed = false;
+    this.selfInitiated = false;
     this.stopPlayback();
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "response.cancel" }));
     }
+  }
+
+  speakReply(text: string): void {
+    if (this.closed || this.ws?.readyState !== WebSocket.OPEN) return;
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    // The canonical assistant text enters the realtime session as an item;
+    // the session instructions confine the response to reading it aloud.
+    this.ws.send(
+      JSON.stringify({
+        type: "conversation.item.create",
+        item: {
+          type: "message",
+          role: "assistant",
+          content: [{ type: "text", text: trimmed }],
+        },
+      }),
+    );
+    this.selfInitiated = true;
+    this.ws.send(JSON.stringify({ type: "response.create" }));
   }
 
   private stopPlayback(): void {
@@ -267,7 +346,9 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
 
   private scheduleReplyAudio(deltaBase64: string): void {
     const ctx = this.playbackCtx;
-    if (!ctx || this.closed) return;
+    // Only audio from a self-initiated response is ever played (#2810
+    // review): provider-native replies are cancelled, not spoken.
+    if (!ctx || this.closed || !this.replyAudioAllowed) return;
     if (this.playbackSources.size === 0 && !this.replyQueueBusy) {
       this.events.onReplyStarted?.();
     }

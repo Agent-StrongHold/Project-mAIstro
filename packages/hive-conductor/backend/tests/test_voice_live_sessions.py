@@ -334,6 +334,40 @@ class TestIssuedCredentialsAreScopedAndExpiring:
         assert authed_client.delete(_session_path(first["live_session_id"])).status_code == 204
         assert _start(authed_client, workspace_id=ws, chat_session_id=chat).status_code == 200
 
+    def test_a_reload_sweeps_a_stale_reservation_instead_of_409_forever(
+        self,
+        authed_client: Any,
+        registered: FakeNativeProvider,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """A client that reloads loses the live-session ID, so no terminal
+        event — and no sweep-triggering access — ever arrives for the old
+        session: the next start must sweep the stale reservation once it is
+        past its deadlines instead of blocking every restart with 409 until
+        the TTL lapses (#2810: "idle timeout ...", "deliberate restart
+        only"). A reservation that is still live is never stolen."""
+        from datetime import timedelta
+
+        ws = _workspace_for("user")
+        chat = _chat_session(authed_client, ws)
+        stale = _start(authed_client, workspace_id=ws, chat_session_id=chat).json()
+        # A double click while the session is live is still refused — the
+        # sweep must not release a reservation that is within its windows.
+        again = _start(authed_client, workspace_id=ws, chat_session_id=chat)
+        assert again.status_code == 409
+        # The reload: the client cannot name `stale` again, so the session
+        # sits unswept past its idle deadline. Simulate the wall clock having
+        # moved on; no GET or event ever touches the stale session.
+        real_now = voice_live._now
+        monkeypatch.setattr(voice_live, "_now", lambda: real_now() + timedelta(seconds=121))
+        second = _start(authed_client, workspace_id=ws, chat_session_id=chat)
+        assert second.status_code == 200
+        assert second.json()["live_session_id"] != stale["live_session_id"]
+        view = authed_client.get(_session_path(stale["live_session_id"])).json()
+        assert view["status"] == "expired"
+        assert view["end_reason"] == "idle_timeout"
+        assert voice_live._ARCHIVE[stale["live_session_id"]].credential_hash is None
+
     def test_restart_after_end_issues_a_fresh_credential(
         self, authed_client: Any, registered: FakeNativeProvider
     ) -> None:
@@ -665,6 +699,40 @@ class TestTheShippedAdapterSpeaksNativeDuplex:
             assert ephemeral.credential == "ephemeral-scoped"
             assert ephemeral.expires_at is not None
             assert ephemeral.endpoint == "wss://realtime.example/v1/realtime"
+        finally:
+            get_settings.cache_clear()
+
+    def test_a_rotated_or_removed_credential_takes_effect_without_a_restart(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """`registered_provider` re-resolves the long-lived key on every call
+        (SPEC-003 vault-first): a vault rotation must reach the next minted
+        session, and a removal must close the mode — neither waits for a
+        process restart, and a cached provider must not keep serving the
+        old credential."""
+        from config import get_settings
+
+        monkeypatch.setenv("VOICE_LIVE_PROVIDER", "openai-realtime")
+        monkeypatch.setenv("VOICE_LIVE_PROVIDER_BASE_URL", "https://realtime.example")
+        monkeypatch.setenv("VOICE_LIVE_PROVIDER_MODEL", "realtime-model")
+        monkeypatch.setenv("VOICE_LIVE_PROVIDER_API_KEY", "voice-live-key-one")
+        get_settings.cache_clear()
+        try:
+            provider = voice_live.registered_provider()
+            assert provider is not None
+
+            # Rotation: the same registered adapter, the new key.
+            monkeypatch.setenv("VOICE_LIVE_PROVIDER_API_KEY", "voice-live-key-two")
+            get_settings.cache_clear()
+            rotated = voice_live.registered_provider()
+            assert rotated is provider
+            assert provider.current_api_key() == "voice-live-key-two"
+
+            # Removal: unset means closed, on the very next read.
+            monkeypatch.delenv("VOICE_LIVE_PROVIDER_API_KEY", raising=False)
+            get_settings.cache_clear()
+            assert voice_live.registered_provider() is None
+            assert "openai-realtime" not in voice_live._PROVIDERS
         finally:
             get_settings.cache_clear()
 
