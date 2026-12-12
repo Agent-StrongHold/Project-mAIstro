@@ -1,7 +1,7 @@
 ---
 inventory-delta:
   packages/maistro-rsi/tests: +19
-  packages/hive-conductor/backend/tests: +28
+  packages/hive-conductor/backend/tests: +29
 ---
 
 # 552 slice `rsi-activation-contract`: the activation gate and digest-bound quarantine evidence
@@ -41,9 +41,9 @@ evidence is bound to the diff it judged. Lane `auto-552-552-rsi-activation-contr
 - `packages/maistro-rsi/SPEC.md` — selfbranch-5 row pins the digest binding and
   enumerates stale/mismatched/malformed among the refusals.
 
-## Tests added (47 node IDs; per-file detail)
+## Tests added (48 node IDs; per-file detail)
 
-- `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` (+28, new):
+- `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` (+29, new):
   unconfigured/empty deployment refuses; every degraded decision (wrong/missing
   token, bad or naive timestamps, blank approver) refuses naming the decision;
   malformed JSON and non-object contracts refuse; unknown versions refuse in
@@ -54,7 +54,8 @@ evidence is bound to the diff it judged. Lane `auto-552-552-rsi-activation-contr
   the contract is recorded, greenfield hits the same gate, a contract revoked
   between attempts disables RSI without a restart; the review-approve alternate
   entry path refuses without recording anything while reject stays operable;
-  status labels disabled/activated truthfully.
+  status labels disabled/activated truthfully and never exposes exception
+  paths or recorded host values (CodeQL `py/stack-trace-exposure`).
 - `packages/maistro-rsi/tests/test_sensitive_paths.py` (+1): the activation loader
   escalates, lookalike neighbour spellings do not, and the policy version pin
   moves to `rsi-sensitive-paths-v3` with the widened surface.
@@ -84,8 +85,8 @@ the review-decision tests that reach the approve verb carry the fixture.
   (full suite; baseline 1887 + this note's +19 = 1906 collected).
 - `uv run pytest` over the five Conductor batteries (`test_rsi_activation_contract.py`,
   `test_rsi_execution_containment.py`, `test_rsi_container_dispatch.py`,
-  `test_rsi_review_decisions.py`, `test_auth_routes.py`) — **162 passed**
-  (baseline 5419 + this note's +28 = 5447 collected).
+  `test_rsi_review_decisions.py`, `test_auth_routes.py`) — **163 passed**
+  (baseline 5419 + this note's +29 = 5448 collected).
 - `uv run python scripts/check-suite-inventory.py --suite packages/maistro-rsi/tests`
   and `--suite packages/hive-conductor/backend/tests` — after this note's
   deltas, both suites reconcile (previously DRIFT +18 / +28).

@@ -53,18 +53,22 @@ the operator's recorded file.
 Refusals ride ``rsi_execution_policy.RsiPolicyError`` — the same single,
 kind-only observability shape every other execution-policy gate uses — so a
 caller sees one refusal contract for one policy surface. Which prerequisite
-failed lives in the message (server logs) and in ``activation_report()`` for
-status surfaces.
+failed lives in the message (server logs); ``activation_report()`` surfaces a
+kind-only disabled state for status surfaces so host paths, ``OSError`` text,
+and recorded values never cross ``GET /v1/rsi/status``.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final
 
 from services.rsi_execution_policy import RsiPolicyError
+
+logger = logging.getLogger(__name__)
 
 #: The contract schema this build parses. A contract carrying a different
 #: version — older, or newer — refuses: an unknown schema may hold decisions
@@ -274,16 +278,18 @@ def require_activation(now: datetime | None = None) -> ActivationContract:
 def activation_report() -> dict[str, Any]:
     """The truthful, path-free activation state for status surfaces.
 
-    Disabled is a state, not an error: the reason names the failing
-    prerequisite at the kind level (never a path or host, mirroring the
-    routes' kind-only detail discipline) so the UI can label RSI
-    disabled/stale/unavailable instead of showing a run button that refuses.
+    Disabled is a state, not an error: the public reason is kind-only fixed
+    text (never ``str(exc)``, matching ``routes/rsi.py`` and
+    ``services/engine.py`` for CodeQL ``py/stack-trace-exposure``) so host
+    paths, unreadable-file ``OSError`` messages, and recorded values never
+    cross ``GET /v1/rsi/status``. Full refusal detail stays in the server log.
     """
     try:
         require_activation()
     except RsiPolicyError as refused:
-        reason = str(refused)
-        # Keep the reason to its first sentence, which this module keeps
-        # path-free by contract; later clauses may quote recorded values.
-        return {"activated": False, "reason": reason.split(" — ")[0].rstrip(".")}
+        logger.debug("rsi activation disabled: %s", refused)
+        return {
+            "activated": False,
+            "reason": f"{type(refused).__name__}: RSI is not activated; see server logs",
+        }
     return {"activated": True, "reason": None}

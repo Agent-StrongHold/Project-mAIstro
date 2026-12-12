@@ -1,58 +1,54 @@
-# ATTEMPT-RETRO — epic #552 implement lane (slice `rsi-activation-contract`, L552)
+# ATTEMPT-RETRO — epic #552 CI-repair lane (slice `rsi-activation-contract`, L552)
 
 ## What I tried
-- Read the dispatch snapshot (issue body, 145 comments, 8 linked PRs) and the
-  in-tree slice plan (`docs/planning/epic-552-slices.md`); branch name maps to
-  slice 1 (P0) — implemented ONLY that slice. Derived the 20-child set
-  {#50,108,109,111,114,302-309,342,347,356,359,392,509,820} from the capture.
-- New `packages/hive-conductor/backend/services/rsi_activation.py`: operator-recorded
-  activation contract (setting `rsi_activation_contract_file`); required decisions
-  backend/topology/cancellation/restart/report_trust as exact tokens, bounded
-  `expires_at`, unknown contract versions refuse; refusals ride `RsiPolicyError`.
-- Wired the gate: `routes/rsi.py::start_run` (both modes) and the review route's
-  `approve` verb (the merge path) refuse without it; `services/rsi.py::status()`
-  reports truthful `activation` state; `config.py` default unset = disabled.
-- Quarantine evidence digest-bound: `quarantine.py` stamps `diff_sha256` on every
-  verdict; `selfbranch.py` ships only presence AND cleared AND digest-match;
-  `_default_pr_body` states the shipped evidence; `SPEC.md` selfbranch-5 + semantic
-  conformance tests with absence-as-pass substitution battery extended.
-- `sensitive_paths.py` +v3: `services/rsi_activation.py` escalates (closes the
-  promotion-surface gap my module opened; no ledger edit).
-- Docs: `docs/planning/epic-552-child-reconciliation.md` (entry-path enumeration +
-  all-20-children slice mapping and dispositions) and
-  `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+18/+28 deltas).
+- Completed the preserved in-progress merge of `7375160644` (only conflict:
+  `ATTEMPT-RETRO.md` vs lane L878; resolved in place, commit `c33677b1fc`) and
+  merged `origin/develop` (`e8bc35e646`, commit `982a911683`), resolving the
+  same root `ATTEMPT-RETRO.md` conflict without any destructive git commands.
+- Inspected the job's 7 deterministic check logs (all green) and read the exact
+  failing CodeQL check-run (`150329571399`) annotation:
+  `packages/hive-conductor/backend/routes/rsi.py:85` — `py/stack-trace-exposure`
+  ("Information exposure through an exception").
+- Traced the dataflow: `services/rsi_activation.py::activation_report()` returned
+  `str(refused).split(" — ")[0]`, flowing exception text (including host file
+  paths from `_read_contract_file()`'s `OSError`) into `services/rsi.py::status()`
+  and `GET /v1/rsi/status` (`routes/rsi.py:85`).
+- Added regression test `test_status_reason_never_exposes_exception_paths_or_recorded_values`
+  in `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` and
+  proved it failed on the unfixed code (leaked `OSError` path verbatim).
+- Fixed `services/rsi_activation.py::activation_report()` to log the refusal at
+  debug level and return kind-only fixed text
+  (`f"{type(refused).__name__}: RSI is not activated; see server logs"`), matching
+  `routes/rsi.py` and `services/engine.py`.
+- Updated `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+28 -> +29
+  for `packages/hive-conductor/backend/tests`, total 48 added node IDs).
 
 ## What worked
-- Full validation, first-hand: maistro-rsi suite **1906 collected (1902 passed,
-  4 skipped)**; Conductor backend suite **5447 (5326 passed, 121 skipped)** incl.
-  the new 28-test activation battery; ruff check/format, doc-links,
-  check-enumerations, suite-inventory (both suites reconcile), radon (124==124,
-  **no ledger edit** — restructured `run_self_branch_attempt` to stay at the
-  baselined C(13)), xenon (124==124), vulture CI-exact (1196==1196),
-  promotion-surface (ok), reachability, interrogate (70.3% ≥ 64%).
+- `git merge-base --is-ancestor origin/develop HEAD` confirmed `e8bc35e646` is
+  an ancestor (PR #2804's dirty merge conflict on `ATTEMPT-RETRO.md` resolved).
+- Regression test failed against unfixed code with verbatim path leak
+  (`.../secret-dir/rsi-contract.json`), then passed after fix (29/29 passed,
+  99% coverage on `rsi_activation.py`, 100% on edited lines).
+- Full validation passed: `ruff check .` (clean), `ruff format --check .` (7944
+  files), maistro-rsi tests (101 passed), Conductor RSI/auth/public-failure tests
+  (174 passed), `check-suite-inventory.py` (Conductor 5448 ok, maistro-rsi 1906
+  ok), `check-vulture-baseline.py` CI-exact (1196 -> 1196, no ledger edit needed),
+  `check-radon-baseline.py` (124 -> 124), `check-promotion-surface.py` (ok),
+  `check-reachability.py` (1613/75), `check-public-routes.py` (11/11),
+  `check-route-permissions.py` (43/0), `check-doc-links.py` (3986 files, 0
+  broken), `check-backlog-consistency.py` (167 items ok), `check-merge-markers.py`
+  (clean), `mypy` on `rsi_activation.py` (0 issues).
 
 ## What didn't
-- No `check-*.log` files exist in the job directory (fourth consecutive round);
-  all validation re-executed locally.
-- My first refactor dropped `run_self_branch_attempt` to C(12): radon failed with
-  "Complexity improvements not banked in candidate ledger ... lower it to 12".
-  Ledger edits are prohibited in ordinary implementation PRs, so I kept the
-  baselined C(13) by removing a log-line ternary instead (the log now records the
-  actual shipping decision, `quarantine_attests_shipped_diff`).
-- The greenfield refusal test first hit a 422 (repo_path is a required body
-  field), and `authorized_repo` had to be duplicated locally (per-file fixture,
-  not in conftest) — both fixed in the test file.
-- Adding the unavailable-check test, one edit's oldText anchor matched the
-  malformed-verdict test's header and clobbered it (its body became unreachable
-  code inside the new test, so the suite still "passed"). Caught by the
-  unchanged collect count vs HEAD; both tests restored separately, collect
-  1906, inventory re-reconciled before the final commit.
+- `scripts/check-enumerations.py` and `scripts/check-reachability-baseline.py`
+  do not exist under those names; ran `scripts/check-reachability.py` and
+  `scripts/check-merge-markers.py` instead.
+- Running `mypy packages/maistro-rsi/src` surfaced 18 pre-existing `no-any-return`
+  errors outside this slice's files (that package is not in AGENTS.md's mypy
+  target list); `mypy` on `rsi_activation.py` passed cleanly.
 
 ## What might work next
-- Slice 2 (`rsi-canonical-containment`): real Tier 2+ backend receipts, image
-  canary build, Tier 3-only refusal — the plan's Tier 3 dispatch reconciliation.
-- Slices 3–7 per the plan's dependency order; slice 7 needs owner-reviewed
-  activation evidence before any re-enable (the contract gates ships, it does not
-  approve containment).
-- Supervisor: seed the seven slices into the backlog (3/3 prior retros) and
-  review `epic-552-child-reconciliation.md`; #50 remains the one open child.
+- Re-run GitHub CodeQL on the pushed head to verify check-run `CodeQL` clears
+  with 0 alerts (PR #2804 had 84/85 green checks before this fix).
+- Proceed with epic #552 slice 2 (`rsi-canonical-containment`) once slice 1
+  merges.

@@ -405,3 +405,36 @@ class TestStatusReportsActivationTruthfully:
         response = admin_client.get("/v1/rsi/status")
         assert response.status_code == 200
         assert response.json()["activation"]["activated"] is False
+
+    def test_status_reason_never_exposes_exception_paths_or_recorded_values(
+        self, admin_client, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CodeQL py/stack-trace-exposure: GET /v1/rsi/status must answer with
+        kind-only fixed text, never str(exc). An unreadable contract file's
+        OSError carries the host path and a bad contract can quote hostnames;
+        neither may cross the HTTP boundary."""
+        from services import rsi_activation
+
+        missing = tmp_path / "secret-dir" / "rsi-contract.json"
+        monkeypatch.setattr(rsi_activation, "_contract_path", lambda: str(missing))
+        unreadable = admin_client.get("/v1/rsi/status")
+        assert unreadable.status_code == 200
+        activation = unreadable.json()["activation"]
+        assert activation["activated"] is False
+        assert activation["reason"] == "RsiPolicyError: RSI is not activated; see server logs"
+        assert str(missing) not in activation["reason"]
+        assert "secret-dir" not in activation["reason"]
+
+        monkeypatch.setattr(
+            rsi_activation,
+            "_read_contract_file",
+            lambda: _contract(backend="ssh://internal-host.corp/runner"),
+        )
+        degraded = admin_client.get("/v1/rsi/status")
+        assert degraded.status_code == 200
+        degraded_activation = degraded.json()["activation"]
+        assert degraded_activation["activated"] is False
+        assert (
+            degraded_activation["reason"] == "RsiPolicyError: RSI is not activated; see server logs"
+        )
+        assert "internal-host.corp" not in degraded_activation["reason"]
