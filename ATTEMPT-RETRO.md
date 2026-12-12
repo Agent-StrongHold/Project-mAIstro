@@ -1,65 +1,20 @@
-# ATTEMPT-RETRO — epic #27 slice 1 lane (turing-canonical-goal-persistence), merge-queue repair round
+# ATTEMPT-RETRO — lane `L22` (m4b-gauntlet-promoter-pr-4), epic #22 slice 4 — develop-sync + CI-gate verification round
 
 ## What I tried
-- Resolved the preserved develop-sync block in place: the worktree was mid-merge
-  (MERGE_HEAD = `7375160644a6`); only conflict was the shared root
-  `ATTEMPT-RETRO.md` (ours = this lane's retro, theirs = lane L878's). Restored
-  the ours-side blob from the index (`git cat-file blob`, after a `2:` vs `:2:`
-  redirect mistake briefly emptied the worktree file — index/HEAD were intact)
-  and committed the merge (`def3c211af`). `git merge-base --is-ancestor
-  origin/develop HEAD` → exit 0. No destructive git commands; no `--abort`.
-- Verified the merged diff vs `origin/develop` adds only
-  `docs/planning/epic-878-slices.{json,md}` (develop side) on top of this
-  branch's slice-1 change — zero product-code delta from the merge.
-- Re-ran the full battery at the merged head: `uv sync --locked --extra dev`;
-  ruff check + format (7940 files clean); `pytest packages/maistro-turing -q`
-  402 passed (goal-persistence file 19, #859 regressions
-  test_state_scoping/test_scope_isolation/test_state 45); CI-exact 10-package
-  mypy battery — no issues in 1213 files; vulture CI-exact
-  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196 → 1196;
-  radon ledger 124 → 124; reachability 75 unreachable unchanged;
-  `check-suite-inventory.py --suite packages/maistro-turing/tests` matches 264;
-  merge-markers, cross-package-imports, backlog consistency all ok.
-- Read `goal_persistence.py` (730 lines) against the slice-plan acceptance
-  criteria: canonical `maistro.goals.ScopedGoalStore` composition with
-  fail-closed `_require_seam`/identity checks; capability-gated
-  `ensure_cognitive_persistence_enabled`; `temporal_self_context` derives from
-  Goal revisions/recorded transitions + provenance-carrying episodes
-  partitioned by the Workspace's canonical Project tree (bounded BFS,
-  `MAX_WORKSPACE_PROJECTS=32`); `verify_temporal_self_context` re-derives with
-  windows ≥ candidate's and refuses forged/omitted/diverged via multiset diff.
-- Independently re-proved the salvage-round regression pin in a throwaway
-  worktree at `a787e1fd13` (old source + current test):
-  `test_self_context_of_one_workspace_is_invisible_to_another` fails there with
-  exactly `TypeError: temporal_self_context() got an unexpected keyword
-  argument 'projects'`; throwaway removed afterwards.
-- Appended this round's evidence to
-  `docs/testing/inventory-notes/27-turing-canonical-goal-persistence.md`.
+- Resolved the preserved develop-sync conflict in place: the worktree was mid-merge with `MERGE_HEAD = e8bc35e646792a9c08fab26174e183dde726ad2d` (`origin/develop`, PR #2799 epic #27 slice 1) and the sole conflict was the shared root `ATTEMPT-RETRO.md`. Kept this lane's retro content and committed the merge (`ac426564c3`). Verified via `git fetch origin` + `git merge-base --is-ancestor origin/develop HEAD` that `origin/develop` (`e8bc35e646`) is an ancestor of `HEAD`.
+- Audited the net diff vs `origin/develop` (`19 files changed`, exact manifest surface) and `quality/` row deltas (`0/-3` reachability-baseline, `2/-5` reachability-dispositions, `0/-3` vulture-baseline — no lost rows).
+- Re-ran the full CI gate and acceptance battery at the merged head (`ac426564c3`), including the previously failing Coverage gate (`scripts/check-diff-coverage.py --base origin/develop --fail-under 100 --branch-fail-under 100`), vulture CI-exact scan, ratchet provenance, radon, wiring-reads, mypy (7 workspace packages), ruff, doc-links, backlog-consistency, shipped-surface-truth, suite-inventory, and the real PostgreSQL 18 leg against `auto-22-slice4-pg`.
 
 ## What worked
-- The merge resolution unblocked the develop-sync block with the branch's only
-  real content intact; develop adds nothing that touches this slice.
-- Every deterministic gate is green at the exact merged head — nothing was
-  being masked by the conflict state.
-- The two-Workspace isolation test is decisive: one principal in two
-  Workspaces on one episodic store, partitioned by Project tree, with the
-  cross-partition forgery refused; and it demonstrably fails on the pre-salvage
-  source, so it pins the regression it names.
+- Develop-sync conflict resolved cleanly in place with zero product-code conflict; PR #2799 changes (`maistro-turing`) are completely disjoint from slice 4 (`maistro-core`, `hive-conductor`).
+- Coverage gate (`scripts/check-diff-coverage.py --base origin/develop --fail-under 100 --branch-fail-under 100`): **100% lines / 100% branch arcs** across all 8 measured production files (fixing the `9763af2617` CI failure on `promoter.py` via commit `3704280e99`).
+- All 9/9 tests in `test_promoter_container_wiring.py` passed with `MAISTRO_TEST_PG_DSN=postgresql+asyncpg://maistro:maistro@127.0.0.1:15944/maistro` (in-memory, SQLite, PostgreSQL legs + Codex P2 `promotion_min_confidence` floor + fault containment + structural single-door pin); 229 passed (1 skipped PG leg without DSN) across core agents+learnings tests (including `test_stage_grants_no_authority.py` and `test_base.py`); 57/57 passed in Hive adapter tests.
+- All quality ratchets and static gates green at `ac426564c3`: `ruff check .` (0), `ruff format --check .` (7942 files), `mypy` (1035 files, 0 issues), `check-vulture-baseline.py` CI args (`1196 -> 1193`, 0 unclassified), `check-ratchet-provenance.py` (`RATCHET_BASE_REV=origin/develop`, all 9 ratchets + 56 JSON consumers OK), `check-radon-baseline.py` (`124 -> 124`), `check-wiring-reads.py` (`10 -> 10`), `check-shipped-surface-truth.py`, `check-suite-inventory.py` (`maistro-core`: 20845, `hive-conductor`: 5419), `check-merge-markers.py`, `check-cross-package-imports.py`, `check-adr-index.py`, `check-doc-links.py` (3985 files, 0 broken), `check-backlog-consistency.py` (167 items).
 
 ## What didn't
-- No `check-*.log` files in this round's job directory either (the prior job's
-  result.json shows its 5 deterministic checks all passed at `32ddc8fae8`, then
-  the agent died on a gemini provider error) — validation was executed
-  manually, as in the last three rounds.
-- `integration-scope` on the merge queue is `in_progress`, not failed: per
-  `.github/workflows/integration-scope.yml` it is an evidence aggregator that
-  waits on required producers (docker-build et al.) and has repeatedly failed
-  on runner starvation, not code. Not locally repairable; consensus is to
-  re-run at the queue's exact head.
+- `ATTEMPT-RETRO.md` conflicted again on develop sync (this time against PR #2799 / lane L27) because every lane commits to the shared root `ATTEMPT-RETRO.md`. Resolved cleanly in place without discarding history.
+- One initial pytest command passed a nonexistent filename (`test_sqlite_learning_lifecycle.py` instead of `test_learning_lifecycle_store.py`); corrected immediately after listing `packages/maistro-core/tests/memory/learnings/`.
 
 ## What might work next
-- Re-enqueue: this head is develop-synced and battery-green; the only open CI
-  item is the integration-scope aggregator's own evidence window.
-- Slice 2 (`turing-canonical-event-sensing`) per `docs/planning/epic-27-slices.md`.
-- If a future round must touch `ATTEMPT-RETRO.md` across lanes again, expect
-  the same both-modified conflict — resolve to the lane's own retro.
+- Push/re-evaluate PR #2803 from this develop-synced, 100%/100% diff-covered, battery-green head so CI re-runs `Coverage gate (publish-set floor + diff coverage)` against commit `3704280e99` + merge `ac426564c3`.
+- Next epic #22 slices per `docs/planning/epic-22-slices.md`: Slice 3 (`m4b-canonical-trial-evaluator`, P1) and Slices 5-7.

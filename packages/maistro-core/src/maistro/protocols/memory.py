@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from maistro.constants import THUMB_LIMIT, THUMB_WINDOW_DAYS
+from maistro.memory.exposure import Actor
 from maistro.types.memory import CONTRADICT_DELTA, REINFORCE_DELTA
 
 if TYPE_CHECKING:
@@ -73,6 +74,7 @@ class LearningStore(Protocol):
         *,
         org_id: str = "",
         min_confidence: float = 0.5,
+        actor: Actor = Actor.AGENT,
     ) -> list[Learning]:
         """Promote learnings that have been hit enough times *and* carry evidence.
 
@@ -92,6 +94,7 @@ class LearningStore(Protocol):
         validated_at: datetime | None = None,
         validation_run_ids: Sequence[str] = (),
         validation_content_hash: str = "",
+        authority: Actor = Actor.AGENT,
     ) -> Learning | None:
         """Promote exactly one active learning, recording validation provenance.
 
@@ -99,7 +102,10 @@ class LearningStore(Protocol):
         independent validator decides per candidate, so the store must be able
         to promote one learning with the exact evaluation Runs, evaluator
         version and frozen-content hash that justified it. Only an `active`,
-        in-scope row flips; anything else returns None untouched.
+        in-scope row flips; anything else returns None untouched. ``authority``
+        is the ADR-057 principal the promotion writes under — the Gauntlet-
+        gated promoter declares the system principal (M4-B slice 4); the store
+        still enforces it.
         """
         ...
 

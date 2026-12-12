@@ -77,9 +77,14 @@ class _Store:
         *,
         org_id: str = "",
         min_confidence: float = 0.5,
+        actor: Actor = Actor.AGENT,
     ) -> list[Learning]:
         self._record(
-            "check_auto_promotions", threshold, org_id=org_id, min_confidence=min_confidence
+            "check_auto_promotions",
+            threshold,
+            org_id=org_id,
+            min_confidence=min_confidence,
+            actor=actor,
         )
         return [_learning(11)]
 
@@ -93,6 +98,7 @@ class _Store:
         validated_at: datetime | None = None,
         validation_run_ids: Sequence[str] = (),
         validation_content_hash: str = "",
+        authority: Actor = Actor.AGENT,
     ) -> Learning | None:
         self._record(
             "promote_learning",
@@ -103,6 +109,7 @@ class _Store:
             validated_at=validated_at,
             validation_run_ids=validation_run_ids,
             validation_content_hash=validation_content_hash,
+            authority=authority,
         )
         return self.promoted
 
@@ -213,10 +220,16 @@ async def test_mark_outcome_forwards_the_org_it_was_scoped_to(wrapped) -> None:
 async def test_check_auto_promotions_forwards_and_returns(wrapped) -> None:
     hybrid, store = wrapped
 
-    promoted = await hybrid.check_auto_promotions(3, org_id="org-1", min_confidence=0.9)
+    promoted = await hybrid.check_auto_promotions(
+        3, org_id="org-1", min_confidence=0.9, actor=Actor.SYSTEM
+    )
 
     assert store.calls == [
-        ("check_auto_promotions", (3,), {"org_id": "org-1", "min_confidence": 0.9})
+        (
+            "check_auto_promotions",
+            (3,),
+            {"org_id": "org-1", "min_confidence": 0.9, "actor": Actor.SYSTEM},
+        )
     ]
     assert [item.id for item in promoted] == [11]
 
@@ -241,6 +254,7 @@ async def test_promote_learning_forwards_the_whole_validation_verdict(wrapped) -
         validated_at=validated_at,
         validation_run_ids=("run-eval-1", "run-eval-2"),
         validation_content_hash="deadbeef",
+        authority=Actor.SYSTEM,
     )
 
     assert promoted is not None
@@ -256,6 +270,7 @@ async def test_promote_learning_forwards_the_whole_validation_verdict(wrapped) -
                 "validated_at": validated_at,
                 "validation_run_ids": ("run-eval-1", "run-eval-2"),
                 "validation_content_hash": "deadbeef",
+                "authority": Actor.SYSTEM,
             },
         )
     ]

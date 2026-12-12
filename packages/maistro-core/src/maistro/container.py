@@ -55,6 +55,13 @@ from maistro.memory.context_assembly import DefaultContextAssemblyPolicy
 from maistro.memory.episodic.store import InMemoryEpisodicStore
 from maistro.memory.exposure import MemoryExposureMode
 from maistro.memory.learnings.extractor import ToolCorrectionExtractor
+from maistro.memory.learnings.gauntlet import (
+    ChainedGauntlet,
+    IndependentTrialsGauntlet,
+    LearningEvaluator,
+    OutcomeEvidenceGauntlet,
+)
+from maistro.memory.learnings.promoter import LearningPromoter
 from maistro.memory.learnings.store import InMemoryLearningStore
 from maistro.memory.outcomes import InMemoryOutcomeStore
 
@@ -279,6 +286,13 @@ class Container:
     sentinel: Sentinel
     context_builder: ContextBuilder
     intent_registry: IntentRegistry
+    #: The Gauntlet-gated promotion door (M4-B slice 4). ``None`` unless a
+    #: learning evaluator was supplied to `create_container` — a promoter
+    #: without a Gauntlet is never constructed in shipped composition, so a
+    #: shipped configuration cannot promote a learning that lacks validation
+    #: provenance. `create_agents` passes this through to every Agent, making
+    #: the turn-path promotion calls reachable.
+    learning_promoter: LearningPromoter | None = None
     # Versioned prompt persistence follows the selected relational backend (#122).
     prompt_manager: PromptManager = None  # type: ignore[assignment]
     capabilities: CapabilityRegistry = None  # type: ignore[assignment]  # wired in create_container
@@ -2686,6 +2700,52 @@ class Container:
         )
 
 
+def _wire_learning_promoter(
+    learning_store: Any,
+    promotion: Any,
+    learning_evaluator: LearningEvaluator | None,
+    run_store: Any,
+) -> LearningPromoter | None:
+    """The Gauntlet-gated promotion door (M4-B slice 4), or no door at all.
+
+    One door: the shipped composition constructs a `LearningPromoter` only
+    with a Gauntlet — `ChainedGauntlet(IndependentTrialsGauntlet(evaluator,
+    run_store=...), OutcomeEvidenceGauntlet(min_confidence=...))` — so nothing
+    reaches `status='promoted'` without validation provenance. With no learning
+    evaluator there is no door: a promoter without a Gauntlet would promote
+    on the legacy evidence verdict alone, which is exactly the second,
+    ungated promotion path this wiring exists to close, so ``None`` is
+    returned and the agent turn-path promotion calls stay inert.
+
+    The evaluator is a caller-supplied object, for the same reason as
+    `embeddings`: which evaluator can execute learning-conditioned trial
+    Runs (and against which evaluation harness) is a deployment's decision,
+    not something `AgentConfig` can name. The threshold and Gauntlet
+    coverage knobs come from `config.learnings`, where they are stated
+    explicitly rather than inherited silently.
+    """
+    if learning_evaluator is None:
+        return None
+    gauntlet = ChainedGauntlet(
+        IndependentTrialsGauntlet(
+            learning_evaluator,
+            min_trials=promotion.gauntlet_min_trials,
+            min_contexts=promotion.gauntlet_min_contexts,
+            min_regimes=promotion.gauntlet_min_regimes,
+            min_held_out=promotion.gauntlet_min_held_out,
+            min_success_rate=promotion.gauntlet_min_success_rate,
+            run_store=run_store,
+        ),
+        OutcomeEvidenceGauntlet(min_confidence=promotion.promotion_min_confidence),
+    )
+    return LearningPromoter(
+        learning_store,
+        threshold=promotion.promotion_threshold,
+        min_confidence=promotion.promotion_min_confidence,
+        gauntlet=gauntlet,
+    )
+
+
 def _wire_schedule_admission(
     run_store: RunStore,
     template_store: GraphTemplateStore | None,
@@ -2867,6 +2927,7 @@ async def create_container(
     harness_adapters: dict[str, HarnessAdapter] | None = None,
     embeddings: EmbeddingClient | None = None,
     pg_pool: Any = None,
+    learning_evaluator: LearningEvaluator | None = None,
     effect_context: CapabilityEffectContext | None = None,
     capability_bindings: Iterable[Binding] = (),
     capability_credentials: CredentialRouter | None = None,
@@ -2903,6 +2964,13 @@ async def create_container(
     pool — a test with a fixture, an embedding application that opened its own
     — being able to hand it over rather than have a second one opened against
     the same server.
+
+    `learning_evaluator`, if given, arms the promotion door (M4-B slice 4):
+    the container wires a Gauntlet-gated `LearningPromoter` over the chosen
+    learning store and the canonical run store, and every Agent receives it
+    through `create_agents`. Without one there is no door at all — see
+    `_wire_learning_promoter` for why a Gauntlet-less promoter is never
+    constructed here.
 
     A supplied pool wins over the URL. The caller naming a concrete pool is
     more specific than a string saying which server to reach, and silently
@@ -3526,6 +3594,12 @@ async def create_container(
             quota_tracker=quota_tracker,
             learning_store=learning_store,
             learning_extractor=learning_extractor,
+            learning_promoter=_wire_learning_promoter(
+                learning_store,
+                config.learnings,
+                learning_evaluator,
+                run_store,
+            ),
             outcome_store=outcome_store,
             session_store=session_store,
             prompt_manager=prompt_manager,
