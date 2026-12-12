@@ -17,13 +17,22 @@ def test_readiness_reports_the_configured_service_identity(client):
     assert body["service_identity"] == "turing-internal"
 
 
-def test_readiness_reports_unavailable_without_a_governed_identity(client, monkeypatch):
+def test_readiness_reports_unavailable_without_a_governed_identity(client):
     from maistro.auth import ServiceKeyRegistry
 
     from ..main import app
 
-    monkeypatch.setattr(app.state, "turing_service_registry", ServiceKeyRegistry())
-    r = client.get("/health/ready")
+    # Starlette's State is a dict-backed store: monkeypatch.setattr cannot
+    # restore State attributes — the locked pytest records their old value
+    # from the instance __dict__ (which never holds State keys), so its
+    # teardown deletes instead of restoring. Drive the seam with plain
+    # assignment and restore the exact prior registry explicitly.
+    original = getattr(app.state, "turing_service_registry", None)
+    app.state.turing_service_registry = ServiceKeyRegistry()
+    try:
+        r = client.get("/health/ready")
+    finally:
+        app.state.turing_service_registry = original
     assert r.status_code == 503
     body = r.json()
     assert body["status"] == "unavailable"
