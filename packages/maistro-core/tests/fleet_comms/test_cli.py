@@ -241,3 +241,91 @@ def test_main_rejects_bad_commands_with_exit_two(
 def test_empty_commands_still_produce_a_digest() -> None:
     rendered = _run({"day": DAY, "commands": []})
     assert "(nothing)" in rendered
+
+
+def test_decide_op_records_and_repeats_are_already_decided() -> None:
+    """#2828: the decide op is the batch surface of the shared decision
+    stream; a repeat decision echoes the first outcome as already decided."""
+    layer = FleetComms()
+    ask = {
+        "lane": "chat",
+        "kind": "infra-effect",
+        "subject": "deploy/db-migration",
+        "revision": "rev-41",
+        "outcome": "approved",
+        "reason": "staging verified",
+    }
+    first = cli._apply({**ask, "op": "decide", "at": f"{DAY}T09:00:00"}, layer)
+    assert "recorded" in first
+    second = cli._apply({**ask, "op": "decide", "at": f"{DAY}T09:10:00"}, layer)
+    assert "already decided" in second
+
+
+def test_corrective_result_op_carries_the_rejection_reason() -> None:
+    """#2828: the corrective_result op is how a lane's next turn fetches the
+    rejection reason — the reason reaches the surface verbatim."""
+    layer = FleetComms()
+    _run(
+        {
+            "day": DAY,
+            "commands": [
+                {
+                    "op": "decide",
+                    "lane": "chat",
+                    "kind": "tool-permission",
+                    "subject": "shell.exec",
+                    "revision": "rev-3",
+                    "outcome": "rejected",
+                    "reason": "unreviewed command",
+                    "at": f"{DAY}T09:00:00",
+                },
+            ],
+        },
+        layer,
+    )
+    correction = cli._apply(
+        {
+            "op": "corrective_result",
+            "kind": "tool-permission",
+            "subject": "shell.exec",
+            "revision": "rev-3",
+        },
+        layer,
+    )
+    assert "unreviewed command" in correction
+    assert "retry differently" in correction
+
+    # An ask with no decision has nothing corrective to say.
+    nothing = cli._apply(
+        {
+            "op": "corrective_result",
+            "kind": "tool-permission",
+            "subject": "shell.exec",
+            "revision": "rev-9",
+        },
+        layer,
+    )
+    assert "nothing pending" in nothing
+
+
+def test_decision_audit_op_replays_the_trail() -> None:
+    """#2828: the audit op is the owner's replayable record of decisions."""
+    layer = FleetComms()
+    empty = cli._apply({"op": "decision_audit"}, layer)
+    assert "decision audit: 0 event(s)" in empty
+    cli._apply(
+        {
+            "op": "decide",
+            "lane": "chat",
+            "kind": "tool-permission",
+            "subject": "browser.fetch",
+            "revision": "rev-7",
+            "outcome": "approved",
+            "reason": "read-only",
+            "at": f"{DAY}T09:00:00",
+        },
+        layer,
+    )
+    trail = cli._apply({"op": "decision_audit"}, layer)
+    assert "decision audit: 1 event(s)" in trail
+    assert "decision_recorded tool-permission/browser.fetch@rev-7" in trail

@@ -1,24 +1,45 @@
-"""Decision stream: one shared decision record per permission ask, across all surfaces.
+"""Decision stream: one shared decision record per permission ask, across surfaces.
 
-Policy:
-- Every permission ask creates one Attention item with a stable id, the artifact revision
-  and the policy it cites.
-- All surfaces render the same stream and decide against the same record.
-- A decision is idempotent: the first wins. Later decisions get "already decided" with the outcome.
-- A rejection carries a reason. The reason returns to the requesting lane as a corrective tool
-  result on its next turn.
-- An approval is bound to an artifact revision. If the artifact changes, the approval no longer
-  applies.
-- Nothing is auto-approved outside an explicit policy. An offline or queued approval is never
-  claimed unless it is durably recorded and replayable.
+The #2828 contract. Every surface — chat, a worksurface, a script — renders the
+same stream and decides against the same record, because there is only one
+record per ask: the stream is keyed by ``(kind, subject, revision)``, so the
+deciding lane is attribution, never identity. The policies, each enforced where
+it can be proven:
+
+- **First decision wins.** A decision is idempotent: a later decision for the
+  same ask returns the existing record with ``already_decided`` set, carrying
+  the original outcome. It neither overwrites the record nor mints a second
+  one.
+- **A rejection is a correction.** The rejection reason is retrievable and is
+  composed into the corrective tool result the requesting lane receives on its
+  next turn — so it retries differently instead of repeating the same request.
+- **An approval is bound to an artifact revision.** When a new decision arrives
+  for the same subject at a different revision, the artifact has changed: the
+  earlier approval no longer applies (recorded, not rewritten — the record
+  keeps its history and an ``approval_invalidated`` audit event is written).
+- **Every decision writes an audit event.** The audit trail is queryable, so
+  "what was decided" is replayable from the stream itself.
+- **One inbox.** Decision events land on the same :class:`AttentionLedger` the
+  asks surface on; nothing here opens a second inbox. Extends #1049.
+
+Nothing is auto-approved outside an explicit policy: this module records and
+reports decisions; it never grants one.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, replace
+from uuid import uuid4
 
 from maistro.fleet_comms.attention import AttentionEvent, AttentionLedger
+
+#: The only outcomes a decision may carry. A stream whose decision is neither
+#: of these is not a decision.
+OUTCOMES: frozenset[str] = frozenset({"approved", "rejected"})
+
+#: Audit event types the stream writes.
+DECISION_RECORDED = "decision_recorded"
+APPROVAL_INVALIDATED = "approval_invalidated"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +56,10 @@ class DecisionStreamId:
     revision: str = ""
 
     def key(self) -> tuple[str, str, str]:
-        """The dedupe key used by the attention ledger.
+        """The dedupe key used by the decision stream registry.
 
-        Uses (kind, subject, revision) to ensure one decision per permission ask
-        across all surfaces, as required by the "one decision stream" policy.
+        Uses (kind, subject, revision) so one permission ask is one decision
+        stream across all surfaces, as required by the #2828 contract.
         """
         return (self.kind, self.subject, self.revision)
 
@@ -47,37 +68,126 @@ class DecisionStreamId:
 class DecisionRecord:
     """One recorded decision with its outcome and provenance.
 
-    This is the canonical decision record that all surfaces share.
+    This is the canonical decision record that all surfaces share. It is
+    immutable: invalidation does not rewrite history, it stamps the record
+    with the revision that superseded it.
     """
 
     stream_id: DecisionStreamId
     outcome: str  # "approved" or "rejected"
-    reason: str  # The rejection/approval reason/correction
+    reason: str  # The rejection reason / approval rationale / correction
     approved_revision: str  # The artifact revision the approval applies to
     decided_at: str  # ISO-8601 stamp
     decision_id: str  # Stable id for the decision
-    audit_event_id: str  # Id of the associated audit event
+    invalidated_by_revision: str = ""  # Non-empty when a revision change ended this approval
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionResult:
+    """The response a deciding surface gets back from the stream.
+
+    ``already_decided`` is the #2828 idempotency echo: the first decision wins,
+    and a later decision for the same ask learns that it was already decided,
+    with the original outcome attached.
+    """
+
+    record: DecisionRecord
+    already_decided: bool
+
+
+@dataclass(frozen=True, slots=True)
+class DecisionAuditEvent:
+    """One audit event: a decision recorded, or an approval invalidated.
+
+    A ``decision_recorded`` event names the decision it recorded
+    (``decision_id``); an ``approval_invalidated`` event names no decision —
+    the superseding decision is in its detail. The trail is the replayable
+    provenance of the stream.
+    """
+
+    event_id: str
+    event_type: str  # "decision_recorded" or "approval_invalidated"
+    kind: str
+    subject: str
+    revision: str
+    detail: str
+    at: str  # ISO-8601 stamp, the stream's one clock
+    decision_id: str = ""  # The decision this event recorded, when it did
 
 
 class DecisionStreamRegistry:
     """Registry that tracks one decision stream per (kind, subject, revision) key.
 
     Guarantees:
-    - One decision record per stream id.
-    - First decision wins; later decisions return the existing record with "already decided" outcome.
-    - Rejection reasons are stored and can be fed back to the model on the next turn.
-    - Approvals are bound to artifact revisions; revision change invalidates earlier approval.
-    - Every decision writes an audit event.
+    - One decision record per stream id; the first decision wins.
+    - Later decisions get ``already_decided`` with the original outcome.
+    - Rejection reasons are retrievable for the requesting lane's next turn.
+    - A revision change ends an earlier approval of the same subject.
+    - Every decision (and every invalidation) writes an audit event.
     """
 
     def __init__(self, ledger: AttentionLedger | None = None) -> None:
         self._records: dict[tuple[str, str, str], DecisionRecord] = {}
-        self._ledger = ledger or AttentionLedger()
+        self._audit: list[DecisionAuditEvent] = []
         self._audit_counter: int = 0
+        self._ledger = ledger if ledger is not None else AttentionLedger()
 
-    def _audit_id(self) -> str:
+    def _append_audit(
+        self,
+        *,
+        event_type: str,
+        kind: str,
+        subject: str,
+        revision: str,
+        detail: str,
+        at: str,
+        decision_id: str = "",
+    ) -> DecisionAuditEvent:
         self._audit_counter += 1
-        return f"audit-{self._audit_counter}"
+        event = DecisionAuditEvent(
+            event_id=f"audit-{self._audit_counter}",
+            event_type=event_type,
+            kind=kind,
+            subject=subject,
+            revision=revision,
+            detail=detail,
+            at=at,
+            decision_id=decision_id,
+        )
+        self._audit.append(event)
+        return event
+
+    def _invalidate_stale_approvals(
+        self, *, kind: str, subject: str, revision: str, at: str
+    ) -> None:
+        """End every still-valid approval of this subject at another revision.
+
+        The artifact changed — that is why a new revision is being decided at
+        all — so an approval bound to the old revision no longer applies. The
+        invalidated record keeps its history: it is stamped with the revision
+        that superseded it, and an ``approval_invalidated`` audit event is
+        written. Nothing is rewritten away.
+        """
+        for key, record in list(self._records.items()):
+            if (
+                key[0] == kind
+                and key[1] == subject
+                and key[2] != revision
+                and record.outcome == "approved"
+                and record.invalidated_by_revision == ""
+            ):
+                self._records[key] = replace(record, invalidated_by_revision=revision)
+                self._append_audit(
+                    event_type=APPROVAL_INVALIDATED,
+                    kind=kind,
+                    subject=subject,
+                    revision=key[2],
+                    detail=(
+                        f"Approval of {key[2]} superseded by the decision at revision "
+                        f"{revision}; the approval no longer applies"
+                    ),
+                    at=at,
+                )
 
     def record_decision(
         self,
@@ -88,274 +198,108 @@ class DecisionStreamRegistry:
         revision: str,
         outcome: str,
         reason: str,
-    ) -> DecisionRecord:
-        """Record one decision for a permission ask.
+        at: str,
+    ) -> DecisionResult:
+        """Record one decision for a permission ask. The first decision wins.
 
         Args:
-            lane: The requesting lane/surface kind: e.g. "chat", "worksurface"
-            subject: The permission/artifact subject
-            revision: The artifact revision id
-            outcome: "approved" or "rejected"
-            reason: The rejection reason or approval rationale
+            lane: The deciding surface/lane, e.g. ``"chat"`` or ``"worksurface"``.
+                Attribution only — the stream is shared across surfaces.
+            kind: The kind of permission ask.
+            subject: The permission/artifact subject.
+            revision: The artifact revision the decision cites.
+            outcome: ``"approved"`` or ``"rejected"``.
+            reason: The rejection reason (the correction) or approval rationale.
+            at: The caller's ISO-8601 stamp — one clock for the stream.
 
         Returns:
-            The DecisionRecord that was recorded (or the existing one if idempotent).
-            The returned record's outcome will be "already_decided" if a decision
-            already existed for this stream.
+            A :class:`DecisionResult` carrying the record of record for this
+            ask. For a repeat decision the record is the existing one and
+            ``already_decided`` is ``True``.
         """
+        if outcome not in OUTCOMES:
+            raise ValueError(f"outcome must be one of {sorted(OUTCOMES)}, got {outcome!r}")
         stream_id = DecisionStreamId(lane=lane, kind=kind, subject=subject, revision=revision)
         key = stream_id.key()
 
-        # Check if a decision already exists for this stream (using kind, subject, revision key)
-        if key in self._records:
-            existing = self._records[key]
-            # Return existing record - decision is idempotent, first wins
-            # The outcome stays as the original record's outcome
-            return existing
+        existing = self._records.get(key)
+        if existing is not None:
+            # Idempotent: the first decision wins. The later caller learns it
+            # was already decided, with the original outcome attached.
+            return DecisionResult(record=existing, already_decided=True)
 
-        # Record new decision
-        self._audit_counter += 1
-        audit_event_id = f"audit-{self._audit_counter}"
+        # A new revision of a subject we have approved before means the
+        # artifact changed: the earlier approval no longer applies.
+        self._invalidate_stale_approvals(kind=kind, subject=subject, revision=revision, at=at)
 
-        decided_at = datetime.now(UTC).isoformat()
-        decision_id = f"D-{lane}-{kind}-{subject}-{revision}-{decided_at}"
-
+        decision_id = uuid4().hex
+        self._append_audit(
+            event_type=DECISION_RECORDED,
+            kind=kind,
+            subject=subject,
+            revision=revision,
+            detail=f"Decision {outcome} for {kind}/{subject}@{revision} by {lane}",
+            at=at,
+            decision_id=decision_id,
+        )
         record = DecisionRecord(
             stream_id=stream_id,
             outcome=outcome,
             reason=reason,
             approved_revision=revision,
-            decided_at=decided_at,
+            decided_at=at,
             decision_id=decision_id,
-            audit_event_id=audit_event_id,
         )
-
-        # Record in attention ledger for deduplication and capping
-        event = AttentionEvent(
-            lane=lane,
-            kind=kind,
-            subject=subject,
-            detail=reason,
-        )
-        self._ledger.record(event, at=decided_at)
-
         self._records[key] = record
 
-        # Write audit event for the decision
-        self._write_audit_event(
-            stream_id=stream_id,
-            event_type="decision_recorded",
-            detail=f"Decision {outcome} for stream {stream_id.kind}/{stream_id.subject}/{stream_id.revision}",
+        # The decision lands on the same attention ledger the asks surface on
+        # (#1049): one inbox, no second one.
+        self._ledger.record(
+            AttentionEvent(
+                lane=lane,
+                kind=kind,
+                subject=subject,
+                detail=f"decision {outcome}: {reason}",
+            ),
+            at=at,
         )
-
-        return record
-
-    def _write_audit_event(
-        self,
-        *,
-        stream_id: DecisionStreamId,
-        event_type: str,
-        detail: str,
-    ) -> None:
-        """Write an audit event for a decision.
-
-        In production this would write to a durable audit log.
-        For now we track the count internally.
-        """
-        # Audit events are recorded sidecar to the decision record
-        # The audit log itself is external; we just track the id
-        pass
+        return DecisionResult(record=record, already_decided=False)
 
     def get_decision(self, kind: str, subject: str, revision: str) -> DecisionRecord | None:
-        """Get the decision record for a stream, or None if not found.
-
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The artifact revision id
-
-        Returns:
-            The DecisionRecord if found, None otherwise.
-        """
-        key = (kind, subject, revision)
-        return self._records.get(key)
+        """The decision record for one ask, or ``None`` when not yet decided."""
+        return self._records.get((kind, subject, revision))
 
     def get_rejection_reason(self, kind: str, subject: str, revision: str) -> str | None:
-        """Get the rejection reason for a stream, if the outcome was 'rejected'.
-
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The artifact revision id
-
-        Returns:
-            The rejection reason if the outcome was 'rejected', None otherwise.
-        """
+        """The rejection reason for one ask, or ``None`` if it was not rejected."""
         record = self.get_decision(kind, subject, revision)
-        if record and record.outcome == "rejected":
+        if record is not None and record.outcome == "rejected":
             return record.reason
         return None
 
-    def get_approved_revision(self, kind: str, subject: str, revision: str) -> str | None:
-        """Get the approved revision for a stream, if the outcome was 'approved'.
+    def approval_applies(self, kind: str, subject: str, revision: str) -> bool:
+        """Whether an approval still applies to this artifact revision.
 
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The artifact revision id (original revision used for the approval)
-
-        Returns:
-            The approved_revision from the DecisionRecord if the outcome was 'approved', None otherwise.
+        True only when the ask was approved at exactly this revision — the
+        record must cite the revision it is consulted for — and the approval
+        has not been invalidated by a later revision of the same subject.
         """
         record = self.get_decision(kind, subject, revision)
-        if record and record.outcome == "approved":
-            return record.approved_revision
-        return None
-
-    def decision_already_exists(self, kind: str, subject: str, revision: str) -> bool:
-        """Check if a decision already exists for this stream.
-
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The artifact revision id
-
-        Returns:
-            True if a decision already exists for this stream.
-        """
-        return self.get_decision(kind, subject, revision) is not None
-
-    def get_decision_or_already_decided(
-        self, kind: str, subject: str, revision: str, new_reason: str | None = None
-    ) -> DecisionRecord:
-        """Get the existing decision, or record a new one with "already_decided" outcome.
-
-        If a decision already exists for this stream, return it with the outcome
-        set to "already_decided" and the reason updated if provided.
-
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The artifact revision id
-            new_reason: Optional new reason to append/update
-
-        Returns:
-            The existing DecisionRecord if one exists, with outcome "already_decided"
-            if this was a duplicate, or the newly recorded record.
-        """
-        key = (kind, subject, revision)
-
-        if key in self._records:
-            existing = self._records[key]
-            # Return existing record but mark as already decided
-            # Create a new record with the already_decided outcome
-            already_decided = DecisionRecord(
-                stream_id=existing.stream_id,
-                outcome="already_decided",
-                reason=existing.reason,
-                approved_revision=existing.approved_revision,
-                decided_at=existing.decided_at,
-                decision_id=existing.decision_id,
-                audit_event_id=existing.audit_event_id,
-            )
-            # If a new reason was provided, update the reason
-            if new_reason is not None:
-                # Update the reason to include the new corrective info
-                already_decided = DecisionRecord(
-                    stream_id=existing.stream_id,
-                    outcome="already_decided",
-                    reason=f"{existing.reason} [corrected: {new_reason}]",
-                    approved_revision=existing.approved_revision,
-                    decided_at=existing.decided_at,
-                    decision_id=existing.decision_id,
-                    audit_event_id=existing.audit_event_id,
-                )
-            return already_decided
-
-        # Record new decision with "already_decided" outcome
-        self._audit_counter += 1
-        audit_event_id = f"audit-{self._audit_counter}"
-
-        decided_at = datetime.now(UTC).isoformat()
-        decision_id = f"D-{kind}-{subject}-{revision}-{decided_at}"
-
-        record = DecisionRecord(
-            stream_id=DecisionStreamId(lane="", kind=kind, subject=subject, revision=revision),
-            outcome="already_decided",
-            reason=new_reason or "",
-            approved_revision="",
-            decided_at=decided_at,
-            decision_id=decision_id,
-            audit_event_id=audit_event_id,
+        return (
+            record is not None
+            and record.outcome == "approved"
+            and record.approved_revision == revision
+            and record.invalidated_by_revision == ""
         )
 
-        # Record in attention ledger for deduplication and capping
-        event = AttentionEvent(
-            lane="",
-            kind=kind,
-            subject=subject,
-            detail=new_reason or "",
-        )
-        self._ledger.record(event, at=decided_at)
-
-        self._records[key] = record
-
-        # Write audit event for the decision
-        self._write_audit_event(
-            stream_id=record.stream_id,
-            event_type="decision_recorded",
-            detail=f"Decision already_decided for stream {kind}/{subject}/{revision}",
-        )
-
-        return record
-
-    def invalidate_approval_by_revision(
-        self, kind: str, subject: str, revision: str, new_revision: str
-    ) -> DecisionRecord | None:
-        """Invalidate an earlier approval if the artifact revision changed.
-
-        If the stream has an approved outcome, this method updates the
-        approved_revision to the new revision, effectively invalidating
-        the old approval.
-
-        Args:
-            kind: The kind of permission ask
-            subject: The permission/artifact subject
-            revision: The original artifact revision used for the approval
-            new_revision: The new artifact revision
-
-        Returns:
-            The updated DecisionRecord, or None if no approval exists.
-        """
-        record = self.get_decision(kind, subject, revision)
-        if record is None:
-            return None
-        if record.outcome != "approved":
-            return None
-
-        # Update the approved revision - this invalidates the old approval
-        updated = DecisionRecord(
-            stream_id=record.stream_id,
-            outcome="approved",
-            reason=record.reason,
-            approved_revision=new_revision,  # New revision replaces old
-            decided_at=record.decided_at,
-            decision_id=record.decision_id,
-            audit_event_id=record.audit_event_id,
-        )
-        self._records[(kind, subject, revision)] = updated
-
-        # Write audit event for the invalidation
-        self._write_audit_event(
-            stream_id=record.stream_id,
-            event_type="approval_invalidated",
-            detail=f"Approval invalidated by revision change from {record.approved_revision} to {new_revision}",
-        )
-
-        return updated
+    def audit_events(self) -> tuple[DecisionAuditEvent, ...]:
+        """The stream's audit trail, in write order."""
+        return tuple(self._audit)
 
 
-# Global registry instance for the application
+# Global registry instance: the one decision stream shared by every surface in
+# this process. Composition roots (FleetComms) may compose their own registry
+# instead; the global exists so surfaces that only import the module still
+# decide against the same stream.
 _decision_registry: DecisionStreamRegistry | None = None
 
 
@@ -375,8 +319,15 @@ def record_decision(
     revision: str,
     outcome: str,
     reason: str,
-) -> DecisionRecord:
+    at: str,
+) -> DecisionResult:
     """Convenience function to record a decision via the global registry."""
     return get_decision_registry().record_decision(
-        lane=lane, kind=kind, subject=subject, revision=revision, outcome=outcome, reason=reason
+        lane=lane,
+        kind=kind,
+        subject=subject,
+        revision=revision,
+        outcome=outcome,
+        reason=reason,
+        at=at,
     )

@@ -164,6 +164,43 @@ def _apply_decision(command: dict[str, Any], layer: FleetComms) -> str:
     return f"owner posted {ruling.decision_id}"
 
 
+def _apply_decision_stream(command: dict[str, Any], layer: FleetComms) -> str:
+    op = _require_str(command, "op")
+    if op == "decide":
+        result = layer.decide(
+            lane=_require_str(command, "lane"),
+            kind=_require_str(command, "kind"),
+            subject=_optional_str(command, "subject"),
+            revision=_optional_str(command, "revision"),
+            outcome=_require_str(command, "outcome"),
+            reason=_optional_str(command, "reason"),
+            at=_require_str(command, "at"),
+        )
+        status = "already decided" if result.already_decided else "recorded"
+        return (
+            f"decision {result.record.outcome} for {result.record.stream_id.kind}/"
+            f"{result.record.stream_id.subject}@{result.record.stream_id.revision} {status}"
+        )
+    if op == "corrective_result":
+        text = layer.corrective_result(
+            _require_str(command, "kind"),
+            _optional_str(command, "subject"),
+            _optional_str(command, "revision"),
+        )
+        return text if text is not None else "no corrective result; nothing pending for this ask"
+    if op == "decision_audit":
+        events = layer.decision_audit()
+        if not events:
+            return "decision audit: 0 event(s)"
+        trail = "; ".join(
+            f"{event.event_type} {event.kind}/{event.subject}@{event.revision}"
+            + (f" [decision {event.decision_id}]" if event.decision_id else "")
+            for event in events
+        )
+        return f"decision audit: {len(events)} event(s); {trail}"
+    raise CommandError(f"unknown decision-stream op {op!r}")
+
+
 def _apply_handoff(command: dict[str, Any], layer: FleetComms) -> str:
     op = _require_str(command, "op")
     if op == "publish_handoff":
@@ -242,6 +279,9 @@ OPS: dict[str, Callable[[dict[str, Any], FleetComms], str]] = {
     "record_ruling": _apply_decision,
     "relay_decision": _apply_decision,
     "mark_owner_posted": _apply_decision,
+    "decide": _apply_decision_stream,
+    "corrective_result": _apply_decision_stream,
+    "decision_audit": _apply_decision_stream,
     "publish_handoff": _apply_handoff,
     "consume_handoff": _apply_handoff,
     "declare_dependency": _apply_handoff,

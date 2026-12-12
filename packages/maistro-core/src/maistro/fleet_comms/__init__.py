@@ -1,9 +1,10 @@
 """Fleet communication layer (SPEC-286).
 
-The owner relay, bounded attention, decision relay, agent-to-agent handoffs,
-and the single daily digest, behind one composition root
-(:class:`FleetComms`). Import contracts from the channel modules directly
-when wiring a subset; import :class:`FleetComms` when wiring the layer.
+The owner relay, bounded attention, decision relay, the shared decision
+stream for permission asks (#2828), agent-to-agent handoffs, and the single
+daily digest, behind one composition root (:class:`FleetComms`). Import
+contracts from the channel modules directly when wiring a subset; import
+:class:`FleetComms` when wiring the layer.
 """
 
 from __future__ import annotations
@@ -29,7 +30,12 @@ from maistro.fleet_comms.decision_relay import (
     classify_ruling,
 )
 from maistro.fleet_comms.decision_stream import (
+    APPROVAL_INVALIDATED,
+    DECISION_RECORDED,
+    OUTCOMES,
+    DecisionAuditEvent,
     DecisionRecord,
+    DecisionResult,
     DecisionStreamId,
     DecisionStreamRegistry,
     get_decision_registry,
@@ -65,9 +71,12 @@ __all__ = [
     "ACTIVITY_CERT_EVIDENCE",
     "ACTIVITY_HANDOFF",
     "ACTIVITY_UNBLOCK",
+    "APPROVAL_INVALIDATED",
+    "DECISION_RECORDED",
     "DEFAULT_DEDUPE_WINDOW_SECONDS",
     "DEFAULT_PER_LANE_CAP",
     "DEFAULT_TOTAL_CAP",
+    "OUTCOMES",
     "OWNER_MUST_POST_SCOPES",
     "PAGE_CONDITIONS",
     "SELF_HEAL_CONDITIONS",
@@ -76,8 +85,10 @@ __all__ = [
     "AttentionLedger",
     "BoardActivity",
     "CertEvidence",
+    "DecisionAuditEvent",
     "DecisionLedger",
     "DecisionRecord",
+    "DecisionResult",
     "DecisionStreamId",
     "DecisionStreamRegistry",
     "DependencyDeclaration",
