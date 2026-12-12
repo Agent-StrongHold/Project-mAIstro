@@ -462,6 +462,93 @@ async def test_cancel_adopts_a_late_failed_canonical_run_instead_of_relabeling()
     assert cancelled.status != JobStatus.CANCELLED
 
 
+async def test_cancel_job_without_run_correlation_still_cancels() -> None:
+    """The compatibility path keeps its own receipt-driven disposition (#735).
+
+    A non-terminal job with no canonical Run correlation has no canonical
+    truth to adopt: cancel_job still cancels, and the adapter's projection
+    answers None for that receipt so the receipt-driven path stands.
+    """
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("workspace-1")
+    runs = InMemoryRunStore(project_store=projects)
+    canonical = CanvasCanonicalExecution(
+        runs,
+        workspace_id="workspace-1",
+        project_id=root.project_id,
+    )
+    store = _CanvasStore()
+    executor = CanvasExecutor(
+        store=store,  # type: ignore[arg-type]
+        image_client=_ImageClient(),  # type: ignore[arg-type]
+        model_registry=_Registry(),
+        warden=_Warden(),
+    )
+
+    job = await executor.start_job(
+        org_id=_CanvasStore.ORG,
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action=JobAction.GENERATE,
+        prompt="a safe landscape",
+        actor_principal_id=_TEST_ACTOR,
+    )
+    assert canonical_run_id(job.params) is None
+
+    cancelled = await executor.cancel_job(job.id, org_id=_CanvasStore.ORG)
+
+    assert cancelled.status == JobStatus.CANCELLED
+    assert cancelled.completed_at is not None
+    # The adapter's answer for the same receipt: nothing to adopt.
+    assert await canonical.project_receipt(job, store) is None
+
+
+async def test_cancel_job_on_a_live_running_run_cancels_normally() -> None:
+    """A still-RUNNING Run receives the cancel and the receipt follows it (#735).
+
+    The normal path: the terminal projection refuses a live Run, cancel()
+    terminalizes it durably, and the receipt keeps its own CANCELLED
+    disposition -- not a fabricated terminal adoption, and no error.
+    """
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("workspace-1")
+    runs = InMemoryRunStore(project_store=projects)
+    canonical = CanvasCanonicalExecution(
+        runs,
+        workspace_id="workspace-1",
+        project_id=root.project_id,
+    )
+    store = _CanvasStore()
+    executor = CanvasExecutor(
+        store=store,  # type: ignore[arg-type]
+        image_client=_ImageClient(),  # type: ignore[arg-type]
+        model_registry=_Registry(),
+        warden=_Warden(),
+        canonical_execution=canonical,
+    )
+    job = await executor.start_job(
+        org_id=_CanvasStore.ORG,
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action=JobAction.GENERATE,
+        actor_principal_id=_TEST_ACTOR,
+    )
+    run_id = canonical_run_id(job.params)
+    assert run_id is not None
+
+    # The worker is mid-flight: the Run is RUNNING, nothing terminal yet.
+    await runs.transition_run(run_id, RunStatus.RUNNING)
+
+    cancelled = await executor.cancel_job(job.id, org_id=_CanvasStore.ORG)
+
+    assert cancelled.status == JobStatus.CANCELLED
+    assert cancelled.completed_at is not None
+    assert cancelled.error_message is None
+    run = await runs.get_run(run_id)
+    assert run is not None
+    assert run.status is RunStatus.CANCELLED
+
+
 async def test_provider_retry_keeps_both_sanitised_attempts_inspectable() -> None:
     projects = InMemoryProjectScopeStore()
     root = await projects.create_root("workspace-1")

@@ -741,16 +741,17 @@ class CanvasExecutor:
                 raise RuntimeError(
                     f"Canvas job {job.id!r} names canonical Run {run_id!r} but no adapter is bound"
                 )
-            await self._canonical_execution.cancel(run_id)
-            # cancel() is a durable no-op once the Run is terminal: the worker
-            # can have completed or failed it while this receipt still read
-            # PENDING/RUNNING. Re-project the receipt from the Run's terminal
-            # state -- the same table reconciliation uses -- so the receipt
-            # follows canonical truth rather than relabelling completed work
-            # as cancelled (#735).
+            # A Run that already terminalized outranks this request: cancel()
+            # would be a durable no-op on it, and relabelling the receipt
+            # CANCELLED over completed/failed canonical work is the #735
+            # defect. Adopt the Run's terminal state through the same table
+            # reconciliation uses.
             projected = await self._canonical_execution.project_receipt(job, self._store)
             if projected is not None:
                 return cast(GenerationJobRecord, projected)
+            # Live Run: receive the cancel durably, then keep the receipt's
+            # own CANCELLED disposition.
+            await self._canonical_execution.cancel(run_id)
         job.status = JobStatus.CANCELLED
         job.completed_at = datetime.now(UTC)
         return await self._store.update_job(job, org_id=org_id)

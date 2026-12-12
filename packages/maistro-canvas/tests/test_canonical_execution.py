@@ -386,6 +386,54 @@ async def test_captured_empty_hero_output_for_a_reclaimed_attempt_does_not_compl
     assert run.status is RunStatus.RUNNING
 
 
+async def test_project_receipt_returns_none_for_a_receipt_without_run_correlation() -> None:
+    """An uncorrelated receipt has no canonical truth for the projection to adopt.
+
+    The compatibility path (no adapter bound at admission) never correlates
+    a Run: `project_receipt` must answer None and write nothing so the
+    caller keeps its own receipt-driven disposition (#735).
+    """
+    adapter, _runs, _project_id = await _adapter()
+    store = _ReceiptStore()
+    job = GenerationJobRecord(
+        id="job-uncorrelated",
+        layer_id="layer-1",
+        canvas_id="canvas-1",
+        model_id="draft-model",
+        prompt="a safe landscape",
+        params={},
+        org_id="org-1",
+    )
+
+    assert await adapter.project_receipt(job, store) is None
+    assert store.jobs == {}
+    assert store.updates == []
+
+
+async def test_project_receipt_returns_none_while_the_bound_run_is_still_live() -> None:
+    """A non-terminal Run leaves the receipt to the caller's own disposition.
+
+    `cancel_job` always terminalizes the Run before projecting, so a live
+    QUEUED/RUNNING Run reaching this projection means some other caller is
+    asking early: the answer is None and nothing is written (#735).
+    """
+    adapter, runs, _project_id = await _adapter()
+    store = _ReceiptStore()
+    run_id = await _admit_with_receipt(adapter, "job-live-run")
+    job = _correlated_job("job-live-run", run_id)
+    store.jobs[(job.id, "org-1")] = job
+
+    # Admission state (QUEUED), then mid-flight state (RUNNING): the
+    # projection must refuse both and leave the receipt untouched.
+    assert await adapter.project_receipt(job, store) is None
+    await runs.transition_run(run_id, RunStatus.RUNNING)
+    assert await adapter.project_receipt(job, store) is None
+    assert store.updates == []
+    run = await runs.get_run(run_id)
+    assert run is not None
+    assert run.status is RunStatus.RUNNING
+
+
 async def test_requested_cancel_fences_active_attempt_and_cancels_logical_identity() -> None:
     adapter, runs, _project_id = await _adapter()
     run_id = await adapter.admit(
