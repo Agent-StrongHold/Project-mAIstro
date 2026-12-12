@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from services import rsi_container_dispatch as _dispatch
+from services import rsi_execution_policy
 
 logger = logging.getLogger(__name__)
 
@@ -208,6 +209,12 @@ class _RsiService:
                 f"an RSI run requires container isolation, not {isolation!r} — "
                 "candidate code does not execute on the host"
             )
+        # Re-validated here, not only at the route: an in-process caller hands
+        # this service a config dict, and the grammar (#309) is the one check
+        # that must hold wherever the values came from — the dispatch mounts
+        # gateway credentials for every caller alike.
+        model = rsi_execution_policy.resolve_model(cfg.get("model"))
+        genome_roster = rsi_execution_policy.resolve_genome_roster(cfg.get("genome_models"))
 
         spec = _dispatch.build_spec(
             run_id=run.run_id,
@@ -215,16 +222,14 @@ class _RsiService:
             test_argv=test_argv,
             cycles=int(cfg.get("cycles", 3)),
             agent_turns=int(cfg.get("agent_turns", 6)),
-            model=cfg.get("model"),
+            model=model,
             objective=cfg.get("objective") or "",
             targets=list(cfg.get("targets", []) or []),
             use_fitness=bool(cfg.get("fitness", False)),
             coverage_source=cfg.get("coverage_source") or ".",
             coverage_pytest_args=cfg.get("coverage_pytest_args") or "",
             scout=bool(cfg.get("scout", False)),
-            genome_models=[
-                m.strip() for m in (cfg.get("genome_models") or "").split(",") if m.strip()
-            ],
+            genome_models=[m for m in genome_roster.split(",") if m],
             roster_size=int(cfg.get("roster_size", 4) or 4),
         )
         # Derived from the run id under the server's working root (#305), and

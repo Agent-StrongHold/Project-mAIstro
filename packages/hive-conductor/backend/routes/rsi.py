@@ -210,6 +210,11 @@ async def start_run(body: StartRunBody) -> dict:
         repo = rsi_execution_policy.resolve_repo(body.repo_path)
         profile = rsi_execution_policy.resolve_test_profile(body.test_profile)
         isolation = rsi_execution_policy.require_isolation()
+        # Model identifiers are grammar-validated at THIS boundary, before any
+        # launch mounts gateway credentials into the container (#309; the
+        # wrapper fixed its own path, the dispatch path is fixed here).
+        model = rsi_execution_policy.resolve_model(body.model)
+        genome_models = rsi_execution_policy.resolve_genome_roster(body.genome_models)
     except rsi_execution_policy.RsiPolicyError as refusal:
         # Kind only — policy messages can name paths/hosts (CodeQL
         # py/stack-trace-exposure). Full detail stays in the server log.
@@ -226,13 +231,13 @@ async def start_run(body: StartRunBody) -> dict:
         "isolation": isolation,
         "cycles": body.cycles,
         "agent_turns": body.agent_turns,
-        "model": body.model,
+        "model": model,
         "objective": body.objective,
         "targets": body.targets or [],
         "fitness": body.fitness,
         "coverage_source": body.coverage_source,
         "coverage_pytest_args": body.coverage_pytest_args,
-        "genome_models": body.genome_models,
+        "genome_models": genome_models,
         "roster_size": body.roster_size,
         "scout": body.scout,
     }

@@ -100,19 +100,290 @@ def test_detection_names_a_reason_for_every_absent_tier() -> None:
 def test_kvm_present_but_unopenable_is_not_hardware_virtualization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The case `Path.exists()` gets wrong. `/dev/kvm` is routinely visible
-    inside a container with no access to it, and a host reporting Tier 1 on the
-    strength of a visible device node fails at spawn — after the policy check
-    that existed to prevent exactly that."""
+    """Without the daemon-spawn evidence, an unopenable device is no tier.
+    `/dev/kvm` is routinely visible inside a container with no access to it,
+    and a host reporting Tier 1 on the strength of a visible device node
+    fails at spawn — after the policy check that existed to prevent exactly
+    that. Here the Kata profile is absent entirely, so there is nothing left
+    to probe with and the device note is the answer."""
     from maistro.sandbox import detect
 
     monkeypatch.setattr(detect.Path, "exists", lambda _self: True)
     monkeypatch.setattr(detect.os, "access", lambda *_a, **_k: False)
+    monkeypatch.setattr(detect, "_which", lambda _binary: None)
 
     caps = detect.detect_host_capabilities()
 
     assert not caps.supports("vm")
     assert "not readable/writable" in caps.notes["vm"]
+
+
+def test_kvm_unopenable_but_daemon_evidenced_kata_spawn_is_tier_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Kata guest is booted by the daemon's own runtime shim, not by this
+    process — so an unopenable device does not by itself deny the tier when
+    the profile is otherwise present. The probe answers with the strongest
+    evidence there is: an actual daemon-mediated Kata spawn."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (False, "/dev/kvm not openable"))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        assert (
+            argv[1] == "run" and "--runtime" in argv and argv[argv.index("--runtime") + 1] == "kata"
+        )
+        assert "--network" in argv and argv[argv.index("--network") + 1] == "none"
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_vm(SandboxConfig())
+
+    assert ok is True
+    assert note == ""
+
+
+def test_the_daemon_spawn_probe_reports_a_failed_kata_run_as_tier_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A daemon that accepts the profile but cannot boot the guest is Tier 1
+    absent, with the daemon's own error as the reason."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (False, "/dev/kvm not openable"))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(
+            args=argv, returncode=126, stdout=b"", stderr=b"kata: failed to launch VM\n"
+        )
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_vm(SandboxConfig())
+
+    assert ok is False
+    assert "Kata daemon spawn probe failed" in note
+    assert "failed to launch VM" in note
+
+
+def test_the_daemon_spawn_probe_never_pulls_an_image(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Detection is safe to run at startup on every host: no probe may pull
+    from a registry. With no locally present probe image the tier reads as
+    absent, and the reason names the way to give the probe one."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (False, "/dev/kvm not openable"))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+    inspected: list[list[str]] = []
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        if argv[1:3] == ["image", "inspect"]:
+            inspected.append(argv)
+            return subprocess.CompletedProcess(
+                args=argv, returncode=1, stdout=b"", stderr=b"No such image"
+            )
+        raise AssertionError(f"no run should be attempted, got {argv}")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_vm(SandboxConfig())
+
+    assert ok is False
+    assert inspected, "probe images should have been inspected locally"
+    assert "no probe image is locally available" in note
+
+
+def test_the_daemon_spawn_probe_runs_an_operator_probe_image_first(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SANDBOX_KATA_PROBE_IMAGE heads the candidate list and runs bare — the
+    operator promises its default entrypoint exits 0."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setenv("SANDBOX_KATA_PROBE_IMAGE", "registry.local/probe:latest")
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (False, "/dev/kvm not openable"))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+    runs: list[list[str]] = []
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        runs.append(argv)
+        return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, _note = detect._probe_vm(SandboxConfig())
+
+    assert ok is True
+    assert runs and runs[0][-1] == "registry.local/probe:latest"
+
+
+def test_a_real_daemon_mediated_kata_spawn_evidences_the_tier(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """LIVE receipt (skips without the deployment profile): the probe really
+    boots a Kata guest through the daemon — no mock anywhere in the path."""
+    import shutil
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    docker = shutil.which("docker")
+    if shutil.which(detect.KATA_RUNTIME_BINARY) is None or docker is None:
+        pytest.skip("Kata deployment profile not installed on this host")
+    info = subprocess.run(
+        [docker, "info", "--format", "{{json .Runtimes}}"], capture_output=True, timeout=15
+    )
+    if info.returncode != 0 or b"kata" not in info.stdout.lower():
+        pytest.skip("docker daemon does not list a Kata runtime")
+    if not any(
+        subprocess.run(
+            [docker, "image", "inspect", image], capture_output=True, timeout=15
+        ).returncode
+        == 0
+        for image, _cmd in detect.KATA_PROBE_IMAGES
+    ):
+        pytest.skip("no local probe image to evidence the spawn")
+
+    ok, note = detect._probe_kata_daemon_spawn(docker)
+
+    assert ok is True, note
+
+
+def test_kvm_usable_with_a_daemon_evidenced_kata_profile_is_tier_1(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """When this process can open /dev/kvm itself and the daemon lists Kata,
+    the tier is claimed without paying for a guest boot: the device the probe
+    checked and the runtime the daemon reported are the evidence."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    monkeypatch.setattr(detect, "_kvm_usable", lambda: (True, ""))
+    monkeypatch.setattr(detect, "_which", lambda name: f"/usr/bin/{name}")
+    spawned: list[list[str]] = []
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["info", "--format"]:
+            return subprocess.CompletedProcess(
+                args=argv, returncode=0, stdout=b'{"kata":{}}', stderr=b""
+            )
+        spawned.append(argv)
+        raise AssertionError(f"no spawn should be attempted, got {argv}")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_vm(SandboxConfig())
+
+    assert ok is True
+    assert note == ""
+    assert not spawned, "an openable device must not pay for a guest boot"
+
+
+def test_the_daemon_spawn_probe_survives_an_inspect_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A docker CLI that cannot even answer `image inspect` — a daemon that
+    vanished mid-probe — reads as Tier 1 absent with the reason. Like every
+    probe here, detection never aborts the caller that asked the question."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        assert argv[1:3] == ["image", "inspect"]
+        raise OSError("docker daemon vanished mid-probe")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "could not inspect images" in note
+    assert "vanished mid-probe" in note
+
+
+def test_the_daemon_spawn_probe_survives_a_spawn_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A guest boot that wedges past the probe's bounded timeout — the exact
+    case KATA_SPAWN_PROBE_TIMEOUT_S exists for — reads as Tier 1 absent with
+    the timeout in the reason, and never hangs detection."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        assert argv[1] == "run" and "--runtime" in argv
+        raise subprocess.TimeoutExpired(cmd=argv, timeout=detect.KATA_SPAWN_PROBE_TIMEOUT_S)
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "could not run" in note
+    assert str(detect.KATA_SPAWN_PROBE_TIMEOUT_S) in note
+
+
+def test_the_daemon_spawn_probe_names_the_exit_code_when_the_daemon_is_silent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Kata runtime that fails without writing to stderr still gets a usable
+    reason: the exit code, not an empty string."""
+    import subprocess
+
+    from maistro.sandbox import detect
+
+    def scripted_run(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if argv[1:3] == ["image", "inspect"]:
+            return subprocess.CompletedProcess(args=argv, returncode=0, stdout=b"", stderr=b"")
+        return subprocess.CompletedProcess(args=argv, returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(detect.subprocess, "run", scripted_run)
+
+    ok, note = detect._probe_kata_daemon_spawn("/usr/bin/docker")
+
+    assert ok is False
+    assert "Kata daemon spawn probe failed" in note
+    assert "exit code 1" in note
 
 
 def test_kvm_without_a_vmm_is_not_hardware_virtualization(
