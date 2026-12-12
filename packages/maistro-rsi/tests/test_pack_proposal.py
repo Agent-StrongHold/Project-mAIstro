@@ -715,6 +715,37 @@ class TestMidRunCrashRecovery:
             == 0
         )
 
+    def test_recover_proposals_human_output_reports_recovery_fields(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Default (non-``--json``) ``recover-proposals`` output renders its own shape.
+
+        Regression: reusing the RSI-cycle ``_print_summary`` crashed the
+        human-readable path with ``KeyError: 'run_id'`` because a recovery
+        report carries proposal ids/targets, not cycle fields.
+        """
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir()
+
+        assert (
+            cli_main(
+                [
+                    "recover-proposals",
+                    "--state-dir",
+                    str(state_dir),
+                    "--target-dir",
+                    str(target_dir),
+                ]
+            )
+            == 0
+        )
+        out = capsys.readouterr().out
+        assert "recovered_proposal_ids:" in out
+        assert "cleaned_staging_dirs:" in out
+        assert "restored_targets:" in out
+        assert "run_id" not in out
+
     def test_unpromoted_proposal_cannot_be_applied(self, tmp_path: Path) -> None:
         base = _pack_bytes(version="1.0.0")
         cand = _pack_bytes(version="1.1.0", persona_purpose="improved")

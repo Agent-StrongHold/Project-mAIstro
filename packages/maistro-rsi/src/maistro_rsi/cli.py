@@ -23,7 +23,11 @@ from maistro.quota.tracker import InMemoryQuotaTracker
 from maistro_evolve.tournament import EloTournament
 from maistro_evolve.types import DAGTopology, EvalWeights, NodeGenome, PipelineGenome
 from maistro_rsi.local_loop import make_builders_apply_patch
-from maistro_rsi.pack_proposal import ProposalAuditTrail, recover_interrupted_proposals
+from maistro_rsi.pack_proposal import (
+    ProposalAuditTrail,
+    RecoveryReport,
+    recover_interrupted_proposals,
+)
 from maistro_rsi.quota_burn import QuotaBurnScheduler, discover_models
 from maistro_rsi.runner import DEFAULT_WORKSPACE_ROOT, RsiCycle, RsiCycleConfig, build_harness
 from maistro_rsi.selfbranch import QuarantineCheckFn
@@ -227,6 +231,28 @@ def _print_summary(summary: dict[str, object], as_json: bool) -> None:
         print(f"error:           {summary['error']}")
 
 
+def _print_recovery_report(report: RecoveryReport, as_json: bool) -> None:
+    """Print a :class:`RecoveryReport` in its own shape.
+
+    The recovery summary carries proposal ids and target paths, not the
+    RSI-cycle fields (``run_id``/``model_used``/...) that :func:`_print_summary`
+    renders — reusing that printer here crashed the human-readable path with a
+    ``KeyError: 'run_id'`` the moment an operator ran ``recover-proposals``
+    without ``--json``.
+    """
+    payload: dict[str, object] = {
+        "recovered_proposal_ids": list(report.recovered_proposal_ids),
+        "cleaned_staging_dirs": list(report.cleaned_staging_dirs),
+        "restored_targets": list(report.restored_targets),
+    }
+    if as_json:
+        print(json.dumps(payload))
+        return
+    print(f"recovered_proposal_ids: {payload['recovered_proposal_ids']}")
+    print(f"cleaned_staging_dirs:   {payload['cleaned_staging_dirs']}")
+    print(f"restored_targets:       {payload['restored_targets']}")
+
+
 async def _run(args: argparse.Namespace) -> int:
     base_url, api_key = normalize_litellm_env()
     if not (base_url and api_key) and not args.allow_stub_llm:
@@ -297,14 +323,7 @@ async def _run(args: argparse.Namespace) -> int:
 def _recover_proposals(args: argparse.Namespace) -> int:
     trail = ProposalAuditTrail(args.audit_log) if args.audit_log else None
     report = recover_interrupted_proposals(args.state_dir, args.target_dir, audit_trail=trail)
-    _print_summary(
-        {
-            "recovered_proposal_ids": list(report.recovered_proposal_ids),
-            "cleaned_staging_dirs": list(report.cleaned_staging_dirs),
-            "restored_targets": list(report.restored_targets),
-        },
-        args.json,
-    )
+    _print_recovery_report(report, args.json)
     return 0
 
 
