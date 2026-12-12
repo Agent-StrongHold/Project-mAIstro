@@ -1,5 +1,16 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Independent verifier/writer round — job `5b5bf484de91487ca98b027076f5a177` (tested head `d34a5ca4c2b9dead1c875426e9da272c98262426`)
+
+**Disposition: BLOCKED on AC4 evidence only; full battery re-executed green at the exact head; no develop drift.** (The intervening round at `4acf92d0f7`, job `bb56ad464f14426ea6ee8f67ddb793e2`, published its evidence in `docs/testing/issue-2724-validation-4acf92d0f7.md` but recorded no section here — noted for completeness, not rewritten.) Job directory again contained **no `check-*.log` files** (8th consecutive round), so all evidence is in-lane, fresh at this SHA. Full command table and AC mapping: `docs/testing/issue-2724-validation-d34a5ca4c2.md`.
+
+- Sync state: base `c1ebe17811a9` IS an ancestor of HEAD; `git ls-remote origin develop` = `c1ebe17811a9` — no develop drift, no merge needed.
+- Static battery: ruff check pass; ruff format --check pass (8045 files); suite inventory **21/21**; CI-exact vulture **1196 → 1196** (base `c1ebe17811a9` → candidate `d34a5ca4c2b9`, unclassified 0; no ledger amendment warranted).
+- Certification: preflight `--require-admissible` exit 0, **ADMISSIBLE at d34a5ca4c2b9dead1c875426e9da272c98262426, landed=9/9 missing=none**; CI's exact workflow step (quality.yml:2601, no args) **exit 0**; strict `--gate` **exit 1** — designed fail-closed while `exit_ready: false`, `candidate_sha: null`, `claims: {}`.
+- Tests: certification+vectors **188 passed / 1 xfailed**; hive-conductor `-k hitl` **90 passed** (AC3); core OIDC verifier/settlement/principal-seam **50 passed**; server composition/gateway/OIDC door **46 passed / 1 skipped** (PG leg covered unskipped below).
+- Real PG18: retained container `maistro-2724-fe241628-pg` restarted (port observed `127.0.0.1:55554`, data preserved), `alembic current` = **`077 (head)`**, upgrade no-op. With `MAISTRO_REQUIRE_PG_LEGS=1`: core pack **31 passed / 0 skipped**; server pack **10 passed / 0 skipped**; container stopped afterward.
+- No product/test/ledger/grant edits; no GitHub mutations; no test nodes changed (no inventory delta note needed).
+
 ## Independent verifier/writer round — job `fbf0319680ce4b3699db9583666f8da7` (tested head `56df01b837faf0dbe8f5b6a925baab17ace9fb48`)
 
 **Disposition: BLOCKED on AC4 evidence only; every locally executable gate and meaningful test pack re-executed green at the exact head.** Job directory again contained **no `check-*.log` files** (7th consecutive round), so all evidence below is in-lane, fresh at this SHA — nothing promoted from earlier rounds. Full command table and results: `docs/testing/issue-2724-validation-56df01b837.md`.
