@@ -398,6 +398,34 @@ def admin_client():
     return client
 
 
+@pytest.fixture
+def rsi_activated(monkeypatch: pytest.MonkeyPatch):
+    """A deployment with a valid RSI activation contract on file.
+
+    The activation contract (#552 slice rsi-activation-contract) gates every
+    entry path that starts RSI work or lands RSI output. Tests that exercise
+    other properties of those paths monkeypatch the file read to a valid
+    contract so the activation gate passes; the gate's own refusals are proven
+    in test_rsi_activation_contract.py against the real loader.
+    """
+    from services import rsi_activation
+
+    contract = (
+        "{\n"
+        '  "version": 1,\n'
+        '  "backend": "container",\n'
+        '  "topology": "conductor-dispatches-ephemeral-runner",\n'
+        '  "cancellation": "bounded-docker-stop",\n'
+        '  "restart": "run-state-not-durable",\n'
+        '  "report_trust": "reports-untrusted-until-validated",\n'
+        '  "activated_by": "test-operator",\n'
+        '  "activated_at": "2026-01-01T00:00:00+00:00",\n'
+        '  "expires_at": "2099-01-01T00:00:00+00:00"\n'
+        "}"
+    )
+    monkeypatch.setattr(rsi_activation, "_read_contract_file", lambda: contract)
+
+
 @pytest.fixture(autouse=True)
 def _isolate_vault_paths(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """Redirect first-run vault provisioning to tmp_path."""

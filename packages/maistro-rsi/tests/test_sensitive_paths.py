@@ -79,6 +79,7 @@ class TestTheOmissionsThatMotivatedTheSplit:
             "packages/maistro-core/src/maistro/tools/git/github.py",
             "packages/maistro-core/src/maistro/agents/self_edit.py",
             "packages/maistro-core/src/maistro/graph/editing.py",
+            "packages/hive-conductor/backend/services/rsi_activation.py",
         ],
     )
     def test_the_promotion_and_execution_modules_escalate(self, path: str) -> None:
@@ -143,6 +144,9 @@ class TestItStaysASurfaceAndNotAWildcard:
         """Segment-boundary matching: `pattern in path` accepted this once."""
         assert not matches_sensitive_pattern("vendor/notmaistro_rsi/local_loop.py")
         assert not matches_sensitive_pattern("src/maistro_rsi_shim/local_loop.py")
+        # The activation-loader pattern must not catch a neighbour's spelling.
+        assert not matches_sensitive_pattern("services/rsi_activation_tests.py")
+        assert not matches_sensitive_pattern("services/not_rsi_activation.py")
 
     def test_a_bare_directory_name_matches(self) -> None:
         """Git reports a symlink whose name equals a protected directory as a
@@ -196,7 +200,7 @@ class TestTheM4ESelfEditSurface:
         SENSITIVE_PATH_PATTERNS must consciously move this assertion along
         with SENSITIVE_PATH_POLICY_VERSION, because approvals minted under
         the older policy reviewed a narrower escalation surface."""
-        assert SENSITIVE_PATH_POLICY_VERSION == "rsi-sensitive-paths-v2"
+        assert SENSITIVE_PATH_POLICY_VERSION == "rsi-sensitive-paths-v3"
 
 
 class TestNormalization:

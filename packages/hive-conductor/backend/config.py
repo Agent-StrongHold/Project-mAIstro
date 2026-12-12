@@ -492,6 +492,14 @@ class Settings(BaseSettings):
     # request names a profile; it never carries a command. A missing or
     # malformed file is an error rather than an empty overlay.
     rsi_test_profiles_file: str = ""
+    # The operator-recorded RSI activation contract (epic #552, slice
+    # rsi-activation-contract): the JSON file whose recorded decisions
+    # (backend/topology, cancellation, restart, report trust, bounded expiry)
+    # turn RSI on for this deployment. Unset means RSI is disabled — a green
+    # Docker/runner-image probe proves only that containment is *available*,
+    # never that this deployment has decided to run candidate code. The unset
+    # state has to be the refusing one, like rsi_repo_roots above.
+    rsi_activation_contract_file: str = ""
 
     # Container dispatch for HTTP-initiated RSI runs (#509). The loop runs
     # inside an ephemeral container built from Dockerfile.rsi-runner; these
