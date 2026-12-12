@@ -1,5 +1,72 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused assessment at `e0a5ff5012` — job `6456c9b8aacf457abe81d30c2ea6468b`
+
+**Disposition: BLOCKED; production certification remains unverified.** This section supersedes
+historical status wording above, not prior measurement records. Frozen scope: issue #2724 only,
+assigned worktree and branch, tested HEAD `e0a5ff5012b482124787d01bce1832f41e193be4`;
+supplied base `c1ebe17811a90545f90de14710878cd3246d88a4` resolves and is an ancestor.
+Incoming tree was clean. Existing implementation and commits were preserved.
+
+### Evidence and repair decision
+
+- Read repository instructions, frozen dispatch issue/ACs and relevant prior evidence, the supplied
+  prior result, certification ledger/script, accepted ADRs 081426-1f7c, 082826-d9f5 and
+  090726-9a4e, and proposed ADR-120826-b7f4 (not overriding accepted authority).
+- The assigned job directory has **no `check-*.log`**. Driver verification cannot be inspected.
+  The specifically cited historical `/home/dev/maistro/jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`
+  reports ``C901 `lifespan` is too complex (12 > 10)`` at
+  `packages/hive-conductor/backend/main.py:213`; fresh repository Ruff passes, so that failure
+  is not reproduced at this head. No guessed scanner repair is warranted.
+- Inspected reachable startup composition (`maistro_server/main.py:722,862,873`), the external
+  router's verified-binding/assurance enforcement (`api/interactions.py:152`), and canonical
+  forwarding (`maistro/interactions/canonical_settlement.py:130`). The gateway forwards to
+  `settle_interaction`, not a new execution authority. OIDC authentication does not establish
+  exact-payload signing. Pool reconstruction does not establish a real process restart.
+- Unlike prior repeated broad rounds, this round deliberately validates only the debt gate,
+  certification harness, identity/canonical seams and internal HITL. Prior real-PG results are
+  historical context, **not fresh evidence for this SHA**. The local loopback RSA/JWKS issuer
+  is not deployed Entra/Google whole-path UAT.
+
+### Fresh executed validation
+
+All commands use `uv run`; pytest uses `-x -q`. Exit codes were captured without pipelines.
+
+| Command / paths | Outcome |
+| --- | --- |
+| `ruff check .`; `ruff format --check .` | both exit 0; 8046 files formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0; 1196 reviewed identities / 1196 findings; unclassified 0 |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0; ADMISSIBLE, 9/9 surfaces, certified=False |
+| Same script, CI-exact no-arg invocation | exit 0; preflight only, not certification |
+| Same script, `--gate` | **exit 1**, expected fail-closed; ADMISSIBLE is not CERTIFIED |
+| `pytest packages/maistro-core/tests/interactions/{test_oidc_principal_verifier,test_external_canonical_settlement_2724,test_principal_seam_2724}.py` (three explicit paths) | 50 passed |
+| `pytest packages/maistro-server/tests/api/{test_external_oidc_door_2724,test_interaction_invite_store_composition}.py` (two explicit paths) | 12 passed, 1 skipped (PG leg not configured) |
+| `pytest packages/hive-conductor/backend/tests -k hitl` | 90 passed, 5358 deselected |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py` | 188 passed, 1 xfailed (in-memory reconstruction boundary, not certification) |
+| `python scripts/check-suite-inventory.py` | exit 0; 21 suites, 41339 unique identities, zero duplicate evidence |
+
+### AC-by-AC disposition
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Vector harness and principal/canonical contracts pass; **UNVERIFIED** complete production lifecycle, real-PG execution this round, independent durable branch continuation and actual process restart. Reference-store harness cannot certify them. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious input, cancellation | Vectors and OIDC/route contracts pass; **UNVERIFIED** deployed provider/email/UI flow, required exact-payload signing and real-PG cancellation this round. |
+| AC3: internal HITL regression | 90 tests pass locally at the tested SHA; hosted result remains **UNVERIFIED**. |
+| AC4: exact SHA plus CI/UAT | Exact tested SHA and local evidence above; exact-SHA hosted CI and deployed whole-path UAT **UNVERIFIED**. Local gate success cannot substitute for either. |
+| DOD: merged certified production path, canonical authority | Canonical forwarding inspected, 9/9 preflight surfaces; merged certified whole path **UNVERIFIED**, no integration approval. |
+
+No product/test/quality-ledger/grant changes: exact-debt scan supplies no unbanked identity,
+and no tests changed, so no inventory delta is needed. Ledger remains `exit_ready:false`,
+`candidate_sha:null`, `claims:{}`. Authorized release operator action is still required: publish
+and pin a candidate, obtain hosted CI at that SHA, execute deployed Entra AND Google whole-path
+UAT including delivered email, scoped UI, required signing, real process restart and negative
+security probes, then repair concrete failures and record admissible evidence. This lane may
+neither push nor fabricate those artifacts. Resume only with new artifacts or concrete failures,
+not an unchanged local-only certification round.
+
+Progress: checked=1, done=1 focused assessment, skipped=0 issues, errors=0 unexpected validation
+failures; certification BLOCKED. Only this evidence history and `ATTEMPT-RETRO.md` changed.
+
 ## Focused revalidation at exact head `3fc8146f91` — job `d04b065a00d4444bba474b24506b3286`
 
 **Disposition: BLOCKED on AC4 production certification evidence; no reproduced local defect.**
