@@ -91,8 +91,9 @@ def test_ensure_env_loaded_rewrites_after_dotenv_outside_pytest(
     monkeypatch.setattr(rc, "_env_loaded", False)
     monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
     monkeypatch.setattr(
-        "maistro_bootstrap.repo_root.find_maistro_engine_root",
-        lambda: tmp_path,
+        rc,
+        "_find_maistro_engine_root",
+        lambda start=None: tmp_path,
     )
     rc._ensure_env_loaded()
     assert os.environ.get("LITELLM_URL") == "http://127.0.0.1:4000"
