@@ -107,9 +107,44 @@ def test_probes_auth_and_reads_served_while_dormant(
     monkeypatch.delenv("TURING_COGNITION_ENABLED", raising=False)
 
     assert client.get("/health").status_code == 200
+    # /health/ready is served while dormant — it is not a dormancy-gated
+    # route. Its 200/503 is decided solely by the readiness predicate
+    # (whether a governed Turing service identity is usable), so pin the
+    # predicate's input through its own seam — app.state.
+    # turing_service_registry, exactly what ready() reads — instead of
+    # trusting whatever registry state earlier tests or the host
+    # environment left behind. A real registry built through the real
+    # config scopes serves 200; a degenerate one answers 503 with the
+    # readiness payload, never the dormancy refusal.
+    from maistro.auth import ServiceKeyRegistry
+
+    from ..config import TURING_SERVICE_NAME, canonical_turing_scopes
+    from ..main import app
+
+    governed = ServiceKeyRegistry()
+    governed.load_dict(
+        {
+            TURING_SERVICE_NAME: {
+                "key": "deterministic-readiness-key",
+                "scopes": sorted(s.value for s in canonical_turing_scopes()),
+            }
+        }
+    )
+    monkeypatch.setattr(app.state, "turing_service_registry", governed)
     ready = client.get("/health/ready")
     assert ready.status_code == 200
-    assert ready.json()["status"] == "ok"
+    ready_body = ready.json()
+    assert ready_body["status"] == "ok"
+    assert ready_body["service_identity"] == TURING_SERVICE_NAME
+
+    monkeypatch.setattr(app.state, "turing_service_registry", ServiceKeyRegistry())
+    unready = client.get("/health/ready")
+    assert unready.status_code == 503
+    unready_body = unready.json()
+    assert unready_body["status"] == "unavailable"
+    assert "not configured" in unready_body["reason"]
+    assert "dormant" not in unready.text.lower()
+    assert "#54" not in unready.text
 
     whoami = authed_client.get("/v1/auth/whoami")
     assert whoami.status_code == 200

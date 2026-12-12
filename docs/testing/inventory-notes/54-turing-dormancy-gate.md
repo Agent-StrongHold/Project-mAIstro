@@ -50,16 +50,35 @@ the routes inventoried above.
 - New regressions in `backend/tests/test_dormancy_gate.py` (+8): dormant refusal
   for chat (proving no provider call, no canonical Run admitted, no Workspace
   materialized), for feed publish, and for admin self-model mutation; probes /
-  auth / reads served while dormant; enabled posture unchanged (chat round-trip
+  auth / reads served while dormant — with `/health/ready`'s readiness predicate
+  pinned through its own seam (`app.state.turing_service_registry`, exactly what
+  `ready()` reads) so the 200/503 outcome is deterministic in every environment;
+  enabled posture unchanged (chat round-trip
   with a COMPLETED canonical Run, publish 201, mood PATCH 200); fail-closed on
   non-affirmative flag values; config default-off.
 - Before the fix: `5 failed, 3 passed in 2.81s` (the gate tests red against the
   ungated seam). After: `8 passed in 1.71s`.
-- Full package suite: `410 passed, 1 warning in 8.05s`
+- Full package suite: `410 passed, 1 warning in 8.55s`
   (`packages/maistro-turing/backend/tests` + `packages/maistro-turing/tests`),
   with the suite conftest opting in to the enabled posture the way a governed
   deployment would — the ruling's disabled default is asserted, not assumed.
 - Lint: `ruff check` and `ruff format --check` clean on all changed files.
+
+## CI repair (2026-12-12, same branch)
+
+The first CI round failed the `CI/test` job and both `quality` coverage jobs
+at one assertion: `test_probes_auth_and_reads_served_while_dormant` asserted a
+bare 200 from `GET /health/ready`. That route is not dormancy-gated; its 503
+is the readiness predicate (a governed service identity), whose ambient state
+differs between the local harness and CI — an environment-dependent
+  assertion. The repair keeps the gate fully real and pins the predicate's
+input through its own seam (a registry built from the real
+`canonical_turing_scopes()`, plus the degenerate-registry branch asserting the
+503 carries the readiness payload and never the dormancy detail). No product
+code changed; the coverage jobs' pytest step had died at this same test before
+their stamp/upload steps ever ran, so the missing `.coverage` upload was this
+same root cause, not the stamp (which writes `evidence.json` beside, never
+consuming, `.coverage`).
 
 ## Standing clauses honored
 
