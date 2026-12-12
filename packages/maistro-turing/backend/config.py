@@ -87,6 +87,25 @@ def turing_service_key() -> str:
     return key
 
 
+def cognition_enabled() -> bool:
+    """Whether the Turing cognitive surface may serve requests at all (#54).
+
+    Owner ruling of 2026-12-01 on #54 (full dormancy, Option B): the Turing
+    chat/execution surface is disabled until the M5 future-cognitive-runtime
+    ADR is accepted, and the disable is enforced at the route seam — not by
+    omitting the deployment or hiding the frontend. Dormancy is therefore the
+    default: only an explicit affirmative TURING_COGNITION_ENABLED (``1`` or
+    ``true``) admits requests to the gated routes. Unset, empty, ``0``, or any
+    unrecognized value stays dormant — fail-closed, like every other Turing
+    posture knob.
+
+    The variable is an operator declaration, not consent: M1 convergence work
+    grants no activation authority, and setting it presumes the M5 ADR
+    governance (#27/#858/#859) has actually been accepted.
+    """
+    return os.environ.get("TURING_COGNITION_ENABLED", "").strip() in {"1", "true", "TRUE"}
+
+
 def replica_count() -> int:
     """How many Turing replicas the deployment declares. One by default.
 
