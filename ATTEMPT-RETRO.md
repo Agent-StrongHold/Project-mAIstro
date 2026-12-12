@@ -1,54 +1,26 @@
-# ATTEMPT-RETRO — epic #552 CI-repair lane (slice `rsi-activation-contract`, L552)
+# ATTEMPT-RETRO — L2810 (issue #2810, latching hands-free native audio)
 
 ## What I tried
-- Completed the preserved in-progress merge of `7375160644` (only conflict:
-  `ATTEMPT-RETRO.md` vs lane L878; resolved in place, commit `c33677b1fc`) and
-  merged `origin/develop` (`e8bc35e646`, commit `982a911683`), resolving the
-  same root `ATTEMPT-RETRO.md` conflict without any destructive git commands.
-- Inspected the job's 7 deterministic check logs (all green) and read the exact
-  failing CodeQL check-run (`150329571399`) annotation:
-  `packages/hive-conductor/backend/routes/rsi.py:85` — `py/stack-trace-exposure`
-  ("Information exposure through an exception").
-- Traced the dataflow: `services/rsi_activation.py::activation_report()` returned
-  `str(refused).split(" — ")[0]`, flowing exception text (including host file
-  paths from `_read_contract_file()`'s `OSError`) into `services/rsi.py::status()`
-  and `GET /v1/rsi/status` (`routes/rsi.py:85`).
-- Added regression test `test_status_reason_never_exposes_exception_paths_or_recorded_values`
-  in `packages/hive-conductor/backend/tests/test_rsi_activation_contract.py` and
-  proved it failed on the unfixed code (leaked `OSError` path verbatim).
-- Fixed `services/rsi_activation.py::activation_report()` to log the refusal at
-  debug level and return kind-only fixed text
-  (`f"{type(refused).__name__}: RSI is not activated; see server logs"`), matching
-  `routes/rsi.py` and `services/engine.py`.
-- Updated `docs/testing/inventory-notes/552-rsi-activation-contract.md` (+28 -> +29
-  for `packages/hive-conductor/backend/tests`, total 48 added node IDs).
+- Implemented the live-voice mode end to end on head `c1ebe17811` (develop):
+  - Backend authority: `packages/hive-conductor/backend/services/voice_live.py`, `routes/voice_live.py`, settings in `config.py`, router wired in `main.py`. Consent gate → provider-issued scoped/expiring ephemeral credentials (hashed at rest) → lifecycle events → bounded telemetry ledger + `GET /v1/voice/live/report`.
+  - Frontend control plate: `frontend/src/lib/voiceLive.ts`, `lib/voiceLiveTransport.ts` (native-duplex WS transport, PCM16/24k, server-VAD barge-in), `components/VoiceLiveControls.tsx`, integrated into `pages/Chat.tsx` (composer bar + exactly-once `onDone` Run linkage in `sendMessage`), styles in `index.css`.
+  - Tests: `backend/tests/test_voice_live_sessions.py` (34), `tests/e2e/voice-live-control.spec.ts` (4) + local `voice-live.config.ts` lane.
+  - AC4 record: `docs/adr/ADR-121226-9f2e-voice-live-native-audio-composer-mode.md` (Proposed) + ADR-INDEX row; inventory note `docs/testing/inventory-notes/2810-voice-live-native-audio.md` (+34, measured via `check-suite-inventory.py --suite ... --update`); e2e README row.
 
 ## What worked
-- `git merge-base --is-ancestor origin/develop HEAD` confirmed `e8bc35e646` is
-  an ancestor (PR #2804's dirty merge conflict on `ATTEMPT-RETRO.md` resolved).
-- Regression test failed against unfixed code with verbatim path leak
-  (`.../secret-dir/rsi-contract.json`), then passed after fix (29/29 passed,
-  99% coverage on `rsi_activation.py`, 100% on edited lines).
-- Full validation passed: `ruff check .` (clean), `ruff format --check .` (7944
-  files), maistro-rsi tests (101 passed), Conductor RSI/auth/public-failure tests
-  (174 passed), `check-suite-inventory.py` (Conductor 5448 ok, maistro-rsi 1906
-  ok), `check-vulture-baseline.py` CI-exact (1196 -> 1196, no ledger edit needed),
-  `check-radon-baseline.py` (124 -> 124), `check-promotion-surface.py` (ok),
-  `check-reachability.py` (1613/75), `check-public-routes.py` (11/11),
-  `check-route-permissions.py` (43/0), `check-doc-links.py` (3986 files, 0
-  broken), `check-backlog-consistency.py` (167 items ok), `check-merge-markers.py`
-  (clean), `mypy` on `rsi_activation.py` (0 issues).
+- `uv run pytest packages/hive-conductor/backend/tests -q` → **5362 passed, 120 skipped** (7:33) — no regressions from main/config wiring.
+- `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py -q` → 34 passed.
+- Playwright: `npx playwright test --config voice-live.config.ts` (Vite dev on :8109 proxying to the running compose backend) → **4 passed** (unavailable-409 plate, consent gate, latch/partial-never-sent/canonical-Run-turn_committed/barge-in/end-release, mute/resume/rapid-toggle release).
+- Gates with CI arguments: `ruff check .` + `ruff format --check .` clean; `check-suite-inventory.py --suite packages/hive-conductor/backend/tests` ok; `check-adr-index.py` ok (after `--add-missing`); `check-contract-markers.py` ok (after adding `pytest.mark.contract("behavioral")` to the new test module); `check-frontend-api-routes.py`, `check-public-routes.py`, `check-route-permissions.py`, `check-permission-matrix`, `check-test-duplicates.py`, `check-backlog-consistency.py`, `check-adr-status-language.py` all ok; `npm run build` + `npm run lint` (typed-client ratchet baseline clean) + keyboard check pass.
 
 ## What didn't
-- `scripts/check-enumerations.py` and `scripts/check-reachability-baseline.py`
-  do not exist under those names; ran `scripts/check-reachability.py` and
-  `scripts/check-merge-markers.py` instead.
-- Running `mypy packages/maistro-rsi/src` surfaced 18 pre-existing `no-any-return`
-  errors outside this slice's files (that package is not in AGENTS.md's mypy
-  target list); `mypy` on `rsi_activation.py` passed cleanly.
+- `check-suite-inventory.py --update` (unscoped) fails locally: "One or more suites failed to collect. That is a broken suite, not inventory drift" — the known ~34 collection errors without services; scoped `--suite` works.
+- First ADR draft failed registry validation: `layer: Input should be 'Foundation', …` — `layer: Product` is not an enum member; changed to `UserClient`.
+- Two e2e assertion bugs were mine (read `body.run_id`/`body.latency_ms` instead of `body.payload.…`), and a `dblclick` assertion raced the consent dialog's inert backdrop (second click closed it); restructured to deterministic steps.
+- The dispatched control token cannot open a token-only path: `AuthMiddleware` owns authentication (Bare Bearer is parsed as a session id), so the token is proof-of-possession on session-scoped routes — documented, tested, not a second authorization path.
 
 ## What might work next
-- Re-run GitHub CodeQL on the pushed head to verify check-run `CodeQL` clears
-  with 0 alerts (PR #2804 had 84/85 green checks before this fix).
-- Proceed with epic #552 slice 2 (`rsi-canonical-containment`) once slice 1
-  merges.
+- Owner walkthrough for AC1/AC2/AC3 with a real registered provider (`VOICE_LIVE_PROVIDER=openai-realtime` + base URL/model/key): two hands-free turns, barge-in, text↔voice switch, explicit end; collect paired device/browser scenario reports from `/v1/voice/live/report`.
+- Real-browser audio-privacy verification after mute/end (WebRTC inspector / provider-side silence) to complete AC3 evidence.
+- Owner ratification of ADR-121226-9f2e before any default-availability flip (the mode ships disabled: `voice_live_provider` unset).
+- If a second execution authority is ever proposed for live audio, reject it: turns already join the canonical chat Run path.
