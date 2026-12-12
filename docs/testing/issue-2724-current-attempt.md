@@ -1,5 +1,70 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Bounded repair assessment at `3aef8546c682` — job `ecdcc2243b9c47f68e7c487e08b0c05e`
+
+**Disposition: BLOCKED on certification evidence; no reproduced local defect.**
+Frozen scope: #2724 only, assigned worktree, tested starting SHA
+`3aef8546c6823e64cf0d5c487a3d14659d82e245`, supplied base
+`c1ebe17811a90545f90de14710878cd3246d88a4`. Initial tree clean; prior
+implementation and commits preserved. No remote mutations or fetches.
+Only this evidence document and `ATTEMPT-RETRO.md` changed. No tests added,
+so no inventory delta is needed; no quality ledger or certification claim edits.
+
+### Evidence-driven decision
+
+- The job directory contains no driver `check-*.log`. Supplied prior result
+  records `checks: []` and BLOCKED, not a new implementation failure.
+- Read the historical failed command log at
+  `/home/dev/maistro/jobs/a4641f06211b470f9a4c360004bd6e03/check-1.log`:
+  `C901 lifespan is too complex (12 > 10)` at Hive backend `main.py:213`.
+  Fresh whole-tree ruff passes; this failure does not reproduce.
+- CI-exact vulture reports 1196 reviewed identities = 1196 findings,
+  unclassified 0. No dead-code removal or ledger amendment is justified.
+- Read accepted runtime, canonical-store and Hybrid ADRs plus proposed
+  ADR-120826-b7f4. Startup composes the PG invite store and OIDC verifier;
+  `ExternalCanonicalSettlement.continue_settlement` forwards through
+  `settle_interaction`, preserving canonical execution authority. OIDC
+  authentication/step-up is not exact-payload signing under the Hybrid ADR.
+- Scope clarification: the issue and certification helper explicitly allow
+  provider test environments; live-provider UAT is not the only permitted
+  evidence class. Existing loopback OIDC tests alone do not prove delivered
+  email, scoped UI and policy-required exact-payload signing as a whole path.
+
+### Fresh executed validation (all `uv run`)
+
+Raw commands/output/exits: assigned job directory, `worker-*.log` (worker
+validation, not missing driver logs).
+
+| Command | Outcome |
+| --- | --- |
+| `ruff check .` | exit 0, all checks passed |
+| `ruff format --check .` | exit 0, 8048 files formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0, 1196 = 1196, unclassified 0 |
+| `python scripts/check-suite-inventory.py` | exit 0, 21 suites match; 41340 unique identities, no duplicate evidence |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -x -q` | 50 passed |
+| `pytest packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py -x -q` | 39 passed |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | 188 passed, 1 xfailed (reference reconstruction, not certification evidence) |
+| `pytest packages/hive-conductor/backend/tests -k hitl -x -q` | 90 passed, 5358 deselected |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0, ADMISSIBLE, 9/9 surfaces, certified=False |
+| Same script `--gate` | exit 1, fail-closed: ADMISSIBLE, certified=False |
+
+### Acceptance disposition at the tested SHA
+
+| Criterion | Executed evidence and unverified remainder |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Reference-router vectors and canonical/principal tests pass. Real-PG independent progress, replica races and process restart **not re-executed this round; UNVERIFIED here**. Deployed whole path **UNVERIFIED**. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Negative vectors and OIDC/canonical refusal tests pass; provider/UI/policy-required exact-payload signing whole path **UNVERIFIED**. |
+| AC3: internal HITL | 90 passing HITL tests; exact-SHA hosted CI **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT | Tested SHA recorded above; exact-SHA hosted CI and whole-path UAT **UNVERIFIED**. Strict gate exits 1; ledger remains `exit_ready:false`, `candidate_sha:null`, `claims:{}`. |
+| DOD: merged production path, canonical authority, no scope expansion | 9/9 preflight and inspected canonical forwarding; no execution changes. Merged certified whole path **UNVERIFIED**. |
+
+Next: authorized release owner must supply exact-candidate CI and whole-path
+Entra/Google UAT evidence (provider test environments permitted), including
+email delivery, scoped UI, required signing and real-PG continuation. Verify
+claims with the existing gate; do not substitute another unchanged local rerun.
+Progress: checked=1, done=1 bounded assessment, skipped=0 issues,
+errors=0 unexpected validation failures. Certification remains BLOCKED.
+
 ## Focused validation at `6ac56ee091` — job `d6ac938418d84d4aa343908ac9f70c26`
 
 **Disposition: BLOCKED on unverified release evidence; no reproduced code defect.**
