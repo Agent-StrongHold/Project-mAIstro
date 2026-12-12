@@ -1,5 +1,95 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Exact-debt repair assessment — job `fe24162875b242f9872ad2819be34f27`
+
+**Disposition: BLOCKED on production certification evidence, not a reproduced
+local gate defect.** Frozen scope is issue #2724 only, starting/tested SHA
+`ea95c8c07aa9e4c6511829ce9659ecac86f2fc01`, supplied develop base
+`e8bc35e646792a9c08fab26174e183dde726ad2d`. Initial tree was clean; existing
+implementation and earlier commits were preserved. The base is already an
+ancestor (`git merge-base --is-ancestor` exit 0); no sync or remote mutation.
+Assumption: writer role, as assigned. No product, test, ledger or grant edits
+are justified by this round's observed results.
+
+### Supplied evidence and architecture
+
+- Current supplied job has **no `check-*.log` files**; driver evidence is missing,
+  not passing. Historical cited job `a4641f06211b470f9a4c360004bd6e03/check-1.log`
+  actually says `C901 lifespan is too complex (12 > 10)` at
+  `packages/hive-conductor/backend/main.py:213`. Fresh full-tree ruff below does
+  not reproduce it.
+- The frozen dispatch records #2751 draft/open/unmerged at
+  `fc8b692a57433c34296d4b37be81f0875d85a360`, **not** the tested SHA. This is not
+  candidate CI or evidence of a merged certified path. No GitHub state changed.
+- Read Accepted ADR-081226-9944 (canonical hierarchy), ADR-082826-b601 (canonical
+  consumer), ADR-083026-6c72 (serialized HITL/deadline); ADR-120826-b7f4 is
+  **Proposed**, not overriding authority. The shipped adapter still calls
+  `settle_interaction` (`canonical_settlement.py:121`); no new execution or
+  authorization authority was introduced. Server lifespan composes the durable
+  gateway and configured verifier (`main.py:857-868`).
+- Read the actual OIDC door tests: real JWKS/crypto and PG continuation are
+  meaningful local evidence, but the app is mounted through ASGI with a local
+  issuer. Pool reconstruction is not process restart; the generic issuer is
+  not an Entra AND Google email/browser/signing certification.
+
+### Fresh executed validation at the exact starting SHA
+
+Worker logs (not driver evidence):
+`/home/dev/maistro/jobs/fe24162875b242f9872ad2819be34f27/worker-*.log`.
+
+- `uv run ruff check .`: exit 0. `uv run ruff format --check .`: exit 0,
+  8035 files formatted.
+- `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  exit 0, **1196 reviewed identities = 1196 findings, unclassified=0**;
+  log `/tmp/2724-fe241628-vulture.log`. No unbanked identity exists to repair or
+  retain via a ledger amendment. Do not manufacture scanner debt.
+- `uv run python scripts/check-suite-inventory.py`: exit 0, **21/21** suites
+  match. No test additions/changes, so no inventory delta note is necessary.
+- `uv run python scripts/check-external-interaction-certification.py --require-admissible`:
+  exit 0, **ADMISSIBLE, landed=9/9**. Same command with `--gate`: **exit 1**, not
+  certified. This is a preflight, not production certification; ledger preserved
+  with `exit_ready: false`, `candidate_sha: null`, `claims: {}`.
+- `uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q`:
+  **188 passed, 1 xfailed**. The strict xfail constructs the in-memory reference
+  store (`test_external_interaction_production_vectors_2724.py:895-954`);
+  neither it nor the passing vector pack proves a deployed process restart.
+- Isolated `pgvector/pgvector:pg18` container `maistro-2724-fe241628-pg`, scratch
+  DB `cert2724`. First `uv run alembic upgrade head` failed with
+  `server closed the connection unexpectedly`: Unix-socket readiness observed
+  the image's temporary bootstrap server before TCP startup (confirmed by
+  Docker logs). Reused the same retained container, required host TCP `SELECT 1`,
+  then migration **passed, empty DB -> 077**. No product change for a setup race.
+- With `MAISTRO_TEST_PG_DSN`, `MAISTRO_TEST_DATABASE_URL` and
+  `MAISTRO_REQUIRE_PG_LEGS=1`, all following PG legs ran with **0 skipped**:
+  - `uv run pytest packages/maistro-core/tests/interactions/test_pg_invite_store.py packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py -x -q`:
+    **31 passed**.
+  - `uv run pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q`:
+    **15 passed**.
+  Container stopped with data retained; shared services untouched.
+- `uv run pytest packages/hive-conductor/backend/tests/test_hitl_timeout_cancel.py packages/hive-conductor/backend/tests/test_hitl_authorization_service.py packages/hive-conductor/backend/tests/test_hitl_door.py packages/hive-conductor/backend/tests/test_hitl_durable_approval.py packages/hive-conductor/backend/tests/test_interaction_invitation_lifecycle.py -x -q`:
+  **107 passed**.
+
+### Acceptance and owner handoff
+
+| Criterion | Fresh evidence | Not proven by this round |
+| --- | --- | --- |
+| AC1 | 31 real-PG tests cover persisted invites, single-use/cross-replica races and independent multi-hop progress; 15 server tests cover OIDC/HTTP continuation; passing vectors cover no-account/replay/revoked/forwarded refusal. | Whole deployed invitation lifecycle and actual process restart **UNVERIFIED**. |
+| AC2 | Shipped-router OIDC wrong-subject/weak-factor/tamper refusals and PG cancellation; vectors cover cross-tenant/payload-change/scanner/malicious-input negatives. | Deployed Entra AND Google, scoped UI, policy-required exact-payload signing as one path **UNVERIFIED**. |
+| AC3 | **107 passed** internal HITL/invitation anchors, plus external-door isolation vector. | Proven locally, not candidate hosted CI. |
+| AC4 | Exact tested SHA and commands published above. | Hosted CI and deployed/provider UAT at that SHA **UNVERIFIED**; supplied PR head differs. |
+| DOD | Existing canonical continuation exercised on real PG; no authority changes. | Merged certified whole-path production lifecycle **UNVERIFIED**. |
+
+An authorized owner must pin a candidate, obtain hosted CI at that exact SHA,
+and supply whole-path evidence for delivered email, both identity providers,
+scoped UI, required signing, real process restart/replay/race/revocation,
+cancellation and canonical Run continuation. Repair failures exposed by that
+evidence; preserve fail-closed claims until then. Another unchanged local-only
+round cannot discharge these obligations.
+
+Progress: checked=1, done=1 focused assessment, skipped=0 issues, errors=0
+unresolved validation defects (one recovered PG setup race); next=owner-side
+exact-SHA CI/UAT evidence. This assessment is a handoff, not integration approval.
+
 ## Develop-sync + focused validation round — job `7be6863383674f429fa51d29951cb4f0`
 
 Frozen scope: #2724 at exact starting head `47e4b32cd7adb0fe0c05a6171c7ccc680ab18952`,
