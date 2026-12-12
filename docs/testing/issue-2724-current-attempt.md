@@ -1,5 +1,67 @@
 # Issue #2724 — CI-repair: coverage-postgres producer wired for the interactions store; certification still unmet on the OIDC producer consumer and hosted CI/UAT evidence
 
+## Focused assessment at `9ab1da272e` — job `2aa23b69e0d446fdaeb74ac92c35cca8`
+
+**Disposition: BLOCKED on release evidence (unchanged); every locally executable gate re-executed green at the tested HEAD.**
+Frozen item: #2724 only, assigned branch/worktree, tested starting HEAD
+`9ab1da272e83fcca0176aa804a223c03020ef860` (= prior round's end head, exact match);
+supplied base `c1ebe17811a90545f90de14710878cd3246d88a4` resolves and is an ancestor
+(fresh `git fetch origin`; `origin/develop` still points at it — no drift). Incoming tree
+clean; all prior commits preserved. Prior verification claims were NOT assumed true:
+every gate below was re-executed this round. This section supersedes historical status
+wording, not measurements.
+
+### Evidence and repair decision
+
+- Assigned job directory `/home/dev/maistro/jobs/2aa23b69e0d446fdaeb74ac92c35cca8`
+  contains **no `check-*.log`** (11th consecutive round): driver verification remains
+  **UNVERIFIED**. The prior result artifact (`jobs/ade7d5f5…/result.json`) records
+  verdict BLOCKED at end head `9ab1da272e` — no new evidence was supplied.
+- CI-exact vulture scan reports no unbanked identities (1196 reviewed = 1196 findings,
+  unclassified 0): no dead-code fix or ledger amendment warranted. No product code,
+  tests, grants or quality ledgers changed; no tests added, so the suite inventory is
+  unchanged and no inventory delta is required.
+
+### Fresh executed validation (all `uv run`; PG container `maistro-2724-fe241628-pg`
+restarted, observed port 55559, DSN `postgresql://postgres:…@127.0.0.1:55559/cert2724`,
+`MAISTRO_REQUIRE_PG_LEGS=1` + `MAISTRO_TEST_PG_DSN`/`DATABASE_URL` set; container
+stopped after validation, data preserved)
+
+| Command / explicit paths | Actual outcome |
+| --- | --- |
+| `ruff check .` | exit 0 — "All checks passed!" |
+| `ruff format --check .` | exit 0 — 8048 files already formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0 (captured without pipe) — 1196 reviewed identities → 1196 findings, candidate `9ab1da272e83` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -q` | **188 passed, 1 xfailed** in 38.2s |
+| `pytest packages/maistro-core/tests/interactions/test_pg_invite_store.py packages/maistro-core/tests/runs/test_pg_external_settlement_replicas.py packages/maistro-core/tests/runs/test_pg_external_human_branch_requirements_2724.py -q` (required-PG) | **31 passed**, zero skipped |
+| `pytest packages/maistro-server/tests/api/test_external_oidc_door_2724.py packages/maistro-server/tests/api/test_pg_external_continuation_2724.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py packages/maistro-server/tests/api/test_interactions_gateway_2719.py packages/maistro-server/tests/api/test_process_restart_2724.py -q` (required-PG) | **50 passed**, zero skipped; includes real SIGKILL → new-process restart vector |
+| `pytest packages/hive-conductor/backend/tests -k hitl -q` | **90 passed**, 5358 deselected |
+| `pytest packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_principal_seam_2724.py -q` | **50 passed** |
+| `python scripts/check-suite-inventory.py` | exit 0 — ok: 21 suite(s) match the recorded inventory; 0 duplicate evidence |
+| `python scripts/check-external-interaction-certification.py --require-admissible` | exit 0 — **ADMISSIBLE at 9ab1da272e83fcca0176aa804a223c03020ef860**, landed=9/9 missing=none, certified=False |
+| `python scripts/check-external-interaction-certification.py --gate` | **exit 1, expected fail-closed** (`scripts/check-external-interaction-certification.py:537` returns 1 unless verdict CERTIFIED); ledger remains `exit_ready:false`, `candidate_sha:null`, `claims:{}` |
+| `alembic current` | `077 (head)` |
+| `git fetch origin` + `git merge-base --is-ancestor origin/develop HEAD` | no drift |
+
+### Acceptance disposition
+
+| Criterion | Executed evidence and remaining limit |
+| --- | --- |
+| AC1: no account, independent progress, restart/replay/race, revoked/forwarded links | Required-PG core/server packs (31+50, zero skipped) and the 188-vector pack pass at this SHA, including shipped HTTP view → SIGKILL → new process settlement 201 → replay 404 → canonical recovery. **UNVERIFIED:** deployed email/provider/UI whole path beyond the provider test environment. |
+| AC2: cross-tenant, weak factor, payload change, wrong identity, scanner GET, malicious inputs, cancellation | Covered by the passing vectors + OIDC/principal/canonical seam packs. Loopback RSA/JWKS issuer is a provider test environment with Entra/Google issuer presets, not deployed Entra AND Google; scoped UI and policy-required exact-payload signing remain **UNVERIFIED**. |
+| AC3: preserve internal HITL | **90 internal HITL tests passed** this round; exact-SHA hosted CI result **UNVERIFIED**. |
+| AC4: exact SHA and CI/UAT evidence | Exact tested SHA `9ab1da272e83fcca0176aa804a223c03020ef860` recorded in this tree (ledger + this doc). Hosted CI at that SHA and deployed Entra/Google whole-path UAT **UNVERIFIED** — publishing requires push/hosted CI, prohibited for in-lane workers; no deployed provider test bed supplied. |
+| DOD: merged production path, canonical authority, no M1 expansion | Preflight 9/9 landed, canonical seam inspected in prior rounds, gate fail-closed, no authority changes. Merged certified whole path **UNVERIFIED** pending release evidence. |
+
+Authorized release operator action is required: publish/pin candidate SHA
+`9ab1da272e83fcca0176aa804a223c03020ef860`, obtain hosted CI at that exact SHA, and
+execute deployed Entra AND Google UAT (delivered email, scoped UI, exact-payload
+signing, restart, revocation/forwarding), then flip `exit_ready` per the gate contract.
+Supply artifacts or a concrete new failure before another repair round. Another
+unchanged local validation cannot satisfy AC4.
+Progress: checked=1, done=1 focused re-validation, skipped=0 issues, errors=0 unexpected
+failures; certification BLOCKED.
+
 ## Focused assessment at `e7678d93fc` — job `ade7d5f533184f368994bd44d552a61e`
 
 **Disposition: BLOCKED on release evidence; no reproduced implementation or exact-debt defect.**

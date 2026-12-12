@@ -1,26 +1,21 @@
+# Attempt retro — L2724 round at `9ab1da272e` (job 2aa23b69e0d446fdaeb74ac92c35cca8)
+
 ## What I tried
-- Frozen item: #2724 only, assigned worktree/branch, starting/tested HEAD e7678d93fc1836d85dbbc8696501601b3453dfc3; supplied base c1ebe17811a90545f90de14710878cd3246d88a4 resolves and is an ancestor.
-- Ran git log --oneline -20, git diff --stat and git status --short first: clean incoming tree; preserved every prior commit, including the real-process restart test.
-- Read repository instructions, frozen dispatch ACs, previous result/retrospective, certification script/ledger, accepted ADRs 081426-1f7c, 082826-d9f5, 090726-9a4e, and proposed ADR-120826-b7f4.
-- Inspected shipped startup verifier/gateway composition, route assurance checks, canonical forwarding and adjacent OIDC/restart tests. Accepted canonical/Hybrid authority overrides any reading that OIDC alone proves payload signing.
-- Changed only docs/testing/issue-2724-current-attempt.md and this retrospective; no product/test/quality/grant edits without a reproduced defect. No test additions, so no inventory delta needed.
+- Snapshot: single item — re-validate issue #2724 acceptance at HEAD `9ab1da272e83fcca0176aa804a223c03020ef860` without trusting prior claims.
+- Read job dir: **no `check-*.log`** (11th round); read prior result.json (BLOCKED, end head = my start head).
+- Extracted issue AC1-AC4/DOD from dispatch-context.json (sources[0]).
+- Re-executed full battery: `ruff check .`, `ruff format --check .`, CI-exact vulture (exit 0 captured without pipe), 188+1xf vectors, required-PG core 31 / server 50 (zero skipped, incl. SIGKILL restart), 90 HITL, 50 OIDC/seam/canonical, suite inventory, preflight `--require-admissible`, `--gate` (fail-closed), `alembic current` (077), develop-drift check.
+- Restarted retained PG container `maistro-2724-fe241628-pg` (port remapped 55558→55559); stopped after validation, data preserved.
+- Updated `docs/testing/issue-2724-current-attempt.md` with this round's evidence section; no code/test/ledger changes (vulture clean 1196=1196, inventory unchanged → no delta note needed).
 
 ## What worked
-- uv run ruff check . and uv run ruff format --check .: exit 0; 8048 files formatted.
-- CI-exact uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*': exit 0, 1196 reviewed identities = 1196 findings, unclassified 0. No ledger repair warranted.
-- Reused retained PG18 container maistro-2724-fe241628-pg on inspected port 55558; alembic current 077 (head). Stopped container afterwards, data preserved.
-- Required-PG core invite/settlement-replica/independent-branch pack: 31 passed, zero skipped. Required-PG server OIDC/continuation/composition/gateway/restart pack: 50 passed, zero skipped, including actual SIGKILL/restart and canonical recovery.
-- Certification+vectors: 188 passed, 1 xfailed; core OIDC/canonical/principal seams: 50 passed; internal HITL: 90 passed, 5358 deselected. All used uv run pytest explicit scoped paths -x -q.
-- uv run python scripts/check-suite-inventory.py: exit 0, 21 suites / 41340 unique identities, zero duplicate evidence.
-- Certification --require-admissible: exit 0, 9/9 surfaces; CI-exact default invocation exits 0 (preflight only). git diff --check exits 0. Actual command paths/results are recorded in the evidence document; fresh logs /tmp/2724-ade7-{migration,core-pg,server-pg,vectors,seams,hitl,inventory,preflight,gate,ci-gate}.log.
+- Every locally executable gate green at the tested HEAD: preflight **ADMISSIBLE at 9ab1da272e, landed=9/9**; gate exits 1 by design (`scripts/check-external-interaction-certification.py:537`, verdict != CERTIFIED, ledger `exit_ready:false`).
+- All prior measurements reproduced exactly (188+1xf, 31, 50, 90, 50, 1196=1196, 21 suites) — prior claims were true.
+- No develop drift: `origin/develop` = c1ebe17811, ancestor of HEAD.
 
 ## What didn't
-- Assigned job directory /home/dev/maistro/jobs/ade7d5f533184f368994bd44d552a61e contains no check-*.log; driver verification remains UNVERIFIED, not green.
-- Certification --gate exits 1 as designed. Exact output: "- Verdict: **ADMISSIBLE** (admissible=True, certified=False)". Ledger remains exit_ready:false, candidate_sha:null, claims:{}.
-- Exact-SHA hosted CI and deployed Entra/Google email/UI/policy-required-signing UAT are absent. A loopback provider test environment is not deployed whole-path UAT. Pushes are prohibited; no release/provider test bed was supplied.
-- Prior repeated rounds stalled on this same external evidence gap. No new local failure reproduced; another guessed code or debt edit would not repair it.
+- AC4/DOD remain **UNVERIFIED by design**: publishing exact-SHA hosted CI and deployed Entra AND Google whole-path UAT require push/hosted CI/deployment — prohibited for in-lane workers. No driver `check-*.log` again, so driver-side verification stays unavailable.
 
 ## What might work next
-- Authorized release operator: publish/pin a candidate SHA, obtain hosted CI there, execute deployed Entra AND Google whole-path UAT with delivered email, scoped UI, required exact-payload signing, process restart, revocation/forwarding and negative probes.
-- Supply those artifacts or concrete failing logs before another repair round; repair observed failures, then update admissible ledger claims and rerun --gate. Do not weaken the gate or substitute another unchanged local validation pass for AC4.
-- Recorded progress: checked=1, done=1 focused assessment, skipped=0 issues, errors=0 unexpected failures; certification BLOCKED.
+- Authorized release operator only: publish/pin candidate SHA `9ab1da272e83fcca0176aa804a223c03020ef860`, obtain hosted CI at that exact SHA, execute deployed Entra AND Google UAT (delivered email, scoped UI, exact-payload signing, restart, revocation/forwarding), then set `exit_ready` per the gate contract and re-run `scripts/check-external-interaction-certification.py --gate` (must exit 0).
+- Stop dispatching unchanged in-lane repair rounds: no in-scope defect exists; supply `check-*.log` or concrete failing evidence to change the disposition.
