@@ -1,53 +1,52 @@
 # ATTEMPT-RETRO — L2810 (issue #2810, latching hands-free native audio)
 
 ## What I tried
-- Salvaged the prior run's uncommitted work (backed up first to
-  `../incoming-2810-uncommitted.patch`): CSP `connect-src` widening for the
-  configured provider endpoint, per-issuance credential re-resolution, stale-
-  session sweep, frontend race fixes (start-epoch cancel, deferred onDone), and
-  a late-arriving canonical-voice-binding layer (`speakReply`) that landed
-  mid-session in three frontend files (treated as salvage, verified, kept).
-- Fixed the broken salvage edit: `voice_live.py` `set_api_key` had been
-  inserted into `__init__`'s tail (F821×3) and `resolve_secret` was unimported
-  (F821) — restored `__init__`, added function-level import; fixed test import
-  order; `ruff format` for `csp_policy.py`; a11y floor fix `index.css` 11px→
-  `var(--text-floor)`; committed regenerated `types.gen.ts` (OpenAPI gate).
-- Added 4 regression tests (2 voice-live: stale-sweep-after-reload with fake
-  clock, credential rotation/removal without restart; 2 CSP: configured origin
-  in `connect-src`, unconfigured admits nothing) — each shown FAILING against
-  pre-fix code, then passing. Recorded delta in
-  `docs/testing/inventory-notes/2810-live-voice-repair-delta.md` (+4).
-- Ran the full compose e2e suite locally (project `hive-2810-e2e`, port
-  override via /tmp override file because host 8101 is taken): first run
-  failed the voice spec with `navigator.mediaDevices` undefined.
+- Resolved the preserved develop-sync conflict per the lane brief: the mid-merge
+  state had origin/develop (b51b303cfa) staged with one unmerged path,
+  `ATTEMPT-RETRO.md` (per-lane scratch file; kept the L2810 lane side). Merge
+  commit `e454a5a08b`. Verified via `git diff --name-only <merge-base c1ebe178>..`
+  that `ATTEMPT-RETRO.md` was the ONLY genuinely overlapping file — develop
+  brought RSI containment/turing dormancy/sandbox detect; the voice lane files
+  were untouched, so both sides are fully preserved.
+- Re-ran the verifier's battery myself at the merged head (did not trust the
+  logs): `uv sync --locked --extra dev`; `ruff check .` + `ruff format --check .`
+  clean; 147 tests in the five voice/CSP/gate files passed; suite inventory
+  `--suite packages/hive-conductor/backend/tests` ok (5519 identities —
+  develop's baseline already covers its own additions; no note update needed);
+  contract markers + ADR index + merge markers + doc links + backlog OK.
+- Ran the CI-exact vulture gate
+  `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`:
+  rc=0, 1196 reviewed == 1196 findings, unclassified 0 — the conditional ledger
+  repair is NOT needed; no `quality/*.json` edit made.
+- Ran the full AGENTS.md mypy target (7 packages, 1035 files): Success —
+  confirms the earlier import-not-found was only my reduced-invocation artifact.
+- Rebuilt the compose harness images at the merged head (cached build, rc=0),
+  started `hive` (healthy), ran the 4 voice-live Playwright specs through the
+  real image: **4 passed, exit 0** (`/tmp/2810-merge-voice-e2e.log`); tore down.
 
 ## What worked
-- Backend: `pytest packages/hive-conductor/backend/tests` 5366 passed/120
-  skipped; `ruff check .` + `ruff format --check .` clean; vulture gate at CI
-  exact argv rc=0 (1196==1196 scan-exact, no amendment needed); suite
-  inventory ok (21 suites, scoped +4 delta recorded); contract markers OK.
-- Frontend: a11y floors, lint+keyboard, tsc+vite build all green; OpenAPI
-  types diff clean after committing regeneration.
-- E2e compose: **270 passed, exit 0** after fixes (1 flaky dag-builder spec
-  passed on retry, environmental). All 4 voice-live specs pass in 0.7–1.4s.
+- The merge was semantically trivial: `comm -12` of both sides' changed files
+  vs merge-base showed exactly one common file. No silent auto-merge risk.
+- All executable AC evidence re-proven first-hand at `e454a5a08b`: 30 backend
+  session-authority tests (consent, latching, stale sweep, credential rotation
+  without restart, expiry 410, cross-user/Workspace 404, Project de-scope,
+  report distributions/failures-not-averages) + 4 browser specs (consent gate,
+  latch/partial-never-sent/canonical Run/second-activation-ends, mute/rapid
+  toggles, unregistered-provider-no-fallback).
+- ADR-121226-9f2e honestly marks AC1/AC2/AC3 owner halves and AC4 ratification
+  as outstanding; mode ships disabled (`voice_live_provider: str | None = None`,
+  config.py:373) per rollback contract.
 
 ## What didn't
-- The voice spec could never pass in the compose lane as written: the harness
-  serves the SPA on `http://hive:8101` (insecure origin) where
-  `getUserMedia`/AudioWorklet don't exist, and Chromium (verified) ignores
-  `--unsafely-treat-insecure-origin-as-secure`. Trace debugging revealed a
-  second latent bug: my first shim missed `AudioContext.close()`, so
-  `release()` threw `this.captureCtx?.close is not a function` and End was
-  swallowed. The spec's mock also predated the canonical-voice contract
-  (provider-native reply audio is now cancelled; only self-initiated
-  `response.created` unlocks audio).
+- Nothing new failed this round. Standing external residuals (no code path can
+  produce them from this seat): real registered-provider walkthrough for AC1
+  (mic + `VOICE_LIVE_PROVIDER=openai-realtime` credentials), paired-device AC2
+  reports, real-browser audio-privacy inspection for AC3, owner ratification
+  for AC4. Gate C ("canonical clean install") is CI-side and was in_progress;
+  its previous block (develop sync conflict) is now resolved — it needs a CI
+  re-run, not a local change.
 
 ## What might work next
-- Owner ratification of ADR-121226-9f2e + a real-provider walkthrough
-  (`VOICE_LIVE_PROVIDER=openai-realtime` + base URL/model/key) remain the
-  open AC1–AC3 acceptance items — need a human with mic/browser and provider
-  credentials; no code path can fake them.
-- Gate C (canonical clean install) failure was a provider-side agent error
-  (gemini thought_signature), not a code failure; re-run should clear.
-- Consider surfacing "insecure origin" in the consent sheet (startCapture now
-  throws the honest message; the plate shows it as an alert already).
+- Re-run the merge queue so Gate C evaluates the resolved head `e454a5a08b`.
+- Owner ratification of ADR-121226-9f2e + the AC1–AC3 real-provider walkthrough
+  remain the only open acceptance items; collect evidence per the ADR table.
