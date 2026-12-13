@@ -1,25 +1,26 @@
-# Attempt retro — lane L41, coordination-draft deliverable (job 730024d4a36440c08ab7baac83764d83)
+# Attempt retrospective — #2829 repair round (writer)
 
 ## What I tried
-- Read issue #41 + children #131/#142/#150/#1176/#1845 + parent #13 from dispatch-context.json; found `docs/coordination/41-draft.md` already merged at base (PR #2579).
-- Traced post-merge lineage: stage 1 (#2583, `b420ef922d`) and stage 2 (#2606, `721da486d5`) landed 2026-11-29 — the draft's planned stages are done.
-- Re-verified findings A/B/C repaired in source at head `5eb655390f`: queue.py `_reread_refused` (:530/:933), pg_admission.py `_own_committed_row` (:186/:287), idempotency.py window-preserving CASE takeovers (:1064/:1170/:1358/:1463/:945).
-- Extracted owner decisions Q1–Q4 recorded on #1845 (2026-11-29); #1845 closed 2026-11-30 (cert matrix, evidence #1868/#1940). Q5–Q7 unanswered.
-- Ran stage-1/stage-2 fence suites locally at head: 23+70+30 (+1 DSN-gated skip) +14 passed.
-- Per the draft's own §7 rule, amended the doc with a new dated §8 (landed stages, A/B/C re-verification, owner decisions, remaining closeout gap). Docs-only diff (+90 lines), no product code touched.
-- Validated: `check-doc-links.py` 0 broken links; confirmed two post-stage-2 commits (`db31f60274` #2590 policy, `6694ac4631` #2680 heartbeat) don't weaken A/B/C.
+- Resolved the preserved develop-sync conflict: merged origin/develop (b51b303cfa) — ATTEMPT-RETRO.md combined (this lane's retro primary, develop's L41 retro kept as a labeled appendix), 41-draft.md merged cleanly (`11ca101c4c`).
+- Fixed a real missed gate the prior rounds never reached: the two new POST `/pack-promotions/{request_id}/approve|reject` routes were in the committed `openapi.json` but NOT in `packages/hive-conductor/frontend/src/api/types.gen.ts` (0 references). CI's `test` job step "Generated API types match the backend's OpenAPI document (#1048)" would fail — it was masked at 9f638d5920df because the job died earlier on shipped-surface-truth (steps run in order). Regenerated with CI's exact commands and committed (`e30b67445b`, +106 lines, exactly the two operations).
+- Proved `exact-debt-ledger` (the assigned gate) with CI's exact three steps: `check-ratchet-provenance.py` (RATCHET_BASE_REV=origin/develop) exit 0; `check-shipped-surface-truth.py` exit 0; `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exit 0 — 1196/1196 reviewed, unclassified 0, no ledger amendment needed.
+- Ran the acceptance suites: new pack suites 101 passed; unchanged charter/recovery/replay 114 passed/18 PG-gated skips; PG legs on a disposable pgvector:pg18 container (alembic head applied): restart/replay 38 passed, store/pack suites 82 passed; pause-wakers 34 passed; shipped-surface tests 45 passed; hive backend full 5426 passed; root tests/ (CI `test` payload env) 7123 passed; maistro-core full 19422 passed; durable_runs subtree 963 passed.
+- SAST: bandit with security.yml's exact argv on the three CI-scanned trees — Medium+ count 0. ruff check + format --check clean. Suite inventories (hive backend, maistro-core) still match. Hive frontend `npm run lint` + `npm run build` pass with the regenerated types.
 
 ## What worked
-- The coordination contract's §3 two-stage plan executed exactly as written; the amendment mechanism (§7) gave a clean, non-destructive update path.
-- Direct local test runs turned inherited commit-message claims into first-hand evidence (123 passed, 1 designed skip).
-- `git log <old-base>..HEAD -- <owner paths>` pinpointed the stage commits and the two drift commits immediately.
+- The 4 "hard kill after finalize boundary" PG failures were NOT a branch regression: against the shared stack DB (live `maistro-hive-conductor` container attached) the due run is stolen by that container (`resumed == 0`); on a disposable isolated PG all 38 pass. Diagnosis: unchanged test file, zero publish-set src diff vs merge base.
+- The merge base with origin/develop is now b51b303cfa, so no publish-set Python changed → the diff-coverage publish-set floor has nothing to judge from this branch.
+- Isolating PG legs on a throwaway container (`docker run pgvector/pgvector:pg18` + `alembic upgrade head`) reproduces CI's postgres-job environment cleanly.
 
 ## What didn't
-- Prior attempts (444fe7/ffc872/1dc513) all died pre-work on provider/rate-limit/worker errors; their retros were stale copies of an unrelated lane (L552) — no usable salvage existed beyond the merged doc.
-- No check-*.log verifier files existed in the job directory; no prior result artifact with checks (`checks: []`).
-- Physical two-process PG fault injection remains absent in-tree (`test_pg_admission_atomicity_live.py` self-describes as "short of a process-kill harness") — cannot be closed by a docs lane.
+- Running PG-gated suites against the long-lived shared stack DB is unsound while the conductor container is up: `test_hard_kill_after_each_finalize_boundary_recovers_exactly_once[postgres-*]` failed with `assert 0 == 1` on `resumed` — cross-process interference, not code.
+- `npm run gen:api` without `npm ci` silently no-ops (`openapi-typescript: not found`), making a naive `git diff --exit-code` echo claim "TYPES MATCH" falsely.
 
 ## What might work next
-- Owner: answer §6 Q5 (physical-evidence venue), Q6 (#1182 interplay), Q7 (codec stability); run the two-process PG fault-injection proof per §5.8 and record it with exact-head SHA.
-- Confirm the Q3 stage-2 acceptance item (old-code-reads-v2-rows graceful degradation or documented volume-reset) is recorded, or mark it moot under Q2's empty quarantine set on the issue.
-- Reclose parent #41 only after §8.4 items 1–2 are evidenced; reopen clause on #1845 stays the safety net.
+- Watch CI on `e30b67445b`: exact-debt-ledger, test (now past the OpenAPI step), coverage producers, SAST — all should be green; integration-scope (`docker-build`, `hive-conductor-e2e`, `wheel-imports`) remains locally unproven as before (no Docker-image build attempted).
+- Residual (non-blocking, unchanged from prior retros): pack proposal sources stay deterministic proxies (retired eval failures + telemetry refs) until the pack contract issue lands real eval gates; `EVOLVE_SEARCH_MODE` default stays `tournament` until ADR-088 closeout records the flip (retirement date 2027-03-31).
+- Always run PG legs against a disposable container, never the shared stack DB while `maistro-hive-conductor` is running.
+
+## Historical appendix — retro from origin/develop b51b303cfa (lane L41, coordination-draft deliverable, job 730024d4a36440c08ab7baac83764d83)
+- Traced 41-draft lineage: stages 1-2 landed (#2583 b420ef922d, #2606 721da486d5); findings A/B/C re-verified repaired in source at head 5eb655390f; owner decisions Q1-Q4 recorded on #1845 (closed 2026-11-30); docs-only §8 amendment (+90 lines) validated with check-doc-links.py (0 broken).
+- Remaining: owner answers Q5-Q7, physical two-process PG fault-injection proof, parent #41 reclose after §8.4 items 1-2 are evidenced.
