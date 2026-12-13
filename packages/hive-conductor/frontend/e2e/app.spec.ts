@@ -18,7 +18,7 @@ test.describe("App Shell", () => {
 test.describe("Chat Page", () => {
   test("shows chat empty state with suggestions", async ({ page }) => {
     await page.goto("/chat");
-    await expect(page.locator("text=Maistro Conductor").first()).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("text=mAIstro's Workshop").first()).toBeVisible({ timeout: 10000 });
   });
 
   test("has message input", async ({ page }) => {

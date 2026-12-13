@@ -18,9 +18,9 @@ import {
   sanitizeDeckMarkup,
   SanitizedVisualArtifact,
   writeSanitizedVisualArtifact,
-} from "../lib/deckSanitizer";
-import { DECK_TEMPLATES } from "../lib/deckTemplates";
-import { randomId } from "../lib/ids";
+} from "./lib/deckSanitizer";
+import { DECK_TEMPLATES } from "./lib/deckTemplates";
+import { randomId } from "../../lib/ids";
 
 const C = { bg: "#0a0914", card: "#11101e", border: "rgba(196,166,97,0.14)", gold: "#c4a661", ink: "#f3f0fb", muted: "#b5adc9", dim: "#80789d", acc: "#a78bfa", danger: "#e87c7c" };
 interface Slide { id: string; html: string; notes: string; }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { randomId } from "../lib/ids";
+import { randomId } from "../../lib/ids";
 
 type FixedPageEditorProps = {
   artifactName: string;

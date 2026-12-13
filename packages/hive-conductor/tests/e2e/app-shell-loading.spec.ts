@@ -72,8 +72,8 @@ test("the shell skeleton, not a loading sentence, is what first paints", async (
   // #2671: the shell's busy label carries the product name, and the product
   // name is the orchestra one — asserting the retired brand here is how this
   // spec went red the moment the cutover landed.
-  await page.waitForSelector('[aria-label="Loading Maistro Conductor"]', { timeout: 5000 });
-  const skeleton = page.getByLabel("Loading Maistro Conductor");
+  await page.waitForSelector('[aria-label="Loading mAIstro's Workshop"]', { timeout: 5000 });
+  const skeleton = page.getByLabel("Loading mAIstro's Workshop");
   await expect(skeleton).toBeVisible();
   await expect(skeleton).toHaveAttribute("aria-busy", "true");
   // The old placeholder was exactly this sentence; it must be gone.
@@ -156,8 +156,8 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   } finally {
     clearTimeout(interceptionTimeout);
   }
-  await page.waitForSelector('[aria-label="Loading Maistro Conductor"]', { timeout: 5000 });
-  await expect(page.getByLabel("Loading Maistro Conductor")).toBeVisible();
+  await page.waitForSelector('[aria-label="Loading mAIstro's Workshop"]', { timeout: 5000 });
+  await expect(page.getByLabel("Loading mAIstro's Workshop")).toBeVisible();
   releaseWhoami();
   await navigation;
   // Workspace-independent, and present at any viewport width: a fresh admin
@@ -184,7 +184,7 @@ test("a hung whoami does not hold up the setup wizard on a fresh instance", asyn
   });
 
   await page.goto("/", { waitUntil: "commit" });
-  await expect(page.getByLabel("Conductor name", { exact: true })).toBeVisible({
+  await expect(page.getByLabel("Workshop name", { exact: true })).toBeVisible({
     timeout: 5000,
   });
 

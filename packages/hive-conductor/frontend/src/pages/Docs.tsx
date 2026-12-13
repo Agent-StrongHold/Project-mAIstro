@@ -3,10 +3,10 @@ import { useState } from "react";
 const SECTIONS = [
   {
     id: "welcome",
-    title: "What is Maistro Conductor?",
-    content: `Maistro Conductor is your personal AI assistant platform. It connects AI "agents" to your smart home, web browser, and other services so you can control everything through natural language chat.
+    title: "What is mAIstro's Workshop?",
+    content: `mAIstro's Workshop is your personal AI assistant platform. It connects AI "agents" to your smart home, web browser, and other services so you can control everything through natural language chat.
 
-Think of it as an orchestra of AI assistants playing together. You talk to the Conductor, and it directs specialized players — one handles your smart home, another browses the web, another manages your schedule.
+Think of it as an orchestra of AI assistants playing together. You talk to your Workshop Agent, and it directs specialized players — one handles your smart home, another browses the web, another manages your schedule.
 
 You don't need to know any of this to use it. Just open Chat and type what you want in plain English.`,
   },
@@ -58,7 +58,7 @@ The AI understands context — it remembers your conversation and can use tools 
     title: "Agents (The Orchestra)",
     content: `Agents are the players in your orchestra. Each agent has a specific role:
 
-- **Conductor** (the \`queen\` role): The boss. Routes your requests to the right player.
+- **Workshop Agent** (the \`queen\` role): The boss. Routes your requests to the right player.
 - **Worker** (the \`worker\` role): General-purpose agents that handle tasks like research or coding.
 - **Scout** (the \`scout\` role): Research agents that find information.
 - **Monitor** (the \`drone\` role): Monitoring agents that watch things and report back.
@@ -118,7 +118,7 @@ You generally don't need to manage skills manually — they come pre-configured.
   {
     id: "mcp",
     title: "MCP (Tool Connections)",
-    content: `MCP (Model Context Protocol) is how Maistro Conductor connects to external tools and services. Each MCP server provides a set of tools that agents can use.
+    content: `MCP (Model Context Protocol) is how mAIstro's Workshop connects to external tools and services. Each MCP server provides a set of tools that agents can use.
 
 For example:
 - A "Browser" MCP server provides tools like "visit webpage" and "click button"
@@ -250,7 +250,7 @@ External tools that *are* shipped go through the Capabilities MCP surface (the M
 
 - **Direct**: Single-shot — the agent responds immediately without planning. Fastest option, best for simple questions.
 
-- **Delegate**: The agent doesn't do the work itself — it routes the request to a more specialized agent. Best for the Conductor agent.
+- **Delegate**: The agent doesn't do the work itself — it routes the request to a more specialized agent. Best for your Workshop Agent.
 
 Most users don't need to worry about this. The system picks the right strategy automatically. But if you're creating a custom agent, you can choose which strategy it uses.`,
   },
@@ -274,7 +274,7 @@ export default function Docs() {
         <div>
           <h1 style={{ fontFamily: "var(--hand)", fontSize: 28, fontWeight: 700 }}>Documentation</h1>
           <div style={{ fontFamily: "var(--mono)", fontSize: 12, color: "var(--pencil)", marginTop: 4 }}>
-            Everything you need to know about Maistro Conductor
+            Everything you need to know about mAIstro's Workshop
           </div>
         </div>
       </div>

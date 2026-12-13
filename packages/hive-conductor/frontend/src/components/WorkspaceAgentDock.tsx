@@ -12,7 +12,7 @@ import {
 import { useWorkspaces } from "../context/WorkspaceContext";
 
 /**
- * Persistent Workspace Agent shell surface (#2549, Slice B).
+ * Persistent Workshop Agent shell surface (#2549, Slice B).
  *
  * One conversation-first agent dock mounted ONCE in AppShell, so it renders on
  * every page (Home, Chat, Goals, Attention, Approvals, Design Studio, DAG
@@ -43,7 +43,7 @@ import { useWorkspaces } from "../context/WorkspaceContext";
 
 // Dedicated durable session title so the dock's transcript is identifiable in
 // the same session store the Chat page lists.
-const DOCK_SESSION_TITLE = "Workspace Agent";
+const DOCK_SESSION_TITLE = "Workshop Agent";
 
 // Keep the request payload bounded — mirrors Chat.tsx's HISTORY_LIMIT.
 const HISTORY_LIMIT = 20;
@@ -147,7 +147,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
         if (cancelled || epochRef.current !== generation) return;
         setSession(null);
         setTurns([]);
-        setLoadError(e instanceof ApiError ? e.message : "Couldn't open the Workspace Agent.");
+        setLoadError(e instanceof ApiError ? e.message : "Couldn't open the Workshop Agent.");
       }
     })();
     return () => {
@@ -322,12 +322,12 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
     <div
       className="agent-dock-conversation"
       role="complementary"
-      aria-label="Workspace Agent"
+      aria-label="Workshop Agent"
       data-testid="workspace-agent-dock"
     >
       {!loadError && !session && (
         <div className="agent-dock-status" role="status" style={{ padding: "10px 12px" }}>
-          Opening the Workspace Agent…
+          Opening the Workshop Agent…
         </div>
       )}
       {loadError && (
@@ -337,10 +337,10 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
       )}
       {session && (
         <>
-          <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workspace Agent messages">
+          <div className="agent-dock-messages" role="log" aria-live="polite" aria-label="Workshop Agent messages">
             {turns.length === 0 && (
               <div className="agent-dock-empty" role="status">
-                Ask your Workspace Agent anything — workspace ops, workflows, runs, approvals.
+                Ask your Workshop Agent anything — workspace ops, workflows, runs, approvals.
               </div>
             )}
             {turns.map((turn) => (
@@ -380,8 +380,8 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               rows={1}
               value={input}
               disabled={!canCompose || busy}
-              placeholder={canCompose ? "Message your Workspace Agent…" : "Workspace Agent unavailable"}
-              aria-label="Message the Workspace Agent"
+              placeholder={canCompose ? "Message your Workshop Agent…" : "Workshop Agent unavailable"}
+              aria-label="Message the Workshop Agent"
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -394,7 +394,7 @@ function WorkspaceAgentConversation({ workspaceId }: { workspaceId: string }) {
               type="submit"
               className="agent-dock-send"
               disabled={!canCompose || busy || !input.trim()}
-              aria-label="Send to Workspace Agent"
+              aria-label="Send to Workshop Agent"
             >
               →
             </button>
@@ -440,11 +440,11 @@ export function WorkspaceAgentDock() {
             <div
               className="agent-dock-conversation"
               role="complementary"
-              aria-label="Workspace Agent"
+              aria-label="Workshop Agent"
               data-testid="workspace-agent-dock"
             >
               <div className="agent-dock-empty" role="status">
-                No workspace selected — the Workspace Agent works inside your active Workspace.
+                No workspace selected — the Workshop Agent works inside your active Workspace.
                 Create or select a Workspace, then ask here.
               </div>
             </div>
@@ -469,7 +469,7 @@ export function WorkspaceAgentDock() {
             }, 0);
           }
         }}
-        title="Workspace Agent"
+        title="Workshop Agent"
       >
         <MessageCircle size={16} strokeWidth={1.5} aria-hidden />
         <span>Agent</span>
@@ -490,13 +490,13 @@ function WorkspaceAgentDockPanel({
       <div className="agent-dock-header">
         <span className="agent-dock-title">
           <MessageCircle size={14} strokeWidth={1.5} aria-hidden />
-          Workspace Agent
+          Workshop Agent
         </span>
         <button
           type="button"
           className="agent-dock-close"
           onClick={onClose}
-          aria-label="Close Workspace Agent"
+          aria-label="Close Workshop Agent"
         >
           <X size={14} aria-hidden />
         </button>

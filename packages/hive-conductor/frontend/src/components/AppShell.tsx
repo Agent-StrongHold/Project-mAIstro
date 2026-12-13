@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { clearUiState } from "../lib/uiState";
+import { contributions } from "../packageRegistry";
 import { LandingSuggestionBanner } from "./LandingSuggestionBanner";
 import { LastSurfaceTracker } from "./LastSurfaceTracker";
 import { NavLink, Outlet } from "react-router-dom";
@@ -38,6 +39,7 @@ import {
 } from "lucide-react";
 
 const fullNav = [
+
   // #1048 / #2274: Home is the default Workspace landing; legacy Dashboard
   // page deleted (old /dashboard URL redirects to /home).
   { to: "/home", icon: Home, label: "Home" },
@@ -50,11 +52,12 @@ const fullNav = [
   // #2278: minimal approvals projection (capability inbox + HITL) — same
   // authority as API/CLI; not a parallel store.
   { to: "/approvals", icon: ClipboardCheck, label: "Approvals" },
-  // #95: Design Studio is the parent creative-production surface, so it is a
-  // first-class nav destination at its canonical route. Canvas is a tool it
-  // consumes, not a sibling studio; the implementation-era /cli/canvas path is
-  // only a compatibility redirect (App.tsx).
-  { to: "/design-studio", icon: Palette, label: "Design Studio" },
+  // #95/#2862: Design Studio is the parent creative-production surface, so
+  // it is a first-class nav destination at its canonical route — but it is
+  // package-contributed UI now, so its entry comes from the canvas package
+  // manifest (packageNav below), not this shell-owned list. Canvas is a tool
+  // it consumes, not a sibling studio; the implementation-era /cli/canvas
+  // path is only a compatibility redirect (App.tsx).
   { to: "/dags", icon: Workflow, label: "DAG Builder" },
   { to: "/dag-runs", icon: PlayCircle, label: "DAG Runs" },
   // #1417: Schedules is a retained shipped surface (retirement ledger:
@@ -85,8 +88,6 @@ const fullNav = [
   // v1.0 (restore v1.2 / #51).
   { to: "/quotas", icon: Gauge, label: "Quotas" },
   { to: "/knowledge", icon: Brain, label: "Inner Temple" },
-  // M0 containment for #311: Deck Builder is intentionally absent until
-  // model-authored HTML/SVG has a canonical sanitizer/structured renderer.
   { to: "/rsi", icon: Repeat, label: "RSI", surface: "rsi" },
   // #1417: CLI and Containers keep their v1.0 contract lanes (#292, #382),
   // so they stay shipped and must stay reachable while those run.
@@ -98,6 +99,35 @@ const fullNav = [
   { to: "/audit", icon: ScrollText, label: "Audit" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ];
+
+// #2862: nav entries for package-contributed surfaces. The shell owns the
+// sidebar, but the *entries* for package UI come from the contribution
+// manifest via src/packageRegistry.ts — a package lands its nav by editing
+// its manifest, not by patching shell-owned lists. Entries carry no scope:
+// mount-state honesty happens at the route (PackageMountGate), and
+// authorization stays at the API.
+type NavItem = {
+  to: string;
+  icon: (typeof Palette);
+  label: string;
+  surface?: string;
+  scope?: string;
+};
+const PACKAGE_ICONS = {
+  palette: Palette,
+} as const;
+
+const packageNav: NavItem[] = contributions.flatMap((contribution) =>
+  contribution.nav.map((entry) => {
+    const icon = PACKAGE_ICONS[entry.icon as keyof typeof PACKAGE_ICONS];
+    if (!icon) {
+      throw new Error(
+        `package "${contribution.id}" nav entry "${entry.to}" names icon "${entry.icon}" with no shell mapping in AppShell.tsx PACKAGE_ICONS`,
+      );
+    }
+    return { to: entry.to, icon, label: entry.label };
+  }),
+);
 
 
 // #1417 review: gated entries are only shown for sessions the canonical
@@ -154,7 +184,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
       if (isMobile) menuButtonRef.current?.focus();
     }
   }, [drawerOpen, isMobile]);
-  const nav = fullNav.filter((item) => {
+  const nav: NavItem[] = [...fullNav.filter((item) => {
     // One canonical filter for both gating spellings: `surface` resolves
     // through the SURFACE_POLICY contract served at /v1/auth/capabilities,
     // `scope` (#1417) names the same API-enforced permission directly. UI
@@ -170,8 +200,10 @@ export function AppShell({ children }: { children?: ReactNode }) {
     // Keep a grant that only needs self-elevation reachable so the user can
     // see the explanation and elevate; hide surfaces they cannot ever use.
     return authorization.can(permission) || authorization.canElevate(permission);
-  });
-  const shellTitle = "Maistro Conductor";
+  }), ...packageNav];
+  // #2671/#2862: the shell title carries the owner-ratified product name —
+  // mAIstro's Workshop — not the retired theme words or the Conductor name.
+  const shellTitle = "mAIstro's Workshop";
 
   return (
     <div className="app-shell">
@@ -325,7 +357,7 @@ export function AppShell({ children }: { children?: ReactNode }) {
           <WorkspaceToolBindings />
           <PersonaWizard />
         </div>
-        {/* #2549: the persistent Workspace Agent is a shell-level surface —
+        {/* #2549: the persistent Workshop Agent is a shell-level surface —
             mounted once here, so it is present on every page (Home, Chat,
             Goals, Attention, Approvals, Design Studio, DAG Builder, DAG Runs,
             Missions, Backlog, Capabilities, Quotas, Inner Temple, CLI,
