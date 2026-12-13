@@ -787,6 +787,8 @@ jobs:
         run: python scripts/check-suite-inventory.py
       - name: No byte-identical test files without a generated-test contract (#396)
         run: python scripts/check-test-duplicates.py
+      - name: Bootstrap install/loop boundary check (#2824)
+        run: python scripts/check-bootstrap-boundary.py
 
   # #459: the cross-product parity suite already ran unnamed, folded into the
   # `test` job's blanket `pytest tests/`. A named job is what #459's own

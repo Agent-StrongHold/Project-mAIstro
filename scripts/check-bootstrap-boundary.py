@@ -26,18 +26,44 @@ def _iter_py_files(base: Path) -> list[Path]:
     return sorted(p for p in base.rglob("*.py") if "__pycache__" not in p.parts)
 
 
+def _package_parts(path: Path) -> list[str]:
+    """Return dotted package components for ``path`` (works for __init__.py and modules)."""
+    return ["maistro_bootstrap", *path.relative_to(PKG).parent.parts]
+
+
+def _resolve_import_from(node: ast.ImportFrom, package_parts: list[str]) -> list[str]:
+    base: list[str] = []
+    if node.level:
+        drop = node.level - 1
+        if drop <= len(package_parts):
+            base = package_parts[: len(package_parts) - drop]
+        if node.module:
+            base = [*base, *node.module.split(".")]
+    elif node.module:
+        base = node.module.split(".")
+    if not base:
+        return []
+    resolved = [".".join(base)]
+    # Also record each imported name as a potential submodule
+    # (e.g. "from maistro_bootstrap import builders" binds maistro_bootstrap.builders).
+    for alias in node.names:
+        if alias.name != "*":
+            resolved.append(".".join([*base, alias.name]))
+    return resolved
+
+
 def _imports(module_path: Path) -> list[str]:
     try:
         tree = ast.parse(module_path.read_text(encoding="utf-8"))
     except SyntaxError as exc:
         raise SystemExit(f"SYNTAX ERROR: {module_path}: {exc}") from exc
+    package_parts = _package_parts(module_path)
     found: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            for alias in node.names:
-                found.append(alias.name)
-        elif isinstance(node, ast.ImportFrom) and node.module:
-            found.append(node.module)
+            found.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            found.extend(_resolve_import_from(node, package_parts))
     return found
 
 
