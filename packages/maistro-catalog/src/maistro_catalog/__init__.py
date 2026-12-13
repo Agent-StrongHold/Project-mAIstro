@@ -9,7 +9,12 @@ Exports:
 
 from __future__ import annotations
 
-from maistro_catalog.loader import load_format_from_yaml, load_template_from_yaml
+from maistro_catalog.loader import (
+    load_all_formats_from_dir,
+    load_all_templates_from_dir,
+    load_format_from_yaml,
+    load_template_from_yaml,
+)
 from maistro_catalog.protocols import (
     ProductFormat,
     ProductTemplate,
@@ -30,6 +35,8 @@ __all__ = [
     "WidgetManifest",
     "WizardStep",
     "create_widget_manifests",
+    "load_all_formats_from_dir",
+    "load_all_templates_from_dir",
     "load_format_from_yaml",
     "load_template_from_yaml",
 ]

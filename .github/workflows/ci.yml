@@ -709,6 +709,9 @@ jobs:
         env:
           REQUIRE_AUTH: "false"
           MAISTRO_DRY_RUN: "1"
+      # The catalog package (#2863): pure Pydantic models + YAML loaders, no
+      # services and no env gates needed.
+      - run: uv run pytest packages/maistro-catalog/tests -v --tb=short
       - run: uv run pytest tests/ --ignore=tests/tools/registry -v --tb=short
         env:
           REQUIRE_AUTH: "false"

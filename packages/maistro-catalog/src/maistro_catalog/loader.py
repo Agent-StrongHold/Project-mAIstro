@@ -66,15 +66,14 @@ def load_all_templates_from_dir(dir_path: str | Path = "") -> list[ProductTempla
     """Load all ProductTemplate YAML files from a directory."""
     dir_path = Path(dir_path)
     if not dir_path.is_absolute():
-        package_root = Path(__file__).parent.parent.parent
-        # If dir_path is empty or just "templates", use the templates dir directly
+        # If dir_path is empty or just "templates", use the default templates dir
         path_str = str(dir_path)
         if path_str == "" or path_str == "templates":
-            dir_path = package_root / "templates"
+            dir_path = DEFAULT_TEMPLATE_DIR
         elif path_str.startswith("templates/"):
-            dir_path = package_root / dir_path
+            dir_path = DEFAULT_TEMPLATE_DIR.parent / dir_path
         else:
-            dir_path = package_root / "templates" / dir_path
+            dir_path = DEFAULT_TEMPLATE_DIR.parent / "templates" / dir_path
 
     templates = []
     for p in sorted(dir_path.glob("*.yaml")):
@@ -83,6 +82,7 @@ def load_all_templates_from_dir(dir_path: str | Path = "") -> list[ProductTempla
         except Exception as e:
             # Log but continue loading other templates
             import structlog
+
             log = structlog.get_logger()
             log.warning("Failed to load template", path=str(p), error=str(e))
     return templates
@@ -92,14 +92,14 @@ def load_all_formats_from_dir(dir_path: str | Path = "") -> list[ProductFormat]:
     """Load all ProductFormat YAML files from a directory."""
     dir_path = Path(dir_path)
     if not dir_path.is_absolute():
-        package_root = Path(__file__).parent.parent.parent
+        # If dir_path is empty or just "formats", use the default formats dir
         path_str = str(dir_path)
         if path_str == "" or path_str == "formats":
-            dir_path = package_root / "formats"
+            dir_path = DEFAULT_FORMAT_DIR
         elif path_str.startswith("formats/"):
-            dir_path = package_root / dir_path
+            dir_path = DEFAULT_FORMAT_DIR.parent / dir_path
         else:
-            dir_path = package_root / "formats" / dir_path
+            dir_path = DEFAULT_FORMAT_DIR.parent / "formats" / dir_path
 
     formats = []
     for p in sorted(dir_path.glob("*.yaml")):
@@ -107,6 +107,7 @@ def load_all_formats_from_dir(dir_path: str | Path = "") -> list[ProductFormat]:
             formats.append(load_format_from_yaml(p))
         except Exception as e:
             import structlog
+
             log = structlog.get_logger()
             log.warning("Failed to load format", path=str(p), error=str(e))
     return formats
@@ -211,6 +212,7 @@ def _yaml_to_product_format(data: dict[str, Any]) -> ProductFormat:
     return ProductFormat(**format_data)
 
 
-# Default template directory path
-DEFAULT_TEMPLATE_DIR = Path(__file__).parent.parent / "templates"
-DEFAULT_FORMAT_DIR = Path(__file__).parent.parent / "formats"
+# Default template/format directories (package-root relative)
+_PACKAGE_ROOT = Path(__file__).parent.parent.parent
+DEFAULT_TEMPLATE_DIR = _PACKAGE_ROOT / "templates"
+DEFAULT_FORMAT_DIR = _PACKAGE_ROOT / "formats"

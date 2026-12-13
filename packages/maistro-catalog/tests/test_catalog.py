@@ -85,13 +85,15 @@ class TestProductTemplate:
         """Test validating valid input."""
         template = load_template_from_yaml("templates/dragons_new_friend.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            "child_age": 5,
-            "child_photo": "base64_photo_data",
-            "pet_name": "Fluffy",
-            "favorite_color": "blue",
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                "child_age": 5,
+                "child_photo": "base64_photo_data",
+                "pet_name": "Fluffy",
+                "favorite_color": "blue",
+            }
+        )
 
         assert result.is_valid is True
         assert len(result.errors) == 0
@@ -102,10 +104,12 @@ class TestProductTemplate:
         """Test validating input with missing required fields."""
         template = load_template_from_yaml("templates/dragons_new_friend.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            # missing child_age and child_photo
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                # missing child_age and child_photo
+            }
+        )
 
         assert result.is_valid is False
         assert "child_age" in result.errors
@@ -116,11 +120,13 @@ class TestProductTemplate:
         """Test validating input with invalid pattern."""
         template = load_template_from_yaml("templates/dragons_new_friend.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma123",  # Invalid: contains numbers
-            "child_age": 5,
-            "child_photo": "base64_photo_data",
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma123",  # Invalid: contains numbers
+                "child_age": 5,
+                "child_photo": "base64_photo_data",
+            }
+        )
 
         assert result.is_valid is False
         assert "child_name" in result.errors
@@ -130,11 +136,13 @@ class TestProductTemplate:
         """Test validating input with out-of-range number."""
         template = load_template_from_yaml("templates/dragons_new_friend.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            "child_age": 15,  # Invalid: max is 12
-            "child_photo": "base64_photo_data",
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                "child_age": 15,  # Invalid: max is 12
+                "child_photo": "base64_photo_data",
+            }
+        )
 
         assert result.is_valid is False
         assert "child_age" in result.errors
@@ -340,11 +348,13 @@ class TestNonBookTemplate:
         """Test validating boolean field."""
         template = load_template_from_yaml("templates/jungle_coloring.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            "child_age": 5,
-            "include_name_on_pages": True,
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                "child_age": 5,
+                "include_name_on_pages": True,
+            }
+        )
 
         assert result.is_valid is True
         assert result.validated_data["include_name_on_pages"] is True
@@ -353,11 +363,13 @@ class TestNonBookTemplate:
         """Test validating select field."""
         template = load_template_from_yaml("templates/jungle_coloring.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            "child_age": 5,
-            "favorite_animal": "Tiger",
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                "child_age": 5,
+                "favorite_animal": "Tiger",
+            }
+        )
 
         assert result.is_valid is True
         assert result.validated_data["favorite_animal"] == "Tiger"
@@ -366,11 +378,13 @@ class TestNonBookTemplate:
         """Test validating invalid select option."""
         template = load_template_from_yaml("templates/jungle_coloring.yaml")
 
-        result = template.validate_input({
-            "child_name": "Emma",
-            "child_age": 5,
-            "favorite_animal": "Unicorn",  # Not in options
-        })
+        result = template.validate_input(
+            {
+                "child_name": "Emma",
+                "child_age": 5,
+                "favorite_animal": "Unicorn",  # Not in options
+            }
+        )
 
         assert result.is_valid is False
         assert "favorite_animal" in result.errors
@@ -426,7 +440,7 @@ class TestLoadAll:
 
     def test_load_all_templates(self):
         """Test loading all templates from directory."""
-        from maistro_catalog.loader import load_all_templates_from_dir
+        from maistro_catalog import load_all_templates_from_dir  # public re-export
 
         templates = load_all_templates_from_dir("templates")
 
@@ -437,11 +451,13 @@ class TestLoadAll:
 
     def test_load_all_formats(self):
         """Test loading all formats from directory."""
-        from maistro_catalog.loader import load_all_formats_from_dir
+        from maistro_catalog import load_all_formats_from_dir  # public re-export
 
         formats = load_all_formats_from_dir("formats")
 
-        assert len(formats) >= 4  # picture_book, picture_book_landscape, coloring_standard, coloring_premium
+        assert (
+            len(formats) >= 4
+        )  # picture_book, picture_book_landscape, coloring_standard, coloring_premium
         ids = {f.id for f in formats}
         assert "picture_book" in ids
         assert "picture_book_landscape" in ids
@@ -473,6 +489,55 @@ class TestProtocolConformance:
         manifests = create_widget_manifests()
         for m in manifests:
             assert isinstance(m, WidgetManifestProtocol)
+
+
+class TestCli:
+    """Tests for the maistro-catalog console inspector (shell rendering)."""
+
+    def test_cli_lists_templates(self, capsys):
+        """`maistro-catalog templates` renders every loaded template."""
+        from maistro_catalog.cli import main
+
+        assert main(["templates"]) == 0
+        out = capsys.readouterr().out
+        assert "dragons-new-friend" in out
+        assert "jungle-coloring-adventure" in out
+
+    def test_cli_shows_template_detail(self, capsys):
+        """`maistro-catalog template <slug>` renders variables and wizard steps."""
+        import json
+
+        from maistro_catalog.cli import main
+
+        assert main(["--json", "template", "dragons-new-friend"]) == 0
+        rows = json.loads(capsys.readouterr().out)
+        assert len(rows) == 1
+        row = rows[0]
+        assert row["slug"] == "dragons-new-friend"
+        assert any(v["id"] == "child_name" for v in row["variables"])
+        assert row["wizard_steps"], "wizard steps render in the shell"
+
+    def test_cli_unknown_template_fails(self, capsys):
+        """`maistro-catalog template <missing-slug>` exits non-zero with a reason."""
+        from maistro_catalog.cli import main
+
+        assert main(["template", "no-such-template"]) == 1
+        assert "no template with slug" in capsys.readouterr().err
+
+    def test_cli_widgets_expose_capability_refs(self, capsys):
+        """`maistro-catalog widgets` renders the canonical capability refs."""
+        import json
+
+        from maistro_catalog.cli import main
+
+        assert main(["--json", "widgets"]) == 0
+        rows = json.loads(capsys.readouterr().out)
+        assert {r["widget_id"] for r in rows} == {
+            "catalog.product_form",
+            "catalog.wizard_step",
+            "catalog.catalog_picker",
+        }
+        assert all(r["capabilities"] for r in rows)
 
 
 if __name__ == "__main__":

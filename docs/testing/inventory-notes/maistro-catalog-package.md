@@ -1,10 +1,6 @@
 ---
 inventory-delta:
-  added:
-    - package: maistro-catalog
-      tests: 35
-      files:
-        - tests/test_catalog.py
+  packages/maistro-catalog/tests: +39
 ---
 
 # maistro-catalog Package Test Inventory
