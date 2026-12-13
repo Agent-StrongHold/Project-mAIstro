@@ -1,22 +1,24 @@
-# ATTEMPT-RETRO — issue #2724 verifier round at head `d2c225dd3e` (job `db05012fd3d44f0f82ab39aa41a22167`)
-
 ## What I tried
-- Froze scope to #2724 at head `d2c225dd3e`; verified supplied base `b51b303cfa` still equals `origin/develop` after a read-only fetch (`git fetch origin develop`) — no drift, so the develop-sync block from the prior round is already resolved by merge `9cb219c44b` and no conflict resolution was needed.
-- Scanned the supplied dispatch context (79 sources, 1552 issue comments) for new owner-supplied hosted-CI/UAT artifacts: only lane progress/retro bot markers and nine unrelated Codex review summaries. No new evidence exists.
-- Confirmed the job directory has no driver `check-*.log` (`checks: []`) — 16th consecutive round; driver verification remains UNVERIFIED, battery remains lane-executed.
-- Confirmed the delta from battery SHA `9cb219c44b` (whose green full battery is recorded in `docs/testing/issue-2724-current-attempt.md` and job `752c04cb`'s `worker-*.log`) is docs-only: `git diff --stat 9cb219c44b d2c225dd3e` = ATTEMPT-RETRO.md + issue-2724-current-attempt.md. Per standing consensus, did NOT redispatch the identical full-battery rerun.
-- Ran fresh focused instruments at `d2c225dd3e` (all `uv run`): `ruff check .` exit 0; `ruff format --check .` exit 0 (8055 files); `python scripts/check-external-interaction-certification.py --json` exit 0 (ADMISSIBLE, landed 9/9, absent 0, certified=false, AC1–AC4+DOD rows EXECUTABLE); same script `--gate` exit 1 (expected fail-closed while `exit_ready:false`); `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q -rx` → 188 passed, 1 xfailed (documented strict xfail, in-memory reference reconstruction); `python scripts/check-suite-inventory.py` exit 0 (21 suites match).
-- Prepended this round to `docs/testing/issue-2724-current-attempt.md`; no source, test, or quality-ledger edits; no GitHub mutation.
+- Froze #2724 at `08299192e7bf2a3df2166fc0cfff786885eb3114`; inspected `git log --oneline -20`, `git diff --stat`, status, supplied dispatch/prior result and historical failed driver log. Initial tree clean; no work discarded.
+- Read accepted execution-runtime, canonical-store and Hybrid approval ADRs; inspected canonical settlement, shipped startup composition and adjacent tests.
+- Added `docs/testing/issue-2724-repair-round.md` with current acceptance limits instead of another speculative source repair. Prior attempts lacked owner release artifacts, not local implementation work.
+- Ran `uv run ruff check .`, `uv run ruff format --check .`, exact CI vulture command, certification preflight/strict gate, scoped core/server tests, certification vectors, backend HITL selection and suite inventory; ran `git diff --check`.
+- No source/test/ledger/grant changes, no remote mutation; no inventory delta because no tests added or removed.
 
 ## What worked
-- All deterministic instruments reproduce the recorded fail-closed contract at this head: report exit 0 `ADMISSIBLE {absent:0, landed:9, partial:0}`, gate exit 1, 188+1x vectors, inventory 21 suites — byte-identical outcomes to the `9cb219c44b` battery round on the same source tree.
-- Ledger state is honest and unchanged: `exit_ready:false`, `candidate_sha:null`, `claims:{}`; nothing is claimed, so the CI step passes by design.
-- Carry-over reasoning is sound and documented: docs-only delta means the recorded green battery (147 core + 50 server real-PG, 90 HITL, zero skips) applies to this tree without a rerun.
+- Exact vulture command: `uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exits 0: 1196 reviewed identities = 1196 findings, unclassified 0. No ledger amendment justified.
+- Root lint/format exit 0 (8056 formatted files); historical C901 failure does not reproduce.
+- Core forwarding/OIDC tests: 40 passed; server gateway/composition: 39 passed; certification/vectors: 188 passed, 1 documented xfail; backend HITL: 90 passed. All command paths/results in repair-round note.
+- Suite inventory: 21 suites match, 0 duplicate identities. Diff whitespace check passes.
+- Preflight: ADMISSIBLE 9/9, certified=False. Canonical forwarding remains the only lifecycle route.
 
 ## What didn't
-- No owner artifacts arrived: AC4 (hosted CI at an exact candidate SHA and full email/Entra/Google/UI/required-signing UAT for both providers) remains unproducible from a lane that cannot push and has no deployed provider test bed. This is the sole blocker; it is not locally repairable.
-- The dispatch supplied no `check-*.log` files, so nothing new could be verified from the driver side either.
+- Strict certification gate exits 1: "Verdict: **ADMISSIBLE** (admissible=True, certified=False)". Ledger still has `exit_ready:false`, `candidate_sha:null`, `claims:{}`.
+- Current job supplied no `check-*.log`. Scoped dispatch has only progress/retrospectives, not independent exact-candidate hosted CI or deployed email/Entra AND Google/UI/signing UAT.
+- Reference reconstruction test remains XFAIL: "the in-memory reference store loses outstanding tokens on reconstruction". Not durable-restart evidence; real-PG/restart paths were not re-executed this round.
+- One note edit was refused: "Could not find the exact text"; corrected edit succeeded without any lost work. Initial dispatch extraction was overbroad; unrelated rows were not pursued.
 
 ## What might work next
-- Release owner: run hosted CI and complete deployed UAT (email delivery, Entra AND Google verification, scoped UI, policy-required signing) at an exact candidate SHA; then populate `docs/testing/issue-2724-certification-evidence.json` (set `exit_ready`, `candidate_sha`, claims) and require `scripts/check-external-interaction-certification.py --gate` exit 0.
-- Do not redispatch identical local reruns without new artifacts or a concrete failing command; preserve canonical settlement forwarding and the stronger approval refusal; never equate OIDC `amr=mfa` with a signature over the exact effect.
+- Release owner must supply hosted CI and deployed whole-path evidence for both providers at an exact candidate SHA, including exact-effect policy-required signing and positive/negative outcomes.
+- Then populate the existing certification ledger and require `uv run python scripts/check-external-interaction-certification.py --gate` exit 0; rerun real-PG/restart legs and acceptance battery at that candidate.
+- Do not redispatch identical local scans without new owner artifacts or a concrete new failure. Preserve canonical settlement and governed-approval refusal; OIDC MFA is not an exact-effect signature.
