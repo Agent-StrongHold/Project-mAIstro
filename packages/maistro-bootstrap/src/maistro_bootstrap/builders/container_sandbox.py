@@ -1,4 +1,7 @@
 """ADR-093/#76 builders sandbox: the canonical selector plus a host-side
+
+DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
+
 credential boundary.
 
 The authority is `maistro.sandbox`: `__enter__` asks the canonical selector for

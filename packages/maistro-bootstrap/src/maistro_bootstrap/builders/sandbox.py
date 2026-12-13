@@ -1,5 +1,8 @@
 """Ephemeral git-worktree sandbox for the builders DAG (SPEC-200).
 
+DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
+
+
 The sandbox creates a throwaway git worktree at /tmp/maistro-ws-{id}/,
 gives the agent a SandboxedShell locked to that directory, and tears it
 down on exit.  Nothing runs on the root filesystem.
