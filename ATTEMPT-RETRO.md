@@ -1,6 +1,12 @@
-# Attempt retrospective — #2864 repair round (L2864, exact-debt-ledger focus)
+# Attempt retrospective — combined lane scratch (pre-merge resolution)
 
-## What I tried
+This file is per-lane scratch history. Two lanes' retros were combined when this
+branch merged the develop base 48254f8d248fa (M3-E cohort #2867/#2869). The
+current attempt's own retro is appended below by the active lane at the end of
+its run.
+
+## Lane L2864 (this branch: commerce package, issue #2864, PR #2871)
+
 - Ran the vulture gate with CI's exact argv; triaged its 66 new identities: all are
   declarative surface under existing policy rules (12 `pydantic-declarative-field`,
   54 `protocol-and-adapter-port`), none genuinely dead → no code deletions; the
@@ -17,32 +23,31 @@
   + `XENON_BASELINE: 126`; `FIRST_PARTY_OWNERS["commerce"]`; interrogate floor 46.
 - Security repair: `LuluClient._get_client` now borrows `maistro.http.get_shared_client`
   (guarded SSRF transport) instead of constructing a private `httpx.AsyncClient`.
+- Trusted-base gates exit 1 by design (authorizations read from the merge base —
+  the two-merge rule): vulture 66 identities, reachability 16 modules, radon 2
+  blocks, execution-lifecycles `commerce.types::OrderStatus`. Requires a grant
+  commit on develop first; no branch-side change can clear them.
 
-## What worked
-- After the edits: `check-extension-imports.py` (both policies), `check-reachability.py`,
-  `check-reachability-dispositions.py`, `check-convergence-matrix.py`,
-  `check-security-inventory.py`, `check-shipped-surface-truth.py --require-clean`,
-  `check-dependency-namespaces.py` all exit 0; ruff clean; 88 commerce tests pass;
-  298 previously-failing gate tests pass; CI mypy argv: "Success: no issues found in
-  1216 source files"; suite inventory matches (88).
+## Develop-side lane (M3-E cohort #2867/#2869, merged in via 48254f8d24)
 
-## What didn't
-- The trusted-base gates still exit 1 by design (authorizations are read from the
-  merge base f5bf1e6b — the two-merge rule): vulture 66 identities, reachability 16
-  modules (+ the same 16 in `check-reachability-dispositions-provenance.py`), radon
-  2 blocks (`LuluFulfillmentProvider.submit_order@11`, `preflight_cover@13`),
-  execution-lifecycles `commerce.types::OrderStatus`. No branch-side change can clear
-  them; `tests/test_check_execution_lifecycles.py::test_the_shipped_ledger_matches_the_shipped_code`
-  fails for exactly this reason.
-
-## What might work next
-- Land ONE grant commit on develop amending `quality/ratchet-authorizations.json`:
-  `vulture` += the 66 `path::message` identities (exact rows already sit in this
-  branch's `quality/vulture-baseline.json` under `pydantic-declarative-field` and
-  `protocol-and-adapter-port`); `reachability` += the 16 commerce module identities;
-  `radon` += the two `<key>@<complexity>` keys above; `execution-lifecycles` +=
-  `commerce.types::OrderStatus`. Each entry needs owner/issue/reason.
-- Then merge this branch; every trusted-base gate goes green with zero tree changes.
-- Consumer slice remains open per the DoD: wire commerce into hive-conductor
-  (widget registration + governed actions) and the shell path for a finalized
-  BookMaker artifact reaching a sandbox fulfillment order.
+- Salvaged a mid-merge state (MERGE_HEAD 78980f73d2 = origin/develop ancestor,
+  staged auto-merges intact): resolved the single conflicted file
+  (`ATTEMPT-RETRO.md`, per-lane scratch) and committed the merge as 09ff216ab1.
+- `packages/hive-conductor/backend/tests/test_design_packs_route.py`: updated the
+  shipped-packs pin to the twelve shipped packs (M3-E cohort #2867), and
+  `test_canvas_is_a_binding_not_a_pack` asserts the cohort's canvas shape
+  (only social_media_workshop binds canvas).
+- `packages/maistro-design/src/maistro_design/packs/artifacts.py`: real shell
+  defect — `payload_model()` documented "or `None`" but raised KeyError for a
+  declared kind with no registered schema (caught only ValueError), making
+  `parse_pack_artifact`'s step-3 PackArtifactError fail-closed unreachable for
+  the three new kinds. Fixed: `except (ValueError, KeyError)`.
+- `packages/maistro-design/tests/test_packs.py`: two new named pins —
+  `test_m3e_workshop_backends_match_the_issue_contract` and
+  `test_m3e_payload_kinds_are_named_and_fail_closed` (schema-less kinds fail
+  closed; the workshop's operations_plan reuses the registered OperationsPlan
+  schema and validates a real emission).
+- New inventory notes `docs/testing/inventory-notes/2867-m3e-cohort-contract-pin.md`
+  and `2867-m3e-workshop-packs.md` recorded via `check-suite-inventory.py --update`.
+- Full hive backend suite on the committed head: 5424 passed, 125 skipped,
+  0 failed; full maistro-design suite: 782 passed, 1 skipped.
