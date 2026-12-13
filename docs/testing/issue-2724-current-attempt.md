@@ -1,5 +1,42 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `3c48f3cec3` — job `6dab442136c843d98204f34d3541cc1b` (no new owner artifacts; battery carried over)
+
+**BLOCKED (unchanged): AC4 hosted CI and deployed Entra/Google UAT remain
+owner-side.** Frozen assignment: #2724 only, head `3c48f3cec3`, supplied base
+`b51b303cfa` (= `origin/develop`, confirmed an ancestor of HEAD — no drift).
+The job manifest again carries **no driver `check-*.log`** (17th consecutive
+round), so driver verification stays UNVERIFIED and the battery remains
+lane-executed. Dispatch-context scan (573 issue comments, captured
+2026-12-13T01:43Z): only lane progress/retro markers and unrelated review
+summaries — **no owner-supplied hosted-CI or UAT evidence**. The delta from
+full-battery SHA `9cb219c44b` to this head is docs-only (3 files:
+`ATTEMPT-RETRO.md`, two `docs/testing/issue-2724-*` notes; verified via
+`git diff --name-only 9cb219c44b..HEAD`), so the recorded green battery at
+`9cb219c44b` (147 core real-PG + 50 server real-PG incl. the `cancel`
+parametrize at `test_pg_external_continuation_2724.py:132`, 188+1x vectors, 90
+HITL, zero skips) still applies to this source tree byte-for-byte. Fresh
+focused instruments re-executed this round (not trusted from prior claims):
+
+| Executed command (after `uv run`) | Outcome |
+| --- | --- |
+| `ruff check .` / `ruff format --check .` | exit 0 / 8056 files already formatted |
+| `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` | exit 0: 1196 reviewed identities = 1196 findings, unclassified 0 |
+| `python scripts/check-external-interaction-certification.py --json` | exit 0; `ADMISSIBLE`, `{absent:0, landed:9, partial:0}`, `certified:false`, sha pinned `3c48f3cec3` |
+| Same script `--gate` | **exit 1**, expected fail-closed while `exit_ready:false`; AC1–AC4+DOD rows `EXECUTABLE` |
+| `pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py -x -q` | **188 passed, 1 xfailed** (documented strict xfail) |
+| `python scripts/check-suite-inventory.py` | exit 0: 21 suites match, 0 duplicate identities |
+| `git diff --check` | clean |
+
+Ledger unchanged: `exit_ready:false`, `candidate_sha:null`, `claims:{}`. No
+source/test/ledger/grant edit; no test added or removed (no inventory delta);
+no GitHub mutation. Acceptance disposition identical to `9cb219c44b`:
+AC1–AC3 and DOD carry executed local evidence; AC4 (hosted CI at the candidate
+SHA and full email/Entra/Google/UI/required-signing UAT for both providers)
+remains UNVERIFIED and unclaimable from this lane. Next action unchanged: a
+release owner supplies hosted CI and deployed UAT at an exact candidate SHA,
+then the existing ledger is populated and `--gate` must exit 0.
+
 ## Verifier round at `d2c225dd3e` — job `db05012fd3d44f0f82ab39aa41a22167` (no new owner artifacts; battery carried over)
 
 **BLOCKED (unchanged): AC4 hosted CI and deployed Entra/Google UAT remain
