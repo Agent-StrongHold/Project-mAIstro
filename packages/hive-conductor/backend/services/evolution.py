@@ -25,16 +25,34 @@ logger = logging.getLogger(__name__)
 
 _service: _EvolutionService | None = None
 
-#: The chartered background principal for the unattended Evolution cadence
-#: (#1867 owner decision, ADR-113026-8c41): a task-scoped service actor at the
-#: task-capability level of the scope lattice, configured by the owner through
-#: canonical Personas + a ``canonical_project_memberships`` row carrying the
-#: enumerated grant. Nothing else may admit an unattended cycle.
-EVOLUTION_CADENCE_PRINCIPAL_ID = "svc-evolution-cadence"
 
-#: The exhaustive capability grant the charter may carry (ADR-113026-8c41).
-#: Everything not listed is denied; the cadence validates all three through
-#: ``resolve_project_authorization`` (deny-wins) before forwarding the actor.
+def evolution_cadence_principal_id(workspace_id: str | None) -> str | None:
+    """The delegated principal the unattended Evolution cadence runs as (#2870).
+
+    The owner decision (issue #1867 comment of 2026-12-13) supersedes the
+    2026-12-01 ``svc-evolution-cadence`` service charter (ADR-113026-8c41,
+    amended in place): the background actor is the user's Workshop Agent --
+    the one persistent Workspace Agent of the Workspace that owns the
+    Evolution work (#1037, ADR-092326-7ed7) -- acting under delegated
+    authority. The Conductor task-service principal is not Evolution
+    authority and is not reused; no new principal source is minted.
+
+    The delegation is the same canonical scope data the charter always was:
+    the Workspace owner writes the enumerated capability grant onto their
+    agent's deterministic ``workspace-agent:`` principal as a
+    ``canonical_project_memberships`` row on the Root Project.
+    """
+    if workspace_id is None or not workspace_id.strip():
+        return None
+    from services.agent_materialization import workspace_agent_id
+
+    return workspace_agent_id(workspace_id.strip())
+
+
+#: The exhaustive capability grant the delegated authority must carry
+#: (ADR-113026-8c41 as amended). Everything not listed is denied; the cadence
+#: validates all three through ``resolve_project_authorization`` (deny-wins)
+#: before forwarding the actor.
 EVOLUTION_CADENCE_GRANTS = frozenset(
     {
         "evolution.cycle.admit",
@@ -42,8 +60,17 @@ EVOLUTION_CADENCE_GRANTS = frozenset(
         "binding.invoke(model.chat)",
     }
 )
-#: Honest cadence-authority status before the loop's first resolution.
+#: Honest cadence-authority status before the loop's first resolution. Before
+#: the first resolution no authority is known, so the fail-closed token is
+#: ``no agent authority``; the detail says the resolution has not happened yet.
 _CADENCE_AUTHORITY_UNRESOLVED = "background authority has not been resolved"
+
+#: Stable decision-table tokens for cadence readiness (#2870). Cadence
+#: readiness reports ``agent-authorized`` only while the Workshop Agent's
+#: delegated authority exists for the Workspace; otherwise ``no agent
+#: authority`` -- never an executable claim while every tick would be refused.
+_CADENCE_AUTHORIZED_TOKEN = "agent-authorized"
+_CADENCE_UNAUTHORIZED_TOKEN = "no agent authority"
 
 
 def _public_failure(exc: BaseException) -> str:
@@ -380,7 +407,9 @@ class _EvolutionService:
         # a valid manual actor is never gated by a missing background charter
         # (the two provenance sources must not be conflated).
         self._cadence_authorized = False
+        self._cadence_authority: str = _CADENCE_UNAUTHORIZED_TOKEN
         self._cadence_authority_reason: str | None = _CADENCE_AUTHORITY_UNRESOLVED
+        self._cadence_principal: str | None = None
         self._refresh_execution_availability()
 
     @property
@@ -987,47 +1016,69 @@ class _EvolutionService:
         workspace_id = self.workspace_id
         if store is None or not workspace_id:
             return None, (
-                "Evolution background authority is not chartered: workspace or "
-                "project scope store is unavailable"
+                "no agent authority: workspace or project scope store is "
+                "unavailable, so delegated authority cannot be resolved"
             )
         try:
             root = await store.root_for_workspace(workspace_id)
         except Exception as exc:
             return None, (
-                f"Evolution background authority could not be resolved: "
-                f"{type(exc).__name__}: evolution failed; see server logs"
+                f"no agent authority: delegated authority could not be resolved "
+                f"(scope-store failure: {type(exc).__name__}: evolution failed; "
+                "see server logs)"
             )
         if root is None:
             return None, (
-                "Evolution background authority is not chartered: no Project scope "
-                f"exists for workspace {workspace_id!r}"
+                "no agent authority: no Project scope exists for workspace "
+                f"{workspace_id!r}, so the Workshop Agent's delegated authority "
+                "cannot be granted"
             )
         from maistro.projects.authorization import resolve_project_authorization
 
+        principal_id = evolution_cadence_principal_id(workspace_id)
+        if principal_id is None:
+            return None, (
+                "no agent authority: the cadence Workspace is unset, so no "
+                "Workshop Agent principal can be resolved"
+            )
         try:
             effective = await resolve_project_authorization(
                 store,
                 project_id=root.project_id,
-                principal_id=EVOLUTION_CADENCE_PRINCIPAL_ID,
+                principal_id=principal_id,
             )
         except Exception as exc:
             return None, (
-                f"Evolution background authority could not be resolved: "
-                f"{type(exc).__name__}: evolution failed; see server logs"
+                f"no agent authority: delegated authority could not be resolved "
+                f"(authorization read failure: {type(exc).__name__}: evolution "
+                "failed; see server logs)"
             )
         missing = sorted(grant for grant in EVOLUTION_CADENCE_GRANTS if not effective.allows(grant))
         if missing:
             return None, (
-                f"Evolution background authority is not chartered for principal "
-                f"{EVOLUTION_CADENCE_PRINCIPAL_ID!r} in workspace {workspace_id!r}: "
-                f"missing or denied grant(s): {', '.join(missing)}"
+                f"no agent authority: the Workshop Agent "
+                f"{principal_id!r} does not hold delegated authority for "
+                f"workspace {workspace_id!r}: missing or denied grant(s): "
+                f"{', '.join(missing)}"
             )
-        return EVOLUTION_CADENCE_PRINCIPAL_ID, None
+        return principal_id, None
 
     def _record_cadence_authority(self, actor: str | None, reason: str | None) -> None:
-        """Publish the honest cadence-authority status (#1867 decision table)."""
+        """Publish the honest cadence-authority status (#2870 decision table).
+
+        ``_cadence_authority`` carries the stable decision-table token:
+        ``agent-authorized`` only while the Workshop Agent's delegated
+        authority exists for this Workspace, ``no agent authority`` otherwise.
+        ``_cadence_authority_reason`` keeps the detailed human-readable answer
+        (``None`` when authority resolved), and ``_cadence_principal`` the
+        exact principal the next tick would admit as.
+        """
         self._cadence_authorized = actor is not None
+        self._cadence_authority = (
+            _CADENCE_AUTHORIZED_TOKEN if actor is not None else _CADENCE_UNAUTHORIZED_TOKEN
+        )
         self._cadence_authority_reason = reason
+        self._cadence_principal = actor
 
     async def run_loop(self) -> None:
         await self.restore_or_initialize_domain_state()
@@ -1513,16 +1564,18 @@ class _EvolutionService:
             "restore_failed": getattr(self, "_restore_failed_reason", None),
             # Cadence authority is its own answer, separate from
             # ``execution_available``: manual readiness must not absorb a
-            # missing background charter and vice versa (#1867 deliverable 3).
+            # missing Workshop Agent delegation and vice versa (#1867
+            # deliverable 3, #2870 decision table).
             "cadence_authorized": getattr(self, "_cadence_authorized", False),
+            # Stable decision-table token (#2870): ``agent-authorized`` only
+            # while the Workshop Agent's delegated authority exists for this
+            # Workspace; otherwise ``no agent authority`` -- never an
+            # executable cadence claim while every tick would be refused.
+            "cadence_authority": getattr(self, "_cadence_authority", _CADENCE_UNAUTHORIZED_TOKEN),
             "cadence_authority_reason": getattr(
                 self, "_cadence_authority_reason", _CADENCE_AUTHORITY_UNRESOLVED
             ),
-            "cadence_principal": (
-                EVOLUTION_CADENCE_PRINCIPAL_ID
-                if getattr(self, "_cadence_authorized", False)
-                else None
-            ),
+            "cadence_principal": getattr(self, "_cadence_principal", None),
             # Which search this deployment runs (#2829): the quarantined
             # tournament (default, retirement date in services.pack_search /
             # ADR-088) or the evidence-gated pack search. The pack summary is

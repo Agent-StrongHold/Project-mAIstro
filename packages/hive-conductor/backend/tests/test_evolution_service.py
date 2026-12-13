@@ -463,7 +463,9 @@ def test_run_loop_captures_cycle_exception(
             ProjectMembership(
                 workspace_id="ws-evolve",
                 project_id=root.project_id,
-                principal_id="svc-evolution-cadence",
+                # The delegated Workshop Agent principal (#2870): the same
+                # ``workspace-agent:`` principal the cadence resolves.
+                principal_id="workspace-agent:ws-evolve",
                 grants={
                     "evolution.cycle.admit",
                     "evolution.domain.write",
