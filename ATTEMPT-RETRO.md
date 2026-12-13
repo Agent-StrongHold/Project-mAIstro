@@ -1,3 +1,5 @@
+# Attempt retrospective — lane L2832 (#2832 factory quality practice, writer)
+
 ## What I tried
 - Resolved the preserved develop-sync conflict: merged origin/develop (b51b303) into the
   branch, kept this lane's ATTEMPT-RETRO over develop's L41 retro, kept develop's 41-draft
@@ -50,3 +52,13 @@
 - Owner decision still open: whether "preferred" promotion should live on design packs'
   lifecycle too once the pack-contract sibling lands (current gate is the Factory
   contract seam, consistent with the factory package's evidence-predicate pattern).
+
+## Historical appendix — retro from origin/develop d1564fe1 (repair round #2829, writer; retains its own L41 appendix at b51b303)
+- Merged b51b303cfa; regenerated hive frontend `api/types.gen.ts` (+106) so CI's
+  OpenAPI-types step passes; `exact-debt-ledger` proven with CI's exact three steps
+  (1196/1196 reviewed, exit 0); acceptance suites: pack 101 passed, PG legs on a
+  disposable pgvector:pg18 container 38+82 passed, root tests 7123 passed,
+  maistro-core 19422 passed; bandit Medium+ 0; frontend lint+build green.
+- PG "hard kill" failures were cross-process interference from the live
+  `maistro-hive-conductor` shared-stack container, not a branch regression: all 38
+  pass on a disposable PG. Run PG-gated legs against a disposable container only.

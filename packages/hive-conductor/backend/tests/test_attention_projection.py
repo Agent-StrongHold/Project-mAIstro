@@ -1209,3 +1209,55 @@ def test_waiting_quality_names_follow_up_items_as_valuable() -> None:
 
     assert quality["count"] == 3
     assert set(quality["valuable_source_ids"]) == {"rev-1", "prop-high"}
+
+
+# --- pending preferred pack promotions (#2829) --------------------------------
+
+
+def test_a_pending_pack_promotion_needs_a_request_id() -> None:
+    """A pending approval without an id contributes no Attention item."""
+    from services.attention import _pack_promotion_item
+
+    assert _pack_promotion_item(SimpleNamespace(request_id=""), workspace_id="ws") is None
+
+
+def test_a_pending_pack_promotion_is_proactive_waiting_with_the_decision_hrefs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The Attention item names the trial, the benchmark, and both hrefs (#2829)."""
+    import services.attention as attention_module
+    import services.evolution as evolution_module
+
+    request = SimpleNamespace(
+        request_id="pack-approval-1",
+        trial_id="t-1",
+        benchmark="proxy_ifeval",
+        eval_hash="hash-1",
+    )
+    service = SimpleNamespace(pending_pack_approvals=lambda: [request])
+    monkeypatch.setattr(evolution_module, "get_evolution_service", lambda: service, raising=False)
+    items = attention_module._pack_promotion_items(workspace_id="ws-1")
+    assert len(items) == 1
+    item = items[0]
+    assert item.source_kind == "evolve_pack_promotion"
+    assert item.source_id == "pack-approval-1"
+    assert item.workspace_id == "ws-1"
+    assert item.attention_class == "proactive"
+    assert item.evidence["interruption"] == "waiting"
+    assert item.evidence["approve_href"].endswith("/pack-promotions/pack-approval-1/approve")
+    assert item.evidence["reject_href"].endswith("/pack-promotions/pack-approval-1/reject")
+    assert item.evidence["eval_hash"] == "hash-1"
+
+
+def test_an_unavailable_evolution_service_contributes_no_pack_promotion_items(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Attention renders without an Evolve service; the pack seam never raises."""
+    import services.attention as attention_module
+    import services.evolution as evolution_module
+
+    def _not_started() -> Any:
+        raise evolution_module.EvolutionServiceNotStarted()
+
+    monkeypatch.setattr(evolution_module, "get_evolution_service", _not_started, raising=False)
+    assert attention_module._pack_promotion_items(workspace_id="ws-1") == []
