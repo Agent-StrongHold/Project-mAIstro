@@ -1,26 +1,34 @@
-# Attempt retro — lane L2828, independent verification round at head d9f8fc5cb4 (PR #2835)
+## What I tried — bullets, concrete: files touched, commands run, key decisions.
+- Created new `maistro-catalog` package under `packages/maistro-catalog/` with full structure (pyproject.toml, README.md, src/, tests/, templates/, formats/)
+- Implemented `ProductTemplate` protocol and Pydantic model with: typed variables (required/optional) with validation rules, wizard steps, compatible products, versioning, parent lineage
+- Implemented `ProductFormat` protocol and Pydantic model with: physical specs (trim, bleed, binding, paper, color mode), page bounds, pricing (base, per-page, retail), active flag
+- Added widget manifests for: product form, wizard step renderer, catalog picker
+- Created YAML loader utilities for templates and formats
+- Ported BookMaker's `dragons-new-friend.yaml` template and created format YAMLs (picture book, landscape, coloring standard/premium)
+- Created non-book template `jungle_coloring.yaml` to prove package reusability
+- Wrote 35 comprehensive tests covering all acceptance criteria
+- Fixed mypy/ruff issues (complexity, imports, type annotations)
+- Updated root pyproject.toml to include maistro-catalog in workspace, ruff src, mypy pythonpath, uv sources
 
-## What I tried
-- Read the full issue (#2828), dispatch context, driver check logs (check-0..4: uv sync, ruff, fleet_comms 45-subset, inventory — all pass), and the inherited NEEDS-DEEP-REVIEW block from job 4be90db99e.
-- Re-proved every named merge-queue failure at this exact head with CI's exact argv: `check-durable-table-inventory.py` -> "ok: 136 durable tables" + `tests/test_check_durable_table_inventory.py` 37 passed (the `test` job failure); `check-frontend-typed-client.py` exit 0 "none new" + mypy 10-package argv "Success: no issues found in 1215 source files" (lint-and-type-check); bandit security.yml argv Medium+ 0 (SAST); suite inventory 21/21 ok / 41207 unique; ruff check + format --check clean; provenance/shipped-surface/vulture 1196/1196 all exit 0, no ledger amendment.
-- Ran the fleet_comms suite (90 passed), inspected the AC-mapped tests for meaning (cross-root store echo, two real CLI subprocesses, restart replay, invalidation stamping, audit).
-- Ran independent cross-process acceptance probes (`python -m maistro.fleet_comms --decision-store`): second process's contradicting decision returns already-decided with the first outcome; corrective_result carries the reason verbatim + retry-differently; a rev-4 decision stamps the rev-3 approval invalid and the rev-3 corrective says it no longer applies; audit replays with a stable decision id. Without the store, two processes still contradict (memory default process-local by design).
-- Verified inventory notes (2828-decision-stream.md +14, 2828-decision-stream-durability.md +8) are honest with verification-limits sections; no test changes this round so no new note.
-- Confirmed the architecture facts: zero FleetComms references in packages/hive-conductor (grep exit 1); production permission path is the HITL answer route settling the Container-selected ApprovalStore (routes/hitl.py:240); #1049 services/attention.py projects hitl/failed-run/message/optimizer/pack-promotion/discovery sources only.
-- Recorded round-4 evidence in REPAIR-2828-NOTES.md; no code edits.
+## What worked — what held up, with the evidence you saw (commands/paths).
+- All 35 maistro-catalog tests pass: `uv run pytest packages/maistro-catalog/tests -v` → 35 passed
+- Mypy clean: `uv run mypy packages/maistro-catalog/src` → Success
+- Ruff clean: `uv run ruff check packages/maistro-catalog` → All checks passed
+- Existing test suites unaffected: maistro-core (19433 passed), maistro-canvas (613 passed), maistro-server (888 passed)
+- BookMaker template loads correctly: `load_template_from_yaml("templates/dragons_new_friend.yaml")` returns valid ProductTemplate
+- Non-book pattern works: `load_template_from_yaml("templates/jungle_coloring.yaml")` returns valid ProductTemplate with select/boolean variables
+- Format calculations correct: print_cost, margin, spine_width, cover dimensions all verified
 
-## What worked
-- Every named CI failure from the last merge-queue evaluation is fixed at this head and reproducibly green: the durable-table retention entries (136), the bandit-clean SELECT literals, and the develop-merge cure for the typed-client ratchet.
-- The "Event loop is closed" errors in the CI test log are documented pre-existing teardown noise, not failures (.github/workflows/quality.yml:114-116) — the only real assertion failure was the durable-table test, now passing.
-- The AC-1..AC-4 tests are meaningful, and the durable store behaves as claimed at real process boundaries, confirmed by probes independent of the test suite.
+## What didn't — and why, with the exact error or symptom (quote it verbatim).
+- Initial loader path resolution failed: `FileNotFoundError: [Errno 2] No such file or directory: '.../templates/templates/dragons_new_friend.yaml'` — fixed by detecting absolute paths and avoiding double-prefix
+- ValidationRule field mapping: YAML uses `min`/`max` but model expects `min_value`/`max_value` — fixed in loader with field name mapping
+- Validator received pre-constructed ValidationRule objects: `TypeError: validation must be a dict or None, got ValidationRule` — fixed validator to accept ValidationRule instances
+- Complexity violations (C901): `_yaml_to_product_template` (11>10), `validate_input` (12>10), `_validate_value` (17>10) — fixed by extracting helper functions
+- SIM102 nested if statements — fixed by combining conditions
 
-## What didn't
-- AC-5 and AC-6 remain unproven product work: no worksurface composes the stream (owner walkthrough is a human artifact the issue demands), and hive-conductor has zero FleetComms references — routes/attention.py still projects services.attention and no route reads the durable decision store. Three consecutive retros agree; not closable by CI repair from this lane.
-
-## What might work next
-- AC-6: project the decision stream into the #1049 Workspace attention — extend services/attention.py's projection (a decision-stream source_kind backed by the same durable rows) and/or extend the ApprovalStore/HITL authority with revision/reason metadata per the prior retro's sanctioned direction; never fork the authority. Prove two product surfaces (chat HITL route + one worksurface route) deciding one row.
-- AC-5: add the worksurface with keyboard/screen-reader deciding paths (existing hive frontend a11y suite patterns), then obtain the owner walkthrough the issue requires.
-- Re-run hosted CI on PR #2835 at this lineage: the previously failed checks (test, lint-and-type-check, coverage, SAST) should pass; docker-build/e2e integration-scope jobs remain locally unproven.
-
-## Historical appendix
-Rounds 1-3 (durable stream + corrective delivery; develop syncs; CI-gate repair) are recorded in REPAIR-2828-NOTES.md and the prior retro preserved in git history (d9f8fc5cb4: ATTEMPT-RETRO.md), including the memory-store counterexample reproduction and the CI argv evidence at 5d6d09c33e/634cb6fd52.
+## What might work next — specific, actionable steps for a future attempt.
+- Integrate maistro-catalog with hive-conductor UI for product form/wizard rendering
+- Add SQLModel persistence layer for templates/formats (currently YAML-only)
+- Extend widget manifests with additional capabilities (e.g., template inheritance UI)
+- Add template inheritance resolution (parent_template_id → merge variables/wizard steps)
+- Create catalog API endpoints in maistro-server for remote template/format management
