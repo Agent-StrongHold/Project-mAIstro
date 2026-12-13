@@ -278,3 +278,50 @@ def test_two_candidates_touching_one_file_propose_one_file_with_both_provenances
     assert out.proposal_id == _deterministic_proposal_id(
         inputs.ranked_candidates[: inputs.max_candidates], inputs.test_results
     )
+
+
+async def test_judge_metadata_reads_the_judge_stages_top_level_fields() -> None:
+    """Judge metadata comes from the judge output's own fields, by name.
+
+    The canonical executor merges the judge stage's output into these inputs
+    by field name; a CandidateScore dict carries none of them, so reading
+    them out of candidates[0] (the old behavior) recorded an empty judgment.
+    """
+
+    node = FusionProposeNode()
+    inputs = FusionProposeIn(
+        ranked_candidates=[{"lane_id": "lane-1", "overall_score": 0.9, "file_provenance": []}],
+        judge_model="judge-model-x",
+        rubric_used="rubric-y",
+        blind_judgment=True,
+        fallback_used=True,
+    )
+
+    out = await node._execute(inputs, _ctx())
+
+    assert out.proposal.judge_metadata == {
+        "judge_model": "judge-model-x",
+        "rubric_used": "rubric-y",
+        "blind_judgment": True,
+        "fallback_used": True,
+    }
+
+
+async def test_output_carries_the_ranking_for_the_decide_stage() -> None:
+    """The decide stage's `ranked_candidates` input fills from this output.
+
+    The canonical executor merges immediate-predecessor outputs by field
+    name: without this field the decision surface would show no ranking even
+    though the judge ranked the candidates.
+    """
+
+    node = FusionProposeNode()
+    inputs = FusionProposeIn(
+        ranked_candidates=_RANKED,
+        test_results=_TEST_RESULTS,
+    )
+
+    out = await node._execute(inputs, _ctx())
+
+    assert out.ranked_candidates == inputs.ranked_candidates[: inputs.max_candidates]
+    assert out.proposal.ranked_candidates == out.ranked_candidates

@@ -60,8 +60,8 @@ async def test_test_run_runs_pytest_in_the_worktree_and_parses_the_verdict(
     import maistro.graph.nodes.fusion_test_run as fusion_test_run
 
     # The stage's verdict comes from pytest's exit code; the counts come from
-    # summary-word occurrences in the captured output (its documented
-    # simplified parsing — pytest-json-report is the production upgrade path).
+    # pytest's own numeric summary wording, not substring hits: "3 passed"
+    # is three passing tests, not the word "passed" seen once.
     spy = _RunSpy(returncode=0, stdout="3 passed in 0.02s\n")
     monkeypatch.setattr(fusion_test_run.subprocess, "run", spy)
 
@@ -77,7 +77,7 @@ async def test_test_run_runs_pytest_in_the_worktree_and_parses_the_verdict(
     assert result.lane_id == "lane-1"
     assert result.passed is True, "exit code 0 means the required suite passed"
     assert result.required_tests_passed is True
-    assert result.passed_tests == 1 and result.total_tests == 1
+    assert result.passed_tests == 3 and result.total_tests == 3
     assert result.failed_tests == 0
     assert "passed" in result.output
 
@@ -88,6 +88,94 @@ async def test_test_run_runs_pytest_in_the_worktree_and_parses_the_verdict(
     assert "--timeout=300" in call["cmd"]
     assert str(Path(worktree) / "test_demo.py") in call["cmd"]
     assert call["cmd"][:3] == ["uv", "run", "pytest"]
+
+
+@pytest.mark.asyncio
+async def test_test_run_counts_come_from_numbers_not_substrings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Warnings that mention 'error' are not failed tests; multi-count
+    summaries parse as their numbers (#2827 stage 2 record-keeping)."""
+
+    import maistro.graph.nodes.fusion_test_run as fusion_test_run
+
+    spy = _RunSpy(
+        returncode=1,
+        stdout=(
+            "2 failed, 3 passed, 1 error in 0.30s\n"
+            "============================= warnings summary =============================\n"
+            "UserWarning: error while parsing config\n"
+        ),
+    )
+    monkeypatch.setattr(fusion_test_run.subprocess, "run", spy)
+
+    node = FusionTestRunNode()
+    out = await node._execute(
+        FusionTestRunIn(
+            lanes=[{"lane_id": "lane-1", "worktree_path": _worktree_with_tests(tmp_path)}]
+        ),
+        _ctx(),
+    )
+
+    result = out.test_results[0]
+    assert result.passed is False
+    assert result.passed_tests == 3
+    assert result.failed_tests == 3, "1 error + 2 failed; the warning's 'error' is not a test"
+    assert result.total_tests == 6
+
+
+@pytest.mark.asyncio
+async def test_test_run_emits_judge_shaped_candidates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage 2 hands the judge tested candidates, not bare test results.
+
+    Each candidate carries the lane's recorded TestResult dump plus the work
+    content the lane child Run produced (captured by fan-out and passed to
+    this stage on the lane): the canonical executor merges stage outputs into
+    the next stage's inputs by field name, so `candidates` is the field that
+    carries tested candidates into fusion.judge.
+    """
+
+    import maistro.graph.nodes.fusion_test_run as fusion_test_run
+
+    spy = _RunSpy(returncode=0, stdout="1 passed in 0.01s\n")
+    monkeypatch.setattr(fusion_test_run.subprocess, "run", spy)
+
+    node = FusionTestRunNode()
+    out = await node._execute(
+        FusionTestRunIn(
+            lanes=[
+                {
+                    "lane_id": "lane-001-4f19c2ab",
+                    "run_id": "run-child-9",
+                    "worktree_path": _worktree_with_tests(tmp_path),
+                    "outputs": {
+                        "diff_summary": "changed line3",
+                        "file_changes": [
+                            {
+                                "path": "src/x.py",
+                                "hunks": [{"old_content": "line3\n", "new_content": "line3-b\n"}],
+                            }
+                        ],
+                    },
+                }
+            ]
+        ),
+        _ctx(),
+    )
+
+    assert len(out.candidates) == 1
+    candidate = out.candidates[0]
+    assert candidate["lane_id"] == "lane-001-4f19c2ab"
+    assert candidate["run_id"] == "run-child-9"
+    assert candidate["diff_summary"] == "changed line3"
+    assert candidate["file_changes"][0]["path"] == "src/x.py"
+    assert candidate["file_changes"][0]["hunks"][0]["new_content"] == "line3-b\n"
+    # The candidate embeds this lane's stage-2 verdict for the judge.
+    assert candidate["test_results"]["passed"] is True
+    assert candidate["test_results"]["lane_id"] == "lane-001-4f19c2ab"
+    assert [t.lane_id for t in out.test_results] == ["lane-001-4f19c2ab"]
 
 
 @pytest.mark.asyncio

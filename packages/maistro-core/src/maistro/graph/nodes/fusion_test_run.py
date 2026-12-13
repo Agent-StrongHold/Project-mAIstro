@@ -8,7 +8,9 @@ rubric says so, and the surface shows that it did.
 
 from __future__ import annotations
 
+import re
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -57,9 +59,75 @@ class FusionTestRunIn(BaseModel):
 
 
 class FusionTestRunOut(BaseModel):
-    """Output from the fusion test-run stage."""
+    """Output from the fusion test-run stage.
+
+    ``candidates`` is shaped for the judge stage's input: one dict per tested
+    lane that actually has a worktree, carrying the lane's recorded
+    ``TestResult`` dump plus the lane metadata and work content the lane child
+    Run produced (``diff_summary``/``file_changes`` when the lane emitted
+    them). The canonical executor merges immediate-predecessor outputs into
+    the next stage's inputs by field name, so this field is what carries the
+    tested candidates into ``fusion.judge`` — without it the judge runs on an
+    empty candidate list while test results exist. A lane without a worktree
+    is recorded as a failed ``TestResult`` only: there is nothing to judge.
+    """
 
     test_results: list[TestResult] = Field(default_factory=list)
+    candidates: list[dict[str, Any]] = Field(default_factory=list)
+
+
+def _candidate_from_lane(lane_data: Mapping[str, Any], result: TestResult) -> dict[str, Any]:
+    """One judge-shaped candidate dict for a tested lane.
+
+    The candidate carries the lane's recorded ``TestResult`` dump plus the
+    work content the lane's child Run produced: ``diff_summary`` and
+    ``file_changes`` pass through from the lane's captured outputs when the
+    lane graph emitted them (fusion.fan_out records the lane's terminal node
+    output on the lane). The stage never invents work content — a lane that
+    produced none yields a candidate whose test results still rank it.
+    """
+
+    outputs = lane_data.get("outputs")
+    outputs = outputs if isinstance(outputs, Mapping) else {}
+    raw_changes = outputs.get("file_changes")
+    file_changes = (
+        [change for change in raw_changes if isinstance(change, dict)]
+        if isinstance(raw_changes, list)
+        else []
+    )
+    return {
+        "lane_id": str(lane_data.get("lane_id", "")),
+        "run_id": lane_data.get("run_id"),
+        "worktree_path": str(lane_data.get("worktree_path", "")),
+        "test_results": result.model_dump(),
+        "diff_summary": str(outputs.get("diff_summary", "")),
+        "file_changes": file_changes,
+    }
+
+
+_PYTEST_COUNT = re.compile(r"\b(\d+) (passed|failed|errors?)\b")
+
+
+def _parse_pytest_counts(output: str) -> tuple[int, int, int]:
+    """Parse pytest's numeric summary counts from captured output.
+
+    Counts come from ``<N> passed|failed|errors`` occurrences — pytest's own
+    summary wording — not from substring hits: ``3 passed in 0.02s`` parses
+    as 3, and the word "error" inside a warning's text (no count before it)
+    is not a failed test. Totals cover the outcomes pytest reports; skips and
+    deselections are neither passes nor failures and are left out by design.
+    """
+
+    passed = failed = errored = 0
+    for count, word in _PYTEST_COUNT.findall(output):
+        n = int(count)
+        if word == "passed":
+            passed += n
+        elif word == "failed":
+            failed += n
+        else:
+            errored += n
+    return passed + failed + errored, passed, failed + errored
 
 
 @register_node
@@ -115,14 +183,11 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
                 timeout=timeout_seconds + 30,
             )
 
-            # Parse output for test counts (simplified)
+            # Parse test counts from pytest's own numeric summary wording.
             output = result.stdout + result.stderr
             passed = result.returncode == 0
 
-            # Simple parsing - in production use pytest-json-report
-            total = output.count("passed") + output.count("failed") + output.count("error")
-            passed_count = output.count("passed")
-            failed_count = output.count("failed") + output.count("error")
+            total, passed_count, failed_count = _parse_pytest_counts(output)
 
             return passed, total, passed_count, failed_count, 0.0, output
 
@@ -133,6 +198,7 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
 
     async def _execute(self, inputs: FusionTestRunIn, ctx: NodeContext) -> FusionTestRunOut:
         test_results: list[TestResult] = []
+        candidates: list[dict[str, Any]] = []
 
         for lane_data in inputs.lanes:
             lane_id = lane_data.get("lane_id", "")
@@ -192,5 +258,6 @@ class FusionTestRunNode(BaseNode[FusionTestRunIn, FusionTestRunOut]):
                 required_tests_passed=req_passed,
             )
             test_results.append(result)
+            candidates.append(_candidate_from_lane(lane_data, result))
 
-        return FusionTestRunOut(test_results=test_results)
+        return FusionTestRunOut(test_results=test_results, candidates=candidates)

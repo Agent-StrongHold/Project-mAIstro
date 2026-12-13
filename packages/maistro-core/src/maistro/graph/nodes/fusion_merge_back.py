@@ -147,19 +147,55 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
 
         A hunk carries its own old/new content, so it applies iff its old
         content matches exactly one contiguous block of lines in the current
-        file: zero matches (or a file that does not exist) is a conflict, and
-        more than one match is refused as ambiguous rather than guessed at.
-        Hunks apply sequentially, each against the result of the previous one.
-        A hunk with empty old content is a new-file hunk: it creates the file
-        and conflicts if the file already has content.
+        file. A hunk whose path does not stay inside the merge worktree — an
+        absolute path, a ``..`` climb, or a symlink that resolves out — is
+        refused without touching the filesystem: accepted hunks come from
+        judged candidates, and a work order may never be an arbitrary-write
+        primitive.
         """
-        full_path = Path(worktree_path) / file_path
+        worktree_root = Path(worktree_path).resolve()
+        candidate_path = Path(worktree_path) / file_path
+        full_path = candidate_path.resolve()
+        if not full_path.is_relative_to(worktree_root):
+            return MergeResult(
+                file_path=file_path,
+                status="error",
+                error=(f"refused: hunk path {file_path!r} resolves outside the merge worktree"),
+            )
 
         if full_path.exists():
             current_lines = full_path.read_text().splitlines(keepends=True)
         else:
             current_lines = []
 
+        applied = self._apply_hunks_to_lines(
+            file_path, hunks, current_lines, file_exists=full_path.exists()
+        )
+        if isinstance(applied, MergeResult):
+            return applied
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text("".join(applied))
+        return MergeResult(
+            file_path=file_path,
+            status="merged",
+            hunks_applied=len(hunks),
+        )
+
+    def _apply_hunks_to_lines(
+        self,
+        file_path: str,
+        hunks: list[dict[str, Any]],
+        current_lines: list[str],
+        *,
+        file_exists: bool,
+    ) -> list[str] | MergeResult:
+        """Apply hunks sequentially to the file's lines (or refuse one).
+
+        Zero matches (or a file that does not exist) is a conflict, and more
+        than one match is refused as ambiguous rather than guessed at. A hunk
+        with empty old content is a new-file hunk: it creates the file and
+        conflicts if the file already has content.
+        """
         for hunk in hunks:
             old_content = str(hunk.get("old_content", ""))
             new_content = str(hunk.get("new_content", ""))
@@ -188,7 +224,7 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
                     error=(
                         f"hunk does not apply to {file_path}: its old content "
                         "matches no line block in the current file"
-                        + ("" if full_path.exists() else " (file does not exist)")
+                        + ("" if file_exists else " (file does not exist)")
                     ),
                 )
             if len(matches) > 1:
@@ -206,14 +242,7 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
                 current_lines[:start] + new_lines + current_lines[start + len(old_lines) :]
             )
 
-        full_path.parent.mkdir(parents=True, exist_ok=True)
-        full_path.write_text("".join(current_lines))
-        hunks_applied = len(hunks)
-        return MergeResult(
-            file_path=file_path,
-            status="merged",
-            hunks_applied=hunks_applied,
-        )
+        return current_lines
 
     def _group_hunks_by_file(
         self, accepted_hunks: list[dict[str, Any]]

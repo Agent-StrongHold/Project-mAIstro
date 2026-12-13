@@ -62,6 +62,17 @@ class FusionProposeIn(BaseModel):
     test_results: list[dict[str, Any]] = Field(
         default_factory=list, description="Test results from test_run stage"
     )
+    # Judge metadata, filled by field name from the judge stage's output (the
+    # canonical executor merges immediate-predecessor outputs into these
+    # inputs). Read from the stage's own output fields, never re-derived from
+    # inside a candidate dict.
+    judge_model: str = Field(default="", description="Model that judged the candidates")
+    rubric_used: str = Field(default="", description="Rubric the judge scored against")
+    blind_judgment: bool = Field(default=True, description="Judge was blind to lane identity")
+    fallback_used: bool = Field(
+        default=False,
+        description="Judge fell back to the deterministic offline ranking (no model call)",
+    )
     max_candidates: int = Field(default=4, ge=1, le=8, description="Max candidates in proposal")
 
 
@@ -76,6 +87,10 @@ class FusionProposeOut(BaseModel):
     # Attention payload (and through it merge-back's work order) carries the
     # content and per-file provenance the proposal actually contains.
     proposed_files: list[dict[str, Any]] = Field(default_factory=list)
+    # The ranked candidates, named for the decide stage's `ranked_candidates`
+    # input for the same reason: the decision surface shows the ranking the
+    # proposal was built from, without re-deriving it from the judge's record.
+    ranked_candidates: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def _test_results_by_lane(test_results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -180,9 +195,10 @@ class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
         proposal_id = _deterministic_proposal_id(candidates, inputs.test_results)
         test_results_by_lane = _test_results_by_lane(inputs.test_results)
         judge_metadata = {
-            "judge_model": candidates[0].get("judge_model", "") if candidates else "",
-            "rubric_used": candidates[0].get("rubric_used", "") if candidates else "",
-            "blind_judgment": candidates[0].get("blind_judgment", True) if candidates else True,
+            "judge_model": inputs.judge_model,
+            "rubric_used": inputs.rubric_used,
+            "blind_judgment": inputs.blind_judgment,
+            "fallback_used": inputs.fallback_used,
         }
 
         proposal = FusionProposal(
@@ -197,4 +213,5 @@ class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
             proposal=proposal,
             proposal_id=proposal_id,
             proposed_files=[file.model_dump() for file in proposal.proposed_files],
+            ranked_candidates=candidates,
         )

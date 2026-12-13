@@ -20,6 +20,7 @@ from typing import Any
 
 import pytest
 
+from maistro.graph.definitions import GraphTemplate, Node
 from maistro.graph.durable_runs import (
     CanonicalDurableRunStore,
     InMemoryGraphContinuationStore,
@@ -32,6 +33,7 @@ from maistro.graph.nodes.fusion_fan_out import FusionFanOutNode
 from maistro.graph.nodes.fusion_merge_back import FusionMergeBackNode
 from maistro.graph.seeds import fusion_seed
 from maistro.graph.template_adapter import snapshot_to_template
+from maistro.graph.templates import InMemoryGraphTemplateStore
 from maistro.projects.scope_store import InMemoryProjectScopeStore
 from maistro.runs import InMemoryRunStore
 from maistro.runs.model import RunStatus
@@ -69,12 +71,53 @@ def _repo(tmp_path: Path) -> str:
     return str(repo)
 
 
-def _fusion_graph(project_id: str) -> Any:
-    """The fusion DAG, instantiated from the recorded seed template."""
-    template = snapshot_to_template(
-        fusion_seed(), workspace_id=_WS, template_id="fusion", version=1
-    )
+def _fusion_graph(project_id: str, *, lane_graph_id: str = "") -> Any:
+    """The fusion DAG, instantiated from the recorded seed template.
+
+    With ``lane_graph_id`` set, the fan-out stage launches each lane from the
+    registered template instead of the fallback placeholder — the pack-driven
+    lane graph path the stage contract promises.
+    """
+
+    seed = fusion_seed()
+    if lane_graph_id:
+        for node_spec in seed["nodes"]:
+            if node_spec["id"] == "fusion_fan_out":
+                node_spec["inputs"]["lane_graph_id"] = lane_graph_id
+    template = snapshot_to_template(seed, workspace_id=_WS, template_id="fusion", version=1)
     return template.instantiate(project_id=project_id)
+
+
+def _lane_template() -> Any:
+    """A registered lane graph whose terminal node records lane work content.
+
+    ``transform.alias_keys`` is a pure pass-through: with static work-content
+    parameters it echoes them into its output — standing in for a lane node
+    that produced a diff — so the pipeline carries real content from the lane
+    child Run through test_run, judge, propose, and decide.
+    """
+
+    return GraphTemplate(
+        workspace_id=_WS,
+        name="fusion-lane-pack",
+        nodes=[
+            Node(
+                node_id="lane_work",
+                node_type="transform.alias_keys",
+                parameters={
+                    "diff_summary": "change line3 on src/x.py",
+                    "file_changes": [
+                        {
+                            "path": "src/x.py",
+                            "diff": "-line3\n+line3-changed\n",
+                            "hunks": [{"old_content": "line3\n", "new_content": "line3-changed\n"}],
+                        }
+                    ],
+                },
+            )
+        ],
+        metadata={"entry_node": "lane_work"},
+    )
 
 
 async def _spine() -> tuple[CanonicalDurableRunStore, InMemoryRunStore, str]:
@@ -86,13 +129,21 @@ async def _spine() -> tuple[CanonicalDurableRunStore, InMemoryRunStore, str]:
     return durable, run_store, root.project_id
 
 
-def _resolver(durable: CanonicalDurableRunStore, run_store: InMemoryRunStore) -> Any:
+def _resolver(
+    durable: CanonicalDurableRunStore,
+    run_store: InMemoryRunStore,
+    template_store: Any = None,
+) -> Any:
     """The node resolver: fusion composite stages wired to the canonical spine."""
 
     def resolve(node_id: str, graph: Any) -> Any:
         spec = next(node for node in graph.nodes if node.node_id == node_id)
         if spec.node_type == "fusion.fan_out":
-            return FusionFanOutNode(run_store=durable, canonical_run_store=run_store)
+            return FusionFanOutNode(
+                run_store=durable,
+                canonical_run_store=run_store,
+                template_store=template_store,
+            )
         if spec.node_type == "fusion.merge_back":
             return FusionMergeBackNode(run_store=durable, canonical_run_store=run_store)
         return get_node(spec.node_type)()
@@ -189,68 +240,81 @@ async def test_recovery_applies_exactly_the_recorded_accepted_hunk(
 ) -> None:
     """Replay from the recorded artifacts: decisions decide, merge-back applies.
 
-    The recorded answer accepts one content-bearing hunk and rejects another.
-    The recovered merge-back applies exactly the accepted one — the recorded
-    new content lands on the branch, the rejected change does not — and the
-    merge-back is a canonical child Run of the fusion Run.
+    The content the human decided on comes from the pipeline, not from the
+    answer: the lane child Run records the work content, stage 2 hands tested
+    candidates to the judge, the judge ranks with per-file provenance, the
+    propose stage flattens the proposal for the decide stage's inputs, and
+    the recorded answer names only the hunk it accepts. The recovered
+    merge-back applies exactly that accepted hunk — the recorded new content
+    lands on the branch — and the merge-back is a canonical child Run of the
+    fusion Run.
     """
+
     repo = _repo(tmp_path)
     monkeypatch.chdir(repo)
     tip_before = _git("rev-parse", "main", cwd=repo)
 
     durable, run_store, project_id = await _spine()
-    graph = _fusion_graph(project_id)
+    templates = InMemoryGraphTemplateStore()
+    lane_template = await templates.put(_lane_template())
+    graph = _fusion_graph(project_id, lane_graph_id=lane_template.template_id)
     run = await run_store.create_run(
         graph, initial_status=RunStatus.QUEUED, actor_principal_id="user-1"
     )
     crashed = await run_durable_graph(
         graph,
         store=durable,
-        node_resolver=_resolver(durable, run_store),
+        node_resolver=_resolver(durable, run_store, templates),
         run_id=run.run_id,
         run_store=run_store,
         actor_principal_id="user-1",
     )
     assert crashed.run.status is RunStatus.PAUSED
     decide_spec = next(node for node in graph.nodes if node.node_type == "fusion.decide")
+    propose_spec = next(node for node in graph.nodes if node.node_type == "fusion.propose")
 
-    accepted_hunk = {
-        "hunk_index": 0,
-        "decision": "accept",
-        "reason": "tests pass on the lane",
-        "candidate_lane_id": "lane-001-4f19c2ab",
-        "old_content": "line3\n",
-        "new_content": "line3-changed\n",
-    }
-    rejected_hunk = {
-        "hunk_index": 1,
-        "decision": "reject",
-        "reason": "wrong direction",
-        "old_content": "",
-        "new_content": "line9-added\n",
-    }
+    # The pipeline carried lane content through every stage up to the pause:
+    # the proposal the human decided on has the lane's hunk, provenance and
+    # per-lane test results — nothing here is injected by the test.
+    propose_run = next(nr for nr in crashed.node_runs if nr.node_id == propose_spec.node_id)
+    assert propose_run.result["proposed_files"], "propose emitted the proposal's files"
+    assert propose_run.result["ranked_candidates"], "propose carried the judge's ranking"
+    assert propose_run.result["proposal"]["test_results_by_lane"], (
+        "stage-2 results reached the proposal"
+    )
+    proposed_hunk = propose_run.result["proposed_files"][0]["hunks"][0]
+    assert proposed_hunk["file_path"] == "src/x.py"
+    assert proposed_hunk["new_content"] == "line3-changed\n"
+
+    # The recorded answer names the hunk it decided on — file and index and
+    # verdict only. Every content and provenance field is joined from the
+    # proposal the pause displayed.
     await durable.submit_hitl_answer(
         crashed.run_id,
         decide_spec.node_id,
-        _recorded_answer(hunks=[accepted_hunk, rejected_hunk]),
+        _recorded_answer(
+            hunks=[{"hunk_index": 0, "decision": "accept", "reason": "tests pass on the lane"}],
+        ),
         authorization=_AUTHORIZATION,
     )
     recovered = await resume_durable_graph(
         crashed.run_id,
         store=durable,
-        node_resolver=_resolver(durable, run_store),
+        node_resolver=_resolver(durable, run_store, templates),
         run_store=run_store,
     )
 
     assert recovered.run.status is RunStatus.COMPLETED
     # The replayed post-decision behavior is the recorded artifact, exactly:
-    # accepted hunks in canonical hunk order, content joined from the record.
+    # the accepted hunk is the proposed hunk — content and candidate
+    # provenance joined from the proposal, not the answer.
     decide_run = next(nr for nr in recovered.node_runs if nr.node_id == decide_spec.node_id)
     accepted = decide_run.result["accepted_hunks"]
     assert [hunk["hunk_index"] for hunk in accepted] == [0]
+    assert accepted[0]["file_path"] == "src/x.py"
     assert accepted[0]["old_content"] == "line3\n"
     assert accepted[0]["new_content"] == "line3-changed\n"
-    assert accepted[0]["candidate_lane_id"] == "lane-001-4f19c2ab"
+    assert accepted[0]["candidate_lane_id"], "provenance joined from the proposal"
 
     # The branch moved to the merge commit and carries the accepted change —
     # and only the accepted change.
@@ -258,7 +322,6 @@ async def test_recovery_applies_exactly_the_recorded_accepted_hunk(
     assert tip_after != tip_before
     content = _git("show", "main:src/x.py", cwd=repo)
     assert "line3-changed" in content
-    assert "line9-added" not in content
 
     # Merge-back is itself a canonical Run: a completed child of the fusion Run.
     merge_spec = next(node for node in graph.nodes if node.node_type == "fusion.merge_back")

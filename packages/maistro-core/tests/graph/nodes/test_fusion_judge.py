@@ -112,6 +112,44 @@ def test_judge_prompt_is_blind_to_lane_identity() -> None:
     assert lane_map["candidate_1"] == "lane-001-4f19c2ab"
 
 
+def test_judge_prompt_is_blind_to_real_test_result_payloads() -> None:
+    """A stage-2 TestResult dump leaks nothing to the judge (#2827 AC 2).
+
+    Stage 2 records TestResults whose lane_id/run_id name the lane and whose
+    pytest output carries the lane worktree path. The anonymized view the
+    prompt is built from drops the identity fields and scrubs the lane id out
+    of the free-text fields — probed here with the exact payload shape stage
+    2 emits, not a hand-crafted dict that omits them.
+    """
+
+    from maistro.graph.nodes.fusion_test_run import TestResult
+
+    lane_id = "lane-001-secret42"
+    run_id = "run-secret-99"
+    worktree_hint = "/tmp/fusion/lane-001-secret42/worktree"
+    result = TestResult(
+        lane_id=lane_id,
+        run_id=run_id,
+        passed=True,
+        total_tests=4,
+        passed_tests=4,
+        output=f"4 passed in 0.10s (worktree {worktree_hint})\n",
+        error=None,
+        required_tests_passed=True,
+    )
+    candidates = [{"lane_id": lane_id, "test_results": result.model_dump()}]
+
+    anonymized, _ = _anonymized_candidates(candidates)
+    prompt = _build_judge_prompt(anonymized, rubric_text="")
+
+    assert lane_id not in prompt
+    assert run_id not in prompt
+    assert worktree_hint not in prompt
+    # The verdict and counts the judge is allowed to see survive the scrub.
+    assert '"passed": true' in prompt
+    assert '"total_tests": 4' in prompt
+
+
 def _offline_out(node: FusionJudgeNode, inputs: FusionJudgeIn, ctx: NodeContext):
     return asyncio.run(node._execute(inputs, ctx))
 
@@ -141,6 +179,46 @@ def test_failing_required_tests_cannot_outrank_passing() -> None:
     # Ranks are re-assigned after the rule, and stage-2 results travel with them.
     assert [c.rank for c in out.ranked_candidates] == [1, 2]
     assert out.ranked_candidates[1].test_results_summary["total_tests"] == 10
+    # Stage-2 results are forwarded on the output, named for the propose
+    # stage's by-field-name input merge — the canonical path for results to
+    # reach the proposal.
+    assert out.test_results == [candidate["test_results"] for candidate in inputs.candidates]
+
+
+def test_untested_candidate_cannot_outrank_a_tested_one() -> None:
+    """An unknown stage-2 verdict is unproven, not passing (fail-closed).
+
+    A candidate with no recorded test results — or one that does not state
+    the required-tests verdict — cannot outrank a candidate whose required
+    tests are recorded as passing, however good its other signals look.
+    """
+
+    node = FusionJudgeNode()
+    ctx = _judge_context()
+    inputs = FusionJudgeIn(
+        rubric_id="r1",
+        candidates=[
+            {"lane_id": "lane-untested", "test_results": {}, "diff_summary": "looks great"},
+            {
+                "lane_id": "lane-tested",
+                "test_results": {
+                    "total_tests": 2,
+                    "passed_tests": 2,
+                    "required_tests_passed": True,
+                },
+            },
+            {"lane_id": "lane-no-verdict", "test_results": {"total_tests": 4, "passed_tests": 4}},
+        ],
+    )
+
+    out = _offline_out(node, inputs, ctx)
+
+    top = out.ranked_candidates[0]
+    assert top.lane_id == "lane-tested", "only a recorded required-tests pass can top the rank"
+    assert top.required_tests_passed is True
+    # The other two: an empty record and a record without the verdict field
+    # both fail closed.
+    assert [c.required_tests_passed for c in out.ranked_candidates[1:]] == [False, False]
 
 
 def test_rubric_override_lets_failing_candidate_outrank_and_records_it() -> None:
@@ -184,6 +262,57 @@ def test_offline_fallback_reports_no_model_judgment() -> None:
     # Deterministic: a fully passing candidate outranks a candidate with no tests.
     assert out.ranked_candidates[0].overall_score == pytest.approx(1.0)
     assert out.ranked_candidates[1].overall_score == pytest.approx(0.0)
+
+
+def test_offline_ranking_carries_the_lanes_recorded_file_provenance() -> None:
+    """The offline ranking records which files each candidate claims (AC 4).
+
+    Without a model there are no invented scores — and no invented hunks: the
+    per-file provenance passes through the files (and any pre-computed hunks)
+    the lane itself recorded in ``file_changes``, and invents nothing for a
+    candidate that recorded no file changes.
+    """
+
+    node = FusionJudgeNode()
+    ctx = _judge_context()
+    inputs = FusionJudgeIn(
+        rubric_id="r1",
+        candidates=[
+            {
+                "lane_id": "lane-a",
+                "test_results": {
+                    "total_tests": 4,
+                    "passed_tests": 4,
+                    "required_tests_passed": True,
+                },
+                "file_changes": [
+                    {
+                        "path": "src/x.py",
+                        "diff": "+x = 1",
+                        "hunks": [{"old_content": "x = 0\n", "new_content": "x = 1\n"}],
+                    }
+                ],
+            },
+            _candidate("lane-b", total=0, passed=0),
+        ],
+    )
+
+    out = _offline_out(node, inputs, ctx)
+
+    top = out.ranked_candidates[0]
+    assert top.lane_id == "lane-a"
+    assert len(top.file_provenance) == 1
+    assert top.file_provenance[0].file_path == "src/x.py"
+    assert top.file_provenance[0].candidate_lane_id == "lane-a"
+    assert top.file_provenance[0].hunks == [{"old_content": "x = 0\n", "new_content": "x = 1\n"}]
+    # The un-judged nature stays visible on the provenance record.
+    assert "offline" in top.file_provenance[0].rationale
+    # No hunks recorded by the lane: the provenance names the file but
+    # invents no hunk content.
+    second = out.ranked_candidates[1]
+    assert second.lane_id == "lane-b"
+    assert second.file_provenance[0].file_path == "src/x.py"
+    assert second.file_provenance[0].hunks == []
 
 
 def test_governed_judge_response_parsing_is_fail_closed() -> None:

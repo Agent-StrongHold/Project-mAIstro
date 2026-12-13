@@ -101,6 +101,11 @@ class FusionJudgeOut(BaseModel):
     """Output from the fusion judge stage."""
 
     ranked_candidates: list[CandidateScore] = Field(default_factory=list)
+    # The stage-2 test results the judge received, forwarded per candidate so
+    # the canonical executor's by-field-name merge hands them to the propose
+    # stage — the proposal's per-lane test table is the judge's own input,
+    # not a re-derivation.
+    test_results: list[dict[str, Any]] = Field(default_factory=list)
     judge_model: str = ""
     rubric_used: str = ""
     blind_judgment: bool = True
@@ -115,13 +120,35 @@ class FusionJudgeOut(BaseModel):
 def _scrub_identity(text: Any, lane_id: str, anon_id: str) -> Any:
     """Redact a lane's own id from lane-supplied free text.
 
-    diff summaries and diffs are written by the lane, so a lane can (accidentally
-    or deliberately) sign its work. The judge sees the anonymized id instead.
+    diff summaries, diffs, and recorded test output are written by the lane,
+    so a lane can (accidentally or deliberately) sign its work. The judge
+    sees the anonymized id instead.
     """
 
     if isinstance(text, str) and lane_id and lane_id in text:
         return text.replace(lane_id, anon_id)
     return text
+
+
+def _anonymized_test_results(test_results: Any, lane_id: str, anon_id: str) -> Any:
+    """A blind view of one candidate's stage-2 test results.
+
+    Stage-2 records ``TestResult`` dumps whose ``lane_id``/``run_id`` name the
+    lane outright and whose ``output``/``error`` text can name it (the pytest
+    output carries the worktree path, which contains the lane id). The blind
+    judge sees the pass/fail verdict and counts — never the identity fields,
+    and free-text fields with the lane's own id scrubbed to the anon id.
+    """
+
+    if isinstance(test_results, Mapping):
+        return {
+            key: (_scrub_identity(value, lane_id, anon_id) if isinstance(value, str) else value)
+            for key, value in test_results.items()
+            if key not in ("lane_id", "run_id")
+        }
+    if isinstance(test_results, str):
+        return _scrub_identity(test_results, lane_id, anon_id)
+    return test_results
 
 
 def _anonymized_candidates(
@@ -138,7 +165,9 @@ def _anonymized_candidates(
         anonymized.append(
             {
                 "candidate_id": anon_id,
-                "test_results": candidate.get("test_results", {}),
+                "test_results": _anonymized_test_results(
+                    candidate.get("test_results", {}), lane_id, anon_id
+                ),
                 "diff_summary": _scrub_identity(
                     candidate.get("diff_summary", ""), lane_id, anon_id
                 ),
@@ -198,17 +227,29 @@ def _build_judge_prompt(anonymized: list[dict[str, Any]], rubric_text: str) -> s
 
 
 def _required_tests_passed(candidate: Mapping[str, Any]) -> bool:
-    """Whether the candidate's required tests passed (stage-2 verdict, default pass)."""
+    """Whether the candidate's required tests passed (stage-2 verdict).
+
+    Fail-closed: a candidate with no recorded test results — or one whose
+    stage-2 record does not state the required-tests verdict — is not proven
+    to pass, so it cannot outrank a candidate that is. #2827's rule is about
+    not letting unproven work beat tested work; an unknown verdict is
+    unproven, not passing.
+    """
 
     test_results = candidate.get("test_results") or {}
-    return bool(test_results.get("required_tests_passed", True))
+    if not test_results:
+        return False
+    return bool(test_results.get("required_tests_passed", False))
 
 
 def _offline_ranking(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Deterministic no-model ranking from recorded test results.
 
     Blind by construction: it reads only the anonymized position and the test
-    summary — never a lane id. No model scores are fabricated.
+    summary — never a lane id. No model scores are fabricated, and no hunk
+    content is invented: per-file provenance passes through the files (and
+    any pre-computed hunks) the lane itself recorded in ``file_changes``, so
+    downstream stages can show which files each un-judged candidate claims.
     """
 
     ranked = []
@@ -221,10 +262,48 @@ def _offline_ranking(candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "candidate_id": f"candidate_{i + 1}",
                 "overall_score": score,
-                "file_provenance": [],
+                "file_provenance": _offline_file_provenance(candidate, score),
             }
         )
     return ranked
+
+
+def _lane_recorded_hunks(file_change: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The hunks the lane itself recorded on one file change, if any."""
+
+    raw_hunks = file_change.get("hunks") or []
+    if not isinstance(raw_hunks, list):
+        return []
+    return [hunk for hunk in raw_hunks if isinstance(hunk, dict)]
+
+
+def _offline_file_provenance(candidate: dict[str, Any], score: float) -> list[dict[str, Any]]:
+    """Per-file provenance from the candidate's own recorded file changes.
+
+    The path comes from the lane's file change (``path`` or ``file_path``);
+    hunks pass through only when the lane recorded them with content — the
+    offline ranking never synthesizes old/new content on its own.
+    """
+
+    file_changes = candidate.get("file_changes") or []
+    if not isinstance(file_changes, list):
+        return []
+    provenance: list[dict[str, Any]] = []
+    for file_change in file_changes:
+        if not isinstance(file_change, Mapping):
+            continue
+        file_path = str(file_change.get("path") or file_change.get("file_path") or "")
+        if not file_path:
+            continue
+        provenance.append(
+            {
+                "file_path": file_path,
+                "score": score,
+                "rationale": "offline fallback ranking: not judged by a model",
+                "hunks": _lane_recorded_hunks(file_change),
+            }
+        )
+    return provenance
 
 
 def _content_from_body(body: Mapping[str, Any]) -> str:
@@ -469,6 +548,11 @@ class FusionJudgeNode(BaseNode[FusionJudgeIn, FusionJudgeOut]):
 
         return FusionJudgeOut(
             ranked_candidates=ranked,
+            test_results=[
+                dict(candidate["test_results"])
+                for candidate in inputs.candidates
+                if isinstance(candidate.get("test_results"), Mapping)
+            ],
             judge_model=judge_model,
             rubric_used=rubric_used,
             blind_judgment=blind_judgment,

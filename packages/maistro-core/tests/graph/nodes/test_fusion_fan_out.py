@@ -310,3 +310,243 @@ async def test_fan_out_counts_only_lanes_that_reached_a_child_run() -> None:
         await node._execute(
             FusionFanOutIn(pack_id="pack-1", brief="fix the bug", lane_count=1), _ctx()
         )
+
+
+@pytest.mark.asyncio
+async def test_failed_child_run_is_not_counted_as_launched(tmp_path: Path) -> None:
+    """A child Run that executed and FAILED is not a launched lane.
+
+    The verifier's live run showed both lanes' child Runs ending FAILED while
+    fan_out reported success: `run_id is not None` counted admission, not
+    outcome. A lane whose child Run failed is a failed lane, and a fan-out
+    that produced only failed lanes fails the stage.
+    """
+
+    from maistro.graph.definitions import Graph, GraphTemplate, Node
+    from maistro.graph.durable_runs import (
+        CanonicalDurableRunStore,
+        InMemoryGraphContinuationStore,
+    )
+    from maistro.graph.templates import InMemoryGraphTemplateStore
+    from maistro.projects.scope_store import InMemoryProjectScopeStore
+    from maistro.runs.store import InMemoryRunStore
+
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("ws-1")
+    canonical = InMemoryRunStore(project_store=projects)
+    durable = CanonicalDurableRunStore(canonical, InMemoryGraphContinuationStore())
+
+    parent = await canonical.create_run(
+        Graph(
+            workspace_id="ws-1",
+            project_id=root.project_id,
+            name="fusion-parent",
+            nodes=[Node(node_id="fusion_fan_out", node_type="fusion.fan_out", parameters={})],
+            metadata={"entry_node": "fusion_fan_out"},
+        ),
+        actor_principal_id="user-1",
+    )
+    node_run = await canonical.create_node_run(parent.run_id, node_id="fusion_fan_out")
+    ctx = NodeContext(
+        run_id=parent.run_id,
+        dag_id="dag-1",
+        node_id="fusion_fan_out",
+        node_run_id=node_run.node_run_id,
+        attempt_id="attempt-1",
+        user_id="user-1",
+        workspace_id="ws-1",
+        project_id=root.project_id,
+    )
+
+    store = InMemoryGraphTemplateStore()
+    template = await store.put(
+        GraphTemplate(
+            workspace_id="ws-1",
+            name="fusion-lane-broken",
+            nodes=[
+                Node(
+                    node_id="lane_work",
+                    node_type="no.such.registered.kind",
+                    parameters={},
+                ),
+            ],
+            metadata={"entry_node": "lane_work"},
+        )
+    )
+
+    node = FusionFanOutNode(run_store=durable, canonical_run_store=canonical, template_store=store)
+    with pytest.raises(FusionFanOutFailed, match="launched 0 lanes"):
+        await node._execute(
+            FusionFanOutIn(
+                pack_id="pack-1",
+                brief="fix the bug",
+                lane_count=1,
+                lane_graph_id=template.template_id,
+                worktree_base_path=str(tmp_path / "lanes"),
+            ),
+            ctx,
+        )
+
+
+@pytest.mark.asyncio
+async def test_lane_launch_inputs_reach_the_template_and_survive_on_the_lane(
+    tmp_path: Path,
+) -> None:
+    """The lane graph receives the brief and lane context; its output is captured.
+
+    A template-instantiated lane graph launches with `brief`/`pack_id`/
+    `lane_id`/`worktree_path` as launch inputs — recorded in the admission
+    snapshot, so the durable launch-state contract holds — and the lane's
+    terminal node output is captured on the FanOutLane for stage 2.
+    """
+
+    from maistro.graph.definitions import Graph, GraphTemplate, Node
+    from maistro.graph.durable_runs import (
+        CanonicalDurableRunStore,
+        InMemoryGraphContinuationStore,
+    )
+    from maistro.graph.durable_runs.launch import launch_state_from_run
+    from maistro.graph.templates import InMemoryGraphTemplateStore
+    from maistro.projects.scope_store import InMemoryProjectScopeStore
+    from maistro.runs.model import RunStatus
+    from maistro.runs.store import InMemoryRunStore
+
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("ws-1")
+    canonical = InMemoryRunStore(project_store=projects)
+    durable = CanonicalDurableRunStore(canonical, InMemoryGraphContinuationStore())
+
+    parent = await canonical.create_run(
+        Graph(
+            workspace_id="ws-1",
+            project_id=root.project_id,
+            name="fusion-parent",
+            nodes=[Node(node_id="fusion_fan_out", node_type="fusion.fan_out", parameters={})],
+            metadata={"entry_node": "fusion_fan_out"},
+        ),
+        actor_principal_id="user-1",
+    )
+    node_run = await canonical.create_node_run(parent.run_id, node_id="fusion_fan_out")
+    ctx = NodeContext(
+        run_id=parent.run_id,
+        dag_id="dag-1",
+        node_id="fusion_fan_out",
+        node_run_id=node_run.node_run_id,
+        attempt_id="attempt-1",
+        user_id="user-1",
+        workspace_id="ws-1",
+        project_id=root.project_id,
+    )
+
+    store = InMemoryGraphTemplateStore()
+    template = await store.put(
+        GraphTemplate(
+            workspace_id="ws-1",
+            name="fusion-lane-pack",
+            # transform.alias_keys is a pure pass-through: its output echoes
+            # its inputs, so the lane's recorded work content (diff_summary,
+            # file_changes) is observable on the lane record.
+            nodes=[
+                Node(
+                    node_id="lane_work",
+                    node_type="transform.alias_keys",
+                    parameters={
+                        "diff_summary": "changed line3",
+                        "file_changes": [{"path": "src/x.py", "diff": "+x = 1"}],
+                    },
+                ),
+            ],
+            metadata={"entry_node": "lane_work"},
+        )
+    )
+
+    node = FusionFanOutNode(run_store=durable, canonical_run_store=canonical, template_store=store)
+    lane = await node._launch_lane(
+        lane_id="lane-000-deadbeef",
+        worktree_path=str(tmp_path / "wt"),
+        pack_id="pack-1",
+        brief="fix the bug",
+        lane_graph_id=template.template_id,
+        ctx=ctx,
+    )
+
+    assert lane.status == "completed"
+    child = await canonical.get_run(str(lane.run_id))
+    assert child is not None and child.status is RunStatus.COMPLETED
+    # The launch inputs were snapshotted on the admitted Run.
+    persisted_inputs, _ = launch_state_from_run(child)
+    assert persisted_inputs == {
+        "brief": "fix the bug",
+        "pack_id": "pack-1",
+        "lane_id": "lane-000-deadbeef",
+        "worktree_path": str(tmp_path / "wt"),
+    }
+    # The lane's terminal output is captured for the test-run stage.
+    assert lane.outputs["diff_summary"] == "changed line3"
+    assert lane.outputs["file_changes"] == [{"path": "src/x.py", "diff": "+x = 1"}]
+
+
+@pytest.mark.asyncio
+async def test_exhausted_budget_records_the_lane_without_launching_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`total_budget_seconds` bounds the whole fan-out, and is not decoration.
+
+    A lane the budget cannot accommodate is recorded as budget-exhausted
+    before any worktree is created or child Run admitted; a fan-out that can
+    launch nothing fails the stage.
+    """
+
+    import maistro.graph.nodes.fusion_fan_out as fusion_fan_out
+
+    # Freeze the clock far past any deadline: every lane is already out of
+    # budget before it can start.
+    monkeypatch.setattr(fusion_fan_out.time, "monotonic", lambda: 10_000.0)
+
+    node = FusionFanOutNode()
+
+    def no_worktree(base_path: str, lane_id: str) -> str:  # pragma: no cover
+        raise AssertionError("a budget-exhausted lane must not get a worktree")
+
+    monkeypatch.setattr(node, "_create_worktree", no_worktree)
+
+    with pytest.raises(FusionFanOutFailed, match="launched 0 lanes"):
+        await node._execute(
+            FusionFanOutIn(
+                pack_id="pack-1",
+                brief="fix the bug",
+                lane_count=2,
+                worktree_base_path=str(tmp_path / "lanes"),
+            ),
+            _ctx(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_lane_launch_exceeding_its_budget_share_fails_the_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane whose child Run overruns its share of the budget is failed."""
+
+    import asyncio as _asyncio
+
+    import maistro.graph.durable_runs as durable_runs
+
+    async def slow_walk(*args, **kwargs):  # pragma: no cover - replaces the walker
+        await _asyncio.sleep(30)
+
+    monkeypatch.setattr(durable_runs, "run_durable_graph", slow_walk)
+
+    node = FusionFanOutNode(run_store=object())
+    lane = await node._launch_lane(
+        lane_id="lane-000-deadbeef",
+        worktree_path=str(tmp_path / "wt"),
+        pack_id="pack-1",
+        brief="fix the bug",
+        lane_graph_id="",
+        ctx=_ctx(),
+        budget_seconds=0.05,
+    )
+
+    assert lane.status == "failed"
+    assert "budget" in (lane.error or "")

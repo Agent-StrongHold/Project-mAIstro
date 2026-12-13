@@ -813,3 +813,86 @@ async def test_failed_child_run_raises_with_its_recorded_error(tmp_path) -> None
     assert child.status is RunStatus.FAILED
     assert child.parent_run_id == parent_run_id
     assert "ghost-branch" in str(exc.value)
+
+
+def test_hunk_path_escaping_the_worktree_is_refused(tmp_path) -> None:
+    """A `..` climb in a hunk path writes nothing outside the worktree.
+
+    Accepted hunks come from judged candidates; a work order may never be an
+    arbitrary-write primitive. The escaping hunk is refused as an error and
+    the filesystem outside the merge worktree is untouched.
+    """
+
+    node = FusionMergeBackNode()
+    worktree, _ = _worktree_with_file(tmp_path)
+
+    result = node._apply_hunks_to_file(
+        "../escaped.txt",
+        [{"file_path": "../escaped.txt", "old_content": "", "new_content": "pwned\n"}],
+        worktree,
+    )
+
+    assert result.status == "error"
+    assert result.error is not None and "outside the merge worktree" in result.error
+    assert not (tmp_path / "escaped.txt").exists()
+    # Nothing was written anywhere by this refused hunk.
+    assert not (tmp_path / "wt" / "escaped.txt").exists()
+
+
+def test_hunk_path_resolving_via_symlink_is_refused(tmp_path) -> None:
+    """A symlink inside the worktree that points out is not a write target."""
+
+    node = FusionMergeBackNode()
+    worktree, _ = _worktree_with_file(tmp_path)
+    outside = tmp_path / "outside.txt"
+    outside.write_text("original\n")
+    (tmp_path / "wt" / "link.txt").symlink_to(outside)
+
+    result = node._apply_hunks_to_file(
+        "link.txt",
+        [{"file_path": "link.txt", "old_content": "original\n", "new_content": "rewritten\n"}],
+        worktree,
+    )
+
+    assert result.status == "error"
+    assert "outside the merge worktree" in (result.error or "")
+    assert outside.read_text() == "original\n"
+
+
+def test_absolute_hunk_path_is_refused(tmp_path) -> None:
+    """An absolute hunk path replaces the join — and is refused for it."""
+
+    node = FusionMergeBackNode()
+    worktree, _ = _worktree_with_file(tmp_path)
+
+    result = node._apply_hunks_to_file(
+        str(tmp_path / "abs-target.txt"),
+        [
+            {
+                "file_path": str(tmp_path / "abs-target.txt"),
+                "old_content": "",
+                "new_content": "abs\n",
+            }
+        ],
+        worktree,
+    )
+
+    assert result.status == "error"
+    assert not (tmp_path / "abs-target.txt").exists()
+
+
+def test_nested_hunk_path_inside_the_worktree_still_applies(tmp_path) -> None:
+    """The containment refusal does not break legitimate nested paths."""
+
+    node = FusionMergeBackNode()
+    worktree, _ = _worktree_with_file(tmp_path)
+
+    result = node._apply_hunks_to_file(
+        "src/x.py",
+        [{"file_path": "src/x.py", "old_content": "line2\n", "new_content": "line2-new\n"}],
+        worktree,
+    )
+
+    assert result.status == "merged"
+    assert result.hunks_applied == 1
+    assert (tmp_path / "wt" / "src" / "x.py").read_text() == "line1\nline2-new\nline3\n"
