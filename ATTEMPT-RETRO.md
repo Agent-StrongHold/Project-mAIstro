@@ -1,67 +1,21 @@
-## What I tried
+# ATTEMPT-RETRO — issue #2865 (salvage + verification round 3)
 
-- Salvaged the mid-merge state left by the rate-limited prior attempt (MERGE_HEAD
-  78980f73d2 = origin/develop ancestor, staged auto-merges intact): resolved the
-  single conflicted file (`ATTEMPT-RETRO.md`, per-lane scratch) by keeping this
-  lane's version and committed the merge as 09ff216ab1. No reset/clean/restore.
-- Reproduced the CI failure: `python -m pytest packages/hive-conductor/backend/tests/test_design_packs_route.py`
-  → `test_it_lists_exactly_the_eight_shipped_packs` FAILED (12 packs listed).
-- `packages/hive-conductor/backend/tests/test_design_packs_route.py`: updated the
-  pin to the twelve shipped packs (renamed test), module docstring names the M3-E
-  cohort (#2867), and `test_canvas_is_a_binding_not_a_pack` now asserts the
-  cohort's canvas shape (only social_media_workshop binds canvas).
-- `packages/maistro-design/src/maistro_design/packs/artifacts.py`: real shell
-  defect found while writing the cohort payload-kind pin — `payload_model()`
-  documented "or `None`" but raised KeyError for a declared kind with no
-  registered schema (caught only ValueError), making `parse_pack_artifact`'s
-  step-3 PackArtifactError fail-closed unreachable for the three new kinds.
-  Fixed: `except (ValueError, KeyError)`.
-- `packages/maistro-design/tests/test_packs.py`: two new named pins —
-  `test_m3e_workshop_backends_match_the_issue_contract` (exact backend sets per
-  issue bullets) and `test_m3e_payload_kinds_are_named_and_fail_closed`
-  (schema-less kinds fail closed; the workshop's operations_plan reuses the
-  registered OperationsPlan schema and validates a real emission).
-- New inventory note `docs/testing/inventory-notes/2867-m3e-cohort-contract-pin.md`
-  (delta +2) recorded via `check-suite-inventory.py --update`, prose written.
-- Gates: full hive backend suite, full maistro-design suite, full-tree suite
-  inventory, ruff check+format, vulture with CI argv, mypy 10-package argv,
-  promotion surface, radon, reachability, shipped-surface truth; snapshot →
-  JSON → `pack_from_snapshot` round-trip executed for all 4 new packs.
+## What I tried
+- Salvaged the mid-merge state found at start head `59fea5a3`: an in-progress merge of develop base `48254f8d` (MERGE_HEAD present, only `ATTEMPT-RETRO.md` conflicted). No reset/clean/restore used; resolved the per-lane scratch conflict by keeping this lane's version and committed the merge as `d7f1251633` (brings the #2867 design-pack cohort from develop; canvas/server #2865 surfaces diff-identical pre/post merge, verified `git diff --stat 59fea5a3 HEAD` scoped to canvas/server = empty).
+- Re-ran the whole gate battery on the merged head with CI argv: `ruff check .` + `ruff format --check .` clean; canvas suite under CI coverage argv 686 passed/79 skipped; server suite 888 passed/1 flaky/20 skipped; `check-diff-coverage.py coverage.xml --base 48254f8d` exit 0; `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exit 0 (1196→1194, no ledger edit); migration pins 4 passed/9 skipped; maistro-design 782 passed/1 skipped; hive `test_design_packs_route.py` 5 passed; `check-suite-inventory.py` full tree ok (21 suites), canvas/server suites ok.
+- Verified acceptance criteria against reachable behavior: repair tests at `test_asset_executor_and_tool.py:351` (rig-binding round trip) and `:404` (fail-closed TypeError) exist and pass; `coverage report -m` on asset_tool.py shows 95% with missing `107->106, 109, 131-138` — hosted-failure lines 295/310/311 now covered.
+- Re-deriving the lane brief's `integration-scope: failure` from captured check-runs (`dispatch-context.json`, commit 783ea8c4): integration-scope = **success**, all six required legs success; the sole hosted failure was the Coverage gate, repaired by this branch.
 
 ## What worked
-
-- The merge salvage: `git commit` completed the ort merge cleanly (09ff216ab1).
-- Full hive backend suite on the committed head: **5424 passed, 125 skipped,
-  0 failed** (8:57) — the exact CI `test` job assertion failure is gone.
-- Full maistro-design suite: 782 passed, 1 skipped (783 collected = 781+2).
-- Full-tree `check-suite-inventory.py`: ok, 21 suites, 41274 unique identities.
-- ruff check/format clean (7978 files); vulture CI argv 1196→1196 exit 0;
-  mypy "Success: no issues found in 1204 source files"; promotion surface,
-  radon 124→124, reachability, shipped-surface all exit 0.
-- Non-vacuity proofs: the KeyError test failed against the pre-fix shell;
-  the backends pin failed when plant_shop.yaml was mutated to add canvas
-  (manifest then reverted byte-exact; `git diff` clean).
+- Merge salvage via conflict resolution + `git commit` preserved all uncommitted work; post-merge tree passes every locally runnable gate.
+- Diff-coverage gate exit 0 at the merged head with base `48254f8d` (= `git merge-base HEAD origin/develop`, so CI's merge-queue base matches my local argv).
+- The flaky `test_api_workflow_statefulness` (Schemathesis state machine) passes standalone twice — not a merge regression; merged files (maistro-design/hive) don't touch its surfaces.
 
 ## What didn't
-
-- The prior round's claim "payload_model() returns None and judged emissions
-  fail closed" was false for the new kinds — nothing had actually called it
-  with them. My first version of the payload-kind test caught both the
-  KeyError crash and (after that fix) the wrong assumption that all three new
-  kinds are schema-less: social_media_workshop's judged kind `operations_plan`
-  is registered (OperationsPlan reuse) — the test now names that split.
-- `uv run python` at the repo root cannot import maistro_design; needed
-  `uv run --package maistro-design` for the round-trip probe.
-- `PackManifestSnapshot` is digest+body (no `model_dump`); the round-trip
-  probe serializes body+sha256 through JSON instead.
+- One server-suite failure in the full run: `test_stateful_workflow_api.py::test_api_workflow_statefulness` (1 failed, 888 passed) — property-test nondeterminism, green in isolation (2 runs). Not reproducible as a deterministic failure; left untouched per "CI failures are often not yours".
+- Criterion 4 (manifest layer widgets) and the BookMaker DoD remain deferred to open #2861/#2866 per ADR-121326-2865 — cannot close them here without creating the parallel contribution authority the ADR forbids.
 
 ## What might work next
-
-- Optional thickening (deferred by prior rounds, unchanged): payload models
-  for InventorySnapshot/CurriculumOutline/Manuscript + whitelist entries +
-  manifest 2.0.0 bumps — now guarded by
-  `test_m3e_payload_kinds_are_named_and_fail_closed` as a conscious edit.
-- When #2866's JSON workspace-pattern importer lands in-tree, these four
-  patterns may need JSON exports alongside the YAML manifests.
-- CI noise only: "Event loop is closed" teardown warnings remain documented
-  pre-existing noise (quality.yml:115-117), not failures.
+- Push branch `auto-2865-...characterrig` at `d7f1251633` to PR #2872 (hosted action; not allowed from this lane) and re-run the merge-queue: expect Coverage gate to pass (local proof, same base/argv) and integration-scope to stay green.
+- After #2861 lands `ExtensionManifest.ui` + `WidgetRegistry`, contribute layer panel/storyboard/composite-viewport/refine-panel widgets against the shipped page routes.
+- Optionally thicken the flaky stateful API test with an explicit hypothesis profile/seed to reduce merge-queue noise (pre-existing, separate issue).

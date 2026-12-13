@@ -103,6 +103,7 @@ CREATE TABLE asset_definitions (
     skin_set JSONB,
     default_world_style JSONB,
     pose_geometry JSONB,
+    rig JSONB,
     org_id TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
@@ -135,6 +136,9 @@ CREATE TABLE asset_instances (
     locked BOOLEAN NOT NULL DEFAULT FALSE,
     history JSONB NOT NULL DEFAULT '[]',
     z_index INTEGER NOT NULL DEFAULT 0,
+    ip_adapter_refs JSONB NOT NULL DEFAULT '[]',
+    lora_stack JSONB NOT NULL DEFAULT '[]',
+    rig_binding JSONB,
     org_id TEXT NOT NULL DEFAULT '',
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),

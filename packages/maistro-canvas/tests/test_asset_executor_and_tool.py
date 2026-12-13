@@ -18,6 +18,7 @@ from maistro_canvas.layers import (
     AssetInstance,
     AssetSheet,
     LayerKind,
+    LoraRef,
     RenderStyle,
     Socket,
     WorldStyle,
@@ -50,6 +51,8 @@ class FakeImageGenClient:
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: AssetSheet | None = None,
+        ip_adapter_refs: tuple[str, ...] = (),
+        lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]:
         self._counter += 1
         self.calls.append(
@@ -62,6 +65,8 @@ class FakeImageGenClient:
                 "world_style": world_style,
                 "render_style": render_style,
                 "asset_sheet_ref": asset_sheet.sheet_image if asset_sheet is not None else None,
+                "ip_adapter_refs": ip_adapter_refs,
+                "lora_stack": lora_stack,
             }
         )
         return [
@@ -340,6 +345,69 @@ async def test_tool_inline_definition_round_trip(tool: AssetTool) -> None:
     )
     out = await tool.call("list_instances", {"canvas_id": "c1"})
     assert out["instances"][0]["definition"]["kind"] == "fx"
+
+
+@pytest.mark.asyncio
+async def test_tool_instance_round_trip_preserves_conditioning_and_rig_binding() -> None:
+    """#2865: the tool surface (not just the store) round-trips per-layer
+    conditioning and the skeleton binding — the dispatcher's own SerDes
+    helpers, not only ``asset_store``'s.
+
+    Covers ``asset_tool._deser_rig_binding``'s binding-present return (the
+    dispatcher never saw a bound instance) and the weight-default branch of
+    ``_deser_lora_stack``: a stack entry without an explicit weight must read
+    back at 1.0, not be dropped.
+    """
+    tool = AssetTool(AssetExecutor(InMemoryAssetStore(), FakeImageGenClient(), org_id=ORG))
+    await tool.call(
+        "register_definition",
+        {"definition": {"asset_id": "a", "kind": "character", "base_prompt": "x", "sockets": []}},
+    )
+    out = await tool.call(
+        "upsert_instance",
+        {
+            "instance": {
+                "instance_id": "i_bound",
+                "canvas_id": "c1",
+                "definition": "a",
+                "ip_adapter_refs": ["/likeness.png"],
+                "lora_stack": [{"name": "storybook-xl", "weight": 0.8}, {"name": "lines"}],
+                "rig_binding": {
+                    "rig_id": "rig-a",
+                    "pose": "wave",
+                    "bone_overrides": {"hand_l": [0.2, 0.3]},
+                },
+            }
+        },
+    )
+    # The dispatcher serialised what it stored — binding and stack intact.
+    assert out["instance"]["rig_binding"] == {
+        "rig_id": "rig-a",
+        "pose": "wave",
+        "bone_overrides": {"hand_l": [0.2, 0.3]},
+    }
+    assert out["instance"]["lora_stack"] == [
+        {"name": "storybook-xl", "weight": 0.8},
+        {"name": "lines", "weight": 1.0},
+    ]
+
+    # A fresh read through the tool deserialises the binding again.
+    got = await tool.call("get_instance", {"canvas_id": "c1", "instance_id": "i_bound"})
+    assert got["instance"] is not None
+    assert got["instance"]["rig_binding"] == out["instance"]["rig_binding"]
+    assert got["instance"]["ip_adapter_refs"] == ["/likeness.png"]
+
+
+@pytest.mark.asyncio
+async def test_tool_upsert_rejects_non_string_non_dict_definition(tool: AssetTool) -> None:
+    """#2865: a definition field that is neither a registry id (str) nor an
+    inline definition (dict) fails closed with a TypeError naming the received
+    type — the dispatcher does not coerce junk into an instance."""
+    with pytest.raises(TypeError, match="definition must be str or dict, got int"):
+        await tool.call(
+            "upsert_instance",
+            {"instance": {"instance_id": "i_bad", "canvas_id": "c1", "definition": 42}},
+        )
 
 
 @pytest.mark.asyncio

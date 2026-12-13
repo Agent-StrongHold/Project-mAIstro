@@ -23,8 +23,10 @@ from maistro_canvas.layers import (
     CharacterPose,
     ChildProfile,
     LayerKind,
+    LoraRef,
     OcclusionHint,
     PersonalizationSlot,
+    RigBinding,
     Socket,
     StyleVolume,
     Transform,
@@ -370,6 +372,75 @@ async def test_instance_round_trip_preserves_all_fields():
     await store.upsert_instance(original, org_id=ORG)
     out = await store.get_instance("i_full", org_id=ORG)
     assert out == original
+
+
+@pytest.mark.asyncio
+async def test_instance_round_trip_preserves_conditioning_and_rig_binding():
+    """#2865: per-layer conditioning (IP-adapter refs, LoRA stack) and the
+    skeleton binding survive the store round trip."""
+    store = InMemoryAssetStore()
+    await store.register_definition(
+        AssetDefinition(asset_id="a", kind=LayerKind.CHARACTER, base_prompt="x"),
+        org_id=ORG,
+    )
+    original = AssetInstance(
+        instance_id="i_cond",
+        canvas_id="c_1",
+        definition="a",
+        ip_adapter_refs=("/likeness-a.png", "/likeness-b.png"),
+        lora_stack=(LoraRef(name="storybook-xl", weight=0.8), LoraRef(name="lines")),
+        rig_binding=RigBinding(rig_id="rig-a", pose="wave", bone_overrides={"hand_l": (0.2, 0.3)}),
+    )
+    await store.upsert_instance(original, org_id=ORG)
+    out = await store.get_instance("i_cond", org_id=ORG)
+    assert out == original
+    # Defaults stay defaults: a legacy-shaped write reads back with no
+    # conditioning and no binding, not fabricated values.
+    bare = AssetInstance(instance_id="i_bare", canvas_id="c_1", definition="a")
+    await store.upsert_instance(bare, org_id=ORG)
+    out_bare = await store.get_instance("i_bare", org_id=ORG)
+    assert out_bare == bare
+    assert out_bare is not None and out_bare.ip_adapter_refs == ()
+    assert out_bare.lora_stack == ()
+    assert out_bare.rig_binding is None
+
+
+def test_rig_binding_and_instance_upsert_param_serialization_round_trip():
+    """#2865: PostgreSQL parameter builders and rig-binding SerDes helpers
+    round-trip conditioning, slot, and rig bindings cleanly."""
+    import json
+
+    from maistro_canvas.canvas.asset_store import (
+        _deser_lora_stack,
+        _deser_rig_binding,
+        _deser_slot,
+        _instance_upsert_params,
+        _ser_rig_binding,
+    )
+    from maistro_canvas.layers import Slot
+
+    binding = RigBinding(rig_id="rig-a", pose="wave", bone_overrides={"hand_l": (0.2, 0.3)})
+    assert _deser_rig_binding(_ser_rig_binding(binding)) == binding
+
+    assert _deser_slot(None) is None
+    assert _deser_slot({"x": 0.1, "y": 0.2, "w": 0.3, "h": 0.4}) == Slot(x=0.1, y=0.2, w=0.3, h=0.4)
+    assert _deser_lora_stack([{"name": "style-a", "weight": 0.7}]) == (
+        LoraRef(name="style-a", weight=0.7),
+    )
+
+    inst = AssetInstance(
+        instance_id="i1",
+        canvas_id="c1",
+        definition="a",
+        slot=Slot(x=0.0, y=0.0, w=1.0, h=1.0),
+        ip_adapter_refs=("/ref.png",),
+        lora_stack=(LoraRef(name="style-a", weight=0.7),),
+        rig_binding=binding,
+    )
+    params = _instance_upsert_params(inst, definition_id="a", inline_definition=None, org_id=ORG)
+    assert json.loads(params["ip_adapter_refs"]) == ["/ref.png"]
+    assert json.loads(params["lora_stack"]) == [{"name": "style-a", "weight": 0.7}]
+    assert _deser_rig_binding(json.loads(params["rig_binding"])) == binding
 
 
 # ─────────────────────────────────────────────────────────────────────

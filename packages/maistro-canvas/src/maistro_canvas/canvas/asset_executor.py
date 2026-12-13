@@ -23,6 +23,7 @@ from maistro_canvas.layers import (
     AssetInstance,
     AssetSheet,
     ChildProfile,
+    LoraRef,
     RenderStyle,
     StyleVolume,
     WorldStyle,
@@ -83,6 +84,8 @@ class _ImageGenClient(Protocol):
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: AssetSheet | None = None,
+        ip_adapter_refs: tuple[str, ...] = (),
+        lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]: ...
 
 
@@ -286,6 +289,9 @@ class AssetExecutor:
                 )
                 if planned.asset_sheet_ref is not None
                 else None,
+                # Per-layer conditioning rides the plan (#2865).
+                ip_adapter_refs=planned.ip_adapter_refs,
+                lora_stack=planned.lora_stack,
             )
             out.append((planned, images))
         return out

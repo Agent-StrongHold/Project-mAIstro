@@ -513,10 +513,12 @@ def _assert_losslessly_migrated() -> None:
     # projection (#2506) appends past that as `074` — additive only (an
     # `event_log` column and two projection tables) — the stream
     # watermark its projector reads appends past that as `075` (equally
-    # additive), and the referral attribution ledger (#2717) appends past
-    # that as `076` — its own table, no ownership column touched — so none
-    # of them touches the ownership rows asserted above.
-    assert _versions() == {"076"}
+    # additive), the referral attribution ledger (#2717) appends past
+    # that as `076` — its own table, no ownership column touched — and
+    # canvas layered-page conditioning & rig columns (#2865) append past
+    # that as `077` (additive JSONB columns on canvas asset tables) — so
+    # none of them touches the ownership rows asserted above.
+    assert _versions() == {"077"}
 
 
 class TestMixedDataMigratesLosslessly:
