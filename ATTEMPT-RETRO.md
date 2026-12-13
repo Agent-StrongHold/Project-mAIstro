@@ -1,27 +1,62 @@
-# ATTEMPT RETRO — auto-2824 CI-repair round (2026-12-13)
+# ATTEMPT RETRO — auto-2824 CI-repair verification round (2026-12-13)
 
 ## What I tried
-- Backed up prior uncommitted diff (`../incoming-2824.patch`) and finished the in-progress merge of `origin/develop` (`b51b303cfa`), resolving the `ATTEMPT-RETRO.md` conflict cleanly (`d75226c896`).
-- Reproduced all 7 CI failures locally: `check-ratchet-provenance.py` (`exact-debt-ledger`), `check-reachability.py`, 4 root reachability tests (3 `@pytest.mark.ac` tests explaining `Quality / Acceptance state`), and `check-diff-coverage.py` (`responses_callable.py` 10% of 30 changed lines; `scripts/check-bootstrap-boundary.py` unmeasured).
-- Wired `python scripts/check-bootstrap-boundary.py` into `.github/workflows/ci.yml` (`test` job, next to `check-test-duplicates.py`), rooting `@tool/check-bootstrap-boundary` in the reachability graph without ledger edits.
-- Completed the Codex P2 fix in `scripts/check-bootstrap-boundary.py`: resolved relative imports via `_package_parts(path)` (accurate for both `__init__.py` and regular modules), guarded over-level relative imports, checked imported submodule aliases, and extracted `_resolve_import_from` to satisfy ruff `C901`.
-- Added 19 unit tests in `tests/test_check_bootstrap_boundary.py` and 4 unit tests in `packages/maistro-bootstrap/tests/test_responses_callable.py` (covering `_find_maistro_engine_root` / `_is_engine_root`).
-- Updated `docs/testing/inventory-notes/auto-2824-bootstrap-split.md` (`packages/maistro-bootstrap/tests: +4`, `tests/: +19`).
+- Verification round at head `2e43cdc2ed` (prior repair commit; no code edits needed).
+  Re-ran every gate with CI's exact arguments instead of trusting earlier claims:
+  `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py`,
+  `scripts/check-shipped-surface-truth.py`, and `scripts/check-vulture-baseline.py
+  packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (the three steps of
+  the failing `exact-debt-ledger` job, `.github/workflows/vulture-ratchet.yml:77-83`).
+- Re-ran the previously failing root tests (295 passed, incl. the 4 reachability
+  failures), the bootstrap suite (278 passed, 5 skipped), both suite-inventory gates,
+  the boundary gate, `check-model-egress.py`, ruff check/format, and reproduced the
+  diff-coverage gate from two producers (bootstrap src + scripts).
+- Investigated whether the remaining criteria (2: wizard relocation; 3: consumer
+  migration; 4: model-egress removal) could be done this round. Read
+  `scripts/check-vulture-baseline.py` enforcement mechanics, the baseline rules, and
+  `quality/ratchet-authorizations.json` in both the branch and `origin/develop`; grepped
+  the tree for the pack-driven lanes seam (`maistro.factory`, `maistro.builders`).
 
 ## What worked
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` -> OK (56 quality JSON consumers, all ratchets green including reachability 75->75).
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> OK (1196/1196 reviewed, 0 unclassified).
-- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-reachability.py` and `check-reachability-dispositions.py` -> OK (75 unreachable = baseline).
-- `uv run pytest tests/test_check_bootstrap_boundary.py tests/test_check_reachability.py tests/test_reachability_baseline_identity.py tests/test_check_required_checks.py tests/test_unit_suite_execution_partition.py tests/test_ci_vulture_ownership.py tests/test_check_gates_ran.py -q` -> 295 passed (all 4 previously failing reachability tests + 19 new boundary tests green).
-- `uv run pytest packages/maistro-bootstrap/tests -q` -> 278 passed, 5 skipped.
-- Combined coverage (`packages/maistro-bootstrap/src/maistro_bootstrap` + `scripts`) passed `scripts/check-diff-coverage.py --base origin/develop` (`ok: every measured file this change touches is at or above 90% lines / 80% branch arcs`; `check-bootstrap-boundary.py` 97% total, `responses_callable.py` 100% of changed lines).
-- `scripts/check-suite-inventory.py --suite packages/maistro-bootstrap/tests --suite tests/` -> ok (`283`, `7376`); `check-test-duplicates.py`, `check-workflow-inventory.py`, `check-doc-links.py`, `check-model-egress.py`, `check-bootstrap-boundary.py`, `ruff check .`, `ruff format --check .` all green.
+- All 7 previously failed CI checks are repaired at `2e43cdc2ed`, proven locally:
+  ratchet-provenance EXIT=0 (reachability 75/75, all ratchets green), vulture
+  1196/1196 reviewed (0 unclassified), shipped-surface-truth EXIT=0, 295 root tests,
+  278+5skip bootstrap tests, `check-diff-coverage.py --base origin/develop` -> "ok:
+  every measured file this change touches is at or above 90% lines / 80% branch arcs",
+  boundary gate OK (12 install / 8 builders, no cross-imports, wired at
+  `.github/workflows/ci.yml:790-791`), model-egress OK (16 callers), suite inventory
+  ok for both suites, ruff clean.
+- Criterion 5 proven: `git diff origin/develop...HEAD` is empty for every non-builders
+  wizard module (install behavior unchanged); criterion 1 proven incl. negative tests
+  (`tests/test_check_bootstrap_boundary.py::test_install_importing_builders_fails`,
+  `::test_builders_importing_install_fails`).
 
 ## What didn't
-- Full issue #2824 closure remains incomplete: criterion 2 (wizard relocation to its own package) is not performed in this slice, and criteria 3 (consumer migration off `maistro_bootstrap.builders`) and 4 (removal of `quality/model-egress.json` entries / raw HTTP in `builders/`) remain blocked on the sibling pack-driven lanes issue + governed one-shot completion seam.
-- `uv run mypy packages/maistro-bootstrap/src` reports 10 pre-existing errors (`import-untyped` on `maistro.*` and `no-any-return` at `container_sandbox.py:335`, `responses_callable.py:183`); zero errors in lines touched by this branch.
+- Criteria 2-4 remain unmet and are structurally blocked in this lane:
+  - Relocation renames >=10 banked vulture identities (`schema.py` x6, `resolver.py`,
+    `plan.py`, `delivery.py`, `session.py`). `_enforce_trusted`
+    (`scripts/check-vulture-baseline.py:346-371`) classifies the scan against the
+    TRUSTED baseline read from the merge base and requires `load_authorizations` from
+    the merge base; `origin/develop`'s 104 vulture grants contain no `maistro_bootstrap`
+    identity (verified), and `bootstrap-builder-surface`'s path_regex pins
+    `packages/maistro-bootstrap/...`. Renamed findings would be unauthorized new debt ->
+    exact-debt-ledger fails. A reviewed grant must land on develop FIRST (two-merge
+    rule); this lane cannot land it.
+  - No lanes seam exists: `maistro.factory` is contracts-only ("no runtime wiring and
+    no competing execution authority", `factory/__init__.py`); consumers
+    (`cli/_builders_tui.py:192-202`, `maistro_rsi/local_loop.py:815-3029`,
+    `__main__.py:561`, `contained_validation.py:87,159`, `examples/builders_swebench_live.py:36-38`)
+    still need the multi-turn loop, which #2824's non-goals forbid rebuilding here.
+- `uv run mypy packages/maistro-bootstrap/src`: 10 pre-existing errors (stub/no-any-return),
+  none in lines touched by this branch; CI's mypy gate only covers `maistro-core/src`.
 
 ## What might work next
-- Re-run hosted CI on PR #2836 to confirm all 7 previously failed checks (`exact-debt-ledger`, `Quality / Reachability`, `test`, `coverage (root gates tree)`, `Quality / Acceptance state`, `Quality gate`, `Coverage gate`) pass on this slice-1 boundary + freeze PR.
-- Follow up in slice 2: relocate the install wizard into its own package (`packages/maistro-install`) with SPEC-180 parity tests green.
-- After the sibling pack-driven lanes issue lands, migrate consumers (`maistro-core`, `maistro-rsi`, `maistro-evolve`), delete `maistro_bootstrap/builders/`, drop the `builders` extra, and prune the two `quality/model-egress.json` entries.
+- Re-run hosted CI on PR #2836: all 7 previously failed checks should pass at this head.
+- Slice 2 sequencing (owner/coordinator): (1) land a vulture grant on develop covering
+  the wizard identities' post-relocation paths, (2) merge develop into the branch, then
+  (3) relocate the wizard to `packages/maistro-install` (SPEC-180 parity tests move with
+  it; boundary gate PKG set updated; suite inventory notes for the new suite).
+- After the sibling pack-driven lanes issue lands: migrate consumers off
+  `maistro_bootstrap.builders`, delete the loop, drop the `builders` extra, prune the
+  two `quality/model-egress.json` rows, then re-run `check-model-egress.py` and
+  `check-vulture-baseline.py` (builder identities get pruned as fixed debt).
