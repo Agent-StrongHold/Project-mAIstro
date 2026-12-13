@@ -109,6 +109,11 @@ _VULTURE_PACK_IDS = (
     PackId.TRAINING_PROGRAM,
     PackId.INTERACTIVE,
     PackId.SMALL_BUSINESS,
+    # M3-E workshop patterns as data — new packs
+    PackId.PLANT_SHOP,
+    PackId.DOG_TRAINING,
+    PackId.SOCIAL_MEDIA_WORKSHOP,
+    PackId.NOVEL_WORKSHOP,
 )
 _VULTURE_EXECUTE_BACKENDS = (
     ExecuteBackend.CANVAS,

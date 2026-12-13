@@ -82,6 +82,9 @@ class PackArtifactKind(StrEnum):
     CURRICULUM = "curriculum"
     INTERACTION_LOOP = "interaction_loop"
     OPERATIONS_PLAN = "operations_plan"
+    INVENTORY_SNAPSHOT = "inventory_snapshot"
+    CURRICULUM_OUTLINE = "curriculum_outline"
+    MANUSCRIPT = "manuscript"
 
 
 class ProductSpec(BaseModel):

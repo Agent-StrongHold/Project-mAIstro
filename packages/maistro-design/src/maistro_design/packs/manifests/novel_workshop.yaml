@@ -1,0 +1,114 @@
+# Domain pack: novel_workshop (M3-E) — write a novel: text-only canvas or no
+# canvas; no commerce.
+#
+# A domain pack for writing a novel: text-only artifact tree, no canvas
+# execute backend, no commerce. The judged object is the novel text itself.
+#
+# Extension rule (M7-A15, #1614): one enum member + one manifest. No new
+# package identity.
+pack_id: novel_workshop
+# Pack release version (M9-F3, #968): the identity Workspace activations are
+# recorded against; bump it when the manifest's defaults change.
+version: 1.0.0
+name: Novel Workshop Pack
+summary: >-
+  Text-only novel writing: premise, chapters, and voice explored before
+  produce; the manuscript grown in a text artifact tree on the same canonical
+  loop, evaluated on consistency, structure, and payoff. No canvas, no
+  commerce.
+explore_focus:
+  - premise
+  - audience
+  - structure
+  - payoff_target
+execute_backends:
+  - text_artifact_tree
+artifact_kinds:
+  - manuscript
+  - premise_statement
+  - chapter_draft
+  - outline
+  - character_profile
+  - voice_notes
+# The judged artifact: the completed novel manuscript (M3-E). The manuscript
+# lives in the artifact tree; the final text is the judged object.
+artifact_payload_kind: manuscript
+rubric_dimensions:
+  # Novel workshop design v1 (M3-E). Weights sum to exactly 1; the scale is 1-5
+  # with the named low/high anchors below; the method defaults to model_judge
+  # — a dimension marked `human` or `deterministic` says so.
+  - dimension_id: premise_strength
+    name: Premise strength
+    description: The premise makes a reader want to continue, not a setup.
+    weight: 0.25
+    low_anchor: Stage-setting
+    high_anchor: Want-making
+  - dimension_id: voice_consistency
+    name: Voice consistency
+    description: One narrative voice carries the whole novel; tone never drifts.
+    weight: 0.20
+    low_anchor: Tone drift
+    high_anchor: One instrument
+  - dimension_id: structure
+    name: Structure
+    description: Each scene earns its place in an arc a reader can feel.
+    weight: 0.15
+    low_anchor: Episodic mush
+    high_anchor: Earned arc
+  - dimension_id: promise_payoff
+    name: Promise-to-payoff
+    description: What the opening promises is paid off on the page, by the end.
+    weight: 0.18
+    low_anchor: Dropped thread
+    high_anchor: Paid in full
+  - dimension_id: audience_fit
+    name: Audience fit
+    description: The novel sits in its named audience's hands, not the wrong room.
+    weight: 0.12
+    low_anchor: Wrong room
+    high_anchor: Right hands
+  - dimension_id: length_discipline
+    name: Length discipline
+    description: The length target disciplines the cut, not the padding.
+    weight: 0.10
+    low_anchor: Padded
+    high_anchor: Cut to target
+fence_points:
+  - explore.accept
+  - evaluate.accept
+  - refine.accept
+graph:
+  name: novel-workshop-loop
+  entry_node: explore.premise
+  nodes:
+    - node_id: explore.premise
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.audience
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.structure
+      kind: pack.explore
+      phase: explore
+    - node_id: explore.payoff_target
+      kind: pack.explore
+      phase: explore
+      fenced: true
+    - node_id: execute.draft
+      kind: pack.execute
+      phase: execute
+    - node_id: evaluate.rubric
+      kind: pack.evaluate
+      phase: evaluate
+      fenced: true
+    - node_id: refine.revise
+      kind: pack.refine
+      phase: refine
+      fenced: true
+  edges:
+    - [explore.premise, explore.audience]
+    - [explore.audience, explore.structure]
+    - [explore.structure, explore.payoff_target]
+    - [explore.payoff_target, execute.draft]
+    - [execute.draft, evaluate.rubric]
+    - [evaluate.rubric, refine.revise]
