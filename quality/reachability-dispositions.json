@@ -318,6 +318,30 @@
         "maistro.graph.executor",
         "maistro.graph.run"
       ]
+    },
+    {
+      "id": "commerce-library-surface",
+      "subsystem": "Commerce fulfillment",
+      "disposition": "LIBRARY",
+      "rationale": "The commerce package ships as an installable library (#2864): Order/Customer/ProductFormat/Artifact store ports, the FulfillmentProvider/PreflightService/CommerceService and widget protocols, a Lulu print-on-demand adapter, and the order-table/fulfillment-status widget implementations are importable surfaces for downstream products. No shipped process imports it yet and no entry point claims to -- hive-conductor widget registration and the DoD shell path (a finalized BookMaker artifact reaching a sandbox fulfillment order) are the consumer slice tracked on epic #2860. LIBRARY rather than CONNECT deliberately: the package is not waiting on one root to wire, the consumer integration is a separate later slice, and the registries are read through their protocols by consumers rather than by any in-repo process. Contract behavior is covered by packages/commerce/tests against fakes and mocked HTTP.",
+      "modules": [
+        "commerce",
+        "commerce.protocols",
+        "commerce.providers.lulu",
+        "commerce.providers.lulu.client",
+        "commerce.providers.lulu.constants",
+        "commerce.providers.lulu.preflight",
+        "commerce.providers.lulu.provider",
+        "commerce.services",
+        "commerce.services.commerce",
+        "commerce.services.preflight",
+        "commerce.services.provider_registry",
+        "commerce.types",
+        "commerce.widgets",
+        "commerce.widgets.fulfillment_status",
+        "commerce.widgets.order_table",
+        "commerce.widgets.registry"
+      ]
     }
   ]
 }

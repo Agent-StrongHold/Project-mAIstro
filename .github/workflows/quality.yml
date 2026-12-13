@@ -1854,7 +1854,12 @@ jobs:
           # entries for a module that no longer exists fail the radon checker.
           # The xenon re-run reports 124 block identities matching the ledger
           # one-for-one, rank for rank; module and average axes clean.
-          XENON_BASELINE: 124
+          #
+          # 124 -> 126 (#2864): the scan widened to the commerce package, whose
+          # two C blocks (preflight_cover 13, LuluFulfillmentProvider.submit_order
+          # 11) banked as radon ledger rows in the same change. Ceiling follows
+          # the ledger, as every move above has.
+          XENON_BASELINE: 126
 
           # Module rank was never gated at all. The old count matched only
           # '^ERROR:xenon:block', so a whole module drifting to C passed in
@@ -1882,7 +1887,7 @@ jobs:
           # violations are vendored files nobody may touch.
           uv run xenon --max-absolute B --max-modules B --max-average A \
             -i third_party \
-            packages/maistro-bootstrap/src packages/maistro-canvas/src \
+            packages/commerce/src packages/maistro-bootstrap/src packages/maistro-canvas/src \
             packages/maistro-core/src packages/maistro-design/src \
             packages/maistro-ext-sdk/src \
             packages/maistro-evolve/src packages/maistro-registry/src \
@@ -3345,6 +3350,9 @@ jobs:
           # (73.1%); it was unmeasured until this PR -- xenon watched it, but
           # nothing asked its docstrings for anything.
           uv run interrogate -f 73 packages/maistro-ext-sdk/src
+          # The commerce package (#2864), floored at its measured coverage
+          # (46.6%) at introduction; raise the floor as docstrings land.
+          uv run interrogate -f 46 packages/commerce/src
 
   quality-gate:
     name: Quality gate (Pillars 1–4, 7, 8)

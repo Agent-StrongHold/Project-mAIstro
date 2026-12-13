@@ -1,25 +1,48 @@
+# Attempt retrospective — #2864 repair round (L2864, exact-debt-ledger focus)
+
 ## What I tried
-- Salvaged the inherited mid-merge state (merge of develop base 78980f73d2, conflict on ATTEMPT-RETRO.md): backed both sides up to `../incoming-2864-*.patch`, resolved with a combined document, committed merge e92ee810fc.
-- Fixed repo-gate failures prior attempts never ran: 41 ruff errors + 15 unformatted files in `packages/commerce` (auto-fixes + hand fixes: F841, RUF059, B007), all green now.
-- Fixed the canonical-env defect: `uv sync --locked --extra dev` did not install the member, so `uv run pytest packages/commerce/tests` died with `ModuleNotFoundError: No module named 'commerce'`. Added `commerce` to the root dev extra + `[tool.uv.sources]` (same pattern as maistro-ext-harness #974), `uv lock`/`uv sync`. Tests now collect and pass: 88.
-- Removed genuinely dead code: `validate_order_status_transition` (exact duplicate of `OrderRecord.can_transition_to`, which carries full-table tests), its `TestValidateOrderStatusTransition` (−3), unused `SAFETY_MARGIN_IN`/`GUTTER_MARGIN_IN`.
-- Wired `validate_shipping_address` into `LuluFulfillmentProvider.submit_order` — honest refusal with the error list before any provider call (+2 tests: refusal needs no credentials; valid address then fails with the documented credential RuntimeError). Exported the 4 unreferenced domain errors (`FulfillmentProviderError`, `ArtifactNotFoundError`, `InvalidArtifactError`, `CostEstimationError`) in `__init__.__all__`.
-- Fixed `PreflightServiceImpl.__init__` missing `-> None` (strict mypy); mypy on commerce now shows only the 2 pre-existing `maistro.types.errors` py.typed errors (maistro-core ships no py.typed — repo-wide, documented in-file).
-- Vulture ledger (CI-repair authorization): ran `--update` with CI argv — banked 66 reviewed commerce identities (12 pydantic-declarative-field, 54 protocol-and-adapter-port) in canonical `path::message` format, pruned 5 stale rows (health_check, 2× client_secret, 2 broken-format commerce rows), emptied `commerce-unused-function` with an updated rationale.
-- Suite inventory: added `packages/commerce/tests` RECIPES row + SUITE-INVENTORY.md table row + baseline row (0) + note `docs/testing/inventory-notes/auto-2864-commerce-package-order-fulfillmentprovider.md` with `inventory-delta: packages/commerce/tests: +88`.
+- Ran the vulture gate with CI's exact argv; triaged its 66 new identities: all are
+  declarative surface under existing policy rules (12 `pydantic-declarative-field`,
+  54 `protocol-and-adapter-port`), none genuinely dead → no code deletions; the
+  branch's candidate ledger already matched the scan exactly.
+- Explained the 3 "no longer found" rows (`health_check`, `client_secret` ×2): commerce
+  defines same-named members, making those names used repo-wide. Prune is correct.
+- Registered the new package in every shipped-surface ledger its gates demand:
+  `extensions/namespace-policy.json` + reference-gallery policy (`commerce` →
+  product_private_namespaces); `quality/reachability-baseline.json` (16 identities);
+  `quality/reachability-dispositions.json` (LIBRARY group `commerce-library-surface`);
+  `docs/architecture/CONVERGENCE-MATRIX.md` (ownership+disposition rows, census 76);
+  `quality/execution-lifecycles.json` (`commerce.types::OrderStatus` → DOMAIN);
+  `quality/radon-baseline.json` (2 C-blocks); radon `DEFAULT_SCAN` + xenon roots
+  + `XENON_BASELINE: 126`; `FIRST_PARTY_OWNERS["commerce"]`; interrogate floor 46.
+- Security repair: `LuluClient._get_client` now borrows `maistro.http.get_shared_client`
+  (guarded SSRF transport) instead of constructing a private `httpx.AsyncClient`.
 
 ## What worked
-- `uv run ruff check .` / `ruff format --check .`: exit 0 (7999+ files).
-- `uv run pytest packages/commerce/tests -q`: 88 passed in the canonical env.
-- `uv run python scripts/check-suite-inventory.py`: ok, 22 suites, 41352 unique node IDs.
-- CI-argv mypy (10 packages): "Success: no issues found in 1216 source files"; radon, promotion-surface, reachability-dispositions, shipped-surface-truth --require-clean, test-duplicates, verify-monorepo-layout.sh: all exit 0.
+- After the edits: `check-extension-imports.py` (both policies), `check-reachability.py`,
+  `check-reachability-dispositions.py`, `check-convergence-matrix.py`,
+  `check-security-inventory.py`, `check-shipped-surface-truth.py --require-clean`,
+  `check-dependency-namespaces.py` all exit 0; ruff clean; 88 commerce tests pass;
+  298 previously-failing gate tests pass; CI mypy argv: "Success: no issues found in
+  1216 source files"; suite inventory matches (88).
 
 ## What didn't
-- `check-vulture-baseline.py` (CI argv) still exits 1: "New Vulture debt is not authorized by the trusted base... land a reviewed grant first." Authorizations are read from the merge base 78980f73d2 (`ratchet_provenance.load_authorizations`), so no branch-side edit can pass it; candidate bookkeeping is complete and exact.
-- `check-ratchet-provenance.py` (and the reachability sub-gate) exits 1: 16 commerce modules are built-but-never-wired ("current unreachable module missing from candidate baseline" / not authorized from base). Same two-merge grant class; reachability-baseline.json edits were NOT authorized for this lane (brief authorizes only vulture-baseline).
-- Earlier "reach-exit=0" in this session was a pipe artifact (`$?` measured `tail`); corrected to direct exit-code measurement.
+- The trusted-base gates still exit 1 by design (authorizations are read from the
+  merge base f5bf1e6b — the two-merge rule): vulture 66 identities, reachability 16
+  modules (+ the same 16 in `check-reachability-dispositions-provenance.py`), radon
+  2 blocks (`LuluFulfillmentProvider.submit_order@11`, `preflight_cover@13`),
+  execution-lifecycles `commerce.types::OrderStatus`. No branch-side change can clear
+  them; `tests/test_check_execution_lifecycles.py::test_the_shipped_ledger_matches_the_shipped_code`
+  fails for exactly this reason.
 
 ## What might work next
-- Land the vulture grant in develop first (66 identities, exact rows in quality/vulture-baseline.json on this branch), then merge this branch; same for the 16 reachability module dispositions. Both grants are mechanical copies of this branch's candidate rows.
-- Wire commerce into hive-conductor (widget registration + governed actions) and a shell path for the DoD ("finalized BookMaker artifact → preflight → sandbox fulfillment order from the shell") — this also makes most banked identities genuinely reachable and lets them leave the ledgers.
-- Add `py.typed` to maistro-core (separate issue) to clear the 2 commerce mypy errors.
+- Land ONE grant commit on develop amending `quality/ratchet-authorizations.json`:
+  `vulture` += the 66 `path::message` identities (exact rows already sit in this
+  branch's `quality/vulture-baseline.json` under `pydantic-declarative-field` and
+  `protocol-and-adapter-port`); `reachability` += the 16 commerce module identities;
+  `radon` += the two `<key>@<complexity>` keys above; `execution-lifecycles` +=
+  `commerce.types::OrderStatus`. Each entry needs owner/issue/reason.
+- Then merge this branch; every trusted-base gate goes green with zero tree changes.
+- Consumer slice remains open per the DoD: wire commerce into hive-conductor
+  (widget registration + governed actions) and the shell path for a finalized
+  BookMaker artifact reaching a sandbox fulfillment order.

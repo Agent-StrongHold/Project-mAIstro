@@ -10,6 +10,8 @@ from typing import Any, cast
 
 import httpx
 
+from maistro.http import get_shared_client
+
 from .constants import (
     DEFAULT_PACKAGE,
     LULU_API_BASE,
@@ -66,17 +68,23 @@ class LuluClient:
         self.timeout = timeout
         self._token: str | None = None
         self._token_expires: float = 0.0
-        self._client: httpx.AsyncClient | None = None
 
     async def _get_client(self) -> httpx.AsyncClient:
-        if self._client is None or self._client.is_closed:
-            self._client = httpx.AsyncClient(timeout=self.timeout)
-        return self._client
+        """Borrow the process-wide pooled client for this Lulu environment.
+
+        The pool (`maistro.http`) owns client construction and lifecycle, and
+        its transports carry the outbound SSRF policy, so every request to the
+        Lulu API rides the same guarded seam as the rest of the engine. The
+        cache is keyed per event loop and per configuration, so sandbox and
+        production bases never share a client and a second event loop never
+        touches one built for another.
+        """
+        return get_shared_client(base_url=self.base_url, timeout=self.timeout)
 
     async def close(self) -> None:
-        if self._client and not self._client.is_closed:
-            await self._client.aclose()
-            self._client = None
+        """Release this handle. The pooled client itself is NOT closed: it is
+        shared with every other borrower on this loop and is torn down by
+        `maistro.http.aclose_shared_clients()` at application shutdown."""
 
     async def _authenticate(self) -> str:
         url = self.base_url + LULU_AUTH_URL

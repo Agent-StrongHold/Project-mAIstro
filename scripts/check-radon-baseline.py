@@ -204,6 +204,7 @@ def _print_details(result: Comparison) -> None:
 DEFAULT_SCAN = [
     "-i",
     "third_party",
+    "packages/commerce/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-canvas/src",
     "packages/maistro-core/src",

@@ -45,7 +45,7 @@ Three further rules follow from the columns' meanings. A `KEEP` column whose eve
 
 **What is not checked.** A cell may instead describe a non-module owner in prose — “age-encrypted file”, “OS file permissions”, “per-route”. Those are honest and unverifiable, and pretending otherwise would be the same defect this section fixes. The census below is checked, so the size of that gap cannot drift: of the 156 owner cells, 52 name a module, 73 declare there is no module owner, and 31 are prose the checker cannot reach.
 
-<!-- matrix:ownership-census claims=53 declared=73 prose=30 -->
+<!-- matrix:ownership-census claims=53 declared=76 prose=30 -->
 <!-- matrix:ownership -->
 | Subsystem | Modules | Canonical concept | Lifecycle owner | Persistence owner | Authorization owner |
 |---|---|---|---|---|---|
@@ -91,6 +91,7 @@ Three further rules follow from the columns' meanings. A `KEEP` column whose eve
 | Core CLI | `maistro.cli` | Client of the Conductor API; `maistro portability` converts agent/skill files locally | n/a (remote) | — | server-side |
 | Shared contracts and config | `maistro`, `maistro.types`, `maistro.protocols`, `maistro.constants`, `maistro.config`, `maistro.http` | Types and protocols | n/a | — | — |
 | Test scaffolding | `maistro.testing` | Test doubles | n/a | — | — |
+| Commerce fulfillment | `commerce` | Order lifecycle, preflight, and print-on-demand fulfillment ports with a Lulu adapter and order/fulfillment widgets, shipped as an installable library | — | — | — |
 | maistro-server HTTP app | `maistro_server` | Product entry point | `maistro.tasks.queue` (delegated) receipt plus canonical Run spine | inherited | `maistro.auth` + rate limiter |
 | Agent Conductor HTTP surface | `main`, `routes`, `middleware`, `protocols`, `adapters`, `models`, `stores`, `config`, `logging_setup`, `settings_defaults` | Product entry point | mixed: `stores` in-memory dicts, `models` SQLAlchemy | `models` + `services.pg_store` | `middleware` auth + `middleware.privilege` (installed, empty policy table — #63) |
 | Agent Conductor services | `services` | Product services | `services.dag_run_store` — projection receipt over canonical Run truth: lifecycle (status + finish time) reconciled against the canonical Run at every read (#35, #1036), non-terminal canonical states mirrored open with no invented finish, display-only | `services.pg_store` | per-route |
@@ -163,6 +164,7 @@ A share rather than the `19/62` this column used to carry, because the denominat
 | Core CLI | `maistro.cli` console script | `few` | KEEP — thin client, no local lifecycle | ADR-096 | CLI commands hit the Conductor API; `maistro portability` is the stateless exception — local agent/skill file conversion, no store | — |
 | Shared contracts and config | imported by every package | `none` | LIBRARY | ADR-019, ADR-081226-034b | dependency-direction + compatibility-owner fitness checks | #36 |
 | Test scaffolding | test suites only | `all` | LIBRARY — unreachable by construction | ADR-065, ADR-032 | used by checked test suites | — |
+| Commerce fulfillment | none yet — installable library; consumer wiring is later epic work (#2864 DoD shell path) | `all` | LIBRARY — protocols, provider adapter, and widgets are importable surfaces for downstream products, not a shipped process | — | `packages/commerce/tests` exercise the store/provider/widget contracts against fakes | #2864, #2860 |
 | maistro-server HTTP app | `maistro_server.main` | `none` | MIGRATE — task queue is receipt; chat front door now uses Container/Conduit | ADR-076, ADR-096, ADR-082426-2192 | `/v1/tasks` and `/v1/chat/completions` both yield canonical Run identity | #43, #234 |
 | Agent Conductor HTTP surface | `main` (uvicorn) | `none` | MIGRATE — product surface must read canonical stores; project onboarding routes mounted on `/v1/projects` | ADR-096, ADR-094 | Run views rendered from canonical stores and surviving restart | #65, #53 |
 | Agent Conductor services | route registration + background loops | `few` | MIGRATE — `dag_run_store` is a reconciled display projection (#35); scheduler and graph/product seams still duplicate canonical responsibilities; never-registered / unfinished climb+PostgREST helpers RETIREd for Workspaces v1.0 (#2309) | ADR-096 | DAG/scheduler/chat paths use canonical Runs and projections only | #53, #35, #231, #2309 |

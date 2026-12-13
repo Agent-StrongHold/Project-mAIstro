@@ -3,6 +3,26 @@
   "generated_from": "radon cc packages/maistro-core/src -j (2026-06-29)",
   "entries": [
     {
+      "key": "packages/commerce/src/commerce/providers/lulu/preflight.py::preflight_cover",
+      "path": "packages/commerce/src/commerce/providers/lulu/preflight.py",
+      "line": 306,
+      "name": "preflight_cover",
+      "classname": null,
+      "rank": "C",
+      "complexity": 13,
+      "rationale": "Measured when the complexity ratchet's scan widened to the commerce package (#2864): cover preflight walks page-size and spine checks across format variants with per-check refusal reasons. Banked at the complexity it shipped with; the Boy Scout ratchet takes it down from here."
+    },
+    {
+      "key": "packages/commerce/src/commerce/providers/lulu/provider.py::LuluFulfillmentProvider.submit_order",
+      "path": "packages/commerce/src/commerce/providers/lulu/provider.py",
+      "line": 161,
+      "name": "submit_order",
+      "classname": "LuluFulfillmentProvider",
+      "rank": "C",
+      "complexity": 11,
+      "rationale": "Measured when the complexity ratchet's scan widened to the commerce package (#2864): submission validates shipping address and option, builds the print-job payload, and maps provider errors onto the provider protocol. Banked at the complexity it shipped with; the Boy Scout ratchet takes it down from here."
+    },
+    {
       "key": "packages/maistro-bootstrap/src/maistro_bootstrap/cli.py::main",
       "path": "packages/maistro-bootstrap/src/maistro_bootstrap/cli.py",
       "line": 140,
