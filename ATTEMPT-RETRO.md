@@ -1,13 +1,13 @@
 # ATTEMPT RETRO — issue #2861 (Workshop core protocols), lane L2861
 
 ## What I tried
-- Resolving develop sync merge conflict in ATTEMPT-RETRO.md (in progress; will be updated with full attempt retrospective before final commit).
+- Completed develop sync merge with `origin/develop` (`48254f8d24`); will be replaced with full attempt retrospective before final commit.
 
 ## What worked
-- Merge of `f5bf1e6b1d` clean except for `ATTEMPT-RETRO.md`.
+- Merge of `origin/develop` clean except for `ATTEMPT-RETRO.md`.
 
 ## What didn't
-- Pending validation after completing develop sync.
+- Pending full validation after develop sync.
 
 ## What might work next
-- Complete merge with `origin/develop`, run all CI gates and acceptance checks, fix any findings, then update `ATTEMPT-RETRO.md`.
+- Run all CI gates, quality checks, tests, and acceptance validation; fix any failures; update `ATTEMPT-RETRO.md` and commit.
