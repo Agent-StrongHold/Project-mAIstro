@@ -87,6 +87,7 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
     }
     optional_authorities: ClassVar[Mapping[str, str]] = {
         "node_resolver": "node_resolver",
+        "template_store": "graph_template_store",
     }
 
     def __init__(
@@ -95,10 +96,12 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
         run_store: Any = None,
         canonical_run_store: Any = None,
         node_resolver: Any = None,
+        template_store: Any = None,
     ) -> None:
         self._run_store = run_store
         self._canonical_run_store = canonical_run_store
         self._node_resolver = node_resolver
+        self._template_store = template_store
         self._runtime = None
 
     def _create_worktree(self, base_path: str, lane_id: str) -> str:
@@ -150,26 +153,46 @@ class FusionFanOutNode(BaseNode[FusionFanOutIn, FusionFanOutOut]):
         from maistro.graph.definitions import Graph, Node
         from maistro.graph.durable_runs import run_durable_graph
 
-        # TODO: Load the actual lane graph from pack_id
-        # For now, create a minimal graph that represents the lane work
-        lane_graph = Graph(
-            workspace_id=str(ctx.workspace_id),
-            project_id=str(ctx.project_id),
-            name=f"fusion-lane-{lane_id}",
-            nodes=[
-                Node(
-                    node_id="lane_work",
-                    node_type="agent.spawn_harness",  # Placeholder for actual lane work
-                    parameters={
-                        "pack_id": pack_id,
-                        "brief": brief,
-                        "lane_id": lane_id,
-                        "worktree_path": worktree_path,
-                    },
+        lane_graph: Graph
+        if lane_graph_id:
+            # Pack-driven lane graph: resolve the registered GraphTemplate by id
+            # and instantiate a fresh lane graph per lane (fresh node identities,
+            # so N lanes never share executor state).
+            if self._template_store is None:
+                raise RuntimeError(
+                    f"lane_graph_id={lane_graph_id!r} provided but no "
+                    "graph_template_store authority is wired for fusion.fan_out"
                 )
-            ],
-            metadata={"entry_node": "lane_work"},
-        )
+            template = await self._template_store.get(lane_graph_id)
+            if template is None:
+                raise RuntimeError(
+                    f"Lane graph template {lane_graph_id!r} not found "
+                    f"for workspace {ctx.workspace_id}"
+                )
+            lane_graph = template.instantiate(
+                project_id=str(ctx.project_id),
+                name=f"fusion-lane-{lane_id}",
+            )
+        else:
+            # Default fallback: a minimal graph representing the lane work.
+            lane_graph = Graph(
+                workspace_id=str(ctx.workspace_id),
+                project_id=str(ctx.project_id),
+                name=f"fusion-lane-{lane_id}",
+                nodes=[
+                    Node(
+                        node_id="lane_work",
+                        node_type="agent.spawn_harness",  # Placeholder for actual lane work
+                        parameters={
+                            "pack_id": pack_id,
+                            "brief": brief,
+                            "lane_id": lane_id,
+                            "worktree_path": worktree_path,
+                        },
+                    )
+                ],
+                metadata={"entry_node": "lane_work"},
+            )
 
         # Admit child run on canonical spine
         child_run_id = None

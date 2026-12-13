@@ -129,6 +129,67 @@ async def test_launch_lane_without_stores_reports_admitted_lane(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_lane_graph_id_resolves_the_registered_template(tmp_path: Path) -> None:
+    """A pack-driven lane graph loads from the template store, not the placeholder.
+
+    When `lane_graph_id` is set and the node is wired with the
+    `graph_template_store` authority, each lane instantiates a fresh Graph
+    from the registered GraphTemplate (fresh node identities per lane) and
+    launches that graph — the pack-driven lane graph the stage contract
+    promises — instead of the minimal placeholder fallback.
+    """
+
+    from maistro.graph.definitions import GraphTemplate, Node
+    from maistro.graph.templates import InMemoryGraphTemplateStore
+
+    store = InMemoryGraphTemplateStore()
+    template = await store.put(
+        GraphTemplate(
+            workspace_id="ws-1",
+            name="fusion-lane-pack",
+            nodes=[
+                Node(node_id="lane_probe", node_type="agent.spawn_harness", parameters={}),
+            ],
+            metadata={"entry_node": "lane_probe"},
+        )
+    )
+
+    node = FusionFanOutNode(template_store=store)
+    lane = await node._launch_lane(
+        lane_id="lane-000-deadbeef",
+        worktree_path=str(tmp_path / "wt"),
+        pack_id="pack-1",
+        brief="fix the bug",
+        lane_graph_id=template.template_id,
+        ctx=_ctx(),
+    )
+
+    assert lane.status == "admitted"
+    assert lane.error is None
+
+
+@pytest.mark.asyncio
+async def test_lane_graph_id_without_template_store_fails_closed(tmp_path: Path) -> None:
+    """`lane_graph_id` with no template store wired refuses, never degrades.
+
+    Silently falling back to the placeholder graph would run the lane with
+    the wrong graph while reporting success; instead the launch fails closed
+    and the error names the missing authority.
+    """
+
+    node = FusionFanOutNode()
+    with pytest.raises(RuntimeError, match="graph_template_store"):
+        await node._launch_lane(
+            lane_id="lane-000-deadbeef",
+            worktree_path=str(tmp_path / "wt"),
+            pack_id="pack-1",
+            brief="fix the bug",
+            lane_graph_id="tpl-lane-pack",
+            ctx=_ctx(),
+        )
+
+
+@pytest.mark.asyncio
 async def test_launch_lane_records_failed_lane_when_durable_store_dies(
     tmp_path: Path,
 ) -> None:
