@@ -138,6 +138,34 @@ async def test_test_results_reach_the_proposal_by_lane() -> None:
     assert by_lane["lane-002"]["required_tests_passed"] is False
 
 
+async def test_output_flattens_proposed_files_for_the_downstream_wiring() -> None:
+    """`proposed_files` rides the output flat, so decide's input fills by name.
+
+    The canonical executor merges upstream outputs into downstream inputs by
+    field name. The proposal nests its files inside `proposal`; the decide
+    stage's `proposed_files` input can only fill from a flat output field —
+    without it the Attention payload and merge-back's work order are empty.
+    """
+
+    node = FusionProposeNode()
+    result = await node.run(
+        FusionProposeIn(ranked_candidates=_RANKED, test_results=_TEST_RESULTS).model_dump(),
+        _ctx(),
+    )
+    flattened = result.output.proposed_files
+    assert flattened, "the output must flatten the proposal's files"
+    files = {fd["file_path"] for fd in flattened}
+    assert files == {"src/x.py", "src/y.py"}
+    hunks = [hunk for fd in flattened for hunk in fd["hunks"]]
+    assert len(hunks) == 2
+    for hunk in hunks:
+        # The flat hunks are the same applyable work orders the nested ones are:
+        # content and per-file provenance ride with them.
+        assert hunk["old_content"] != "" or hunk["new_content"] != ""
+        assert hunk["candidate_lane_id"] in {"lane-001", "lane-002"}
+        assert hunk["judge_rationale"] != ""
+
+
 async def test_max_candidates_bounds_the_ranked_set() -> None:
     """The proposal carries at most max_candidates ranked entries."""
 

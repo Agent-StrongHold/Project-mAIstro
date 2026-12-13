@@ -8,7 +8,7 @@ A rejection carries a reason and becomes a correction to the judge or the lane.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any, ClassVar, Literal
 
 from pydantic import BaseModel, Field
@@ -32,6 +32,11 @@ class HunkDecision(BaseModel):
     decision: Literal["accept", "reject", "defer"]
     reason: str = ""
     candidate_lane_id: str = ""
+    # The hunk's own content, joined from the proposal the human decided on.
+    # Without it the merge-back stage would receive a work order of bare file
+    # names and indexes — nothing it can apply to the Project's branch.
+    old_content: str = ""
+    new_content: str = ""
 
 
 class FileDecision(BaseModel):
@@ -68,15 +73,48 @@ class FusionDecideOut(BaseModel):
     timed_out: bool = False
 
 
-def _hunk_decision(hunk: Mapping[str, Any]) -> HunkDecision:
-    """One human hunk decision as recorded by Attention."""
+def _proposal_hunk_index(
+    proposed_files: Sequence[Mapping[str, Any]],
+) -> dict[tuple[str, int], dict[str, Any]]:
+    """Index the proposal's hunks by (file_path, hunk_index).
+
+    The proposal is the human's source of truth for what a hunk contains: the
+    decision surface shows it, and the decision it returns is joined back to
+    the very hunk it decided on — content and candidate provenance included.
+    """
+
+    index: dict[tuple[str, int], dict[str, Any]] = {}
+    for file_data in proposed_files:
+        file_path = str(file_data.get("file_path", ""))
+        for hunk in file_data.get("hunks", []) or []:
+            key = (file_path, int(hunk.get("hunk_index", 0)))
+            index.setdefault(key, dict(hunk))
+    return index
+
+
+def _hunk_decision(
+    hunk: Mapping[str, Any],
+    proposal: Mapping[str, Any] | None,
+    file_path: str,
+) -> HunkDecision:
+    """One human hunk decision as recorded by Attention, joined to its proposal.
+
+    The answer names the hunk; the proposal carries what the hunk is. The file
+    path, content and candidate provenance come from the decision's file scope
+    and the proposal hunk, falling back to what the answer itself serialized,
+    so the decided hunk is the proposed hunk.
+    """
 
     return HunkDecision(
-        file_path=str(hunk.get("file_path", "")),
+        file_path=str(hunk.get("file_path", "") or file_path),
         hunk_index=int(hunk.get("hunk_index", 0)),
         decision=hunk.get("decision", "defer"),
         reason=str(hunk.get("reason", "")),
-        candidate_lane_id=str(hunk.get("candidate_lane_id", "")),
+        candidate_lane_id=str(
+            hunk.get("candidate_lane_id", "") or (proposal or {}).get("candidate_lane_id", "")
+        ),
+        old_content=str(hunk.get("old_content", "") or (proposal or {}).get("old_content", "")),
+        new_content=str(hunk.get("new_content", "") or (proposal or {}).get("new_content", "")),
     )
 
 
@@ -143,7 +181,11 @@ def _decision_summary(
     }
 
 
-def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> FusionDecideOut:
+def _parse_resumed_decisions(
+    resumed: Mapping[str, Any],
+    proposal_id: str,
+    proposal_index: dict[tuple[str, int], dict[str, Any]],
+) -> FusionDecideOut:
     """Parse the human decision Attention returned for this proposal."""
 
     file_decisions: list[FileDecision] = []
@@ -152,11 +194,19 @@ def _parse_resumed_decisions(resumed: Mapping[str, Any], proposal_id: str) -> Fu
     deferred_hunks: list[HunkDecision] = []
 
     for fd in resumed.get("file_decisions", []):
+        fd_file_path = str(fd.get("file_path", ""))
         # Canonical hunk order (by the proposal's hunk index) so the accepted
         # hunk sequence — and therefore merge-back — replays identically
         # regardless of the order the surface serialized the answers in (AC 1).
         hunks = sorted(
-            (_hunk_decision(hunk) for hunk in fd.get("hunks", [])),
+            (
+                _hunk_decision(
+                    hunk,
+                    proposal_index.get((fd_file_path, int(hunk.get("hunk_index", 0)))),
+                    fd_file_path,
+                )
+                for hunk in fd.get("hunks", [])
+            ),
             key=lambda hunk: hunk.hunk_index,
         )
         accepted, rejected, deferred = _classify_hunks(hunks)
@@ -206,7 +256,11 @@ class FusionDecideNode(BaseNode[FusionDecideIn, FusionDecideOut]):
         resumed = answers.get(ctx.node_id)
 
         if resumed is not None:
-            return _parse_resumed_decisions(resumed, inputs.proposal_id)
+            return _parse_resumed_decisions(
+                resumed,
+                inputs.proposal_id,
+                _proposal_hunk_index(inputs.proposed_files),
+            )
 
         # Build Attention payload for human review
         pause_metadata = {

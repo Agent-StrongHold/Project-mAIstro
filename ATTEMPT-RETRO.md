@@ -1,28 +1,23 @@
-# Attempt retro — lane L2827 repair round 2 (issue #2827, head 45992257a7 → e8fefb1214)
+# ATTEMPT-RETRO — #2827 repair round 3 (L2827)
 
 ## What I tried
-- Resolved the in-progress develop sync first: merged origin/develop (b51b303cfa, docs-only) into the branch, resolved the single ATTEMPT-RETRO.md conflict in favor of the lane retro, committed (a06a986630). Merge base is now the develop tip.
-- Ran the CI-exact vulture gate: 33 fusion identities unauthorized from base b51b303cfa (develop carries no grants — verified 0 fusion entries in its ratchet-authorizations.json). Authorization path mechanically closed, so per this round's CI-repair brief I eliminated each flagged identity at its root instead of banking:
-  - fusion_decide.py: resume parsing sorts hunks by hunk_index (canonical order, AC 1); decision_summary gained corrections_by_lane + file-level rollups computed from fd.overall (stage 5 correction signal); helpers extracted (radon back to 124=124 after _parse_resumed_decisions hit C(14)).
-  - fusion_judge.py / fusion_propose.py: output fields built through same-named locals (scanner-visible without banking).
-  - fusion_propose.py: replaced uuid4 proposal_id with content-hash id — PURE replay determinism (AC 1).
-  - fusion_fan_out.py / fusion_test_run.py: removed genuinely dead fields (total_lanes, launched_lanes, skipped_tests (never set — dead `output.count("skipped")` statement removed too), candidates_with_passing_required, total_candidates) and the write-only passing_required counter.
-  - fusion_merge_back.py: removed never-set hunks_conflicted; implemented stage 6 admission — merge-back admits a canonical child Run (provenance: proposal_id, target_branch genuinely consumed, files, hunk_count), settles COMPLETED/FAILED through the store lifecycle (QUEUED→RUNNING→terminal), exception carries the failing child's id.
-  - seeds/fusion.py: stage kinds sourced from the registered node classes (single source of truth).
-- Amended quality/vulture-baseline.json: pruned the 33 fusion rows + 1 stale `schemas.py::overall` row (un-flagged by the genuine fd.overall read).
-- Added 9 tests: test_fusion_propose.py (5, AC 1/3/4), test_fusion_merge_back.py (3, stage-6 lifecycle), real conformance case for fusion.test_run replacing the hollow sweep entry. Updated test_fusion_decide.py's decision_summary assertion. New note docs/testing/inventory-notes/2827-fusion-ci-repair-round2.md (+9).
+- Salvage-first: `git diff > ../incoming-2827.patch` (791 lines) preserved the previous run's uncommitted work before anything else; prior run (6b2aa…) died on a groq 429 with no work of its own.
+- Continued the salvage: branch-resolved merge worktree + CAS `git update-ref` fast-forward + line-anchored hunk application in `fusion_merge_back.py`; worksurface registration of `list_seeds_for("factory_fusion")` in `dag_agents.py`; new parity test.
+- Fixed the salvage parity test's three wrong assertions (`GraphSnapshot` needs `.materialize()`; provenance must differ per door; stage identity is `node_type`, not instantiated node ids — `GraphTemplate.instantiate` remaps ids) and made it tick the real recovery traversal (`recover_stranded_registered_dag_runs`) after `fire_now`.
+- Closed the propose→decide→merge-back content gap: `FusionProposeOut.proposed_files` flattened for the executor's name-based input merge; `HunkDecision` joined to the proposal hunks (content/lane) on resume.
+- New graph-level tests `test_fusion_crash_recovery.py` (AC 1/AC 7) over the canonical spine (`CanonicalDurableRunStore` + `submit_hitl_answer` + `resume_durable_graph`).
+- Battery: ruff check/format, full mypy command, suite-inventory, promotion-surface, reachability, backlog, vulture CI-exact, targeted pytest.
 
 ## What worked
-- exact-debt-ledger now passes with CI-exact args (`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` → exit 0, no new debt vs base b51b303cfa).
-- Full battery green locally: ruff check ./format (7966 files), radon 124=124, xenon 124=baseline, bandit Medium+ 0 (CI filter -ll --confidence-level=medium), mypy --strict 923 files, suite inventory ok (21 suites), graph suite 2675 passed (was 2666), test-duplicates ok.
+- All gates green: `ruff check .` / `format --check` clean; `mypy` (7-package canonical command) "Success: no issues found in 1043 source files"; `check-suite-inventory.py` ok with the +10 delta recorded in `docs/testing/inventory-notes/2827-fusion-repair-round3.md`; promotion surface, reachability, backlog exit 0; vulture CI-exact exit 0 (1195 findings — one fewer than base).
+- Tests: `packages/maistro-core/tests/graph` 2684 passed/155 skipped/4 xfailed; hive-conductor registry-adjacent suites 155 passed; parity test 1 passed; merge-back 8 passed.
+- Vulture: restoring HEAD's local-read shape for `hunks_applied` (instead of banking a new field identity) kept the gate green with no grant — matching the 3/3 retro consensus "exact-debt-ledger green, no grant needed".
 
 ## What didn't
-- AC 6 (worksurface/API identical outcomes) still unimplemented: `list_seeds_for`/`factory_fusion` have zero production callers outside the seed module (re-verified by grep over packages/*/src).
-- AC 7 (crash recovery) still has no dedicated executable test; HITL pause/resume has unit coverage only.
-- fusion.merge_back still applies hunks into `worktree_base_path` (the fusion worktree root, not a checkout of the target branch) — the prior empirical finding stands; the child Run records the plan/outcome but a durable executor story for executing the merge-back child graph remains open.
-- check-ac-state design_coverage floor and the not-locally-reproducible CI jobs (docker build/scan, coverage publisher) were not touched — pre-existing, outside the vulture-only repair authorization.
+- The salvaged parity test as written passed through a stranded-QUEUED API run: `execute_admitted_runs` consumes single-node schedule Runs only; the multi-node fusion Run is owed to the durable Graph traversal (`registered_dag_recovery.py`), which the test never ticked — first run failed with "0 node runs". Also `Run.node_runs` does not exist (node runs come from `run_store.list_node_runs`), and `fire_now`'s admitter stamps `admission_source=schedule` without `executor=durable_graph`, so provenance equality between doors is wrong by design.
+- My first vulture amendment (`hunks_applied` row) was wrong: the identity was minted by the salvage's kwarg-only construction, not pre-existing debt; reverted and fixed the code shape instead.
 
 ## What might work next
-- Land a proper stage-6 execution: resolve the merge worktree from target_branch (git worktree add) instead of worktree_base_path, and give the merge-back child graph a real executor path.
-- AC 6: wire list_seeds_for("factory_fusion") into the worksurface + API surfaces and add an outcomes-parity test; AC 7: an InMemoryDurableRunStore mid-fusion recovery test (kill between decide-pause and merge-back).
-- After this lands, develop-side CI should show exact-debt-ledger green with no grant needed.
+- Develop-side: prune the now-dead `agents/spec/schemas.py::unused variable 'overall'` row from the trusted `vulture-baseline.json` (the fusion `FileDecision.overall` read eliminated it; informational, non-blocking).
+- The parity test pays the recovery tick's latency explicitly; a first-fire inline consumption seam for multi-node schedule Runs (without a second execution authority) could remove the up-to-10s cadence wait — owner decision, out of this lane.
+- `stash@{0}` ("local engine->server rename, pre-develop-sync 2026-12-10") predates this round and was left untouched.

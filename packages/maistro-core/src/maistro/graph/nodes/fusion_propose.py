@@ -70,6 +70,12 @@ class FusionProposeOut(BaseModel):
 
     proposal: FusionProposal
     proposal_id: str = ""
+    # The proposal's per-file hunks, flattened to dicts and named for the
+    # canonical executor's downstream input merge: the decide stage's
+    # `proposed_files` static input fills from this field by name, so the
+    # Attention payload (and through it merge-back's work order) carries the
+    # content and per-file provenance the proposal actually contains.
+    proposed_files: list[dict[str, Any]] = Field(default_factory=list)
 
 
 def _test_results_by_lane(test_results: list[dict[str, Any]]) -> dict[str, Any]:
@@ -187,4 +193,8 @@ class FusionProposeNode(BaseNode[FusionProposeIn, FusionProposeOut]):
             judge_metadata=judge_metadata,
         )
 
-        return FusionProposeOut(proposal=proposal, proposal_id=proposal_id)
+        return FusionProposeOut(
+            proposal=proposal,
+            proposal_id=proposal_id,
+            proposed_files=[file.model_dump() for file in proposal.proposed_files],
+        )

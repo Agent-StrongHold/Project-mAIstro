@@ -3,10 +3,21 @@
 This is stage 6 of the Best-of-N fusion contract (#2827). The node takes the human's
 per-file/hunk decisions and applies the accepted hunks to the target branch.
 A conflict returns to Propose or to the human. Merge-back is itself a canonical Run.
+
+Production shape: the merge work is applied to a throwaway git worktree created
+from the *target branch* (`git worktree add --detach <tmp> <target_branch>`),
+not to whatever directory `worktree_base_path` happens to name — that input is
+an override for a caller that already holds a checked-out worktree (the lane
+worktrees). After the accepted hunks are committed in the throwaway worktree,
+the target branch is fast-forwarded to the merge commit with a compare-and-swap
+`git update-ref`, so a branch that moved mid-merge surfaces as a conflict
+instead of a lost update.
 """
 
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping
@@ -45,7 +56,28 @@ class FusionMergeBackIn(BaseModel):
         default="return_to_propose", description="How to handle merge conflicts"
     )
     worktree_base_path: str = Field(
-        default=str(FUSION_WORKTREE_ROOT), description="Base path for worktrees"
+        default=str(FUSION_WORKTREE_ROOT),
+        description=(
+            "Explicit worktree to merge into. Only honored when it is an actual "
+            "git checkout; otherwise the merge worktree is resolved from "
+            "target_branch instead, so the default never points the merge at a "
+            "non-repository scratch directory."
+        ),
+    )
+    repo_path: str = Field(
+        default="",
+        description=(
+            "The Project's repository the merge worktree is resolved from. "
+            "Empty means the current working repository."
+        ),
+    )
+    record_child_run: bool = Field(
+        default=True,
+        description=(
+            "Admit and execute the merge-back as a canonical child Run. The "
+            "merge-back child graph sets this False so the canonical Run owns "
+            "exactly one walker execution."
+        ),
     )
 
 
@@ -111,92 +143,77 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
         hunks: list[dict[str, Any]],
         worktree_path: str,
     ) -> MergeResult:
-        """Apply hunks to a file using git apply."""
+        """Apply hunks to one file by line-anchored content replacement.
+
+        A hunk carries its own old/new content, so it applies iff its old
+        content matches exactly one contiguous block of lines in the current
+        file: zero matches (or a file that does not exist) is a conflict, and
+        more than one match is refused as ambiguous rather than guessed at.
+        Hunks apply sequentially, each against the result of the previous one.
+        A hunk with empty old content is a new-file hunk: it creates the file
+        and conflicts if the file already has content.
+        """
         full_path = Path(worktree_path) / file_path
 
-        if not full_path.exists():
-            return MergeResult(
-                file_path=file_path,
-                status="error",
-                error=f"File does not exist: {file_path}",
-            )
+        if full_path.exists():
+            current_lines = full_path.read_text().splitlines(keepends=True)
+        else:
+            current_lines = []
 
-        # Create a patch file from hunks
-        patch_lines = []
         for hunk in hunks:
-            old_content = hunk.get("old_content", "")
-            new_content = hunk.get("new_content", "")
-
-            # Generate unified diff format
-            patch_lines.append(f"--- a/{file_path}")
-            patch_lines.append(f"+++ b/{file_path}")
-
+            old_content = str(hunk.get("old_content", ""))
+            new_content = str(hunk.get("new_content", ""))
             old_lines = old_content.splitlines(keepends=True)
             new_lines = new_content.splitlines(keepends=True)
 
-            # Simple hunk generation (in production, use difflib)
-            patch_lines.append(f"@@ -1,{len(old_lines)} +1,{len(new_lines)} @@")
-            for line in old_lines:
-                patch_lines.append(f"-{line.rstrip()}")
-            for line in new_lines:
-                patch_lines.append(f"+{line.rstrip()}")
-
-        if not patch_lines:
-            return MergeResult(file_path=file_path, status="skipped")
-
-        patch_content = "\n".join(patch_lines) + "\n"
-
-        # Write patch to temp file and apply
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".patch", delete=False) as f:
-            f.write(patch_content)
-            patch_file = f.name
-
-        try:
-            result = subprocess.run(
-                ["git", "apply", "--check", patch_file],
-                capture_output=True,
-                text=True,
-                cwd=worktree_path,
-            )
-
-            if result.returncode != 0:
-                # Check if it's a conflict
-                if "does not apply" in result.stderr or "patch does not apply" in result.stderr:
+            if not old_lines:
+                if current_lines:
                     return MergeResult(
                         file_path=file_path,
                         status="conflict",
-                        error=result.stderr.strip(),
+                        error=f"new-file hunk for {file_path} but the file already has content",
                     )
+                current_lines = list(new_lines)
+                continue
+
+            matches = [
+                start
+                for start in range(len(current_lines) - len(old_lines) + 1)
+                if current_lines[start : start + len(old_lines)] == old_lines
+            ]
+            if not matches:
                 return MergeResult(
                     file_path=file_path,
-                    status="error",
-                    error=result.stderr.strip(),
+                    status="conflict",
+                    error=(
+                        f"hunk does not apply to {file_path}: its old content "
+                        "matches no line block in the current file"
+                        + ("" if full_path.exists() else " (file does not exist)")
+                    ),
                 )
-
-            # Apply the patch
-            result = subprocess.run(
-                ["git", "apply", patch_file],
-                capture_output=True,
-                text=True,
-                cwd=worktree_path,
-            )
-
-            if result.returncode != 0:
+            if len(matches) > 1:
                 return MergeResult(
                     file_path=file_path,
-                    status="error",
-                    error=result.stderr.strip(),
+                    status="conflict",
+                    error=(
+                        f"hunk for {file_path} matches {len(matches)} line blocks; "
+                        "refusing an ambiguous application"
+                    ),
                 )
 
-            hunks_applied = len(hunks)
-            return MergeResult(
-                file_path=file_path,
-                status="merged",
-                hunks_applied=hunks_applied,
+            start = matches[0]
+            current_lines = (
+                current_lines[:start] + new_lines + current_lines[start + len(old_lines) :]
             )
 
-        finally:
-            Path(patch_file).unlink(missing_ok=True)
+        full_path.parent.mkdir(parents=True, exist_ok=True)
+        full_path.write_text("".join(current_lines))
+        hunks_applied = len(hunks)
+        return MergeResult(
+            file_path=file_path,
+            status="merged",
+            hunks_applied=hunks_applied,
+        )
 
     def _group_hunks_by_file(
         self, accepted_hunks: list[dict[str, Any]]
@@ -209,8 +226,141 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
                 file_hunks.setdefault(file_path, []).append(hunk)
         return file_hunks
 
+    def _is_git_checkout(self, path: str) -> bool:
+        """Whether `path` is an existing git working tree."""
+        if not path or not Path(path).is_dir():
+            return False
+        result = subprocess.run(
+            ["git", "rev-parse", "--is-inside-work-tree"],
+            capture_output=True,
+            text=True,
+            cwd=path,
+        )
+        return result.returncode == 0 and result.stdout.strip() == "true"
+
+    def _resolve_merge_worktree(self, inputs: FusionMergeBackIn) -> tuple[str, bool]:
+        """Resolve the worktree the merge is applied in.
+
+        Returns `(worktree_path, resolved_from_branch)`. An explicit
+        `worktree_base_path` that is an actual git checkout is honored as the
+        merge target; anything else — including the non-repository default
+        scratch root — is ignored, and a throwaway worktree is created from
+        the target branch of the Project's repository instead.
+        """
+        override = inputs.worktree_base_path
+        if override and self._is_git_checkout(override):
+            return override, False
+
+        repo_path = inputs.repo_path or os.getcwd()
+        base = Path(tempfile.mkdtemp(prefix="fusion-merge-"))
+        worktree_path = str(base / "merge")
+        result = subprocess.run(
+            ["git", "worktree", "add", "--detach", worktree_path, inputs.target_branch],
+            capture_output=True,
+            text=True,
+            cwd=repo_path,
+        )
+        if result.returncode != 0:
+            shutil.rmtree(base, ignore_errors=True)
+            raise FusionMergeBackFailed(
+                f"failed to resolve a merge worktree from target branch "
+                f"{inputs.target_branch!r} in {repo_path}: {result.stderr.strip()}"
+            )
+        return worktree_path, True
+
+    def _fast_forward_target_branch(self, inputs: FusionMergeBackIn, merge_commit_sha: str) -> None:
+        """Fast-forward the target branch to the merge commit (compare-and-swap).
+
+        The merge commit's parent is the branch tip the worktree was created
+        from, so the move is a fast-forward unless the branch moved while the
+        merge was being applied — which is a conflict, not a lost update.
+        """
+        repo_path = inputs.repo_path or os.getcwd()
+        branch_ref = f"refs/heads/{inputs.target_branch}"
+
+        current = subprocess.run(
+            ["git", "rev-parse", inputs.target_branch],
+            capture_output=True,
+            text=True,
+            cwd=repo_path,
+        )
+        if current.returncode != 0:
+            raise FusionMergeBackFailed(
+                f"target branch {inputs.target_branch!r} is no longer resolvable: "
+                f"{current.stderr.strip()}"
+            )
+        old_sha = current.stdout.strip()
+        if old_sha == merge_commit_sha:
+            return
+
+        ancestor = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", old_sha, merge_commit_sha],
+            capture_output=True,
+            text=True,
+            cwd=repo_path,
+        )
+        if ancestor.returncode != 0:
+            raise FusionMergeBackFailed(
+                f"target branch {inputs.target_branch!r} moved during merge-back (non-fast-forward)"
+            )
+
+        update = subprocess.run(
+            ["git", "update-ref", branch_ref, merge_commit_sha, old_sha],
+            capture_output=True,
+            text=True,
+            cwd=repo_path,
+        )
+        if update.returncode != 0:
+            raise FusionMergeBackFailed(
+                f"failed to fast-forward {branch_ref} to {merge_commit_sha}: "
+                f"{update.stderr.strip()}"
+            )
+
+    def _cleanup_worktree(self, repo_path: str, worktree_path: str) -> None:
+        """Best-effort removal of the throwaway merge worktree.
+
+        Cleanup failure is never allowed to mask the merge outcome: the commit
+        is already reachable from the target branch at this point.
+        """
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", worktree_path],
+            capture_output=True,
+            cwd=repo_path,
+        )
+        shutil.rmtree(Path(worktree_path).parent, ignore_errors=True)
+
+    def _merge_back_child_graph(self, inputs: FusionMergeBackIn, ctx: NodeContext) -> Any:
+        """The child graph the merge-back Run owns: one merge-back apply node.
+
+        The child carries the full merge plan in its node parameters (it is
+        the work order the canonical walker executes) and `record_child_run`
+        False, so the child Run is walked exactly once with no grandchild.
+        """
+        from maistro.graph.definitions import Graph, Node
+
+        return Graph(
+            workspace_id=str(ctx.workspace_id),
+            project_id=str(ctx.project_id),
+            name=f"fusion-merge-back-{inputs.proposal_id}",
+            nodes=[
+                Node(
+                    node_id="merge_back_apply",
+                    node_type="fusion.merge_back",
+                    parameters={
+                        "proposal_id": inputs.proposal_id,
+                        "accepted_hunks": inputs.accepted_hunks,
+                        "target_branch": inputs.target_branch,
+                        "conflict_strategy": inputs.conflict_strategy,
+                        "repo_path": inputs.repo_path,
+                        "record_child_run": False,
+                    },
+                )
+            ],
+            metadata={"entry_node": "merge_back_apply"},
+        )
+
     def _apply_hunks_to_files(
-        self, file_hunks: dict[str, list[dict[str, Any]]], worktree_path: str
+        self, file_hunks: Mapping[str, list[dict[str, Any]]], worktree_path: str
     ) -> tuple[list[MergeResult], int, int, int, int]:
         """Apply hunks to files and return results with counts."""
         merge_results = []
@@ -281,42 +431,21 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
         inputs: FusionMergeBackIn,
         ctx: NodeContext,
         file_hunks: Mapping[str, list[dict[str, Any]]],
+        child_graph: Any,
     ) -> str | None:
         """Record the merge-back as a canonical child Run on the spine (stage 6).
 
-        The merge-back work is applied here, but the Run that owns it is a
-        first-class child of the fusion Run: admitted before the apply with
-        the full merge plan in its provenance, then transitioned to its
-        terminal state with the outcome. Without a canonical run store there
-        is no spine to record on and the node degrades to applying directly.
+        The Run is admitted before any merge work starts, with the full merge
+        plan in its provenance; the canonical walker then owns its execution
+        and terminal state. Without a canonical run store there is no spine to
+        record on and the node degrades to applying directly.
         """
 
-        if self._canonical_run_store is None:
+        if self._canonical_run_store is None or not inputs.record_child_run:
             return None
 
-        # Imported lazily (agent_synth_dag / fusion.fan_out precedent):
-        # maistro.graph.definitions transitively imports maistro.runs.store,
-        # which the eager node sweep must not walk back into.
-        from maistro.graph.definitions import Graph, Node
         from maistro.runs.model import RunStatus
 
-        child_graph = Graph(
-            workspace_id=str(ctx.workspace_id),
-            project_id=str(ctx.project_id),
-            name=f"fusion-merge-back-{inputs.proposal_id}",
-            nodes=[
-                Node(
-                    node_id="merge_back_apply",
-                    node_type="fusion.merge_back",
-                    parameters={
-                        "proposal_id": inputs.proposal_id,
-                        "target_branch": inputs.target_branch,
-                        "conflict_strategy": inputs.conflict_strategy,
-                    },
-                )
-            ],
-            metadata={"entry_node": "merge_back_apply"},
-        )
         admitted = await self._canonical_run_store.create_run(
             child_graph,
             parent_run_id=ctx.run_id,
@@ -360,24 +489,130 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
                 child_run_id, RunStatus.FAILED, error=error
             )
 
-    async def _execute(self, inputs: FusionMergeBackIn, ctx: NodeContext) -> FusionMergeBackOut:
-        worktree_path = inputs.worktree_base_path
+    def _child_node_resolver(self) -> Any:
+        """The node resolver for the merge-back child Run.
 
-        file_hunks = self._group_hunks_by_file(inputs.accepted_hunks)
-        child_run_id = await self._admit_merge_back_run(inputs, ctx, file_hunks)
+        The caller-provided resolver (the container's) is preferred; the
+        fallback constructs a bare merge-back node. Either way the child's
+        own inputs carry `record_child_run: False`, so the child Run is the
+        leaf of the merge-back execution — no grandchild Run.
+        """
+        if self._node_resolver is not None:
+            return self._node_resolver
 
+        def resolve(node_id: str, graph: Any) -> FusionMergeBackNode:
+            return FusionMergeBackNode()
+
+        return resolve
+
+    def _merge_back_out_from_record(self, record: Any, child_run_id: str) -> FusionMergeBackOut:
+        """Rebuild the merge-back output from the child Run's accepted outcome."""
+        from maistro.runs.model import RunStatus
+
+        for node_run in record.node_runs:
+            if node_run.node_id != "merge_back_apply":
+                continue
+            if node_run.status is not RunStatus.COMPLETED or node_run.result is None:
+                continue
+            payload = dict(node_run.result)
+            # The child ran without its own canonical store, so its own output
+            # names no child Run; the parent's admitted child Run is the
+            # identity a caller follows on the spine.
+            payload["child_run_id"] = child_run_id
+            return FusionMergeBackOut.model_validate(payload)
+        raise FusionMergeBackFailed(
+            "merge-back child Run completed without a merge-back outcome",
+            child_run_id=child_run_id,
+        )
+
+    async def _execute_as_child_run(
+        self,
+        inputs: FusionMergeBackIn,
+        ctx: NodeContext,
+        file_hunks: Mapping[str, list[dict[str, Any]]],
+    ) -> FusionMergeBackOut:
+        """Stage 6 as a canonical Run: admit, then let the walker execute it.
+
+        The child Run is walked by the same durable executor every other Run
+        uses, so the merge-back has real NodeRuns/Attempts on the spine
+        instead of a hand-settled status.
+        """
+        from maistro.graph.durable_runs import run_durable_graph
+        from maistro.runs.model import RunStatus
+
+        child_graph = self._merge_back_child_graph(inputs, ctx)
+        child_run_id = await self._admit_merge_back_run(inputs, ctx, file_hunks, child_graph)
+        if child_run_id is None:
+            # No canonical spine to carry the child Run: apply inline rather
+            # than walking an orphan run nobody recorded.
+            return await self._execute_inline(inputs, ctx, file_hunks)
+
+        try:
+            record = await run_durable_graph(
+                child_graph,
+                store=self._run_store,
+                node_resolver=self._child_node_resolver(),
+                actor_principal_id=ctx.user_id,
+                run_id=child_run_id,
+                run_store=self._canonical_run_store,
+                parent_run_id=ctx.run_id,
+                parent_node_run_id=ctx.node_run_id or None,
+                provenance={
+                    "admission_source": "fusion.merge_back",
+                    "proposal_id": inputs.proposal_id,
+                    "target_branch": inputs.target_branch,
+                },
+            )
+        except FusionMergeBackFailed as exc:
+            exc.child_run_id = exc.child_run_id or child_run_id
+            raise
+        except Exception as exc:
+            raise FusionMergeBackFailed(
+                f"merge-back child Run failed: {exc}", child_run_id=child_run_id
+            ) from exc
+
+        if record.run.status is RunStatus.FAILED:
+            raise FusionMergeBackFailed(
+                str(record.run.error or "merge-back child Run failed"),
+                child_run_id=child_run_id,
+            )
+        return self._merge_back_out_from_record(record, child_run_id)
+
+    async def _execute_inline(
+        self,
+        inputs: FusionMergeBackIn,
+        ctx: NodeContext,
+        file_hunks: Mapping[str, list[dict[str, Any]]],
+    ) -> FusionMergeBackOut:
+        """Apply the merge in-process (no durable store wired to walk a child).
+
+        The merge worktree is resolved from the target branch unless an actual
+        git checkout was passed explicitly; a branch-resolved worktree is
+        fast-forwarded onto the merge commit and then removed.
+        """
+        worktree_path, resolved_from_branch = self._resolve_merge_worktree(inputs)
+        child_run_id = await self._admit_merge_back_run(
+            inputs, ctx, file_hunks, self._merge_back_child_graph(inputs, ctx)
+        )
+
+        repo_path = inputs.repo_path or os.getcwd()
         try:
             merge_results, merged_files, conflicted_files, skipped_files, error_files = (
                 self._apply_hunks_to_files(file_hunks, worktree_path)
             )
             self._handle_conflicts(conflicted_files, inputs.conflict_strategy)
             merge_commit_sha = await self._commit_merge(worktree_path, merged_files)
+            if resolved_from_branch and merge_commit_sha is not None:
+                self._fast_forward_target_branch(inputs, merge_commit_sha)
         except FusionMergeBackFailed as exc:
             await self._settle_merge_back_run(child_run_id, error=str(exc))
             # The failure carries the identity of the child Run it failed, so
             # callers can find the terminal record on the spine.
             exc.child_run_id = child_run_id or ""
             raise
+        finally:
+            if resolved_from_branch:
+                self._cleanup_worktree(repo_path, worktree_path)
 
         await self._settle_merge_back_run(
             child_run_id,
@@ -399,3 +634,13 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
             merge_commit_sha=merge_commit_sha,
             child_run_id=child_run_id,
         )
+
+    async def _execute(self, inputs: FusionMergeBackIn, ctx: NodeContext) -> FusionMergeBackOut:
+        file_hunks = self._group_hunks_by_file(inputs.accepted_hunks)
+
+        # Stage 6 is a canonical Run when the graph continuation store is wired
+        # (the merge-back child Run is walked by the durable executor); the
+        # inline path remains for callers with no durable store to walk with.
+        if self._run_store is not None and inputs.record_child_run:
+            return await self._execute_as_child_run(inputs, ctx, file_hunks)
+        return await self._execute_inline(inputs, ctx, file_hunks)

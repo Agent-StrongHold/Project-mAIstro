@@ -14,6 +14,7 @@ import subprocess
 
 import pytest
 
+from maistro.graph.durable_runs import InMemoryDurableRunStore
 from maistro.graph.nodes.base import NodeContext
 from maistro.graph.nodes.fusion_merge_back import (
     FusionMergeBackFailed,
@@ -194,3 +195,205 @@ async def test_conflict_fails_the_child_run_and_raises(tmp_path) -> None:
     assert child.status is RunStatus.FAILED
     assert child.parent_run_id == parent_run_id
     assert child.error is not None and "merge conflict" in child.error
+
+
+def _git(*args: str, cwd: str) -> str:
+    result = subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+    return result.stdout.strip()
+
+
+_WHOLE_FILE_HUNKS = [
+    {
+        "file_path": "src/x.py",
+        "old_content": "line1\nline2\nline3\n",
+        "new_content": "line1\nline2\nline3-changed\n",
+    }
+]
+
+
+async def test_merge_resolves_its_worktree_from_the_target_branch(tmp_path) -> None:
+    """Stage 6 applies to a checkout of the target branch, not to a scratch dir.
+
+    The seed-default `worktree_base_path` is a non-repository scratch root;
+    the merge worktree must instead be resolved from `target_branch` of the
+    Project's repository, committed, and fast-forwarded onto the branch.
+    """
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+    before_sha = _git("rev-parse", "feature/fusion", cwd=repo)
+
+    node = FusionMergeBackNode()
+    result = await node.run(
+        FusionMergeBackIn(
+            proposal_id="fusion-prop-1",
+            accepted_hunks=_WHOLE_FILE_HUNKS,
+            target_branch="feature/fusion",
+            repo_path=repo,
+            # Left at the non-repository default on purpose: the node must
+            # ignore it as a merge target and resolve the branch worktree.
+        ).model_dump(),
+        _ctx(),
+    )
+    assert result.status == "completed"
+    out = result.output
+    assert out.merged_files == 1
+    assert out.merge_commit_sha is not None
+
+    # The branch was fast-forwarded to the merge commit.
+    after_sha = _git("rev-parse", "feature/fusion", cwd=repo)
+    assert after_sha == out.merge_commit_sha
+    assert after_sha != before_sha
+    branch_file = _git("show", "feature/fusion:src/x.py", cwd=repo)
+    assert "line3-changed" in branch_file
+
+    # The throwaway merge worktree is gone.
+    worktrees = _git("worktree", "list", cwd=repo)
+    assert "fusion-merge" not in worktrees
+
+
+async def test_partial_hunks_on_one_file_all_apply(tmp_path) -> None:
+    """Two partial hunks in one file both land (the whole-file patch failure mode).
+
+    The rejected naive `@@ -1,N +1,M @@` patch format could only replace whole
+    files; line-anchored content application applies each hunk's own old/new
+    block, so partial edits to different regions of one file merge together.
+    """
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args: str) -> None:
+        subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+    git("init", "-q")
+    git("config", "user.email", "fusion@example.com")
+    git("config", "user.name", "Fusion Test")
+    body = "".join(f"line{i}\n" for i in range(1, 31))
+    (repo / "big.py").write_text(body)
+    git("add", "-A")
+    git("commit", "-q", "-m", "seed")
+    _git("branch", "feature/fusion", cwd=str(repo))
+
+    node = FusionMergeBackNode()
+    result = await node.run(
+        FusionMergeBackIn(
+            proposal_id="fusion-prop-1",
+            accepted_hunks=[
+                {
+                    "file_path": "big.py",
+                    "old_content": "line5\n",
+                    "new_content": "line5-fixed\n",
+                },
+                {
+                    "file_path": "big.py",
+                    "old_content": "line25\nline26\n",
+                    "new_content": "line25-rewritten\nline26\n",
+                },
+            ],
+            target_branch="feature/fusion",
+            repo_path=str(repo),
+        ).model_dump(),
+        _ctx(),
+    )
+    assert result.status == "completed"
+    out = result.output
+    assert out.merge_results[0].status == "merged"
+    assert out.merge_results[0].hunks_applied == 2
+
+    merged = _git("show", "feature/fusion:big.py", cwd=str(repo))
+    assert "line5-fixed\n" in merged
+    assert "line25-rewritten\n" in merged
+    # `git show` output is stripped of its trailing newline by the helper.
+    assert merged.startswith("line1\n") and merged.endswith("line30")
+
+
+async def test_new_file_hunk_creates_the_file_on_the_branch(tmp_path) -> None:
+    """A hunk with empty old content creates a new file on the target branch."""
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+
+    node = FusionMergeBackNode()
+    result = await node.run(
+        FusionMergeBackIn(
+            proposal_id="fusion-prop-1",
+            accepted_hunks=[
+                {
+                    "file_path": "src/new_module.py",
+                    "old_content": "",
+                    "new_content": "VALUE = 42\n",
+                }
+            ],
+            target_branch="feature/fusion",
+            repo_path=repo,
+        ).model_dump(),
+        _ctx(),
+    )
+    assert result.status == "completed"
+    assert result.output.merged_files == 1
+    assert "VALUE = 42" in _git("show", "feature/fusion:src/new_module.py", cwd=repo)
+
+
+async def test_missing_file_is_a_conflict_not_a_silent_skip(tmp_path) -> None:
+    """A modification hunk against a file the branch does not have conflicts."""
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+
+    node = FusionMergeBackNode()
+    with pytest.raises(FusionMergeBackFailed) as exc_info:
+        await node._execute(
+            FusionMergeBackIn(
+                proposal_id="fusion-prop-1",
+                accepted_hunks=[
+                    {
+                        "file_path": "src/absent.py",
+                        "old_content": "old\n",
+                        "new_content": "new\n",
+                    }
+                ],
+                target_branch="feature/fusion",
+                repo_path=repo,
+            ),
+            _ctx(),
+        )
+    assert "conflict" in str(exc_info.value)
+
+
+async def test_executor_path_walks_the_merge_back_child_run(tmp_path) -> None:
+    """With the durable store wired, the child Run is walked, not hand-settled.
+
+    The child Run carries its own completed merge-back NodeRun on the spine,
+    and its accepted outcome is the parent node's output.
+    """
+
+    repo = _git_repo(tmp_path)
+    _git("branch", "feature/fusion", cwd=repo)
+
+    canonical_store, project_id, parent_run_id, node_run_id = await _store_with_project()
+    durable_store = InMemoryDurableRunStore()
+    node = FusionMergeBackNode(
+        run_store=durable_store,
+        canonical_run_store=canonical_store,
+    )
+    result = await node.run(
+        FusionMergeBackIn(
+            proposal_id="fusion-prop-1",
+            accepted_hunks=_WHOLE_FILE_HUNKS,
+            target_branch="feature/fusion",
+            repo_path=repo,
+        ).model_dump(),
+        _ctx(project_id=project_id, run_id=parent_run_id, node_run_id=node_run_id),
+    )
+    assert result.status == "completed"
+    out = result.output
+
+    assert out.child_run_id is not None
+    assert out.merged_files == 1
+    child = await canonical_store.get_run(out.child_run_id)
+    assert child is not None
+    assert child.status is RunStatus.COMPLETED
+    assert child.parent_run_id == parent_run_id
+    # The branch really moved.
+    assert _git("rev-parse", "feature/fusion", cwd=repo) == out.merge_commit_sha
