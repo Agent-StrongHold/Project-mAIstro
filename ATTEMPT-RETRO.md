@@ -6,7 +6,7 @@
 - Ran exact requested vulture command, ruff check/format, focused pytest, security inventory, enumerations, frontend typed-client and backend suite inventory.
 
 ## What worked
-- Vulture: 1196 reviewed identities / 1196 findings, unclassified 0; no ledger amendment justified.
+- Vulture: 1196 reviewed identities / 1196 findings, unclassified 0; post-merge rerun at 3bf67e76c830 uses assigned base f4c7176c885e and passes; no ledger amendment justified.
 - Ruff check and format --check passed; voice-live + security-headers pytest: 45 passed; HTTP-client + shipped-surface pytest: 49 passed.
 - Security inventory passes; no new enumeration gaps; typed-client none new; backend inventory matches 5590.
 - Prior dispatch barge-in claim is stale: voiceLiveTransport.ts speech_started calls interrupt(), which sends response.cancel.
