@@ -23,8 +23,10 @@ from maistro_canvas.layers import (
     CharacterPose,
     ChildProfile,
     LayerKind,
+    LoraRef,
     OcclusionHint,
     PersonalizationSlot,
+    RigBinding,
     Socket,
     StyleVolume,
     Transform,
@@ -370,6 +372,37 @@ async def test_instance_round_trip_preserves_all_fields():
     await store.upsert_instance(original, org_id=ORG)
     out = await store.get_instance("i_full", org_id=ORG)
     assert out == original
+
+
+@pytest.mark.asyncio
+async def test_instance_round_trip_preserves_conditioning_and_rig_binding():
+    """#2865: per-layer conditioning (IP-adapter refs, LoRA stack) and the
+    skeleton binding survive the store round trip."""
+    store = InMemoryAssetStore()
+    await store.register_definition(
+        AssetDefinition(asset_id="a", kind=LayerKind.CHARACTER, base_prompt="x"),
+        org_id=ORG,
+    )
+    original = AssetInstance(
+        instance_id="i_cond",
+        canvas_id="c_1",
+        definition="a",
+        ip_adapter_refs=("/likeness-a.png", "/likeness-b.png"),
+        lora_stack=(LoraRef(name="storybook-xl", weight=0.8), LoraRef(name="lines")),
+        rig_binding=RigBinding(rig_id="rig-a", pose="wave", bone_overrides={"hand_l": (0.2, 0.3)}),
+    )
+    await store.upsert_instance(original, org_id=ORG)
+    out = await store.get_instance("i_cond", org_id=ORG)
+    assert out == original
+    # Defaults stay defaults: a legacy-shaped write reads back with no
+    # conditioning and no binding, not fabricated values.
+    bare = AssetInstance(instance_id="i_bare", canvas_id="c_1", definition="a")
+    await store.upsert_instance(bare, org_id=ORG)
+    out_bare = await store.get_instance("i_bare", org_id=ORG)
+    assert out_bare == bare
+    assert out_bare is not None and out_bare.ip_adapter_refs == ()
+    assert out_bare.lora_stack == ()
+    assert out_bare.rig_binding is None
 
 
 # ─────────────────────────────────────────────────────────────────────

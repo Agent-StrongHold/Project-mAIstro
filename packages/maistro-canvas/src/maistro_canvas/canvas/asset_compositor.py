@@ -39,6 +39,7 @@ from maistro_canvas.layers import (
     AssetDefinition,
     AssetInstance,
     ChildProfile,
+    LoraRef,
     PersonalizationSlot,
     RenderStyle,
     StyleVolume,
@@ -473,6 +474,10 @@ class PlannedRender:
     asset_sheet_ref: str | None
     skin_binding: dict[str, str] | None
     z_index: int
+    #: Per-layer conditioning (#2865): IP-adapter refs and the ordered
+    #: LoRA stack, forwarded to the generation backend with the prompt.
+    ip_adapter_refs: tuple[str, ...] = ()
+    lora_stack: tuple[LoraRef, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -550,6 +555,8 @@ def plan_render(
                 asset_sheet_ref=sheet_ref,
                 skin_binding=instance.skin_binding,
                 z_index=instance.z_index,
+                ip_adapter_refs=instance.ip_adapter_refs,
+                lora_stack=instance.lora_stack,
             )
         )
 
@@ -565,6 +572,21 @@ def _no_registry(_: str) -> AssetDefinition | None:
     return None
 
 
+def resolve_instance_transforms(instances: Sequence[AssetInstance]) -> dict[str, Transform]:
+    """Resolved (parent-composed) transform per instance.
+
+    Consumed by the page compositor (#2865): placement of a layer is the
+    composed ancestor chain, not the instance's own transform. Raises the
+    same errors as ``build_scene_graph`` (missing parent, cycle).
+    """
+    roots = build_scene_graph(instances)
+    out: dict[str, Transform] = {}
+    for root in roots:
+        for node in _walk_subtree(root):
+            out[node.instance.instance_id] = _resolve_transform(node)
+    return out
+
+
 __all__ = [
     "PlannedRender",
     "RenderPlan",
@@ -573,5 +595,6 @@ __all__ = [
     "compile_personalization",
     "compose_prompt",
     "plan_render",
+    "resolve_instance_transforms",
     "resolve_occlusion_order",
 ]

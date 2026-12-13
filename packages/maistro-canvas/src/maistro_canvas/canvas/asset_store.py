@@ -36,12 +36,16 @@ from maistro_canvas.layers import (
     AssetInstance,
     AssetSheet,
     CharacterPose,
+    CharacterRig,
     ChildProfile,
     FoundationFootprint,
+    HeadRegion,
     LayerKind,
+    LoraRef,
     OcclusionHint,
     PersonalizationSlot,
     RenderStyle,
+    RigBinding,
     Slot,
     StyleVolume,
     Transform,
@@ -222,6 +226,75 @@ def _deser_style_volume(d: dict[str, Any]) -> StyleVolume:
     )
 
 
+def _ser_rig(rig: CharacterRig) -> dict[str, Any]:
+    """SerDes for the definition's CharacterRig (#2865)."""
+    return {
+        "rig_id": rig.rig_id,
+        "asset_id": rig.asset_id,
+        "geometry": _ser_pose_geometry(rig.geometry),
+        "pose_library": {name: _ser_pose_geometry(pose) for name, pose in rig.pose_library.items()},
+        "head_region": (
+            {
+                "x": rig.head_region.x,
+                "y": rig.head_region.y,
+                "w": rig.head_region.w,
+                "h": rig.head_region.h,
+                "face_mask": rig.head_region.face_mask,
+            }
+            if rig.head_region is not None
+            else None
+        ),
+    }
+
+
+def _deser_rig(d: dict[str, Any]) -> CharacterRig:
+    head_d = d.get("head_region")
+    geometry_d = d.get("geometry")
+    assert geometry_d is not None  # a rig without a bind pose is not a rig
+    geometry = _deser_pose_geometry(geometry_d)
+    assert isinstance(geometry, CharacterPose)
+    library = {}
+    for name, pose_d in (d.get("pose_library") or {}).items():
+        pose = _deser_pose_geometry(pose_d)
+        assert isinstance(pose, CharacterPose)
+        library[name] = pose
+    return CharacterRig(
+        rig_id=d["rig_id"],
+        asset_id=d["asset_id"],
+        geometry=geometry,
+        pose_library=library,
+        head_region=(
+            HeadRegion(
+                x=float(head_d["x"]),
+                y=float(head_d["y"]),
+                w=float(head_d["w"]),
+                h=float(head_d["h"]),
+                face_mask=head_d.get("face_mask"),
+            )
+            if head_d is not None
+            else None
+        ),
+    )
+
+
+def _ser_rig_binding(b: RigBinding) -> dict[str, Any]:
+    return {
+        "rig_id": b.rig_id,
+        "pose": b.pose,
+        "bone_overrides": {k: list(v) for k, v in b.bone_overrides.items()},
+    }
+
+
+def _deser_rig_binding(d: dict[str, Any]) -> RigBinding:
+    return RigBinding(
+        rig_id=d["rig_id"],
+        pose=d.get("pose"),
+        bone_overrides={
+            k: (float(v[0]), float(v[1])) for k, v in (d.get("bone_overrides") or {}).items()
+        },
+    )
+
+
 def _ser_definition(d: AssetDefinition) -> dict[str, Any]:
     return {
         "asset_id": d.asset_id,
@@ -244,6 +317,7 @@ def _ser_definition(d: AssetDefinition) -> dict[str, Any]:
         ),
         "default_world_style": _ser_world_style_partial(d.default_world_style),
         "pose_geometry": _ser_pose_geometry(d.pose_geometry),
+        "rig": _ser_rig(d.rig) if d.rig is not None else None,
     }
 
 
@@ -271,6 +345,7 @@ def _deser_definition(d: dict[str, Any]) -> AssetDefinition:
         skin_set=skin_set,
         default_world_style=_deser_world_style_partial(d.get("default_world_style")),
         pose_geometry=_deser_pose_geometry(d.get("pose_geometry")),
+        rig=_deser_rig(d["rig"]) if d.get("rig") is not None else None,
     )
 
 
@@ -284,6 +359,7 @@ _DEFINITION_CANONICAL_KEYS = (
     "skin_set",
     "default_world_style",
     "pose_geometry",
+    "rig",
 )
 
 
@@ -602,12 +678,12 @@ class PostgresAssetStore:
                 """
                 INSERT INTO asset_definitions
                   (asset_id, kind, base_prompt, sockets, skin_set,
-                   default_world_style, pose_geometry, org_id)
+                   default_world_style, pose_geometry, rig, org_id)
                 VALUES
                   (:asset_id, :kind, :base_prompt, CAST(:sockets AS JSONB),
                    CAST(:skin_set AS JSONB),
                    CAST(:default_world_style AS JSONB),
-                   CAST(:pose_geometry AS JSONB), :org_id)
+                   CAST(:pose_geometry AS JSONB), CAST(:rig AS JSONB), :org_id)
                 """
             ),
             {
@@ -618,6 +694,7 @@ class PostgresAssetStore:
                 "skin_set": json.dumps(ser["skin_set"]),
                 "default_world_style": json.dumps(ser["default_world_style"]),
                 "pose_geometry": json.dumps(ser["pose_geometry"]),
+                "rig": json.dumps(ser["rig"]),
                 "org_id": org_id,
             },
         )
@@ -682,6 +759,7 @@ class PostgresAssetStore:
                   skin_set = CAST(:skin_set AS JSONB),
                   default_world_style = CAST(:default_world_style AS JSONB),
                   pose_geometry = CAST(:pose_geometry AS JSONB),
+                  rig = CAST(:rig AS JSONB),
                   updated_at = now()
                 WHERE asset_id = :asset_id AND org_id = :org_id
                 """
@@ -695,6 +773,7 @@ class PostgresAssetStore:
                 "skin_set": json.dumps(ser["skin_set"]),
                 "default_world_style": json.dumps(ser["default_world_style"]),
                 "pose_geometry": json.dumps(ser["pose_geometry"]),
+                "rig": json.dumps(ser["rig"]),
             },
         )
         if defn.asset_sheet is not None:
@@ -851,7 +930,8 @@ class PostgresAssetStore:
                   (instance_id, canvas_id, definition_id, inline_definition,
                    parent_id, parent_socket, transform, slot, anchor,
                    occlusion, personalization, skin_binding, prompt_nudge,
-                   visible, locked, history, z_index, org_id)
+                   visible, locked, history, z_index,
+                   ip_adapter_refs, lora_stack, rig_binding, org_id)
                 VALUES
                   (:instance_id, :canvas_id, :definition_id,
                    CAST(:inline_definition AS JSONB),
@@ -859,7 +939,10 @@ class PostgresAssetStore:
                    CAST(:transform AS JSONB), CAST(:slot AS JSONB), :anchor,
                    CAST(:occlusion AS JSONB), CAST(:personalization AS JSONB),
                    CAST(:skin_binding AS JSONB), :prompt_nudge,
-                   :visible, :locked, CAST(:history AS JSONB), :z_index, :org_id)
+                   :visible, :locked, CAST(:history AS JSONB), :z_index,
+                   CAST(:ip_adapter_refs AS JSONB),
+                   CAST(:lora_stack AS JSONB),
+                   CAST(:rig_binding AS JSONB), :org_id)
                 ON CONFLICT (instance_id) DO UPDATE SET
                   canvas_id = EXCLUDED.canvas_id,
                   definition_id = EXCLUDED.definition_id,
@@ -877,6 +960,9 @@ class PostgresAssetStore:
                   locked = EXCLUDED.locked,
                   history = EXCLUDED.history,
                   z_index = EXCLUDED.z_index,
+                  ip_adapter_refs = EXCLUDED.ip_adapter_refs,
+                  lora_stack = EXCLUDED.lora_stack,
+                  rig_binding = EXCLUDED.rig_binding,
                   org_id = EXCLUDED.org_id,
                   updated_at = now()
                 """
@@ -919,6 +1005,15 @@ class PostgresAssetStore:
                 "locked": instance.locked,
                 "history": json.dumps(list(instance.history)),
                 "z_index": instance.z_index,
+                "ip_adapter_refs": json.dumps(list(instance.ip_adapter_refs)),
+                "lora_stack": json.dumps(
+                    [{"name": lora.name, "weight": lora.weight} for lora in instance.lora_stack]
+                ),
+                "rig_binding": (
+                    json.dumps(_ser_rig_binding(instance.rig_binding))
+                    if instance.rig_binding is not None
+                    else None
+                ),
                 "org_id": org_id,
             },
         )
@@ -1181,6 +1276,7 @@ def _row_to_definition_dict(row: Any) -> dict[str, Any]:
         "skin_set": _load_json(row["skin_set"], default=None),
         "default_world_style": _load_json(row["default_world_style"], default=None),
         "pose_geometry": _load_json(row["pose_geometry"], default=None),
+        "rig": _load_json(row["rig"], default=None),
     }
 
 
@@ -1195,6 +1291,9 @@ def _coerce_instance(row: Any) -> AssetInstance:
     occl = _load_json(row["occlusion"], default={"in_front_of": [], "behind": []})
     pers_d = _load_json(row["personalization"], default=None)
     skin_d = _load_json(row["skin_binding"], default=None)
+    ip_d = _load_json(row["ip_adapter_refs"], default=[])
+    lora_d = _load_json(row["lora_stack"], default=[])
+    rig_d = _load_json(row["rig_binding"], default=None)
     return AssetInstance(
         instance_id=str(row["instance_id"]),
         canvas_id=str(row["canvas_id"]),
@@ -1234,6 +1333,12 @@ def _coerce_instance(row: Any) -> AssetInstance:
         locked=bool(row["locked"]),
         history=tuple(_load_json(row["history"], default=[])),
         z_index=int(row["z_index"]),
+        ip_adapter_refs=tuple(str(ref) for ref in (ip_d or [])),
+        lora_stack=tuple(
+            LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
+            for item in (lora_d or [])
+        ),
+        rig_binding=_deser_rig_binding(rig_d) if rig_d is not None else None,
     )
 
 

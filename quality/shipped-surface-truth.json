@@ -2234,6 +2234,56 @@
       "effect_owner": "AssetStore child profiles"
     },
     {
+      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/asset_routes.py",
+      "method": "PUT",
+      "route": "/asset-definitions/{asset_id}/rig",
+      "handler": "define_rig",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "attaches or replaces the asset's CharacterRig on the stored definition",
+      "effect_owner": "AssetRigService over AssetStore definitions"
+    },
+    {
+      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/asset_routes.py",
+      "method": "POST",
+      "route": "/canvases/{canvas_id}/layers/{instance_id}/regenerate",
+      "handler": "regenerate_layer",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "regenerates one layer in isolation and appends the result to its history",
+      "effect_owner": "AssetStorePageService over AssetStore instances"
+    },
+    {
+      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/asset_routes.py",
+      "method": "POST",
+      "route": "/canvases/{canvas_id}/layers/{instance_id}/image",
+      "handler": "set_layer_image",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "appends a picked image reference to the layer's history",
+      "effect_owner": "AssetStorePageService over AssetStore instances"
+    },
+    {
+      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/asset_routes.py",
+      "method": "POST",
+      "route": "/canvases/{canvas_id}/composite",
+      "handler": "composite_page",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "composites the layered page into the flat image on demand",
+      "effect_owner": "LayeredPageService over canonical canvas+asset stores"
+    },
+    {
+      "source": "packages/maistro-canvas/src/maistro_canvas/canvas/asset_routes.py",
+      "method": "POST",
+      "route": "/canvases/{canvas_id}/export",
+      "handler": "export_page",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "persists and returns the flat composite; the only export path for a layered page",
+      "effect_owner": "LayeredPageService export gate over canonical stores"
+    },
+    {
       "source": "packages/maistro-canvas/src/maistro_canvas/canvas/routes.py",
       "method": "DELETE",
       "route": "/jobs/{job_id}",

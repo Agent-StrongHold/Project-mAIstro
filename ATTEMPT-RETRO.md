@@ -1,26 +1,20 @@
-# Attempt retro — lane L2828, independent verification round at head d9f8fc5cb4 (PR #2835)
+# ATTEMPT-RETRO — issue #2865 (canvas protocols: LayeredPage, CharacterRig, AssetSheet)
 
 ## What I tried
-- Read the full issue (#2828), dispatch context, driver check logs (check-0..4: uv sync, ruff, fleet_comms 45-subset, inventory — all pass), and the inherited NEEDS-DEEP-REVIEW block from job 4be90db99e.
-- Re-proved every named merge-queue failure at this exact head with CI's exact argv: `check-durable-table-inventory.py` -> "ok: 136 durable tables" + `tests/test_check_durable_table_inventory.py` 37 passed (the `test` job failure); `check-frontend-typed-client.py` exit 0 "none new" + mypy 10-package argv "Success: no issues found in 1215 source files" (lint-and-type-check); bandit security.yml argv Medium+ 0 (SAST); suite inventory 21/21 ok / 41207 unique; ruff check + format --check clean; provenance/shipped-surface/vulture 1196/1196 all exit 0, no ledger amendment.
-- Ran the fleet_comms suite (90 passed), inspected the AC-mapped tests for meaning (cross-root store echo, two real CLI subprocesses, restart replay, invalidation stamping, audit).
-- Ran independent cross-process acceptance probes (`python -m maistro.fleet_comms --decision-store`): second process's contradicting decision returns already-decided with the first outcome; corrective_result carries the reason verbatim + retry-differently; a rev-4 decision stamps the rev-3 approval invalid and the rev-3 corrective says it no longer applies; audit replays with a stable decision id. Without the store, two processes still contradict (memory default process-local by design).
-- Verified inventory notes (2828-decision-stream.md +14, 2828-decision-stream-durability.md +8) are honest with verification-limits sections; no test changes this round so no new note.
-- Confirmed the architecture facts: zero FleetComms references in packages/hive-conductor (grep exit 1); production permission path is the HITL answer route settling the Container-selected ApprovalStore (routes/hitl.py:240); #1049 services/attention.py projects hitl/failed-run/message/optimizer/pack-promotion/discovery sources only.
-- Recorded round-4 evidence in REPAIR-2828-NOTES.md; no code edits.
+- Implemented the canvas protocol surfaces per the issue body: `layers.py` (+`LoraRef`/`HeadRegion`/`CharacterRig`/`RigBinding`; `AssetInstance.ip_adapter_refs`/`lora_stack`/`rig_binding`; `AssetDefinition.rig`), new `rig.py` (`CharacterRigService` + `AssetRigService` with identity guard), new `page.py` (`LayeredPageService` + `AssetStorePageService`: occlusion/z paint order, isolate-regenerate with append-only history, governed conditioning forward, flat-only export), new runtime-checkable protocols in `protocols.py`, new errors in `types.py`.
+- Wired SerDes + SQL for both asset stores, migration `077` (catalog-probe-guarded per 071's convention), asset_tool/routes wire models, rig+page routes (page routes 503 when unwired), `GovernedGatewayImageClient` accepts conditioning (ADR-041 §9 ignore, documented), `__init__` exports.
+- Tests: `test_rig.py` (21), `test_layered_page.py` (19), `test_page_routes.py` (11), store round-trip +1, server boundary test +1; inventory note `2865-canvas-layered-page-character-rig.md` (canvas +52, server +1); ADR `ADR-121326-2865` + index row; 5 shipped-surface-truth rows.
+- Validation: `ruff check .` / `format --check .` clean; mypy (CI arg set) clean; canvas suite 721 passed incl. real-PG legs (ephemeral pgvector container + `alembic upgrade head`/downgrade/upgrade of 077); server canvas tests 106 passed; suite-inventory, shipped-surface-truth, durable-tables, model-egress, direct-effects, doc-links, route-permissions, reachability, ADR gates all green.
 
 ## What worked
-- Every named CI failure from the last merge-queue evaluation is fixed at this head and reproducibly green: the durable-table retention entries (136), the bandit-clean SELECT literals, and the develop-merge cure for the typed-client ratchet.
-- The "Event loop is closed" errors in the CI test log are documented pre-existing teardown noise, not failures (.github/workflows/quality.yml:114-116) — the only real assertion failure was the durable-table test, now passing.
-- The AC-1..AC-4 tests are meaningful, and the durable store behaves as claimed at real process boundaries, confirmed by probes independent of the test suite.
+- Riding the canonical stores: rig on `AssetDefinition`, pages over `CanvasStore`+`AssetStore` — no parallel authority; the scope-conformance PG legs caught a missing test-DDL column and the migration-reapply test caught non-idempotent `ADD COLUMN` (fixed with catalog probes; up/down/up verified on real PG).
+- `git stash push -u`/`pop` for base-vs-candidate comparison proved all 11 PG failures were mine (base was clean at 669).
 
 ## What didn't
-- AC-5 and AC-6 remain unproven product work: no worksurface composes the stream (owner walkthrough is a human artifact the issue demands), and hive-conductor has zero FleetComms references — routes/attention.py still projects services.attention and no route reads the durable decision store. Three consecutive retros agree; not closable by CI repair from this lane.
+- `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` exits 1: 5 NEW `protocol-and-adapter-port` identities, 3 NEW `runtime-plugin-entrypoint` identities, 2 prunes (`layers.py::'FX'`, `core/agents/spec/schemas.py::'transforms'` — both no longer flagged). Lane brief prohibits ledger amendments outside an explicit exact-debt-ledger CI-repair round, so this stays red by rule, not by accident.
+- Widget manifest contributions (checklist item 4) unimplementable: `ExtensionManifest.ui`/`WidgetRegistry` belong to open dependency #2861; building them here would create a parallel contribution authority. Documented in the ADR reconciliation section.
 
 ## What might work next
-- AC-6: project the decision stream into the #1049 Workspace attention — extend services/attention.py's projection (a decision-stream source_kind backed by the same durable rows) and/or extend the ApprovalStore/HITL authority with revision/reason metadata per the prior retro's sanctioned direction; never fork the authority. Prove two product surfaces (chat HITL route + one worksurface route) deciding one row.
-- AC-5: add the worksurface with keyboard/screen-reader deciding paths (existing hive frontend a11y suite patterns), then obtain the owner walkthrough the issue requires.
-- Re-run hosted CI on PR #2835 at this lineage: the previously failed checks (test, lint-and-type-check, coverage, SAST) should pass; docker-build/e2e integration-scope jobs remain locally unproven.
-
-## Historical appendix
-Rounds 1-3 (durable stream + corrective delivery; develop syncs; CI-gate repair) are recorded in REPAIR-2828-NOTES.md and the prior retro preserved in git history (d9f8fc5cb4: ATTEMPT-RETRO.md), including the memory-store counterexample reproduction and the CI argv evidence at 5d6d09c33e/634cb6fd52.
+- Authorized vulture-ledger round: append the 8 identities (listed in `check-vulture-baseline.py` output) to `protocol-and-adapter-port` and `runtime-plugin-entrypoint` findings, prune the 2 stale rows — land that first, then this change per the two-merge rule.
+- #2861 lands `ExtensionManifest.ui` + `WidgetRegistry`; then the layer panel/storyboard/composite-viewport/refine-panel widgets consume the `/v2/canvas/.../page` routes shipped here.
+- If BookMaker needs anisotropic scale, extend `AssetStorePageService._layer_records` (currently refuses sx≠sy) and the pixel pipeline together.

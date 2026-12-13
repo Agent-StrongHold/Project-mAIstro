@@ -25,7 +25,7 @@ import dataclasses
 from collections.abc import Callable
 from typing import Any, Protocol
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, Field
 
 from maistro.identity import Principal
@@ -41,9 +41,11 @@ from maistro_canvas.canvas.asset_store import (
     _deser_render_style,
     _deser_style_volume,
     _ser_definition,
+    _ser_rig,
     _ser_style_volume,
     _ser_world_style,
 )
+from maistro_canvas.canvas.asset_store import _deser_rig as _deser_rig_wire
 from maistro_canvas.layers import Anchor as AnchorEnum
 from maistro_canvas.layers import (
     AssetDefinition,
@@ -57,13 +59,18 @@ from maistro_canvas.layers import (
     Transform,
     WorldStyle,
 )
+from maistro_canvas.page import AssetStorePageService
+from maistro_canvas.rig import AssetRigService
 from maistro_canvas.types import (
     AssetDefinitionNotFoundError,
     AssetSheetNotFoundError,
+    IdentityProtectionError,
+    LayerImageMissingError,
     MissingSocketError,
     OcclusionCycleError,
     PoseGeometryMismatchError,
     SkinBindingError,
+    UnknownPoseError,
     WorldStyleConflictError,
 )
 
@@ -148,6 +155,8 @@ class AssetDefinitionIn(BaseModel):
     skin_set: dict[str, list[str]] | None = None
     default_world_style: dict[str, Any] | None = None
     pose_geometry: dict[str, Any] | None = None
+    #: CharacterRig passthrough (#2865); `_deser_definition` owns the shape.
+    rig: dict[str, Any] | None = None
 
 
 class AssetDefinitionOut(AssetDefinitionIn):
@@ -199,6 +208,10 @@ class AssetInstanceIn(BaseModel):
     locked: bool = False
     history: list[str] = Field(default_factory=list)
     z_index: int = 0
+    #: Per-layer conditioning (#2865).
+    ip_adapter_refs: list[str] = Field(default_factory=list)
+    lora_stack: list[dict[str, Any]] = Field(default_factory=list)
+    rig_binding: dict[str, Any] | None = None
 
 
 class AssetInstanceOut(AssetInstanceIn):
@@ -247,6 +260,52 @@ class RegenerateRequest(BaseModel):
     generation_params: dict[str, Any] | None = None
 
 
+class RigIn(BaseModel):
+    """Wire shape for CharacterRig (#2865); `_deser_rig` owns the shape."""
+
+    rig_id: str
+    asset_id: str
+    geometry: dict[str, Any]
+    pose_library: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    head_region: dict[str, Any] | None = None
+
+
+class RigOut(RigIn):
+    pass
+
+
+class PageOut(BaseModel):
+    """One layered page in paint order (#2865)."""
+
+    canvas_id: str
+    width: int
+    height: int
+    background_color: str
+    layers: list[AssetInstanceOut]
+
+
+class RegenerateLayerRequest(BaseModel):
+    """The world style is required for a usable regeneration; omitted, the
+    service refuses before any store read (honest 400 via the error map)."""
+
+    world_style: WorldStyleModel | None = None
+    render_style: RenderStyleModel | None = None
+    width: int = 1024
+    height: int = 1024
+
+
+class LayerRegenerationOut(BaseModel):
+    instance_id: str
+    instance: AssetInstanceOut
+    previous_image: str | None
+    image: str
+    history: list[str]
+
+
+class SetLayerImageRequest(BaseModel):
+    image_ref: str
+
+
 class BookIn(BaseModel):
     book_id: str
     title: str
@@ -278,6 +337,8 @@ class PlannedRenderModel(BaseModel):
     asset_sheet_ref: str | None
     skin_binding: dict[str, str] | None
     z_index: int
+    ip_adapter_refs: list[str] = Field(default_factory=list)
+    lora_stack: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class RenderPlanModel(BaseModel):
@@ -303,6 +364,7 @@ def _definition_in_to_dataclass(d: AssetDefinitionIn) -> AssetDefinition:
         "skin_set": d.skin_set,
         "default_world_style": d.default_world_style,
         "pose_geometry": d.pose_geometry,
+        "rig": d.rig,
     }
     return _deser_definition(payload)
 
@@ -344,6 +406,9 @@ def _instance_in_to_dataclass(i: AssetInstanceIn) -> AssetInstance:
         locked=i.locked,
         history=tuple(i.history),
         z_index=i.z_index,
+        ip_adapter_refs=tuple(i.ip_adapter_refs),
+        lora_stack=tuple(_deser_lora(item) for item in i.lora_stack),
+        rig_binding=(_deser_rig_binding_wire(i.rig_binding) if i.rig_binding is not None else None),
     )
 
 
@@ -376,6 +441,17 @@ def _instance_to_out(i: AssetInstance) -> AssetInstanceOut:
         locked=i.locked,
         history=list(i.history),
         z_index=i.z_index,
+        ip_adapter_refs=list(i.ip_adapter_refs),
+        lora_stack=[{"name": lora.name, "weight": lora.weight} for lora in i.lora_stack],
+        rig_binding=(
+            {
+                "rig_id": i.rig_binding.rig_id,
+                "pose": i.rig_binding.pose,
+                "bone_overrides": {k: list(v) for k, v in i.rig_binding.bone_overrides.items()},
+            }
+            if i.rig_binding is not None
+            else None
+        ),
     )
 
 
@@ -417,6 +493,26 @@ def _planned_to_model(p: PlannedRender) -> PlannedRenderModel:
         asset_sheet_ref=p.asset_sheet_ref,
         skin_binding=p.skin_binding,
         z_index=p.z_index,
+        ip_adapter_refs=list(p.ip_adapter_refs),
+        lora_stack=[{"name": lora.name, "weight": lora.weight} for lora in p.lora_stack],
+    )
+
+
+def _deser_lora(item: dict[str, Any]) -> Any:
+    from maistro_canvas.layers import LoraRef
+
+    return LoraRef(name=str(item["name"]), weight=float(item.get("weight", 1.0)))
+
+
+def _deser_rig_binding_wire(d: dict[str, Any]) -> Any:
+    from maistro_canvas.layers import RigBinding
+
+    return RigBinding(
+        rig_id=str(d["rig_id"]),
+        pose=d.get("pose"),
+        bone_overrides={
+            k: (float(v[0]), float(v[1])) for k, v in (d.get("bone_overrides") or {}).items()
+        },
     )
 
 
@@ -445,9 +541,12 @@ def _http_error(exc: Exception) -> HTTPException:
         | SkinBindingError
         | MissingSocketError
         | PoseGeometryMismatchError
-        | WorldStyleConflictError,
+        | WorldStyleConflictError
+        | UnknownPoseError,
     ):
         return HTTPException(422, {"detail": str(exc), "code": exc.code})
+    if isinstance(exc, IdentityProtectionError | LayerImageMissingError):
+        return HTTPException(409, {"detail": str(exc), "code": exc.code})
     if isinstance(exc, ValueError):
         return HTTPException(400, {"detail": str(exc)})
     return HTTPException(500, {"detail": str(exc)})
@@ -458,7 +557,11 @@ def _http_error(exc: Exception) -> HTTPException:
 # ─────────────────────────────────────────────────────────────────────
 
 
-def make_router(get_store: GetStore) -> APIRouter:
+def make_router(
+    get_store: GetStore,
+    *,
+    page_service: AssetStorePageService | None = None,
+) -> APIRouter:
     """Build a FastAPI router wired to a store factory.
 
     Tests pass an ``InMemoryAssetStore`` factory; production passes a
@@ -861,6 +964,204 @@ def make_router(get_store: GetStore) -> APIRouter:
         except Exception as exc:
             raise _http_error(exc) from exc
 
+    # ── CharacterRig (#2865) ───────────────────────────────────────
+
+    @router.put("/asset-definitions/{asset_id}/rig", response_model=AssetDefinitionOut)
+    async def define_rig(
+        asset_id: str = Path(...),
+        body: RigIn = Body(...),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> AssetDefinitionOut:
+        if asset_id != body.asset_id:
+            raise HTTPException(409, {"detail": "asset_id in path and body do not match"})
+        try:
+            defn = await store.get_definition(asset_id, org_id=scope_org_id(auth))
+            if defn is None:
+                raise AssetDefinitionNotFoundError(asset_id)
+            rig = _deser_rig_wire(body.model_dump())
+            rigs = AssetRigService(store, org_id=scope_org_id(auth))
+            await rigs.define_rig(rig)
+            saved = await store.get_definition(asset_id, org_id=scope_org_id(auth))
+            assert saved is not None  # just read back
+            return _definition_to_out(saved)
+        except Exception as exc:
+            raise _http_error(exc) from exc
+
+    @router.get("/asset-definitions/{asset_id}/rig", response_model=RigOut)
+    async def get_rig(
+        asset_id: str = Path(...),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> RigOut:
+        defn = await store.get_definition(asset_id, org_id=scope_org_id(auth))
+        if defn is None:
+            raise HTTPException(
+                404,
+                {
+                    "detail": f"AssetDefinition {asset_id!r} not found",
+                    "code": "ASSET_DEFINITION_NOT_FOUND",
+                },
+            )
+        if defn.rig is None:
+            raise HTTPException(
+                404, {"detail": f"Asset {asset_id!r} is not rigged", "code": "RIG_NOT_FOUND"}
+            )
+        return RigOut.model_validate(_ser_rig(defn.rig))
+
+    # ── Layered page (#2865) ──────────────────────────────────────
+
+    @router.get("/canvases/{canvas_id}/page", response_model=PageOut)
+    async def layered_page(
+        canvas_id: str = Path(...),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> PageOut:
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": (
+                        "layered page service not wired into this router; the page"
+                        " surface needs canvas geometry, generation and compositing"
+                    ),
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            view = await page_service.page(canvas_id)
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return PageOut(
+            canvas_id=view.canvas.id,
+            width=view.canvas.width,
+            height=view.canvas.height,
+            background_color=view.canvas.background_color,
+            layers=[_instance_to_out(layer) for layer in view.layers],
+        )
+
+    @router.post(
+        "/canvases/{canvas_id}/layers/{instance_id}/regenerate",
+        response_model=LayerRegenerationOut,
+    )
+    async def regenerate_layer(
+        canvas_id: str = Path(...),
+        instance_id: str = Path(...),
+        body: RegenerateLayerRequest = Body(default_factory=RegenerateLayerRequest),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> LayerRegenerationOut:
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": "layered page service not wired into this router",
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
+            if instance is None or instance.canvas_id != canvas_id:
+                raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
+            result = await page_service.regenerate_layer(
+                instance_id,
+                world_style=(
+                    _world_style_in_to_dc(body.world_style)
+                    if body.world_style is not None
+                    else None
+                ),
+                render_style=(
+                    _deser_render_style(body.render_style.model_dump())
+                    if body.render_style is not None
+                    else None
+                ),
+                size=(body.width, body.height),
+            )
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return LayerRegenerationOut(
+            instance_id=result.instance_id,
+            instance=_instance_to_out(result.instance),
+            previous_image=result.previous_image,
+            image=result.image,
+            history=list(result.history),
+        )
+
+    @router.post(
+        "/canvases/{canvas_id}/layers/{instance_id}/image", response_model=AssetInstanceOut
+    )
+    async def set_layer_image(
+        canvas_id: str = Path(...),
+        instance_id: str = Path(...),
+        body: SetLayerImageRequest = Body(...),
+        store: AssetStore = Depends(store_dep),
+        auth: Principal = Depends(get_current_user),
+    ) -> AssetInstanceOut:
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": "layered page service not wired into this router",
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            instance = await store.get_instance(instance_id, org_id=scope_org_id(auth))
+            if instance is None or instance.canvas_id != canvas_id:
+                raise HTTPException(404, {"detail": f"AssetInstance {instance_id!r} not found"})
+            updated = await page_service.set_layer_image(instance_id, image_ref=body.image_ref)
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return _instance_to_out(updated)
+
+    async def _composite_response(canvas_id: str) -> Response:
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": "layered page service not wired into this router",
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            result = await page_service.composite(canvas_id)
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return Response(content=result.image_bytes, media_type="image/png")
+
+    @router.post("/canvases/{canvas_id}/composite", response_class=Response)
+    async def composite_page(
+        canvas_id: str = Path(...),
+        auth: Principal = Depends(get_current_user),
+    ) -> Response:
+        del auth  # scope enforced inside the page service
+        return await _composite_response(canvas_id)
+
+    @router.post("/canvases/{canvas_id}/export", response_class=Response)
+    async def export_page(
+        canvas_id: str = Path(...),
+        auth: Principal = Depends(get_current_user),
+    ) -> Response:
+        del auth  # scope enforced inside the page service
+        if page_service is None:
+            raise HTTPException(
+                503,
+                {
+                    "detail": "layered page service not wired into this router",
+                    "code": "PAGE_SERVICE_UNAVAILABLE",
+                },
+            )
+        try:
+            # The only export path: the flat composite, persisted.
+            result = await page_service.export_snapshot(canvas_id)
+        except Exception as exc:
+            raise _http_error(exc) from exc
+        return Response(content=result.image_bytes, media_type="image/png")
+
     return router
 
 
@@ -897,9 +1198,15 @@ __all__ = [
     "BookOut",
     "ChildProfileIn",
     "ChildProfileOut",
+    "LayerRegenerationOut",
+    "PageOut",
     "PlanRequest",
     "PlannedRenderModel",
+    "RegenerateLayerRequest",
     "RenderPlanModel",
+    "RigIn",
+    "RigOut",
+    "SetLayerImageRequest",
     "TransformModel",
     "WorldStyleModel",
     "make_router",

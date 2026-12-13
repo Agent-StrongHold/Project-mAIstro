@@ -18,6 +18,7 @@ from maistro_canvas.layers import (
     AssetInstance,
     AssetSheet,
     LayerKind,
+    LoraRef,
     RenderStyle,
     Socket,
     WorldStyle,
@@ -50,6 +51,8 @@ class FakeImageGenClient:
         world_style: WorldStyle | None = None,
         render_style: RenderStyle | None = None,
         asset_sheet: AssetSheet | None = None,
+        ip_adapter_refs: tuple[str, ...] = (),
+        lora_stack: tuple[LoraRef, ...] = (),
     ) -> list[ImageData]:
         self._counter += 1
         self.calls.append(
@@ -62,6 +65,8 @@ class FakeImageGenClient:
                 "world_style": world_style,
                 "render_style": render_style,
                 "asset_sheet_ref": asset_sheet.sheet_image if asset_sheet is not None else None,
+                "ip_adapter_refs": ip_adapter_refs,
+                "lora_stack": lora_stack,
             }
         )
         return [

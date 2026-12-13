@@ -497,6 +497,25 @@ class PoseGeometryMismatchError(CanvasError):
     code = "POSE_GEOMETRY_MISMATCH"
 
 
+class UnknownPoseError(CanvasError):
+    """A named pose is not in the rig's pose library (#2865)."""
+
+    code = "UNKNOWN_POSE"
+
+
+class IdentityProtectionError(CanvasError):
+    """An edit that would alter a character's identity area was refused
+    because the rig carries no face mask to preserve identity (#2865)."""
+
+    code = "IDENTITY_PROTECTION"
+
+
+class LayerImageMissingError(CanvasError):
+    """A layer has no current image to composite or refine (#2865)."""
+
+    code = "LAYER_IMAGE_MISSING"
+
+
 # ── Image resource limits (#393) ─────────────────────────────────────
 
 
