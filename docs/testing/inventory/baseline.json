@@ -13,6 +13,7 @@
     "packages/maistro-canvas/tests": 452,
     "packages/maistro-turing/backend/tests": 69,
     "tests/": 4117,
+    "tests/cross_product_parity": 0,
     "extensions/reference-greeter/tests": 5,
     "packages/maistro-ext-harness/tests": 0,
     "formal/": 664,

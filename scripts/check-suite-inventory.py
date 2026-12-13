@@ -151,6 +151,7 @@ RECIPES: dict[str, Recipe] = {
     # at run time). The inventory records what the tree *contains*; which
     # workflow executes which part is documented in SUITE-INVENTORY.md.
     "tests/": Recipe(args=[]),
+    "tests/cross_product_parity": Recipe(args=[]),
     # The reference extension's own suite (#951). Not in the root testpaths —
     # the clean-environment proof is the isolation fixture's, which runs these
     # tests in a venv holding only the built wheel. But the suite IS part of

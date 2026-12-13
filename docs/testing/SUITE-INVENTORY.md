@@ -151,6 +151,7 @@ file per change, alongside the delta itself.
 | `packages/maistro-canvas/tests` | `quality.yml` `coverage (no services)` (#654) |
 | `packages/maistro-turing/backend/tests` | `ci.yml` (own invocation) |
 | `tests/` (root) | `ci.yml` (minus `tests/tools/registry`, which `registry.yml` owns) |
+| `tests/cross_product_parity` | `ci.yml` (cross-product parity) |
 | `extensions/reference-greeter/tests` | `ci.yml` (isolation fixture, #951; collected from the root dev env) |
 | `extensions/reference-gallery/packages/gallery-weather-connector/tests` | `ci.yml` (isolation fixture under the gallery's own policy, #980; collected from the root dev env) |
 | `extensions/reference-gallery/packages/gallery-unit-skill/tests` | `ci.yml` (isolation fixture under the gallery's own policy, #980; collected from the root dev env) |

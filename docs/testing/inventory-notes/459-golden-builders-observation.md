@@ -1,6 +1,7 @@
 ---
 inventory-delta:
-  tests/cross_product_parity: +1
+  tests/: +1
+  tests/cross_product_parity: +27
 ---
 
 # 459-golden-builders-observation
