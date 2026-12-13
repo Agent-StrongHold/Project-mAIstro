@@ -6,11 +6,19 @@ Conductor, where one process serves every Workspace its users belong to. These
 tests hold the routing seam: the Workspace comes from the submission, each
 Workspace gets its own Root Project, and an admitter bound to one Workspace
 refuses another rather than filing the work in its own.
+
+The `spine` fixture runs the bodies over every spine `wire_execution_spine`
+can wire — in-memory, SQLite, PostgreSQL — the same backend order the rest of
+the stores' conformance suites use. A routing seam that only ever ran on the
+in-memory store is a claim about wiring the durable deployments never see.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
+from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -24,15 +32,135 @@ from maistro.tasks.admission import (
 )
 from maistro.tasks.models import TaskCreate, TaskStatus
 from maistro.tasks.queue import TaskQueue
+from maistro.testing import DEFAULT_TEST_ACTOR_PRINCIPAL_ID
+from maistro.testing.postgres import postgres_dsn
 from maistro.workspaces.model import WorkspaceNotFound
 
+#: The Workspace ids the routing bodies name. The durable `create_root` fences
+#: on canonical existence (#37), so the durable legs provision exactly these
+#: ids through the Workspace authority — the way production provisions its
+#: Workspaces before the first admission — instead of weakening the fence for
+#: the suite's scratch ids.
+_ROUTED_WORKSPACE_IDS = (
+    "default",
+    "w-alpha",
+    "w-beta",
+    "w1",
+    "w2",
+    "w-race",
+    "w-cancel",
+    "w-lookup",
+    "w-move",
+    "w-receipt",
+)
 
-@pytest.fixture
-def spine():
-    projects = InMemoryProjectScopeStore()
-    runs = InMemoryRunStore(project_store=projects)
-    router = WorkspaceRoutingAdmitter(runs, projects, default_workspace_id="default")
-    return projects, runs, router
+
+@pytest.fixture(params=["memory", "sqlite", "postgres"])
+async def spine(request: pytest.FixtureRequest, tmp_path):
+    """The routing seam over every spine the container can wire.
+
+    The in-memory leg is the store a no-database deployment runs, unchanged:
+    no Workspace authority is bound, so `create_root` keeps the pre-#37
+    behaviour of minting a Root for any id. The durable legs are the SQLite
+    and PostgreSQL spines — a real Project scope store, a real Run store, and
+    the canonical Workspaces provisioned up front — because on those tiers
+    `admitter_for`'s every-call `create_root` is the #37 fence, and the
+    routing criteria must hold on both sides of it.
+    """
+    if request.param == "memory":
+        projects = InMemoryProjectScopeStore()
+        runs = InMemoryRunStore(project_store=projects)
+        router = WorkspaceRoutingAdmitter(runs, projects, default_workspace_id="default")
+        yield projects, runs, router
+        return
+
+    if request.param == "sqlite":
+        import aiosqlite
+
+        from maistro.projects.sqlite_scope_store import SqliteProjectScopeStore
+        from maistro.runs.sqlite_store import SqliteRunStore
+        from maistro.workspaces.sqlite_store import SqliteWorkspaceStore
+
+        conn = await aiosqlite.connect(tmp_path / "workspace-routing.db")
+        try:
+            projects = SqliteProjectScopeStore(conn)
+            await projects.ensure_schema()
+            workspaces = SqliteWorkspaceStore(conn, project_store=projects)
+            await workspaces.ensure_schema()
+            runs = SqliteRunStore(conn, project_store=projects)
+            await runs.ensure_schema()
+            for workspace_id in _ROUTED_WORKSPACE_IDS:
+                await workspaces.create(
+                    creator_user_id="owner", name=workspace_id, workspace_id=workspace_id
+                )
+            router = WorkspaceRoutingAdmitter(runs, projects, default_workspace_id="default")
+            yield projects, runs, router
+        finally:
+            await conn.close()
+        return
+
+    dsn = postgres_dsn()
+    if not dsn:
+        if os.environ.get("MAISTRO_REQUIRE_PG_LEGS"):
+            msg = (
+                "MAISTRO_REQUIRE_PG_LEGS is set but MAISTRO_TEST_PG_DSN is empty: "
+                "the PostgreSQL routing leg cannot run and must not be silently "
+                "skipped"
+            )
+            raise RuntimeError(msg)
+        pytest.skip("set MAISTRO_TEST_PG_DSN to a migrated PostgreSQL database")
+
+    asyncpg = pytest.importorskip("asyncpg")
+    from maistro.graph import Graph
+    from maistro.projects.pg_scope_store import PgProjectScopeStore
+    from maistro.runs.model import Run
+    from maistro.runs.pg_store import PgRunStore
+    from maistro.testing.postgres import provision_workspace
+
+    class _LegPrincipalRunStore(PgRunStore):
+        """This leg's Run store: admissions carry a principal it alone owns.
+
+        The battery shares one migrated PostgreSQL between suites, and the
+        per-principal active-Run ceiling counts across every Workspace, so
+        the default actor the tasks conftest stamps on every submission is
+        one budget the whole battery spends together. A routing leg must
+        neither spend that budget nor inherit what an earlier suite left
+        on it: exactly that one shared stamp is remapped to a fresh
+        principal of the leg's own — the isolation
+        `test_pg_spine_crash_windows.py` gives its filler Runs — and the
+        production ceilings stay the defaults. A principal any caller
+        chose explicitly passes through untouched.
+        """
+
+        def __init__(
+            self, pool: Any, *, project_store: PgProjectScopeStore, principal: str
+        ) -> None:
+            super().__init__(pool, project_store=project_store)
+            self._leg_principal = principal
+
+        async def create_run(
+            self,
+            graph: Graph,
+            *,
+            actor_principal_id: str | None = None,
+            **kwargs: Any,
+        ) -> Run:
+            if actor_principal_id == DEFAULT_TEST_ACTOR_PRINCIPAL_ID:
+                actor_principal_id = self._leg_principal
+            return await super().create_run(graph, actor_principal_id=actor_principal_id, **kwargs)
+
+    pool = await asyncpg.create_pool(dsn, min_size=1, max_size=8)
+    try:
+        projects = PgProjectScopeStore(pool)
+        for workspace_id in _ROUTED_WORKSPACE_IDS:
+            await provision_workspace(pool, workspace_id)
+        runs = _LegPrincipalRunStore(
+            pool, project_store=projects, principal=f"routing-leg-{uuid4().hex}"
+        )
+        router = WorkspaceRoutingAdmitter(runs, projects, default_workspace_id="default")
+        yield projects, runs, router
+    finally:
+        await pool.close()
 
 
 # --- the criteria ---------------------------------------------------------
