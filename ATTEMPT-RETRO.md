@@ -1,62 +1,67 @@
 ## What I tried
 
-- Read the prior verify round's logs (`769dba709c…/check-*.log`): only
-  `check-suite-inventory.py` failed (DRIFT +8, `packages/maistro-design/tests`).
-  Re-ran it at head f7d4a0cb02 — reproduced exit 1, expected 773 vs collected 781.
-- Traced the +8: two `@pytest.mark.parametrize("pack_id", list(PackId))` tests
-  (`test_catalog_is_instantiated_onto_canonical_goal_identity`,
-  `test_pack_template_executes_as_run_noderun_attempt`) expanded 8→12 cases
-  from the 4 new PackId members; no test added/removed.
-- Ran the vulture gate with CI's exact argv (`scripts/check-vulture-baseline.py
-  packages/*/src --min-confidence 60 --exclude '*/third_party/*'`) — it also
-  failed: 3 new unbanked identities (`INVENTORY_SNAPSHOT`, `CURRICULUM_OUTLINE`,
-  `MANUSCRIPT` enum members, artifacts.py:85-87). The M7-A15 cohort's kinds pass
-  via the `_VULTURE_PACK_ARTIFACT_KINDS` scan-input tuple in packs/__init__.py,
-  not the ledger — so I extended that tuple instead of amending
-  `quality/vulture-baseline.json` (no ledger edit needed; findings eliminated).
-- Rewrote `test_pack_shapes_genuinely_differ`: the branch diff had left a dead
-  set-comprehension (computed, discarded) plus a duplicated assert; replaced
-  with an assigned fence-pattern map and `assert len(set(...)) == 9` (12 packs,
-  9 distinct patterns). Proved non-vacuous: mutating plant_shop's evaluate
-  fence in-process moves the count 9→10 and the assertion fails.
-- Recorded the inventory delta: `scripts/check-suite-inventory.py --update
-  --note 2867-m3e-workshop-packs`, then wrote prose explaining the +8 as pure
-  parametrization expansion with no compensating change.
-- Verified acceptance explicitly (script in /tmp, not the tree): the 4 manifests'
-  canvas/commerce/catalog shapes match the issue bullets; weights sum to 1;
-  `version: 1.0.0` semver + declared execute_backends are the pack-substrate
-  analogue of "required packages and version ranges" (epic's JSON-pattern
-  importer from #2866 does not exist in-tree; M7-A15/SPEC-093026-7a90 is the
-  accepted data-only substrate — reconciliation documented in the note/report);
-  snapshot export→`pack_from_snapshot` round-trip is byte-identical for all 4
-  packs; per-pack canonical Run→NodeRun→Attempt integration tests pass 12/12.
+- Salvaged the mid-merge state left by the rate-limited prior attempt (MERGE_HEAD
+  78980f73d2 = origin/develop ancestor, staged auto-merges intact): resolved the
+  single conflicted file (`ATTEMPT-RETRO.md`, per-lane scratch) by keeping this
+  lane's version and committed the merge as 09ff216ab1. No reset/clean/restore.
+- Reproduced the CI failure: `python -m pytest packages/hive-conductor/backend/tests/test_design_packs_route.py`
+  → `test_it_lists_exactly_the_eight_shipped_packs` FAILED (12 packs listed).
+- `packages/hive-conductor/backend/tests/test_design_packs_route.py`: updated the
+  pin to the twelve shipped packs (renamed test), module docstring names the M3-E
+  cohort (#2867), and `test_canvas_is_a_binding_not_a_pack` now asserts the
+  cohort's canvas shape (only social_media_workshop binds canvas).
+- `packages/maistro-design/src/maistro_design/packs/artifacts.py`: real shell
+  defect found while writing the cohort payload-kind pin — `payload_model()`
+  documented "or `None`" but raised KeyError for a declared kind with no
+  registered schema (caught only ValueError), making `parse_pack_artifact`'s
+  step-3 PackArtifactError fail-closed unreachable for the three new kinds.
+  Fixed: `except (ValueError, KeyError)`.
+- `packages/maistro-design/tests/test_packs.py`: two new named pins —
+  `test_m3e_workshop_backends_match_the_issue_contract` (exact backend sets per
+  issue bullets) and `test_m3e_payload_kinds_are_named_and_fail_closed`
+  (schema-less kinds fail closed; the workshop's operations_plan reuses the
+  registered OperationsPlan schema and validates a real emission).
+- New inventory note `docs/testing/inventory-notes/2867-m3e-cohort-contract-pin.md`
+  (delta +2) recorded via `check-suite-inventory.py --update`, prose written.
+- Gates: full hive backend suite, full maistro-design suite, full-tree suite
+  inventory, ruff check+format, vulture with CI argv, mypy 10-package argv,
+  promotion surface, radon, reachability, shipped-surface truth; snapshot →
+  JSON → `pack_from_snapshot` round-trip executed for all 4 new packs.
 
 ## What worked
 
-- Scan-input repair over ledger amendment: vulture now reports
-  `1196 reviewed identities -> 1196 findings`, exit 0.
-- Inventory note recorded: targeted and full-tree gates both `ok` (781; 21 suites).
-- Full maistro-design suite: 780 passed, 1 skipped (73s). test_packs.py: 112 passed.
-- mypy with CI's exact 10-package argv: "Success: no issues found in 1215 files".
-- ruff check/format --check, promotion surface, radon baseline, reachability,
-  direct effects, cross-package imports, monorepo layout, backlog consistency:
-  all exit 0.
+- The merge salvage: `git commit` completed the ort merge cleanly (09ff216ab1).
+- Full hive backend suite on the committed head: **5424 passed, 125 skipped,
+  0 failed** (8:57) — the exact CI `test` job assertion failure is gone.
+- Full maistro-design suite: 782 passed, 1 skipped (783 collected = 781+2).
+- Full-tree `check-suite-inventory.py`: ok, 21 suites, 41274 unique identities.
+- ruff check/format clean (7978 files); vulture CI argv 1196→1196 exit 0;
+  mypy "Success: no issues found in 1204 source files"; promotion surface,
+  radon 124→124, reachability, shipped-surface all exit 0.
+- Non-vacuity proofs: the KeyError test failed against the pre-fix shell;
+  the backends pin failed when plant_shop.yaml was mutated to add canvas
+  (manifest then reverted byte-exact; `git diff` clean).
 
 ## What didn't
 
-- The branch's own diff had two real (if small) defects beyond the gate drift:
-  the dead comprehension in `test_pack_shapes_genuinely_differ` and the missing
-  `_VULTURE_PACK_ARTIFACT_KINDS` entries — both fixed in this repair.
-- The 3 new payload kinds ship schema-less: `payload_model()` returns None and
-  judged emissions fail closed (contracted behavior, tested for thin packs).
-  No in-repo runtime caller of `parse_thesis_artifact`, so this blocks nothing
-  today; thickening via a pack version bump remains the sanctioned route.
+- The prior round's claim "payload_model() returns None and judged emissions
+  fail closed" was false for the new kinds — nothing had actually called it
+  with them. My first version of the payload-kind test caught both the
+  KeyError crash and (after that fix) the wrong assumption that all three new
+  kinds are schema-less: social_media_workshop's judged kind `operations_plan`
+  is registered (OperationsPlan reuse) — the test now names that split.
+- `uv run python` at the repo root cannot import maistro_design; needed
+  `uv run --package maistro-design` for the round-trip probe.
+- `PackManifestSnapshot` is digest+body (no `model_dump`); the round-trip
+  probe serializes body+sha256 through JSON instead.
 
 ## What might work next
 
-- If a reviewer wants judged artifacts for the new packs validated, add
-  payload models (InventorySnapshot/CurriculumOutline/Manuscript) + whitelist
-  entries + a pinning test mirroring `test_cohort_payload_kinds_are_named_and_registered`,
-  then bump the manifests to 2.0.0.
-- The epic's JSON Workspace-pattern importer (#2866 BookMaker substrate) is
-  not in-tree; when it lands, these patterns may need JSON exports too.
+- Optional thickening (deferred by prior rounds, unchanged): payload models
+  for InventorySnapshot/CurriculumOutline/Manuscript + whitelist entries +
+  manifest 2.0.0 bumps — now guarded by
+  `test_m3e_payload_kinds_are_named_and_fail_closed` as a conscious edit.
+- When #2866's JSON workspace-pattern importer lands in-tree, these four
+  patterns may need JSON exports alongside the YAML manifests.
+- CI noise only: "Event loop is closed" teardown warnings remain documented
+  pre-existing noise (quality.yml:115-117), not failures.
