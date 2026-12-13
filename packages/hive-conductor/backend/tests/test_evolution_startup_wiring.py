@@ -23,6 +23,7 @@ no-services coverage producer measures every branch.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from typing import Any
 
@@ -228,7 +229,13 @@ async def test_restore_with_broken_store_falls_back_and_records_public_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     class _BrokenStore(InMemoryEvolveDomainStore):
-        async def latest_snapshot(self, workspace_id: str, *, kind: str | None = None) -> None:
+        async def latest_snapshot(
+            self,
+            workspace_id: str,
+            *,
+            kind: str | None = None,
+            exclude_kinds: Sequence[str] = (),
+        ) -> None:
             raise RuntimeError("disk on fire")
 
     service = _fresh_service()
@@ -258,7 +265,13 @@ async def test_broken_restore_fails_closed_against_admission_and_cadence(
     """
 
     class _BrokenStore(InMemoryEvolveDomainStore):
-        async def latest_snapshot(self, workspace_id: str, *, kind: str | None = None) -> None:
+        async def latest_snapshot(
+            self,
+            workspace_id: str,
+            *,
+            kind: str | None = None,
+            exclude_kinds: Sequence[str] = (),
+        ) -> None:
             raise RuntimeError("disk on fire")
 
     service = _fresh_service()

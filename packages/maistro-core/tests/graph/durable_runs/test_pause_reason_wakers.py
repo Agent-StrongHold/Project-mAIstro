@@ -100,12 +100,21 @@ REPO_ROOT = pathlib.Path(base.__file__).resolve().parents[6]
 _HITL_ROUTES = "packages/hive-conductor/backend/routes/hitl.py"
 _DAG_RUNNER = "packages/hive-conductor/backend/services/canonical_dag_runner.py"
 _EVOLUTION = "packages/hive-conductor/backend/services/evolution_graph.py"
+# Every `node_type=` the evolution tick's module builds Graphs from. #2829
+# added the evidence-gated pack search (propose -> evaluate -> promote) to
+# the same module that quarantines the retired Elo tournament; the tick owns
+# both admission shapes, so the union is what `admitted_kinds` must return.
+# Pack Runs never pause: a preferred promotion records an approval request in
+# the domain and waits on the Attention routes, not on a parked Run.
 _EVOLVE_KINDS = frozenset(
     {
         "evolve.evaluate_genome",
         "evolve.plan_tournament_pairs",
         "evolve.tournament_pair",
         "evolve.finalize_cycle",
+        "evolve.pack.propose",
+        "evolve.pack.evaluate",
+        "evolve.pack.promote",
     }
 )
 
