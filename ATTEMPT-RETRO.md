@@ -1,26 +1,25 @@
-# Attempt retro — lane L2828, independent verification round at head d9f8fc5cb4 (PR #2835)
+# ATTEMPT RETRO — issue #2861 (Workshop core protocols), lane L2861
 
 ## What I tried
-- Read the full issue (#2828), dispatch context, driver check logs (check-0..4: uv sync, ruff, fleet_comms 45-subset, inventory — all pass), and the inherited NEEDS-DEEP-REVIEW block from job 4be90db99e.
-- Re-proved every named merge-queue failure at this exact head with CI's exact argv: `check-durable-table-inventory.py` -> "ok: 136 durable tables" + `tests/test_check_durable_table_inventory.py` 37 passed (the `test` job failure); `check-frontend-typed-client.py` exit 0 "none new" + mypy 10-package argv "Success: no issues found in 1215 source files" (lint-and-type-check); bandit security.yml argv Medium+ 0 (SAST); suite inventory 21/21 ok / 41207 unique; ruff check + format --check clean; provenance/shipped-surface/vulture 1196/1196 all exit 0, no ledger amendment.
-- Ran the fleet_comms suite (90 passed), inspected the AC-mapped tests for meaning (cross-root store echo, two real CLI subprocesses, restart replay, invalidation stamping, audit).
-- Ran independent cross-process acceptance probes (`python -m maistro.fleet_comms --decision-store`): second process's contradicting decision returns already-decided with the first outcome; corrective_result carries the reason verbatim + retry-differently; a rev-4 decision stamps the rev-3 approval invalid and the rev-3 corrective says it no longer applies; audit replays with a stable decision id. Without the store, two processes still contradict (memory default process-local by design).
-- Verified inventory notes (2828-decision-stream.md +14, 2828-decision-stream-durability.md +8) are honest with verification-limits sections; no test changes this round so no new note.
-- Confirmed the architecture facts: zero FleetComms references in packages/hive-conductor (grep exit 1); production permission path is the HITL answer route settling the Container-selected ApprovalStore (routes/hitl.py:240); #1049 services/attention.py projects hitl/failed-run/message/optimizer/pack-promotion/discovery sources only.
-- Recorded round-4 evidence in REPAIR-2828-NOTES.md; no code edits.
+- Read dispatch context + deps (#2551/#2552/#2554, epic #2860); mapped the four AC bullets to concrete deliverables before writing code.
+- New core package `packages/maistro-core/src/maistro/workshop/` (model, registry, stores, runtime, importer, exporter, sqlite_store, pg_store) + `protocols/workshop.py` (6 `runtime_checkable` protocols) re-exported from `maistro.protocols`.
+- `ExtensionManifest.ui` optional contribution in `extensions/types.py` + `extensions/manifest.py` (closed `WIDGET_HOST_SURFACES` vocabulary, bytes-only pipeline unchanged).
+- Conformance suite: `_workshop_contract.py` (29 checks), Workshop legs in `_legs.py` (memory/sqlite/pg bundles incl. restart), `test_workshop_conformance.py`, consumer suite `tests/workshop/test_workshop_consumer.py`, 9 manifest-ui tests, hive vocabulary pin test.
+- Gates reconciled: vulture whitelist additions; 1 stale vulture row pruned; 3 tables registered in durable-table-retention; ADR-121326-2861 + ADR-INDEX row; inventory note; evidence doc section.
 
 ## What worked
-- Every named CI failure from the last merge-queue evaluation is fixed at this head and reproducibly green: the durable-table retention entries (136), the bandit-clean SELECT literals, and the develop-merge cure for the typed-client ratchet.
-- The "Event loop is closed" errors in the CI test log are documented pre-existing teardown noise, not failures (.github/workflows/quality.yml:114-116) — the only real assertion failure was the durable-table test, now passing.
-- The AC-1..AC-4 tests are meaningful, and the durable store behaves as claimed at real process boundaries, confirmed by probes independent of the test suite.
+- Full maistro-core suite: 19520 passed / 1449 skipped / 9 xfailed (run twice, before+after final fixes).
+- Full hive backend suite: 5425 passed / 125 skipped.
+- PG legs real: `MAISTRO_TEST_DATABASE_URL=postgresql://maistro:maistro@127.0.0.1:15944/maistro` (reused running pgvector:pg18 container) → 89/89 conformance nodes pass, 0 skips.
+- Gates green: vulture (1196→1195, exact CI args), reachability (0 newly unreachable — fixed by re-exporting durable twins from `workshop/__init__`, no baseline edit), suite inventory (+116 core / +1 hive recorded), durable tables (139 ok), ADR index + status language, doc links, citations, cross-package imports, test duplicates, m3e exit, ruff check/format full-tree, mypy maistro-core (927 files).
 
 ## What didn't
-- AC-5 and AC-6 remain unproven product work: no worksurface composes the stream (owner walkthrough is a human artifact the issue demands), and hive-conductor has zero FleetComms references — routes/attention.py still projects services.attention and no route reads the durable decision store. Three consecutive retros agree; not closable by CI repair from this lane.
+- vulture name-matching bit twice: whitelisting `save_template`/`run_graph` made pre-existing baseline rows stale (gate fails both directions). Fixed by not whitelisting `save_template` (importer genuinely uses it) and renaming the field to `run_graph_document`.
+- The importer originally validated without a host filter while the runtime validates per-host; consumer round-trip test caught the mismatch (manifest declared widget on `project`, import materializes on `home`). Fixed by declaring the widget on `home` in the test — import→Home materialization is the documented contract.
+- First PG run failed with KeyError (host=None resolve query omitted `widget_id`) — caught only by the real-server run; the honest-skip legs alone would have hidden it.
 
 ## What might work next
-- AC-6: project the decision stream into the #1049 Workspace attention — extend services/attention.py's projection (a decision-stream source_kind backed by the same durable rows) and/or extend the ApprovalStore/HITL authority with revision/reason metadata per the prior retro's sanctioned direction; never fork the authority. Prove two product surfaces (chat HITL route + one worksurface route) deciding one row.
-- AC-5: add the worksurface with keyboard/screen-reader deciding paths (existing hive frontend a11y suite patterns), then obtain the owner walkthrough the issue requires.
-- Re-run hosted CI on PR #2835 at this lineage: the previously failed checks (test, lint-and-type-check, coverage, SAST) should pass; docker-build/e2e integration-scope jobs remain locally unproven.
-
-## Historical appendix
-Rounds 1-3 (durable stream + corrective delivery; develop syncs; CI-gate repair) are recorded in REPAIR-2828-NOTES.md and the prior retro preserved in git history (d9f8fc5cb4: ATTEMPT-RETRO.md), including the memory-store counterexample reproduction and the CI argv evidence at 5d6d09c33e/634cb6fd52.
+- #2862 (shell/host split): implement `core.shell` against these protocols; re-export site is `maistro.workshop.__init__`; wire a Container/host seam when a real consumer exists (container-field wiring-reads gate requires a reader).
+- Add a PG service container to the conformance CI job so the 29 PostgreSQL nodes stop skipping on PRs (already noted in the evidence doc).
+- #2866 pattern schema: extend `WorkspaceTemplate` (package availability, host-version compat, graph replay) rather than replacing it; canonical byte form is `canonical_document_bytes`.
+- If the vulture two-merge rule bites a future change: whitelist only names with no existing baseline identity (`grep "'<name>'" quality/vulture-baseline.json` first).
