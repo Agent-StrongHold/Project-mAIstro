@@ -409,6 +409,62 @@ def _optimizer_items(*, workspace_id: str) -> list[_Item]:
     return items
 
 
+def _pack_promotion_item(request: Any, *, workspace_id: str) -> _Item | None:
+    """Pending preferred pack promotion → proactive Waiting (#2829).
+
+    A ``preferred`` pack promotion needs a recorded human approval; Attention
+    is the surface that names the request and carries the approve/reject
+    hrefs. The decision itself is recorded through the canonical evolution
+    routes — Attention does not terminalize it, exactly like the optimizer
+    proposals above.
+    """
+    request_id = str(getattr(request, "request_id", "") or "")
+    if not request_id:
+        return None
+    trial_id = str(getattr(request, "trial_id", "") or "")
+    benchmark = str(getattr(request, "benchmark", "") or "")
+    eval_hash = str(getattr(request, "eval_hash", "") or "")
+    return _Item(
+        source_kind="evolve_pack_promotion",
+        source_id=request_id,
+        workspace_id=workspace_id,
+        attention_class="proactive",
+        reason=(
+            f"Evolve pack trial {trial_id} requests preferred promotion on "
+            f"benchmark {benchmark}; human approval required"
+        ),
+        evidence={
+            "trial_id": trial_id,
+            "benchmark": benchmark,
+            "eval_hash": eval_hash,
+            "class": "preferred_promotion",
+            "interruption": "waiting",
+            "approve_href": f"/v1/evolution/pack-promotions/{request_id}/approve",
+            "reject_href": f"/v1/evolution/pack-promotions/{request_id}/reject",
+        },
+        answer_href=None,
+    )
+
+
+def _pack_promotion_items(*, workspace_id: str) -> list[_Item]:
+    # Read through services.evolution.get_evolution_service (already the
+    # service seam) so Attention does not gain a store edge. An evolution
+    # service that has not started (or runs the quarantined tournament) simply
+    # contributes no items.
+    try:
+        from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+        service = get_evolution_service()
+    except (EvolutionServiceNotStarted, ImportError):
+        return []
+    items: list[_Item] = []
+    for request in service.pending_pack_approvals():
+        item = _pack_promotion_item(request, workspace_id=workspace_id)
+        if item is not None:
+            items.append(item)
+    return items
+
+
 def _discovery_item(
     row: dict[str, Any], *, workspace_id: str, now: datetime, horizon: timedelta
 ) -> _Item | None:
@@ -649,6 +705,9 @@ async def list_attention(
     # second lifecycle store. Proactive/optimizer suggestions default to Waiting.
     items.extend(_message_items(workspace_id=workspace_id))
     items.extend(_optimizer_items(workspace_id=workspace_id))
+    # Pending preferred pack promotions (#2829): proactive Waiting until the
+    # recorded human decision arrives through the canonical evolution routes.
+    items.extend(_pack_promotion_items(workspace_id=workspace_id))
     # Curated discoveries (#1051): proactive Waiting by default; a discovery
     # may rise to time_sensitive only on source-declared expiry evidence.
     items.extend(
