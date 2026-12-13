@@ -487,20 +487,20 @@
       "method": "POST",
       "route": "/build",
       "handler": "build_container",
-      "disposition": "unresolved",
-      "production_enabled": true,
-      "reason": "canned success-shaped response: no image build is performed (#382)",
-      "owner_issue": 382
+      "disposition": "disabled",
+      "production_enabled": false,
+      "owner_issue": 382,
+      "reason": "truthful refusal, not a facade: routes/containers.py:300 raises HTTPException 501 ('no build was started') instead of the old fake {status: building}; pinned by backend/tests/test_containers_routes.py:523 test_build_container_is_explicitly_unsupported and :541 test_unsupported_containers_routes_refuse_even_with_a_reachable_backend, which records that a reachable Docker daemon receives no Engine API call and no success-shaped payload leaks; the governed build feature itself stays owned by #382"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
       "method": "POST",
       "route": "/suggest",
       "handler": "suggest_dockerfile",
-      "disposition": "local-only",
-      "production_enabled": true,
-      "reason": "canned template suggestion; the real build path is tracked in #382",
-      "truth_contract": "returns one static starter Dockerfile template; no repository analysis or build happens"
+      "disposition": "disabled",
+      "production_enabled": false,
+      "owner_issue": 382,
+      "reason": "truthful refusal, not a canned suggestion: routes/containers.py:324 raises HTTPException 501 ('Dockerfile suggestion is not implemented') — the old hard-coded template is gone; pinned by backend/tests/test_containers_routes.py:531 test_suggest_dockerfile_is_explicitly_unsupported and the :541 parametrized refusal test (no Engine API call reaches a reachable daemon)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/containers.py",
@@ -1148,10 +1148,10 @@
       "method": "POST",
       "route": "/discover",
       "handler": "discover_tools",
-      "disposition": "unresolved",
-      "production_enabled": true,
-      "reason": "returns an empty tool list with a 'scanning' status; no discovery runs (#389)",
-      "owner_issue": 389
+      "disposition": "disabled",
+      "production_enabled": false,
+      "owner_issue": 389,
+      "reason": "truthful refusal, not a facade: routes/mcp.py:301 raises HTTPException 501 ('MCP tool discovery is not implemented') instead of the old fake {'tools': [], 'status': 'scanning'}, and points at the wired alternative POST /v1/mcp/test; pinned by backend/tests/test_mcp_routes.py:344 test_discover_tools_is_explicitly_unsupported (501, detail names the real surface)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/mcp.py",
@@ -1178,10 +1178,10 @@
       "method": "POST",
       "route": "/servers/{server_id}/scan",
       "handler": "scan_server",
-      "disposition": "unresolved",
-      "production_enabled": true,
-      "reason": "returns canned clean findings without scanning anything (#389)",
-      "owner_issue": 389
+      "disposition": "disabled",
+      "production_enabled": false,
+      "owner_issue": 389,
+      "reason": "truthful refusal, not a fabricated verdict: routes/mcp.py:236 answers 404 for an unknown server then raises HTTPException 501 ('MCP server security scanning is not implemented') instead of the old canned {'findings': [], 'status': 'clean'}; pinned by backend/tests/test_mcp_routes.py:241 test_scan_server_found_is_explicitly_unsupported and :249 test_scan_server_missing_404"
     },
     {
       "source": "packages/hive-conductor/backend/routes/mcp.py",
@@ -1218,10 +1218,10 @@
       "method": "POST",
       "route": "/entries/{entry_id}/contradict",
       "handler": "contradict_entry",
-      "disposition": "unresolved",
+      "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "returns 'contradiction_registered' without recording any contradiction (#389)",
-      "owner_issue": 389
+      "reason": "records the contradiction durably on the entry, not an acknowledgment: routes/memory.py:128 increments the entry's stored contradictions counter, stamps updated_at, and returns the updated record through the owned store (404 for missing/foreign entries); pinned by backend/tests/test_memory_routes.py:248 test_contradict_entry_changes_durable_state (two POSTs persist contradictions 1 then 2)",
+      "effect_owner": "services.owned_records memory entries store (contradictions + updated_at)"
     },
     {
       "source": "packages/hive-conductor/backend/routes/memory.py",
@@ -1718,10 +1718,10 @@
       "method": "POST",
       "route": "/reload",
       "handler": "reload_settings",
-      "disposition": "unresolved",
+      "disposition": "domain-state",
       "production_enabled": true,
-      "reason": "returns {'status': 'reloaded'} without reloading anything (#389)",
-      "owner_issue": 389
+      "reason": "re-reads the durable settings record for real, then returns it: routes/settings.py:175 calls services.settings_store.reload() (drops the in-process cache and reads the store), answers 503 when the store cannot be read instead of claiming a reload, and appends a settings_reload audit entry; pinned by backend/tests/test_noop_route_contracts.py:94 test_settings_reload_reflects_an_out_of_band_write (an out-of-band record write becomes visible without a restart) and :126 test_settings_reload_with_unavailable_store_is_503",
+      "effect_owner": "services.settings_store durable record (cache drop + re-read) + audit log"
     },
     {
       "source": "packages/hive-conductor/backend/routes/settings.py",
@@ -3364,14 +3364,6 @@
       "production_enabled": true,
       "reason": "decides a review through the real backend route",
       "effect_owner": "routes/rsi.py decide_review"
-    },
-    {
-      "source": "packages/hive-conductor/frontend/src/pages/RSI.tsx",
-      "signal": "timer-status-simulation",
-      "disposition": "unresolved",
-      "production_enabled": true,
-      "owner_issue": 359,
-      "reason": "the scanned timer is the #359 backoff re-arm (setTimeout(() => void run(false), backoffDelayMs())), which polls real backend state; the status words the detector matches inside its lazily captured body are the runs-list JSX (`r.status === 'running'`), which renders the backend's own status rather than a client-timer success animation. Unresolved only because the detector cannot yet distinguish a re-arm timer from a success-animation timer, not because any state is faked."
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/setup.ts",
