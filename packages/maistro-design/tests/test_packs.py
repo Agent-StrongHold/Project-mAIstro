@@ -430,6 +430,29 @@ class TestPackExtensionRule:
     @pytest.mark.ac("SPEC-093026-7a90/AC-11")
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
+    def test_m3e_workshop_backends_match_the_issue_contract(self, registry: PackRegistry) -> None:
+        # The M3-E cohort's declared execute backends, exactly as #2867
+        # scopes them: the plant shop and dog training are catalog +
+        # commerce with no canvas; the social-media workshop is the only
+        # pattern of the four that binds canvas (its light image-generation
+        # surface); the novel is text-only — no canvas, no commerce. Exact
+        # set equality makes an undeclared binding a loud edit.
+        expected = {
+            PackId.PLANT_SHOP: {ExecuteBackend.BUILDERS, ExecuteBackend.FILE_ARTIFACT_WRITER},
+            PackId.DOG_TRAINING: {ExecuteBackend.BUILDERS, ExecuteBackend.FILE_ARTIFACT_WRITER},
+            PackId.SOCIAL_MEDIA_WORKSHOP: {
+                ExecuteBackend.CANVAS,
+                ExecuteBackend.BUILDERS,
+                ExecuteBackend.FILE_ARTIFACT_WRITER,
+            },
+            PackId.NOVEL_WORKSHOP: {ExecuteBackend.TEXT_ARTIFACT_TREE},
+        }
+        for pack_id, backends in expected.items():
+            assert set(registry.get(pack_id).execute_backends) == backends
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
     def test_foreign_harness_binding_is_not_a_missing_backend(self) -> None:
         # "A manifest must not advertise a missing backend as executable":
         # the foreign-harness backend is conditional on #1613 (M1-D), so the
@@ -467,6 +490,51 @@ class TestPackExtensionRule:
             pack = registry.get(pack_id)
             assert pack.artifact_payload_kind == kind
             assert payload_model(kind) is model
+
+    @pytest.mark.ac("SPEC-093026-7a90/AC-11")
+    @pytest.mark.contract("boundary")
+    @pytest.mark.scope("unit")
+    def test_m3e_payload_kinds_are_named_and_fail_closed(self, registry: PackRegistry) -> None:
+        # The M3-E cohort's judged payload kinds, named per manifest
+        # (#2867). Exactly one of the four reuses a registered schema: the
+        # social-media workshop's plan is the small_business
+        # `OperationsPlan` (M7-A15) — data reusing a shell schema, no shell
+        # change. The other three declare kinds with no registered schema;
+        # `payload_model` answers None and judging a thesis emission fails
+        # closed rather than judging an unstructured payload. Pinning that
+        # keeps thickening a conscious edit (a manifest version bump per
+        # M9-F3/#968), not a silent schema attach.
+        schemaless = {
+            PackId.PLANT_SHOP: "inventory_snapshot",
+            PackId.DOG_TRAINING: "curriculum_outline",
+            PackId.NOVEL_WORKSHOP: "manuscript",
+        }
+        for pack_id, kind in schemaless.items():
+            pack = registry.get(pack_id)
+            assert pack.artifact_payload_kind == kind
+            assert kind in pack.artifact_kinds
+            assert payload_model(kind) is None
+            with pytest.raises(PackArtifactError):
+                parse_pack_artifact(pack, artifact_kind=kind, payload={})
+
+        workshop = registry.get(PackId.SOCIAL_MEDIA_WORKSHOP)
+        assert workshop.artifact_payload_kind == "operations_plan"
+        assert payload_model("operations_plan") is OperationsPlan
+        # A judged emission for the workshop validates against the reused
+        # schema — the data-only claim holds at the seam, not just in the
+        # manifest.
+        emission = parse_pack_artifact(
+            workshop,
+            artifact_kind="operations_plan",
+            payload={
+                "offer": "weekly short-form posts for a home-bakery audience",
+                "owner_time_budget": "5 hours per week",
+                "weekly_cadence": ["monday theme post", "thursday behind-the-scenes"],
+                "customer_path": ["discovers reel", "orders via the linked catalog"],
+                "next_actions": ["film the first theme post", "set up the order link"],
+            },
+        )
+        assert isinstance(emission, OperationsPlan)
 
 
 # --- AC-2: rubric catalog onto a Goal, identity never pack-owned ------------

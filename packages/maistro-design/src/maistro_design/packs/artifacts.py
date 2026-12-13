@@ -281,10 +281,17 @@ class ForeignArtifactKindError(PackArtifactError):
 
 
 def payload_model(artifact_kind: str) -> type[BaseModel] | None:
-    """The registered payload schema for `artifact_kind`, or `None`."""
+    """The registered payload schema for `artifact_kind`, or `None`.
+
+    `None` means either an unknown kind string or a declared
+    `PackArtifactKind` member with no registered schema (a thin pack's
+    judged kind, #2867). `parse_pack_artifact` owns the fail-closed
+    translation of that `None` into `PackArtifactError` — this function
+    must answer the lookup, not raise through it.
+    """
     try:
         return _PAYLOAD_MODELS[PackArtifactKind(artifact_kind)]
-    except ValueError:
+    except (ValueError, KeyError):
         return None
 
 
