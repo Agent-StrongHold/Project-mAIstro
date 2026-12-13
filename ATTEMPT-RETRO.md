@@ -1,64 +1,25 @@
-# Attempt retrospective — lane L2832 (#2832 factory quality practice, writer)
+# Attempt retrospective — lane L2832 (#2832 factory quality practice, CI repair)
 
 ## What I tried
-- Resolved the preserved develop-sync conflict: merged origin/develop (b51b303) into the
-  branch, kept this lane's ATTEMPT-RETRO over develop's L41 retro, kept develop's 41-draft
-  amendment (commit 8192254caf).
-- Implemented #2832 by acceptance criterion (the 3/3 prior-retro consensus plan):
-  - C3/C4: `packages/maistro-core/src/maistro/factory/promotion.py` — `EvidenceBundle`
-    (eval hash, scores, seed, model, cost_micros) + `AdversarialReviewRecord` +
-    `promote_pack(pack_id, tier, evidence, review)`: no bundle → refused on every tier;
-    `preferred` → refused without a passing review naming reviewer models. Exported from
-    `maistro.factory`; named tests in `tests/factory/test_promotion.py` (12).
-  - C1: `tests/factory_quality/` — bounded Hypothesis fuzzers (max_examples=50) for the
-    three named surfaces: `inspect_pack_manifest`, react tool-call decoders
-    (`_model_message`/`_parse_tool_args`/`_raw_arguments_error`/`_truncate_tool_result`),
-    and the SSE normalizer (`_responses_event_to_chunk`/`_stream_usage`/`_StreamSummary`/
-    `_stream_body`); wired as a "Factory surface fuzzers" step in the quality-hypothesis
-    job (`--timeout=120`).
-  - C2: `scripts/check-package-boundaries.py` — install/lanes/evolve/RSI may not import
-    each other's internals; RSI's 65 measured pre-existing edges banked verbatim as a
-    multiset (two-sided ratchet: new edges fail, stale rows fail); lanes sealed both ways;
-    `Quality / Package boundaries` job added to quality.yml; named tests in
-    `tests/test_check_package_boundaries.py` (15) incl. the deliberate-violation test.
-  - C5: criterion→test map in `docs/testing/inventory-notes/2832-factory-quality-practice.md`
-    (delta measured by `check-suite-inventory.py --update`: core +24, root +17).
+- Preserved incoming uncommitted salvage (`../incoming-2832.patch`) from prior timed-out repair (`5814e4937ead`): 6 CLI/edge tests in `tests/test_check_package_boundaries.py` + `docs/testing/inventory-notes/2832-ci-repair-boundary-gate-cli.md`.
+- Root-caused all 9 CI failures on `494abd483fad`: `workflow-lint` (missing ruleset/obligations wiring, fixed in `b74ddffb47`), `integration-scope` (downstream skip of `docker-build` because `workflow-lint` failed), `exact-debt-ledger` / `Quality / Reachability` / `Quality / Acceptance state` (`maistro.factory.promotion` unclassified unreachable leaf, fixed in `8d7942c18e`), `test` + `coverage (root gates tree)` (10 root gate tests from those two causes), `Coverage gate` (`scripts/check-package-boundaries.py` at 78.6% changed-line coverage), and `Quality gate` (downstream aggregation).
+- Updated `docs/testing/inventory-notes/2832-ci-repair-boundary-gate-cli.md` delta from `tests/: +6` to `tests/: +8` (+6 CLI tests + +2 `test_ci_quality_split.py` cases from `b74ddffb47`) and committed (`cce4daad36`).
+- Reverted `362cd26b07` (`d91cb9d6fe`) so `docs/testing/inventory/baseline.json` has zero diff vs `origin/develop` (`d1564fe1e2`) instead of a 1579-line shared-file compaction conflict magnet; verified mathematical equivalence across all 21 suites.
 
 ## What worked
-- All validation green: ruff check + format (7958 files), mypy strict (1036 files),
-  vulture baseline with CI's exact args (1196/1196 reviewed, exit 0), radon baseline
-  (124→124), interrogate core (60.6% ≥ 46%), doc-links, workflow-write-safety +
-  workflow-inventory (35 workflows), suite-inventory targeted gate ok, 90 touched tests
-  passed (63 factory + 12 fuzzers + 15 boundary), fuzz module runs ~3–5 s (budget).
-- Fuzzer teeth proven: a deliberately broken parser fails the sha-invariant property.
-- Gate teeth proven: synthetic-tree tests flip the boundary gate to exit 1.
+- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-ratchet-provenance.py` -> RC=0 (all 9 ratchets + 56 quality JSON consumers OK).
+- `uv run python scripts/check-shipped-surface-truth.py` -> RC=0; `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` -> RC=0 (1196/1196 reviewed).
+- `RATCHET_BASE_REV=origin/develop uv run python scripts/check-reachability.py` -> RC=0 (1616 modules, 75 unreachable); `scripts/check-reachability-dispositions.py` -> RC=0 (75/75).
+- `uv run python scripts/check-package-boundaries.py` -> RC=0 (65 banked edges unchanged); `scripts/check-diff-coverage.py --base origin/develop` -> RC=0 (4 measured changed files >= 90% lines / 80% branches; `promotion.py` 100%/100%).
+- Workflow-lint checks: `actionlint 1.7.7 -oneline -shellcheck`, `check-install-functions.py`, `check-required-checks.py` (84 checks), `check-uv-setup.py`, `check-workflow-write-safety.py`, `check-branch-protection.py`, `node --test tests/ci/integration-scope.test.cjs` (14/14), `shellcheck --severity=warning tools/*.sh install.sh get.sh` -> all RC=0.
+- `scripts/check-suite-inventory.py --suite tests --suite packages/maistro-core/tests` -> RC=0 (`packages/maistro-core/tests: 20864`, `tests/: 7382`); `scripts/check-test-duplicates.py` -> RC=0 (0 duplicates).
+- Targeted pytest: `factory/` (63), `factory_quality/` (12 in ~3.8s), and 7 root gate suites (`test_check_package_boundaries.py`, `test_check_branch_protection.py`, `test_check_reachability.py`, `test_check_required_checks.py`, `test_ci_quality_split.py`, `test_reachability_baseline_identity.py`, `test_check_suite_inventory.py`, 444 passed) -> all green.
 
 ## What didn't
-- Full four-way boundary enforcement today is impossible without refactoring RSI's 53
-  documented internal imports of evolve (+12 of bootstrap) — banked verbatim instead, as
-  documented in the script and note; this is a reconciliation, not a bypass.
-- Two crash paths found but not fixed (out of scope): `react._execute_one_tool_call`
-  raises AttributeError on non-dict `tc["function"]` and TypeError on non-str
-  `fn["arguments"]` (well-typed-domain fuzzer therefore skips those shapes; noted for
-  follow-up).
-- No check-*.log verifier logs existed in this job's directory; prior result.json shows
-  only ruff checks at the old head.
+- `scripts/check-ac-state.py --run-tests --ratchet --mandate d1564fe1e2` against a disposable `pgvector:pg18` container timed out locally at 300s (`Command timed out after 300 seconds`); static AC report matches all 8 static ceilings, and the exact failing `@pytest.mark.ac("SPEC-082926-f1c3/AC-3")` tests in `test_reachability_baseline_identity.py` now pass (39/39).
+- `interrogate` is not installed in the `--extra dev` venv (`error: Failed to spawn: interrogate`).
+- `uv run mypy --strict packages/maistro-core/src` hit 1 unrelated missing-import error on `cli/_install.py` (`maistro_bootstrap.cli`) because the worktree venv ran `--extra dev` instead of `--all-extras`; `mypy --strict packages/maistro-core/src/maistro/factory/` passed (8 source files, 0 issues).
 
 ## What might work next
-- Watch CI on 7da4a0f698: new `Quality / Package boundaries` job and the new fuzz step in
-  `Quality / Hypothesis`; `gates-ran` should aggregate both automatically (by workflow).
-- Follow-up issue: harden react's `_execute_one_tool_call` against malformed
-  provider tool_calls (the two crash paths above), then widen the tool-call fuzzer domain.
-- Owner decision still open: whether "preferred" promotion should live on design packs'
-  lifecycle too once the pack-contract sibling lands (current gate is the Factory
-  contract seam, consistent with the factory package's evidence-predicate pattern).
-
-## Historical appendix — retro from origin/develop d1564fe1 (repair round #2829, writer; retains its own L41 appendix at b51b303)
-- Merged b51b303cfa; regenerated hive frontend `api/types.gen.ts` (+106) so CI's
-  OpenAPI-types step passes; `exact-debt-ledger` proven with CI's exact three steps
-  (1196/1196 reviewed, exit 0); acceptance suites: pack 101 passed, PG legs on a
-  disposable pgvector:pg18 container 38+82 passed, root tests 7123 passed,
-  maistro-core 19422 passed; bandit Medium+ 0; frontend lint+build green.
-- PG "hard kill" failures were cross-process interference from the live
-  `maistro-hive-conductor` shared-stack container, not a branch regression: all 38
-  pass on a disposable PG. Run PG-gated legs against a disposable container only.
+- Re-run CI on the updated head; `workflow-lint` passing unblocks `docker-build` and `integration-scope`, and `Quality / Acceptance state`, `Quality / Reachability`, `exact-debt-ledger`, `test`, `coverage (root gates tree)`, `Coverage gate`, and `Quality gate` have all root causes fixed.
+- Follow-up (out of #2832 scope): harden `react._execute_one_tool_call` for malformed provider `tool_calls` and widen `test_react_tool_call_fuzz.py`; decide whether `preferred` promotion also binds to design-pack lifecycle once pack-contract lands.
