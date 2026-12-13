@@ -17,6 +17,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement
+# target 2026-06-30 / when consumer migrations land. Kept only so existing
+# consumers (maistro-core[builders]) resolve; remove with the loop.
 builders = [
     "anthropic>=0.28,<3",
     "textual>=0.61,<9",

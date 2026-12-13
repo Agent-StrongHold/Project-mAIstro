@@ -1,4 +1,7 @@
-"""Typed error hierarchy for the builders sandbox (SPEC-200)."""
+"""Typed error hierarchy for the builders sandbox (SPEC-200).
+
+DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
+"""
 
 from __future__ import annotations
 

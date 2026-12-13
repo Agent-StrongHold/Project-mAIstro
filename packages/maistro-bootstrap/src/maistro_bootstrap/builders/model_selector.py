@@ -1,5 +1,8 @@
 """Operator-only model probe and persisted cache maintenance.
 
+DEPRECATED (#2824): frozen legacy coding loop. No new consumers. Retirement target: 2026-06-30 (or when consumer migrations land). Migrate to pack-driven lanes / governed one-shot completions; delete once existing consumers are migrated.
+
+
 Disposition: intentional non-product diagnostic infrastructure. The explicit
 CLI may probe an operator-configured gateway, but ordinary Builders execution
 only reads a previously persisted cache or configured default. This module is
