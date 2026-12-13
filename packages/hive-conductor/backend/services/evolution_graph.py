@@ -1448,6 +1448,7 @@ async def run_canonical_evolution_cycle(
     container: Any | None = None,
     archive: Any | None = None,
     domain_store: Any = None,
+    parent_run_id: str | None = None,
 ) -> DurableRunRecord:
     """Execute one Evolve cycle as canonical Graph -> Run -> NodeRun -> Attempt work.
 
@@ -1462,6 +1463,11 @@ async def run_canonical_evolution_cycle(
     process can reconstruct the exact domain references and recover this
     Run instead of refusing it. ``None`` keeps the historical process-local
     behavior for library/test callers.
+
+    ``parent_run_id`` is the stacked-generation dependency edge (#2870):
+    generation N is admitted as a canonical child of generation N-1's Run and
+    consumes its results through the shared domain state, so the stack of
+    dependent Runs is readable from canonical data alone.
     """
     from maistro_evolve.cycle import EvolutionCycle
 
@@ -1497,9 +1503,20 @@ async def run_canonical_evolution_cycle(
         "evolve_membership_count": len(membership_ids),
         "evolve_membership_hash": _membership_hash(membership_ids),
         "evolve_battle_capacity": battle_slots,
+        "evolve_parent_run_id": parent_run_id,
     }
+    if parent_run_id is not None:
+        # Stacked generations are filed beneath a terminal parent (generation
+        # N-1 completed before N is admitted), so the identity-bound
+        # post-terminal fact records why (#1621's one designed carve-out; the
+        # guard still refuses a fact naming a different Run).
+        provenance["post_terminal_child"] = {
+            "parent_run_id": parent_run_id,
+            "relation": "evolve-generation",
+        }
     admitted = await owner.run_store.create_run(
         graph,
+        parent_run_id=parent_run_id,
         actor_principal_id=actor_principal_id,
         provenance=provenance,
         initial_status=RunStatus.QUEUED,
@@ -2479,6 +2496,7 @@ async def run_canonical_pack_search_cycle(
     cycle_number: int | None = None,
     container: Any | None = None,
     domain_store: Any = None,
+    parent_run_id: str | None = None,
 ) -> DurableRunRecord:
     """Execute one evidence-gated pack-search cycle as canonical Graph -> Run -> NodeRun -> Attempt work.
 
@@ -2490,6 +2508,10 @@ async def run_canonical_pack_search_cycle(
     proxy-fidelity eval gates — free or local inference by default. The
     charter, the governed model call and the exactly-once publication key are
     unchanged from the tournament path.
+
+    ``parent_run_id`` is the stacked-generation dependency edge (#2870): the
+    cycle consumes its parent generation's committed evidence through the
+    restored domain and is admitted as a canonical child of that Run.
     """
     resolved_config = config or PackSearchCycleConfig()
     owner = canonical_execution_owner(container)
@@ -2513,9 +2535,19 @@ async def run_canonical_pack_search_cycle(
         "cycle_number": cycle_number,
         "pack_id": domain.pack_id,
         "pack_search_config": resolved_config.model_dump(),
+        "evolve_parent_run_id": parent_run_id,
     }
+    if parent_run_id is not None:
+        # Stacked generations are filed beneath a terminal parent (generation
+        # N-1 completed before N is admitted), so the identity-bound
+        # post-terminal fact records why (#1621's one designed carve-out).
+        provenance["post_terminal_child"] = {
+            "parent_run_id": parent_run_id,
+            "relation": "evolve-generation",
+        }
     admitted = await owner.run_store.create_run(
         graph,
+        parent_run_id=parent_run_id,
         actor_principal_id=actor_principal_id,
         provenance=provenance,
         initial_status=RunStatus.QUEUED,

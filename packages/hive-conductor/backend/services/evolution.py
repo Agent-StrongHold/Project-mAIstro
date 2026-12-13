@@ -12,7 +12,7 @@ import hashlib
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from maistro.capabilities.binding_store import BindingNotFound, BindingStore
 from maistro.capabilities.model_chat import MODEL_CHAT_CAPABILITY, ModelChatEgress, ModelChatRequest
@@ -22,6 +22,9 @@ from maistro.runs.store import RunIntegrityError
 from maistro.types.config import ModelBindingConfig
 
 logger = logging.getLogger(__name__)
+
+if TYPE_CHECKING:  # pragma: no cover - import used only for annotations
+    from services.evolution_generations import GenerationStack
 
 _service: _EvolutionService | None = None
 
@@ -410,6 +413,11 @@ class _EvolutionService:
         self._cadence_authority: str = _CADENCE_UNAUTHORIZED_TOKEN
         self._cadence_authority_reason: str | None = _CADENCE_AUTHORITY_UNRESOLVED
         self._cadence_principal: str | None = None
+        # Stacked dependent generations (#2870): why the cadence is holding
+        # (a pending stack decision) and the rejection correction the Agent
+        # carries into its next cycle after a denial.
+        self._generation_gate: str | None = None
+        self._generation_correction: str | None = None
         self._refresh_execution_availability()
 
     @property
@@ -1080,6 +1088,116 @@ class _EvolutionService:
         self._cadence_authority_reason = reason
         self._cadence_principal = actor
 
+    async def _generation_stack(self) -> GenerationStack | None:
+        """The stacked-generation decision service over the canonical Runs.
+
+        ``None`` when there is no admitted generation yet or the canonical
+        execution owner is unavailable -- an availability answer, not an
+        authority or approval answer: the gate consult never fabricates a
+        stack. The stack itself is derived from canonical ``parent_run_id``
+        edges (services.evolution_generations), never from a second ledger.
+        """
+        if not self._last_run_id:
+            return None
+        from services.evolution_generations import GenerationStack
+        from services.evolution_graph import (
+            CanonicalExecutionUnavailable,
+            canonical_execution_owner,
+        )
+
+        try:
+            owner = canonical_execution_owner()
+        except CanonicalExecutionUnavailable:
+            return None
+        store = getattr(owner, "run_store", None)
+        if store is None:
+            return None
+        return GenerationStack(run_reader=store.get_run)
+
+    async def _generation_stack_state(self) -> tuple[bool, str | None, str | None]:
+        """Whether the Agent may continue the stack, and why not when it may not.
+
+        Returns ``(gate_open, gate_reason, correction)``. The gate is open
+        when no generation stack exists or every node is decided; a stack
+        with undecided nodes holds the Agent -- no admission attempt -- until
+        the human decides, and a denial rides back to the Agent as the
+        correction its next cycle reports (#2870 decision table).
+        """
+        stack = await self._generation_stack()
+        if stack is None:
+            return True, None, None
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        pending = [node for node in nodes if node.pending]
+        correction = await stack.correction_summary(self._last_run_id)
+        if not pending:
+            return True, None, correction
+        reason = (
+            "stacked generation pending approval: the Workshop Agent does not "
+            f"continue until the human decides {[node.run_id for node in pending]}"
+        )
+        if correction:
+            reason += f"; rejection correction: {correction}"
+        return False, reason, correction
+
+    async def decide_generation(
+        self,
+        run_id: str,
+        *,
+        approved: bool,
+        decider: str,
+        reason: str = "",
+    ) -> list[dict[str, Any]]:
+        """Record one cascading generation decision on the shared stream (#2870)."""
+        stack = await self._generation_stack()
+        if stack is None:
+            raise KeyError("no Evolution generation stack to decide")
+        nodes = await stack.decide(
+            self._last_run_id,
+            run_id,
+            approved=approved,
+            decider=decider,
+            reason=reason,
+        )
+        # A recorded denial is the Agent's correction; publish it now so
+        # /status carries it before the next tick consults the gate.
+        _open, _reason, correction = await self._generation_stack_state()
+        self._generation_correction = correction
+        return [node.as_dict() for node in nodes]
+
+    async def approve_all_generations(
+        self, *, decider: str, reason: str = ""
+    ) -> list[dict[str, Any]]:
+        """Approve the whole decided-open stack; the Agent continues (#2870)."""
+        stack = await self._generation_stack()
+        if stack is None:
+            raise KeyError("no Evolution generation stack to approve")
+        nodes = await stack.approve_all(self._last_run_id, decider=decider, reason=reason)
+        return [node.as_dict() for node in nodes]
+
+    async def generation_stack_snapshot(self) -> list[dict[str, Any]]:
+        """The whole stack, oldest generation first, for inspection routes."""
+        stack = await self._generation_stack()
+        if stack is None:
+            return []
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        return [node.as_dict() for node in nodes]
+
+    async def pending_generation_stack(self) -> list[dict[str, Any]]:
+        """The undecided stacked generations Attention surfaces (#2870).
+
+        One stack is one decision: every undecided node rides the same item
+        until the human decides, so Approve all / Approve 1, 2 / Deny are
+        operations over the stack the item evidences.
+        """
+        gate_open, gate_reason, _correction = await self._generation_stack_state()
+        if gate_open:
+            return []
+        stack = await self._generation_stack()
+        if stack is None:
+            return []
+        nodes = await stack.nodes(newest_run_id=self._last_run_id)
+        return [{**node.as_dict(), "gate_reason": gate_reason} for node in nodes if node.pending]
+
     async def run_loop(self) -> None:
         await self.restore_or_initialize_domain_state()
         if self._population is None or self._tournament is None:
@@ -1115,6 +1233,19 @@ class _EvolutionService:
                 self._record_cadence_authority(actor, reason)
                 break
             self._record_cadence_authority(actor, reason)
+            # Stacked dependent generations (#2870): the human decides the
+            # pending stack before the Agent continues. No admission attempt
+            # while the decision is outstanding -- the same no-impossible-
+            # retries contract as the authority gate -- with the loop still
+            # alive so a recorded decision resumes the cadence on a later
+            # tick. A denial feeds its reason back as the correction.
+            gate_open, gate_reason, correction = await self._generation_stack_state()
+            self._generation_correction = correction
+            if not gate_open:
+                self._generation_gate = gate_reason
+                logger.info("Evolution cadence holding: %s", gate_reason)
+                continue
+            self._generation_gate = None
             try:
                 await self._run_one_cycle(actor_principal_id=actor)
             except Exception as exc:
@@ -1203,6 +1334,9 @@ class _EvolutionService:
             cycle_number=self._cycle_count + 1,
             archive=self._archive,
             domain_store=self._domain_store,
+            # Stacked dependent generations (#2870): generation N is a
+            # canonical child of generation N-1's Run.
+            parent_run_id=self._last_run_id,
         )
         self._last_run_id = record.run_id
         self._last_run_status = record.run.status
@@ -1252,6 +1386,10 @@ class _EvolutionService:
             actor_principal_id=actor_principal_id,
             cycle_number=self._cycle_count + 1,
             domain_store=self._domain_store,
+            # Stacked dependent generations (#2870): this cycle is a canonical
+            # child of the previous generation's Run and consumes its results
+            # through the restored evidence-gated domain.
+            parent_run_id=self._last_run_id,
         )
         self._last_run_id = record.run_id
         self._last_run_status = record.run.status
@@ -1576,6 +1714,11 @@ class _EvolutionService:
                 self, "_cadence_authority_reason", _CADENCE_AUTHORITY_UNRESOLVED
             ),
             "cadence_principal": getattr(self, "_cadence_principal", None),
+            # Stacked dependent generations (#2870): why the cadence is
+            # holding (a pending stack decision -- ``None`` when it is not),
+            # and the rejection correction the Agent's next cycle carries.
+            "generation_gate": getattr(self, "_generation_gate", None),
+            "generation_correction": getattr(self, "_generation_correction", None),
             # Which search this deployment runs (#2829): the quarantined
             # tournament (default, retirement date in services.pack_search /
             # ADR-088) or the evidence-gated pack search. The pack summary is

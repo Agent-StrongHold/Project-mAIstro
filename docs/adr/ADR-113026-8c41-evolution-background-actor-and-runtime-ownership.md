@@ -57,6 +57,19 @@ history:
 
 # ADR-113026-8c41: Evolution background actor and runtime ownership
 
+> **Amended 2026-12-13 (#2870).** The owner's superseding decision (issue
+> #1867, comment of that date) replaces the ``svc-evolution-cadence`` service
+> charter with the user's **Workshop Agent** as the background actor: the one
+> persistent Workspace Agent of the owning Workspace (#1037), principal
+> ``workspace-agent:<workspace_id>``, acting under delegated authority the
+> Workspace owner grants as canonical scope data. The charter mechanics
+> (enumerated capability grants read deny-wins through
+> ``resolve_project_authorization`` at startup and every tick), the fail-closed
+> decision table, the separated manual/cadence readiness fields, and the
+> canonical-admission posture are unchanged; only the actor source and the
+> status vocabulary changed. Sections below record the amended decision; the
+> pre-amendment charter history is kept in the history list.
+
 ## Context
 
 The Evolution service provides a background cadence that periodically runs evolution cycles. Pre-charter, `run_loop` invoked `_run_one_cycle()` with no actor, so canonical admission failed closed on every tick (`require_admitted_actor`), the cadence re-attempted the guaranteed-impossible admission every 300 seconds, and no principal source existed for unattended execution. Issue #1867 reserved that contract to the owner: no implementation was authorized to invent a principal, fall back to an actor, or reuse Conductor's task-service identity.
@@ -65,9 +78,15 @@ On 2026-12-01 the repository owner issued the ruling this ADR records (issue #18
 
 ## Decision
 
-### 1. The cadence actor is a chartered task-scoped service principal
+### 1. The cadence actor is the user's Workshop Agent under delegated authority
 
-The unattended Evolution cadence admits work only as `svc-evolution-cadence`, a service persona chartered by the owner. The principal sits at the **task-capability level** of the owner's scope lattice, strictly nested inside every enclosing level's limit:
+The unattended Evolution cadence admits work only as the owning Workspace's
+persistent Workshop Agent — principal ``workspace-agent:<workspace_id>``
+(#1037, ADR-092326-7ed7) — the user's personal mAIstro acting under delegated
+authority. The Conductor task-service principal (``maistro_service_principal``)
+is not Evolution authority and is not reused; no new principal source is
+minted. The principal sits inside the owner's hierarchical scope lattice,
+nested under the user's limits:
 
 ```
 user  >  persistent workspace agent  >  project  >  (repo / surface within project)  >  task capability
@@ -87,10 +106,10 @@ Everything not listed is denied: user/admin surfaces, membership management, cha
 
 ### 3. Mechanics
 
-- **Charter rows**: `canonical_personas` (service persona, configured by the owner) + the `canonical_project_memberships` payload carrying the enumerated capability grant. No new principal source is implemented; the charter is ordinary canonical scope data.
+- **Charter rows**: the delegation is ordinary canonical scope data configured by the Workspace owner — the enumerated capability grant carried by one `canonical_project_memberships` row on the target Workspace's Root Project, granted to the agent's deterministic `workspace-agent:` principal. No new principal source is implemented.
 - **Forwarding**: `run_loop` resolves the charter at startup and re-resolves it before every tick, then forwards the chartered `actor_principal_id` — never `None` — to `_run_one_cycle`.
 - **Revocation**: removing or disabling the membership row fails the next tick closed with an honest reason and stops the cadence (no admission attempt, no Run). Re-chartering takes effect on the next process start, when the cadence is scheduled again.
-- **Manual independence**: manual requests with a valid human actor are admitted exactly as before, with or without a background charter. The two provenance sources are reported separately and never conflated: `execution_available`/`availability`/`availability_reason` stay engine+domain readiness (manual eligibility, the Run Cycle control), while `cadence_authorized`, `cadence_authority_reason`, and `cadence_principal` carry the background authority answer on `/status`.
+- **Manual independence**: manual requests with a valid human actor are admitted exactly as before, with or without delegated agent authority. The two provenance sources are reported separately and never conflated: `execution_available`/`availability`/`availability_reason` stay engine+domain readiness (manual eligibility, the Run Cycle control), while `cadence_authorized`, `cadence_authority` (stable tokens `agent-authorized` / `no agent authority`), `cadence_authority_reason`, and `cadence_principal` carry the background authority answer on `/status`. Cadence readiness reports `agent-authorized` only while the Workshop Agent's delegated authority exists for the Workspace; otherwise `no agent authority` — never an executable claim while every tick would be refused.
 - **No impossible retries**: a cadence that cannot resolve valid authority does not start (or stops, mid-loop). The pre-charter every-tick retry of a guaranteed-impossible admission is gone.
 - **Required tests**: the decision-table cases below are pinned through the real paths — real charter rows, real `resolve_project_authorization`, real canonical admission — with no actor-injecting autouse fixtures, no admission bypasses, no invented principals, and no task-service identity reuse.
 
@@ -110,20 +129,20 @@ The owner's ruling unblocks #1867 implementation and #51 convergence and closes 
 
 ## Interface
 
-- `services.evolution.EVOLUTION_CADENCE_PRINCIPAL_ID` — the chartered principal id (`svc-evolution-cadence`).
-- `services.evolution.EVOLUTION_CADENCE_GRANTS` — the exhaustive capability set the charter must carry.
-- `_EvolutionService._resolve_cadence_actor()` — charter resolution; `(actor, reason)`, fail-closed on every unresolvable state.
-- `/v1/evolution/status` gains `cadence_authorized`, `cadence_authority_reason`, and `cadence_principal`; `execution_available`, `availability`, `availability_reason`, and `running` keep their engine+domain meanings.
+- `services.evolution.evolution_cadence_principal_id(workspace_id)` — the delegated principal id (`workspace-agent:<workspace_id>`), the actor the cadence resolves and forwards.
+- `services.evolution.EVOLUTION_CADENCE_GRANTS` — the exhaustive capability set the delegation must carry.
+- `_EvolutionService._resolve_cadence_actor()` — delegated-authority resolution; `(actor, reason)`, fail-closed on every unresolvable state.
+- `/v1/evolution/status` gains `cadence_authorized`, `cadence_authority` (`agent-authorized` / `no agent authority`), `cadence_authority_reason`, and `cadence_principal`; `execution_available`, `availability`, `availability_reason`, and `running` keep their engine+domain meanings.
 
 ## Decision table
 
 | Scenario | Background authority | Manual actor | Engine/domain state | Expected outcome |
 |----------|----------------------|--------------|---------------------|------------------|
-| Cadence tick, startup | Absent (no charter row) | N/A | Available | No admission attempt; cadence does not start; `cadence_authorized=false` with the not-chartered reason; no Run, no model call; manual readiness unaffected |
+| Cadence tick, startup | Absent (no delegation grant) | N/A | Available | No admission attempt; cadence does not start; `cadence_authorized=false` with the `no agent authority` token; no Run, no model call; manual readiness unaffected |
 | Cadence tick | Incomplete charter (a listed grant missing) | N/A | Available | No admission attempt; refusal names the missing grant(s); cadence stops; no Run |
 | Cadence tick | Charter with a deny on a listed grant | N/A | Available | Deny-wins: same refusal path naming the denied grant; no Run |
 | Cadence tick | Foreign-scope charter (different Workspace/Project) | N/A | Available | Charter is read only in this Workspace's Root Project, so a foreign row is invisible and treated as absent; no Run |
-| Cadence tick | Valid, in-scope charter | N/A | Available | Chartered actor forwarded; one canonical Run admitted with `actor_principal_id=svc-evolution-cadence` in the chartered Workspace; cycle executes through canonical admission |
+| Cadence tick | Valid, in-scope delegation | N/A | Available | Delegated actor forwarded; one canonical Run admitted with `actor_principal_id=workspace-agent:<ws>` in the delegated Workspace; cycle executes through canonical admission |
 | Cadence tick | Charter revoked between ticks | N/A | Available | Next tick re-reads the charter, fails closed with an honest reason, cadence stops; no Run; `cadence_authorized=false` |
 | Cadence tick | N/A | N/A | Unavailable (engine or domain state) | No admission attempt; availability refresh reports unavailable with its reason; cadence stops (pre-existing contract, unchanged) |
 | Cadence tick | Charter unresolvable (scope-store failure) | N/A | Any | Fail-closed refusal with the resolution-failure reason; no fallback actor; no Run |
@@ -202,3 +221,4 @@ this charter does not change release scope.
 - 2026-11-30 — Proposed: recorded the unchartered implementation as the decision input for #1867; implementation blocked on acceptance.
 - 2026-12-01 — Accepted: owner ruling (Option B, capability-enumerated least privilege) reworked this document to record the `svc-evolution-cadence` charter; charter mechanics and decision-table tests landed with the acceptance.
 - 2026-12-01 — Acceptance criteria given `AC-1`…`AC-9` ids, `ac-modules` anchors and `@pytest.mark.ac` markers so the taken decision is measured on the ADR → AC ladder (the unresolvable-charter refusal row gained its three tests).
+- 2026-12-13 — Amended (#2870): the owner's superseding decision (issue #1867, comment of that date) replaces the `svc-evolution-cadence` service principal with the user's Workshop Agent (`workspace-agent:<workspace_id>`, #1037) acting under delegated authority; the delegation grant, decision-table semantics, separated readiness fields and canonical-admission posture are unchanged. Implemented in `services/evolution.py` with the decision-table tests updated to the delegation mechanism.

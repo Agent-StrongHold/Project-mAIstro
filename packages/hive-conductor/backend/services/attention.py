@@ -47,7 +47,6 @@ from services.dag_run_store import MAX_RUNS
 from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
 from services.model_store import JsonStore
 from services.optimizer import DECISION_PENDING, list_proposals
-from services.decision_stream_registry import DecisionStreamRegistry
 from services.workspace_authority import hitl_membership_mutation_lock, is_member
 
 DISMISSALS_STORE = "attention_dismissals"
@@ -106,58 +105,62 @@ _MessageRows = Callable[..., list[dict[str, Any]]]
 _message_rows_provider: _MessageRows | None = None
 
 
-#: Global decision stream registry, wired from main during app startup.
-_decision_stream_registry: DecisionStreamRegistry | None = None
+#: module never gains a retirement-ledger edge on the messages router/store.
+_MessageRows = Callable[..., list[dict[str, Any]]]
+_message_rows_provider: _MessageRows | None = None
 
 
-def set_decision_stream_registry(registry: DecisionStreamRegistry | None) -> None:
-    """Install the global decision stream registry (shared across surfaces)."""
-    global _decision_stream_registry
-    _decision_stream_registry = registry
+async def _generation_stack_items(*, workspace_id: str) -> list[_Item]:
+    """One pending stacked-generation decision → Needs-you (#2870, #2828).
 
-
-def _decision_stream_items(*, workspace_id: str) -> list[_Item]:
-    """Project decision stream items into Attention _Item format.
-
-    Reads from the global registry and returns only items whose source
-    workspace_id matches. Each decision becomes a queued item with the
-    outcome as its reason.
+    Evolution generations are dependent canonical Runs; while any node of the
+    stack is undecided, Attention surfaces the whole stack as one queued
+    decision carrying the chain evidence and the approve/deny hrefs. The
+    decision itself is recorded through the canonical evolution routes against
+    the shared decision stream -- Attention never terminalizes it, exactly
+    like the pack-promotion items above. An evolution service that has not
+    started (or holds no undecided stack) simply contributes no items.
     """
-    if _decision_stream_registry is None:
+    try:
+        from services.evolution import EvolutionServiceNotStarted, get_evolution_service
+
+        service = get_evolution_service()
+    except (EvolutionServiceNotStarted, ImportError):
         return []
-    items: list[_Item] = []
-    # Iterate over all decisions in the stream registry.
-    # The registry stores decisions keyed by (kind, subject, revision).
-    # We project each decision as a queued attention item.
-    for key, record in _decision_stream_registry._store._records.items():
-        # key is (kind, subject, revision)
-        kind, subject, revision = key
-        # Only project decisions that belong to this workspace.
-        # The subject may encode workspace info, or we filter by
-        # checking the record's approved_revision against the stream.
-        # For now, project all decisions and let the caller filter.
-        # The source_id combines kind/subject/revision for uniqueness.
-        source_id = f"{kind}/{subject}@{revision}"
-        outcome = record.outcome  # type: ignore[attr-defined]
-        reason = record.reason  # type: ignore[attr-defined]
-        approved_revision = record.approved_revision  # type: ignore[attr-defined]
-        items.append(
-            _Item(
-                source_kind="decision_stream",
-                source_id=source_id,
-                workspace_id=revision or subject,  # use revision as workspace proxy
-                attention_class="queued",
-                reason=f"Decision {outcome}: {reason}",
-                evidence={
-                    "kind": kind,
-                    "subject": subject,
-                    "revision": revision,
-                    "outcome": outcome,
-                    "approved_revision": approved_revision,
-                },
-            )
+    try:
+        pending = await service.pending_generation_stack()
+    except Exception:
+        return []
+    if not pending:
+        return []
+    chain = [
+        {
+            "run_id": str(node.get("run_id") or ""),
+            "parent_run_id": node.get("parent_run_id"),
+            "cycle_number": node.get("cycle_number"),
+            "status": str(node.get("status") or ""),
+        }
+        for node in pending
+    ]
+    first_id = str(pending[0].get("run_id") or "")
+    gate_reason = str(pending[0].get("gate_reason") or "stacked generation pending approval")
+    return [
+        _Item(
+            source_kind="evolve_generation_stack",
+            source_id=f"evolve-generation-stack/{first_id}",
+            workspace_id=workspace_id,
+            attention_class="queued",
+            reason=gate_reason,
+            evidence={
+                "class": "generation_stack",
+                "pending": chain,
+                "approves_href": "/v1/evolution/generations/approve-all",
+                "approve_href": f"/v1/evolution/generations/{first_id}/approve",
+                "reject_href": f"/v1/evolution/generations/{first_id}/reject",
+            },
+            answer_href=None,
         )
-    return items
+    ]
 
 
 def set_message_rows_provider(provider: _MessageRows | None) -> None:
@@ -763,8 +766,9 @@ async def list_attention(
     # Pending preferred pack promotions (#2829): proactive Waiting until the
     # recorded human decision arrives through the canonical evolution routes.
     items.extend(_pack_promotion_items(workspace_id=workspace_id))
-    # Decision stream (#2828): project shared decisions into Attention.
-    items.extend(_decision_stream_items(workspace_id=workspace_id))
+    # Stacked dependent generations (#2870): one pending stack is one
+    # Needs-you decision (#2828), decided through the canonical routes.
+    items.extend(await _generation_stack_items(workspace_id=workspace_id))
     # Curated discoveries (#1051): proactive Waiting by default; a discovery
     # may rise to time_sensitive only on source-declared expiry evidence.
     items.extend(
