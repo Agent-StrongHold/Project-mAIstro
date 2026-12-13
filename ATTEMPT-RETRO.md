@@ -1,22 +1,20 @@
-# Attempt retro — lane L2863, independent verifier-writer round at head 6a6172400c12 (develop base 48254f8d248f)
+# Attempt retro — lane L2863, develop-sync round at head 5d68a9bf4c (resolving merge of origin/develop 48254f8d248f)
 
 ## What I tried
-- Read the issue #2863 body + all 31 comments from dispatch-context (comments are bot progress markers only — no owner clarification changes acceptance); epic #2860 body for the "renders in the shell" context.
-- Read prior artifacts: result.json of job 8f3e65dfe (verdict NEEDS-DEEP-REVIEW, end_head == this head) and the driver check logs of job 12d6f572 (check-2 = `ruff format --check` "3 files would be reformatted" — the only recorded verifier failure).
-- Audited the branch delta vs merge-base f5bf1e6b: exactly packages/maistro-catalog (15 files) + workspace registration (pyproject, uv.lock, ci.yml, scripts/check-reachability.py, scripts/check-suite-inventory.py) + inventory notes. No maistro-design commits on the branch (that diff is develop-side).
-- Re-ran the full gate battery at this head: `uv run pytest packages/maistro-catalog/tests -q` (40 passed), `uv run ruff check .` (pass), `uv run ruff format --check .` (7988 files already formatted — prior failure resolved), `uv run mypy packages/maistro-catalog/src` (strict, 5 files clean), `scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (1196 = 1196), `scripts/check-suite-inventory.py` (22 suites ok), `scripts/check-reachability.py` (exit 0), `scripts/check-cross-package-imports.py` (exit 0), `scripts/check-merge-markers.py` (ok), `scripts/verify-monorepo-layout.sh` (exit 0), `uv lock --locked` (exit 0).
-- Live DoD runs: `uv run maistro-catalog template dragons-new-friend` (full variables/wizard render), `uv run maistro-catalog widgets` (3 manifests with catalog.* capability refs), `uv run maistro-catalog templates` (both templates incl. jungle-coloring non-book).
-- Checked develop divergence: origin/develop tip 48254f8d24 is not in the branch; `git merge-tree` shows 0 conflict markers; `git diff --numstat HEAD origin/develop -- quality/` empty (no ledger rows lost).
+- Inherited state: mid-merge of origin/develop (48254f8d248f, the #2869 M3-E workshop-packs commit) into the L2863 branch, staged auto-merges intact, one unmerged path: `ATTEMPT-RETRO.md` (both lanes wrote their retro at this per-lane scratch path since merge base f5bf1e6b1d).
+- Resolved the `ATTEMPT-RETRO.md` conflict by keeping this lane's retro; the develop-side (L2867/#2869) retro rows are preserved in origin/develop history at 48254f8d248f and will re-appear on their side when develop merges this branch back. No reset/clean/restore used.
+- Committed the merge; develop's staged content (4 maistro-design pack manifests, PackArtifactKind additions, payload_model fail-closed fix, hive 12-pack pin, 2 inventory notes) is now in this branch's tree.
+- Verified `git diff --numstat origin/develop -- quality/` after the merge: empty — no ledger rows lost or changed by either side.
+- Next in this round: re-run the gate battery with CI argv on the merged tree (suite inventory expected to need re-baseline: develop added tests not present in this branch's baseline.json), plus the maistro-catalog pytest + live CLI DoD runs.
 
 ## What worked
-- Every gate is green at 6a6172400c with CI's exact argv; the previously failed `ruff format --check` gate now reports "7988 files already formatted".
-- All five issue criteria have live executable evidence (40 tests + live CLI renders); inventory note (delta +40) matches baseline arithmetic (0 recorded + 40 = 40 collected).
-- CI mypy argv does not include maistro-catalog/src — same treatment as maistro-ext-sdk (pre-existing repo structure, not this branch's regression); local strict mypy on the package passes.
+- Prior lane round (head 6a6172400c) left every gate green with CI's exact argv: pytest maistro-catalog 40 passed; ruff check/format clean; mypy strict on maistro-catalog/src clean; vulture CI argv 1196 = 1196 ledger; suite inventory 22 suites; reachability, cross-package imports, merge markers, monorepo layout, `uv lock --locked` all exit 0.
+- Live DoD evidence recorded then: `uv run maistro-catalog template dragons-new-friend` (full variables/wizard render), `uv run maistro-catalog widgets` (3 manifests with catalog.* capability refs), `uv run maistro-catalog templates` (both templates incl. jungle-coloring non-book).
 
 ## What didn't
-- Nothing failed this round; no code edits were needed. One self-inflicted misstep: ran `uv run lock --locked` (wrong argv, exit 2) before the correct `uv lock --locked` (exit 0).
-- The owner-interpretation call stays open (recorded, not guessed away): DoD "renders in the shell" is proven at terminal scope (`maistro-catalog` CLI); hive-conductor UI form rendering would require #2862's core.shell split — not reachable in this tree, epic #2860 scope.
+- The prior round's `git merge-tree` dry-run claimed 0 conflict markers, but the real merge DID conflict on ATTEMPT-RETRO.md (both sides edited it since the merge base) — dry-run was run before that file's develop-side edit landed, or was simply wrong. Lesson: dry-runs on scratch files are unreliable; treat one conflict as possible.
+- Owner-interpretation call stays open (recorded, not guessed away): DoD "renders in the shell" is proven at terminal scope (`maistro-catalog` CLI); hive-conductor UI form rendering would require #2862's core.shell split — epic #2860 scope.
 
 ## What might work next
-- A lane with merge authority can land this as-is; optionally confirm the terminal-scope reading of "renders in the shell" with the owner, or fold UI rendering into #2860's WidgetRegistry/CompositionRuntime work (WORKSPACE-CUTOVER-PLAN P0.6).
+- Complete this round's validation on the merged tree (gates + maistro-catalog tests + live CLI), re-baseline suite inventory with a delta note if the scan moves, then a lane with merge authority can land this.
 - Follow-ups from prior retros stand: SQLModel persistence + maistro-server catalog endpoints; migrating `# noqa: vulture -` rationales into quality/vulture-baseline.json needs the two-merge grant dance (grant first, then change).
