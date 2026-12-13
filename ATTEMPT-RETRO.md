@@ -1,90 +1,62 @@
-# ATTEMPT-RETRO — lane L2826, issue #2826 (pack-driven lanes), develop-sync + gate-repair round 4
+# ATTEMPT-RETRO — lane L2826, issue #2826 (pack-driven lanes), verifier/writer round 5
 
 ## What I tried
-- Resolved the preserved develop-sync block exactly as instructed: merged origin/develop
-  (d1564fe1e275) into the branch; sole conflict was ATTEMPT-RETRO.md — resolved with this
-  lane's retro primary and develop's #2829 retro as a labeled historical appendix (same
-  pattern as 5d25a790ee); all other develop content (#2829 pack-search: pack_search service,
-  promotion routes, tests, ADR-088, shipped-surface-truth) merged cleanly. Committed as
-  f6482be4b5; worktree left clean.
-- Ran the driver's vulture CI-repair step: `check-vulture-baseline.py packages/*/src
-  --min-confidence 60 --exclude '*/third_party/*'` → 1204 findings, candidate-side
-  unclassified 0 (branch ledger banks all 8 pack_lanes identities); fails only the
-  trusted-side delta: baseline d1564fe1e275 lacks the 8 rows and develop's
-  ratchet-authorizations.json has 0 pack_lanes grants.
-- Evaluated each of the 8 identities against the issue AC: receipt
-  budget_consumed/termination_reason/attempt_ids = AC "truthful receipt" + "Attempt
-  reclaimed"; request attempt_index/permission_gate = AC "permissioned tools"; method
-  reclaim_attempts = AC 5 (kill-mid-run reclaim); properties child_run/budget_consumed =
-  composition-root read surface (#2831). None genuinely dead → nothing removed, no ledger
-  amendment (the brief's "remove identities your fix eliminated" is vacuously satisfied;
-  branch rows are already present and correct — verified via the diff vs develop showing
-  exactly the 8 stable keys).
-- Proved the four failing gates remain authorization-only with CI-exact invocations
-  (vulture EXIT 1; check-execution-lifecycles EXIT 1 on PackLaneState;
-  check-reachability-provenance + dispositions-provenance EXIT 1 on
-  maistro.factory.pack_lanes; check-ratchet-provenance EXIT 1 aggregating both).
-  Verified mechanically in scripts/ratchet_provenance.py: resolve_baseline() and
-  load_authorizations() read from the merge base with origin/develop — no branch-side
-  ledger edit can change the verdict ("Running --update in this branch cannot authorize
-  it; land a reviewed grant first").
-- Ran merge-integrity validation: ruff check + format --check clean (7959 files); mypy
-  pack_lanes clean; pack-lane suite 44 passed; incoming #2829 suites 56 passed;
-  merge-touched test files (pause-wakers + 3 hive suites) 98 passed/5 skipped;
-  check-suite-inventory.py EXIT 0 (21 suites match); check-shipped-surface-truth.py EXIT 0.
-- Reproduced the integration-scope aggregator deterministically with CI's exact commands
-  (ci_base_revision.py with a simulated pull_request event @ d1564fe1 →
-  ci_merge_group_scope.py → check-integration-scope.py): required = docker-build,
-  hive-conductor-e2e, hive-conductor-e2e-ui, wheel-imports (broad classifier: any
-  packages/quality change → docker_build; maistro-core → hive_e2e). "in_progress" in the
-  dispatch is the aggregator waiting for CI evidence, not a defect. Proved the wheel-imports
-  leg locally with CI's exact steps: `uv build` all 12 package wheels →
-  verify-wheel-imports.py EXIT 0 ("All wheels import from a clean venv") →
-  verify-minimum-dependencies.py EXIT 0 (all 13 deps at declared floors).
-- Ran the root ledger-matching tests: convergence-matrix, reachability-dispositions,
-  reachability-baseline-identity all green; test_check_execution_lifecycles fails solely by
-  invoking the gate (same authorization-only cause), not a branch regression.
+- Read the driver's deterministic checks in the job dir: check-0 (uv lock) ok, check-1
+  (ruff check) ok, check-2 (format, 7959 files) ok, check-3 (44 pack-lane tests) ok,
+  check-4 (suite inventory, 20884 identities / 1 suite) ok.
+- Re-ran the four failing gates myself with CI-exact arguments: check-vulture-baseline
+  `packages/*/src --min-confidence 60 --exclude '*/third_party/*'` EXIT 1;
+  check-execution-lifecycles EXIT 1 (PackLaneState NEW vs trusted base);
+  check-reachability-provenance + check-reachability-dispositions-provenance EXIT 1
+  (maistro.factory.pack_lanes NEW unreachable/disposition); check-ratchet-provenance
+  EXIT 1 aggregating both. All four fail with the same signature: "NEW ... absent from
+  the trusted base / not previously authorized", trusted base = merge base d1564fe1e275.
+- Verified the two-merge rule mechanically in scripts/ratchet_provenance.py:
+  resolve_baseline() reads the ledger from `_merge_base(base_sha, HEAD)` and
+  load_authorizations() reads grants from that same base revision; branch-side ledger
+  edits cannot change the verdict. Branch ledgers bank all pack_lanes rows (8 vulture
+  identities, PackLaneState lifecycle, reachability baseline+dispositions);
+  `git show d1564fe1e275:quality/ratchet-authorizations.json` has 0 pack_lanes grants.
+- Ran the local battery fresh: pack-lane suite 44 passed; factory + lease suites
+  99 passed; check-suite-inventory ok (21 suites); ruff check/format clean; mypy on
+  packages/maistro-core/src/maistro/factory/ clean.
+- Checked the AC evidence against production code: AC 3 (mid-turn ceiling truthful
+  receipt, quota stop corrupts no receipt) and AC 5 (reclaim via canonical
+  RunStore.reclaim_expired_attempt — lapsed lease → CANCELLED+RECOVERED, live lease
+  left to resume) verified at unit level with meaningful tests; AC 1's egress half
+  verified (check-model-egress EXIT 0 — the lane makes no raw model HTTP; ratchet green
+  with the branch); AC 1 real-repo leg, AC 2 lane-level landlock/seccomp + SIGKILL
+  no-leak, AC 6 UI/Agent/API parity remain absent (honestly recorded in the test-file
+  tail comment); AC 4 unresolvable — the "install split issue" has never been identified
+  in 5 attempts.
 
 ## What worked
-- The develop-sync resolution: merge committed (f6482be4b5), tree clean, and the merge
-  brought no regression — every locally-runnable gate and suite for the branch's and the
-  incoming #2829 code is green (evidence above).
-- wheel-imports specialized leg fully proven locally (both CI steps, exit 0) — new
-  evidence; prior rounds never attempted it.
-- The four quality gates' failures are now proven structural, not repairable from this
-  lane: trusted-base reads originate in scripts/ratchet_provenance.py (resolve_baseline →
-  _merge_base(base_sha), load_authorizations(base=trusted_ref.base_sha)); three prior
-  retros and this round's runs converge on the same root cause.
+- Every locally-runnable check is green on the exact head a95aae8c5f (driver checks
+  reproduced plus my own runs). The implemented subset of the issue is real and tested:
+  admission guard, budget ledger, permission gate, quota gate, canonical reclaim, one
+  end-to-end run against the reference store.
+- The authorization-only classification of the four CI gates is now triple-proven
+  (this round + rounds 3/4): gate output text, exit codes, and the merge-base read in
+  scripts/ratchet_provenance.py:305-350,600-640.
 
 ## What didn't
-- exact-debt-ledger, execution-lifecycles, reachability-provenance, and
-  reachability-dispositions-provenance all still exit 1 — authorization-only (two-merge
-  rule). No grant for pack_lanes exists on origin/develop (0 mentions in
-  quality/ratchet-authorizations.json), and landing it is an owner-side merge this lane is
-  prohibited from performing (no GitHub mutations). Branch-side banking cannot authorize;
-  amending quality/vulture-baseline.json here was verified to be a no-op for the gate's
-  trusted-side check.
-- docker-build and hive-conductor-e2e(-ui) legs remain CI-only evidence (aggregator waits
-  on them); no local reproduction attempted — the branch touches no Dockerfile/compose/hive
-  runtime path, so a local multi-image build would produce no new signal for its cost.
-- Issue-level acceptance criteria remain unproven (recorded in the test-file tail comment,
-  packages/maistro-core/tests/factory/test_pack_lanes.py tail): end-to-end first-party pack
-  run on a real repository with the egress ratchet; Blast Door landlock/seccomp integration
-  tests at the lane level; UI/Agent/API parity harness; composition-root wiring
-  (PackLaneAttemptRunner → RunExecutionService.execute_node, issue #2831).
+- The four gates remain exit 1 and cannot go green from this lane: no pack_lanes grant
+  exists on origin/develop, and landing one is an owner-side merge (no GitHub mutations
+  from this lane). This is the same block as rounds 3 and 4; nothing branch-side can
+  change it.
+- AC 1 (real-repo end-to-end), AC 2 (lane-level Blast Door landlock/seccomp + SIGKILL
+  no-leak), AC 4 (install-split consumers — issue never identified), and AC 6
+  (UI/Agent/API parity) are unimplemented; PackLane has no production consumer
+  (LIBRARY disposition, wiring tracked by #2831/#2823). These are feature-scope gaps,
+  not repairable defects in what shipped.
 
 ## What might work next
-1. Owner action (one grant merge on develop, per the two-merge rule — exactly as three
-   prior retros prescribed): vulture → the 8 stable keys in
-   packages/maistro-core/src/maistro/factory/pack_lanes.py::unused; execution-lifecycles →
-   maistro.factory.pack_lanes::PackLaneState (PROJECTION rationale already drafted in the
-   branch ledger, 42c388d9f2); reachability → maistro.factory.pack_lanes disposition
-   (clears both provenance gates). Then re-merge develop into this branch and re-run the
-   four gates with CI-exact arguments — the branch ledgers are complete, so they should go
-   green immediately.
-2. Land #2831's composition-root wiring (makes the module reachable, which additionally
-   retires the reachability provenance gates without grants and gives the vulture
-   identities real production consumers — the durable fix if owners prefer it over grants).
-3. Substantive AC work per the tail comment: landlock/seccomp Blast Door integration tests
-   at the lane level, end-to-end first-party pack run with the egress ratchet, UI/Agent/API
-   parity harness; then the install-split consumer migration (AC 4).
+1. Owner action (unchanged from rounds 3/4, still the only path to green CI): one grant
+   merge on develop — vulture (8 pack_lanes identities), execution-lifecycles
+   (PackLaneState, PROJECTION rationale already drafted), reachability
+   (factory-pack-lane-contract disposition) — then re-merge develop into this branch
+   and re-run the four gates with CI-exact arguments.
+2. Owner scope decision on the remaining ACs: either land #2831 composition-root wiring
+   first (makes pack_lanes reachable, retires the reachability gates durably) or accept
+   the LIBRARY contract and split AC 1/2/6 work into follow-on issues; identify the
+   "install split issue" (AC 4) — unresolved since the first attempt.
