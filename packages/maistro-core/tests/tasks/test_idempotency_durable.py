@@ -858,6 +858,7 @@ async def test_the_postgres_tier_reconciles_on_a_real_server(pg_pool) -> None:
         await conn.execute("DELETE FROM task_idempotency")
 
 
+@pytest.mark.skipif(not postgres_dsn(), reason="set MAISTRO_TEST_PG_DSN")
 async def test_postgres_resolved_takeover_returns_its_own_token_after_successor(pg_pool) -> None:
     """A successor between the UPDATE and return must not lend its owner fence."""
     store = PgTaskIdempotencyStore(pg_pool)
