@@ -582,3 +582,180 @@ def test_pattern_records_survive_a_json_round_trip_with_sorted_keys() -> None:
     document = _document()
     shuffled = json.loads(json.dumps(document))
     assert _canonical(document) == _canonical(dict(reversed(list(shuffled.items()))))
+
+
+# --- the HTTP doors (#2866): import/export under /v1/workspaces ----------------
+
+
+@pytest.fixture
+def admin() -> Any:
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app)
+    r = client.post("/v1/auth/login", json={"username": "testadmin", "password": "adminpass"})
+    assert r.status_code == 200
+    return client
+
+
+@pytest.fixture
+def viewer() -> Any:
+    """A read-only member of the admin's Workspace, with its own client."""
+    from fastapi.testclient import TestClient
+    from main import app
+
+    client = TestClient(app)
+    r = client.post("/v1/auth/login", json={"username": "testuser", "password": "testpass"})
+    assert r.status_code == 200
+    return client
+
+
+def _create_workspace(admin: Any, name: str = "Patterns WS") -> str:
+    r = admin.post("/v1/workspaces", json={"persona_template_id": "pm_fleet", "name": name})
+    assert r.status_code == 201, r.text
+    return r.json()["id"]
+
+
+def _add_member(admin: Any, workspace_id: str, user_id: str, role: str) -> None:
+    r = admin.post(
+        f"/v1/workspaces/{workspace_id}/members", json={"user_id": user_id, "role": role}
+    )
+    assert r.status_code == 200, r.text
+
+
+def test_pattern_import_route_refuses_anonymous_and_non_member_callers(
+    admin: Any, authed_client: Any
+) -> None:
+    """Fail closed like every Workspace door: 401 anonymous; a write carries
+    the API-wide workspaces.write scope (a principal without elevation is 403
+    at the middleware, before the route runs); reads answer the Workspace's
+    own 404 for a non-member (no existence oracle)."""
+    from fastapi.testclient import TestClient
+    from main import app
+
+    ws = _create_workspace(admin)
+    anon = TestClient(app)
+    body = {"pattern": _document()}
+    assert anon.post(f"/v1/workspaces/{ws}/patterns/import", json=body).status_code == 401
+    assert anon.get(f"/v1/workspaces/{ws}/patterns").status_code == 401
+    assert anon.get(f"/v1/workspaces/{ws}/patterns/whatever/export").status_code == 401
+    assert authed_client.post(f"/v1/workspaces/{ws}/patterns/import", json=body).status_code == 403
+    assert authed_client.get(f"/v1/workspaces/{ws}/patterns").status_code == 404
+    assert authed_client.get(f"/v1/workspaces/{ws}/patterns/whatever/export").status_code == 404
+
+
+def test_pattern_import_route_refuses_a_read_only_member(admin: Any, viewer: Any) -> None:
+    """A read-only member cannot import: the write carries the API-wide
+    workspaces.write scope, so a principal without its elevation is refused
+    before the route runs (the same posture routes/home.py pins for Home
+    writes)."""
+    ws = _create_workspace(admin)
+    _add_member(admin, ws, "user", "viewer")
+    r = viewer.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": _document()})
+    assert r.status_code == 403
+    assert "workspaces.write" in r.json()["detail"]
+
+
+def test_pattern_import_route_installs_and_export_round_trips_over_http(admin: Any) -> None:
+    """The full door: import over HTTP persists through the same authorities the
+    service tests pin, the receipt names where everything landed, and the
+    exported bytes are the canonical bytes the request carried — so the HTTP
+    round-trip is the byte-stable one."""
+    ws = _create_workspace(admin)
+    canonical_in = _canonical(_document())
+    r = admin.post(
+        f"/v1/workspaces/{ws}/patterns/import",
+        json={"pattern": json.loads(canonical_in)},
+    )
+    assert r.status_code == 200, r.text
+    receipt = r.json()
+    assert receipt["pattern_id"] == "test.studio"
+    assert receipt["workspace_id"] == ws
+    assert receipt["template_id"] == "test.studio.graph"
+    assert receipt["graph_hitl_gates"] == 1
+
+    # The composition landed in the one layout store, under the Workspace.
+    record_layout = home_layouts.load(CompositionScope(host="home", workspace_id=ws).durable_key())
+    assert {r.id for r in record_layout.layout.regions} >= {"studio.board", "studio.note"}
+
+    # The listing door shows exactly this Workspace's import.
+    listing = admin.get(f"/v1/workspaces/{ws}/patterns")
+    assert listing.status_code == 200
+    assert [row["record_id"] for row in listing.json()] == [receipt["record_id"]]
+
+    # Export over HTTP returns the canonical bytes verbatim — the response body
+    # is not re-serialized — and re-importing them lands on the same record.
+    exported = admin.get(f"/v1/workspaces/{ws}/patterns/{receipt['record_id']}/export")
+    assert exported.status_code == 200
+    assert exported.content == canonical_in
+    r2 = admin.post(
+        f"/v1/workspaces/{ws}/patterns/import", json={"pattern": json.loads(exported.content)}
+    )
+    assert r2.status_code == 200
+    assert r2.json()["record_id"] == receipt["record_id"]
+
+
+def test_pattern_import_route_carries_the_service_refusal_verbatim(admin: Any) -> None:
+    """BookMaker over HTTP refuses 422 with the missing package named — the
+    schema's own "rejects unknown packages" behavior, reachable by a user."""
+    ws = _create_workspace(admin)
+    raw = workspace_patterns.load_builtin_pattern("bookmaker")
+    r = admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": raw})
+    assert r.status_code == 422
+    assert "canvas.studio" in r.json()["detail"]
+
+
+def test_pattern_import_route_refuses_an_unreviewed_envelope(admin: Any) -> None:
+    """The request envelope is closed: fields outside the document contract
+    (and a pattern that is not even an object) are refused, not ignored."""
+    ws = _create_workspace(admin)
+    assert (
+        admin.post(
+            f"/v1/workspaces/{ws}/patterns/import",
+            json={"pattern": _document(), "smuggled": True},
+        ).status_code
+        == 422
+    )
+    assert (
+        admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": 7}).status_code == 422
+    )
+
+
+def test_pattern_export_route_scopes_records_to_their_workspace(
+    admin: Any, authed_client: Any
+) -> None:
+    """A record filed under another Workspace does not exist here — and an
+    unknown record gets the same answer (no cross-Workspace oracle)."""
+    ws_a = _create_workspace(admin, name="A")
+    ws_b = _create_workspace(admin, name="B")
+    r = admin.post(f"/v1/workspaces/{ws_a}/patterns/import", json={"pattern": _document()})
+    assert r.status_code == 200
+    record_id = r.json()["record_id"]
+
+    # Listing is scoped: ws_b shows nothing.
+    assert admin.get(f"/v1/workspaces/{ws_b}/patterns").json() == []
+    # Export is scoped: the same record under ws_b (and under a stranger's
+    # client) is 404, exactly like a missing record.
+    assert admin.get(f"/v1/workspaces/{ws_b}/patterns/{record_id}/export").status_code == 404
+    missing = f"{ws_a.rsplit('-', 1)[0]}-ghost"
+    assert (
+        authed_client.get(f"/v1/workspaces/{ws_a}/patterns/nothing.here@9.9.9:x/export").status_code
+        == 404
+    )
+    assert admin.get(f"/v1/workspaces/{missing}/patterns/{record_id}/export").status_code == 404
+
+
+def test_pattern_export_route_refuses_drift_with_a_conflict(admin: Any) -> None:
+    """Durable state that no longer matches the recorded import refuses 409 —
+    the route never exports a document the import would not reproduce."""
+    ws = _create_workspace(admin)
+    r = admin.post(f"/v1/workspaces/{ws}/patterns/import", json={"pattern": _document()})
+    record_id = r.json()["record_id"]
+    home_layouts.set_region_pinned_scope(
+        CompositionScope(host="home", workspace_id=ws),
+        "studio.board",
+        pinned=False,
+    )
+    exported = admin.get(f"/v1/workspaces/{ws}/patterns/{record_id}/export")
+    assert exported.status_code == 409
+    assert "studio.board" in exported.json()["detail"]

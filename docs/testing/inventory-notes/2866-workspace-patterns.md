@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/hive-conductor/backend/tests: +27
+  packages/hive-conductor/backend/tests: +34
 ---
 
 # 2866 — Workspace patterns: the versioned pattern contract and the BookMaker document
@@ -10,7 +10,7 @@ versioned pattern-document schema, validation, import and verified byte-stable
 export) with `packages/hive-conductor/backend/data/patterns/bookmaker.json`
 (the BookMaker pattern as importable data, the POC's StoryTemplate YAML
 embedded verbatim as its seed), plus
-`packages/hive-conductor/backend/tests/test_workspace_patterns.py`: 27 node
+`packages/hive-conductor/backend/tests/test_workspace_patterns.py`: 34 node
 IDs, all new, no test removed or renamed.
 
 ## What the tests pin
@@ -39,6 +39,15 @@ IDs, all new, no test removed or renamed.
   pattern region the user unpinned or removed, and a template that changed
   under a held version, refuse with `PatternStateDrift` instead of exporting
   a document the import would not reproduce.
+- **The HTTP doors (#2866)**: `POST /v1/workspaces/{id}/patterns/import`,
+  `GET …/patterns` and `GET …/patterns/{record_id}/export`
+  (`routes/patterns.py`, mounted under the already-declared `/v1/workspaces`
+  prefix, middleware resolving `workspaces.write` on the POST) — anonymous
+  401, non-member reads 404 (no existence oracle), unelevated writes 403,
+  viewer members 403, the service's typed refusals carried verbatim as 422,
+  export emitting the canonical bytes un-re-serialized (byte-stable over
+  HTTP), records scoped to their Workspace (404 otherwise), and durable drift
+  refusing 409.
 - **BookMaker**: schema-valid; five `human` gates in the issue's step order
   (Story → Style → Character → Storyboard → Pages); seed carries the POC
   YAML byte-for-byte against
@@ -49,8 +58,8 @@ IDs, all new, no test removed or renamed.
 ## Evidence
 
 `python3 scripts/check-suite-inventory.py --suite
-packages/hive-conductor/backend/tests`: collected 5576 = expected
-5549 + this note's +27. Adjacent suites re-run green at this head:
+packages/hive-conductor/backend/tests`: collected 5583 = expected
+5549 + this note's +34. Adjacent suites re-run green at this head:
 `test_module_registry.py`, `test_home_layout_service.py`,
 `test_composition_runtime.py`, `test_project_composition*.py`,
 `test_home_routes.py` (224 passed) and `packages/maistro-core/tests/graph`
