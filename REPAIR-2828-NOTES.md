@@ -158,3 +158,80 @@ Unchanged from prior rounds: AC-5 (worksurface keyboard/screen-reader
 deciding + owner walkthrough) and AC-6 (Workspace attention projection of the
 stream, no second inbox) remain the open product work; hive-conductor still
 has zero FleetComms references.
+
+## Round 4 — independent verification at assigned head d9f8fc5cb4 (2026-12-13)
+
+Verifier round for the inherited NEEDS-DEEP-REVIEW block: every earlier claim
+was re-checked against reachable behavior at this exact head; no tree edits
+beyond these notes and ATTEMPT-RETRO.md.
+
+Named merge-queue failures, re-proven with CI's exact argv:
+
+- `test` job (the one failure this round's brief names): the durable-table
+  inventory assertion. `uv run python3 scripts/check-durable-table-inventory.py`
+  -> "ok: 136 durable tables"; `uv run pytest
+  tests/test_check_durable_table_inventory.py -q` -> 37 passed. The
+  "RuntimeError: Event loop is closed" lines in the same CI log are
+  documented pre-existing teardown noise, not failures
+  (.github/workflows/quality.yml:114-116: "the same pre-existing noise
+  develop's passing runs print; they are not failures").
+- `lint-and-type-check`: `check-frontend-typed-client.py` -> exit 0, "ok: 14
+  raw fetch and 67 hand-typed declaration(s) tolerated, none new"; `uv run
+  mypy` with ci.yml's exact 10-package argv -> "Success: no issues found in
+  1215 source files".
+- `coverage` (root gates tree): same durable-table assertion as `test` -> the
+  two checks above cover it; suite inventory re-run -> 21/21 ok, 41207 unique
+  identities, 0 duplicates.
+- `SAST / Bandit`: security.yml's exact bandit argv over maistro-core src,
+  hive-conductor backend, maistro-server src -> Medium+ count 0.
+- exact-debt-ledger re-proven: ratchet-provenance OK (0 violations, 56
+  consumers), shipped-surface-truth OK, vulture CI argv 1196 findings / 1196
+  reviewed / unclassified 0, no ledger amendment; ruff check + format --check
+  clean (7966 files).
+
+Acceptance re-validation beyond the driver logs:
+
+- fleet_comms suite re-run: 90 passed. Key AC tests inspected for
+  meaningfulness, not just pass/fail: test_two_roots_over_one_durable_store
+  _get_one_decision asserts the echo carries the first decision's id and
+  outcome; test_two_real_cli_processes_decide_one_ask drives two real `python
+  -m maistro.fleet_comms --decision-store` subprocesses.
+- Independent cross-process probes (uv run python, /tmp/probe-2828*.py):
+  process #2's contradicting decision returned already-decided with the
+  original rejected outcome; its corrective_result carried the reason
+  verbatim with the retry-differently instruction; a rev-4 decision stamped
+  the rev-3 approval invalid and the rev-3 corrective says it "no longer
+  applies"; the audit trail replays with the stable decision id. Without
+  `--decision-store`, two processes still record contradicting outcomes —
+  the memory default is process-local by design.
+- Inventory notes verified honest: 2828-decision-stream-durability.md (+8)
+  and 2828-decision-stream.md (+14) carry inventory-delta front-matter and
+  explicit verification-limits sections matching reality. No test-count
+  change this round, so no new inventory note.
+- Architecture fact confirmed by grep: zero FleetComms/fleet_comms
+  references in packages/hive-conductor (exit 1). The production permission
+  path is the HITL answer route settling the Container-selected ApprovalStore
+  (routes/hitl.py:240-255, #55/#1192/#2423) — the canonical ADR-051 boundary.
+  The #1049 attention projection (services/attention.py) projects hitl_node_
+  run, failed_run, agent_message, optimizer_proposal, evolve_pack_promotion,
+  discovery_item — no decision-stream source.
+
+### Acceptance disposition after this round
+
+| Criterion | Disposition |
+| --- | --- |
+| AC-1 two surfaces, one decision | PROVEN at the library + CLI boundary (tests + cross-process probe). NOT proven for product surfaces: no production consumer composes the stream. |
+| AC-2 rejection reaches next turn | PROVEN at the batch-driver boundary (reason verbatim + retry-differently, cross-process). No Workspace/model-runner consumer exists. |
+| AC-3 revision invalidates approval | PROVEN at registry/store level, cross-process probe confirms stamping + corrective text. |
+| AC-4 every decision audits | PROVEN: durable audit table, restart/process replay with stable ids. |
+| AC-5 keyboard/screen-reader worksurface | UNVERIFIED — no worksurface composes the stream; the owner walkthrough the issue demands is a human artifact no agent lane can produce. |
+| AC-6 extends #1049, no second inbox | NOT PROVEN as Workspace integration — hive-conductor has zero FleetComms references; routes/attention.py projects services.attention; no route reads the durable store. |
+
+Verdict: NEEDS-REPAIR. The named CI failures are fixed and proven at this
+head; the remaining work is the concrete product integration the prior three
+retros already scoped: project the decision stream into the #1049 Workspace
+attention (extend, never fork, the services.attention projection and the
+ApprovalStore/HITL authority — no second inbox, no competing authority), then
+a worksurface deciding that row with keyboard/screen-reader paths, then the
+owner walkthrough. Frontend/worksurface + a11y evidence and the walkthrough
+are the human-gated pieces this lane cannot manufacture.
