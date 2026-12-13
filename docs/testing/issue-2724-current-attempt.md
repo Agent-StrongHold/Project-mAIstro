@@ -1,5 +1,82 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `87926140a9` — job `0bf6e298ea1742e9b72a090b7e84567a` (battery + all real-PG legs re-executed against a live migrated server; still no owner artifacts)
+
+**BLOCKED, not certified — AC4 remains owner-evidence-blocked; everything locally reachable is green at this SHA.** Starting HEAD exactly
+`87926140a978e53b9ab31645afbe9865c9ad91b9`, supplied base
+`f5bf1e6b1dc84d5b5bb351abf42c9e90b321fe15`; worktree was clean at start (prior
+rounds' merges already committed). No GitHub mutations performed. The job
+directory again contains **no `check-*.log` files** (only dispatch context,
+events, manifest, prompt, state), so no driver validation can be claimed; the
+driver's earlier finding (a ruff C901 on `packages/hive-conductor/backend/main.py`
+`lifespan`, from job `a4641f06`) no longer reproduces — `ruff check` passes at
+this head.
+
+Fresh commands (all Python via `uv run`):
+
+- `ruff check .` exit 0; `ruff format --check .` exit 0, 8094 files formatted.
+- CI-exact `python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60
+  --exclude '*/third_party/*'`: exit 0, 1196 reviewed identities = 1196 findings,
+  zero unclassified. No dead-code repair or ledger amendment justified.
+- `python scripts/check-external-interaction-certification.py`: exit 0,
+  **ADMISSIBLE, landed=9/9 missing=none**; default mode is report-only, which is
+  what the workflow step runs. `--gate` strict mode: exit 1 as designed while
+  `exit_ready=false, candidate_sha=null, claims={}` — nothing is claimed.
+- Real-PG legs against a live pgvector/pg18 server (persisted container from an
+  earlier round, chain migrated to revision 077 with `interaction_invites` /
+  `interaction_settlements` present), `MAISTRO_TEST_PG_DSN` set and
+  `MAISTRO_REQUIRE_PG_LEGS=1` so no promised leg may silently skip:
+  `packages/maistro-server/tests/api/test_pg_external_continuation_2724.py`
+  **2 passed** (HTTP→PG continuation across pool reconstruction, answer and
+  cancel); `packages/maistro-core/tests/interactions` **116 passed**
+  (durable invite store incl. revoked/expired/exhausted/wrong-identity parity,
+  OIDC verifier crypto, canonical settlement); `test_external_oidc_door_2724.py`
+  + `test_process_restart_2724.py` **9 passed** (shipped door with real in-process
+  OIDC issuer over loopback HTTP; process-restart reconstruction);
+  `test_pg_external_human_branch_requirements_2724.py` +
+  `test_pg_external_settlement_replicas.py` +
+  `test_interaction_invite_store_composition.py` **19 passed** (independent
+  branch progress, replica settlement); full `packages/maistro-core/tests/runs`
+  **2124 passed, 4 skipped** (skips are provider-gated, not PG — fail-loud held).
+- Migration chain: fresh unmigrated database in the same server,
+  `MAISTRO_TEST_DATABASE_URL` set, `tests/migrations/test_capability_invocation_effect_index_migration.py
+  test_goal_installed_base_upgrade.py test_legacy_principal_ownership_live.py
+  test_migration_chain.py` **31 passed** (the chain incl. 077 applies itself).
+- Server/graph surfaces: `test_interactions_gateway_2719.py` +
+  `test_parked_pause_guards_2724.py` + `test_mixed_frontier_independence.py`
+  **51 passed**; `tests/test_ci_quality_split.py` +
+  `tests/test_coverage_execution_topology.py` **139 passed**;
+  `tests/test_external_interaction_certification.py` **154 passed**;
+  `tests/test_external_interaction_production_vectors_2724.py` **34 passed,
+  1 xfailed** (the xfail is the strict-expected node, not coverage).
+- AC3 internal HITL regression: full `packages/maistro-core/tests/runs` green as
+  above plus `packages/hive-conductor/backend/tests -k "hitl or interaction"`
+  **169 passed**.
+- Gates tied to touched surfaces: `check-durable-table-inventory.py` exit 0
+  (138 tables declared); `check-suite-inventory.py` exit 0 (21 suites match the
+  recorded inventory, 41618 unique identities, zero duplicates — no test added
+  this round, no inventory-note delta required); `check-reachability.py` exit 0
+  (1624 modules, 75 unreachable); `check-radon-baseline.py` exit 0 (124=124);
+  `check-promotion-surface.py` exit 0; `check-execution-lifecycles.py` exit 0
+  (19/19 classified).
+
+Independent adversarial-vector audit (lane-executed, AST name-token match over
+the non-xfail test index): every REQUIRED_COVERAGE vector for AC1
+(no_account_required, independent_branch_progress, restart, replay, race,
+revoked_link, forwarded_link), AC2 (cross_tenant, weak_factor, payload_change,
+wrong_identity, scanner_get, malicious_input, cancellation) and AC3
+(internal_hitl_regression) has at least one existing non-xfail test node that
+names it. AC4's `uat_evidence` has **no** node — consistent with the honest
+ledger: deployed-provider UAT evidence cannot be produced by a lane that may
+not push and has no deployed Entra/Google test bed.
+
+Acceptance assessment: AC1, AC2, AC3 have freshly executed real-PG and
+shipped-composition evidence at this exact SHA. AC4 and the DOD closure claim
+remain **UNVERIFIED**: no green hosted CI at this candidate (the lane may not
+push; PR #2751 is the owner's vehicle) and no deployed email → Entra AND Google
+UAT. Owner must supply both; until then the ledger stays `exit_ready=false`
+and the gate passes by claiming nothing.
+
 ## Bounded repair — job `49c7df5692c94551bb142d1599ce943e`
 
 **BLOCKED, not certified.** Frozen assignment: #2724, starting HEAD
