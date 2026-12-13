@@ -9,7 +9,8 @@
 - Voice/CSP suite: 66 passed; driver inventory log matches 5590 backend tests.
 - Vulture: 1196 reviewed / 1196 findings, unclassified 0; no ledger amendment warranted.
 - Provenance (56 consumers), shipped-surface, security inventory, enumeration and typed-client gates pass; prior scanner findings not reproduced.
-- Driver ruff check and format logs pass; no product-code change or new tests needed for an unreproduced vulture failure.
+- Merge cc7a7edee0 completes supplied develop sync. Post-merge ruff check/format pass; vulture and provenance pass against c20534687245; HTTP-client/shipped-surface regression tests: 49 passed; git diff --check clean.
+- No product-code change, new tests, or inventory delta for an unreproduced vulture failure; this round authored only ATTEMPT-RETRO.md and REPAIR-2810.md.
 
 ## What didn't
 - Initial git status reported "You have unmerged paths." Only the shared retrospective conflicted in the preserved develop merge.
