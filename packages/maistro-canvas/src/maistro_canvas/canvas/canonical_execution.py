@@ -637,12 +637,20 @@ class CanvasCanonicalExecution:
             )
         return await self._project_stage_result(run_id, stage, captured[0])
 
-    async def cancel(self, run_id: str) -> None:
-        """Cancel live physical work and terminalize observed logical work."""
+    async def cancel(self, run_id: str) -> RunStatus:
+        """Cancel live physical work and terminalize observed logical work.
+
+        Returns the Run's terminal status after the call: ``CANCELLED`` when
+        this cancel won (or an earlier cancel had already committed), or the
+        already-committed terminal status of a different winner — a terminal
+        failure that landed while this cancel was in flight — so the caller
+        can project the receipt onto the winner instead of relabelling it
+        cancelled over committed canonical truth (#2820).
+        """
 
         run = await self._require_run(run_id)
         if run.status in TERMINAL_RUN_STATUSES:
-            return
+            return run.status
         for node_run in await self._runs.list_node_runs(run_id):
             attempts = await self._runs.list_attempts(node_run.node_run_id)
             active = next(
@@ -672,8 +680,10 @@ class CanvasCanonicalExecution:
         refreshed = await self._require_run(run_id)
         if refreshed.status not in TERMINAL_RUN_STATUSES:
             await self._runs.transition_run(run_id, RunStatus.CANCELLED)
+            return RunStatus.CANCELLED
+        return refreshed.status
 
-    async def fail(self, run_id: str, error: str) -> None:
+    async def fail(self, run_id: str, error: str) -> RunStatus:
         """Terminalize a job whose Canvas retry budget is exhausted.
 
         A worker can disappear while its canonical Attempt is still RUNNING. On
@@ -682,19 +692,26 @@ class CanvasCanonicalExecution:
         The Canvas retry policy then changes the current NodeRun from parked to
         FAILED before terminalizing the Run, making "no more retry" canonical at
         both logical levels.
+
+        Returns the Run's terminal status after the call: ``FAILED`` when this
+        failure reconciliation won, or the already-committed terminal status
+        of a different winner — a cancel or completion that landed while the
+        receipt lagged — so the caller projects the receipt onto that winner
+        rather than fabricating a failure over it (#2820).
         """
 
         run = await self._require_run(run_id)
         if run.status in TERMINAL_RUN_STATUSES:
-            return
+            return run.status
         await self._abandon_active_attempts(run_id, error)
         run = await self._require_run(run_id)
         if run.status in TERMINAL_RUN_STATUSES:
-            return
+            return run.status
         if run.status is not RunStatus.RUNNING:
             await self._resume_for_execution(run_id)
         await self._terminalize_observed_nodes(run_id, RunStatus.FAILED, error=error)
-        await self._runs.transition_run(run_id, RunStatus.FAILED, error=error)
+        failed = await self._runs.transition_run(run_id, RunStatus.FAILED, error=error)
+        return failed.status
 
     async def _project_stage_result(self, run_id: str, stage: str, result: T) -> T:
         """Apply Canvas-only completion policy after physical evidence is durable.

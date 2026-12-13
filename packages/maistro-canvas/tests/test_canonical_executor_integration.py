@@ -462,6 +462,64 @@ async def test_cancel_adopts_a_late_failed_canonical_run_instead_of_relabeling()
     assert cancelled.status != JobStatus.CANCELLED
 
 
+async def test_cancel_adopts_a_failure_that_committed_mid_cancel_instead_of_relabeling() -> None:
+    """#2820's opposite interleaving: the reaper's canonical failure commits
+    while a user cancel is already in flight — after ``cancel_job``'s
+    up-front projection found a still-live Run, before its own receipt
+    write. The committed FAILED Run is the winner; the receipt must adopt
+    it through the projection rather than relabelling itself CANCELLED over
+    it. Only the interleaving is doubled here: the injected reconciliation
+    and the cancel are the adapter's real ``fail``/``cancel`` writers.
+    """
+    projects = InMemoryProjectScopeStore()
+    root = await projects.create_root("workspace-1")
+    runs = InMemoryRunStore(project_store=projects)
+    canonical = CanvasCanonicalExecution(
+        runs,
+        workspace_id="workspace-1",
+        project_id=root.project_id,
+    )
+    store = _CanvasStore()
+    executor = CanvasExecutor(
+        store=store,  # type: ignore[arg-type]
+        image_client=_ImageClient(),  # type: ignore[arg-type]
+        model_registry=_Registry(),
+        warden=_Warden(),
+        canonical_execution=canonical,
+    )
+    job = await executor.start_job(
+        org_id=_CanvasStore.ORG,
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action=JobAction.GENERATE,
+        actor_principal_id=_TEST_ACTOR,
+    )
+    run_id = canonical_run_id(job.params)
+    assert run_id is not None
+
+    # The reaper's terminal failure lands exactly inside cancel_job's
+    # window: its up-front projection has already read a still-live Run and
+    # answered None; the canonical Run terminalizes FAILED before the
+    # cancel call (and the receipt write) that follows it.
+    original_cancel = canonical.cancel
+
+    async def reaper_failure_wins_mid_cancel(target_run_id: str) -> RunStatus:
+        await canonical.fail(target_run_id, LEASE_EXPIRED_MESSAGE)
+        return await original_cancel(target_run_id)
+
+    canonical.cancel = reaper_failure_wins_mid_cancel  # type: ignore[method-assign]
+
+    cancelled = await executor.cancel_job(job.id, org_id=_CanvasStore.ORG)
+
+    assert cancelled.status is JobStatus.FAILED, "the receipt must follow the committed winner"
+    assert cancelled.error_message == LEASE_EXPIRED_MESSAGE
+    assert cancelled.completed_at is not None
+    final_run = await runs.get_run(run_id)
+    assert final_run is not None
+    assert final_run.status is RunStatus.FAILED
+    assert final_run.error == LEASE_EXPIRED_MESSAGE
+
+
 async def test_cancel_job_without_run_correlation_still_cancels() -> None:
     """The compatibility path keeps its own receipt-driven disposition (#735).
 

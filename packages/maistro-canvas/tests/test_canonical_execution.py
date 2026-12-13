@@ -651,6 +651,50 @@ async def test_terminal_canvas_failure_settles_stranded_physical_attempt_first()
     assert run.error == "Generation failed: worker lease expired."
 
 
+async def test_fail_reports_a_cancel_that_committed_mid_reconciliation() -> None:
+    """A cancel that commits while ``fail()`` settles the abandoned Attempt
+    is the winner: ``fail`` answers with the committed terminal status rather
+    than overwriting it, so the caller (``fail_job_execution``) can project
+    the receipt onto the winner instead of fabricating a failure over it
+    (#2820 — the mid-reconciliation interleaving of the reaper/cancel race).
+    """
+    adapter, runs, _project_id = await _adapter()
+    run_id = await adapter.admit(
+        job_id="job-mid-fail-cancel",
+        canvas_id="canvas-1",
+        layer_id="layer-1",
+        action="generate",
+        actor_principal_id="user-1",
+    )
+    await _seed_active_attempt(runs, run_id, "canvas:job-mid-fail-cancel:generate")
+
+    original_reclaim = runs.reclaim_expired_attempt
+
+    async def cancel_wins_mid_settle(
+        attempt_id: str, *, now: datetime | None = None
+    ) -> Attempt | None:
+        # The user's cancel commits its canonical leg exactly inside fail()'s
+        # window: after the first read, during the abandoned Attempt settle.
+        # Only the interleaving is doubled — both writes are the store's real
+        # transition/reclaim writers.
+        await runs.transition_run(run_id, RunStatus.CANCELLED)
+        return await original_reclaim(attempt_id, now=now)
+
+    runs.reclaim_expired_attempt = cancel_wins_mid_settle  # type: ignore[method-assign]
+
+    winner = await adapter.fail(run_id, "Generation failed: worker lease expired.")
+
+    assert winner is RunStatus.CANCELLED, "fail must report the committed winner"
+    final_run = await runs.get_run(run_id)
+    assert final_run is not None
+    assert final_run.status is RunStatus.CANCELLED
+    node_runs = await runs.list_node_runs(run_id)
+    # The store's real run transition cascades: terminalizing the Run settled
+    # its open NodeRun too — the settle then preserved both, nothing
+    # fabricated a failure over the committed cancel.
+    assert [node_run.status for node_run in node_runs] == [RunStatus.CANCELLED]
+
+
 async def test_integrity_guards_reject_invalid_terminalization_and_missing_identity() -> None:
     adapter, runs, _project_id = await _adapter()
 
