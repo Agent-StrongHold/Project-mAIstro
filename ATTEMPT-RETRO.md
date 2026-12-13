@@ -1,32 +1,26 @@
-# Attempt retrospective — #2724 verifier/writer round at a5e192bfed (job ac31d55e5ce34)
-
 ## What I tried
-- Snapshotted state: clean tree at exact starting head `a5e192bfed` (= prior round's end head); evidence ledger already fail-closed (`exit_ready=false`, `candidate_sha=null`, `claims={}`). Preserved untouched, including pre-existing stash entries (prior-round salvage, not dropped).
-- Driver evidence: this round's job dir contains **no check-*.log** (6th consecutive round). Triaged the previously-cited driver failure (job a4641f check-1.log, ruff C901 `lifespan` at `packages/hive-conductor/backend/main.py:213`): it ran at PR-head `fc8b692a` (#2751), not this branch — re-executed `ruff check .` here, exit 0, disproven.
-- Dispatch-context scan (157 sources, 598 comments, captured 09:20:57Z): newest #2724 comments end 08:46:51Z, all lane progress/retro posts; **no owner certification artifacts** (no hosted CI at a candidate SHA, no deployed whole-path UAT).
-- Focused battery at `a5e192bfed`: `uv sync --locked --all-extras` clean; ruff check + format --check exit 0 (8070 files); CI-exact vulture exit 0 (1196=1196, unclassified 0, no amendment); default certification invocation exit 0 (CI's actual quality.yml path); preflight `--require-admissible` exit 0 ADMISSIBLE 9/9; strict `--gate` exit 1 (fail-closed, `certified=False`); pack 188 passed + 1 xfailed; vectors under `--runxfail` 34 passed + 1 failed = exactly the documented strict xfail; suite inventory exit 0 (21 suites).
-- NEW evidence the prior round lacked: **real-PG legs re-executed after the develop sync** — fresh isolated DB, `alembic upgrade head` through `077 (head)`, `MAISTRO_REQUIRE_PG_LEGS=1`: `test_pg_external_continuation_2724.py` + `test_pg_invite_store.py` **19 passed, 0 skipped**; `test_process_restart_2724.py` + `test_pg_external_settlement_replicas.py` **13 passed, 0 skipped** (SIGKILL restart, fresh-process settlement, replay refusal, cross-replica race).
-- Wrote docs/testing/issue-2724-validation-a5e192bfede4.md and this retro; committed locally. No tests added/removed (no inventory delta), no ledger/grant edits, no GitHub mutations, no production changes.
+- Frozen scope: issue #2724 only; HEAD bc868b65c29e92eaf4280b0c1c32b46b4e08b0df, base c2053468724546f43a5488556ae0bb4ea11d3267; supplied job 0a22d7cb61934ef8afcd9b1849ec9395 dispatch only. No remote enumeration, pushes or GitHub mutations.
+- Ran git log --oneline -20, git diff --stat, git status --short: clean starting tree; preserved prior implementation. Earlier rounds stopped at owner-side certification, not demonstrated dead code. Smallest honest deliverable is this fresh validation/handoff, not another speculative repair.
+- Read repository instructions, accepted ADR-081226-69ee and ADR-083026-6c72, proposed ADR-120826-b7f4 (not treated as accepted), canonical_settlement.py and adjacent forwarding tests. No conflicting execution model introduced: canonical store remains authority.
+- Read exact issue ACs and new primary-issue comments in dispatch-context.json: additions since 09:20Z are prior-lane start/block/retro records, not deployed whole-path UAT. Read certification ledger and prior validation report; did not assume historical green claims prove this candidate.
+- Changed only ATTEMPT-RETRO.md. No tests added/removed; no inventory delta needed. No ledger/grant edits.
 
 ## What worked
-- All instruments reproduced their expected results at the post-develop-sync head — the #2836/#2841 develop sync introduced no regression into the certification surface, now also proven for the real-PG legs, not just the lint/preflight pack.
-- Evidence-first triage: re-running the actual failing driver command at this head disproved the C901 finding instead of inventing a cosmetic refactor.
-- Fail-closed semantics verified both directions: `--gate` refuses certification (exit 1) while the strict xfail under `--runxfail` keeps failing, so nothing can be cited as coverage it does not state.
+- Fresh uv run ruff check . and uv run ruff format --check .: passed, 8071 files formatted.
+- Required CI-exact uv run python scripts/check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*': passed, 1196 reviewed identities = 1196 findings; unclassified 0. No unbanked identity to repair or amend despite permission for this round.
+- uv run python scripts/check-external-interaction-certification.py --require-admissible: exit 0, ADMISSIBLE 9/9; --gate: exit 1, certified=False. Logs /tmp/2724-preflight-0a22.log and /tmp/2724-gate-0a22.log. Preflight explicitly disclaims deployed-system, real-PG and live-provider certification.
+- uv run pytest packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py packages/maistro-core/tests/interactions/test_oidc_principal_verifier.py packages/maistro-server/tests/api/test_interaction_invite_store_composition.py -x -q: 45 passed.
+- uv run pytest tests/test_external_interaction_certification.py tests/test_external_interaction_production_vectors_2724.py packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py -x -q: 273 passed, 1 xfailed. AC1/AC2 local vectors exercised; AC3 canonical internal HITL settlement regression freshly green (85 tests). Tests do not substitute for deployed whole-path evidence.
+- uv run python scripts/check-suite-inventory.py: 21 suites match, no duplicate evidence. git diff --check: passed.
 
 ## What didn't
-- AC4 (hosted CI at a candidate SHA + deployed whole-path positive/negative UAT: delivered email → Entra/Google → scoped UI → policy-required exact-effect signing → canonical continuation, adversarial refusals) remains UNVERIFIED — no owner artifacts in the 09:20Z dispatch context; not producible in-lane (no push permitted, no deployed provider test bed).
+- No check-*.log exists in the supplied job directory; driver execution claims cannot be verified here.
+- Strict certification reports "certified=False" and exits 1. docs/testing/issue-2724-certification-evidence.json:5-6 retains "exit_ready": false and "candidate_sha": null; claims remain empty. This is expected refusal, not an implementation failure to bypass.
+- AC1/AC2 deployed lifecycle and real-PG behavior at this candidate remain UNVERIFIED in this round; prior PG results are historical evidence only. Reference-store reconstruction remains the documented strict xfail, not durable-restart certification.
+- AC4 exact local tested SHA is recorded above, but hosted CI plus deployed email -> Entra/Google -> scoped UI -> policy-required exact-effect signing -> canonical continuation positive/negative UAT remain UNVERIFIED. No such owner artifacts were supplied; this lane cannot push or manufacture deployed-provider evidence.
+- DOD merged/certified production whole-path is UNVERIFIED. No production defect demonstrated by the executed checks; no cosmetic repair or passing-ledger amendment made.
 
 ## What might work next
-- Release owner supplies hosted CI and deployed whole-path UAT at an exact candidate SHA; only then populate docs/testing/issue-2724-certification-evidence.json (exit_ready/candidate_sha/claims) and require `--gate` exit 0 plus a fresh required-PG battery at that candidate.
-- Do not repeat local batteries or scans absent new owner artifacts or an actual failing command; do not weaken certification, reclassify loopback/provider-test coverage as deployment, or amend the passing vulture ledger (1196=1196). After any future develop merge, re-diff `quality/` row counts against origin/develop (vulture multiset) before trusting the tree; note both DSN vars take plain asyncpg `postgresql://` form (`MAISTRO_TEST_PG_DSN`, `MAISTRO_TEST_DATABASE_URL`) and alembic needs `DATABASE_URL`.
-- Checked=1 issue; done=0 certified; skipped=0; errors=0 unexpected; next=owner certification artifacts. Verdict BLOCKED; local commits are handoff only, not integration approval.
-
-## Historical appendix — prior L2724 repair round (afa7e248c7, writer job fc78fe25245f, full text at commit a5e192bfed)
-- Diagnosed and completed an inherited interrupted develop-sync merge (MERGE_HEAD=c205346872 #2836; resolved retro-only conflict, committed afa7e248c7); quality/ ledger drift vs develop proven zero.
-- Disproved the inherited driver C901 finding (ran at PR-head fc8b692a, not this branch); focused battery green at afa7e248c7 (ruff/format, CI-exact vulture 1196=1196, preflight ADMISSIBLE 9/9, gate fail-closed exit 1, 188+1x pack, 21-suite inventory); AC4 owner-side BLOCKED.
-
-## Historical appendix — prior L2724 verifier round (c77d7912db, full text at commit 1268b80c63)
-- Docs-only delta from battery head a0cdb783af proven; focused battery green at c77d7912db; AC4 owner-side BLOCKED.
-
-## Historical appendix — retro from origin/develop c205346872 (#2824 salvage + develop-sync round, writer job d08f4b77bbc7, full text at commit c205346872)
-- Salvaged a mid-merge develop sync (d1564fe1e2); exact-debt-ledger re-proven with CI argv at 5bb8cea87f; criteria 2–4 of #2824 remain blocked on a vulture grant that must land on develop first (two-merge rule) and on a governed one-shot completion seam.
+- Release owner supplies hosted CI and deployed whole-path positive/negative UAT for both providers at an exact candidate SHA, then record genuine claims and require --gate exit 0 plus a fresh required-PG battery at that candidate.
+- Stop re-dispatching the unchanged lane without owner artifacts or an actual failing command; local repeats cannot create deployed certification. Preserve fail-closed semantics and do not reclassify loopback tests as deployment.
+- Checked=1; done=0 certified; skipped=0; errors=0 unexpected; next=owner certification artifacts. BLOCKED; this local commit is handoff only, never integration approval.
