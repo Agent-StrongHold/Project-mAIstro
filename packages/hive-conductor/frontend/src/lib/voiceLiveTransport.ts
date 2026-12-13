@@ -156,6 +156,7 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   private replyAudioAllowed = false;
   private _playedSeconds = 0;
   private closed = false;
+  private muted = false;
 
   constructor(
     private readonly endpoint: string,
@@ -265,6 +266,7 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
   }
 
   async startCapture(): Promise<void> {
+    if (this.closed) return;
     // getUserMedia lives on `navigator.mediaDevices`, which exists only in a
     // secure context (https, or a localhost origin). An insecure deployment
     // origin must read as an explicit "cannot capture" — not as a TypeError
@@ -274,9 +276,17 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
         "this page was served over an insecure origin, so the microphone cannot be opened",
       );
     }
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: { echoCancellation: true, noiseSuppression: true },
     });
+    // End can win the permission prompt. Never attach a late microphone to
+    // a closed transport: close() could not release tracks it did not own yet.
+    if (this.closed) {
+      for (const track of stream.getAudioTracks()) track.stop();
+      return;
+    }
+    this.stream = stream;
+    this.setMuted(this.muted);
     const ctx = new AudioContext({ sampleRate: REALTIME_SAMPLE_RATE });
     this.captureCtx = ctx;
     const workletUrl = URL.createObjectURL(
@@ -287,9 +297,12 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
     } finally {
       URL.revokeObjectURL(workletUrl);
     }
+    // End may also win asynchronous module loading. Its close() has already
+    // released this context and stream; do not recreate audio resources.
+    if (this.closed) return;
     this.worklet = new AudioWorkletNode(ctx, "voice-live-capture");
     this.worklet.port.onmessage = (evt: MessageEvent<Float32Array>) => {
-      if (this.closed || this.ws?.readyState !== WebSocket.OPEN) return;
+      if (this.closed || this.muted || this.ws?.readyState !== WebSocket.OPEN) return;
       const resampled = downsampleTo(evt.data, ctx.sampleRate, REALTIME_SAMPLE_RATE);
       const audio = float32ToPcm16Base64(resampled);
       this.ws.send(JSON.stringify({ type: "input_audio_buffer.append", audio }));
@@ -300,6 +313,9 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
     this.playbackCtx = new AudioContext({ sampleRate: REALTIME_SAMPLE_RATE });
   }
   setMuted(muted: boolean): void {
+    // Disabled tracks produce silence, but queued worklet messages can still
+    // contain pre-mute samples. Gate the sender as well as the physical track.
+    this.muted = muted;
     for (const track of this.stream?.getAudioTracks() ?? []) {
       track.enabled = !muted;
     }
