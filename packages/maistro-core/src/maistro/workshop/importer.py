@@ -79,12 +79,12 @@ class WorkspaceTemplateImporter:
                 if not await self._governs(widget_id):
                     missing.add(widget_id)
         for region in template.layout_defaults.regions:
-            if not await self._governs(region.widget_id):
+            if not await self._governs(region.widget_id, host="home"):
                 missing.add(region.widget_id)
         return missing
 
-    async def _governs(self, widget_id: str) -> bool:
-        resolution = await self._registry.resolve(widget_id)
+    async def _governs(self, widget_id: str, *, host: str | None = None) -> bool:
+        resolution = await self._registry.resolve(widget_id, host=host)
         return resolution.available
 
 

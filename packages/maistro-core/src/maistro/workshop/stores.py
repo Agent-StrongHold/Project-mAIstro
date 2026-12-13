@@ -50,7 +50,8 @@ class InMemoryWorkspaceTemplateStore:
             versions = [v for (tid, v) in self._templates if tid == template_id]
             if not versions:
                 return None
-            return self._templates[(template_id, max(versions))]
+            latest = max(versions, key=version_sort_key)
+            return self._templates[(template_id, latest)]
 
     async def list_templates(self) -> list[WorkspaceTemplate]:
         async with self._lock:
@@ -81,7 +82,10 @@ class InMemoryWorkspaceLayoutStore:
 
     async def load_layout(self, scope: CompositionScope) -> CompositionRecord | None:
         async with self._lock:
-            return self._records.get(scope.key)
+            record = self._records.get(scope.key)
+            if record is None:
+                return None
+            return record.model_copy(deep=True)
 
     async def save_layout(
         self,
@@ -97,7 +101,7 @@ class InMemoryWorkspaceLayoutStore:
             record = CompositionRecord(
                 revision=revision,
                 updated_at=datetime.now(UTC),
-                layout=layout,
+                layout=layout.model_copy(deep=True),
             )
             self._records[scope.key] = record
             read_back = self._records.get(scope.key)
@@ -106,7 +110,7 @@ class InMemoryWorkspaceLayoutStore:
                     f"composition save for {scope.key} did not land: the stored row does "
                     "not match what was written"
                 )
-            return read_back
+            return read_back.model_copy(deep=True)
 
 
 __all__ = [

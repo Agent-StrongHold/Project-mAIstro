@@ -285,14 +285,22 @@ class SqliteWorkspaceLayoutStore:
         expected_revision: int | None = None,
     ) -> CompositionRecord:
         async with self._write_lock:
-            cursor = await self._conn.execute(
-                "SELECT schema_version, revision, updated_at, document "
-                "FROM workshop_compositions WHERE scope_key = ?",
-                (scope.key,),
-            )
-            row = await cursor.fetchone()
-            current = _composition_row(row)
-            check_revision(current.revision if current is not None else 0, expected_revision)
+            # One BEGIN IMMEDIATE transaction per the module contract: take
+            # SQLite's write lock before reading the revision so concurrent
+            # connections cannot both read revision N and write N+1.
+            await self._conn.execute("BEGIN IMMEDIATE")
+            try:
+                cursor = await self._conn.execute(
+                    "SELECT schema_version, revision, updated_at, document "
+                    "FROM workshop_compositions WHERE scope_key = ?",
+                    (scope.key,),
+                )
+                row = await cursor.fetchone()
+                current = _composition_row(row)
+                check_revision(current.revision if current is not None else 0, expected_revision)
+            except BaseException:
+                await self._conn.rollback()
+                raise
             revision = (current.revision if current is not None else 0) + 1
             now = datetime.now(UTC)
             document = json.dumps(layout.model_dump(), sort_keys=True, separators=(",", ":"))

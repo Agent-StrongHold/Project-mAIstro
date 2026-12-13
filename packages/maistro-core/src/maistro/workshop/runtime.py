@@ -74,6 +74,12 @@ class WorkshopCompositionRuntime:
         expected_revision: int | None = None,
     ) -> CompositionRecord:
         current = await self.load_composition(scope)
+        if expected_revision is None:
+            # Bind the write to the revision we composed from: a user save that
+            # lands between the load and this write (including during registry
+            # validation) bumps the revision and conflicts instead of having
+            # the Agent's adaptive save overwrite the user's pinned set.
+            expected_revision = current.revision
         pinned_ids = {r.id for r in current.layout.regions if r.pinned}
         overlapping = sorted(pinned_ids.intersection(r.id for r in regions))
         if overlapping:

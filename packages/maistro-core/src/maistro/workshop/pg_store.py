@@ -272,6 +272,11 @@ class PgWorkspaceLayoutStore:
         expected_revision: int | None = None,
     ) -> CompositionRecord:
         async with self._pool.acquire() as connection, connection.transaction():
+            # Serialize writers per scope: the revision read-check-write below is
+            # only atomic if no two transactions interleave. A row lock
+            # (SELECT .. FOR UPDATE) cannot cover the initially-absent-row case,
+            # so use a transaction-scoped advisory lock keyed on the scope.
+            await connection.execute("SELECT pg_advisory_xact_lock(hashtext($1))", scope.key)
             row = await connection.fetchrow(
                 "SELECT schema_version, revision, updated_at, document "
                 "FROM workshop_compositions WHERE scope_key = $1",
