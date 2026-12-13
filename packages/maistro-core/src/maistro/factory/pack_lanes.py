@@ -381,7 +381,13 @@ class PackLane:
         )
 
         # Spawn the sandbox with the Blast Door profile.
-        self._sandbox_instance = await self._spawn_sandbox()
+        try:
+            self._sandbox_instance = await self._spawn_sandbox()
+        except Exception as exc:
+            # Admission never reached RUNNING. Cancel directly from CREATED.
+            self._state = RunStatus.CANCELLED
+            await self._settle_child_run(self._state, f"sandbox admission failed: {exc}")
+            raise
 
         return self._build_receipt("admitted")
 
@@ -397,6 +403,9 @@ class PackLane:
         """
         if self._child_run is None:
             raise PackLaneError("lane not admitted; call admit() first")
+
+        if self._sandbox_instance is None:
+            raise PackLaneSandboxError("lane has no active sandbox")
 
         reason = "pack execution completed"
         try:

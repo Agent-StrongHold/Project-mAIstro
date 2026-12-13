@@ -1,8 +1,10 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +49
+  packages/maistro-core/tests: +50
 ---
 # auto-2826-2826-pack-driven-lanes-a-child-run-d821
+
+Admission repair (+1): sandbox spawn failure settles the child and prevents runner dispatch.
 
 The delta is the new `packages/maistro-core/tests/factory/test_pack_lanes.py`
 suite for issue #2826 (pack-driven lanes): 44 tests, no tests removed

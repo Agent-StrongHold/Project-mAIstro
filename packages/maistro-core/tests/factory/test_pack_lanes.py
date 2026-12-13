@@ -639,6 +639,23 @@ class TestPackLaneAdmission:
         # the child Run is admitted against its parent
         assert lane.child_run.parent_run_id == "run-parent"
 
+    async def test_failed_sandbox_admission_settles_child_and_prevents_execution(self, monkeypatch):
+        lane, store, backend, runner = _make_lane()
+
+        async def refuse(*, config):
+            raise RuntimeError("isolation unavailable")
+
+        monkeypatch.setattr(backend, "spawn", refuse)
+        with pytest.raises(RuntimeError, match="isolation unavailable"):
+            await lane.admit()
+        with pytest.raises(PackLaneError, match="sandbox"):
+            await lane.execute()
+        child = store.runs[lane.child_run.run_id]
+        assert child.status is RunStatus.CANCELLED
+        assert store.transitions == [(child.run_id, RunStatus.CANCELLED)]
+        assert "isolation unavailable" in child.error
+        assert runner.requests == []
+
     async def test_admit_spawns_sandbox_once(self):
         lane, _, backend, _ = _make_lane()
         await lane.admit()

@@ -1,23 +1,19 @@
 ## What I tried
-- Processed only issue #2826 at assigned HEAD 38fc3a7de0eebc4368e8d89d54b7ace55397a7df; initial tree clean.
-- Read dispatch issue body, all five driver logs, lane implementation, adjacent tests, ADR-062, ADR-093 and ADR-081226-a66b.
-- Wrote REVALIDATION-2826.md with all six acceptance criteria and exact source evidence.
-- Ran factory pytest, vulture, model-egress, lifecycle, convergence, reachability dispositions, lint/format and local integration-scope classifier/resolver.
-- No production, test, workflow, inventory or ledger changes: no demonstrated scanner defect justified them.
+- Reproduced execution after sandbox spawn refusal in `packages/maistro-core/tests/factory/test_pack_lanes.py`. The regression calls `execute()` after catching the admission exception.
+- In `packages/maistro-core/src/maistro/factory/pack_lanes.py`, cancel the created Run on spawn refusal and refuse dispatch without an active sandbox. CREATED → CANCELLED is a direct canonical transition; the child never ran.
+- Updated the branch's existing `docs/testing/inventory-notes/auto-2826-2826-pack-driven-lanes-a-child-run-d821.md`.
+
 ## What worked
-- Factory suite: 100 passed; lint/format clean.
-- Vulture: 1196 reviewed identities -> 1196 findings, no unbanked identity.
-- Lifecycle: 19/19; convergence: 1618 modules classified; dispositions: 75 accounted for.
-- Supplied logs independently inspected: 49 lane tests passed; core inventory 20911 matches.
-- Integration classifier resolves required specialized checks without remote mutations.
+- `uv run pytest packages/maistro-core/tests/factory -x -q`: 101 passed; the regression now asserts the stored reason, sole transition, and zero runner requests.
+- `uv run ruff check .` and `uv run ruff format --check .` passed. Scoped suite inventory matched 20912.
+- CI-argument vulture scan: 1196 reviewed identities → 1196 findings, zero unclassified. No ledger edit justified.
+- `node --test tests/ci/integration-scope.test.cjs`: 14 passed; this tests the checker, not the hosted head-SHA evidence.
+
 ## What didn't
-- Production acceptance remains unproven: source search finds only factory export, no production PackLane constructor.
-- pack_lanes.py:626-643 request has no sandbox binding; usage at 643-656 is post-return, not streaming enforcement.
-- Model-egress reports "9 reachable escape(s) awaiting #56 migration"; gate success proves no expansion, not zero raw HTTP.
-- Reported remote status is "integration-scope: in_progress"; local classification cannot prove remote completion.
-- No fresh validation command failed; remaining symptoms are product integration/evidence gaps, not ledger mismatches.
+- Before repair: `Failed: DID NOT RAISE PackLaneError`; the runner reported `termination_reason='pack execution completed'` despite spawn refusal.
+- `rg -n 'PackLane\(' packages -g '!**/tests/**'` returned no matches. This repair does not provide a production runner or bind successful tool/model execution to a sandbox.
+- The dispatch reports `integration-scope: in_progress`, not a failed specialized check. No successful hosted result or owner walkthrough supplied.
+
 ## What might work next
-- Obtain a concrete install-split consumer list and canonical Run/Attempt composition-root ownership decision.
-- Bind actual execution to selected sandbox under ADR-093 mode floors; do not introduce a new scheduler.
-- Add streaming Invocation-accounted ceiling enforcement with truthful partial-usage receipts.
-- Demonstrate real-repository first-party pack execution, Linux denial/SIGKILL cleanup, durable replay and UI/Agent/API parity, with inventory notes and owner walkthrough.
+- Wire the governed child Attempt runner at the builders execution root to the selected sandbox backend, reusing the existing execution authority and ADR-093 mode floors.
+- Prove streamed Invocation usage and SIGKILL recovery with a real pack/repo fixture, then run it through each named consumer and UI/Agent/API entry point.
