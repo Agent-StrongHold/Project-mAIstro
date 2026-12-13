@@ -368,6 +368,7 @@ src = [
     "packages/maistro-server/src",
     "packages/maistro-turing/src",
     "packages/maistro-canvas/src",
+    "packages/maistro-catalog/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-registry/src",
     "packages/maistro-evolve/src",
@@ -461,6 +462,7 @@ pythonpath = [
     "packages/maistro-server/src",
     "packages/maistro-turing/src",
     "packages/maistro-canvas/src",
+    "packages/maistro-catalog/src",
     "packages/maistro-design/src",
     "packages/maistro-bootstrap/src",
     "packages/maistro-rsi/src",
@@ -603,6 +605,7 @@ maistro-core = { workspace = true }
 maistro-registry = { workspace = true }
 maistro-design = { workspace = true }
 maistro-canvas = { workspace = true }
+maistro-catalog = { workspace = true }
 # Not root dependencies, but uv requires every workspace member that any member
 # depends on to have a source entry (maistro-rsi -> maistro-evolve is the live
 # case). Listing all of them keeps the table complete rather than one edit away

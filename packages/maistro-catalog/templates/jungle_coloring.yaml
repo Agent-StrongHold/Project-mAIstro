@@ -1,0 +1,93 @@
+slug: jungle-coloring-adventure
+display_title: "Jungle Coloring Adventure"
+title_pattern: "{child_name}'s Jungle Coloring Adventure"
+age_range: [3, 10]
+page_count: 32
+illustration_style: line_art
+compatible_products:
+  - coloring_standard
+  - coloring_premium
+
+required_variables:
+  - id: child_name
+    label: "Child's first name"
+    type: text
+    required: true
+    validation:
+      max_length: 20
+      pattern: "^[A-Za-z]+$"
+  - id: child_age
+    label: "Child's age"
+    type: number
+    required: true
+    validation:
+      min: 3
+      max: 10
+
+optional_variables:
+  - id: favorite_animal
+    label: "Favorite jungle animal"
+    type: select
+    required: false
+    placeholder: "e.g. Tiger"
+    validation:
+      options:
+        - Tiger
+        - Elephant
+        - Monkey
+        - Parrot
+        - Snake
+        - Crocodile
+  - id: include_name_on_pages
+    label: "Include child's name on coloring pages"
+    type: boolean
+    required: false
+    validation:
+      type: boolean
+
+wizard_steps:
+  - id: child_info
+    title: "About the Artist"
+    description: "Tell us about the young artist"
+    fields:
+      - child_name
+      - child_age
+  - id: preferences
+    title: "Preferences"
+    description: "Customize the coloring book"
+    fields:
+      - favorite_animal
+      - include_name_on_pages
+  - id: preview_confirm
+    title: "Preview & Confirm"
+    description: "Review your coloring book details"
+    fields: []
+
+description: >
+  A personalized coloring book adventure through the jungle! Your child explores
+  the rainforest with their favorite animal guide. Each page features detailed
+  line art illustrations of jungle scenes, animals, and plants to color.
+  Perfect for ages 3-10. Available in standard (32 pages) or premium (150 pages)
+  coil-bound formats.
+
+themes:
+  - jungle
+  - animals
+  - adventure
+  - coloring
+  - nature
+
+etsy_tags:
+  - personalized coloring book
+  - custom kids coloring book
+  - jungle animals
+  - personalized gift for kids
+  - coloring book for children
+  - custom activity book
+
+preview_image_url: ""
+sample_product_url: ""
+max_characters: 1
+version: 1
+parent_template_id: null
+is_active: true

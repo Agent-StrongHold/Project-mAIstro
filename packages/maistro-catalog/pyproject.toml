@@ -1,0 +1,31 @@
+[project]
+name = "maistro-catalog"
+version = "0.9.0"
+description = "Product catalog protocols — ProductTemplate and ProductFormat for reusable patterns"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = [
+    "maistro-core>=0.9.0",
+    "pydantic>=2.7.0,<3",
+    "pydantic-settings>=2.7,<3",
+    "pyyaml>=6.0.1,<7",
+    "structlog>=24.4,<27",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=9.0.3,<10",
+    "pytest-asyncio>=0.25,<2",
+    "pytest-cov>=6.0,<8",
+    "ruff>=0.9,<1",
+    "mypy>=1.14,<3",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/maistro_catalog"]

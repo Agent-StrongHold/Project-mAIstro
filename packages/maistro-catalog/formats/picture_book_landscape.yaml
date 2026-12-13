@@ -1,0 +1,22 @@
+id: picture_book_landscape
+name: Picture Book (Landscape)
+description: 32-page full-color picture book, 9x7 inches landscape
+pod_package_id: "0900X0700.FC.PRE.PB.080CW444.MXX"
+retail_price_usd: 24.99
+page_count: 32
+trim_width_in: 9.0
+trim_height_in: 7.0
+bleed_in: 0.125
+safety_margin_in: 0.5
+gutter_margin_in: 0.125
+binding: Perfect
+paper: 80# Coated White
+color_mode: Full Color
+print_quality: Premium
+cover_finish: Matte
+min_pages: 32
+max_pages: 800
+base_price_usd: 2.07
+per_page_price_usd: 0.2065
+weight_oz: 7.0
+is_active: true
