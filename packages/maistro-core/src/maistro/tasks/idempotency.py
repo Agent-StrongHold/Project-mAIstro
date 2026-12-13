@@ -1162,6 +1162,7 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
         # SET keeps the announced generation's window and request while the
         # window stands (#1845); past it, the arriving stamps apply.
         now_us = _to_us(now)
+        token = uuid.uuid4().hex
         async with self._write_lock:
             cursor = await self._conn.execute(
                 """
@@ -1177,7 +1178,7 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
                   AND completed_at = 0 AND lease_expires_at <= ?
                 """,
                 (
-                    uuid.uuid4().hex,
+                    token,
                     now_us,
                     fingerprint,
                     now_us,
@@ -1196,9 +1197,7 @@ class SqliteTaskIdempotencyStore(_ClaimFlow):
             await self._conn.commit()
             if not changed:
                 return None
-            record = await self._read(scope_key)
-            assert record is not None  # the UPDATE just rewrote this row
-            return Claimed(record.claim_token)
+            return Claimed(token)
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
         return await self._read(scope_key)
@@ -1454,6 +1453,7 @@ class PgTaskIdempotencyStore(_ClaimFlow):
         # SET keeps the announced generation's window and request while the
         # window stands (#1845); past it, the arriving stamps apply.
         now_us = _to_us(now)
+        token = uuid.uuid4().hex
         conn: asyncpg.Connection
         async with self._pool.acquire() as conn:
             tag: str = await conn.execute(  # nosec B608 — literal SQL, bound params
@@ -1470,7 +1470,7 @@ class PgTaskIdempotencyStore(_ClaimFlow):
                   AND completed_at = 0 AND lease_expires_at <= $9
                 """,
                 scope_key,
-                uuid.uuid4().hex,
+                token,
                 fingerprint,
                 request,
                 now_us,
@@ -1481,10 +1481,7 @@ class PgTaskIdempotencyStore(_ClaimFlow):
             )
         if tag.rsplit(" ", 1)[-1] != "1":
             return None
-        record = await self._read(scope_key)
-        if record is None:  # pragma: no cover - the UPDATE just rewrote this row
-            return None
-        return Claimed(record.claim_token)
+        return Claimed(token)
 
     async def get(self, scope_key: str) -> AdmissionRecord | None:
         return await self._read(scope_key)

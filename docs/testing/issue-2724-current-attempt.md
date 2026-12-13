@@ -1,5 +1,64 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Bounded repair — job `49c7df5692c94551bb142d1599ce943e`
+
+**BLOCKED, not certified.** Frozen assignment: #2724, starting HEAD
+`6edc5d25be3a105c0ccd09f4beb4cd6ed1397145`, supplied base
+`78980f73d2a63f2bd4b21f215347b9d85516c19e`. Inherited an in-progress merge
+of exactly that base, with only `ATTEMPT-RETRO.md` conflicted. Preserved
+initial diff outside the worktree at `../incoming-2724-49c7.patch`; retained
+all staged incoming #2826 changes unchanged and resolved the retrospective.
+Validation below ran on this merged working tree, **not** the clean starting
+commit; the merge commit records that tree. No remote operations performed.
+
+Fresh commands (all Python via `uv run`, timeout 1200 seconds):
+
+- `ruff check .` and `ruff format --check .`: exit 0, 8090 formatted files.
+- CI-exact `python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed
+  identities = 1196 findings, zero unclassified. No dead-code repair or ledger
+  amendment justified by actual findings.
+- `python scripts/check-external-interaction-certification.py --gate`:
+  **exit 1**, `admissible=True, certified=False`, prerequisite surfaces 9/9.
+  Ledger remains `exit_ready=false`, `candidate_sha=null`, `claims={}`.
+- `pytest tests/test_external_interaction_certification.py
+  tests/test_external_interaction_production_vectors_2724.py
+  packages/maistro-core/tests/interactions/test_external_canonical_settlement_2724.py
+  packages/maistro-core/tests/graph/durable_runs/test_hitl_settlement.py -x -q`:
+  **279 passed, 1 xfailed**. These reference-store/vector checks do not prove
+  deployed delivery, real-PG lifecycle, or exact-effect signing.
+- `pytest packages/hive-conductor/backend/tests -k hitl -x -q`:
+  **90 passed**, 5459 deselected (AC3 local regression).
+- Merge smoke: `pytest packages/maistro-core/tests/factory/test_pack_lanes.py
+  packages/maistro-core/tests/tasks/test_idempotency_durable.py -x -q`:
+  **80 passed, 2 skipped**; skipped PG legs are not acceptance evidence.
+- `python scripts/check-suite-inventory.py`: exit 0, 21 suites, 41560 unique
+  identities, zero duplicates. No tests added this round; existing incoming
+  inventory notes preserved unchanged.
+- `python scripts/check-execution-lifecycles.py`: exit 0, 19/19 classified.
+  `python scripts/check-reachability.py`: exit 0, 1624 modules, 75 unreachable.
+
+Acceptance assessment: AC1/AC2 have freshly passing local vectors and canonical
+forwarding tests, but **real-PG legs and deployed Entra/Google/provider UI/signing
+lifecycle are UNVERIFIED this round**. AC3 passes locally as above. AC4/DOD are
+**UNVERIFIED**: frozen dispatch contains 83 candidate checks (25 success,
+1 skipped, 54 queued, 3 in progress), not a completed green hosted run. Job
+directory contains no `check-*.log`; no driver validation can be claimed.
+Preflight surface availability must not be substituted for deployed UAT.
+
+Authority review: startup composes `ExternalCanonicalSettlement` at
+`packages/maistro-server/src/maistro_server/main.py:133,863`, using the existing
+Container store; its `continue_settlement` delegates to `settle_interaction`
+(`packages/maistro-core/src/maistro/interactions/canonical_settlement.py:120`).
+Accepted ADR-083026-6c72 keeps deadline/cancel authority canonical; proposed
+ADR-120826-b7f4 does not override it. No execution or authorization path changed.
+
+Next: release owner supplies exact-candidate completed hosted CI and deployed
+email → Entra **and** Google → scoped UI → policy-required exact-effect signing
+→ canonical continuation positive/negative UAT. Then rerun required real-PG
+legs and strict certification with truthful claims. Checked=1, done=1 bounded
+assessment, skipped=0 issues, errors=0 unexpected validation failures.
+
 ## Verifier/writer round at `67ede9e3fb83` — job `3e06a992eecf480ab5ff8ba89fed5d54` (battery + full real-PG legs re-executed; no owner artifacts)
 
 **BLOCKED owner-side, unchanged.** Frozen scope: #2724 only; exact starting head
