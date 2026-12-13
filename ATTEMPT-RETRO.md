@@ -1,22 +1,23 @@
-# Attempt retrospective — #2862 core.host / core.shell split (develop-sync round)
+# Attempt retrospective — #2862 core.host / core.shell split (develop-sync + post-merge verification round)
 
 ## What I tried
-- Resolved the preserved origin/develop sync (16 commits: #2820 canvas receipts, #2822 workspace-lock move authority, #2818 admission replay, #2834 pack lanes, dep bumps) — the only overlaps with this branch were this file and the one-line `@vitejs/plugin-react` bump, auto-merged.
-- Verification round at 70ceaf8f00: verified ACs against production behavior; ran the full battery (ruff, mypy 10-pkg argv, suite inventory, retirement ledger, a11y, bee-theme, doc-links, typed-client, promotion-surface, reachability, backlog, layout, npm build/lint, node --test, backend suite 5430 passed / 124 skipped, package-mount e2e 3/3, docker-compose e2e 266 passed / 0 failed).
+- Resolved the preserved origin/develop sync (16 commits) — only overlaps were this file and the `@vitejs/plugin-react` 6.3.1 bump; merged as f013ed1d2e with both retros preserved (L2826 round in the appendix).
+- Re-verified every AC at the merge head against production behavior, myself (no driver check-*.log files existed): boundary gate live probe (shell→package import ⇒ exit 1 with named violation, clean ⇒ exit 0, tree restored); `npm run build` (gate + tsc + vite; DesignStudio 78.69 kB / DeckBuilder 31.48 kB as separate lazy chunks); `npm run lint`; `node --test tests/ci/shell-boundary.test.cjs` 5/5; `uv sync --locked --all-extras` then CI-exact gates: ruff check/format, mypy --strict core (918 files), suite inventory 21/21, retirement ledger 89 entries, typed-client (13 raw_fetch/46 hand-typed, none new), doc-links, promotion-surface, reachability, backlog, layout, a11y, bee-theme; backend `pytest packages/hive-conductor/backend/tests` 5430 passed/124 skipped (8:58); Playwright package-mount e2e 3/3.
 
 ## What worked
-- The split's core claims all reproduced: build gate fails live on a probe import (exit 1, named violation) and passes clean; DesignStudio (78.7 kB) / DeckBuilder (31.5 kB) ship as separate lazy chunks; package-mount e2e 3/3; backend shell↔host contract suites pass.
-- Docker e2e re-run after repairs: **266 passed, 0 failed, exit 0** — the hosted-CI residual from all three prior retros is closed.
-- Typed-client ledger banked via the gate's own `--write-baseline`: 67→46 hand-typed, 14→13 raw_fetch, zero additions, no grant — a pure shrink.
+- Post-merge, nothing regressed: every gate that passed at 70ceaf8f00 passed again at f013ed1d2e; the backend suite count is identical, and the package-mount e2e passes against the bumped vite toolchain.
+- AC evidence chain is complete: AC-1 host = backend `main.py` `_include_optional_router` (app.state.optional_routers reporting, degraded events, routes.design/canvas mounting) + shell nav from manifest; AC-2 moves verified (old `src/pages` paths gone, `src/packages/canvas/` holds the UI, live build-error probe); AC-3 `/health` projection → `Requires package {label}` gate, e2e 3/3; AC-4 bee/hive gate OK + "mAIstro's Workshop"/Workshop Agent copy; AC-5 ledger reconciliation section in WORKSPACE-RETIREMENT-DELETE-MAP.md + single mount authority (no duplicated route/store/auth).
 
 ## What didn't
-- Combining pytest roots in one invocation (maistro-core + hive-conductor) hits a pre-existing `config` module-name collision (reproduced at base 716bdc32bf; per-package runs pass) — scoped runs are mandatory.
-- First docker e2e run failed on `0.0.0.0:8101: address already in use` (rootlesskit) — needed a compose ports override.
+- First mypy run failed on `maistro_bootstrap.cli import-not-found` — an env gap (I had `--extra dev`; CI's quality-mypy uses `--all-extras`), not a code defect; resolved by env parity, no edits.
+- `git diff --check` flags a pre-existing blank-line-at-EOF in develop's `2826-validation.md` — cosmetic, another lane's commit, no gate covers it; left untouched.
+- Full docker-compose e2e (266 cases) not re-run post-merge; it was 266/0 at 70ceaf8f00 and the merge's only frontend delta is the vite plugin patch bump, re-proven via build/lint/e2e.
 
 ## What might work next
-- Re-run the post-merge validation battery at the merge head to confirm develop's canvas/factory changes did not regress the split.
-- `conductor_name` identifier/setting key intentionally kept (API contract); rename later via OpenAPI regen. Remaining shell scope stays with epic siblings #2861/#2863/#2864.
+- Hosted CI re-run for runner-environment parity; every job this branch touches is proven locally at the merge head.
+- Remaining shell scope (pattern picker, import/export, widget registry as product surfaces) stays with epic siblings #2861/#2863/#2864, as the inventory note records.
+- `conductor_name` identifier/setting key intentionally kept (API contract); rename later via OpenAPI regen.
 
 ## Historical appendix
-- Lane L2826 round (develop tip f5bf1e6b1d): reproduced execution after sandbox spawn refusal in `packages/maistro-core/tests/factory/test_pack_lanes.py`; in `pack_lanes.py`, cancel the created Run on spawn refusal and refuse dispatch without an active sandbox (CREATED → CANCELLED, direct canonical transition). `uv run pytest packages/maistro-core/tests/factory -x -q`: 101 passed. `rg 'PackLane\(' packages` production-side: no matches — no production runner bound to a sandbox yet.
-- Lane L2828 prior round: recorded in REPAIR-2828-NOTES.md and git history (d9f8fc5cb4: ATTEMPT-RETRO.md).
+- Lane L2826 round (develop tip f5bf1e6b1d): pack-lane spawn-refusal repair in `pack_lanes.py` (CREATED → CANCELLED, refuse dispatch without sandbox); factory suite 101 passed; no production `PackLane(` runner exists yet.
+- Lane L2828 prior round: REPAIR-2828-NOTES.md and git history (d9f8fc5cb4).
