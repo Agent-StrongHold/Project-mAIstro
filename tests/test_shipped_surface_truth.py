@@ -207,6 +207,65 @@ def test_request_abort_timeout_with_unrelated_progress_copy_is_not_flagged(tmp_p
     assert discover_frontend_surfaces(tmp_path, ["frontend"]) == []
 
 
+def test_rearm_backoff_timer_with_dynamic_delay_is_not_a_simulation(
+    tmp_path: Path,
+) -> None:
+    """The #359 resilient-poll re-arm is not a client-timer success animation.
+
+    The RSI.tsx backoff re-arm (`setTimeout(() => void run(false),
+    backoffDelayMs())`) polls real backend state every tick, and the status
+    words near it come from JSX that renders the backend's own run status.
+    The detector used to misattribute those words to the timer: with a
+    non-numeric delay the lazy DOTALL body never found its numeric-delay
+    lookahead at the timer's own argument list, so it swallowed hundreds of
+    unrelated later lines until a distant `, 500)` completed the match.
+    Bounding the capture to the callback's own statement is what lets the
+    matrix resolve this surface instead of carrying an unresolved
+    production row for a truthful poll loop (#465).
+    """
+    _write(
+        tmp_path / "frontend/RSI.tsx",
+        """
+const backoffDelayMs = () => intervalMs * 2 ** failures;
+finally {
+  inFlight = false;
+  timer = window.setTimeout(() => void run(false), backoffDelayMs());
+}
+const started = await startRsiRun();
+{r.status === "running" && <Badge />}
+setTimeout(() => void run(false), 0);
+""",
+    )
+    assert discover_frontend_surfaces(tmp_path, ["frontend"]) == []
+
+
+def test_timer_with_dynamic_delay_and_success_callback_is_still_flagged(
+    tmp_path: Path,
+) -> None:
+    """Accepting a computed delay must not accept a hidden animation.
+
+    A success-status callback is a client-side simulation whatever computes
+    the delay; the previous numeric-literal-only delay lookahead would have
+    flagged this shape only by accident (by swallowing later lines).
+    """
+    _write(
+        tmp_path / "frontend/Page.tsx",
+        'setTimeout(() => setStatus("completed"), backoffDelayMs());\n',
+    )
+    surfaces = discover_frontend_surfaces(tmp_path, ["frontend"])
+    assert [s.signal for s in surfaces] == ["timer-status-simulation"]
+
+
+def test_timer_callback_with_status_argument_is_still_flagged(tmp_path: Path) -> None:
+    """A status word in the callback's own arguments is the callback's doing."""
+    _write(
+        tmp_path / "frontend/Page.tsx",
+        'setTimeout(() => setStatus(kind, "done"), 500);\n',
+    )
+    surfaces = discover_frontend_surfaces(tmp_path, ["frontend"])
+    assert [s.signal for s in surfaces] == ["timer-status-simulation"]
+
+
 def test_discovers_literal_mutating_frontend_api_call(tmp_path: Path) -> None:
     _write(
         tmp_path / "frontend/Page.tsx",
