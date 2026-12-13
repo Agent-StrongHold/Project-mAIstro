@@ -1,26 +1,24 @@
-# Attempt retro — lane L2828, independent verification round at head d9f8fc5cb4 (PR #2835)
+# ATTEMPT-RETRO — issue #2866 (pattern schema + BookMaker as importable data)
 
 ## What I tried
-- Read the full issue (#2828), dispatch context, driver check logs (check-0..4: uv sync, ruff, fleet_comms 45-subset, inventory — all pass), and the inherited NEEDS-DEEP-REVIEW block from job 4be90db99e.
-- Re-proved every named merge-queue failure at this exact head with CI's exact argv: `check-durable-table-inventory.py` -> "ok: 136 durable tables" + `tests/test_check_durable_table_inventory.py` 37 passed (the `test` job failure); `check-frontend-typed-client.py` exit 0 "none new" + mypy 10-package argv "Success: no issues found in 1215 source files" (lint-and-type-check); bandit security.yml argv Medium+ 0 (SAST); suite inventory 21/21 ok / 41207 unique; ruff check + format --check clean; provenance/shipped-surface/vulture 1196/1196 all exit 0, no ledger amendment.
-- Ran the fleet_comms suite (90 passed), inspected the AC-mapped tests for meaning (cross-root store echo, two real CLI subprocesses, restart replay, invalidation stamping, audit).
-- Ran independent cross-process acceptance probes (`python -m maistro.fleet_comms --decision-store`): second process's contradicting decision returns already-decided with the first outcome; corrective_result carries the reason verbatim + retry-differently; a rev-4 decision stamps the rev-3 approval invalid and the rev-3 corrective says it no longer applies; audit replays with a stable decision id. Without the store, two processes still contradict (memory default process-local by design).
-- Verified inventory notes (2828-decision-stream.md +14, 2828-decision-stream-durability.md +8) are honest with verification-limits sections; no test changes this round so no new note.
-- Confirmed the architecture facts: zero FleetComms references in packages/hive-conductor (grep exit 1); production permission path is the HITL answer route settling the Container-selected ApprovalStore (routes/hitl.py:240); #1049 services/attention.py projects hitl/failed-run/message/optimizer/pack-promotion/discovery sources only.
-- Recorded round-4 evidence in REPAIR-2828-NOTES.md; no code edits.
+- Read the issue from dispatch-context.json (#2866; deps #2861/#2863/#2864/#2865 open, design ref #2859 draft-unmerged) and surveyed the composition stack: `services/module_registry.py` (#2552), `home_layouts.py` (#1048/#2554), `composition_modules.py`, `maistro.graph` (Node/GraphTemplate/node_types), POC YAML at `packages/maistro-canvas/frontend/server/templates/dragons_new_friend.yaml`.
+- Implemented `packages/hive-conductor/backend/services/workspace_patterns.py`: versioned pattern schema (extra="forbid"), registry-backed validation (unknown packages / incompatible host versions / unknown widgets), import through module_registry → home_layouts.save_composition → canonical GraphTemplate, provenance+seed in a service-owned JsonStore (`workspace_patterns`), verified byte-stable export with drift refusal.
+- Added `data/patterns/bookmaker.json` (5-step approval graph, Story→Style→Character→Storyboard→Pages, 5 human gates; POC YAML embedded verbatim as seed) and `tests/test_workspace_patterns.py` (27 tests) + inventory note with `inventory-delta: packages/hive-conductor/backend/tests: +27`.
+- Ran: ruff check/format (clean), mypy CI-exact (1215 files, clean), full backend suite (5451 passed/125 skipped), suite inventory (21 suites ok), durable-table inventory (136 ok), vulture/radon/reachability/workspace-retirement ratchets with `RATCHET_BASE_REV=716bdc32bf...` (all unchanged/OK), compliance/execution-lifecycles/permission-matrix/api-route-contracts/cross-package-imports (OK). Committed as 310ffee06c.
 
 ## What worked
-- Every named CI failure from the last merge-queue evaluation is fixed at this head and reproducibly green: the durable-table retention entries (136), the bandit-clean SELECT literals, and the develop-merge cure for the typed-client ratchet.
-- The "Event loop is closed" errors in the CI test log are documented pre-existing teardown noise, not failures (.github/workflows/quality.yml:114-116) — the only real assertion failure was the durable-table test, now passing.
-- The AC-1..AC-4 tests are meaningful, and the durable store behaves as claimed at real process boundaries, confirmed by probes independent of the test suite.
+- Reusing each existing authority as-is: tests prove import writes only through `home_layouts.save_composition` and `GraphTemplateStore.put`; byte-stability is verified (`test_export_reproduces_the_imported_document_byte_for_byte` asserts equality both directions).
+- The kind bridge (`composition_modules.DEFAULT_MODULE_BY_KIND`) resolved the two-identity-table problem (module_registry ids `core.*` vs hosted ids `design-surface`) without touching either table.
+- BookMaker import refusing `UnknownPackage` against the real registry is both honest and exactly the AC's "schema rejects unknown packages" exercised for real.
 
 ## What didn't
-- AC-5 and AC-6 remain unproven product work: no worksurface composes the stream (owner walkthrough is a human artifact the issue demands), and hive-conductor has zero FleetComms references — routes/attention.py still projects services.attention and no route reads the durable decision store. Three consecutive retros agree; not closable by CI repair from this lane.
+- First `HomeRegion` construction with dotted module ids failed validation (`module 'core.design' is not a module id`): the layout store's `_MODULE_ID` regex forbids dots while the registry allows them; production bypasses this via `model_copy`. Switched to deriving the hosted identity per kind instead of bypassing validators.
+- `GraphTemplate.metadata` is content-hashed: my initial `pattern@version` stamp made identical re-imports bump the version; removed the stamp so re-registration is idempotent.
+- `check-suite-inventory.py` initially failed on `extensions/*` + `maistro-ext-harness` — a fresh-venv artifact; `uv sync --locked --extra dev` fixed collection (matches the M3-E doc's note).
+- AC-4 (shell CSS tokens/geometry from #2859, visual regression) is unreachable: #2859 is an unmerged draft PR and the frontend shell work is outside this lane. Not attempted.
 
 ## What might work next
-- AC-6: project the decision stream into the #1049 Workspace attention — extend services/attention.py's projection (a decision-stream source_kind backed by the same durable rows) and/or extend the ApprovalStore/HITL authority with revision/reason metadata per the prior retro's sanctioned direction; never fork the authority. Prove two product surfaces (chat HITL route + one worksurface route) deciding one row.
-- AC-5: add the worksurface with keyboard/screen-reader deciding paths (existing hive frontend a11y suite patterns), then obtain the owner walkthrough the issue requires.
-- Re-run hosted CI on PR #2835 at this lineage: the previously failed checks (test, lint-and-type-check, coverage, SAST) should pass; docker-build/e2e integration-scope jobs remain locally unproven.
-
-## Historical appendix
-Rounds 1-3 (durable stream + corrective delivery; develop syncs; CI-gate repair) are recorded in REPAIR-2828-NOTES.md and the prior retro preserved in git history (d9f8fc5cb4: ATTEMPT-RETRO.md), including the memory-store counterexample reproduction and the CI argv evidence at 5d6d09c33e/634cb6fd52.
+- Add the import/export routes (e.g. `POST /v1/workspaces/{id}/patterns/import`) once route-baseline ledgers are grantable; the service layer is ready.
+- When #2863/#2864/#2865 register `catalog.books`/`commerce.fulfillment`/`canvas.studio` with representations named in `bookmaker.json` (product_form, wizard_step, catalog_picker, order_table, fulfillment_status, storyboard, composite_viewport, layer_panel, refine_panel — ids chosen from those issues' own widget lists), BookMaker import should succeed end-to-end; widen `REGION_KINDS` if those widgets need new kinds.
+- Move the seed's durable home from the import record into #2863's ProductTemplate store when it exists.
+- Hosted CI on a PR of this branch should pass test/lint/mypy/inventory/SAST; docker/e2e jobs unproven locally.
