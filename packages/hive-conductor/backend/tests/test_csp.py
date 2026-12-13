@@ -296,3 +296,43 @@ class TestThePolicyMatchesWhatTheFrontEndLoads:
         monkeypatch.setattr(get_settings(), "voice_live_provider_endpoint", None, raising=False)
         assert _live_voice_connect_origins() == ()
         assert conductor_policy().sources_for("connect-src") == ("'self'",)
+
+    def test_an_endpoint_with_an_explicit_port_widens_to_that_origin(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The port is part of the origin `connect-src` must admit; an
+        endpoint that names one must not silently widen to the bare host."""
+        from config import get_settings
+        from middleware.security_headers import _live_voice_connect_origins
+
+        monkeypatch.setattr(
+            get_settings(),
+            "voice_live_provider_endpoint",
+            "wss://rtc.example.com:4949/v1/realtime",
+            raising=False,
+        )
+        assert _live_voice_connect_origins() == ("https://rtc.example.com:4949",)
+
+    def test_an_endpoint_that_is_not_a_stream_origin_admits_nothing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A misconfigured endpoint (no scheme this mode speaks, or no host)
+        must widen `connect-src` by nothing — fail closed, like every other
+        derivation in this middleware."""
+        from config import get_settings
+        from middleware.security_headers import _live_voice_connect_origins
+
+        monkeypatch.setattr(
+            get_settings(),
+            "voice_live_provider_endpoint",
+            "ftp://rtc.example.com/v1/realtime",
+            raising=False,
+        )
+        assert _live_voice_connect_origins() == ()
+        monkeypatch.setattr(
+            get_settings(),
+            "voice_live_provider_endpoint",
+            "wss://",
+            raising=False,
+        )
+        assert _live_voice_connect_origins() == ()

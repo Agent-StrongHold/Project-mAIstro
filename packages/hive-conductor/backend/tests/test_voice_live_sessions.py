@@ -645,6 +645,33 @@ class TestAC2Telemetry:
         assert report["duplicate_actions"] == 1
         assert report["user_corrections"] == 1
 
+    def test_the_active_count_is_this_caller_s_not_the_deployments(
+        self, authed_client: Any, bob: Any, registered: FakeNativeProvider
+    ) -> None:
+        """`active` counts only this caller's latched sessions (#2810).
+
+        The report is per-user evidence; a deployment-wide `len(_LIVE)` would
+        leak how many other users are holding live sessions into every
+        caller's telemetry read-back.
+        """
+        ws = _workspace_for("user")
+        chat = _chat_session(authed_client, ws)
+        live_id = _start(authed_client, workspace_id=ws, chat_session_id=chat).json()[
+            "live_session_id"
+        ]
+        bob_ws = _workspace_for(BOB_ID)
+        bob_chat = _chat_session(bob, bob_ws)
+        _start(bob, workspace_id=bob_ws, chat_session_id=bob_chat)
+
+        mine = authed_client.get(REPORT).json()
+        theirs = bob.get(REPORT).json()
+        assert mine["active"] == 1
+        assert theirs["active"] == 1
+        # Ending my session moves only my count, not the other user's.
+        assert authed_client.delete(_session_path(live_id)).status_code == 204
+        assert authed_client.get(REPORT).json()["active"] == 0
+        assert bob.get(REPORT).json()["active"] == 1
+
 
 class TestTheShippedAdapterSpeaksNativeDuplex:
     def test_openai_realtime_adapter_mints_an_ephemeral_credential(

@@ -1834,6 +1834,36 @@
       "effect_owner": "chat seam LLM port (conversation_only)"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/voice_live.py",
+      "method": "POST",
+      "route": "/sessions",
+      "handler": "start_session",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "mints one latched live session and its scoped, expiring credentials after affirmative consent and chat-ownership checks (#2810, ADR-121226-9f2e)",
+      "effect_owner": "services/voice_live.py start_live_session (session registry + provider ephemeral credential)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/voice_live.py",
+      "method": "POST",
+      "route": "/sessions/{live_session_id}/events",
+      "handler": "post_event",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "records one control-plane telemetry event and folds the control-plate state for the caller's own session; terminal kinds release it",
+      "effect_owner": "services/voice_live.py apply_event (bounded per-session event ledger)"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/voice_live.py",
+      "method": "DELETE",
+      "route": "/sessions/{live_session_id}",
+      "handler": "end_session",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "releases tracks, playback, transport and the provider credential for the caller's own session; idempotent on already-ended rows",
+      "effect_owner": "services/voice_live.py end_live_session (session release)"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/widgets.py",
       "method": "POST",
       "route": "/screenshot",
@@ -3214,6 +3244,36 @@
       "production_enabled": true,
       "reason": "Attention Accept/Reject CTA posts to the canonical optimizer proposal doors (#1049 MERGE)",
       "effect_owner": "routes/optimizer.py accept_proposal / reject_proposal"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/voiceLive.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/voice/live/sessions",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "latches the hands-free voice mode through the real backend route (startVoiceLiveSession helper used by VoiceLiveControls.tsx, #2810)",
+      "effect_owner": "routes/voice_live.py start_session (services/voice_live.py start_live_session)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/voiceLive.ts",
+      "signal": "mutating-api-call",
+      "method": "POST",
+      "route": "/v1/voice/live/sessions/${encodeURIComponent(liveSessionId)}/events",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "reports control-plane telemetry (listening/muted/interrupted/turn lifecycle) for the caller's own latched session (postVoiceLiveEvent helper, #2810)",
+      "effect_owner": "routes/voice_live.py post_event (services/voice_live.py apply_event)"
+    },
+    {
+      "source": "packages/hive-conductor/frontend/src/lib/voiceLive.ts",
+      "signal": "mutating-api-call",
+      "method": "DELETE",
+      "route": "/v1/voice/live/sessions/${encodeURIComponent(liveSessionId)}",
+      "disposition": "canonical",
+      "production_enabled": true,
+      "reason": "End releases tracks, playback, transport and the provider credential through the real backend route (endVoiceLiveSession helper, #2810)",
+      "effect_owner": "routes/voice_live.py end_session (services/voice_live.py end_live_session)"
     },
     {
       "source": "packages/hive-conductor/frontend/src/lib/interactions.ts",

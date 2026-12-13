@@ -235,9 +235,12 @@ export class OpenAICompatibleRealtimeTransport implements VoiceLiveTransport, Us
         }
         break;
       case "input_audio_buffer.speech_started":
-        // Barge-in: stop playback locally, cancel the in-flight reply.
-        this.replyAudioAllowed = false;
-        this.stopPlayback();
+        // Barge-in: stop playback locally AND cancel the in-flight provider
+        // reply — the documented contract above and in ADR-121226-9f2e
+        // ("barge-in only stops playback and cancels the provider reply").
+        // Without the cancel the provider keeps generating the stale reply's
+        // audio and metering it, even though nothing schedules it.
+        this.interrupt();
         this.events.onSpeechStarted?.();
         break;
       case "conversation.item.input_audio_transcription.delta":

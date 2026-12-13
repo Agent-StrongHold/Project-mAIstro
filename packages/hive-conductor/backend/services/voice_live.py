@@ -40,6 +40,9 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from maistro.http import shared_client
+from maistro.security.outbound import configure_outbound_policy
+
 
 #: Shape of one consent-sheet acknowledgment (#2810: "Offer an explicit consent
 #: sheet naming provider, audio destination, retention, optional transcript
@@ -177,7 +180,12 @@ class OpenAICompatibleRealtimeProvider:
         import httpx
 
         try:
-            async with httpx.AsyncClient(timeout=10.0) as client:
+            # The shared pool, not a private client (#155): every outbound
+            # request this process makes rides the transport the outbound
+            # policy guards, redirect hops included. The provider origin was
+            # registered at construction (`_configured_openai_realtime`), so
+            # an operator-configured endpoint is an allowance, not a bypass.
+            async with shared_client(timeout=10.0) as client:
                 resp = await client.post(
                     f"{self._base_url}/v1/realtime/sessions",
                     headers={"Authorization": f"Bearer {self._api_key}"},
@@ -344,6 +352,11 @@ def _configured_openai_realtime() -> NativeAudioProvider | None:
     )
     if not key:
         return None
+    # The provider base URL is operator-configured, so its origin must be
+    # allowed by name (the HomeAssistantIntegration precedent): a pooled
+    # client refuses any origin the policy has not signed off on, and the
+    # ephemeral-session POST would otherwise be refused at first use.
+    configure_outbound_policy(base_url)
     provider = OpenAICompatibleRealtimeProvider(
         name="openai-realtime",
         base_url=base_url,
@@ -639,7 +652,10 @@ def usage_report(user_id: str) -> dict[str, Any]:
     ]
     return {
         "sessions": len(sessions),
-        "active": len(_LIVE),
+        # This caller's latched sessions, not the deployment's (#2810): the
+        # report is per-user evidence, and a deployment-wide count would leak
+        # other users' session activity into it.
+        "active": sum(1 for s in _LIVE.values() if s.user_id == user_id),
         "completed": _count("turn_committed"),
         "failed_turns": _count("turn_failed"),
         "placements": _count("placement"),

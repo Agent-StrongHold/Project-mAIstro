@@ -1,25 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Mic, MicOff, Radio } from "lucide-react";
 import { Modal } from "./shared";
-import {
-  endVoiceLiveSession,
-  fetchVoiceLiveManifest,
-  postVoiceLiveEvent,
-  startVoiceLiveSession,
-  voiceLiveErrorDetail,
-  type VoiceLiveManifest,
-  type VoiceLiveStart,
-} from "../lib/voiceLive";
-import {
-  createVoiceLiveTransport,
-  type VoiceLiveTransport,
-  type VoiceLiveTransportEvents,
-} from "../lib/voiceLiveTransport";
+import type { VoiceLiveManifest, VoiceLiveStart } from "../lib/voiceLive";
+import { endVoiceLiveSession, fetchVoiceLiveManifest, postVoiceLiveEvent, startVoiceLiveSession, voiceLiveErrorDetail } from "../lib/voiceLive";
+import type { VoiceLiveTransport, VoiceLiveTransportEvents } from "../lib/voiceLiveTransport";
+import { createVoiceLiveTransport } from "../lib/voiceLiveTransport";
 
+// frontend-typed-client: allow the control plate's own phase machine — client-only UI state that no backend schema generates (#2810).
 type Phase = "off" | "consent" | "connecting" | "listening" | "replying" | "paused";
 
+// frontend-typed-client: allow the queued-turn record — a client-only dedupe/latency bookkeeping shape (#2810).
 type PendingTurn = { text: string; sentAt: number };
 
+// frontend-typed-client: allow the component's own prop contract — a React callback shape, not a wire type (#2810).
 type Props = {
   /** The durable chat session (#1822) every spoken turn joins. */
   chatSessionId: string;
