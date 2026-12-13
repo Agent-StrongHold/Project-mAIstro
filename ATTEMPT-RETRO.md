@@ -1,28 +1,21 @@
 ## What I tried
 
-- Extended `services/attention.py` in hive-conductor to add a new `source_kind="decision_stream"` that projects shared decision stream items into the Workspace attention view
-- Created `services/decision_stream_registry.py` service wrapper that re-exports `DecisionStreamRegistry` and `get_decision_registry` from maistro-core's fleet_comms module
-- Added `_decision_stream_items()` function that reads from the global registry and returns `_Item` objects with `attention_class="queued"` and reason showing the outcome
-- Integrated the projection into `list_attention()` function, placing it after `_pack_promotion_items()` and before `_discovery_items()`
-- Verified that both approved and rejected decisions surface correctly with proper evidence (kind, subject, revision, outcome, approved_revision)
-- Ran all 31 existing attention projection tests - all pass
-- Ran full hive-conductor test suite - 5424 passed, 125 skipped
+- Merged `origin/develop` (stated base `f5bf1e6b1d`) into the lane branch; resolved the ATTEMPT-RETRO.md conflict by preserving the lane retro (the develop-side rounds from other lanes stay in git history).
+- (In progress: owner-decision 2026-12-13 implementation — cadence actor becomes the Workspace Agent's delegated principal; stacked dependent generations with cascading approval.)
 
 ## What worked
 
-- The decision stream projection integrates cleanly with the existing attention service architecture
-- All existing tests continue to pass (31/31 attention projection tests, 5424/5424 hive-conductor tests)
-- The new `source_kind="decision_stream"` items appear with `attention_class="queued"` and reason `f"Decision {outcome}: {reason}"`
-- Evidence contains: kind, subject, revision, outcome, approved_revision
-- The global registry pattern (same as `_message_rows_provider` for messages) allows wiring from main during app startup
+- The merge was conflict-free except ATTEMPT-RETRO.md (both sides appended different lane retros).
 
 ## What didn't
 
-- Minor ruff import ordering warning (I001) - the `from __future__ import annotations` line is not the very first line of the file, which is a pre-existing style issue not related to this change
-- The `list_attention()` function requires the engine to be started for full integration testing, but the `_decision_stream_items()` function works correctly in isolation
+- Nothing yet this round.
 
 ## What might work next
 
-- Wire the `set_decision_stream_registry()` call in the hive-conductor main.py lifespan to attach the global registry from the decision stream service
-- Add workspace filtering logic to `_decision_stream_items()` to only project decisions belonging to the current workspace
-- Add decision stream items to the HITL pending route for completeness
+- Implement the #2870 owner decision: `_resolve_cadence_actor()` resolves `workspace-agent:<ws>` delegated authority; `agent-authorized` / `no agent authority` status tokens; generation stack cascade decisions; ADR-113026-8c41 amendment entry.
+
+## Historical appendix
+
+- Lane L2870 prior rounds (decision-stream projection into attention, commit fb9aed77f1) are recorded in git history.
+- The develop-side ATTEMPT-RETRO.md carried retros from other lanes (e.g. auto-2826 pack-driven lanes); those rounds live in git history at origin/develop.
