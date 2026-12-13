@@ -273,6 +273,47 @@ def test_invalidated_approval_writes_an_audit_event() -> None:
     assert "rev-42" in invalidations[0].detail
 
 
+def test_a_new_revision_decision_updates_the_shared_inbox_row() -> None:
+    """The one inbox reflects the current decision. A later decision at a new
+    revision collapses into the same (lane, kind, subject) row — one inbox —
+    and the row shows the outcome it last heard, naming that revision: a
+    rejection followed by an approval must not leave the owner reading a
+    stale rejection as the row's detail. The audit trail still carries both
+    decisions (AC-4 is untouched by the projection's dedupe)."""
+    layer = FleetComms()
+    layer.decide(
+        lane="chat",
+        kind="infra-effect",
+        subject="deploy/db-migration",
+        revision="rev-41",
+        outcome="rejected",
+        reason="too risky before the rollback plan",
+        at=f"{DAY}T09:00:00",
+    )
+    layer.decide(
+        lane="chat",
+        kind="infra-effect",
+        subject="deploy/db-migration",
+        revision="rev-42",
+        outcome="approved",
+        reason="rollback plan attached, re-reviewed",
+        at=f"{DAY}T09:30:00",
+    )
+
+    entries = layer.attention.entries()
+    # One inbox, one row: the decisions collapse into it.
+    assert len(entries) == 1
+    assert entries[0].occurrences == 2
+    # The row reflects the latest decision, naming its revision and reason.
+    assert "decision approved" in entries[0].detail
+    assert "rev-42" in entries[0].detail
+    assert "rollback plan attached, re-reviewed" in entries[0].detail
+    assert "too risky before the rollback plan" not in entries[0].detail
+    # The audit trail still carries both decisions, oldest first.
+    recorded = [e for e in layer.decision_audit() if e.event_type == DECISION_RECORDED]
+    assert [event.revision for event in recorded] == ["rev-41", "rev-42"]
+
+
 def test_rejected_outcome_values_are_validated() -> None:
     """Only decided outcomes exist on the stream; anything else is refused."""
     registry = DecisionStreamRegistry()
@@ -315,6 +356,10 @@ def test_decisions_land_on_the_shared_attention_ledger() -> None:
     assert len(entries) == 1
     assert entries[0].subject == "deploy/db-migration"
     assert entries[0].occurrences == 2
+    # And the row reflects the outcome: reading the one inbox shows the
+    # decision, not just the ask it answered.
+    assert "decision approved" in entries[0].detail
+    assert "rev-41" in entries[0].detail
 
 
 def test_rejected_ask_reflects_the_reason_on_the_shared_inbox() -> None:

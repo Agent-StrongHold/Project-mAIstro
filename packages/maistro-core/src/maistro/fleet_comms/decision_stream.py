@@ -253,13 +253,17 @@ class DecisionStreamRegistry:
         self._records[key] = record
 
         # The decision lands on the same attention ledger the asks surface on
-        # (#1049): one inbox, no second one.
+        # (#1049): one inbox, no second one. The detail names the revision so
+        # the row says which artifact revision the latest decision decided —
+        # the ledger collapses repeats by (lane, kind, subject), and the row
+        # must never show an outcome older than the decision that arrived last.
+        revision_note = f" at {revision}" if revision else ""
         self._ledger.record(
             AttentionEvent(
                 lane=lane,
                 kind=kind,
                 subject=subject,
-                detail=f"decision {outcome}: {reason}",
+                detail=f"decision {outcome}{revision_note}: {reason}",
             ),
             at=at,
         )

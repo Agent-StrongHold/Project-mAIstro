@@ -1,8 +1,8 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +12
+  packages/maistro-core/tests: +14
 ---
-# 2828 Needs-you decision stream: shared contract tests (+12)
+# 2828 Needs-you decision stream: shared contract tests (+14)
 
 <!-- Say what moved and why, not just how much. The count alone hides
      compensating changes; that is the case these notes exist for. -->
@@ -14,9 +14,21 @@ claims in its retros refer to the pre-existing suite, none of which touch the
 new module. This change adds the contract tests the issue asks for, mapped to
 the criteria they prove:
 
-- `packages/maistro-core/tests/fleet_comms/test_decision_stream.py` (+9):
-  two surfaces deciding one ask get exactly one outcome with an
-  `already_decided` echo carrying the first decision (AC-1, including the
+- `packages/maistro-core/tests/fleet_comms/test_attention.py` (+1): the ledger's
+  dedupe row speaks for its latest occurrence — a repeat inside the window that
+  arrives with a detail replaces the row's detail (an empty-detail repeat erases
+  nothing), so a row never carries news older than the ``last_at`` stamp beside
+  it. This is the ledger-side contract behind the #2828 fix below: the owner
+  digest renders ``entry.detail``, so a collapsed row showing the first
+  sighting's detail hid later decisions from every surface reading the one
+  inbox (Codex P2 against this lane: "rejecting v1 and then approving v2
+  produces one attention entry with occurrences=2 and only the original
+  rejection reason"). The dedupe identity is deliberately unchanged — still
+  one row per (lane, kind, subject), preserving the pinned one-inbox collapse
+  of an ask and its decision.
+- `packages/maistro-core/tests/fleet_comms/test_decision_stream.py` (+10): two
+  surfaces deciding one ask get exactly one outcome with an `already_decided`
+  echo carrying the first decision (AC-1, including the
   global-stream variant for surfaces that only import the module); the
   rejection reason reaches the requesting lane's next turn as a corrective
   tool result carrying the reason verbatim, and the rejection reflects on
@@ -28,9 +40,20 @@ the criteria they prove:
   (AC-3); every decision writes an audit event, invalidations are audited,
   duplicate decisions add no second record or event, and decisions land on
   the same bounded attention ledger the layer composes — one inbox, no
-  second one (AC-4, extends #1049). Only the five `contract("behavioral")`
-  markers are carried; the tests trace issue #2828 criteria, not SPEC-286
-  ACs, so no `ac` ids are claimed.
+  second one (AC-4, extends #1049). Markers: the new suite pins
+  `contract("behavioral")` at module level and the touched suites keep
+  their pre-existing module markers (`test_attention.py` behavioral;
+  `test_cli.py` / `test_public_surface.py` boundary); the tests trace
+  issue #2828 criteria, not SPEC-286 ACs, so no `ac` ids are claimed. The +10 includes this round's scenario
+  test for the shared-inbox fix: a rejection at rev-41 followed by an
+  approval at rev-42 on the same lane collapses into the one row whose
+  detail shows the approval with its revision and reason verbatim — the
+  stale rejection is gone — while the audit trail still carries both
+  decisions (AC-4). `decision_stream.record_decision` now composes the
+  decision event's detail with the revision (`decision approved at
+  rev-42: ...`), and the existing ask+decision collapse test gained an
+  assertion that the row shows the decision outcome, not just the ask it
+  answered (AC-1 "both reflect it", same-lane case).
 - `packages/maistro-core/tests/fleet_comms/test_cli.py` (+3): the three new
   batch-driver ops (`decide`, `corrective_result`, `decision_audit`) — the
   production entry point that keeps the facade reachable from real code —

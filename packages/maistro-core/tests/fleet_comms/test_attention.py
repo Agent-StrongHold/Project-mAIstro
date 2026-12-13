@@ -33,6 +33,30 @@ def test_identical_repeats_collapse_into_one_entry() -> None:
     assert ledger.entries()[0].last_at == "2026-12-02T08:00:56"
 
 
+def test_repeat_within_window_reflects_the_latest_occurrence() -> None:
+    """A repeat inside the window collapses into its row, and the row says what
+    the signal looked like at its ``last_at``: the detail follows the latest
+    occurrence, so a row never carries news older than the stamp next to it.
+    An empty-detail repeat erases nothing."""
+    ledger = AttentionLedger()
+    ledger.record(
+        AttentionEvent(lane="L", kind="overlap", subject="s", detail="first sighting"),
+        at="2026-12-02T08:00:00",
+    )
+    # A repeat with no detail must not erase what the row already says.
+    ledger.record(AttentionEvent(lane="L", kind="overlap", subject="s"), at="2026-12-02T08:01:00")
+    entry = ledger.record(
+        AttentionEvent(lane="L", kind="overlap", subject="s", detail="changed shape"),
+        at="2026-12-02T08:02:00",
+    )
+    assert entry is not None
+    assert entry.occurrences == 3
+    assert entry.detail == "changed shape"
+    assert entry.first_at == "2026-12-02T08:00:00"
+    assert entry.last_at == "2026-12-02T08:02:00"
+    assert ledger.entries()[0].detail == "changed shape"
+
+
 def test_differing_subjects_do_not_merge() -> None:
     ledger = AttentionLedger(per_lane_cap=99, total_cap=99)
     for subject in ("a", "b", "c"):
