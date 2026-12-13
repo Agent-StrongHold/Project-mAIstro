@@ -73,7 +73,6 @@ from maistro_rsi.quarantine import (
     diff_sha256,
     quarantine_scan,
 )
-from maistro_rsi.selfbranch import paths_touched_by_diff
 
 __all__ = [
     "ACTIVATION_CONTRACT_VERSION",
@@ -332,12 +331,18 @@ def _compute_retry_rate(invocations: Sequence[Invocation]) -> float | None:
 
 
 def _compute_cost_per_decision(invocations: Sequence[Invocation]) -> float | None:
-    measured_invocations = [
-        inv for inv in invocations if inv.usage is not None and inv.usage.cost_cents is not None
+    # Pair each invocation with its measured cost inside one comprehension so
+    # mypy sees the narrowed ``float`` — binding ``inv.usage.cost_cents`` in a
+    # later generator over the plain list loses the ``usage is not None``
+    # narrowing and reads as ``float | None``.
+    measured = [
+        (inv, inv.usage.cost_cents)
+        for inv in invocations
+        if inv.usage is not None and inv.usage.cost_cents is not None
     ]
-    if not measured_invocations:
+    if not measured:
         return None
-    decisions = {inv.run_id for inv in measured_invocations}
+    decisions = {inv.run_id for inv, _ in measured}
     # Keep numerator and denominator on the same measured population: runs with
     # no cost telemetry are excluded rather than counted as free. If any run in
     # the window lacks measurement, coverage is incomplete and the metric is
@@ -345,9 +350,7 @@ def _compute_cost_per_decision(invocations: Sequence[Invocation]) -> float | Non
     all_run_ids = {inv.run_id for inv in invocations}
     if decisions != all_run_ids:
         return None
-    return float(sum(inv.usage.cost_cents for inv in measured_invocations) / 100.0) / max(
-        1, len(decisions)
-    )
+    return float(sum(cents for _, cents in measured) / 100.0) / max(1, len(decisions))
 
 
 def _compute_error_rate(invocations: Sequence[Invocation]) -> float:
@@ -856,6 +859,17 @@ def produce_pack_proposal(
     invalid candidate pack fails closed at creation time. Produces a CANDIDATE
     tier value only — never merges or self-activates.
     """
+    # Imported lazily, not at module scope: ``maistro_rsi.selfbranch`` imports
+    # ``maistro.tools.git.server``, which imports fastmcp at import time, and
+    # the hive-conductor backend test environment installs only
+    # ``packages/hive-conductor/backend/requirements.txt`` (no fastmcp — see
+    # its sys.path-maistro-core contract). ``promotion_review`` reaches this
+    # module through the package ``__init__``, so a module-level import here
+    # would make every ``import maistro_rsi`` in that environment fail with
+    # ``ModuleNotFoundError: No module named 'fastmcp'`` — the same reason
+    # ``__main__`` imports ``maistro.tools.git.server`` inside its functions.
+    from maistro_rsi.selfbranch import paths_touched_by_diff
+
     if not run_id.strip():
         raise ValueError("run_id must be non-empty")
     if not telemetry_id.strip():
