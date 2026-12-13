@@ -1,26 +1,27 @@
-# Attempt retro — lane L2828, independent verification round at head d9f8fc5cb4 (PR #2835)
+# Attempt retrospective — #2862 core.host / core.shell split
 
 ## What I tried
-- Read the full issue (#2828), dispatch context, driver check logs (check-0..4: uv sync, ruff, fleet_comms 45-subset, inventory — all pass), and the inherited NEEDS-DEEP-REVIEW block from job 4be90db99e.
-- Re-proved every named merge-queue failure at this exact head with CI's exact argv: `check-durable-table-inventory.py` -> "ok: 136 durable tables" + `tests/test_check_durable_table_inventory.py` 37 passed (the `test` job failure); `check-frontend-typed-client.py` exit 0 "none new" + mypy 10-package argv "Success: no issues found in 1215 source files" (lint-and-type-check); bandit security.yml argv Medium+ 0 (SAST); suite inventory 21/21 ok / 41207 unique; ruff check + format --check clean; provenance/shipped-surface/vulture 1196/1196 all exit 0, no ledger amendment.
-- Ran the fleet_comms suite (90 passed), inspected the AC-mapped tests for meaning (cross-root store echo, two real CLI subprocesses, restart replay, invalidation stamping, audit).
-- Ran independent cross-process acceptance probes (`python -m maistro.fleet_comms --decision-store`): second process's contradicting decision returns already-decided with the first outcome; corrective_result carries the reason verbatim + retry-differently; a rev-4 decision stamps the rev-3 approval invalid and the rev-3 corrective says it no longer applies; audit replays with a stable decision id. Without the store, two processes still contradict (memory default process-local by design).
-- Verified inventory notes (2828-decision-stream.md +14, 2828-decision-stream-durability.md +8) are honest with verification-limits sections; no test changes this round so no new note.
-- Confirmed the architecture facts: zero FleetComms references in packages/hive-conductor (grep exit 1); production permission path is the HITL answer route settling the Container-selected ApprovalStore (routes/hitl.py:240); #1049 services/attention.py projects hitl/failed-run/message/optimizer/pack-promotion/discovery sources only.
-- Recorded round-4 evidence in REPAIR-2828-NOTES.md; no code edits.
+- Read issue #2862, epic #2860, #2671, M3-E-EXTRACTION-INVENTORY, WORKSPACE-CUTOVER-PLAN P0.6, retirement map + gate.
+- git mv'd DesignStudio, DeckBuilder, FixedPage editors + canvas lib (deckSanitizer, visualArtifactRenderer, designLoop, designLoopHost, deckTemplates) from shell `src/pages|lib` to `src/packages/canvas/`.
+- New: `src/packages/manifest.json`, `src/packageRegistry.ts` (typed contract + literal lazy loaders), `lib/packageMounts.ts` (projects /health optional_routers), `components/PackageMountGate` (RequiresPackage.tsx), `components/AppShellSkeleton.tsx`, `frontend/scripts/check-shell-boundary.mjs` (build gate), `tests/ci/shell-boundary.test.cjs` (node:test, wired into ci.yml), backend `test_shell_package_contract.py` (+5), frontend e2e `package-mount-report.spec.ts` (3 cases, own Vite server).
+- ESLint no-restricted-imports block + build/lint wiring in package.json; manifest-driven nav in AppShell; branding sweep (mAIstro's Workshop / Workshop Agent: index.html, AppShell, Setup, Login, Onboarding, Docs, FastAPI title, first_run.py default, ~20 spec assertions).
+- Ledger reconciliation: repointed 2 KEEP rows in quality/workspace-retirement.json (no disposition change, no grant); documented in WORKSPACE-RETIREMENT-DELETE-MAP.md; updated Dockerfile.playwright COPY allowlist, check-frontend-accessibility reviewed-sink path, design-loop host contract suites, security boundary docs, e2e spec paths.
 
 ## What worked
-- Every named CI failure from the last merge-queue evaluation is fixed at this head and reproducibly green: the durable-table retention entries (136), the bandit-clean SELECT literals, and the develop-merge cure for the typed-client ratchet.
-- The "Event loop is closed" errors in the CI test log are documented pre-existing teardown noise, not failures (.github/workflows/quality.yml:114-116) — the only real assertion failure was the durable-table test, now passing.
-- The AC-1..AC-4 tests are meaningful, and the durable store behaves as claimed at real process boundaries, confirmed by probes independent of the test suite.
+- Boundary gate proven both ways: `node --test tests/ci/shell-boundary.test.cjs` 5/5; violation fixture exits 1; `npm run build` runs it first (DoD: build error).
+- `npm run build` green (tsc ×2 + gate + vite); DesignStudio (78.7 kB) / DeckBuilder (31.5 kB) ship as separate lazy chunks — not compiled into the shell bundle.
+- Full backend suite: `uv run pytest packages/hive-conductor/backend/tests -q` → **5430 passed, 124 skipped, 0 failed**.
+- e2e runtime proof: `package-mount-report.spec.ts` **3 passed** (unmounted → "Requires package Canvas & Design Studio" + host reason + zero design-API calls; /decks same gate; mounted → page renders). It caught a real react-router bug (component child of `<Routes>`).
+- Gates CI-exact: check-workspace-retirement OK (89 entries), check-suite-inventory ok (21 suites, after `uv sync --locked --extra dev` + bootstrap extra for mypy), check-frontend-accessibility, check-frontend-no-bee-theme, playwright harness import closure (2 passed), verify-monorepo-layout, check-backlog-consistency, ruff check/format (7969 files), mypy --strict maistro-core (917 files), npm lint (93 baseline groups, counts unchanged — only paths renamed).
 
 ## What didn't
-- AC-5 and AC-6 remain unproven product work: no worksurface composes the stream (owner walkthrough is a human artifact the issue demands), and hive-conductor has zero FleetComms references — routes/attention.py still projects services.attention and no route reads the durable decision store. Three consecutive retros agree; not closable by CI repair from this lane.
+- Driver-provided check-*.log files did not exist (prior attempt 3e1406b died on 429 with `checks: []`), so all validation ran here.
+- The worktree carried an uncommitted inherited `ATTEMPT-RETRO.md` from the L2828/PR #2835 lane (the stale retrospective the dispatch digest quoted). It is preserved in git history (commit 8402b58a4f) and replaced per the retro contract; no other prior work existed.
+- The stale retrospective quoted in the dispatch digest (PR #2835, fleet comms, AC-5/AC-6) belongs to a different issue lineage — ignored per snapshot discipline.
+- Hit 4 self-inflicted failures and fixed them: eslint.config.js brace loss on edit; JS apostrophe-quoting in spec selectors; "hive" word in my own AppShell comment tripping the bee-theme gate; ledger asset-path mismatches after the move (all resolved above).
 
 ## What might work next
-- AC-6: project the decision stream into the #1049 Workspace attention — extend services/attention.py's projection (a decision-stream source_kind backed by the same durable rows) and/or extend the ApprovalStore/HITL authority with revision/reason metadata per the prior retro's sanctioned direction; never fork the authority. Prove two product surfaces (chat HITL route + one worksurface route) deciding one row.
-- AC-5: add the worksurface with keyboard/screen-reader deciding paths (existing hive frontend a11y suite patterns), then obtain the owner walkthrough the issue requires.
-- Re-run hosted CI on PR #2835 at this lineage: the previously failed checks (test, lint-and-type-check, coverage, SAST) should pass; docker-build/e2e integration-scope jobs remain locally unproven.
-
-## Historical appendix
-Rounds 1-3 (durable stream + corrective delivery; develop syncs; CI-gate repair) are recorded in REPAIR-2828-NOTES.md and the prior retro preserved in git history (d9f8fc5cb4: ATTEMPT-RETRO.md), including the memory-store counterexample reproduction and the CI argv evidence at 5d6d09c33e/634cb6fd52.
+- Hosted CI re-run needed for the docker e2e harness jobs (e2e-ui compose specs were path-updated but not executed locally).
+- Remaining shell scope stays with epic siblings: pattern picker, import/export, widget registry as product surfaces (#2861 protocols, #2863 catalog, #2864 commerce); further page migrations (Missions/DagBuilder/Schedules…) follow the same manifest pattern — each needs a manifest entry + route removal + spec path updates.
+- The `conductor_name` Python identifier/setting key is intentionally kept (API contract); a later issue may rename it with an OpenAPI regen + migration.
+- accessibility-baseline.json keys were renamed for moved files (counts identical); the ratchet should shrink as a11y debt is fixed page-by-page.
