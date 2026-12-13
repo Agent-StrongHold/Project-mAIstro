@@ -138,6 +138,12 @@ _VULTURE_PACK_ARTIFACT_KINDS = (
     PackArtifactKind.CURRICULUM,
     PackArtifactKind.INTERACTION_LOOP,
     PackArtifactKind.OPERATIONS_PLAN,
+    # M3-E workshop cohort payload kinds (#2867) — same manifest-named
+    # shape: the kinds are declared by YAML value and resolved dynamically
+    # through `payload_model`, so no scanned call site names a member.
+    PackArtifactKind.INVENTORY_SNAPSHOT,
+    PackArtifactKind.CURRICULUM_OUTLINE,
+    PackArtifactKind.MANUSCRIPT,
 )
 _VULTURE_WHITELIST = (
     PackRegistry.builtin,

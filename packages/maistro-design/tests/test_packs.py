@@ -586,25 +586,22 @@ class TestCanonicalExecution:
         ]
         hashes = {template.content_hash for template in templates}
         assert len(hashes) == len(PackId)
-        # Fence placement is shape too, and it differs per pack: the loop is
-        # gated at different phases (product: explore+evaluate, game:
-        # explore+execute, book: explore+refine; cohort: website
-        # execute+evaluate, novel execute+refine, training_program
-        # explore+execute+evaluate, interactive execute+evaluate+refine,
-        # small_business evaluate+refine) — all eight distinct.
-        {
-            tuple(
+        # Fence placement is shape too, and it differs per pack — but cohort
+        # expansion legitimately shares a pattern: product and plant_shop
+        # both gate explore+evaluate, and training_program, dog_training and
+        # social_media_workshop all gate explore+execute+evaluate, so 12
+        # packs carry 9 distinct patterns. Pinning the count keeps a fence
+        # change a conscious edit; the content hashes above are the
+        # canonical proof that no two shapes collapse into one.
+        fence_patterns = {
+            pack.pack_id: tuple(
                 node.metadata["pack.phase"]
                 for node in template.nodes
                 if node.metadata["pack.fenced"]
             )
-            for template in templates
+            for pack, template in zip(registry.list(), templates, strict=True)
         }
-        # Fence patterns vary with cohort expansion; ensure distinctness where
-        # the original 8 packs maintain unique patterns, and new packs may
-        # naturally overlap with cohorts. Content hashes are the canonical
-        # proof of shape differentiation.
-        assert len(hashes) == len(PackId)
+        assert len(set(fence_patterns.values())) == 9
 
 
 # --- AC-4: same Goal through two packs, shared identity, differing catalogs --
