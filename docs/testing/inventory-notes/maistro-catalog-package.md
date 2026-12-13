@@ -1,11 +1,11 @@
 ---
 inventory-delta:
-  packages/maistro-catalog/tests: +39
+  packages/maistro-catalog/tests: +40
 ---
 
 # maistro-catalog Package Test Inventory
 
-Added 35 tests for the new `maistro-catalog` package covering:
+Added 40 tests for the new `maistro-catalog` package covering:
 
 ## ProductTemplate Tests (12 tests)
 - `test_load_dragons_new_friend_template` - Load BookMaker dragons-new-friend template from YAML
@@ -19,8 +19,9 @@ Added 35 tests for the new `maistro-catalog` package covering:
 - `test_template_get_variable_spec` - Retrieve variable spec by ID
 - `test_template_render_wizard_step` - Render wizard step with partial data
 - `test_template_render_wizard_step_complete` - Render wizard step with all required fields
+- `test_template_versioning_and_parent_lineage` - Version increments, parent lineage coerces to UUID, degenerate ids/versions rejected
 
-## ProductFormat Tests (8 tests)
+## ProductFormat Tests (9 tests)
 - `test_load_picture_book_format` - Load picture book format from YAML
 - `test_load_picture_book_landscape_format` - Load landscape picture book format
 - `test_load_coloring_standard_format` - Load standard coloring book format
@@ -49,9 +50,17 @@ Added 35 tests for the new `maistro-catalog` package covering:
 - `test_load_all_templates` - Load all templates from directory
 - `test_load_all_formats` - Load all formats from directory
 
+## CLI Tests (4 tests)
+- `test_cli_lists_templates` - `maistro-catalog templates` lists the loaded catalog
+- `test_cli_shows_template_detail` - `maistro-catalog template <slug>` renders one template in full
+- `test_cli_unknown_template_fails` - Unknown slug exits non-zero (honest failure, no fabricated output)
+- `test_cli_widgets_expose_capability_refs` - `maistro-catalog widgets` renders the three manifests with their canonical capability refs
+
 ## Protocol Conformance Tests (3 tests)
 - `test_product_template_protocol` - ProductTemplate conforms to protocol
 - `test_product_format_protocol` - ProductFormat conforms to protocol
 - `test_widget_manifest_protocol` - WidgetManifest conforms to protocol
 
-Total: 35 tests added for the new maistro-catalog package.
+Total: 40 tests added for the new maistro-catalog package (35 from the initial
+implementation round, +4 CLI tests and +1 versioning/lineage test from the
+verifier-evidenced repair rounds).

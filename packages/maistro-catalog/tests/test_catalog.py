@@ -186,6 +186,54 @@ class TestProductTemplate:
         assert render.is_complete is True
         assert render.can_advance is True
 
+    def test_template_versioning_and_parent_lineage(self):
+        """Test version increments and parent lineage coerce per the protocol contract."""
+        from uuid import UUID
+
+        from pydantic import ValidationError
+
+        # The concrete model (types.ProductTemplate) — the package's top-level
+        # ProductTemplate name is the runtime_checkable protocol used for
+        # isinstance conformance checks above.
+        from maistro_catalog.types import (
+            ProductTemplate as ConcreteProductTemplate,
+        )
+
+        parent = load_template_from_yaml("templates/dragons_new_friend.yaml")
+
+        # A revised template declares version 2 and names its parent by id.
+        child = ConcreteProductTemplate(
+            slug="dragons-new-friend-v2",
+            display_title=parent.display_title,
+            title_pattern=parent.title_pattern,
+            version=2,
+            parent_template_id="01933e2a-0000-7000-8000-000000000001",
+        )
+        assert child.version == 2
+        assert isinstance(child.parent_template_id, UUID)
+        assert child.parent_template_id == UUID("01933e2a-0000-7000-8000-000000000001")
+
+        # A fresh template defaults to version 1 with no lineage, and the
+        # loaded YAML without explicit version fields holds that default.
+        assert parent.version == 1
+        assert parent.parent_template_id is None
+
+        # Degenerate paths: version must be >= 1, parent id must be a real UUID.
+        with pytest.raises(ValidationError):
+            ConcreteProductTemplate(
+                slug="bad-version",
+                display_title="x",
+                title_pattern="x",
+                version=0,
+            )
+        with pytest.raises(ValidationError):
+            ConcreteProductTemplate(
+                slug="bad-parent",
+                display_title="x",
+                title_pattern="x",
+                parent_template_id="not-a-uuid",
+            )
+
 
 class TestProductFormat:
     """Tests for ProductFormat model."""
