@@ -130,24 +130,29 @@ def _scrub_identity(text: Any, lane_id: str, anon_id: str) -> Any:
     return text
 
 
-def _anonymized_test_results(test_results: Any, lane_id: str, anon_id: str) -> Any:
+def _anonymized_test_results(test_results: Any, lane_id: str, anon_id: Any) -> Any:
     """A blind view of one candidate's stage-2 test results.
 
     Stage-2 records ``TestResult`` dumps whose ``lane_id``/``run_id`` name the
     lane outright and whose ``output``/``error`` text can name it (the pytest
     output carries the worktree path, which contains the lane id). The blind
     judge sees the pass/fail verdict and counts — never the identity fields,
-    and free-text fields with the lane's own id scrubbed to the anon id.
+    and no free text anywhere in the record carries the lane's own id: strings
+    are scrubbed wherever they sit (mapping values, list items, nested
+    records), and a non-text shape passes through only when it cannot carry
+    the id as text.
     """
 
     if isinstance(test_results, Mapping):
         return {
-            key: (_scrub_identity(value, lane_id, anon_id) if isinstance(value, str) else value)
+            key: _anonymized_test_results(value, lane_id, anon_id)
             for key, value in test_results.items()
             if key not in ("lane_id", "run_id")
         }
     if isinstance(test_results, str):
         return _scrub_identity(test_results, lane_id, anon_id)
+    if isinstance(test_results, list):
+        return [_anonymized_test_results(item, lane_id, anon_id) for item in test_results]
     return test_results
 
 

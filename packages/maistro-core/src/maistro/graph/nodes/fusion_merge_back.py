@@ -175,10 +175,11 @@ class FusionMergeBackNode(BaseNode[FusionMergeBackIn, FusionMergeBackOut]):
             return applied
         full_path.parent.mkdir(parents=True, exist_ok=True)
         full_path.write_text("".join(applied))
+        hunks_applied = len(hunks)
         return MergeResult(
             file_path=file_path,
             status="merged",
-            hunks_applied=len(hunks),
+            hunks_applied=hunks_applied,
         )
 
     def _apply_hunks_to_lines(

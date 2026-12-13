@@ -499,9 +499,16 @@ async def test_exhausted_budget_records_the_lane_without_launching_it(
 
     import maistro.graph.nodes.fusion_fan_out as fusion_fan_out
 
-    # Freeze the clock far past any deadline: every lane is already out of
-    # budget before it can start.
-    monkeypatch.setattr(fusion_fan_out.time, "monotonic", lambda: 10_000.0)
+    # A clock that runs out mid-loop: the deadline is taken at the first
+    # call (stage start), every later call reads far past it — so every
+    # lane is out of budget before it can start.
+    clock = {"calls": 0}
+
+    def spent_clock() -> float:
+        clock["calls"] += 1
+        return 0.0 if clock["calls"] == 1 else 10_000.0
+
+    monkeypatch.setattr(fusion_fan_out.time, "monotonic", spent_clock)
 
     node = FusionFanOutNode()
 
@@ -550,3 +557,58 @@ async def test_lane_launch_exceeding_its_budget_share_fails_the_lane(
 
     assert lane.status == "failed"
     assert "budget" in (lane.error or "")
+
+
+def test_default_lane_resolver_resolves_the_nodes_own_kind_or_refuses() -> None:
+    """The fallback resolver resolves by node kind — and refuses an unknown node.
+
+    Hardcoding agent.spawn_harness would execute the wrong node under a
+    template's identity; a node id the graph does not name fails loudly
+    instead of resolving some unrelated kind.
+    """
+
+    from maistro.graph.definitions import Graph, Node
+    from maistro.graph.nodes.fusion_fan_out import _default_lane_node_resolver
+
+    graph = Graph(
+        workspace_id="ws-1",
+        project_id="proj-1",
+        name="lane",
+        nodes=[Node(node_id="lane_work", node_type="transform.alias_keys", parameters={})],
+        metadata={"entry_node": "lane_work"},
+    )
+
+    node = _default_lane_node_resolver("lane_work", graph)
+    assert node.kind == "transform.alias_keys"
+
+    with pytest.raises(RuntimeError, match="no node 'ghost'"):
+        _default_lane_node_resolver("ghost", graph)
+
+
+def test_lane_outputs_captured_only_from_a_completed_node() -> None:
+    """The lane's recorded output comes from a completed node run only.
+
+    A failed child Run yields no fabricated work output: the capture walks
+    the record backwards and stops at the last completed node with a result.
+    """
+
+    from types import SimpleNamespace
+
+    from maistro.graph.nodes.fusion_fan_out import _lane_outputs
+    from maistro.runs.model import RunStatus
+
+    failed_only = SimpleNamespace(
+        node_runs=[SimpleNamespace(status=RunStatus.FAILED, result={"error": "boom"})]
+    )
+    assert _lane_outputs(failed_only) == {}
+
+    completed_last = SimpleNamespace(
+        node_runs=[
+            SimpleNamespace(status=RunStatus.COMPLETED, result={"diff_summary": "kept"}),
+            SimpleNamespace(status=RunStatus.FAILED, result={"diff_summary": "ignored"}),
+        ]
+    )
+    assert _lane_outputs(completed_last) == {"diff_summary": "kept"}
+
+    assert _lane_outputs(SimpleNamespace(node_runs=[])) == {}
+    assert _lane_outputs(SimpleNamespace(node_runs=None)) == {}

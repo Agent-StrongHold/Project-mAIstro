@@ -137,7 +137,15 @@ def test_judge_prompt_is_blind_to_real_test_result_payloads() -> None:
         error=None,
         required_tests_passed=True,
     )
-    candidates = [{"lane_id": lane_id, "test_results": result.model_dump()}]
+    candidates = [
+        {"lane_id": lane_id, "test_results": result.model_dump()},
+        # A lane can also hand the judge a raw string instead of a record:
+        # free text is scrubbed too, never passed through verbatim.
+        {"lane_id": lane_id, "test_results": f"all green — signed {lane_id}"},
+        # And an unrecognizable record shape passes through unchanged (the
+        # judge sees no identity it could read from a bare list).
+        {"lane_id": lane_id, "test_results": ["opaque", lane_id]},
+    ]
 
     anonymized, _ = _anonymized_candidates(candidates)
     prompt = _build_judge_prompt(anonymized, rubric_text="")
@@ -148,6 +156,7 @@ def test_judge_prompt_is_blind_to_real_test_result_payloads() -> None:
     # The verdict and counts the judge is allowed to see survive the scrub.
     assert '"passed": true' in prompt
     assert '"total_tests": 4' in prompt
+    assert f"signed {lane_id}" not in prompt
 
 
 def _offline_out(node: FusionJudgeNode, inputs: FusionJudgeIn, ctx: NodeContext):
@@ -313,6 +322,67 @@ def test_offline_ranking_carries_the_lanes_recorded_file_provenance() -> None:
     assert second.lane_id == "lane-b"
     assert second.file_provenance[0].file_path == "src/x.py"
     assert second.file_provenance[0].hunks == []
+
+
+def test_offline_provenance_refuses_malformed_lane_records() -> None:
+    """Malformed lane file-change records contribute no provenance."""
+
+    node = FusionJudgeNode()
+    ctx = _judge_context()
+    inputs = FusionJudgeIn(
+        rubric_id="r1",
+        candidates=[
+            {
+                "lane_id": "lane-a",
+                "test_results": {
+                    "total_tests": 1,
+                    "passed_tests": 1,
+                    "required_tests_passed": True,
+                },
+                "file_changes": [
+                    "not a mapping",  # non-mapping entry: skipped
+                    {"path": ""},  # no path: skipped
+                    {"path": "src/ok.py", "hunks": "not a list"},  # hunks ignored
+                    {
+                        "path": "src/with-hunks.py",
+                        "hunks": [{"old_content": "a", "new_content": "b"}],
+                    },
+                ],
+            }
+        ],
+    )
+
+    out = _offline_out(node, inputs, ctx)
+
+    provenance = out.ranked_candidates[0].file_provenance
+    assert [fp.file_path for fp in provenance] == ["src/ok.py", "src/with-hunks.py"]
+    assert provenance[0].hunks == []
+    assert provenance[1].hunks == [{"old_content": "a", "new_content": "b"}]
+
+
+def test_offline_provenance_ignores_a_non_list_file_changes_record() -> None:
+    """A lane whose file_changes record is not a list yields no provenance."""
+
+    node = FusionJudgeNode()
+    ctx = _judge_context()
+    inputs = FusionJudgeIn(
+        rubric_id="r1",
+        candidates=[
+            {
+                "lane_id": "lane-a",
+                "test_results": {
+                    "total_tests": 1,
+                    "passed_tests": 1,
+                    "required_tests_passed": True,
+                },
+                "file_changes": "src/x.py only",
+            }
+        ],
+    )
+
+    out = _offline_out(node, inputs, ctx)
+
+    assert out.ranked_candidates[0].file_provenance == []
 
 
 def test_governed_judge_response_parsing_is_fail_closed() -> None:
