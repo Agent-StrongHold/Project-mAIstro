@@ -33,6 +33,23 @@ from maistro.extensions.types import WIDGET_HOST_SURFACES
 
 HostSurface = Literal["home", "project", "inspector", "dialog", "editor"]
 
+_HOST_SURFACE_MAP: dict[str, HostSurface] = {
+    "home": "home",
+    "project": "project",
+    "inspector": "inspector",
+    "dialog": "dialog",
+    "editor": "editor",
+}
+
+
+def parse_host_surface(value: str) -> HostSurface:
+    """Validate and narrow a raw host string onto the closed ``HostSurface`` literal."""
+    surface = _HOST_SURFACE_MAP.get(value)
+    if surface is None:
+        raise ValueError(f"host must be one of {HOST_SURFACES}, got {value!r}")
+    return surface
+
+
 #: The composition document envelope this contract serializes. Unknown
 #: versions fail closed: a forward-compat guess would render a document
 #: nobody reviewed.

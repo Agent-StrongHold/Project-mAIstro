@@ -25,6 +25,7 @@ from maistro.workshop.model import (
     WidgetRegistration,
     WidgetRegistrationConflict,
     WidgetResolution,
+    parse_host_surface,
 )
 
 
@@ -112,7 +113,7 @@ async def populate_widget_registry(
             await registry.register(
                 WidgetRegistration(
                     widget_id=widget.id,
-                    host=widget.host,
+                    host=parse_host_surface(widget.host),
                     title=widget.title,
                     extension_id=manifest.extension_id,
                     version=manifest.version,

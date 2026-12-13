@@ -16,6 +16,12 @@ import pytest
 
 from ._workshop_contract import WORKSHOP_CHECKS
 
+pytestmark = [
+    pytest.mark.contract("behavioral"),
+    pytest.mark.ac("ADR-121326-2861/AC-1"),
+    pytest.mark.ac("ADR-121326-2861/AC-3"),
+]
+
 
 @pytest.mark.parametrize("check_name", sorted(WORKSHOP_CHECKS))
 async def test_workshop_composition_contract(

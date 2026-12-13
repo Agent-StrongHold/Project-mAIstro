@@ -31,7 +31,15 @@ from maistro.workshop.model import (
 
 
 class InMemoryWorkspaceTemplateStore:
-    """Reference template storage: ``(id, version)`` keyed, latest wins reads."""
+    """Reference template storage: ``(id, version)`` keyed, latest wins reads.
+
+    M1 product-local projection: Workspace
+    M1 product-local projection: Template
+
+    Stores Workshop workspace pattern envelopes keyed by ``(template_id, version)``;
+    canonical Workspace and spec-template entities remain owned by ``maistro.workspaces``
+    and ``maistro.builders``.
+    """
 
     def __init__(self) -> None:
         self._templates: dict[tuple[str, str], WorkspaceTemplate] = {}
@@ -68,6 +76,11 @@ class InMemoryWorkspaceTemplateStore:
 
 class InMemoryWorkspaceLayoutStore:
     """Reference durable composition boundary: one row per scope key.
+
+    M1 product-local projection: Workspace
+
+    Persists presentation compositions keyed by Workspace/Project scope; canonical
+    Workspace ownership remains in ``maistro.workspaces``.
 
     The save path encodes the two rules the durable twins must reproduce:
     a stale ``expected_revision`` is a loud conflict, and the returned record

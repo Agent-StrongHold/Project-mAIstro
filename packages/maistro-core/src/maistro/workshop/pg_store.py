@@ -27,6 +27,7 @@ from maistro.workshop.model import (
     WidgetResolution,
     WorkspaceTemplate,
     check_revision,
+    parse_host_surface,
     version_sort_key,
 )
 
@@ -163,7 +164,7 @@ class PgWidgetRegistry:
 def _registration_row(row: asyncpg.Record) -> WidgetRegistration:
     return WidgetRegistration(
         widget_id=str(row["widget_id"]),
-        host=str(row["host"]),
+        host=parse_host_surface(str(row["host"])),
         title=str(row["title"]),
         extension_id=str(row["extension_id"]),
         version=str(row["version"]),
@@ -172,7 +173,15 @@ def _registration_row(row: asyncpg.Record) -> WidgetRegistration:
 
 
 class PgWorkspaceTemplateStore:
-    """PostgreSQL ``WorkspaceTemplateStore``: versioned rows over JSONB."""
+    """PostgreSQL ``WorkspaceTemplateStore``: versioned rows over JSONB.
+
+    M1 product-local projection: Workspace
+    M1 product-local projection: Template
+
+    Stores Workshop workspace pattern envelopes keyed by ``(template_id, version)``;
+    canonical Workspace and spec-template entities remain owned by ``maistro.workspaces``
+    and ``maistro.builders``.
+    """
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool
@@ -246,7 +255,13 @@ def _template_row(row: Any | None) -> WorkspaceTemplate | None:
 
 
 class PgWorkspaceLayoutStore:
-    """PostgreSQL ``WorkspaceLayoutStore``: the durable composition boundary."""
+    """PostgreSQL ``WorkspaceLayoutStore``: the durable composition boundary.
+
+    M1 product-local projection: Workspace
+
+    Persists presentation compositions keyed by Workspace/Project scope; canonical
+    Workspace ownership remains in ``maistro.workspaces``.
+    """
 
     def __init__(self, pool: asyncpg.Pool) -> None:
         self._pool = pool

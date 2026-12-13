@@ -145,6 +145,21 @@ def _parse_dependencies(raw: object) -> tuple[ExtensionDependency, ...]:
     return tuple(_parse_dependency(item, ids) for item in raw)
 
 
+_MAX_UI_ID_LEN = 64
+
+
+def _validate_ui_container(raw: dict[str, object]) -> None:
+    """Reject unknown keys or empty widget/view lists in a ``ui`` block."""
+    unknown = sorted(set(raw) - {"widgets", "views"})
+    if unknown:
+        raise _reject(f"unknown ui keys: {unknown}")
+    if "widgets" not in raw and "views" not in raw:
+        raise _reject("ui must declare at least one widget or view")
+    for key in ("widgets", "views"):
+        if key in raw and (not isinstance(raw[key], list) or not raw[key]):
+            raise _reject(f"ui {key} must be a non-empty list")
+
+
 def _parse_ui(raw: object) -> ManifestUi | None:
     """Validate the optional ``ui`` contribution: declared widgets and views,
     each naming its required host surface from the closed vocabulary.
@@ -159,50 +174,62 @@ def _parse_ui(raw: object) -> ManifestUi | None:
         return None
     if not isinstance(raw, dict) or not raw:
         raise _reject("ui must be a non-empty object")
-    unknown = sorted(set(raw) - {"widgets", "views"})
-    if unknown:
-        raise _reject(f"unknown ui keys: {unknown}")
-    if "widgets" not in raw and "views" not in raw:
-        raise _reject("ui must declare at least one widget or view")
-    for key in ("widgets", "views"):
-        if key in raw and (not isinstance(raw[key], list) or not raw[key]):
-            raise _reject(f"ui {key} must be a non-empty list")
+    _validate_ui_container(raw)
     ids: set[str] = set()
     widgets = tuple(
         ManifestWidget(id=eid, host=host, title=title)
-        for eid, host, title in (
-            _parse_ui_contribution(item, "widget", ids) for item in raw.get("widgets", [])
-        )
+        for eid, host, title in _iter_ui_entries(raw.get("widgets"), "widget", ids)
     )
     views = tuple(
         ManifestView(id=eid, host=host, title=title)
-        for eid, host, title in (
-            _parse_ui_contribution(item, "view", ids) for item in raw.get("views", [])
-        )
+        for eid, host, title in _iter_ui_entries(raw.get("views"), "view", ids)
     )
     return ManifestUi(widgets=widgets, views=views)
+
+
+def _iter_ui_entries(items: object, kind: str, ids: set[str]) -> list[tuple[str, str, str]]:
+    if not isinstance(items, list):
+        return []
+    return [_parse_ui_contribution(item, kind, ids) for item in items]
+
+
+def _validate_ui_title(entry_id: str, kind: str, title: object) -> str:
+    if not isinstance(title, str):
+        raise _reject(f"ui {kind} {entry_id!r} title must be 1-128 characters of visible text")
+    stripped = title.strip()
+    if not stripped or len(stripped) > 128:
+        raise _reject(f"ui {kind} {entry_id!r} title must be 1-128 characters of visible text")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in title):
+        raise _reject(f"ui {kind} {entry_id!r} title must not carry control characters")
+    return stripped
+
+
+def _validate_ui_id(entry_id: object, kind: str, ids: set[str]) -> str:
+    if (
+        not isinstance(entry_id, str)
+        or len(entry_id) > _MAX_UI_ID_LEN
+        or _ID_RE.match(entry_id) is None
+    ):
+        raise _reject(f"malformed ui {kind} id: {entry_id!r}")
+    if entry_id in ids:
+        raise _reject(f"duplicate ui id: {entry_id!r}")
+    return entry_id
 
 
 def _parse_ui_contribution(item: object, kind: str, ids: set[str]) -> tuple[str, str, str]:
     """Validate one widget/view entry, returning its (id, host, title)."""
     if not isinstance(item, dict) or set(item) != {"id", "host", "title"}:
         raise _reject(f"each ui {kind} must be an object with exactly id, host, title")
-    entry_id, host, title = item["id"], item["host"], item["title"]
-    if not isinstance(entry_id, str) or _ID_RE.match(entry_id) is None:
-        raise _reject(f"malformed ui {kind} id: {entry_id!r}")
-    if entry_id in ids:
-        raise _reject(f"duplicate ui id: {entry_id!r}")
+    entry_id = _validate_ui_id(item["id"], kind, ids)
+    host = item["host"]
     if not isinstance(host, str) or host not in WIDGET_HOST_SURFACES:
         raise _reject(
             f"ui {kind} {entry_id!r} requires a host from {sorted(WIDGET_HOST_SURFACES)}, "
             f"got {host!r}"
         )
-    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 128:
-        raise _reject(f"ui {kind} {entry_id!r} title must be 1-128 characters of visible text")
-    if any(ord(ch) < 32 or ord(ch) == 127 for ch in title):
-        raise _reject(f"ui {kind} {entry_id!r} title must not carry control characters")
+    clean_title = _validate_ui_title(entry_id, kind, item["title"])
     ids.add(entry_id)
-    return entry_id, host, title.strip()
+    return entry_id, host, clean_title
 
 
 def _parse_document(raw: bytes) -> dict[str, object]:

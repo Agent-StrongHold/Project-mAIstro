@@ -24,6 +24,11 @@ tests:
   - packages/maistro-core/tests/workshop/test_workshop_consumer.py
   - packages/maistro-core/tests/extensions/test_manifest_inspection.py
   - packages/hive-conductor/backend/tests/test_module_registry.py::test_host_vocabulary_matches_the_manifest_ui_closed_vocabulary
+ac-modules:
+  AC-1: maistro.protocols.workshop
+  AC-2: maistro.extensions.manifest
+  AC-3: maistro.workshop.runtime
+  AC-4: maistro.workshop.registry
 layer: UserClient
 owners:
   - '@BlakeMatthews-dev'
@@ -175,10 +180,30 @@ Error semantics: `LayoutConflictError` (stale revision), `LayoutPersistenceError
 
 Layered contracts per [ADR-032](ADR-032-contracts-as-acceptance-criteria.md):
 
+- [x] **AC-1** `WorkspaceTemplateStore`, `WorkspaceImporter`, `WorkspaceExporter`,
+  `WidgetRegistry`, and `CompositionRuntime` protocols live in `maistro.protocols`
+  as `runtime_checkable` protocols with in-memory references and durable
+  SQLite/PostgreSQL implementations proven under the shared Workshop conformance
+  suite.
+- [x] **AC-2** `ExtensionManifest.ui` carries declared widgets, views, and
+  required host surfaces inspectable from raw bytes without importing package
+  code, validated against a closed vocabulary pinned equal to the module
+  registry's host vocabulary.
+- [x] **AC-3** `WorkspaceLayoutStore` generalizes the `home_layouts` durable
+  layout boundary (scope-keyed Home/Project rows, loud revision conflict,
+  read-back verification, and user/Agent pinned-space split) without adding a
+  parallel authoritative store.
+- [x] **AC-4** The host populates `WidgetRegistry` from mounted optional-router
+  manifests before any layout renders; unknown or host-mismatched widget IDs
+  resolve to an honest unavailable state and layouts referencing them are refused.
+
+Contract kinds declared in front matter:
+
 - **Boundary contracts** (Pydantic, closed vocabularies): `CompositionScope`,
   `WidgetInstance`, `CompositionLayout`, `CompositionRecord`,
-  `WidgetRegistration`, `WidgetResolution`, `WorkspaceTemplate` — `extra="forbid"`,
-  runtime-minted `wi-` instance ids, semver versions, bounded layouts.
+  `WidgetRegistration`, `WidgetResolution`, `WorkspaceTemplate`, and
+  `ExtensionManifest.ui` — `extra="forbid"`, runtime-minted `wi-` instance ids,
+  semver versions, bounded layouts.
 - **Behavioral contracts**: the 29-check Workshop conformance suite run
   unchanged on memory/SQLite/PostgreSQL legs, plus the consumer suite proving
   the manifest→registry→runtime→import/export flow on real stores.

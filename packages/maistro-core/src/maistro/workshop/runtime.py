@@ -80,18 +80,7 @@ class WorkshopCompositionRuntime:
             # validation) bumps the revision and conflicts instead of having
             # the Agent's adaptive save overwrite the user's pinned set.
             expected_revision = current.revision
-        pinned_ids = {r.id for r in current.layout.regions if r.pinned}
-        overlapping = sorted(pinned_ids.intersection(r.id for r in regions))
-        if overlapping:
-            raise PinnedRegionWriteError(
-                "the Agent's compose payload rewrites pinned instance(s): " + ", ".join(overlapping)
-            )
-        newly_pinned = sorted(r.id for r in regions if r.pinned)
-        if newly_pinned:
-            raise PinnedRegionWriteError(
-                "the Agent's compose payload adds pinned instance(s): " + ", ".join(newly_pinned)
-            )
-        kept = [r for r in current.layout.regions if r.pinned]
+        kept = _preserve_pinned_space(current, regions)
         composed = CompositionLayout(regions=[*kept, *regions])
         await self._validate_instances(composed, scope)
         return await self._layout_store.save_layout(
@@ -109,6 +98,25 @@ class WorkshopCompositionRuntime:
                     f"widget {region.widget_id!r} (instance {region.id!r}) does not resolve "
                     f"for host {scope.host!r}: {resolution.reason}"
                 )
+
+
+def _preserve_pinned_space(
+    current: CompositionRecord, regions: list[WidgetInstance]
+) -> list[WidgetInstance]:
+    """Refuse adaptive writes that touch pinned space and return pinned instances."""
+    kept = [r for r in current.layout.regions if r.pinned]
+    pinned_ids = {r.id for r in kept}
+    overlapping = sorted(pinned_ids.intersection(r.id for r in regions))
+    if overlapping:
+        raise PinnedRegionWriteError(
+            "the Agent's compose payload rewrites pinned instance(s): " + ", ".join(overlapping)
+        )
+    newly_pinned = sorted(r.id for r in regions if r.pinned)
+    if newly_pinned:
+        raise PinnedRegionWriteError(
+            "the Agent's compose payload adds pinned instance(s): " + ", ".join(newly_pinned)
+        )
+    return kept
 
 
 __all__ = [

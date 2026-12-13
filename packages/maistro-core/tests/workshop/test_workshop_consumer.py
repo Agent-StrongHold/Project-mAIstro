@@ -82,6 +82,8 @@ def _bundle(
     )
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-121326-2861/AC-2")
 def test_manifest_ui_is_inspectable_without_importing_package_code() -> None:
     manifest = inspect_manifest(
         _manifest_bytes(
@@ -97,6 +99,8 @@ def test_manifest_ui_is_inspectable_without_importing_package_code() -> None:
     assert manifest.source_sha256 == hashlib.sha256(manifest.raw).hexdigest()
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-121326-2861/AC-2")
 def test_manifest_without_ui_contributes_nothing() -> None:
     document = json.loads(_manifest_bytes("acme.plain", []))
     del document["ui"]
@@ -104,6 +108,8 @@ def test_manifest_without_ui_contributes_nothing() -> None:
     assert manifest.ui is None
 
 
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-121326-2861/AC-2")
 @pytest.mark.parametrize(
     "bad_ui",
     [
@@ -127,6 +133,8 @@ def test_manifest_ui_closed_vocabulary_refuses(bad_ui: dict[str, object]) -> Non
         inspect_manifest(json.dumps(document).encode("utf-8"))
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_mounted_manifests_populate_the_registry_before_any_layout_renders(
     registry: InMemoryWidgetRegistry,
 ) -> None:
@@ -172,6 +180,8 @@ def test_mounted_manifests_populate_the_registry_before_any_layout_renders(
     )
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_two_mounted_manifests_claiming_one_widget_refuse_loudly(
     registry: InMemoryWidgetRegistry,
 ) -> None:
@@ -191,6 +201,8 @@ def test_two_mounted_manifests_claiming_one_widget_refuse_loudly(
         asyncio.run(populate_widget_registry(registry, mounted))
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_before_population_every_widget_resolves_unavailable(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -199,6 +211,8 @@ def test_before_population_every_widget_resolves_unavailable(
     assert resolution.reason == "unknown_widget"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_runtime_refuses_a_layout_naming_an_ungoverned_widget(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -208,6 +222,9 @@ def test_runtime_refuses_a_layout_naming_an_ungoverned_widget(
         asyncio.run(runtime.save_composition(scope, layout))
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-3")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_populated_registry_lets_the_composition_render_and_save(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -234,6 +251,8 @@ def test_populated_registry_lets_the_composition_render_and_save(
     assert loaded.layout.regions[0].widget_id == "acme_catalog_picker"
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-3")
 def test_agent_compose_cannot_touch_pinned_space(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -266,6 +285,8 @@ def test_agent_compose_cannot_touch_pinned_space(
     assert composed.layout.regions[0].position == 0
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
 def test_template_import_export_round_trip_is_byte_stable(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -302,6 +323,9 @@ def test_template_import_export_round_trip_is_byte_stable(
     assert exported == document
 
 
+@pytest.mark.contract("behavioral")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+@pytest.mark.ac("ADR-121326-2861/AC-4")
 def test_import_refuses_a_pattern_naming_ungoverned_widget_ids(
     registry: InMemoryWidgetRegistry, runtime: WorkshopCompositionRuntime
 ) -> None:
@@ -317,3 +341,166 @@ def test_import_refuses_a_pattern_naming_ungoverned_widget_ids(
     document = canonical_document_bytes(template)
     with pytest.raises(TemplateRejected, match="never_mounted"):
         asyncio.run(importer.import_workspace(document, workspace_id="ws-1"))
+
+
+@pytest.mark.contract("boundary")
+@pytest.mark.ac("ADR-121326-2861/AC-1")
+@pytest.mark.ac("ADR-121326-2861/AC-3")
+def test_workshop_boundary_models_reject_invalid_shapes_and_invariants() -> None:
+    from pydantic import ValidationError
+
+    from maistro.workshop.model import (
+        MAX_REGIONS,
+        CompositionRecord,
+        WidgetRegistration,
+        parse_host_surface,
+    )
+
+    assert parse_host_surface("home") == "home"
+    with pytest.raises(ValueError, match="host must be one of"):
+        parse_host_surface("desktop")
+
+    with pytest.raises(ValidationError, match="project_id"):
+        CompositionScope(host="project", workspace_id="ws-1")
+    with pytest.raises(ValidationError, match="project_id"):
+        CompositionScope(host="home", workspace_id="ws-1", project_id="p-1")
+
+    with pytest.raises(ValidationError, match="wi-"):
+        WidgetInstance(id="bad-1", widget_id="acme_widget")
+    with pytest.raises(ValidationError, match="registry id"):
+        WidgetInstance(id="wi-1", widget_id="BadWidget")
+    with pytest.raises(ValidationError, match="semver"):
+        WidgetInstance(id="wi-1", widget_id="acme_widget", version="v1")
+    with pytest.raises(ValidationError, match="resource_id"):
+        WidgetInstance(id="wi-1", widget_id="acme_widget", resource_id="has space")
+    sanitized = WidgetInstance(id="wi-1", widget_id="acme_widget", reason="  hello\nworld  ")
+    assert sanitized.reason == "hello world"
+
+    with pytest.raises(ValidationError, match="at most"):
+        CompositionLayout(
+            regions=[
+                WidgetInstance(id=f"wi-{i}", widget_id="acme_widget", position=i)
+                for i in range(MAX_REGIONS + 1)
+            ]
+        )
+    with pytest.raises(ValidationError, match="duplicate instance id"):
+        CompositionLayout(
+            regions=[
+                WidgetInstance(id="wi-dup", widget_id="acme_widget"),
+                WidgetInstance(id="wi-dup", widget_id="acme_widget"),
+            ]
+        )
+    layout = CompositionLayout(
+        regions=[
+            WidgetInstance(id="wi-a", widget_id="acme_widget", pinned=True, position=0),
+            WidgetInstance(id="wi-b", widget_id="acme_widget", pinned=False, position=1),
+        ]
+    )
+    assert layout.pinned_ids() == ["wi-a"]
+
+    with pytest.raises(ValidationError, match="negative"):
+        CompositionRecord(revision=-1)
+
+    digest = "a" * 64
+    valid_reg = WidgetRegistration(
+        widget_id="acme_widget",
+        host="home",
+        title="Widget",
+        extension_id="acme.ext",
+        version="1.0.0",
+        source_sha256=digest,
+    )
+    with pytest.raises(ValidationError, match="registry id"):
+        WidgetRegistration(
+            widget_id="BAD",
+            host="home",
+            title="Widget",
+            extension_id="acme.ext",
+            version="1.0.0",
+            source_sha256=digest,
+        )
+    with pytest.raises(ValidationError, match="visible text"):
+        WidgetRegistration(
+            widget_id="acme_widget",
+            host="home",
+            title="   ",
+            extension_id="acme.ext",
+            version="1.0.0",
+            source_sha256=digest,
+        )
+    with pytest.raises(ValidationError, match="control characters"):
+        WidgetRegistration(
+            widget_id="acme_widget",
+            host="home",
+            title="bad\ntitle",
+            extension_id="acme.ext",
+            version="1.0.0",
+            source_sha256=digest,
+        )
+    with pytest.raises(ValidationError, match="manifest id"):
+        WidgetRegistration(
+            widget_id="acme_widget",
+            host="home",
+            title="Widget",
+            extension_id="BAD",
+            version="1.0.0",
+            source_sha256=digest,
+        )
+    with pytest.raises(ValidationError, match="semver"):
+        WidgetRegistration(
+            widget_id="acme_widget",
+            host="home",
+            title="Widget",
+            extension_id="acme.ext",
+            version="1.0",
+            source_sha256=digest,
+        )
+    with pytest.raises(ValidationError, match="64-hex"):
+        WidgetRegistration(
+            widget_id="acme_widget",
+            host="home",
+            title="Widget",
+            extension_id="acme.ext",
+            version="1.0.0",
+            source_sha256="short",
+        )
+
+    with pytest.raises(ValidationError, match="available resolution"):
+        WidgetResolution(widget_id="acme_widget", available=True, reason="unknown_widget")
+    with pytest.raises(ValidationError, match="unavailable resolution"):
+        WidgetResolution(widget_id="acme_widget", available=False, registration=valid_reg)
+
+    with pytest.raises(ValidationError, match="package id"):
+        PackageRequirement(package_id="BAD", range_spec="^1.0.0")
+    with pytest.raises(ValidationError, match="non-empty"):
+        PackageRequirement(package_id="acme.pkg", range_spec="   ")
+    with pytest.raises(ValidationError, match="control characters"):
+        PackageRequirement(package_id="acme.pkg", range_spec="^1.0.0\n")
+
+    with pytest.raises(ValidationError, match="worksurface id"):
+        Worksurface(id="BAD", title="Surface")
+    with pytest.raises(ValidationError, match="visible text"):
+        Worksurface(id="surface", title=" ")
+    with pytest.raises(ValidationError, match="control characters"):
+        Worksurface(id="surface", title="bad\ttitle")
+    with pytest.raises(ValidationError, match="registry id"):
+        Worksurface(id="surface", title="Surface", widgets=["BAD"])
+
+    with pytest.raises(ValidationError, match="template id"):
+        WorkspaceTemplate(template_id="BAD", name="Shop", version="1.0.0")
+    with pytest.raises(ValidationError, match="visible text"):
+        WorkspaceTemplate(template_id="shop", name=" ", version="1.0.0")
+    with pytest.raises(ValidationError, match="control characters"):
+        WorkspaceTemplate(template_id="shop", name="bad\nname", version="1.0.0")
+    with pytest.raises(ValidationError, match="semver"):
+        WorkspaceTemplate(template_id="shop", name="Shop", version="1.0")
+    with pytest.raises(ValidationError, match="duplicate worksurface"):
+        WorkspaceTemplate(
+            template_id="shop",
+            name="Shop",
+            version="1.0.0",
+            worksurfaces=[
+                Worksurface(id="dup", title="One"),
+                Worksurface(id="dup", title="Two"),
+            ],
+        )

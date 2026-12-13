@@ -53,7 +53,14 @@ if TYPE_CHECKING:
 
 @runtime_checkable
 class WorkspaceTemplateStore(Protocol):
-    """Persists versioned workspace templates ("patterns")."""
+    """Persists versioned workspace templates ("patterns").
+
+    M1 product-local projection: Workspace
+    M1 product-local projection: Template
+
+    Protocol for Workshop workspace pattern envelopes; canonical Workspace and
+    spec-template ownership remain in ``maistro.workspaces`` and ``maistro.builders``.
+    """
 
     async def save_template(self, template: WorkspaceTemplate) -> None:
         """Store one template version. Re-saving the same (id, version) is an
@@ -103,6 +110,11 @@ class WidgetRegistry(Protocol):
 @runtime_checkable
 class WorkspaceLayoutStore(Protocol):
     """The durable composition boundary: scope-keyed, revision-checked.
+
+    M1 product-local projection: Workspace
+
+    Protocol for presentation compositions keyed by Workspace/Project scope;
+    canonical Workspace ownership remains in ``maistro.workspaces``.
 
     A write that did not land is not a success: every save is read back from
     the durable row and refused with :class:`~maistro.workshop.model.

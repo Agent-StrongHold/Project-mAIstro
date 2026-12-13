@@ -252,10 +252,14 @@ class TestUiContribution:
     one host surface from the closed vocabulary, inspected without importing
     package code (#2861)."""
 
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
     def test_ui_defaults_to_none(self) -> None:
         manifest = inspect_manifest(valid_manifest())
         assert manifest.ui is None
 
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
     def test_widgets_and_views_parse_into_the_snapshot(self) -> None:
         manifest = inspect_manifest(
             valid_manifest(
@@ -333,3 +337,11 @@ class TestUiContribution:
         )
         assert manifest.ui is not None
         assert manifest.ui.widgets[0].host in HOST_SURFACES
+
+    @pytest.mark.contract("boundary")
+    @pytest.mark.ac("ADR-121326-2861/AC-2")
+    def test_ui_ids_over_64_chars_are_refused_to_match_registry_bounds(self) -> None:
+        raw = json.loads(valid_manifest())
+        raw["ui"] = {"widgets": [{"id": "a" * 65, "host": "home", "title": "Too long"}]}
+        with pytest.raises(ManifestRejected, match="malformed ui widget id"):
+            inspect_manifest(json.dumps(raw).encode())

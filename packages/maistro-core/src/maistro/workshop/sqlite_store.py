@@ -31,6 +31,7 @@ from maistro.workshop.model import (
     WidgetResolution,
     WorkspaceTemplate,
     check_revision,
+    parse_host_surface,
     version_sort_key,
 )
 
@@ -176,7 +177,7 @@ def _registration_row(row: Any) -> WidgetRegistration:
     widget_id, host, title, extension_id, version, source_sha256 = row
     return WidgetRegistration(
         widget_id=str(widget_id),
-        host=str(host),
+        host=parse_host_surface(str(host)),
         title=str(title),
         extension_id=str(extension_id),
         version=str(version),
@@ -185,7 +186,15 @@ def _registration_row(row: Any) -> WidgetRegistration:
 
 
 class SqliteWorkspaceTemplateStore:
-    """SQLite ``WorkspaceTemplateStore``: versioned rows over canonical JSON."""
+    """SQLite ``WorkspaceTemplateStore``: versioned rows over canonical JSON.
+
+    M1 product-local projection: Workspace
+    M1 product-local projection: Template
+
+    Stores Workshop workspace pattern envelopes keyed by ``(template_id, version)``;
+    canonical Workspace and spec-template entities remain owned by ``maistro.workspaces``
+    and ``maistro.builders``.
+    """
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn
@@ -257,7 +266,13 @@ def _template_row(row: Any | None) -> WorkspaceTemplate | None:
 
 
 class SqliteWorkspaceLayoutStore:
-    """SQLite ``WorkspaceLayoutStore``: the durable composition boundary."""
+    """SQLite ``WorkspaceLayoutStore``: the durable composition boundary.
+
+    M1 product-local projection: Workspace
+
+    Persists presentation compositions keyed by Workspace/Project scope; canonical
+    Workspace ownership remains in ``maistro.workspaces``.
+    """
 
     def __init__(self, conn: aiosqlite.Connection) -> None:
         self._conn = conn

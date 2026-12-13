@@ -27,8 +27,11 @@ from typing import Any
 import pytest
 
 #: Environment variable naming the PostgreSQL server the durable leg runs
-#: against. Same contract as the events durable-store conformance suite.
+#: against. Same contract as the events durable-store conformance suite;
+#: ``MAISTRO_TEST_PG_DSN`` is also honored for CI jobs (such as
+#: ``quality-acceptance``) that export the DSN under that name.
 PG_URL_ENV = "MAISTRO_TEST_DATABASE_URL"
+PG_DSN_ENV = "MAISTRO_TEST_PG_DSN"
 
 #: When this is set, an empty ``PG_URL_ENV`` is a CI misconfiguration, not a
 #: skip: the leg must run and must not silently go green.
@@ -37,16 +40,16 @@ PG_REQUIRE_ENV = "MAISTRO_REQUIRE_PG_LEGS"
 
 def require_postgres_url() -> str:
     """The durable-test server URL, or a skip unless a server is guaranteed."""
-    url = os.environ.get(PG_URL_ENV, "")
+    url = os.environ.get(PG_URL_ENV, "") or os.environ.get(PG_DSN_ENV, "")
     if url:
         return url
     if os.environ.get(PG_REQUIRE_ENV):
         msg = (
-            f"{PG_REQUIRE_ENV} is set but {PG_URL_ENV} is empty: "
+            f"{PG_REQUIRE_ENV} is set but neither {PG_URL_ENV} nor {PG_DSN_ENV} is set: "
             "the PostgreSQL leg cannot run and must not be silently skipped"
         )
         raise RuntimeError(msg)
-    pytest.skip(f"{PG_URL_ENV} is unset; the PostgreSQL leg needs a real server")
+    pytest.skip(f"{PG_URL_ENV}/{PG_DSN_ENV} is unset; the PostgreSQL leg needs a real server")
 
 
 @dataclass
