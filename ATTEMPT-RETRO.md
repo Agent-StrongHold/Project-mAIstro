@@ -1,20 +1,22 @@
 ## What I tried
-- Inherited a stranded develop sync (MERGE_HEAD 78980f73d2, conflict only in ATTEMPT-RETRO.md). Resolved the conflict by hand (kept this lane's retro; other lanes' retros remain in their own history) and committed d632d1bffa — no destructive git commands used.
-- Merged origin/develop tip f5bf1e6b1d (#2820/#2822/#2856/#2857) cleanly → 48123fba90; verified zero voice-live files changed (`git diff --name-only 63a6df95ba..HEAD | grep -ci voice` → 0).
-- Re-proved every worker-runnable gate at the new head: ruff check, ruff format --check (7993 files), `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (1196/1196), check_enumerations.py, check-frontend-typed-client.py, check-security-inventory.py, check-suite-inventory.py (21 suites, 41363 identities), `uv sync --locked --extra dev`, mypy 10-package argv (1038 files).
-- Ran AC-mapped tests: test_voice_live_sessions.py + test_csp.py 66 passed; test_voice_auth.py + test_chat_voice_gates.py + test_voice_intent_contract.py 84 passed; tests/test_http_client_sites.py + tests/test_shipped_surface_truth.py 52 passed (were 3 FAILED in an earlier round); frontend `node --test tests/voice-live-transport.test.mjs` 3 passed; `npx playwright test --config voice-live.config.ts` 5 control-plate tests passed.
-- Read hosted check-runs in dispatch-context.json for pushed head 63a6df95ba: all completed runs success, final `gates-ran` success.
+- Scope frozen to issue #2810 at starting HEAD 38dc79c98ef8bdf66a5c90c590db67d0ec2edd5e in the assigned worktree; starting tree clean. No GitHub mutations or develop sync needed for this inspection.
+- Read repository instructions, the supplied issue body and check-0.log through check-4.log from job 862fa7f3f4d94c5a96c746fbeb21b569. Prior retrospective remains preserved in parent history.
+- Read proposed ADR-121226-9f2e and accepted ADR-083026-5fab; inspected live service/routes, transport, controls and adjacent tests. No competing execution path introduced in this round.
+- Ran exact requested vulture command: 1196 reviewed identities / 1196 findings, unclassified 0. No ledger amendment justified.
+- Ran `uv run pytest packages/hive-conductor/backend/tests/test_voice_live_sessions.py packages/hive-conductor/backend/tests/test_csp.py -x -q`: 66 passed; `node --test packages/hive-conductor/frontend/tests/voice-live-transport.test.mjs`: 3 passed.
+- Ran `uv run ruff check .`, `uv run ruff format --check .`, and `uv run python scripts/check-security-inventory.py`, `scripts/check_enumerations.py`, `scripts/check-frontend-typed-client.py`: all passed. No code/tests/ledger changes; inventory delta not applicable.
 
 ## What worked
-- All deterministic gates green at post-sync HEAD 48123fba90 (exact CI argv for vulture; enumerations "no new enumeration gaps"; typed-client "none new"; security inventory "OK: 67 cited paths"; suite inventory "ok: 21 suite(s)"; mypy "Success: no issues found in 1038 source files").
-- Hosted merge-queue evidence at 63a6df95ba: "Gate C — canonical clean install" completed/success 16:25:08Z (the brief's "in_progress" was stale), exact-debt-ledger, Quality / Vulture, Quality / Acceptance state, test, lint-and-type-check, hive-conductor-e2e(-ui) all success; `gates-ran` status success 17:24:31Z. No hosted gate failure exists to repair.
-- Prior findings all hold as fixed: security inventory passes; enumeration gaps closed; typed-client clean; active count is caller-scoped (test_voice_live_sessions.py:648); speech_started → interrupt() → response.cancel (voiceLiveTransport.ts:238-244, 324-329); Acceptance state success hosted.
+- Supplied driver logs report dependency sync success, ruff success, 7993 files formatted, 66 tests passed, and backend inventory matching 5590 tests. Fresh checks independently confirm lint, formatting and focused test results.
+- Security inventory: 67 paths / 26 rows OK; enumerations: no new gaps; typed client: 14 raw fetch / 67 hand-typed, none new. Vulture needs no ledger repair.
+- Chat.tsx:704–706 routes finalized voice through sendMessage; transport tests execute shipped TypeScript with browser I/O doubles and prove queued mic frames blocked after mute/end and late permissions released. These are meaningful but not real-service walkthrough evidence.
 
 ## What didn't
-- AC1 real-provider walkthrough, AC2 paired device/browser reports, AC3 real-browser audio-privacy verification and AC4 owner ratification remain unproven — verbatim in docs/adr/ADR-121226-9f2e-voice-live-native-audio-composer-mode.md:116-119. These need a consented registered native provider and a human owner; four consecutive rounds confirm they cannot be synthesized by a worker.
-- Hosted evidence is only at 63a6df95ba; the new sync merge 48123fba90 has no hosted run yet (its develop-side content passed CI on f5bf1e6b1d).
+- ADR-121226-9f2e:116–119 explicitly says "Real-provider walkthrough still required", "Paired device/browser scenario reports not yet collected", "Real-browser audio-privacy verification still required", and "Owner ratification outstanding". AC1–AC4 remain unproven; driver unit-test success is not that evidence.
+- Initial guessed ADR filename read returned "ENOENT: no such file or directory"; resolved with one filename search and read the actual accepted ADR. No unresolved ref was executed.
 
 ## What might work next
-- Owner: register a consented native provider, record two hands-free turns + barge-in + text↔voice + End on the final SHA with authorized artifacts; collect paired device/browser reports; ratify or reject ADR-121226-9f2e.
-- Re-run hosted CI at this lineage after the sync merge so Gate C and gates-ran are proven on 48123fba90.
-- No further scanner-only repair rounds: every deterministic gate is green at this head; the residual work is owner-run evidence, not code.
+- Owner: supply a consented registered native provider and final-SHA walkthrough covering two turns, barge-in, text/voice roundtrip, End and matching authorized artifacts (AC1).
+- Collect paired scenarios with device/browser versions, latency/placement/duplicate/correction/usage/failure data (AC2); verify real-browser outgoing mic traffic and adversarial lifecycle/scope cases (AC3).
+- Compare against #2809 and obtain owner-reviewed graduation decision (AC4). Proposed ADR is not ratification. Hosted Gate C at this final lineage remains UNVERIFIED locally; no GitHub mutations permitted.
+- Checked 1 issue; done 0 graduation; skipped 0; errors 1 resolved filename lookup. BLOCKED on owner evidence, not a reproduced deterministic gate failure. Only ATTEMPT-RETRO.md changed in this round.
