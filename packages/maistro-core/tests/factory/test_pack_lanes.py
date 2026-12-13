@@ -8,7 +8,6 @@ the lane itself must never fabricate Attempt identity.
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -68,8 +67,8 @@ def _make_budget(**overrides: object) -> PackLaneBudget:
     return PackLaneBudget(**values)  # type: ignore[arg-type]
 
 
-def _make_graph_manifest(*node_ids: str) -> PackManifest:
-    """A minimal pack manifest whose graph asset declares the given nodes."""
+def _make_graph_manifest(*node_ids: str, edges: tuple[tuple[str, str], ...] = ()) -> PackManifest:
+    """A minimal pack manifest whose graph asset declares the given nodes/edges."""
     asset = PackAsset(
         asset_id="lane-graph",
         version="1.0.0",
@@ -80,7 +79,7 @@ def _make_graph_manifest(*node_ids: str) -> PackManifest:
                 PackGraphNode(node_id=node_id, node_type="tool", name=node_id)
                 for node_id in node_ids
             ),
-            edges=(),
+            edges=edges,
         ),
     )
     return PackManifest(
@@ -101,7 +100,10 @@ def _make_graph_manifest(*node_ids: str) -> PackManifest:
 
 def _make_spec(**overrides: object) -> PackLaneSpec:
     values: dict[str, object] = {
-        "pack_manifest": _make_graph_manifest("n1", "n2"),
+        # A lane admits only single-node, edge-free pack graph assets: the
+        # lane performs no traversal of its own, so anything topological
+        # belongs to the canonical graph executor.
+        "pack_manifest": _make_graph_manifest("n1"),
         "pack_asset_id": "lane-graph",
         "budget": _make_budget(),
         "sandbox_config": SandboxConfig(),
@@ -594,7 +596,7 @@ class TestPackLaneAdmission:
         assert receipt.state is PackLaneState.ADMITTED
         assert lane.child_run is not None
         create = store.create_kwargs[0]
-        assert create["node_count"] == 2  # the pack graph asset instantiated
+        assert create["node_count"] == 1  # the pack graph asset instantiated
         assert create["actor_principal_id"] == "principal-1"
         assert create["goal_id"] == "goal-1"
         assert create["goal_revision"] == 1
@@ -627,6 +629,30 @@ class TestPackLaneAdmission:
         with pytest.raises(PackLanePackError, match="missing-asset"):
             await lane.admit()
 
+    async def test_multi_node_pack_graph_is_rejected_at_admission(self):
+        # A lane performs no graph traversal of its own: walking a multi-node
+        # graph in definition order would ignore topology and edge conditions
+        # and duplicate the canonical graph executor's authority. Admission
+        # refuses it before any child Run or sandbox exists.
+        lane, store, backend, _ = _make_lane(
+            spec=_make_spec(pack_manifest=_make_graph_manifest("n1", "n2"))
+        )
+        with pytest.raises(PackLanePackError, match="single-node graph assets"):
+            await lane.admit()
+        assert store.create_kwargs == []
+        assert backend.spawned == []
+
+    async def test_edged_pack_graph_is_rejected_at_admission(self):
+        # Even one edge implies topology the lane must not interpret; only
+        # the canonical graph executor may traverse edges. A single node with
+        # a self-edge isolates the edge branch of the admission guard.
+        manifest = _make_graph_manifest("n1", edges=(("n1", "n1"),))
+        lane, store, backend, _ = _make_lane(spec=_make_spec(pack_manifest=manifest))
+        with pytest.raises(PackLanePackError, match=r"1 node\(s\) and 1 edge\(s\)"):
+            await lane.admit()
+        assert store.create_kwargs == []
+        assert backend.spawned == []
+
 
 class TestPackLaneExecutionLoop:
     """The real execution loop: budget, permissions, quota, truthful receipts."""
@@ -639,10 +665,10 @@ class TestPackLaneExecutionLoop:
         assert lane.state is PackLaneState.COMPLETED
         assert receipt.state is PackLaneState.COMPLETED
         assert receipt.is_terminal() is True
-        assert len(runner.requests) == 2
-        assert [r.attempt_index for r in runner.requests] == [1, 2]
+        assert len(runner.requests) == 1
+        assert [r.attempt_index for r in runner.requests] == [1]
         assert all(r.run_id == lane.child_run.run_id for r in runner.requests)
-        assert len(receipt.attempt_ids) == 2
+        assert len(receipt.attempt_ids) == 1
         # the child Run walked the canonical lifecycle (created -> queued ->
         # running) and terminalized completed
         assert store.transitions == [
@@ -660,31 +686,32 @@ class TestPackLaneExecutionLoop:
         receipt = await lane.execute()
 
         assert receipt.state is PackLaneState.COMPLETED
-        assert lane.budget_consumed.tokens == 1200
-        assert lane.budget_consumed.micro_usd == 80000
-        assert lane.budget_consumed.wall_time_seconds == 20
-        assert lane.budget_remaining.tokens == 0  # clamped at the ceiling
-        assert lane.budget_remaining.micro_usd == 20000
-        # each runner call saw the budget remaining *before* its attempt
+        assert lane.budget_consumed.tokens == 600
+        assert lane.budget_consumed.micro_usd == 40000
+        assert lane.budget_consumed.wall_time_seconds == 10
+        assert lane.budget_remaining.tokens == 400
+        assert lane.budget_remaining.micro_usd == 60000
+        # the runner call saw the budget remaining *before* its attempt
         assert runner.requests[0].budget_remaining.tokens == 1000
-        assert runner.requests[1].budget_remaining.tokens == 400
 
-    async def test_budget_ceiling_stops_before_next_attempt_with_truthful_receipt(self):
-        runner = FakeRunner(
-            usage=PackLaneAttemptUsage(tokens=600, micro_usd=40000, wall_time_seconds=10)
-        )
-        spec = replace(_make_spec(), budget=_make_budget(tokens=600))
-        lane, _, _, _ = _make_lane(spec=spec, runner=runner)
+    async def test_midturn_budget_exhaustion_stops_the_lane_with_a_truthful_receipt(self):
+        # PackLaneAttemptRequest carries the remaining-budget snapshot so the
+        # wired executor can check the ceiling *during* its turn; hitting it
+        # mid-turn surfaces as PackLaneBudgetExhausted and the lane stops
+        # itself with a truthful receipt — it does not stop the fleet.
+        async def exhausts_mid_turn(request: PackLaneAttemptRequest) -> Attempt:
+            raise PackLaneBudgetExhausted(
+                f"mid-turn ceiling hit with tokens={request.budget_remaining.tokens} left"
+            )
+
+        lane, _, _, _ = _make_lane(runner=exhausts_mid_turn)  # type: ignore[arg-type]
         await lane.admit()
         receipt = await lane.execute()
 
         assert receipt.state is PackLaneState.BUDGET_EXHAUSTED
         assert receipt.is_terminal() is True
-        # one Attempt ran; the second was refused at the pre-attempt ceiling check
-        assert len(runner.requests) == 1
-        assert len(receipt.attempt_ids) == 1
-        assert "budget ceiling before attempt 2" in receipt.termination_reason
-        assert lane.budget_remaining.tokens == 0
+        assert receipt.attempt_ids == ()  # the interrupted Attempt never completed
+        assert "budget exhausted: mid-turn ceiling" in receipt.termination_reason
 
     async def test_zero_budget_never_starts_an_attempt(self):
         runner = FakeRunner()
@@ -716,7 +743,7 @@ class TestPackLaneExecutionLoop:
         receipt = await lane.execute()
 
         assert receipt.state is PackLaneState.COMPLETED
-        assert len(runner.requests) == 2
+        assert len(runner.requests) == 1
 
     async def test_empty_allowlist_denies_every_tool(self):
         runner = FakeRunner(call_tool="read_file")
@@ -733,7 +760,7 @@ class TestPackLaneExecutionLoop:
 
         async def quota_gate() -> bool:
             calls["count"] += 1
-            return calls["count"] > 1  # window exhausts after the first attempt
+            return True  # the fleet-wide window is exhausted
 
         runner = FakeRunner()
         lane, _, _, _ = _make_lane(runner=runner, quota_gate=quota_gate)
@@ -742,8 +769,11 @@ class TestPackLaneExecutionLoop:
 
         assert receipt.state is PackLaneState.QUOTA_STOP
         assert receipt.is_terminal() is True
-        assert "quota window exhausted before attempt 2" in receipt.termination_reason
-        assert len(runner.requests) == 1
+        # the minted child-run node id rides in the reason; the stable part is
+        # that the hard stop names the attempt it refused to start
+        assert "fleet quota window exhausted before attempt 1 (node" in receipt.termination_reason
+        assert runner.requests == []  # hard stop: no Attempt started
+        assert calls["count"] == 1  # consulted once, ahead of the lane's only node
 
     async def test_quota_stop_corrupts_no_other_lane_receipt(self):
         async def always_exhausted() -> bool:
@@ -764,23 +794,21 @@ class TestPackLaneExecutionLoop:
         assert second_receipt.termination_reason != first_receipt.termination_reason
         assert first_receipt.state is PackLaneState.COMPLETED
         assert first_receipt.termination_reason == "pack execution completed"
-        assert len(first_receipt.attempt_ids) == 2
+        assert len(first_receipt.attempt_ids) == 1
         assert second_receipt.attempt_ids == ()
 
     async def test_child_run_settles_failed_on_budget_exhaustion(self):
-        runner = FakeRunner(
-            usage=PackLaneAttemptUsage(tokens=600, micro_usd=40000, wall_time_seconds=10)
-        )
-        spec_budget = _make_budget(tokens=600)
-        spec = _make_spec(budget=spec_budget)
-        lane, store, _, _ = _make_lane(spec=spec, runner=runner)
+        async def exhausts_mid_turn(request: PackLaneAttemptRequest) -> Attempt:
+            raise PackLaneBudgetExhausted("mid-turn ceiling hit with tokens=0 left")
+
+        lane, store, _, _ = _make_lane(runner=exhausts_mid_turn)  # type: ignore[arg-type]
         await lane.admit()
         receipt = await lane.execute()
 
         assert receipt.state is PackLaneState.BUDGET_EXHAUSTED
         child = store.runs[lane.child_run.run_id]
         assert child.status is RunStatus.FAILED
-        assert "budget ceiling" in (child.error or "")
+        assert "budget exhausted" in (child.error or "")
 
     async def test_runner_failure_yields_failed_receipt(self):
         async def broken_runner(request: PackLaneAttemptRequest) -> Attempt:
@@ -957,7 +985,7 @@ class TestPackLaneAgainstCanonicalStore:
             )
 
         spec = _make_spec(
-            pack_manifest=_make_graph_manifest("plan", "verify"),
+            pack_manifest=_make_graph_manifest("plan"),
             budget=_make_budget(
                 workspace_id="ws-lane",
                 project_id=project.project_id,
@@ -980,8 +1008,8 @@ class TestPackLaneAgainstCanonicalStore:
 
         assert receipt.state is PackLaneState.COMPLETED
         assert receipt.termination_reason == "pack execution completed"
-        assert len(receipt.attempt_ids) == 2
-        assert lane.budget_consumed.tokens == 200
+        assert len(receipt.attempt_ids) == 1
+        assert lane.budget_consumed.tokens == 100
         child = await store.get_run(lane.child_run.run_id)
         assert child is not None and child.status is RunStatus.COMPLETED
         node_runs = await store.list_node_runs(lane.child_run.run_id)

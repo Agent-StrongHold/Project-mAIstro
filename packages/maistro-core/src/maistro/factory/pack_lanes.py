@@ -339,6 +339,18 @@ class PackLane:
 
         graph, persona_id = await self._resolve_pack_asset()
 
+        # A lane executes each graph node as one independent Attempt through the
+        # wired runner; it performs no graph traversal of its own. Reject
+        # multi-node graphs at admission rather than silently walking them in
+        # definition order (which ignores topology and edge conditions).
+        if len(graph.nodes) > 1 or graph.edges:
+            raise PackLanePackError(
+                f"pack graph {graph.graph_id!r} has "
+                f"{len(graph.nodes)} node(s) and {len(graph.edges)} edge(s); "
+                "pack lanes support only single-node graph assets — non-trivial "
+                "traversal must go through the canonical graph executor"
+            )
+
         # Create the child Run through the store's governed delegation seam.
         self._child_run = await self._run_store.create_run(
             graph,
@@ -538,7 +550,7 @@ class PackLane:
     async def _execute_with_budget_and_permissions(self) -> None:
         """Execute the child Run's graph nodes with budget and permission enforcement.
 
-        For each node, in the pack graph's definition order:
+        For each admitted node
         1. the fleet quota gate is consulted — an exhausted window is a hard
            stop (:class:`PackLaneQuotaStop`);
         2. the remaining budget is checked — a zero ceiling stops the lane
@@ -551,8 +563,9 @@ class PackLane:
         The lane never creates or owns Attempt identity; the runner wired to
         the canonical Run/Attempt services does. A lane whose pack asset is a
         persona or rubric runs a zero-node graph and completes without
-        Attempts — the traversal semantics of a non-trivial graph remain with
-        the canonical graph executor.
+        Attempts; graph assets with more than one node or any edge are
+        rejected at admission, so the traversal semantics of a non-trivial
+        graph remain with the canonical graph executor.
         """
         assert self._child_run is not None  # admitted
         graph = self._child_run.graph.materialize()
