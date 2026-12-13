@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +42
+  packages/maistro-core/tests: +46
 ---
 # 38 move authority under the lock, and the routing suite's durable legs
 
@@ -18,6 +18,17 @@ Two movements, both for #38 closeout:
   is deliberately absent: it has no await between decision and write, so it
   cannot be the store that races — the same exemption
   `test_store_boundary_authority_race.py` records.
+
+  A second pair in the same file (+4 more: two tests × the two durable legs)
+  reaches the re-check's own refusals, which the first pair cannot: the
+  pre-lock `_authorize_administer` refuses a blank principal and an unbound
+  Workspace store before the lock, so the connection-bound re-check never
+  sees them unless the state goes stale between the pre-lock answer and the
+  lock. Both tests hand it that stale state through the same window — the
+  re-check receives a blanked principal / the store is unbound after a
+  successful pre-check — and pin that it refuses and the tree stays put. The
+  diff-coverage gate had scored those two SQLite lines at 0% for exactly this
+  reason (81.8% of 11 changed lines, uncovered 177 and 179).
 
 - `packages/maistro-core/tests/tasks/test_workspace_routing.py` (+38: 19
   `spine`-fixture tests × the two added sqlite/postgres legs) now runs the
