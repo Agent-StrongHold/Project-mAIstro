@@ -3111,6 +3111,16 @@ jobs:
           PYTHONPATH: packages/maistro-core/src
         run: |
           uv run pytest formal/ --timeout=120 -q
+      # ----- Pillar 2b: Factory surface fuzzers (#2832) -----
+      # Property-based fuzzers with shrinking for the three Factory surfaces
+      # named by #2832 (pack schema, tool-call decoders, stream normalizer).
+      # Budget: max_examples=50 per property keeps the whole module inside
+      # seconds of this job's 20-minute cap, and --timeout=120 keeps any
+      # single example from wedging the gate. Discovered examples replay
+      # from Hypothesis's database, so a found failure stays found.
+      - name: Factory surface fuzzers (pack schema / tool-call decoders / stream normalizer)
+        run: |
+          uv run pytest packages/maistro-core/tests/factory_quality --timeout=120 -q
 
   quality-lifecycles:
     name: Quality / Execution lifecycles
