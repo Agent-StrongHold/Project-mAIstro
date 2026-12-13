@@ -20,39 +20,25 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
 
-from maistro.runs.model import TERMINAL_ATTEMPT_STATUSES, RunStatus
+import structlog
+
+from maistro.runs.model import TERMINAL_ATTEMPT_STATUSES, TERMINAL_RUN_STATUSES, RunStatus
 
 if TYPE_CHECKING:
     from maistro.extensions.packs import PackManifest
     from maistro.runs.model import Attempt
     from maistro.sandbox.protocol import SandboxConfig, SandboxInstance
 
+logger = structlog.get_logger(__name__)
 
-class PackLaneState(StrEnum):
-    """Durable states of a pack lane's child Run."""
-
-    CREATED = "created"
-    ADMITTED = "admitted"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    BUDGET_EXHAUSTED = "budget_exhausted"
-    QUOTA_STOP = "quota_stop"
-
-
-TERMINAL_LANE_STATES: frozenset[PackLaneState] = frozenset(
-    {
-        PackLaneState.COMPLETED,
-        PackLaneState.FAILED,
-        PackLaneState.CANCELLED,
-        PackLaneState.BUDGET_EXHAUSTED,
-        PackLaneState.QUOTA_STOP,
-    }
-)
+#: A lane carries no work-state vocabulary of its own. Its state IS the child
+#: Run's canonical :class:`RunStatus` — ``Goal -> Graph -> Run -> NodeRun ->
+#: Attempt`` is the one execution identity, so a parallel lane enum would be
+#: exactly the second lifecycle the convergence program forbids. Lane-specific
+#: truths (budget exhaustion, fleet quota stops) ride the receipt's
+#: ``termination_reason``, never a parallel status vocabulary.
 
 
 class PackLaneError(RuntimeError):
@@ -111,17 +97,27 @@ class PackLaneBudget:
                 raise ValueError(f"{name} must be a non-empty string")
 
 
+def _budget_units(budget: PackLaneBudget) -> dict[str, int]:
+    """The three ledger units of a budget, plain for structured logging."""
+    return {
+        "tokens": budget.tokens,
+        "micro_usd": budget.micro_usd,
+        "wall_time_seconds": budget.wall_time_seconds,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class PackLaneReceipt:
     """Truthful receipt emitted when a lane terminates.
 
-    Carries the exact reason for termination and the final budget consumption.
-    A fleet-wide quota stop corrupts no receipt — each lane's receipt is
-    independent and auditable.
+    ``state`` is the child Run's canonical :class:`RunStatus` — the one
+    execution identity — and ``termination_reason`` carries the exact cause
+    (``budget exhausted: …``, ``quota stop: …``). A fleet-wide quota stop
+    corrupts no receipt — each lane's receipt is independent and auditable.
     """
 
     lane_id: str
-    state: PackLaneState
+    state: RunStatus
     budget_consumed: PackLaneBudget
     budget_remaining: PackLaneBudget
     termination_reason: str
@@ -129,7 +125,7 @@ class PackLaneReceipt:
     attempt_ids: tuple[str, ...] = ()
 
     def is_terminal(self) -> bool:
-        return self.state in TERMINAL_LANE_STATES
+        return self.state in TERMINAL_RUN_STATUSES
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,6 +155,26 @@ class PackLaneAttemptRequest:
     attempt_index: int
     budget_remaining: PackLaneBudget
     permission_gate: Callable[[str], Awaitable[None]]
+
+    def __post_init__(self) -> None:
+        """Fail fast on a malformed delegation payload.
+
+        This is the one object the canonical executor consumes. A lane that
+        delegates an empty run/node id or a non-callable permission gate
+        would otherwise surface as an opaque executor failure instead of a
+        contract error at the seam.
+        """
+        for name in ("lane_id", "run_id", "node_id"):
+            if not getattr(self, name).strip():
+                raise ValueError(f"{name} must be a non-empty string")
+        if (
+            isinstance(self.attempt_index, bool)
+            or not isinstance(self.attempt_index, int)
+            or self.attempt_index < 1
+        ):
+            raise ValueError("attempt_index must be a positive integer")
+        if not callable(self.permission_gate):
+            raise ValueError("permission_gate must be an awaitable callable")
 
 
 #: The canonical Attempt seam. A deployment wires this to the Run/Attempt
@@ -278,7 +294,7 @@ class PackLane:
         self._child_run: Any | None = None
         self._sandbox_instance: SandboxInstance | None = None
         self._sandbox_backend: Any | None = None
-        self._state = PackLaneState.CREATED
+        self._state: RunStatus = RunStatus.CREATED
         self._attempt_ids: list[str] = []
         self._budget_consumed = PackLaneBudget(
             tokens=0,
@@ -297,7 +313,8 @@ class PackLane:
         return self._spec
 
     @property
-    def state(self) -> PackLaneState:
+    def state(self) -> RunStatus:
+        """The child Run's canonical status as the lane last recorded it."""
         return self._state
 
     @property
@@ -310,11 +327,12 @@ class PackLane:
 
     @property
     def budget_remaining(self) -> PackLaneBudget:
+        consumed = self.budget_consumed
         return PackLaneBudget(
-            tokens=max(0, self._spec.budget.tokens - self._budget_consumed.tokens),
-            micro_usd=max(0, self._spec.budget.micro_usd - self._budget_consumed.micro_usd),
+            tokens=max(0, self._spec.budget.tokens - consumed.tokens),
+            micro_usd=max(0, self._spec.budget.micro_usd - consumed.micro_usd),
             wall_time_seconds=max(
-                0, self._spec.budget.wall_time_seconds - self._budget_consumed.wall_time_seconds
+                0, self._spec.budget.wall_time_seconds - consumed.wall_time_seconds
             ),
             workspace_id=self._spec.budget.workspace_id,
             project_id=self._spec.budget.project_id,
@@ -334,8 +352,8 @@ class PackLane:
         seam re-instantiates it when scoring). Unknown assets fail admission
         with :class:`PackLanePackError`.
         """
-        if self._state != PackLaneState.CREATED:
-            raise PackLaneError(f"lane already admitted, state={self._state.value}")
+        if self._child_run is not None:
+            raise PackLaneError(f"lane already admitted (child run {self._child_run.run_id!r})")
 
         graph, persona_id = await self._resolve_pack_asset()
 
@@ -361,7 +379,6 @@ class PackLane:
             goal_id=self._spec.goal_id,
             goal_revision=self._spec.goal_revision,
         )
-        self._state = PackLaneState.ADMITTED
 
         # Spawn the sandbox with the Blast Door profile.
         self._sandbox_instance = await self._spawn_sandbox()
@@ -378,43 +395,50 @@ class PackLane:
         itself at its ceiling with a truthful receipt; a fleet-wide quota
         stop yields a distinct, equally truthful one.
         """
-        if self._state != PackLaneState.ADMITTED:
-            raise PackLaneError(f"lane not admitted, state={self._state.value}")
+        if self._child_run is None:
+            raise PackLaneError("lane not admitted; call admit() first")
 
-        self._state = PackLaneState.RUNNING
         reason = "pack execution completed"
         try:
             await self._transition_child_run(RunStatus.RUNNING)
+            self._state = RunStatus.RUNNING
             await self._execute_with_budget_and_permissions()
-            self._state = PackLaneState.COMPLETED
+            self._state = RunStatus.COMPLETED
         except PackLaneBudgetExhausted as e:
-            self._state = PackLaneState.BUDGET_EXHAUSTED
+            self._state = RunStatus.FAILED
             reason = f"budget exhausted: {e}"
         except PackLaneQuotaStop as e:
-            self._state = PackLaneState.QUOTA_STOP
+            self._state = RunStatus.FAILED
             reason = f"quota stop: {e}"
         except Exception as e:
-            self._state = PackLaneState.FAILED
+            self._state = RunStatus.FAILED
             reason = f"execution failed: {e}"
         finally:
             try:
-                await self._settle_child_run(reason)
+                await self._settle_child_run(self._state, reason)
             except Exception as e:
                 # The lane's own decision stands, but the receipt must tell
                 # the truth about the child Run's settlement too.
-                self._state = PackLaneState.FAILED
+                self._state = RunStatus.FAILED
                 reason = f"{reason}; child run settlement failed: {e}"
             await self._cleanup_sandbox()
         return self._build_receipt(reason)
 
     async def stop(self, reason: str = "stop requested") -> PackLaneReceipt:
-        """Stop the lane gracefully: cancel the child Run and reclaim Attempts."""
-        if self._state in TERMINAL_LANE_STATES:
+        """Stop the lane gracefully: cancel the child Run and reclaim Attempts.
+
+        Lapsed-lease in-flight Attempts are reclaimed through the store's
+        canonical reclaim before teardown, and their ids join the receipt, so
+        the stop is auditable end to end. Attempts with a live lease stay
+        owned by their worker (they may still resume).
+        """
+        if self._state in TERMINAL_RUN_STATUSES:
             return self._build_receipt(f"already terminal: {self._state.value}")
 
-        self._state = PackLaneState.CANCELLED
+        self._state = RunStatus.CANCELLED
         try:
-            await self._settle_child_run(reason)
+            await self._settle_child_run(RunStatus.CANCELLED, reason)
+            await self.reclaim_attempts()
         finally:
             await self._cleanup_sandbox()
         return self._build_receipt(reason)
@@ -435,7 +459,7 @@ class PackLane:
         return self._build_receipt(f"reclaimed {len(reclaimed)} attempts")
 
     def _build_receipt(self, reason: str) -> PackLaneReceipt:
-        return PackLaneReceipt(
+        receipt = PackLaneReceipt(
             lane_id=self._spec.lane_id,
             state=self._state,
             budget_consumed=self._budget_consumed,
@@ -443,6 +467,20 @@ class PackLane:
             termination_reason=reason,
             attempt_ids=tuple(self._attempt_ids),
         )
+        if receipt.is_terminal():
+            # Terminal receipts are audit evidence (issue #2826): the budget
+            # units land in the structured log so a ceiling stop or a fleet
+            # quota stop is traceable before any composition root exists.
+            logger.info(
+                "pack lane terminated",
+                lane_id=receipt.lane_id,
+                state=receipt.state.value,
+                budget_consumed=_budget_units(receipt.budget_consumed),
+                budget_remaining=_budget_units(receipt.budget_remaining),
+                termination_reason=receipt.termination_reason,
+                attempt_ids=receipt.attempt_ids,
+            )
+        return receipt
 
     def _delegation_provenance(self) -> dict[str, Any]:
         manifest = self._spec.pack_manifest
@@ -567,8 +605,9 @@ class PackLane:
         rejected at admission, so the traversal semantics of a non-trivial
         graph remain with the canonical graph executor.
         """
-        assert self._child_run is not None  # admitted
-        graph = self._child_run.graph.materialize()
+        run = self.child_run
+        assert run is not None  # admitted
+        graph = run.graph.materialize()
         for index, node in enumerate(graph.nodes, start=1):
             if self._quota_gate is not None and await self._quota_gate():
                 raise PackLaneQuotaStop(
@@ -587,11 +626,18 @@ class PackLane:
                 )
             request = PackLaneAttemptRequest(
                 lane_id=self._spec.lane_id,
-                run_id=self._child_run.run_id,
+                run_id=run.run_id,
                 node_id=node.node_id,
                 attempt_index=index,
                 budget_remaining=remaining,
                 permission_gate=self._permission_gate,
+            )
+            logger.info(
+                "pack lane attempt delegated",
+                lane_id=request.lane_id,
+                run_id=request.run_id,
+                node_id=request.node_id,
+                attempt_index=request.attempt_index,
             )
             attempt = await self._attempt_runner(request)
             self._attempt_ids.append(attempt.attempt_id)
@@ -646,21 +692,15 @@ class PackLane:
                 result=result if last else None,
             )
 
-    async def _settle_child_run(self, reason: str) -> None:
-        """Map the lane's terminal state onto the child Run's canonical status."""
-        if self._state is PackLaneState.COMPLETED:
+    async def _settle_child_run(self, target: RunStatus, reason: str) -> None:
+        """Settle the child Run onto ``target`` along the canonical path."""
+        if target is RunStatus.COMPLETED:
             await self._transition_child_run(
                 RunStatus.COMPLETED,
                 result={"lane_id": self._spec.lane_id, "termination_reason": reason},
             )
-        elif self._state is PackLaneState.CANCELLED:
-            await self._transition_child_run(RunStatus.CANCELLED, error=reason)
-        elif self._state in {
-            PackLaneState.FAILED,
-            PackLaneState.BUDGET_EXHAUSTED,
-            PackLaneState.QUOTA_STOP,
-        }:
-            await self._transition_child_run(RunStatus.FAILED, error=reason)
+        else:
+            await self._transition_child_run(target, error=reason)
 
     async def _cleanup_sandbox(self) -> None:
         """Destroy the sandbox through the backend that spawned it. Idempotent."""
@@ -674,10 +714,11 @@ class PackLane:
 
     async def _reclaim_inflight_attempts(self) -> list[str]:
         """Settle the child Run's lapsed-lease Attempts through the store's reclaim."""
-        if self._child_run is None:
+        run = self.child_run
+        if run is None:
             return []
         reclaimed: list[str] = []
-        for node_run in await self._run_store.list_node_runs(self._child_run.run_id):
+        for node_run in await self._run_store.list_node_runs(run.run_id):
             for attempt in await self._run_store.list_attempts(node_run.node_run_id):
                 if attempt.status in TERMINAL_ATTEMPT_STATUSES:
                     continue
@@ -736,7 +777,6 @@ __all__ = [
     "PackLaneReceipt",
     "PackLaneSandboxError",
     "PackLaneSpec",
-    "PackLaneState",
     "PackLaneUsageExtractor",
     "create_pack_lane",
     "default_usage_extractor",

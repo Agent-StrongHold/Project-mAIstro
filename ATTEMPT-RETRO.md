@@ -1,38 +1,61 @@
+# Attempt retrospective — lane L2826 round 8 (CI-repair: vulture per-identity ledger)
+
 ## What I tried
-- Validated issue #2826 only at assigned head d55ddd05c11a, base c20534687245; initial tree clean.
-- Read repository instructions, ADR-062 execution decision, ADR-093 isolation decision,
-  ADR-081226-a66b lifecycle, pack_lanes.py and adjacent lane tests.
-- Inspected supplied check-0..4.log; ran fresh factory pytest, ruff check/format,
-  CI-exact vulture, lifecycle, both reachability provenance gates and model-egress.
-- Ran integration-scope local path classifier/required-check resolver; no GitHub refresh.
-- Changed only 2826-validation.md and this retrospective. No test/ledger edits warranted.
+- Re-verified every round-7 claim fresh instead of trusting it: origin/develop still at
+  c2053468 with zero pack_lanes rows in base `ratchet-authorizations.json` (two-merge rule
+  confirmed live); the four failing gates reproduced at head 821104d6e8 (vulture 1196→1204;
+  lifecycle PackLaneState NEW; both reachability provenance gates; convergence matrix was
+  already green — round 7's "four gates" list was partly stale).
+- `packages/maistro-core/src/maistro/factory/pack_lanes.py`: removed the `PackLaneState`
+  second work-state vocabulary — the lane's state is now the child Run's canonical
+  `RunStatus` (+ `TERMINAL_RUN_STATUSES`); budget/quota truths ride `termination_reason`.
+  Eliminated all 8 unauthorized vulture identities by genuine consumption: `budget_remaining`
+  derives via the `budget_consumed` property, child-run reads via the `child_run` property,
+  `stop()` now really reclaims lapsed-lease Attempts through the public `reclaim_attempts()`
+  (its docstring already claimed it), terminal receipts emit budget units/reason/attempt ids
+  to structlog, and `PackLaneAttemptRequest` gained `__post_init__` fail-fast validation.
+- `scripts/check-reachability.py`: classified `maistro.factory.pack_lanes` as an
+  inactive-contract-leaf in `_EXCLUDED_PACKAGE_PYTHON` per the established #1893/#2625
+  precedent used for its factory siblings; pruned the candidate reachability-baseline row +
+  note, the `factory-pack-lane-contract` disposition group, the 8 banked vulture rows, and
+  the stale `PackLaneState` lifecycle classification (all pure deletions).
+- `docs/architecture/CONVERGENCE-MATRIX.md` Shared-contracts row `few` → `none`;
+  `docs/testing/inventory-notes/auto-2826-...-d821.md` delta +44 → +49 with prose;
+  `2826-validation.md` round-8 addendum.
 
 ## What worked
-- `uv run pytest packages/maistro-core/tests/factory -x -q`: 95 passed.
-- `uv run ruff check .` and `uv run ruff format --check .`: exit 0.
-- Model-egress exits 0: 16 unchanged callers; this does not prove zero raw HTTP.
-- Supplied inventory log: core suite 20884 matches; no tests added this round.
-- quality/vulture-baseline.json:171-175,775,1176-1177 already banks all eight findings.
-- Recorded reproducible, criterion-by-criterion evidence in 2826-validation.md.
+- All gates green at the repair commit, CI-exact args: `check-vulture-baseline.py
+  packages/*/src --min-confidence 60 --exclude '*/third_party/*'` 1196→1196 (exit 0);
+  `check-execution-lifecycles.py` 19→19; `check-reachability.py`,
+  `check-reachability-provenance.py`, `check-reachability-dispositions(-provenance).py`,
+  `check-convergence-matrix.py`, `check-ac-state.py`, `check-model-egress.py`,
+  `check-ratchet-provenance.py`, `check-shipped-surface-truth.py` all exit 0.
+- Root ledger-identity tests 116 passed (`test_check_convergence_matrix`,
+  `test_check_execution_lifecycles`, `test_check_reachability_dispositions`,
+  `test_reachability_baseline_identity` — the four that failed CI at 2d9e48cdcb).
+- Factory suite 100 passed (49 in test_pack_lanes.py); full `packages/maistro-core/tests`
+  19460 passed / 1420 skipped / 9 xfailed in 11m; mypy clean; ruff check + format clean;
+  `check-suite-inventory.py` ok after the recorded +5 delta.
 
 ## What didn't
-- Vulture exits 1: "New Vulture debt is not authorized by the trusted base."
-- Lifecycle exits 1: "NEW work-state vocabulary is absent from the trusted base and has no already-landed authorization".
-- Reachability exits 1: "NEW unreachable module absent from trusted base and not previously authorized".
-- Dispositions exits 1: "NEW disposition absent from trusted ledger and not covered by an already-landed reachability authorization".
-- Earlier claims of proven AC3/AC5 were too strong: mid-turn test injects an exception,
-  not usage; reclaim tests do not kill/restart a worker or reconcile the Run.
-- No production PackLane construction found outside exports/module; runner payload
-  lacks sandbox identity. Sandbox spawning alone does not prove isolated execution.
-- integration-scope requires four remote specialized legs; their completion is UNVERIFIED.
-- AC1-6 remain unproven at product level; details and source lines in validation note.
+- Banking-only repair is mechanically impossible from this lane: the vulture gate judges new
+  debt against the merge-base ledger and `load_authorizations` reads the base's grants, so
+  rounds 1–7's candidate-ledger rows could never pass. This round eliminated the debt
+  instead of banking it.
+- Round 7's retro over-claimed: convergence-matrix and the plain dispositions gate were
+  already green at 821104d6e8; its "reachability provenance gates exit 1" needed the
+  no-pipe re-run to confirm (first run's exit code captured `tail`'s, not the script's).
+- AC1/AC2/AC3/AC4/AC5/AC6 product criteria remain unproven — no composition root exists
+  (#2831 owner scope), no landlock/seccomp execution of real work inside the spawned
+  sandbox, no mid-turn token ledger, no UI/Agent/API parity harness. Code changes here do
+  not manufacture that evidence.
 
 ## What might work next
-- Owner must land trusted-base authorization or approve canonical composition-root work;
-  do not repeat unchanged scan-only repair rounds or delete public fields to silence gates.
-- Wire canonical Attempt execution, selected sandbox and Invocation accounting together;
-  test consumed usage and Attempt identity on interruption, then actual process-death replay.
-- Prove real-repository first-party pack execution, Linux deny/no-leak tests and UI/Agent/API parity.
-- Identify AC4's install-split consumer list. Preserve ADR-093 autonomous isolation floor.
-- Check the required docker-build, hive-conductor-e2e, hive-conductor-e2e-ui and wheel-imports
-  evidence when available; do not treat `in_progress` as a failed classifier.
+- Owner decision A: land the #2831/#2823 Factory worksurface wiring (imports pack_lanes
+  from a reachable module) — then prune the `_EXCLUDED_PACKAGE_PYTHON` entry per the
+  #41/#1852 precedent and prove AC1/AC6 against real runners.
+- Owner decision B: land trusted-base grants on develop if the library-contract posture is
+  preferred for any residual identities.
+- AC2: execute real Attempt work inside the spawned Blast Door sandbox (pass the sandbox
+  into the wired runner path) with landlock/seccomp conformance tests; AC3: mid-turn usage
+  reporting through the executor; AC5: killed-worker replay test against a durable store.

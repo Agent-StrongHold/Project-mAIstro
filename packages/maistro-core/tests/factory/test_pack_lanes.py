@@ -32,7 +32,6 @@ from maistro.factory.pack_lanes import (
     PackLaneReceipt,
     PackLaneSandboxError,
     PackLaneSpec,
-    PackLaneState,
     create_pack_lane,
     default_usage_extractor,
 )
@@ -452,7 +451,7 @@ class TestPackLaneReceipt:
         budget = _make_budget()
         receipt = PackLaneReceipt(
             lane_id="lane-1",
-            state=PackLaneState.COMPLETED,
+            state=RunStatus.COMPLETED,
             budget_consumed=budget,
             budget_remaining=budget,
             termination_reason="done",
@@ -460,14 +459,16 @@ class TestPackLaneReceipt:
 
         assert receipt.is_terminal() is True
 
-    def test_receipt_is_terminal_for_budget_exhausted(self):
+    def test_receipt_is_terminal_for_failed_budget_exhaustion(self):
+        # A budget ceiling is not a status of its own: the receipt records the
+        # canonical FAILED status and the truthful cause in termination_reason.
         budget = _make_budget()
         receipt = PackLaneReceipt(
             lane_id="lane-1",
-            state=PackLaneState.BUDGET_EXHAUSTED,
+            state=RunStatus.FAILED,
             budget_consumed=budget,
             budget_remaining=budget,
-            termination_reason="budget exhausted",
+            termination_reason="budget exhausted: mid-turn ceiling hit",
         )
 
         assert receipt.is_terminal() is True
@@ -476,7 +477,7 @@ class TestPackLaneReceipt:
         budget = _make_budget()
         receipt = PackLaneReceipt(
             lane_id="lane-1",
-            state=PackLaneState.RUNNING,
+            state=RunStatus.RUNNING,
             budget_consumed=budget,
             budget_remaining=budget,
             termination_reason="still running",
@@ -510,22 +511,53 @@ class TestCreatePackLane:
         assert spec.actor_principal_id == "principal-factory"
 
 
-class TestPackLaneState:
-    """Tests for the lane state enum."""
+class TestPackLaneAttemptRequest:
+    """The delegation payload fails fast on malformed input.
 
-    def test_all_states_defined(self):
-        states = {s.value for s in PackLaneState}
-        expected = {
-            "created",
-            "admitted",
-            "running",
-            "completed",
-            "failed",
-            "cancelled",
-            "budget_exhausted",
-            "quota_stop",
+    The request is the one object the canonical executor consumes; the lane
+    itself builds it from trusted state, but the contract guards the seam so
+    a wiring mistake surfaces at construction, not inside an Attempt.
+    """
+
+    def _request(self, **overrides: object) -> PackLaneAttemptRequest:
+        async def gate(tool_name: str) -> None:
+            raise PackLaneSandboxError(f"denied: {tool_name}")
+
+        values: dict[str, object] = {
+            "lane_id": "lane-1",
+            "run_id": "run-1",
+            "node_id": "node-1",
+            "attempt_index": 1,
+            "budget_remaining": _make_budget(),
+            "permission_gate": gate,
         }
-        assert states == expected
+        values.update(overrides)
+        return PackLaneAttemptRequest(
+            **values  # type: ignore[arg-type]
+        )
+
+    def test_valid_request_constructs(self):
+        request = self._request()
+        assert request.attempt_index == 1
+        assert callable(request.permission_gate)
+
+    def test_empty_run_id_is_rejected(self):
+        with pytest.raises(ValueError, match="run_id must be a non-empty string"):
+            self._request(run_id="")
+
+    def test_empty_node_id_is_rejected(self):
+        with pytest.raises(ValueError, match="node_id must be a non-empty string"):
+            self._request(node_id="  ")
+
+    def test_non_positive_attempt_index_is_rejected(self):
+        with pytest.raises(ValueError, match="attempt_index must be a positive integer"):
+            self._request(attempt_index=0)
+        with pytest.raises(ValueError, match="attempt_index must be a positive integer"):
+            self._request(attempt_index=True)  # bool is not an ordinal
+
+    def test_non_callable_permission_gate_is_rejected(self):
+        with pytest.raises(ValueError, match="permission_gate must be an awaitable callable"):
+            self._request(permission_gate="not-a-gate")
 
 
 class TestPackLaneErrors:
@@ -592,8 +624,8 @@ class TestPackLaneAdmission:
         lane, store, _backend, _ = _make_lane()
         receipt = await lane.admit()
 
-        assert lane.state is PackLaneState.ADMITTED
-        assert receipt.state is PackLaneState.ADMITTED
+        assert lane.state is RunStatus.CREATED
+        assert receipt.state is RunStatus.CREATED
         assert lane.child_run is not None
         create = store.create_kwargs[0]
         assert create["node_count"] == 1  # the pack graph asset instantiated
@@ -662,8 +694,8 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert lane.state is PackLaneState.COMPLETED
-        assert receipt.state is PackLaneState.COMPLETED
+        assert lane.state is RunStatus.COMPLETED
+        assert receipt.state is RunStatus.COMPLETED
         assert receipt.is_terminal() is True
         assert len(runner.requests) == 1
         assert [r.attempt_index for r in runner.requests] == [1]
@@ -685,7 +717,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.COMPLETED
+        assert receipt.state is RunStatus.COMPLETED
         assert lane.budget_consumed.tokens == 600
         assert lane.budget_consumed.micro_usd == 40000
         assert lane.budget_consumed.wall_time_seconds == 10
@@ -708,7 +740,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.BUDGET_EXHAUSTED
+        assert receipt.state is RunStatus.FAILED
         assert receipt.is_terminal() is True
         assert receipt.attempt_ids == ()  # the interrupted Attempt never completed
         assert "budget exhausted: mid-turn ceiling" in receipt.termination_reason
@@ -721,7 +753,8 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.BUDGET_EXHAUSTED
+        assert receipt.state is RunStatus.FAILED
+        assert "budget exhausted" in receipt.termination_reason
         assert runner.requests == []
         assert receipt.attempt_ids == ()
 
@@ -731,7 +764,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.FAILED
+        assert receipt.state is RunStatus.FAILED
         assert "network_fetch" in receipt.termination_reason
         assert "outside the lane allowlist" in receipt.termination_reason
         assert len(runner.requests) == 1  # the first Attempt carried the denial
@@ -742,7 +775,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.COMPLETED
+        assert receipt.state is RunStatus.COMPLETED
         assert len(runner.requests) == 1
 
     async def test_empty_allowlist_denies_every_tool(self):
@@ -752,7 +785,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.FAILED
+        assert receipt.state is RunStatus.FAILED
         assert "outside the lane allowlist" in receipt.termination_reason
 
     async def test_quota_stop_is_a_hard_stop_with_an_honest_reason(self):
@@ -767,7 +800,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.QUOTA_STOP
+        assert receipt.state is RunStatus.FAILED
         assert receipt.is_terminal() is True
         # the minted child-run node id rides in the reason; the stable part is
         # that the hard stop names the attempt it refused to start
@@ -782,7 +815,7 @@ class TestPackLaneExecutionLoop:
         first, _, _, _ = _make_lane()
         await first.admit()
         first_receipt = await first.execute()
-        assert first_receipt.state is PackLaneState.COMPLETED
+        assert first_receipt.state is RunStatus.COMPLETED
 
         second, _, _, _ = _make_lane(quota_gate=always_exhausted)
         await second.admit()
@@ -790,9 +823,10 @@ class TestPackLaneExecutionLoop:
 
         # the stopped lane's receipt is its own; the finished lane's receipt
         # is untouched and still says what happened
-        assert second_receipt.state is PackLaneState.QUOTA_STOP
+        assert second_receipt.state is RunStatus.FAILED
+        assert "quota stop" in second_receipt.termination_reason
         assert second_receipt.termination_reason != first_receipt.termination_reason
-        assert first_receipt.state is PackLaneState.COMPLETED
+        assert first_receipt.state is RunStatus.COMPLETED
         assert first_receipt.termination_reason == "pack execution completed"
         assert len(first_receipt.attempt_ids) == 1
         assert second_receipt.attempt_ids == ()
@@ -805,7 +839,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.BUDGET_EXHAUSTED
+        assert receipt.state is RunStatus.FAILED
         child = store.runs[lane.child_run.run_id]
         assert child.status is RunStatus.FAILED
         assert "budget exhausted" in (child.error or "")
@@ -818,7 +852,7 @@ class TestPackLaneExecutionLoop:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.FAILED
+        assert receipt.state is RunStatus.FAILED
         assert "provider unavailable" in receipt.termination_reason
         child = store.runs[lane.child_run.run_id]
         assert child.status is RunStatus.FAILED
@@ -840,7 +874,7 @@ class TestPackLaneSandboxLifecycle:
         await lane.admit()
         receipt = await lane.stop("supervisor asked")
 
-        assert receipt.state is PackLaneState.CANCELLED
+        assert receipt.state is RunStatus.CANCELLED
         assert backend.destroyed == [backend.spawned[0]]
         child = store.runs[lane.child_run.run_id]
         assert child.status is RunStatus.CANCELLED
@@ -851,7 +885,7 @@ class TestPackLaneSandboxLifecycle:
         await lane.execute()
         receipt = await lane.stop("late stop")
 
-        assert receipt.state is PackLaneState.COMPLETED
+        assert receipt.state is RunStatus.COMPLETED
         assert receipt.termination_reason == "already terminal: completed"
 
 
@@ -901,7 +935,7 @@ class TestPackLaneReclaim:
 
         receipt = await lane.reclaim_attempts()
 
-        assert receipt.state is PackLaneState.ADMITTED
+        assert receipt.state is RunStatus.CREATED
         assert "reclaimed 1 attempts" in receipt.termination_reason
         assert "attempt-node-run-1" in receipt.attempt_ids
         settled = store.attempts["node-run-1"][0]
@@ -943,6 +977,24 @@ class TestPackLaneReclaim:
         lane, _, _, _ = _make_lane()
         receipt = await lane.reclaim_attempts()
         assert "reclaimed 0 attempts" in receipt.termination_reason
+
+    async def test_stop_reclaims_lapsed_inflight_attempts_into_the_receipt(self):
+        # stop() reclaims lapsed-lease Attempts before teardown (its documented
+        # contract), so a graceful stop's receipt carries the full evidence.
+        lane, store, backend, _ = _make_lane()
+        await lane.admit()
+        run_id = lane.child_run.run_id
+        store.add_node_run(run_id, "node-run-1")
+        store.add_attempt("node-run-1", self._expired_attempt("node-run-1"))
+
+        receipt = await lane.stop("supervisor asked")
+
+        assert receipt.state is RunStatus.CANCELLED
+        assert "attempt-node-run-1" in receipt.attempt_ids
+        settled = store.attempts["node-run-1"][0]
+        assert settled.status is AttemptStatus.CANCELLED
+        assert settled.cancellation_cause is CancellationCause.RECOVERED
+        assert backend.destroyed == [backend.spawned[0]]
 
 
 class TestPackLaneAgainstCanonicalStore:
@@ -1006,7 +1058,7 @@ class TestPackLaneAgainstCanonicalStore:
         await lane.admit()
         receipt = await lane.execute()
 
-        assert receipt.state is PackLaneState.COMPLETED
+        assert receipt.state is RunStatus.COMPLETED
         assert receipt.termination_reason == "pack execution completed"
         assert len(receipt.attempt_ids) == 1
         assert lane.budget_consumed.tokens == 100

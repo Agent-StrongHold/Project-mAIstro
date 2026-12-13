@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-core/tests: +44
+  packages/maistro-core/tests: +49
 ---
 # auto-2826-2826-pack-driven-lanes-a-child-run-d821
 
@@ -27,3 +27,15 @@ elsewhere, so the whole delta is additive.
   against the reference `InMemoryRunStore` — a real parent Run, the pack graph
   instantiated as the child Run's Graph, the child Run walking the canonical
   lifecycle to COMPLETED with a durable NodeRun beneath it.
+
+CI-repair round (at head 821104d6e8): the +5 delta replaces the lane's private
+`PackLaneState` work-state enum with the child Run's canonical `RunStatus` (the
+execution-lifecycles gate admits no second lifecycle vocabulary without a
+landed authorization), so receipt-state assertions map onto `RunStatus` and the
+budget/quota truths assert through `termination_reason`. The replacement class
+`TestPackLaneAttemptRequest` (5 tests) pins the delegation payload's new
+fail-fast validation: non-empty lane/run/node ids, a positive non-bool
+`attempt_index`, and an awaitable-callable `permission_gate`. One test proves
+`stop()` now reclaims lapsed-lease Attempts into its receipt (its documented
+contract, previously unwired). Net: −1 enum-shape test, +6 contract/recovery
+tests, 44 → 49 in the file.

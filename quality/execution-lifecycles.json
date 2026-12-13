@@ -83,10 +83,6 @@
     "models.schemas::MissionStep.status": {
       "classification": "DOMAIN",
       "rationale": "Mission-step progress is a Hive product-domain projection; it does not replace canonical Run/NodeRun/Attempt state."
-    },
-    "maistro.factory.pack_lanes::PackLaneState": {
-      "classification": "PROJECTION",
-      "rationale": "The pack lane's receipt state reports the delegated child Run's outcome (ADR-062, #47): COMPLETED/FAILED/CANCELLED mirror RunStatus terminal states set through the canonical transition path, CREATED/ADMITTED/RUNNING are the delegation seam's progress, and BUDGET_EXHAUSTED/QUOTA_STOP are truthful stop reasons layered on RunStatus.FAILED that the receipt's termination_reason carries. Canonical Run/NodeRun/Attempt state remains the execution authority; the lane never schedules, owns, or replays the spine."
     }
   }
 }

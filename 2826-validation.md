@@ -31,3 +31,41 @@ Final checkpoint:
 
 Disposition: BLOCKED for this bounded gate-repair lane; feature acceptance also remains incomplete. Checked 1 assigned issue; completed validation 1; production repair 0; skipped 0. Next: owner-authorized trusted-base grant or canonical composition-root implementation, then real Linux isolation, Invocation-accounted interruption/replay and surface-parity integration tests. Do not repeat this same scan-only repair round without changed inputs.
 
+---
+
+## Round 8 addendum (2026-12-13, CI-repair round for the vulture per-identity ledger)
+
+The round-7 "four gates re-proven authorization-only" claim was re-verified fresh and then
+REPAIRED with code and ledger changes — no owner grant landed (origin/develop still at
+c2053468; no pack_lanes rows in base ratchet-authorizations.json), so the two-merge rule
+made banking-only impossible and the repairs eliminate the unauthorized identities instead:
+
+1. `PackLaneState` (second work-state vocabulary) removed; the lane's state IS the child
+   Run's canonical `RunStatus` (`check-execution-lifecycles.py`: 19 → 19, exit 0).
+2. The 8 vulture identities eliminated by genuine consumption: `budget_remaining` derives
+   via the `budget_consumed` property; child-run reads go through the `child_run` property;
+   `stop()` now actually reclaims lapsed-lease Attempts (its documented contract) via the
+   public `reclaim_attempts()`; terminal receipts emit their budget units, reason and
+   attempt ids to structlog; `PackLaneAttemptRequest` gained fail-fast payload validation
+   (`__post_init__`) consistent with the module's other payloads. Candidate vulture rows
+   pruned (`check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude
+   '*/third_party/*'`: 1196 → 1196, exit 0).
+3. `maistro.factory.pack_lanes` classified as an inactive-contract-leaf in
+   `scripts/check-reachability.py` `_EXCLUDED_PACKAGE_PYTHON` per the same #1893/#2625
+   precedent as its factory siblings (wiring tracked by #2831/#2823 prunes it); the
+   candidate reachability-baseline row + note and the `factory-pack-lane-contract`
+   disposition group were pruned (reachability + both provenance gates: exit 0; 75 = 75).
+4. `docs/architecture/CONVERGENCE-MATRIX.md` Shared-contracts row back to `none` (1 of 116
+   unreachable → 0 of 115).
+
+Evidence: vulture/lifecycle/reachability/reachability-provenance/dispositions/
+dispositions-provenance/convergence/ac-state/model-egress/ratchet-provenance/shipped-surface-truth
+all exit 0 at the repair commit; ruff check + format clean; root ledger-identity tests
+116 passed; `packages/maistro-core/tests/factory` 100 passed (49 in test_pack_lanes.py);
+full `packages/maistro-core/tests` 19460 passed / 1420 skipped / 9 xfailed; mypy clean.
+
+Still owner-scoped and UNPROVEN (unchanged from round 7): AC1 real-repo end-to-end run,
+AC2 landlock/seccomp execution inside the spawned sandbox, AC3 mid-turn token accounting,
+AC4 install-split consumer migration list, AC5 killed-worker replay integration, AC6
+UI/Agent/API parity. See ATTEMPT-RETRO.md.
+

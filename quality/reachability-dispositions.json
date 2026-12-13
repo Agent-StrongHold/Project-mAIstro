@@ -318,15 +318,6 @@
         "maistro.graph.executor",
         "maistro.graph.run"
       ]
-    },
-    {
-      "id": "factory-pack-lane-contract",
-      "subsystem": "Shared contracts and config",
-      "disposition": "LIBRARY",
-      "rationale": "Issue #2826 pack-driven lane surface (PackLane/PackLaneSpec/receipt, runner and quota-gate seams) ships as a published-library handoff contract with its own execution-loop test coverage, pending the Factory worksurface wiring tracked by #2831/#2823. Same disposition as the Stream 1 library handoff contracts: presence in the reachability baseline is not completed wiring.",
-      "modules": [
-        "maistro.factory.pack_lanes"
-      ]
     }
   ]
 }
