@@ -178,6 +178,75 @@ def test_install_self_imports_are_not_sibling_edges(gate, tmp_path: Path) -> Non
     assert gate.scan(tmp_path) == []
 
 
+def test_unparsable_module_is_skipped_not_a_crash(gate, tmp_path: Path) -> None:
+    # A file that is not valid Python cannot carry an import edge; the scan
+    # skips it instead of letting one malformed file crash the whole gate.
+    _write(tmp_path / "maistro_evolve" / "broken.py", "def ( :\n")
+    _write(tmp_path / "maistro_rsi" / "user.py", "import maistro_evolve.cycle\n")
+    _write(tmp_path / "maistro_evolve" / "cycle.py", "CYCLE = 1\n")
+    assert gate.scan(tmp_path) == ["rsi|evolve|user.py|maistro_evolve.cycle"]
+
+
+def test_relative_falls_back_outside_the_root(gate) -> None:
+    # _relative is only ever called with paths under the scanned root, but a
+    # caller passing an unrelated absolute path gets the path back unchanged
+    # rather than a ValueError — pin the fallback so a future caller cannot
+    # silently rely on the exception.
+    assert gate._relative(Path("/elsewhere/x.py"), Path("/root")) == "/elsewhere/x.py"
+    inside = Path("/root") / "pkg" / "m.py"
+    assert gate._relative(inside, Path("/root")) == str(Path("pkg") / "m.py")
+
+
+def _run_main(gate, monkeypatch, scan_root: str):
+    monkeypatch.setattr(sys, "argv", ["check-package-boundaries.py", "--scan-root", scan_root])
+    return gate.main()
+
+
+def test_main_reports_the_banked_real_tree_ok(gate, monkeypatch, capsys) -> None:
+    # The repo tree is clean (test_current_tree_matches_the_bank_exactly pins
+    # the compare), so main() on the default-ish real root must exit 0 and
+    # name the bank size — the exact output a green CI run prints.
+    assert _run_main(gate, monkeypatch, str(ROOT / "packages")) == 0
+    out = capsys.readouterr().out
+    assert "package boundaries hold" in out
+    assert "banked edge(s) unchanged" in out
+
+
+def test_main_custom_root_judges_edge_by_edge_and_passes(
+    gate, monkeypatch, capsys, tmp_path
+) -> None:
+    # A synthetic scan root is judged without the repo bank: a clean tree
+    # passes with the scanned-edge count, not the bank size.
+    _write(tmp_path / "maistro_rsi" / "solo.py", "S = 1\n")
+    assert _run_main(gate, monkeypatch, str(tmp_path)) == 0
+    out = capsys.readouterr().out
+    assert "internal-import edge(s) scanned" in out
+
+
+def test_main_exits_1_and_names_the_violation(gate, monkeypatch, capsys, tmp_path) -> None:
+    # The deliberate-violation contract, through main()'s own exit code and
+    # stderr wording — the shape CI's red run prints.
+    _write(tmp_path / "maistro_rsi" / "promotion_gate.py", "GATE = 'rsi'\n")
+    _write(tmp_path / "maistro_evolve" / "cycle.py", "import maistro_rsi.promotion_gate\n")
+    assert _run_main(gate, monkeypatch, str(tmp_path)) == 1
+    err = capsys.readouterr().err
+    assert "violation: evolve|rsi|cycle.py|maistro_rsi.promotion_gate is not banked" in err
+    assert "error: 1 new internal-import edge(s)" in err
+
+
+def test_main_reports_stale_bank_rows(gate, monkeypatch, capsys) -> None:
+    # The bank may only shrink, so a row the real scan no longer finds must
+    # fail main() naming the stale row — even though the real tree is clean
+    # (the stale row here is manufactured by pointing main() at a bank that
+    # has one row too many).
+    row = "rsi|evolve|retired.py|maistro_evolve.cycle"
+    monkeypatch.setattr(gate, "BANKED", [*gate.BANKED, row])
+    assert _run_main(gate, monkeypatch, str(ROOT / "packages")) == 1
+    err = capsys.readouterr().err
+    assert f"stale bank row: {row} no longer scans" in err
+    assert "0 new internal-import edge(s), 1 stale bank row(s)" in err
+
+
 @pytest.mark.parametrize("surface", ["install", "evolve", "rsi"])
 def test_every_satellite_package_is_a_scanned_surface(gate, surface: str) -> None:
     assert surface in gate.PACKAGES
