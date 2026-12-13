@@ -2829,6 +2829,8 @@ jobs:
         run: uv python install 3.12
       - name: uv sync (full dev deps)
         run: uv sync --locked --all-extras
+      - name: install maistro-evolve
+        run: uv pip install -e packages/maistro-evolve
       # #2832: install, lanes, evolve and RSI cannot import each other's
       # internals. The rule is ratcheted, not aspirational: RSI's pre-existing
       # internal edges into evolve/install are banked verbatim in the script
@@ -3425,6 +3427,7 @@ jobs:
       - quality-image-pins
       - quality-workflow-inventory
       - quality-backlog
+      - quality-package-boundaries
       - quality-acceptance
       - quality-mypy
       - quality-pyright
@@ -3474,6 +3477,7 @@ jobs:
           quality-image-pins
           quality-workflow-inventory
           quality-backlog
+          quality-package-boundaries
           quality-acceptance
           quality-mypy
           quality-pyright

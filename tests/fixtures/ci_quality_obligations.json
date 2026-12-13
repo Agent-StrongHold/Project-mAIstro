@@ -354,6 +354,18 @@
         }
       ]
     },
+    "quality-package-boundaries": {
+      "name": "Quality / Package boundaries",
+      "tools": "",
+      "postgres": false,
+      "age": false,
+      "steps": [
+        {
+          "name": "package boundaries (install / lanes / evolve / RSI internal imports)",
+          "sha256": "bd6579b4e589351bf0351571abce5bc7d18aa382bbc1abd45ced81912b548db7"
+        }
+      ]
+    },
     "quality-acceptance": {
       "name": "Quality / Acceptance state",
       "tools": "pytest-timeout",
@@ -407,6 +419,10 @@
         {
           "name": "Hypothesis property tests (formal/)",
           "sha256": "131115d13f115a9126b62f56bdde9b5875873df1b1c702e39b8dad08849f1f9f"
+        },
+        {
+          "name": "Factory surface fuzzers (pack schema / tool-call decoders / stream normalizer)",
+          "sha256": "a4c1e07d38c2a3da6ebcfa0ef156d6d840a1a78a945df09e028459f0ff95c08f"
         }
       ]
     },
