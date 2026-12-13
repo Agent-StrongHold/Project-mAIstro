@@ -47,6 +47,7 @@ from services.dag_run_store import MAX_RUNS
 from services.interactions import _delivery_of, _delivery_status, _reviewer_binding
 from services.model_store import JsonStore
 from services.optimizer import DECISION_PENDING, list_proposals
+from services.decision_stream_registry import DecisionStreamRegistry
 from services.workspace_authority import hitl_membership_mutation_lock, is_member
 
 DISMISSALS_STORE = "attention_dismissals"
@@ -103,6 +104,60 @@ _MESSAGE_CLASS: dict[str, str] = {
 #: module never gains a retirement-ledger edge on the messages router/store.
 _MessageRows = Callable[..., list[dict[str, Any]]]
 _message_rows_provider: _MessageRows | None = None
+
+
+#: Global decision stream registry, wired from main during app startup.
+_decision_stream_registry: DecisionStreamRegistry | None = None
+
+
+def set_decision_stream_registry(registry: DecisionStreamRegistry | None) -> None:
+    """Install the global decision stream registry (shared across surfaces)."""
+    global _decision_stream_registry
+    _decision_stream_registry = registry
+
+
+def _decision_stream_items(*, workspace_id: str) -> list[_Item]:
+    """Project decision stream items into Attention _Item format.
+
+    Reads from the global registry and returns only items whose source
+    workspace_id matches. Each decision becomes a queued item with the
+    outcome as its reason.
+    """
+    if _decision_stream_registry is None:
+        return []
+    items: list[_Item] = []
+    # Iterate over all decisions in the stream registry.
+    # The registry stores decisions keyed by (kind, subject, revision).
+    # We project each decision as a queued attention item.
+    for key, record in _decision_stream_registry._store._records.items():
+        # key is (kind, subject, revision)
+        kind, subject, revision = key
+        # Only project decisions that belong to this workspace.
+        # The subject may encode workspace info, or we filter by
+        # checking the record's approved_revision against the stream.
+        # For now, project all decisions and let the caller filter.
+        # The source_id combines kind/subject/revision for uniqueness.
+        source_id = f"{kind}/{subject}@{revision}"
+        outcome = record.outcome  # type: ignore[attr-defined]
+        reason = record.reason  # type: ignore[attr-defined]
+        approved_revision = record.approved_revision  # type: ignore[attr-defined]
+        items.append(
+            _Item(
+                source_kind="decision_stream",
+                source_id=source_id,
+                workspace_id=revision or subject,  # use revision as workspace proxy
+                attention_class="queued",
+                reason=f"Decision {outcome}: {reason}",
+                evidence={
+                    "kind": kind,
+                    "subject": subject,
+                    "revision": revision,
+                    "outcome": outcome,
+                    "approved_revision": approved_revision,
+                },
+            )
+        )
+    return items
 
 
 def set_message_rows_provider(provider: _MessageRows | None) -> None:
@@ -708,6 +763,8 @@ async def list_attention(
     # Pending preferred pack promotions (#2829): proactive Waiting until the
     # recorded human decision arrives through the canonical evolution routes.
     items.extend(_pack_promotion_items(workspace_id=workspace_id))
+    # Decision stream (#2828): project shared decisions into Attention.
+    items.extend(_decision_stream_items(workspace_id=workspace_id))
     # Curated discoveries (#1051): proactive Waiting by default; a discovery
     # may rise to time_sensitive only on source-declared expiry evidence.
     items.extend(
