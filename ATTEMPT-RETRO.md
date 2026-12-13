@@ -56,3 +56,13 @@
   real-browser walkthroughs remain the only open acceptance items (ADR table).
 - Develop-side: restore or bank the design_coverage fall so every PR off
   develop stops inheriting the stale 46.1598 floor.
+
+## Historical appendix A — retro from origin/develop b51b303cfa (lane L41, coordination-draft deliverable, job 730024d4a36440c08ab7baac83764d83)
+- Traced 41-draft lineage: stages 1-2 landed (#2583 b420ef922d, #2606 721da486d5); findings A/B/C re-verified repaired in source at head 5eb655390f; owner decisions Q1-Q4 recorded on #1845 (closed 2026-11-30); docs-only §8 amendment (+90 lines) validated with check-doc-links.py (0 broken).
+- Remaining: owner answers Q5-Q7, physical two-process PG fault-injection proof, parent #41 reclose after §8.4 items 1-2 are evidenced.
+
+## Historical appendix B — retro from develop d1564fe1e (#2829/#2841 repair round, writer)
+- Regenerated `types.gen.ts` for the two new POST `/pack-promotions/{id}/approve|reject` routes with CI's exact commands (`e30b67445b`, +106 lines) — CI's OpenAPI types step is maskable because steps run in order.
+- Proved `exact-debt-ledger` with CI's exact three steps (check-ratchet-provenance RATCHET_BASE_REV=origin/develop, check-shipped-surface-truth, check-vulture-baseline CI-exact argv) — all exit 0, no ledger amendment.
+- PG-gated legs must run on a disposable pgvector:pg18 container, never the shared stack DB while `maistro-hive-conductor` runs (due run stolen cross-process: `resumed == 0`).
+- `npm run gen:api` without `npm ci` silently no-ops (`openapi-typescript: not found`), making a naive "TYPES MATCH" echo claim falsely.

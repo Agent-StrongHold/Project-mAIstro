@@ -764,6 +764,26 @@
       "effect_owner": "evolution population store"
     },
     {
+      "source": "packages/hive-conductor/backend/routes/evolution.py",
+      "method": "POST",
+      "route": "/pack-promotions/{request_id}/approve",
+      "handler": "approve_pack_promotion",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the named human's approval of one pending preferred pack promotion; the decision is published exactly once under the domain-store key before it is applied (#2829)",
+      "effect_owner": "services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal"
+    },
+    {
+      "source": "packages/hive-conductor/backend/routes/evolution.py",
+      "method": "POST",
+      "route": "/pack-promotions/{request_id}/reject",
+      "handler": "reject_pack_promotion",
+      "disposition": "domain-state",
+      "production_enabled": true,
+      "reason": "records the named human's rejection of one pending preferred pack promotion; the decision is published exactly once under the domain-store key before it is applied (#2829)",
+      "effect_owner": "services.evolution record_pack_approval_decision -> evolve_domain_store pack publication journal"
+    },
+    {
       "source": "packages/hive-conductor/backend/routes/feedback.py",
       "method": "POST",
       "route": "/{run_id}/feedback",
