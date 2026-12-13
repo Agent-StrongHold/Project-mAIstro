@@ -1,5 +1,79 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Focused verification at `22533ade50fd` — job `7b340b394c7943259eb02791e0a76ab4`
+
+**BLOCKED, not certified.** Frozen scope is #2724 only, supplied starting SHA
+`22533ade50fde52f8b137c5ea0215eac1169991f`; initial tree clean. Prior work is
+preserved. No driver `check-*.log` files were supplied in this job directory;
+worker-generated logs are not driver evidence. Read accepted ADR-083026-6c72,
+the canonical settlement adapter and adjacent shipped-composition tests.
+The adapter delegates to `settle_interaction`, preserving the canonical store's
+answer/timeout/cancel authority; no execution model change is proposed.
+
+Fresh commands (all Python via `uv run`, timeout 1200 seconds):
+
+- Exact requested `python scripts/check-vulture-baseline.py packages/*/src
+  --min-confidence 60 --exclude '*/third_party/*'`: exit 0, 1196 reviewed
+  identities -> 1196 findings, unclassified 0. No actual debt finding warrants
+  source deletion or a ledger amendment, even under the CI-repair exception.
+- `ruff check .`: exit 0; `ruff format --check .`: exit 0, 8096 files.
+- `python scripts/check-external-interaction-certification.py --gate`: exit 1;
+  ADMISSIBLE 9/9 at the exact supplied SHA, but explicitly only a source and
+  composition preflight, **not** deployed-system, real-PG or live-provider
+  certification. This is an unresolved certification boundary, not a gate to
+  weaken.
+
+- Focused pytest: core `test_hitl_settlement.py` and
+  `test_external_canonical_settlement_2724.py`, server
+  `test_interactions_gateway_2719.py` and
+  `test_interaction_invite_store_composition.py`, root
+  `test_external_interaction_certification.py` and
+  `test_external_interaction_production_vectors_2724.py`, `-x -q`:
+  **318 passed, 1 xfailed**. The xfailed reference-store reconstruction test
+  is not counted as production evidence.
+- `pytest packages/hive-conductor/backend/tests -k 'hitl or interaction'
+  -x -q`: **169 passed**, 5380 deselected (internal HITL regression).
+
+Worker logs live in the job directory (`worker-vulture.log`,
+`worker-certification.log`, `worker-acceptance.log`, `worker-hitl.log`).
+`python scripts/check-suite-inventory.py`: exit 0, 21 suites / 41628 unique
+identities / zero duplicates. `git diff --check`: exit 0. No test was added or
+changed; no inventory delta is required. The existing certification ledger
+still has `exit_ready=false`, `candidate_sha=null`, `claims={}`; left untouched.
+
+Real-PG setup initially stopped before executing tests: `KeyError:
+'POSTGRES_USER'` while reading container configuration. This is a harness
+assumption, not a product failure. The existing container does not declare
+that optional variable; an actual in-container SQL query verified
+`current_user=postgres`, `current_database=postgres`, and inspection resolved
+the published address to `127.0.0.1:55560`. Retry uses these observed values,
+not a guessed connection identity. That connection succeeded, but the migration
+probe failed with `asyncpg.exceptions.UndefinedTableError: relation
+"alembic_version" does not exist`. **No real-PG battery executed this round.**
+The correct migrated database remains unresolved after the bounded setup
+checks; earlier rounds' real-PG results are historical evidence only.
+
+Acceptance assessment at this SHA:
+
+- AC1/AC2: local executable positive/negative tests passed above; current-head
+  real-PG behavior and deployed email → Entra AND Google → scoped browser UI →
+  policy-required exact-effect signing → canonical continuation remain
+  **UNVERIFIED**. Source preflight and loopback/local tests are not deployed UAT.
+- AC3: executed internal HITL regression, 169 passed, plus core settlement
+  coverage in the 318-test battery.
+- AC4: exact tested SHA published above; green hosted CI and deployed UAT at
+  that candidate remain **UNVERIFIED**. This lane cannot push or certify a
+  deployed provider environment.
+- DOD: **UNVERIFIED**; no production defect demonstrated by the local tests,
+  but neither production certification nor integration approval is claimed.
+
+Next: owner supplies the migrated test-database identity, completed green hosted
+CI pinned to the candidate, and deployed provider positive/negative UAT. Keep
+certification claims false/empty until that evidence exists. Checked=1 issue,
+done=1 bounded assessment, skipped=0 issues; unexpected errors=2 PG setup
+failures, plus the expected strict certification refusal. No source, test,
+grant or ledger changes made.
+
 ## Focused repair assessment at `8f07e4d98d` — job `499831c651a6432bb66de248f7465dd9`
 
 **BLOCKED, not certified — owner evidence boundary unchanged.** This job's
