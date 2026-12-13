@@ -170,3 +170,87 @@ async def test_an_admin_with_intact_authority_still_moves(durable_spine) -> None
     reread = await projects.get(second_id)
     assert reread is not None
     assert reread.parent_project_id == first_id
+
+
+async def test_a_principal_that_goes_blank_before_the_lock_is_refused(durable_spine) -> None:
+    """The re-check, not just the fast refusal, rejects a blank principal.
+
+    `_authorize_administer` already refuses a blank principal, so the only way
+    the connection-bound re-check sees one is if it goes blank after the
+    pre-lock answer and before the lock: the same window the revocation race
+    uses. Pin that the re-check refuses it and the tree stays put.
+    """
+    projects, workspaces = durable_spine
+    workspace_id, owner, _peer, first_id, second_id = await _two_owner_workspace(
+        projects, workspaces
+    )
+    del workspace_id
+
+    original = projects._authorize_administer
+    seen: list[str | None] = []
+
+    async def authorize_then_blank(project_id: str, principal_id: str | None) -> Project:
+        authorized = await original(project_id, principal_id)
+        if not seen and project_id == second_id:
+            seen.append(principal_id)
+            return authorized.model_copy(update={"name": authorized.name})
+        return authorized
+
+    # The re-check reads the principal the caller passed; to hand it a blank
+    # one after a successful pre-check, wrap the re-check's own principal.
+    original_on = projects._require_project_administer_on
+
+    async def recheck_with_blank_principal(
+        conn: Any, project: Project, principal_id: str | None
+    ) -> None:
+        await original_on(conn, project, "  ")
+
+    projects._authorize_administer = authorize_then_blank  # type: ignore[method-assign]
+    projects._require_project_administer_on = recheck_with_blank_principal  # type: ignore[method-assign]
+    try:
+        with pytest.raises(ProjectScopeDenied, match="Project not found"):
+            await projects.move_project(second_id, parent_project_id=first_id, principal_id=owner)
+    finally:
+        projects._authorize_administer = original  # type: ignore[method-assign]
+        projects._require_project_administer_on = original_on  # type: ignore[method-assign]
+
+    assert seen == [owner], "the pre-lock check never ran, so the re-check was not reached"
+    moved = await projects.get(second_id)
+    assert moved is not None
+    assert moved.parent_project_id != first_id
+
+
+async def test_a_store_unbound_before_the_lock_refuses_rather_than_writing(durable_spine) -> None:
+    """The re-check refuses when the Workspace authority unbinds mid-move.
+
+    Same window as above: the binding is present for the pre-lock check and
+    absent by the time the lock is held. The re-check must refuse, not write.
+    """
+    projects, workspaces = durable_spine
+    _workspace_id, owner, _peer, first_id, second_id = await _two_owner_workspace(
+        projects, workspaces
+    )
+
+    original = projects._authorize_administer
+    bound = projects._workspace_store
+    unbound: list[bool] = []
+
+    async def authorize_then_unbind(project_id: str, principal_id: str | None) -> Project:
+        authorized = await original(project_id, principal_id)
+        if not unbound and project_id == second_id:
+            unbound.append(True)
+            projects._workspace_store = None
+        return authorized
+
+    projects._authorize_administer = authorize_then_unbind  # type: ignore[method-assign]
+    try:
+        with pytest.raises(ProjectScopeDenied, match="Project not found"):
+            await projects.move_project(second_id, parent_project_id=first_id, principal_id=owner)
+    finally:
+        projects._authorize_administer = original  # type: ignore[method-assign]
+        projects._workspace_store = bound
+
+    assert unbound == [True]
+    moved = await projects.get(second_id)
+    assert moved is not None
+    assert moved.parent_project_id != first_id
