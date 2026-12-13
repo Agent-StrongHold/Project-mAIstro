@@ -1,6 +1,6 @@
 ---
 inventory-delta:
-  packages/maistro-canvas/tests: +59
+  packages/maistro-canvas/tests: +61
   packages/maistro-server/tests: +1
 ---
 # 2865-canvas-layered-page-character-rig
@@ -57,6 +57,23 @@ boundary: the canonical-context requirement runs first (refused outside
 execution), and the ADR-041 §9 ignore rule for unsupported conditioning
 is pinned as the documented behavior rather than a silent signature
 change.
+
+## Repair delta (+2, coverage-gate round)
+
+The hosted diff-coverage gate (per-file 90% lines / 80% branch arcs on
+changed lines) named `canvas/asset_tool.py` at 78.6% of 14 changed
+lines — uncovered 295 (`_deser_rig_binding`'s binding-present return,
+the dispatcher-side deserialization path no tool test exercised), and
+310–311 (`_deser_instance_definition`'s fail-closed `TypeError`).
+`test_asset_executor_and_tool.py` +2 closes exactly those:
+
+- `test_tool_instance_round_trip_preserves_conditioning_and_rig_binding`:
+  the tool surface round-trips `rig_binding`, `ip_adapter_refs`, and a
+  `lora_stack` whose second entry omits `weight` (the 1.0 default),
+  asserting both the upsert response and a fresh `get_instance` read.
+- `test_tool_upsert_rejects_non_string_non_dict_definition`: a
+  `definition` that is neither registry id nor inline dict raises
+  `TypeError` naming the received type.
 
 ## Why the counts moved the way they did
 

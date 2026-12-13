@@ -1,23 +1,23 @@
-# ATTEMPT-RETRO — issue #2865 (CI repair round)
+# ATTEMPT-RETRO — issue #2865 (CI repair round 2)
 
 ## What I tried
-- Finished the paused develop merge (`78980f73d2`) resolving `ATTEMPT-RETRO.md`, merged `origin/develop` (`a60f19490e`), and preserved the salvaged inline-rig face-protection edits in `page.py`/`rig.py` (backed up to `../incoming-2865.patch`).
-- Bumped migration chain-head pins `076` -> `077` in `tests/migrations/{test_capability_invocation_effect_index_migration,test_goal_installed_base_upgrade,test_legacy_principal_ownership_live}.py`.
-- Refactored `_deser_instance` (`asset_tool.py`), `_coerce_instance`, and `upsert_instance` (`asset_store.py`) to cyclomatic complexity <= B (10) via small serialization/deserialization helpers.
-- Added `pytestmark = [pytest.mark.contract("behavioral"|"boundary")]` in `test_rig.py`, `test_layered_page.py`, `test_page_routes.py` for ADR-121326-2865.
-- Eliminated all 10 new vulture findings via production wiring (no grant needed): typed `AssetStorePageService` on `CharacterRigService`, invoked `resolve_pose` before egress in `regenerate_layer` (registered + inline), routed registered `refine_layer` through `self._rigs.assert_face_protection` while preserving inline `assert_face_protection_for_rig`, added `POST /v2/canvas/canvases/{canvas_id}/layers/{instance_id}/refine`, renamed route handlers `layered_page`/`composite_page`/`export_page` to `page`/`composite`/`export_snapshot`, updated `quality/shipped-surface-truth.json`, and pruned the 2 fixed rows (`layers.py::'FX'`, `schemas.py::'transforms'`) from `quality/vulture-baseline.json`.
-- Added 7 targeted tests (inline face-protection, rig-binding pre-egress pose validation, refine route + error paths, PG param/rig-binding helpers) and updated `docs/testing/inventory-notes/2865-canvas-layered-page-character-rig.md` (+52 -> +59).
+- Read driver check logs (`/home/dev/maistro/jobs/7fe98c651136487dac7d87d33f973abf/check-{0..5}.log`): all deterministic driver checks green at head `783ea8c4`.
+- Reproduced the hosted `Coverage gate` failure locally with CI's exact arguments (`uv run python scripts/check-diff-coverage.py coverage.xml --base 48254f8d`, coverage from the canvas + server suites with `--branch`, mirrors `quality.yml` producers): `FAIL ... asset_tool.py: 78.6% of 14 changed lines (need 90%); uncovered 295, 310, 311` — exact match to hosted run 49151044501/job/151207288866.
+- Added 2 tests to `packages/maistro-canvas/tests/test_asset_executor_and_tool.py` covering exactly those lines: tool-level rig-binding/conditioning round trip (dispatcher `_deser_rig_binding` binding-present return + `_deser_lora_stack` weight default) and the fail-closed `TypeError` for a non-str/non-dict `definition`.
+- Updated `docs/testing/inventory-notes/2865-canvas-layered-page-character-rig.md` (+59 -> +61, added repair-delta section); verified `check-suite-inventory.py` for canvas (745) and server (909).
+- Ran `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` (CI args): exit 0, no ledger change needed.
+- Chased the lane brief's "integration-scope: failure" via read-only gh API: captured check-runs + `gh run list` show integration-scope SUCCESS at this head (run 49151044304 / check-run 151197750997) and all six required legs green; ran `check-integration-scope.py` locally to confirm the required set resolves to those legs.
 
 ## What worked
-- Real PostgreSQL 18 (`pgvector/pgvector:pg18`): `test_goal_installed_base_upgrade` 8/8, `test_legacy_principal_ownership_live` 3/3, `test_migration_chain` 18/18, `test_capability_invocation_effect_index_migration` 2/2, `test_single_migration_head` 3/3; `alembic upgrade head` / `downgrade 076` / `upgrade head` -> `077 (head)`; `packages/maistro-canvas/tests` 740 passed / 3 skipped (`MAISTRO_REQUIRE_PG_LEGS=1`).
-- Diff coverage (`scripts/check-diff-coverage.py coverage.xml --base origin/develop`): OK on all 12 measured files (>=90% lines / >=80% branch arcs).
-- All CI quality/ratchet gates exit 0: `check-ratchet-provenance`, `check-shipped-surface-truth --require-clean`, `check-vulture-baseline` (1196 -> 1194, 0 new), `check-radon-baseline` (124 == 124, 0 C+ blocks in changed files), `check-contract-markers`, `check-reachability`, `check-route-permissions`, `check-durable-table-inventory`, `check-model-egress`, `check-doc-links`, `check-backlog-consistency`, `check-suite-inventory` (`maistro-canvas` 743, `maistro-server` 909, `tests/` 7379), `ruff check`, `ruff format --check`, `mypy` (1040 files).
+- Local diff-coverage gate flipped to `ok: every measured file this change touches is at or above 90% lines / 80% branch arcs` (exit 0) after the 2 tests — the only failing hosted check is repaired with evidence.
+- Full suites green: canvas 686 passed/79 skipped (40s), server 889 passed/20 skipped (2.5m); ruff check + format clean; vulture ledger exit 0; inventory ok.
+- The 2 new tests pass and cover the named lines/degenerate path (TypeError message asserted verbatim).
 
 ## What didn't
-- `uv run interrogate` is not installed in the locked dev venv (`No such file or directory`); CI installs it separately.
-- Initial real-PG run failed 3 asyncpg tests because `MAISTRO_TEST_PG_DSN` had `postgresql+asyncpg://` instead of `postgresql://`; fixed DSN scheme and all 8/8 passed.
-- Issue checklist item 4 (widget manifest contributions) and the BookMaker shell-rendering DoD remain deferred to open dependency #2861 (`ExtensionManifest.ui` / `WidgetRegistry`) and #2866 per ADR-121326-2865.
+- The lane brief's flagged `integration-scope: failure` is not reproducible from any reachable artifact: at head `783ea8c4` integration-scope concluded success (19:36:55Z) and its required set (`docker-build`, `hive-conductor-e2e`, `hive-conductor-e2e-ui`, `postgres (pg17)/(pg18)`, `wheel-imports`) all succeeded. Recorded as UNRESOLVED; the only failing hosted check remains the Coverage gate. The publish-set 87% aggregate floor was not locally re-run (needs core/evolve/rsi/bootstrap producers); a test-only delta cannot lower source coverage.
+- Prior retro's "diff coverage OK" claim was false — my repro showed the failure; don't trust earlier verification claims.
 
 ## What might work next
-- Re-run hosted merge-queue CI (`exact-debt-ledger`, `test`, `postgres (pg17)/(pg18)`, `integration-scope`, `Quality / Radon`, `Quality / Xenon`, `Quality / Contract markers`, `Coverage gate`) against this commit.
-- After #2861 lands `ExtensionManifest.ui` + `WidgetRegistry`, contribute the layer panel, storyboard, composite viewport, and refine panel widgets backed by `/v2/canvas/.../page` and `/layers/{id}/refine`.
+- Re-run hosted merge-queue CI against this commit; expect the Coverage gate to pass.
+- If integration-scope still fails there, pull that run's log first: a failure with all required legs green is the workflow's documented evidence-wait timeout (queue starvation), not a code defect.
+- After #2861 lands `ExtensionManifest.ui` + `WidgetRegistry`, contribute the layer panel, storyboard, composite viewport, and refine panel widgets (issue criterion 4, deferred per ADR-121326-2865).
