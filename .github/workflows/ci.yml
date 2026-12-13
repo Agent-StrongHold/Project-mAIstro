@@ -986,8 +986,16 @@ jobs:
           python-version: "3.12"
       - uses: ./.github/actions/setup-uv
       - run: uv sync --locked --extra dev
-      - name: Cross-product spine parity suite (#459, development mode)
-        run: uv run pytest tests/cross_product_parity -v --tb=short
+      # Strict, not development mode (#459). Until 2026-12-13 this job ran the
+      # parity suite in development mode while only release.yml's m1-closeout
+      # ran it strict, so a PR could go green with required scenarios
+      # abstaining on unavailable seams — the exact gap #459's 2026-11-21
+      # audit named. Both jobs now invoke the same fail-closed runner: every
+      # required scenario must execute, and an unavailable or abstaining seam
+      # fails the PR. The runner needs no services; release.yml has proven it
+      # green on a bare runner.
+      - name: Cross-product spine parity suite (#459, strict)
+        run: uv run python scripts/run-m1-closeout.py
         env:
           REQUIRE_AUTH: "false"
           MAISTRO_DRY_RUN: "1"
