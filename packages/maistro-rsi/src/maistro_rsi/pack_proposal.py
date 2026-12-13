@@ -34,13 +34,16 @@ Reworks RSI proposals around the canonical pack and promotion contracts (#2830):
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -329,15 +332,22 @@ def _compute_retry_rate(invocations: Sequence[Invocation]) -> float | None:
 
 
 def _compute_cost_per_decision(invocations: Sequence[Invocation]) -> float | None:
-    measured_cents = [
-        inv.usage.cost_cents
-        for inv in invocations
-        if inv.usage is not None and inv.usage.cost_cents is not None
+    measured_invocations = [
+        inv for inv in invocations if inv.usage is not None and inv.usage.cost_cents is not None
     ]
-    if not measured_cents:
+    if not measured_invocations:
         return None
-    decisions = {inv.run_id for inv in invocations}
-    return float(sum(measured_cents) / 100.0) / max(1, len(decisions))
+    decisions = {inv.run_id for inv in measured_invocations}
+    # Keep numerator and denominator on the same measured population: runs with
+    # no cost telemetry are excluded rather than counted as free. If any run in
+    # the window lacks measurement, coverage is incomplete and the metric is
+    # reported as unknown instead of a diluted average.
+    all_run_ids = {inv.run_id for inv in invocations}
+    if decisions != all_run_ids:
+        return None
+    return float(sum(inv.usage.cost_cents for inv in measured_invocations) / 100.0) / max(
+        1, len(decisions)
+    )
 
 
 def _compute_error_rate(invocations: Sequence[Invocation]) -> float:
@@ -722,6 +732,112 @@ class PackProposal:
     created_at: str = field(default_factory=_now_iso)
 
 
+_UNIFIED_HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+_DIFF_HEADER_PREFIXES = ("diff --git", "--- ", "+++ ", "index ", "new file mode")
+
+
+def _iter_diff_body(diff: str) -> Iterator[str]:
+    """Yield diff lines from the first ``@@`` hunk header onward.
+
+    Raises ``ValueError`` if the text before the first hunk header contains a
+    line that is neither a known header nor a hunk header.
+    """
+    in_headers = True
+    for raw_line in diff.splitlines():
+        if not in_headers:
+            yield raw_line
+            continue
+        if _UNIFIED_HUNK_RE.match(raw_line):
+            in_headers = False
+            yield raw_line
+        elif raw_line.startswith(_DIFF_HEADER_PREFIXES):
+            continue
+        else:
+            raise ValueError("malformed diff: no @@ hunk header")
+
+
+def _parse_unified_diff_hunks(diff: str) -> list[tuple[int, list[str], list[str]]]:
+    """Parse a single-file unified diff into ``(start, before, after)`` hunks."""
+    hunks: list[tuple[int, list[str], list[str]]] = []
+    current: tuple[int, list[str], list[str]] | None = None
+    for raw_line in _iter_diff_body(diff):
+        hunk_match = _UNIFIED_HUNK_RE.match(raw_line)
+        if hunk_match:
+            current = (int(hunk_match.group(1)), [], [])
+            hunks.append(current)
+            continue
+        assert current is not None  # _iter_diff_body yields the first hunk header first
+        tag, rest = raw_line[:1], raw_line[1:]
+        if tag == " " or raw_line == "":
+            current[1].append(rest)
+            current[2].append(rest)
+        elif tag == "-":
+            current[1].append(rest)
+        elif tag == "+":
+            current[2].append(rest)
+        elif tag != "\\":  # "\\ No newline at end of file" is ignored
+            raise ValueError(f"malformed diff line: {raw_line!r}")
+    if not hunks:
+        raise ValueError("malformed diff: no hunks")
+    return hunks
+
+
+def _apply_hunks_to_lines(lines: list[str], hunks: list[tuple[int, list[str], list[str]]]) -> str:
+    """Apply parsed hunks to ``lines``, raising on overlap or context mismatch."""
+    out: list[str] = []
+    pos = 0
+    for start, before, after in hunks:
+        idx = start - 1
+        if idx < pos:
+            raise ValueError("overlapping diff hunks")
+        out.extend(lines[pos:idx])
+        if lines[idx : idx + len(before)] != before:
+            raise ValueError("diff context does not match base manifest")
+        out.extend(after)
+        pos = idx + len(before)
+    out.extend(lines[pos:])
+    return "".join(out)
+
+
+def _apply_unified_diff(base_text: str, diff: str) -> str:
+    """Apply a single-file unified diff to ``base_text`` and return the result.
+
+    Raises ``ValueError`` if the diff is malformed or its context lines do not
+    match ``base_text`` (fail-closed: never silently produces a wrong file).
+    """
+    lines = base_text.splitlines(keepends=True)
+    hunks = _parse_unified_diff_hunks(diff)
+    return _apply_hunks_to_lines(lines, hunks)
+
+
+def _verify_diff_describes_candidate(
+    base_manifest_raw: bytes, candidate_manifest_raw: bytes, diff: str
+) -> None:
+    """Fail closed unless applying ``diff`` to the base yields the candidate bytes.
+
+    Guards against an empty, stale, or unrelated ``diff`` masking candidate
+    content from the Warden quarantine scan while the candidate manifest is
+    installed verbatim at apply time.
+    """
+    base_text = base_manifest_raw.decode("utf-8")
+    candidate_text = candidate_manifest_raw.decode("utf-8")
+    if not diff.strip():
+        if base_text != candidate_text:
+            raise ValueError("diff is empty but candidate manifest differs from base manifest")
+        return
+    try:
+        patched = _apply_unified_diff(base_text, diff)
+    except ValueError:
+        raise
+    except Exception as exc:  # pragma: no cover - defensive
+        raise ValueError(f"malformed diff: {exc}") from exc
+    if patched != candidate_text:
+        raise ValueError(
+            "diff does not describe the candidate manifest: applying it to the "
+            "base manifest does not reproduce the candidate bytes"
+        )
+
+
 def produce_pack_proposal(
     *,
     base_manifest_raw: bytes,
@@ -754,6 +870,7 @@ def produce_pack_proposal(
             f"candidate pack_id {candidate_manifest.pack_id!r} does not match "
             f"base pack_id {base_manifest.pack_id!r}"
         )
+    _verify_diff_describes_candidate(base_manifest_raw, candidate_manifest_raw, diff)
 
     proposal = PackProposal(
         proposal_id=proposal_id or _new_id("prop"),
@@ -1247,6 +1364,10 @@ def promote_pack_proposal(
 # ---------------------------------------------------------------------------
 
 
+class StaleTargetError(RuntimeError):
+    """The live target no longer matches the proposal's base digest."""
+
+
 class ProposalStage(StrEnum):
     PROPOSED = "proposed"
     APPLYING = "applying"
@@ -1337,6 +1458,21 @@ class PackProposalTransaction:
             json.dumps(entry.to_dict(), indent=2, sort_keys=True) + "\n",
         )
 
+    @contextmanager
+    def _target_lock(self, target_filename: str) -> Iterator[None]:
+        """Serialize check-and-replace per target file across concurrent applies."""
+        lock_dir = self.state_dir / "locks"
+        lock_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = lock_dir / f"{target_filename}.lock"
+        lock_path.touch(exist_ok=True)
+        fd = os.open(lock_path, os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
     def apply(
         self,
         proposal: PackProposal,
@@ -1354,11 +1490,56 @@ class PackProposalTransaction:
                 f"cannot apply unpromoted proposal {proposal.proposal_id!r}: {decision.reason}"
             )
 
+        # Bind the decision to these exact bytes: a reused caller-supplied
+        # proposal_id must not let a decision from a previous revision
+        # authorize different candidate bytes or a different pack/tier.
+        record = decision.promotion_record
+        expected_subject = f"pack:{proposal.pack_id}:{decision.target_tier.value}"
+        if (
+            record.content_hash != proposal.candidate_pack_digest
+            or record.subject != expected_subject
+        ):
+            raise PermissionError(
+                f"promotion record {record.record_id!r} does not match proposal "
+                f"{proposal.proposal_id!r}: approved candidate digest "
+                f"{record.content_hash!r} vs proposed {proposal.candidate_pack_digest!r}, "
+                f"approved subject {record.subject!r} vs {expected_subject!r}"
+            )
+
         target_filename = f"{proposal.pack_id}.pack.json"
         target_path = self.target_dir / target_filename
+        with self._target_lock(target_filename):
+            return self._apply_locked(
+                proposal,
+                decision,
+                target_path,
+                target_filename,
+                on_stage_complete=on_stage_complete,
+            )
+
+    def _apply_locked(
+        self,
+        proposal: PackProposal,
+        decision: TierPromotionDecision,
+        target_path: Path,
+        target_filename: str,
+        *,
+        on_stage_complete: Callable[[Path], None] | None = None,
+    ) -> Path:
         pre_exists = target_path.exists()
         pre_bytes = target_path.read_bytes() if pre_exists else None
         pre_sha = _sha256_bytes(pre_bytes) if pre_bytes is not None else None
+
+        # Recheck the live base against the proposal's base digest: another
+        # proposal or operator may have changed the target since promotion.
+        # Stale/replayed decisions must not overwrite newer pack bytes. An
+        # absent target is only acceptable for a first-time install.
+        if pre_bytes is not None and pre_sha != proposal.base_pack_digest:
+            raise StaleTargetError(
+                f"live target {target_filename!r} no longer matches proposal "
+                f"base digest {proposal.base_pack_digest!r} "
+                f"(live sha256: {pre_sha!r}); re-propose against the current pack"
+            )
 
         if pre_bytes is not None:
             _atomic_write_bytes(self._backup_path(proposal.proposal_id), pre_bytes)

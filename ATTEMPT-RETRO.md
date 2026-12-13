@@ -1,25 +1,23 @@
+# ATTEMPT-RETRO — #2830 salvage round (job 18910eda28c3)
+
 ## What I tried
-- Independent verification of all 5 acceptance criteria for #2830 at head c275302c58 (no check-*.log files existed in the job dir, so every check was run here).
-- Walked the production paths: pack_proposal.py (promotion gate, contract schema parity vs services/rsi_activation.py, journal/recovery), gateway.py/free_router.py/autorun.py migrations onto `execute_model_chat`, cli.py `recover-proposals` wiring.
-- Ran CI-exact gates: `RATCHET_BASE_REV=origin/develop uv run python scripts/check-model-egress.py` (+ merge-base b5f8b725a95f), check-vulture-baseline.py `packages/*/src --min-confidence 60 --exclude '*/third_party/*'`, check-radon-baseline.py, check-reachability.py + provenance/dispositions, check-promotion-surface.py(+provenance), check-suite-inventory.py, check_enumerations.py, check-design-model-egress.py, check-merge-markers.py, check-backlog-consistency.py, ruff check/format.
-- Ran `uv run pytest packages/maistro-rsi/tests -q`; verified suite delta vs merge-base via a throwaway worktree (worktree removed, nothing discarded).
-- **Repair (evidence-based):** smoke-running `recover-proposals` without `--json` crashed: `KeyError: 'run_id'` — `cli.py:_recover_proposals` reused the RSI-cycle `_print_summary`. Fixed with a recovery-shaped `_print_recovery_report`; added regression test; inventory note corrected +23 → +24.
-- Updated ATTEMPT-RETRO.md; committed.
+- Salvaged the uncommitted diff found at start (pack_proposal.py + test_pack_proposal.py): diff-fidelity guard, decision→bytes binding + stale-target guard, cost-per-decision population fix.
+- Ran the validation battery; repaired actual gate failures: I001 imports (x3), F841 unused var, W291/format drift, C901 complexity 14>10 in `_apply_unified_diff` (split into `_iter_diff_body`/`_parse_unified_diff_hunks`/`_apply_hunks_to_lines`).
+- Added 4 missing meaningful tests: partial cost coverage → None (not diluted), decision→bytes digest binding (real proposal_id reuse), record-subject binding (tampered record via `dataclasses.replace`), CLI dispatcher fail-closed on unhandled parsed command (fixes cli.py:339 partial branch arc flagged by diff-coverage).
+- Mutation proofs via /tmp scripts: guard disabled → stale diff accepted; old `_compute_cost_per_decision` restored → diluted 0.25; binding check excised → wrong bytes installed.
+- Updated `docs/testing/inventory-notes/2830-rsi-pack-proposal-rework.md` (+24 → +32, truthful per-class counts).
 
 ## What worked
-- Full suite: **1926 passed, 4 skipped** after the fix (was 1925 before).
-- model-egress gate green on both base revs: 13 physical callers, **0 in maistro-rsi**; direct-effect inventory matches (46 sites, 0 rsi).
-- vulture 1196→1196, radon 124→124, reachability 75 unchanged, suite-inventory consistent with note delta +24.
-- AC-2/3/4/5 proven by TestPromotionContractAndEvalRefusals (6), TestMidRunCrashRecovery (5), TestTelemetryRefineryAndAuditTrail (2), TestDeferredRsiRoadmapDecisionUnchanged (1) — all meaningful (fail-closed refusals, byte-identical target after simulated kill, JSONL chain break detection, AST-pinned conductor default).
-- CLI smoke test passes on both output paths after fix.
+- Full rsi suite: 1934 passed, 4 skipped (~3.5 min). `uv run ruff check .` / `ruff format --check .` clean (7953 files).
+- Gates with CI args: `check-model-egress.py` OK; `check-suite-inventory.py` OK (21 suites, 41126 node IDs); `check-radon-baseline.py` OK; `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'` OK (1196 identities); `check-diff-coverage.py --base b51b303cf…` OK after the cli.py arc fix.
+- All five ACs mapped to production code + tests (see MAISTRO_RESULT acceptance).
 
 ## What didn't
-- First CLI smoke run failed exactly as quoted: `KeyError: 'run_id'` (cli.py `_print_summary`) — the existing CLI test only exercised `--json`, so the crash was invisible to the suite until this round.
-- `uv run python -m maistro_rsi` fails in a fresh worktree venv (`No module named maistro_rsi`; cli.py also imports maistro_evolve which CI installs separately) — tests work because root pyproject adds rsi/evolve srcs to pytest pythonpath.
-- No `check-*.log` files in job dir despite prompt reference; deterministic checks were absent, so all were executed locally.
-- mypy stub gaps in maistro-rsi remain (package is outside the AGENTS.md typecheck target list; not a CI gate).
+- No `check-*.log` files existed in the job dir — the driver died on provider 429/400 before running any checks; all validation here was run by me.
+- First CLI unknown-command test failed as written: argparse `choices` rejects bogus names before dispatch (`invalid choice: 'nonsense-command'`); the dispatcher's `parser.error` arc is only reachable via a hand-crafted parsed namespace (defense-in-depth test).
+- `maistro_rsi` not importable via bare `uv run python` (only pytest pythonpath) — mutation proofs needed explicit sys.path setup.
 
 ## What might work next
-- Owner walkthrough of `recover-proposals` + promotion gate with a REAL operator-recorded activation contract file (synthetic-contract tests + schema parity test cover the mechanics; real-file walkthrough remains owner-side).
-- Retire `local_loop.py` + `maistro_bootstrap.builders` callers onto pack_proposal in a dedicated PR (per running consensus).
-- Branch is based on b5f8b725a9; origin/develop gained 5eb6553 (turing dormancy #2819, zero file overlap with this branch) — integrate at merge time, no conflict expected.
+- Owner walkthrough of `recover-proposals` + promotion gate with a REAL operator-recorded activation contract file (3/3 retros concur; synthetic + schema-parity tests cover mechanics only).
+- Retire `local_loop.py` + `maistro_bootstrap.builders` callers onto pack_proposal in a dedicated PR (3/3 retros concur; zero overlap with this branch's diff).
+- Consensus: branch is safe to merge after owner walkthrough; no develop-sync conflicts (5eb6553 already merged into HEAD 3bd25e6).

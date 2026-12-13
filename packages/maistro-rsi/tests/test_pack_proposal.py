@@ -4,9 +4,12 @@ crash-safe mid-run recovery, chartered service principal, and unbroken audit tra
 from __future__ import annotations
 
 import ast
+import difflib
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -21,6 +24,7 @@ from maistro.runs.eval import EvalSummary
 from maistro.runs.model import RunEvalScore
 from maistro.security.warden.detector import Warden
 from maistro.tasks.lanes import Lane
+from maistro_rsi.cli import build_parser
 from maistro_rsi.cli import main as cli_main
 from maistro_rsi.pack_proposal import (
     ACTIVATION_CONTRACT_VERSION,
@@ -39,6 +43,7 @@ from maistro_rsi.pack_proposal import (
     ProposalStage,
     RefineryThresholds,
     SandboxedTestEvidence,
+    StaleTargetError,
     analyze_invocation_telemetry,
     eval_evidence_from_summary,
     produce_pack_proposal,
@@ -115,6 +120,25 @@ def _sample_diff(target_file: str = "packs/acme.ops_pack.json") -> str:
         "-operate safely\n"
         "+operate safely with strict tool validation\n"
     )
+
+
+def _diff_between(base: bytes, cand: bytes, target_file: str = "packs/acme.ops_pack.json") -> str:
+    """Build a single-file unified diff that truly transforms base into cand."""
+    if base == cand:
+        return ""
+    body = (
+        "\n".join(
+            difflib.unified_diff(
+                base.decode("utf-8").splitlines(),
+                cand.decode("utf-8").splitlines(),
+                fromfile=f"a/{target_file}",
+                tofile=f"b/{target_file}",
+                lineterm="",
+            )
+        )
+        + "\n"
+    )
+    return f"diff --git a/{target_file} b/{target_file}\n" + body
 
 
 def _write_contract_file(
@@ -267,16 +291,56 @@ class TestNoRawModelHttpOrBuildersLoop:
             produce_pack_proposal(
                 base_manifest_raw=_pack_bytes(version="1.0.0"),
                 candidate_manifest_raw=b'{"not": "a valid pack"}',
-                diff=_sample_diff(),
+                diff="diff --git a/packs/acme.ops_pack.json b/packs/acme.ops_pack.json\n@@ -1 +1 @@\n-x\n+y\n",
                 lane=Lane.BACKGROUND,
                 run_id="run-1",
                 telemetry_id="tel-1",
             )
 
+    def test_stale_or_unrelated_diff_is_rejected_at_creation(self) -> None:
+        """The supplied diff must actually describe the candidate manifest (P1 review fix)."""
+        base = _pack_bytes(version="1.0.0")
+        cand = _pack_bytes(version="1.1.0", persona_purpose="operate safely with validation")
+        with pytest.raises(ValueError, match="diff does not describe the candidate manifest"):
+            produce_pack_proposal(
+                base_manifest_raw=base,
+                candidate_manifest_raw=cand,
+                diff=_diff_between(base, _pack_bytes(version="1.1.0", persona_purpose="unrelated")),
+                lane=Lane.BACKGROUND,
+                run_id="run-1",
+                telemetry_id="tel-1",
+            )
+        with pytest.raises(ValueError, match="diff is empty"):
+            produce_pack_proposal(
+                base_manifest_raw=base,
+                candidate_manifest_raw=cand,
+                diff="",
+                lane=Lane.BACKGROUND,
+                run_id="run-1",
+                telemetry_id="tel-1",
+            )
 
-# ---------------------------------------------------------------------------
-# AC-2: Proposal cannot merge/activate without contract file AND matching eval
-# ---------------------------------------------------------------------------
+    def test_matching_diff_is_accepted_and_identical_manifests_need_no_diff(self) -> None:
+        base = _pack_bytes(version="1.0.0")
+        cand = _pack_bytes(version="1.1.0", persona_purpose="operate safely with validation")
+        proposal = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand,
+            diff=_diff_between(base, cand),
+            lane=Lane.BACKGROUND,
+            run_id="run-2",
+            telemetry_id="tel-2",
+        )
+        assert proposal.touched_paths == ("packs/acme.ops_pack.json",)
+        same = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=base,
+            diff="",
+            lane=Lane.BACKGROUND,
+            run_id="run-3",
+            telemetry_id="tel-3",
+        )
+        assert same.base_pack_digest == same.candidate_pack_digest
 
 
 class TestPromotionContractAndEvalRefusals:
@@ -288,7 +352,7 @@ class TestPromotionContractAndEvalRefusals:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-10",
             telemetry_id="tel-10",
@@ -340,7 +404,7 @@ class TestPromotionContractAndEvalRefusals:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-11",
             telemetry_id="tel-11",
@@ -396,7 +460,7 @@ class TestPromotionContractAndEvalRefusals:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-12",
             telemetry_id="tel-12",
@@ -462,7 +526,7 @@ class TestPromotionContractAndEvalRefusals:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-13",
             telemetry_id="tel-13",
@@ -573,7 +637,7 @@ class TestMidRunCrashRecovery:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-crash-1",
             telemetry_id="tel-crash-1",
@@ -746,13 +810,32 @@ class TestMidRunCrashRecovery:
         assert "restored_targets:" in out
         assert "run_id" not in out
 
+    def test_cli_unhandled_command_reaches_parser_error(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """main() fails closed on a parsed command its dispatcher does not handle.
+
+        argparse ``choices`` reject unknown names at parse time, so the dispatcher's
+        ``parser.error`` fallback (defense in depth against an unhandled command
+        choice) is exercised with a hand-crafted parsed namespace.
+        """
+        parser = build_parser()
+        monkeypatch.setattr("maistro_rsi.cli.build_parser", lambda: parser)
+        monkeypatch.setattr(
+            parser, "parse_args", lambda argv=None: SimpleNamespace(command="bogus-but-parsed")
+        )
+        with pytest.raises(SystemExit) as excinfo:
+            cli_main([])
+        assert excinfo.value.code == 2
+        assert "unknown command" in capsys.readouterr().err
+
     def test_unpromoted_proposal_cannot_be_applied(self, tmp_path: Path) -> None:
         base = _pack_bytes(version="1.0.0")
         cand = _pack_bytes(version="1.1.0", persona_purpose="improved")
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-unpromoted",
             telemetry_id="tel-unpromoted",
@@ -782,7 +865,7 @@ class TestMidRunCrashRecovery:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-apply-ok",
             telemetry_id="tel-apply-ok",
@@ -886,7 +969,7 @@ class TestTelemetryRefineryAndAuditTrail:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-propose-1",
             telemetry_id=snapshot.telemetry_id,
@@ -950,6 +1033,27 @@ class TestTelemetryRefineryAndAuditTrail:
         )
         assert unmeasured.cost_per_decision_usd is None
         assert unmeasured.tool_call_validity_rate is None
+
+    def test_partial_cost_coverage_reports_unknown_not_diluted_average(self) -> None:
+        """A run lacking cost telemetry makes coverage incomplete: None, not a diluted average."""
+        partial = analyze_invocation_telemetry(
+            [
+                _make_invocation(invocation_id="inv-p1", run_id="run-a", cost_cents=50.0),
+                _make_invocation(invocation_id="inv-p2", run_id="run-b", cost_cents=None),
+            ]
+        )
+        # The pre-#2830-rework behavior divided $0.50 by 2 decisions (a diluted
+        # $0.25 average that counts an unmeasured run as free); coverage is
+        # incomplete, so the metric must be unknown rather than fabricated.
+        assert partial.cost_per_decision_usd is None
+
+        fully_measured = analyze_invocation_telemetry(
+            [
+                _make_invocation(invocation_id="inv-f1", run_id="run-a", cost_cents=50.0),
+                _make_invocation(invocation_id="inv-f2", run_id="run-b", cost_cents=50.0),
+            ]
+        )
+        assert fully_measured.cost_per_decision_usd == pytest.approx(0.5)
 
 
 # ---------------------------------------------------------------------------
@@ -1086,7 +1190,7 @@ class TestFailClosedEdgeCases:
             produce_pack_proposal(
                 base_manifest_raw=base,
                 candidate_manifest_raw=base,
-                diff=_sample_diff(),
+                diff="",
                 lane=Lane.BACKGROUND,
                 run_id=" ",
                 telemetry_id="tel-1",
@@ -1095,7 +1199,7 @@ class TestFailClosedEdgeCases:
             produce_pack_proposal(
                 base_manifest_raw=base,
                 candidate_manifest_raw=base,
-                diff=_sample_diff(),
+                diff="",
                 lane=Lane.BACKGROUND,
                 run_id="run-1",
                 telemetry_id="",
@@ -1104,7 +1208,7 @@ class TestFailClosedEdgeCases:
             produce_pack_proposal(
                 base_manifest_raw=base,
                 candidate_manifest_raw=base,
-                diff=_sample_diff(),
+                diff="",
                 lane=Lane.BACKGROUND,
                 run_id="run-1",
                 telemetry_id="tel-1",
@@ -1114,7 +1218,7 @@ class TestFailClosedEdgeCases:
             produce_pack_proposal(
                 base_manifest_raw=base,
                 candidate_manifest_raw=other,
-                diff=_sample_diff(),
+                diff=_diff_between(base, other),
                 lane=Lane.BACKGROUND,
                 run_id="run-1",
                 telemetry_id="tel-1",
@@ -1127,7 +1231,7 @@ class TestFailClosedEdgeCases:
         proposal = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff("packages/maistro-rsi/src/maistro_rsi/pack_proposal.py"),
+            diff=_diff_between(base, cand, "packages/maistro-rsi/src/maistro_rsi/pack_proposal.py"),
             lane=Lane.BACKGROUND,
             run_id="run-edge",
             telemetry_id="tel-edge",
@@ -1198,7 +1302,7 @@ class TestFailClosedEdgeCases:
         prop = produce_pack_proposal(
             base_manifest_raw=base,
             candidate_manifest_raw=cand,
-            diff=_sample_diff(),
+            diff=_diff_between(base, cand),
             lane=Lane.BACKGROUND,
             run_id="run-a",
             telemetry_id=snap.telemetry_id,
@@ -1218,3 +1322,235 @@ class TestFailClosedEdgeCases:
             prop, eval_evidence=ev, tests=_passing_tests(), warden=Warden(), audit_trail=trail
         )
         assert verify_audit_chain(trail.entries, prop.proposal_id)[0] is False
+
+
+class TestStaleTargetGuard:
+    @pytest.mark.asyncio
+    async def test_apply_rejects_target_changed_since_promotion(self, tmp_path: Path) -> None:
+        """Live target bytes diverging from the proposal base digest must not be replaced."""
+        contract_file = _write_contract_file(tmp_path)
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir(parents=True)
+        base = _pack_bytes(version="1.0.0", persona_purpose="old")
+        cand = _pack_bytes(version="1.1.0", persona_purpose="new")
+        proposal = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand,
+            diff=_diff_between(base, cand),
+            lane=Lane.BACKGROUND,
+            run_id="run-stale",
+            telemetry_id="tel-stale",
+        )
+        eval_ev = ProposalEvalEvidence(
+            eval_id="eval-stale",
+            proposal_id=proposal.proposal_id,
+            candidate_pack_digest=proposal.candidate_pack_digest,
+            diff_sha256=proposal.diff_sha256,
+            evaluation_run_ids=("run-eval-stale",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        validation = await validate_pack_proposal(
+            proposal, eval_evidence=eval_ev, tests=_passing_tests(), warden=Warden()
+        )
+        decision = promote_pack_proposal(
+            proposal,
+            validation=validation,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=proposal.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+        newer = _pack_bytes(version="9.9.9", persona_purpose="concurrent-update")
+        target = target_dir / "acme.ops_pack.pack.json"
+        target.write_bytes(newer)
+
+        tx = PackProposalTransaction(state_dir, target_dir)
+        with pytest.raises(StaleTargetError):
+            tx.apply(proposal, decision)
+        assert target.read_bytes() == newer
+
+    @pytest.mark.asyncio
+    async def test_concurrent_applies_serialize_per_target(self, tmp_path: Path) -> None:
+        """Two applies racing on the same target: one wins, the other hits the stale guard."""
+        contract_file = _write_contract_file(tmp_path)
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir(parents=True)
+
+        def _make(run_id: str):
+            base = _pack_bytes(version="1.0.0", persona_purpose="old")
+            cand = _pack_bytes(version="1.1.0", persona_purpose=f"new-{run_id}")
+            proposal = produce_pack_proposal(
+                base_manifest_raw=base,
+                candidate_manifest_raw=cand,
+                diff=_diff_between(base, cand),
+                lane=Lane.BACKGROUND,
+                run_id=run_id,
+                telemetry_id=f"tel-{run_id}",
+            )
+            target_dir.joinpath("acme.ops_pack.pack.json").write_bytes(base)
+            return proposal, cand
+
+        p1, cand1 = _make("run-race-1")
+        p2, _ = _make("run-race-2")
+        ev1 = ProposalEvalEvidence(
+            eval_id="eval-race-1",
+            proposal_id=p1.proposal_id,
+            candidate_pack_digest=p1.candidate_pack_digest,
+            diff_sha256=p1.diff_sha256,
+            evaluation_run_ids=("r",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        ev2 = ProposalEvalEvidence(
+            eval_id="eval-race-2",
+            proposal_id=p2.proposal_id,
+            candidate_pack_digest=p2.candidate_pack_digest,
+            diff_sha256=p2.diff_sha256,
+            evaluation_run_ids=("r",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        v1 = await validate_pack_proposal(
+            p1, eval_evidence=ev1, tests=_passing_tests(), warden=Warden()
+        )
+        v2 = await validate_pack_proposal(
+            p2, eval_evidence=ev2, tests=_passing_tests(), warden=Warden()
+        )
+        d1 = promote_pack_proposal(
+            p1,
+            validation=v1,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=p1.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+        d2 = promote_pack_proposal(
+            p2,
+            validation=v2,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=p2.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+
+        tx = PackProposalTransaction(state_dir, target_dir)
+        tx.apply(p1, d1)
+        with pytest.raises(StaleTargetError):
+            tx.apply(p2, d2)
+        assert (target_dir / "acme.ops_pack.pack.json").read_bytes() == cand1
+
+
+class TestApplyBindsDecisionToCandidateBytes:
+    @pytest.mark.asyncio
+    async def test_reused_proposal_id_cannot_replay_decision_for_other_bytes(
+        self, tmp_path: Path
+    ) -> None:
+        """A reused caller-supplied proposal_id must not authorize different candidate bytes."""
+        contract_file = _write_contract_file(tmp_path)
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir(parents=True)
+        base = _pack_bytes(version="1.0.0", persona_purpose="old")
+        cand_a = _pack_bytes(version="1.1.0", persona_purpose="revision-a")
+        cand_b = _pack_bytes(version="1.1.0", persona_purpose="revision-b")
+        prop_a = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand_a,
+            diff=_diff_between(base, cand_a),
+            lane=Lane.BACKGROUND,
+            run_id="run-bind-a",
+            telemetry_id="tel-bind-a",
+            proposal_id="prop-reused",
+        )
+        prop_b = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand_b,
+            diff=_diff_between(base, cand_b),
+            lane=Lane.BACKGROUND,
+            run_id="run-bind-b",
+            telemetry_id="tel-bind-b",
+            proposal_id="prop-reused",
+        )
+        assert prop_a.proposal_id == prop_b.proposal_id
+        assert prop_a.candidate_pack_digest != prop_b.candidate_pack_digest
+        ev = ProposalEvalEvidence(
+            eval_id="eval-bind",
+            proposal_id=prop_a.proposal_id,
+            candidate_pack_digest=prop_a.candidate_pack_digest,
+            diff_sha256=prop_a.diff_sha256,
+            evaluation_run_ids=("r",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        validation = await validate_pack_proposal(
+            prop_a, eval_evidence=ev, tests=_passing_tests(), warden=Warden()
+        )
+        decision = promote_pack_proposal(
+            prop_a,
+            validation=validation,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=prop_a.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+        target = target_dir / "acme.ops_pack.pack.json"
+        target.write_bytes(base)
+        tx = PackProposalTransaction(state_dir, target_dir)
+        with pytest.raises(PermissionError, match="does not match proposal"):
+            tx.apply(prop_b, decision)
+        # Nothing was written: the replayed decision never touched the target.
+        assert target.read_bytes() == base
+
+    @pytest.mark.asyncio
+    async def test_decision_record_for_other_tier_subject_is_refused(self, tmp_path: Path) -> None:
+        """A record approved for a different pack/tier subject must not authorize this apply."""
+        contract_file = _write_contract_file(tmp_path)
+        state_dir = tmp_path / "state"
+        target_dir = tmp_path / "packs"
+        target_dir.mkdir(parents=True)
+        base = _pack_bytes(version="1.0.0", persona_purpose="old")
+        cand = _pack_bytes(version="1.1.0", persona_purpose="new")
+        proposal = produce_pack_proposal(
+            base_manifest_raw=base,
+            candidate_manifest_raw=cand,
+            diff=_diff_between(base, cand),
+            lane=Lane.BACKGROUND,
+            run_id="run-subject",
+            telemetry_id="tel-subject",
+        )
+        ev = ProposalEvalEvidence(
+            eval_id="eval-subject",
+            proposal_id=proposal.proposal_id,
+            candidate_pack_digest=proposal.candidate_pack_digest,
+            diff_sha256=proposal.diff_sha256,
+            evaluation_run_ids=("r",),
+            evaluator_versions={"rubric:ops": "1.0"},
+            passed=True,
+        )
+        validation = await validate_pack_proposal(
+            proposal, eval_evidence=ev, tests=_passing_tests(), warden=Warden()
+        )
+        decision = promote_pack_proposal(
+            proposal,
+            validation=validation,
+            contract_file=contract_file,
+            approval=_human_approval(),
+            current_version=1,
+            current_content_hash=proposal.base_pack_digest,
+            target_tier=PackTier.ACTIVE,
+        )
+        tampered = replace(decision.promotion_record, subject="pack:acme.ops_pack:staged")
+        mismatched = replace(decision, promotion_record=tampered)
+        target = target_dir / "acme.ops_pack.pack.json"
+        target.write_bytes(base)
+        tx = PackProposalTransaction(state_dir, target_dir)
+        with pytest.raises(PermissionError, match="approved subject"):
+            tx.apply(proposal, mismatched)
+        assert target.read_bytes() == base
