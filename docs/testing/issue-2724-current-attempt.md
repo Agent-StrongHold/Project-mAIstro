@@ -1,5 +1,30 @@
 # Issue #2724 — production certification evidence remains incomplete
 
+## Verifier/writer round at `67ede9e3fb83` — job `3e06a992eecf480ab5ff8ba89fed5d54` (battery + full real-PG legs re-executed; no owner artifacts)
+
+**BLOCKED owner-side, unchanged.** Frozen scope: #2724 only; exact starting head
+`67ede9e3fb834c5c3a4af61d21d545d797b13583`, develop base `45850601b46e9afdbef7790ebf71b769ce264179`
+(ancestor verified). Tree clean at start; no salvage needed. Job directory contained
+**no `check-*.log`** (ninth consecutive round) — driver claims unavailable, all
+acceptance validation re-executed in-lane (full detail:
+`docs/testing/issue-2724-validation-67ede9e3fb83.md`).
+
+- ruff check + format --check: exit 0 (8080 files). CI-exact vulture: exit 0,
+  **1196 = 1196**, unclassified 0 — balanced; no ledger amendment. Inventory exit 0,
+  21 suites.
+- Certification gate: default `--json` exit 0 (admissible=True, certified=False,
+  claims=[]); `--require-admissible` exit 0 (**ADMISSIBLE landed=9/9, missing=none**);
+  strict `--gate` **exit 1 fail-closed** — required refusal while the ledger claims nothing.
+  Ledger re-read at this head: `exit_ready=false`, `candidate_sha=null`, `claims={}`.
+- Focused pack: 262 passed, 1 xfailed. Real-PG legs on the retained PG18 container
+  `maistro-2724-fe241628-pg` (port moved to 55560; alembic **077 (head)**, upgrade no-op)
+  with `MAISTRO_REQUIRE_PG_LEGS=1`: core legs (invite store, settlement replicas,
+  continuation, OIDC door, process restart) **40 passed 0 skipped**; documented required
+  server pack **50 passed 0 skipped** — including the real-SIGKILL uvicorn restart leg.
+- Internal HITL regression (AC3): 39 core + 90 product passed at the exact SHA.
+- AC4/DOD remain owner-side: hosted CI at this SHA and deployed email/Entra/Google UAT
+  cannot be produced from a lane that may not push and has no deployed provider test bed.
+
 ## Verifier/writer round at `8227771f36` — job `fe5a32216a4d43f78932a31bd41c1422` (hosted #2751 head RED; no owner artifacts; battery + real-PG legs re-executed)
 
 **BLOCKED owner-side, unchanged.** Frozen scope: #2724 only; exact starting head
