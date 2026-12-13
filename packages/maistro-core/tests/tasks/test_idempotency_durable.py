@@ -856,3 +856,58 @@ async def test_the_postgres_tier_reconciles_on_a_real_server(pg_pool) -> None:
 
     async with pg_pool.acquire() as conn:
         await conn.execute("DELETE FROM task_idempotency")
+
+
+@pytest.mark.skipif(not postgres_dsn(), reason="set MAISTRO_TEST_PG_DSN")
+async def test_postgres_resolved_takeover_returns_its_own_token_after_successor(pg_pool) -> None:
+    """A successor between the UPDATE and return must not lend its owner fence."""
+    store = PgTaskIdempotencyStore(pg_pool)
+    await store.ensure_schema()
+    scope = _scope("resolved-token-race")
+    async with pg_pool.acquire() as conn:
+        await conn.execute("DELETE FROM task_idempotency WHERE scope_key = $1", scope)
+    original = await store.claim(scope, fingerprint="fp", request="{}", now=_NOW)
+    assert isinstance(original, Claimed)
+    assert await store.begin(scope, token=original.token, task_id="old", now=_NOW)
+    successor_token = "successor-token"
+
+    class InterleavingConnection:
+        def __init__(self, conn):
+            self.conn = conn
+
+        async def fetchrow(self, query, *args):
+            return await self.conn.fetchrow(query, *args)
+
+        async def execute(self, query, *args):
+            result = await self.conn.execute(query, *args)
+            if "SET claim_token = $2" in query:
+                async with pg_pool.acquire() as other:
+                    await other.execute(
+                        "UPDATE task_idempotency SET claim_token = $2 WHERE scope_key = $1",
+                        scope,
+                        successor_token,
+                    )
+            return result
+
+    class InterleavingAcquire:
+        async def __aenter__(self):
+            self.context = pg_pool.acquire()
+            return InterleavingConnection(await self.context.__aenter__())
+
+        async def __aexit__(self, *args):
+            return await self.context.__aexit__(*args)
+
+    class InterleavingPool:
+        def acquire(self):
+            return InterleavingAcquire()
+
+    racing = PgTaskIdempotencyStore(InterleavingPool())
+    taken = await racing.take_over_resolved(
+        scope, task_id="old", fingerprint="fp", request="{}", now=_STALL
+    )
+    assert isinstance(taken, Claimed)
+    assert taken.token != successor_token
+    assert not await store.complete(scope, token=taken.token, task_id="wrong", run_id="wrong")
+    assert await store.complete(scope, token=successor_token, task_id="right", run_id="right")
+    async with pg_pool.acquire() as conn:
+        await conn.execute("DELETE FROM task_idempotency WHERE scope_key = $1", scope)
