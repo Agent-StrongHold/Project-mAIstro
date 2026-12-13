@@ -1,0 +1,50 @@
+{
+  "change_reason": "First recorded converged-product observation for #459 scenario 6 (Builders retry_keeps_logical_run): the parity suite's real harness-path capture replaces the #463 fixture self-feed with the product's own output. The commit below is the develop tip whose product code produced the observation; this branch changes no product code, and the capture session ran in the fix/459-real-golden-observation worktree at that base plus this branch's capture machinery (pinned by harness_version and capture_command). The product behavior itself is the shipped maistro.builders orchestrator/runtime retry contract that the #463 baseline locked.",
+  "locked": true,
+  "observations": [
+    {
+      "captured_from": {
+        "capture_command": "bash /tmp/verify-pg.sh /home/dev/Git/wt/fix-459-golden-observation tests/cross_product_parity/test_cross_product_parity.py -k test_golden_builders_observation_records_the_real_product -v",
+        "commit": "b5f8b725a95f1b49347a63294089773695132b8a",
+        "content_sha256": "52ba962d1c4fdb67b0bbfe1cfe311bbd7091f00ae218396caea76b7f996c3a26",
+        "harness_version": "70b2af450f912ae920dabc331a10d5a482d329a7a382eab18a64c7b52d6d9472"
+      },
+      "observation": {
+        "current_stage": "implementation_started",
+        "current_worker": "mason",
+        "final_event": {
+          "actor": "system",
+          "event": "retry_scheduled",
+          "message": "transient provider failure",
+          "run_id": "builders-run-1",
+          "stage": "implementation_started"
+        },
+        "request_after": {
+          "context": {
+            "runtime_version": "v1"
+          },
+          "run_id": "builders-run-1",
+          "stage": "implementation_started",
+          "worker": "mason"
+        },
+        "request_before": {
+          "context": {
+            "runtime_version": "v1"
+          },
+          "run_id": "builders-run-1",
+          "stage": "implementation_started",
+          "worker": "mason"
+        },
+        "retries": {
+          "implementation_started": 1
+        },
+        "run_id": "builders-run-1"
+      },
+      "scenario_id": "retry_keeps_logical_run"
+    }
+  ],
+  "product": "builders",
+  "record_kind": "product-observation",
+  "schema_version": 1,
+  "version": 1
+}

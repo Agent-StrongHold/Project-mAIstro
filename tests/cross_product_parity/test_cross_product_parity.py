@@ -52,20 +52,13 @@ from tests.cross_product_parity.harness import (
     dependency_assessment,
     execute_closeout,
     execute_scenario_sync,
+    load_recorded_observation,
     open_durable_profile,
     parity_mode,
     require_dependencies,
 )
 
 pytestmark = [pytest.mark.contract("cross-service"), pytest.mark.scope("integration")]
-
-
-def _unavailable_real_seam(owner: str) -> ScenarioExecution:
-    """Keep missing producer/observer work owned by the product issue."""
-    raise ScenarioAbstained(
-        f"real {owner} producer -> canonical spine -> Conductor boundary is not shipped; "
-        "the parity harness must not recreate it"
-    )
 
 
 _SCHEDULE_PARITY_NOW = datetime(2026, 8, 21, 12, 0, tzinfo=UTC)
@@ -799,7 +792,22 @@ def _validate_evolve_observation(observation: Mapping[str, Any]) -> None:
 
 
 def _golden_scenario() -> ScenarioExecution:
-    return _unavailable_real_seam("golden observation (#463)")
+    """Scenario 6's all-manifest aggregate abstains until every product records.
+
+    The Builders half is real now: ``_golden_builders_retry_product_observation``
+    executes the product's own retry path, and the record under
+    ``tests/golden_baselines/observations`` pins its observation against the
+    #463 matcher (``test_golden_builders_observation_records_the_real_product``).
+    The aggregate golden scenario still requires one recorded product
+    observation for every manifest-required scenario (#463): the conductor,
+    evolve, and schedules observations are not recorded yet, and the parity
+    harness must not fabricate them.
+    """
+    raise ScenarioAbstained(
+        "golden observation (#463) has a real recorded builders observation, but the "
+        "conductor, evolve, and schedules product observations are not recorded; the "
+        "parity harness must not fabricate them"
+    )
 
 
 _PARITY_USER = "builders-parity-owner"
@@ -1179,6 +1187,123 @@ GOLDEN_SCENARIO = ParityScenario(
     validate_observation=_validate_golden_observation,
 )
 
+#: The manifest key of the one #463 scenario whose product observation is
+#: recorded so far (the Builders retry contract).
+_BUILDERS_RETRY_KEY = "builders/retry_keeps_logical_run"
+
+
+async def _golden_builders_retry_product_observation() -> ScenarioExecution:
+    """Scenario 6's Builders half as a real executed product observation.
+
+    REAL_SCENARIO_EVIDENCE: golden-builders-retry
+
+    The producer is the shipped Builders workflow product the #463 baseline
+    characterized (``test_retry_preserves_logical_run_identity_and_stage_context``):
+    ``BuildersOrchestrator`` admits the logical run at ``implementation_started``
+    with Mason, ``BuildersRuntime`` dispatches the stage to a deterministic
+    model stand-in whose provider reply fails once ("transient provider
+    failure"), and the product's own retry decision -- ``schedule_retry`` --
+    keeps the same logical run id, stage, worker, and runtime context instead
+    of minting a second run. The observation below is the product's own state
+    projection (the wall-clock event timestamp is the only field dropped);
+    the #463 matcher and the recorded observation under
+    ``tests/golden_baselines/observations`` pin its content, so a behavior
+    change fails the validator instead of silently re-baselining.
+    """
+    from maistro.builders.contracts import RunRequest, RunResult, RunStatus, WorkerName
+    from maistro.builders.orchestrator import BuildersOrchestrator
+    from maistro.builders.runtime import BuildersRuntime
+
+    run_id = "builders-run-1"
+    orchestrator = BuildersOrchestrator()
+    orchestrator.create_run(
+        run_id=run_id,
+        repo="agent-stronghold/project-maistro",
+        issue_number=42,
+        branch="feat/parity-459",
+        workspace_ref="workspace-1",
+        initial_stage="implementation_started",
+        initial_worker=WorkerName.MASON,
+    )
+    runtime = BuildersRuntime()
+
+    async def mason_transient_provider_failure(request: RunRequest) -> RunResult:
+        """Deterministic model stand-in: Mason's provider reply fails once."""
+        return RunResult(
+            run_id=request.run_id,
+            worker=request.worker,
+            stage=request.stage,
+            status=RunStatus.FAILED,
+            summary="transient provider failure",
+        )
+
+    runtime.register(WorkerName.MASON, "implementation_started", mason_transient_provider_failure)
+
+    # The product's own flow: the stage request dispatches to the worker, the
+    # provider reply fails transiently, and the orchestrator schedules the
+    # retry on that failure evidence -- never applying a terminal result.
+    before = orchestrator.build_request(run_id)
+    failure = await runtime.execute(before)
+    assert failure.status is RunStatus.FAILED, "the stand-in provider reply must fail"
+    retried = orchestrator.schedule_retry(run_id, reason=failure.summary)
+    after = orchestrator.build_request(run_id)
+    final_event = retried.events[-1]
+
+    return ScenarioExecution(
+        {
+            _BUILDERS_RETRY_KEY: {
+                "run_id": retried.run_id,
+                "current_stage": retried.current_stage,
+                "current_worker": retried.current_worker.value,
+                "retries": dict(retried.retries),
+                "final_event": {
+                    "run_id": final_event.run_id,
+                    "stage": final_event.stage,
+                    "event": final_event.event,
+                    "actor": final_event.actor,
+                    "message": final_event.message,
+                },
+                "request_before": {
+                    "run_id": before.run_id,
+                    "worker": before.worker.value,
+                    "stage": before.stage,
+                    "context": {"runtime_version": before.context["runtime_version"]},
+                },
+                "request_after": {
+                    "run_id": after.run_id,
+                    "worker": after.worker.value,
+                    "stage": after.stage,
+                    "context": {"runtime_version": after.context["runtime_version"]},
+                },
+            }
+        }
+    )
+
+
+def _validate_golden_builders_observation(observation: Mapping[str, Any]) -> None:
+    """The strict invariant over the real producer records (#459 scenario 6)."""
+    assert set(observation) == {_BUILDERS_RETRY_KEY}
+    fresh = observation[_BUILDERS_RETRY_KEY]
+    # The #463 matcher first: the product's own current observation must
+    # satisfy the locked pre-cutover expectations, whatever any record says.
+    assert_matches_golden("builders", "retry_keeps_logical_run", fresh)
+    # Then the recorded observation: the persisted capture is the durable
+    # evidence, and it must still be byte-for-byte what the product produces.
+    recorded = load_recorded_observation("builders", "retry_keeps_logical_run")
+    assert fresh == recorded, (
+        "the product's own retry observation diverged from the recorded golden "
+        "observation: re-capture it through the real harness path instead of "
+        "editing the record"
+    )
+
+
+BUILDERS_GOLDEN_SCENARIO = ParityScenario(
+    name="golden-builders-retry-observation",
+    dependencies=(GOLDEN_BASELINES, REAL_GOLDEN_PRODUCT_OBSERVATION),
+    execute=_golden_builders_retry_product_observation,
+    validate_observation=_validate_golden_builders_observation,
+)
+
 
 @pytest.mark.asyncio
 async def test_cross_product_parity_profile_is_real_sqlite_and_survives_restart(
@@ -1382,23 +1507,41 @@ def test_shared_identity_contract_consumes_executable_ontology() -> None:
 def test_463_golden_fixtures_are_consumed_as_independent_oracle() -> None:
     """Scenario 6 consumes, rather than duplicates, the locked #463 matcher.
 
-    ``REAL_GOLDEN_PRODUCT_OBSERVATION`` keeps this an evidenced blocker until a
-    converged product's own observation replaces the fixture's own
-    ``example_observation`` below -- feeding a fixture its own example only
-    proves oracle wiring, not product behavior (#459).
+    The converged Builders product's own observation -- recorded under
+    ``tests/golden_baselines/observations`` from a real harness-path capture
+    (#459) -- is what feeds the matcher now. The fixture's own
+    ``example_observation`` is only an oracle wiring proof; feeding a fixture
+    its own example proves nothing about product behavior, so that self-feed
+    is gone and ``REAL_GOLDEN_PRODUCT_OBSERVATION`` fails closed if it comes
+    back. Loading the record verifies its provenance contract (capture
+    commit, harness version, capture command, content hash) fail-closed, and
+    ``test_golden_builders_observation_records_the_real_product`` re-executes
+    the product path and pins the record to the live observation.
     """
     dependency = dependency_assessment(GOLDEN_BASELINES, REAL_GOLDEN_PRODUCT_OBSERVATION)
     if not dependency.ready:
         assert dependency.blockers
         return
 
-    # The fixture's own example is only an oracle wiring proof. Product
-    # observations replace it in the executable scenarios after their active
-    # dependencies land; the expectations remain owned by #463.
-    from tests.cross_product_parity.harness import load_golden_scenario
+    observation = load_recorded_observation("builders", "retry_keeps_logical_run")
+    assert_matches_golden("builders", "retry_keeps_logical_run", observation)
 
-    scenario, _ = load_golden_scenario("builders", "retry_keeps_logical_run")
-    assert_matches_golden("builders", "retry_keeps_logical_run", scenario["example_observation"])
+
+def test_golden_builders_observation_records_the_real_product() -> None:
+    """Scenario 6's Builders half through the closeout machinery (#1069).
+
+    The capture scenario executes the real producer -- the shipped Builders
+    workflow product with a deterministic provider stand-in -- through the
+    harness's own scenario runner. PASSED evidence requires the product's own
+    observation to satisfy the locked #463 expectations and to equal the
+    recorded observation under ``tests/golden_baselines/observations``
+    byte-for-byte (its content hash is verified on load), so the record
+    cannot drift from real product behavior or be hand-edited without
+    failing here.
+    """
+    evidence = execute_scenario_sync(BUILDERS_GOLDEN_SCENARIO)
+    assert evidence.status == "PASSED"
+    assert evidence.executed is True
 
 
 def test_golden_real_observation_emits_strict_closeout_evidence() -> None:
@@ -1735,18 +1878,25 @@ def test_scaffold_only_scenarios_stay_blocked_until_real_execution_lands() -> No
 
     Codex review (PR #1641): once a scenario's named product dependency lands,
     an import/source-token check alone is not proof the scenario executed a
-    real cross-product Run through the product's own path. Scenario 6
-    still carries its permanent, evidence-backed blocker (``REAL_*`` in
-    harness.py) precisely so the compound ``dependency_assessment`` call stays
-    unavailable -- and strict mode stays red -- until each scaffold is replaced
-    with a real execution. Scenario 1 (Builders -> Conductor) and scenario 2
-    (schedule occurrence -> Conductor, #1199) made that replacement, so their
-    ``REAL_*`` markers must now read as available: each blocker is cleared by
-    construction once the real scenario exists, and the real execution itself
-    is what the matching strict-closeout test proves.
-    Scenario 3 (Evolve -> Conductor, with #1064's durable publication
-    ledger in its observation) made that replacement as well; the
-    matching evolve strict-closeout test pins its real execution.
+    real cross-product Run through the product's own path. Each ``REAL_*``
+    marker is a permanent, evidence-backed probe -- cleared by construction
+    once the real scenario exists, with the real execution itself pinned by
+    the matching strict-closeout test. Scenario 1 (Builders -> Conductor),
+    scenario 2 (schedule occurrence -> Conductor, #1199), and scenario 3
+    (Evolve -> Conductor, with #1064's durable publication ledger in its
+    observation) made that replacement, so their markers must read as
+    available.
+
+    Scenario 6 made its Builders replacement too: the fixture self-feed is
+    gone, and a converged product's own observation -- executed through the
+    parity harness's scenario runner, recorded under
+    ``tests/golden_baselines/observations``, and re-executed live by
+    ``test_golden_builders_observation_records_the_real_product`` -- feeds
+    the #463 matcher. The marker probe stays exactly as strict as before
+    (it still fails closed if the self-feed token returns); what remains
+    open for #459 is the aggregate golden scenario's conductor, evolve, and
+    schedules observations, which its own strict-closeout test keeps
+    pinning as an abstention.
     """
     assert REAL_BUILDERS_CONDUCTOR_SCENARIO.available(), (
         "the Builders -> Conductor real-scenario marker regressed to unavailable: "
@@ -1760,16 +1910,19 @@ def test_scaffold_only_scenarios_stay_blocked_until_real_execution_lands() -> No
         "the schedule -> Conductor real-scenario marker regressed to unavailable: "
         "the real configured-lifespan scenario execution was lost (#1199)"
     )
-    for dependency in (REAL_GOLDEN_PRODUCT_OBSERVATION,):
-        assert not dependency.available(), (
-            f"{dependency.key} reads as available -- its scaffold-only scenario "
-            "would now pass as if it were real execution evidence"
-        )
+    assert REAL_GOLDEN_PRODUCT_OBSERVATION.available(), (
+        "the golden product-observation marker regressed to unavailable: the #463 "
+        "fixture self-feed came back"
+    )
 
-    # Scenario 6 concretely, right now: GOLDEN_BASELINES alone is already
-    # satisfied on this branch, so REAL_GOLDEN_PRODUCT_OBSERVATION is the only
-    # thing keeping that scenario from reading as closure evidence. Checked via
-    # `.available()`, not `dependency_assessment()`, so this assertion holds
-    # regardless of MAISTRO_PARITY_STRICT in the ambient test environment.
+    # Scenario 6 concretely, right now: the compound activation gate for the
+    # golden scenario reads as ready because the self-feed is gone and the
+    # recorded product observation (verified on load, re-executed live) is
+    # what feeds the matcher. The aggregate GOLDEN_SCENARIO still abstains
+    # until every manifest product has a recorded observation; that gap is
+    # pinned by ``test_golden_real_observation_emits_strict_closeout_evidence``
+    # and the strict closeout, not by this marker. Checked via
+    # ``.available()``, not ``dependency_assessment()``, so this assertion
+    # holds regardless of MAISTRO_PARITY_STRICT in the ambient test
+    # environment.
     assert GOLDEN_BASELINES.available()
-    assert not REAL_GOLDEN_PRODUCT_OBSERVATION.available()

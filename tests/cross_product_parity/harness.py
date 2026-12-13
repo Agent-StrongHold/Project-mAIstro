@@ -9,10 +9,12 @@ producer and observer callback and records an unavailable seam as a failure.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib
 import inspect
 import json
 import os
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from enum import StrEnum
@@ -200,17 +202,20 @@ GOLDEN_BASELINES = Dependency(
 )
 
 # A dependency's source-level seam landing is necessary but not sufficient for a
-# scenario to count as executed: #459's own scenarios 2 and 3 still activate into
-# import/source-token checks rather than a real Run created and observed through
-# the landed seam, and scenario 6 currently feeds #463's own fixture example back
-# into itself rather than a converged product's observation. Each of these stays a
-# named, permanently-evidenced blocker -- probing for a marker/rewrite that does
-# not exist yet -- so strict mode cannot go green on that scaffold once the named
-# dependency above it lands. Implementing the real scenario clears the blocker by
-# construction: the marker only exists once real assertions replace the scaffold.
-# Scenario 1 (Builders -> Conductor) made that replacement (#49): its marker
-# reads as available only because the real producer -> spine -> observer
-# execution exists in the suite.
+# scenario to count as executed: a scenario that only proves its dependency
+# landed (import/source-token checks, or feeding a fixture its own example) has
+# not exercised the real product path. Each of these stays a named,
+# permanently-evidenced probe -- probing for a marker/rewrite that only exists
+# once real assertions replace the scaffold -- so strict mode cannot go green
+# on that scaffold once the named dependency above it lands. Implementing the
+# real scenario clears the blocker by construction: the marker only exists
+# once real assertions replace the scaffold. Scenario 1 (Builders -> Conductor)
+# made that replacement (#49); scenarios 2 and 3 followed; and scenario 6's
+# Builders half made it too -- the fixture self-feed is gone, and the recorded
+# product observation under tests/golden_baselines/observations feeds the #463
+# matcher. What keeps #459's strict closeout red is the aggregate golden
+# scenario: the conductor, evolve, and schedules product observations are not
+# recorded yet, and the harness must not fabricate them.
 _TEST_SUITE_PATH = "tests/cross_product_parity/test_cross_product_parity.py"
 
 REAL_BUILDERS_CONDUCTOR_SCENARIO = Dependency(
@@ -762,3 +767,113 @@ def assert_matches_golden(
     """Feed a converged product observation to #463 without duplicating its expectations."""
     scenario, matcher = load_golden_scenario(product, scenario_id)
     matcher(scenario, observation)
+
+
+#: Root of the recorded converged-product observations (#459 scenario 6):
+#: one immutable record per product, mirroring the #463 fixture layout.
+_OBSERVATIONS_ROOT: Final = Path("tests") / "golden_baselines" / "observations" / "v1"
+_COMMIT_SHA40 = re.compile(r"^[0-9a-f]{40}$")
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _observation_content_sha256(observation: Mapping[str, Any]) -> str:
+    """The byte-stable content hash of one recorded product observation."""
+    payload = json.dumps(observation, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _load_observation_record(product: str) -> dict[str, Any]:
+    """Load one product's observation record and check its locked header."""
+    record_path = REPO_ROOT / _OBSERVATIONS_ROOT / f"{product}.json"
+    if not record_path.exists():
+        raise ParityContractError(
+            f"no recorded product observation for product {product!r}: record one under "
+            f"{_OBSERVATIONS_ROOT.as_posix()}/{product}.json by executing the scenario "
+            "through the parity suite's real harness path"
+        )
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    if record.get("schema_version") != 1 or record.get("record_kind") != "product-observation":
+        raise ParityContractError(
+            f"observation record for {product!r} must be a schema v1 product-observation"
+        )
+    if record.get("locked") is not True:
+        raise ParityContractError(f"recorded observation for {product!r} must stay locked")
+    if record.get("product") != product:
+        observed_product = record.get("product")
+        raise ParityContractError(
+            f"observation record names product {observed_product!r}, not {product!r}"
+        )
+    entries = record.get("observations")
+    if not isinstance(entries, list) or not entries:
+        raise ParityContractError(
+            f"observation record for {product!r} must list at least one recorded observation"
+        )
+    return record
+
+
+def _require_capture_provenance(
+    product: str,
+    scenario_id: str,
+    captured: Mapping[str, Any],
+) -> None:
+    """Verify a record entry's capture provenance, fail-closed (#459)."""
+    commit = str(captured.get("commit", ""))
+    if not _COMMIT_SHA40.fullmatch(commit):
+        raise ParityContractError(
+            f"{product}/{scenario_id}: captured_from.commit must be a 40-character git SHA"
+        )
+    harness_version = str(captured.get("harness_version", ""))
+    if not _SHA256_HEX.fullmatch(harness_version):
+        raise ParityContractError(
+            f"{product}/{scenario_id}: captured_from.harness_version must be the harness "
+            "content sha256"
+        )
+    capture_command = captured.get("capture_command")
+    if not isinstance(capture_command, str) or not capture_command.strip():
+        raise ParityContractError(
+            f"{product}/{scenario_id}: captured_from.capture_command must record the exact "
+            "command that produced the observation"
+        )
+
+
+def load_recorded_observation(product: str, scenario_id: str) -> dict[str, Any]:
+    """Return one recorded converged-product observation (#459 scenario 6).
+
+    The records under ``tests/golden_baselines/observations`` are durable
+    capture evidence: the converged product's own observation, executed
+    through this harness's scenario runner with a deterministic model
+    stand-in. Loading verifies each record's provenance contract fail-closed
+    -- scenario id, harness version, capture commit, the exact capture
+    command, and a content hash that must match the observation bytes -- so a
+    hand-edited record cannot masquerade as a real capture. Reproducing the
+    observation from the live product is the parity suite's own job (the
+    scenario-6 capture scenario), not this loader's.
+    """
+    record = _load_observation_record(product)
+    entry = next(
+        (item for item in record["observations"] if item.get("scenario_id") == scenario_id),
+        None,
+    )
+    if entry is None:
+        raise ParityContractError(
+            f"observation record for {product!r} has no scenario {scenario_id!r}"
+        )
+    captured = entry.get("captured_from")
+    if not isinstance(captured, Mapping):
+        raise ParityContractError(
+            f"{product}/{scenario_id}: captured_from must carry the capture provenance"
+        )
+    _require_capture_provenance(product, scenario_id, captured)
+
+    observation = entry.get("observation")
+    if not isinstance(observation, dict):
+        raise ParityContractError(f"{product}/{scenario_id}: observation must be an object")
+    recorded_hash = str(captured.get("content_sha256", ""))
+    actual_hash = _observation_content_sha256(observation)
+    if recorded_hash != actual_hash:
+        raise ParityContractError(
+            f"{product}/{scenario_id}: observation content hash diverged: recorded "
+            f"{recorded_hash!r}, observed {actual_hash!r} -- the record was edited after "
+            "capture; re-capture it through the real harness path instead"
+        )
+    return observation
