@@ -25,9 +25,10 @@ import uuid
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, TypeVar, cast, runtime_checkable
 
 from maistro.capabilities.binding_store import BindingResolutionError
+from maistro.runs.model import RunStatus
 from maistro.runs.store import RunIntegrityError
 from maistro_canvas.canvas.canonical_execution import (
     CanvasCanonicalExecution,
@@ -512,7 +513,16 @@ class CanvasExecutor:
         job.result_paths = await self._execute_action(job)
 
     async def fail_job_execution(self, job: GenerationJobRecord, exc: Exception) -> str:
-        """Sanitize a terminal provider error and reconcile its canonical Run."""
+        """Sanitize a terminal provider error and reconcile its canonical Run.
+
+        The Run is terminalized FAILED unless it had already committed a
+        different winner (a user cancel whose canonical leg landed while its
+        receipt write had not — #2820). In that case the receipt is projected
+        onto the winner's terminal state here, through the same table
+        ``cancel_job`` and admission recovery use, so the caller's own fenced
+        terminal write is refused behind the projection instead of relabelling
+        a cancelled receipt as failed.
+        """
         safe_error = _sanitise_error(exc)
         run_id = canonical_run_id(job.params)
         if run_id is not None:
@@ -520,7 +530,12 @@ class CanvasExecutor:
                 raise RuntimeError(
                     f"Canvas job {job.id!r} names canonical Run {run_id!r} but no adapter is bound"
                 )
-            await self._canonical_execution.fail(run_id, safe_error)
+            winner = await self._canonical_execution.fail(run_id, safe_error)
+            if winner not in {RunStatus.FAILED, RunStatus.TIMED_OUT}:
+                # A different canonical winner committed while the receipt
+                # lagged. The receipt follows the winner — not the lease
+                # expiry or provider failure this call was told about.
+                await self._canonical_execution.project_receipt(job, self._store)
         return safe_error
 
     async def _execute_action(self, job: GenerationJobRecord) -> list[str]:
@@ -720,7 +735,12 @@ class CanvasExecutor:
         return updated_job, updated_layer
 
     async def cancel_job(self, job_id: str, *, org_id: str) -> GenerationJobRecord:
-        """Cancel a pending or running Canvas receipt and its canonical execution."""
+        """Cancel a pending or running Canvas receipt and its canonical execution.
+
+        A receipt whose bound canonical Run already terminalized (the worker
+        completed or failed it while the receipt lagged) adopts the Run's
+        terminal state instead of being relabelled CANCELLED over it (#735).
+        """
         job = await self._store.get_job(job_id, org_id=org_id)
         if job is None:
             raise JobNotFoundError(f"job {job_id!r} not found")
@@ -736,8 +756,25 @@ class CanvasExecutor:
                 raise RuntimeError(
                     f"Canvas job {job.id!r} names canonical Run {run_id!r} but no adapter is bound"
                 )
-            await self._canonical_execution.cancel(run_id)
-
+            # A Run that already terminalized outranks this request: cancel()
+            # would be a durable no-op on it, and relabelling the receipt
+            # CANCELLED over completed/failed canonical work is the #735
+            # defect. Adopt the Run's terminal state through the same table
+            # reconciliation uses.
+            projected = await self._canonical_execution.project_receipt(job, self._store)
+            if projected is not None:
+                return cast(GenerationJobRecord, projected)
+            # Live Run: receive the cancel durably, then keep the receipt's
+            # own CANCELLED disposition — unless a different canonical winner
+            # committed while this cancel was in flight (the reaper's terminal
+            # failure landing inside this window, #2820's opposite
+            # interleaving): then the receipt adopts the winner instead of
+            # relabelling itself CANCELLED over committed canonical truth.
+            winner = await self._canonical_execution.cancel(run_id)
+            if winner is not RunStatus.CANCELLED:
+                adopted = await self._canonical_execution.project_receipt(job, self._store)
+                if adopted is not None:
+                    return cast(GenerationJobRecord, adopted)
         job.status = JobStatus.CANCELLED
         job.completed_at = datetime.now(UTC)
         return await self._store.update_job(job, org_id=org_id)
