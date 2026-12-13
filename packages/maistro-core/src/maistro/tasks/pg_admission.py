@@ -115,11 +115,18 @@ class AdmissionBound:
 
 @dataclass(frozen=True)
 class AdmissionAlreadyBound:
-    """A bound row answered under this scope: replay it, mint nothing.
+    """The caller's own committed generation, found bound: replay it, mint nothing.
 
-    Owner-independent by design — the binding names the canonical work for
-    this submission identity, and whoever committed it is nobody's business
-    (the owner token never enters receipts or provenance)."""
+    Reconciliation with #1845's certification (defect A of #41): the replay is
+    fenced to the caller's own generation on every path, not just the
+    ambiguous-COMMIT reread — a later row read may only VERIFY that the caller
+    still owns the claim. The binding the caller committed stamped this very
+    row, so every generation field still matches the ticket. A row bound by a
+    different generation — a takeover's successor, or a new window opened
+    after expiry — is that generation's canonical Run, not a receipt this
+    caller earned, and answers as :class:`AdmissionRowReplaced` instead (the
+    owner token never enters receipts or provenance; the fence compares
+    generations, not principals)."""
 
     record: AdmissionRecord
 
@@ -133,9 +140,10 @@ class AdmissionRowMissing:
 class AdmissionRowReplaced:
     """This caller's claim generation was taken over while it worked.
 
-    The current unbound row belongs to a successor whose lease is (or was)
-    its own; the late owner must not insert, complete or release — the
-    caller re-claims, bounded, without touching the successor's row."""
+    The current row — unbound under the successor's lease, or bound by the
+    successor's commit (#41 defect A) — belongs to a successor generation; the
+    late owner must not insert, complete or release — the caller re-claims,
+    bounded, without touching the successor's row."""
 
     record: AdmissionRecord
 
@@ -312,11 +320,19 @@ class PgRootAdmissionCoordinator:
                 "a replay must repeat the original payload or use a new key"
             )
         if record.admitted:
-            # A bound row under this scope is the canonical admission of this
-            # very submission: replay it. Inserting would be the second Run
-            # the issue forbids; capacity is never consulted on this path, so
-            # a replay succeeds even at ceiling.
-            return AdmissionAlreadyBound(record)
+            # A bound row replays only as this caller's OWN committed
+            # generation — the same fence the ambiguous-COMMIT reread applies
+            # (#1845, defect A of #41): the binding stamps task_id, run_id and
+            # the completion stamp onto the ticket's own row, so
+            # ``_own_committed_row`` still matches it. A row bound by a
+            # successor's takeover names the successor's canonical Run, and
+            # replaying it would hand this caller a receipt it did not earn:
+            # the late owner loses cleanly and re-claims instead. Inserting
+            # would be the second Run the issue forbids; capacity is never
+            # consulted on this path, so a replay succeeds even at ceiling.
+            if _own_committed_row(record, claim):
+                return AdmissionAlreadyBound(record)
+            return AdmissionRowReplaced(record)
         if not _same_generation(record, claim):
             # Unbound, but no longer this caller's generation: a successor
             # took the claim over while this owner was mid-admission. Insert
