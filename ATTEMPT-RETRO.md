@@ -1,63 +1,27 @@
-# Attempt retro — lane L2828, repair/verify of #2828 (PR #2835) at a52c5a28dc
-
 ## What I tried
-- Preserved the incoming uncommitted salvage (previous run died rate-limited) as
-  `../incoming-2828.patch` before anything else; continued it rather than redoing.
-- Verified the salvage fixes Codex P2 #3 (stale attention-row detail) the
-  one-inbox-preserving way: `AttentionLedger.record` updates a row's detail on a
-  detail-carrying repeat (`attention.py:123`), `record_decision` names the
-  revision in the event detail (`decision_stream.py:256`); dedupe identity
-  deliberately unchanged (one row per ask, no second inbox).
-- Confirmed Codex P1 (approval transfer) and Codex P2 #2 (pending-record minting)
-  fixed at HEAD: `_invalidate_stale_approvals` stamps `invalidated_by_revision`
-  (`decision_stream.py:156`), `approval_applies` requires exact revision + no
-  stamp; `get_decision_or_already_decided` no longer exists.
-- Fixed two inventory-note inaccuracies: heading +12→+14, "five contract
-  markers" → accurate marker description (`docs/testing/inventory-notes/2828-decision-stream.md`).
-- Ran CI-exact gates on the final tree; drove the production CLI batch driver
-  end-to-end for live AC evidence (`/tmp/2828-e2e.py` against
-  `python -m maistro.fleet_comms` path, `cli._apply`).
+- Verified assigned HEAD 8682e4f31bd9 and initially clean worktree; froze #2828 and the supplied base b51b303cfa. Read AGENTS.md, relevant ADRs, dispatch evidence, prior result, and all five driver check logs.
+- Read decision_stream.py, layer.py, cli.py, adjacent tests, and the actual Workspace Attention/HITL routes. Preserved canonical Graph/Run/NodeRun/Attempt and existing ApprovalStore authority.
+- Ran all exact-debt-ledger steps with RATCHET_BASE_REV=b51b303cfaced2402ce528fe1c4ab2a3850e9c94: check-ratchet-provenance.py, check-shipped-surface-truth.py, and check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'.
+- Ran uv run ruff check .; uv run ruff format --check .; uv run pytest packages/maistro-core/tests/fleet_comms -x -q; core suite inventory; branch coverage and diff-coverage against the supplied base.
+- Executed independent-root and real CLI subprocess probes. Corrected docs/testing/inventory-notes/2828-decision-stream.md acceptance overclaims, keeping its +14 count. Added REPAIR-2828-NOTES.md with evidence, reproduction, and handoff.
 
 ## What worked
-- exact-debt-ledger, all 3 CI steps with CI-exact args + `RATCHET_BASE_REV=origin/develop`:
-  `check-ratchet-provenance.py` exit 0 (10 ratchets OK vs b51b303cfa),
-  `check-shipped-surface-truth.py` exit 0,
-  `check-vulture-baseline.py packages/*/src --min-confidence 60 --exclude '*/third_party/*'`
-  exit 0 (1196/1196 reviewed, unclassified 0). The recorded failure was at old
-  head 0841142dc3; current head clears it — no ledger amendment needed.
-- Diff-coverage gate per CI mechanics: `coverage run --branch --source=packages/maistro-core/src/maistro -m pytest packages/maistro-core/tests/fleet_comms/`
-  (82 passed) → `coverage xml` → `check-diff-coverage.py --base origin/develop`
-  exit 0, all 4 changed src files ≥90% lines / 80% branches.
-- `ruff check .` / `ruff format --check .` clean; suite inventory ok (20854, +14 note matches
-  numstat: decision_stream 0→10, attention 8→9, cli 12→15, public_surface +0 net).
-- Live E2E via production CLI: decide #1 "rejected … recorded"; decide #2 from
-  worksurface "already decided"; corrective_result carries the reason verbatim
-  plus "retry differently"; decision_audit replays the event; owner digest shows
-  the decision on the one shared attention row (AC-1/2/4/6 evidence).
-- Mutation gate: fleet_comms files absent from `quality/mutation-critical-files.json`
-  → zero-overlap, gate not applicable to this diff.
+- All three exact-debt-ledger checks pass: 1196 findings / 1196 reviewed identities, unclassified=0, never_allowlist=0. No evidence justified a ledger amendment or dead-code deletion.
+- Fleet tests: 82 passed; inventory: 20854 core identities, no count change. Ruff check/format pass. Diff coverage passes 90% lines / 80% arcs; whole publish-set coverage is not claimed.
+- Real subprocess probes exposed acceptance gaps hidden by passing private-handler tests. Logs: /tmp/2828-{acceptance-probes,pytest,inventory,provenance,shipped,vulture,diff-coverage}.log; durable summary/reproduction in REPAIR-2828-NOTES.md.
+- Resolved actual Workspace package layout (backend/frontend) rather than repeating prior claims that no UI exists.
 
 ## What didn't
-- AC-5 (keyboard + screen-reader deciding from a worksurface) is UNVERIFIED
-  in-repo: nothing proves it for the #2828 stream. `packages/hive-conductor/tests/e2e/`
-  has a11y specs for the #2278/#1049 approval shells (workspace-approvals-shell,
-  workspace-a11y, design-studio-keyboard) but none exercises #2828 deciding.
-  Owner/downstream (Stronghold worksurface) evidence still required — matches
-  2/3 prior retros.
-- AC-2 remains boundary-level: `FleetComms.corrective_result` + `corrective_result`
-  CLI op are the model-visible correction, but no graph-execution-loop (HITL
-  fence) consumer records decisions during pauses. Deliberate: the registry is
-  in-memory while durable-run settlement is multi-process; store-backed
-  `DecisionStreamRegistry` (ApprovalStore pattern, `capabilities/approval_store.py:279`)
-  is the prerequisite step.
+- Reported exact-debt-ledger failure does not reproduce at assigned HEAD. No speculative gate, ledger, or production edits made.
+- Probe symptom: "AC-1 counterexample: independent FleetComms roots accept opposite outcomes for the same ask: approved rejected". Process-local dictionaries do not provide shared durable decisions.
+- Probe symptom: "AC-2 counterexample: real CLI output identical with/without corrective_result; correction echo is discarded". cli.py:316 ignores _apply returns; no model turn consumes the string.
+- Audit disappears in a fresh root; revision invalidation only runs when another decision arrives, not on artifact edit. AC-3 lifecycle and AC-4 durable replay remain unverified.
+- #1049 routes/attention.py uses services.attention, not FleetComms.attention. AC-6 integration and AC-5 keyboard/screen-reader deciding remain unproven; no walkthrough supplied.
+- Final docs check initially failed: "unformatted: File would be reformatted" at REPAIR-2828-NOTES.md:42:1 (Python fenced snippet). Applied the suggested formatting before final validation.
+- Initial documentation lookup failed: "ENOENT: no such file or directory" for ADR-058-workspaces-as-core-product-primitive.md; skipped and read the resolved ADR-058-a2a-delegation-protocol.md. Initial scan included nonexistent hive-conductor/src; corrected to the real package before conclusions.
 
 ## What might work next
-- Store-backed `DecisionStreamRegistry` following the `ApprovalStore` protocol
-  pattern (durable rows, verified-actor resolve, replayable) as its own commit,
-  THEN wire a HITL/fence consumer so `corrective_result` reaches the lane's
-  next turn inside graph execution.
-- AC-5: an e2e spec in hive-conductor deciding a seeded #2828 ask from the
-  worksurface via keyboard and asserting the accessible decision affordances,
-  or explicit owner acceptance on the Stronghold worksurface.
-- If CI re-runs exact-debt-ledger on the new head: expect green (proven above);
-  do NOT amend `quality/vulture-baseline.json` without a failing gate.
+- Stop redispatching a ledger-only fix on this HEAD; use the passing exact-debt-ledger evidence. Acceptance verdict remains NEEDS-REPAIR, not integration approval.
+- Extend the existing durable ApprovalStore/HITL authority with reason/revision metadata and project those same rows into Workspace Attention. Do not create a parallel durable DecisionStreamRegistry authority.
+- Test two independently composed surfaces resolving one durable row, artifact changes before another decision, audit replay after restart, and the actual next model-input messages carrying the rejection verbatim.
+- Add a keyboard/screen-reader worksurface scenario against that same row and obtain an owner walkthrough; keep inventory deltas accurate. No GitHub mutation or push performed.
