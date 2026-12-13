@@ -182,14 +182,19 @@ class CanvasJobRunner:
         claim generation: a user cancellation can land while
         ``fail_job_execution`` runs, and its ``cancelled`` receipt (matching an
         already-cancelled canonical Run) must not be overwritten as
-        ``failed`` (Codex #1535).
+        ``failed`` (Codex #1535). The same fence covers the wider #2820
+        window: a cancel whose canonical leg already committed while its
+        receipt write had not landed is projected onto the receipt inside
+        ``fail_job_execution`` itself, so this worker's FAILED write is
+        refused behind that projection and the returned record is re-read to
+        report the winning terminal state rather than the stale one.
         """
         from maistro_canvas.canvas.executor import PreclassifiedJobFailure
         from maistro_canvas.types import JobLeaseLostError, JobStatus
 
         reaped: list[GenerationJobRecord] = await self._store.reap_expired_leases()
         terminal_failure = getattr(self._executor, "fail_job_execution", None)
-        for job in reaped:
+        for index, job in enumerate(reaped):
             if job.status != JobStatus.RUNNING:
                 continue
             error = PreclassifiedJobFailure(LEASE_EXPIRED_MESSAGE)
@@ -217,6 +222,11 @@ class CanvasJobRunner:
                     "canvas_reap_terminal_superseded job=%s; a concurrent terminal write won",
                     job.id,
                 )
+                # The receipt follows the canonical winner, not this stale
+                # failure disposition: report the row that actually won.
+                superseded = await self._store.get_job(job.id, org_id=job.org_id)
+                if superseded is not None:
+                    reaped[index] = superseded
         return reaped
 
     async def tick_once(self) -> bool:
