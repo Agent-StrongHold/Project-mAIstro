@@ -475,6 +475,32 @@ test("one activation latches, a partial transcript is never sent, a finalized on
   expect(providerSocket).toBeNull();
 });
 
+test("a reply settling after re-latch stays in chat but not in the new audio session", async () => {
+  await openChat();
+  await startLive();
+  let pending: Route | undefined;
+  await page.route("**/v1/chat/stream", (route) => { pending = route; }, { times: 1 });
+  const speak = (transcript: string) => providerSocket?.send(JSON.stringify({
+    type: "conversation.item.input_audio_transcription.completed", transcript,
+  }));
+  speak("first session question");
+  await expect.poll(() => Boolean(pending)).toBe(true);
+  await page.getByTestId("voice-live-end").click();
+  await expect.poll(() => deleteCalls.length).toBe(1);
+  await startLive();
+  const content = "Reply belonging to the ended session.";
+  await pending!.fulfill({ status: 200, contentType: "text/event-stream",
+    body: `data: ${JSON.stringify({ type: "done", content, run_id: "old-run" })}\n\n`,
+  });
+  await expect(page.getByText(content, { exact: true })).toBeVisible();
+  speak("second session question");
+  await expect.poll(() => eventCalls.some(e => e.body.kind === "turn_committed" &&
+    (e.body.payload as { run_id: string }).run_id === RUN_ID)).toBe(true);
+  expect(eventCalls.filter(e => e.body.kind === "turn_committed")).toHaveLength(1);
+  expect(JSON.stringify(providerFrames)).not.toContain(content);
+  await page.getByTestId("voice-live-end").click();
+});
+
 test("mute stops the outgoing audio, and rapid double clicks never orphan the mic", async () => {
   await openChat();
   await startLive();

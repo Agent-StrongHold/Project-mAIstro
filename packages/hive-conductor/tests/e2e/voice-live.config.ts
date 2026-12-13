@@ -32,7 +32,7 @@ export default defineConfig({
         url: BASE_URL, // DevSkim: ignore DS162092 -- test-only loopback URL.
         reuseExistingServer: true,
         timeout: 120_000,
-        cwd: resolve(HERE, "../frontend"), // absolute on purpose: relative cwd makes Playwright's /bin/sh spawn fail with ENOENT
+        cwd: resolve(HERE, "../../frontend"), // absolute on purpose: relative cwd makes Playwright's /bin/sh spawn fail with ENOENT
       },
   projects: [{ name: "chromium", use: { browserName: "chromium" } }],
 });

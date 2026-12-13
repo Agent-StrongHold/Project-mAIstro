@@ -1,25 +1,19 @@
 ## What I tried
-- Froze #2810 scope at f3717ad76adb and supplied develop c20534687245; inspected supplied dispatch and check-0..4.log, not live GitHub.
-- Preserved incoming unstaged/staged diffs and conflicted retro in ../incoming-2810{.patch,-index.patch,-retro-conflict.md}.
-- Resolved the pending merge of supplied develop: only ATTEMPT-RETRO.md conflicted; retained staged #2824 develop content unchanged. Historical retros remain in both parents and the backup.
-- Read Proposed ADR-121226-9f2e, Accepted ADR-083026-5fab, live routes, transport, component, adjacent backend and browser tests.
-- Ran voice-live/CSP pytest, exact vulture scan, provenance, shipped-surface, security inventory, enumerations and frontend typed-client gates. Detailed evidence: REPAIR-2810.md.
+- Checked #2810 at aab99784a623 against c20534687245, the supplied issue snapshot, prior result and all five driver logs. Base already included; no sync conflict.
+- Compared ADR-121226-9f2e and accepted ADR-083026-5fab with the composer dispatch, release, and adjacent browser tests. Left canonical chat admission untouched.
+- Corrected the Vite cwd in `packages/hive-conductor/tests/e2e/voice-live.config.ts`. Added a delayed stream completion across End and re-latch in `voice-live-control.spec.ts`; recorded the zero pytest delta in `docs/testing/inventory-notes/2810-live-voice-relatch.md`.
+- After reproducing misattribution, bound the completion in `frontend/src/components/VoiceLiveControls.tsx` to the original release epoch, before queue, telemetry or playback effects.
 
 ## What worked
-- Voice/CSP suite: 66 passed; driver inventory log matches 5590 backend tests.
-- Vulture: 1196 reviewed / 1196 findings, unclassified 0; no ledger amendment warranted.
-- Provenance (56 consumers), shipped-surface, security inventory, enumeration and typed-client gates pass; prior scanner findings not reproduced.
-- Merge cc7a7edee0 completes supplied develop sync. Post-merge ruff check/format pass; vulture and provenance pass against c20534687245; HTTP-client/shipped-surface regression tests: 49 passed; git diff --check clean.
-- No product-code change, new tests, or inventory delta for an unreproduced vulture failure; this round authored only ATTEMPT-RETRO.md and REPAIR-2810.md.
+- Exact vulture CI invocation: 1196 reviewed / 1196 findings, unclassified 0. No justification for changing the ledger.
+- `playwright test --config voice-live.config.ts`: all 5 Chromium cases passed. The late reply remained visible in chat; only the second Run was reported by the new latch, and old reply text was absent from its provider frames.
+- Targeted voice-live/CSP pytest: 66 passed. Both ruff checks passed; frontend typed-client gate reported none new; backend test inventory matched 5590.
 
 ## What didn't
-- Initial git status reported "You have unmerged paths." Only the shared retrospective conflicted in the preserved develop merge.
-- Graduation is not demonstrated: ADR evidence table says "Real-provider walkthrough still required", "Paired device/browser scenario reports not yet collected.", "Real-browser audio-privacy verification still required.", and "Owner ratification outstanding".
-- No fresh hosted Gate C result was obtained; supplied in_progress status is not proof of success.
-- Source review also found the finalized-turn callback uses current transportRef without checking the capture epoch; late-completion isolation requires a focused regression test before claiming AC3.
+- Local browser lane initially failed with `Error: Failed to launch: Error: spawn /bin/sh ENOENT` (configured tests/frontend rather than hive-conductor/frontend).
+- Before the epoch guard: `Expected length: 1` / `Received length: 2`; both `old-run` and `run-voice-2810` were posted to `live-2-2810`.
+- No real registered-provider demonstration or paired comparison collected; ADR says `Owner ratification outstanding`. Chromium used intercepted control and provider boundaries. No hosted Gate C outcome established on this candidate; did not tear down the running stack to imitate a fresh runner.
 
 ## What might work next
-- Run the real registered-provider two-turn/barge-in/text roundtrip walkthrough and paired device/browser scenarios; attach redacted measurements and failures.
-- Verify mute/end wire privacy and late completions across a scope change/re-latch in a real browser; bind completion callbacks to their originating capture epoch if reproduced.
-- Obtain owner review of the comparison/privacy/cost/rollback ADR before default availability; do not mark graduation complete based on doubles.
-- Re-run hosted clean-install/acceptance-state gates on the committed merge; local scanner success is not hosted CI evidence.
+- Run the two-turn/barge-in/text roundtrip on one consented, registered provider; compare artifacts and per-task distributions against the same typed/dictated tasks on named devices/browsers.
+- Verify mute/end at the wire, permission and transport failures, scope changes, revoked access and draft/edit preservation; report failures without raw audio. Obtain owner decision and fresh isolated Gate C evidence before graduation.

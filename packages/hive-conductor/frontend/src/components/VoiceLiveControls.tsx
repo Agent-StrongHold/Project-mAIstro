@@ -134,7 +134,11 @@ export function VoiceLiveControls({ chatSessionId, workspaceId, projectId, sendT
     const next = queueRef.current.shift();
     if (!next) return;
     sendingRef.current = true;
+    const epoch = startEpochRef.current;
     sendTranscriptRef.current(next.text, (runId, failed, assistantText) => {
+      // Chat owns the admitted Run even after release. Its completion must
+      // not unlock another latch's queue, post telemetry, or speak there.
+      if (startEpochRef.current !== epoch) return;
       sendingRef.current = false;
       if (failed) {
         postEvent("turn_failed", { outcome: "stream_failed" });
