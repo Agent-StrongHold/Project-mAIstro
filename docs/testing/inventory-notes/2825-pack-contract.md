@@ -38,6 +38,14 @@ Total: 62 tests added (58 initial + 4 repair tests).
   against itself.
 - `test_unregistered_parent_is_refused`: a pack extending an unregistered id raises
   PackNotFoundError (AC-4: the registry refuses unregistered packs).
+
+## Validation-round repair (2026-12-13)
+
+- `test_harness_incompatible_pack_refused_at_selection` previously constructed an
+  unrelated registry and asserted nothing (vacuous). It now simulates harness drift
+  between registration and selection and asserts `PackIncompatibleError` from
+  `select_pack` (production check at pack_contract.py `_check_harness_compatibility`,
+  called on register, select and compile). Same test count, no inventory delta.
 - `test_inheritance_chain_resolution` additionally proves a nearer ancestor's overlay
   replaces the grandparent's section when the leaf does not redefine it.
 - `test_hash_is_content_addressed` pins the resolved-content hash payload (manifest +

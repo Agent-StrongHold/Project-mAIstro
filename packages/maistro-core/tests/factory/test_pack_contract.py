@@ -631,14 +631,21 @@ class TestRegistryBehavior:
     @pytest.mark.contract("boundary")
     @pytest.mark.scope("unit")
     def test_harness_incompatible_pack_refused_at_selection(self) -> None:
-        """Registry refuses packs incompatible with current harness at selection time."""
+        """Registry refuses packs incompatible with current harness at selection time.
+
+        A pack registered while compatible must still be refused when the
+        running harness later drifts outside the pack's declared range — the
+        range is re-checked at select_pack, not only at registration.
+        """
         pack = _valid_pack(harness_version_range=">=2.0.0 <3.0.0")
         registry = PackRegistry(harness_version="2.5.0")  # Compatible at registration
         registry.register(pack)
 
-        # Now change registry to incompatible version
-        PackRegistry(harness_version="1.0.0")
-        # Can't easily test this without re-registering, but the check happens at selection too
+        # Simulate harness drift: the running harness moves below the pack's
+        # declared range between registration and selection.
+        registry._harness_version = "1.0.0"
+        with pytest.raises(PackIncompatibleError, match="incompatible with harness"):
+            registry.select_pack("test-pack", actor="user", caller_grants=("tool.read",))
 
     @pytest.mark.contract("behavioral")
     @pytest.mark.scope("unit")
