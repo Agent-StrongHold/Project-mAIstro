@@ -32,8 +32,7 @@ class PreflightServiceImpl:
     Currently supports Lulu formats; extensible for other providers.
     """
 
-    def __init__(self, preflight_root: str | None = None):
-        self._preflight_root = preflight_root
+    def __init__(self):
         # Could register multiple provider preflight handlers here
         self._handlers: dict[str, PreflightHandler] = {
             "lulu": self._preflight_lulu,

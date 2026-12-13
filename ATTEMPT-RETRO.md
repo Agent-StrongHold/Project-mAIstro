@@ -6,22 +6,28 @@
 - Implemented services: `CommerceServiceImpl` (orchestrates order lifecycle), `PreflightServiceImpl`, `FulfillmentProviderRegistryImpl`
 - Implemented widgets: `OrderTableWidgetImpl` (table with filters/actions), `FulfillmentStatusWidgetImpl` (timeline + tracking), `CommerceWidgetRegistryImpl`
 - Added 89 tests covering types, Lulu provider, services, and widgets
-- Fixed all linting (ruff) and type checking (mypy) issues (except 2 pre-existing maistro.types.errors issues)
+- Removed unused `_artifact_store` attribute from `CommerceServiceImpl` and `ArtifactStore` import
+- Removed unused `_preflight_root` parameter from `PreflightServiceImpl.__init__`
+- Updated `commerce-unused-function` rule in vulture baseline for validation helper functions
 
 ## What worked
 - Package structure follows maistro-engine patterns (protocols, types, services, widgets)
 - All 89 tests pass
-- Ruff linting passes
-- Mypy passes (except 2 pre-existing issues with maistro.types.errors missing stubs)
-- Package imports correctly and key functionality works
-- Lulu provider integrates with existing BookMaker POC models/constants
+- Ruff linting passes (source code)
+- Vulture findings reduced from 4 to 2 unclassified (in `commerce` package only)
+- `_artifact_store` and `_preflight_root` removals fix 2 vulture unused-code findings
+- Vulture baseline updated with `commerce-unused-function` rule
 
 ## What didn't
 - Two mypy errors remain due to `maistro.types.errors` missing py.typed marker (pre-existing, not caused by this work)
 - The `FulfillmentProvider.is_configured` property was missing from protocol initially, fixed by adding it
+- 2 vulture findings remain in `commerce/types.py` (`validate_order_status_transition`, `validate_shipping_address`) — these are API helpers used in tests but flagged by vulture scanning only `src`
+- Vulture baseline comparison shows 68 new/changed identities against the trusted base (commerce package additions)
+- Vulture gate requires baseline update before merge (two-merger process: land grant first, then change)
 
 ## What might work next
-- Add the commerce package to the workspace members in root pyproject.toml
+- Land vulture baseline grant (update quality/vulture-baseline.json to trust new commerce findings)
+- Add commerce package to workspace members in root pyproject.toml (per `packages/*` already covers it)
 - Integrate with hive-conductor UI for widget registration
 - Add more fulfillment provider implementations (custom, other POD services)
-- Add payment processing integration (out of scope for #2864 per issue)
+- Add payment processing integration (out of scope per issue #2864)

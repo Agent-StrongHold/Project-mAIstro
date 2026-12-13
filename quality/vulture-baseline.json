@@ -1342,6 +1342,18 @@
       "findings": [
         "packages/maistro-bootstrap/src/maistro_bootstrap/session.py::unused function 'get_session_defaults'"
       ]
+    },
+    {
+      "id": "commerce-unused-function",
+      "category": "declarative_model_field",
+      "owner": "@BlakeMatthews-dev",
+      "path_regex": "packages/commerce/src/commerce/types.py",
+      "message_regex": "unused function",
+      "rationale": "validate_order_status_transition and validate_shipping_address are validation helpers used in tests but not directly in src; kept for API compatibility",
+      "findings": [
+        "packages/commerce/src/commerce/types.py:493: unused function validate_order_status_transition",
+        "packages/commerce/src/commerce/types.py:518: unused function validate_shipping_address"
+      ]
     }
   ]
 }

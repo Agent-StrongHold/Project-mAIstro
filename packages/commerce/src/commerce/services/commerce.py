@@ -7,7 +7,6 @@ from typing import Any
 from uuid import UUID
 
 from commerce.protocols import (
-    ArtifactStore,
     CustomerStore,
     FulfillmentProviderRegistry,
     OrderStore,
@@ -37,14 +36,12 @@ class CommerceServiceImpl:
         order_store: OrderStore,
         customer_store: CustomerStore,
         product_format_store: ProductFormatStore,
-        artifact_store: ArtifactStore,
         preflight_service: PreflightService,
         fulfillment_registry: FulfillmentProviderRegistry,
     ):
         self._order_store = order_store
         self._customer_store = customer_store
         self._product_format_store = product_format_store
-        self._artifact_store = artifact_store
         self._preflight_service = preflight_service
         self._fulfillment_registry = fulfillment_registry
 

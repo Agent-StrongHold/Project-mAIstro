@@ -312,7 +312,6 @@ class TestCommerceServiceImpl:
         order_store = MockOrderStore()
         customer_store = MockCustomerStore()
         product_format_store = MockProductFormatStore()
-        artifact_store = MockArtifactStore()
         preflight_service = MockPreflightService()
         fulfillment_registry = FulfillmentProviderRegistryImpl()
 
@@ -323,7 +322,7 @@ class TestCommerceServiceImpl:
             order_store=order_store,
             customer_store=customer_store,
             product_format_store=product_format_store,
-            artifact_store=artifact_store,
+            
             preflight_service=preflight_service,
             fulfillment_registry=fulfillment_registry,
         )
