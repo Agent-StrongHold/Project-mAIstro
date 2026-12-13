@@ -68,8 +68,9 @@ _FRONTEND_STATUS_RE = re.compile(
 )
 # A timer callback's body is what the timer itself executes, so the capture
 # must stay inside that one statement: an unbraced arrow body cannot cross a
-# `;` or a newline, and the delay lookahead may run to the next `;` but no
-# farther. The previous shape captured `.*?` under DOTALL with a
+# `;` (newlines are fine -- a JS expression body may wrap across lines), and
+# the delay lookahead may run to the next `;` but no farther. The previous
+# shape captured `.*?` under DOTALL with a
 # numeric-literal-only delay lookahead, so a re-arm timer whose delay is a
 # call (`setTimeout(() => void run(false), backoffDelayMs())`, the #359
 # resilient-poll backoff) never satisfied the lookahead at its own argument
@@ -83,7 +84,7 @@ _FRONTEND_STATUS_RE = re.compile(
 # whatever computes the delay).
 _TIMER_CALLBACK_RE = re.compile(
     r"setTimeout\s*\(\s*(?:\(\s*\)\s*=>|function\s*\([^)]*\))\s*"
-    r"(?P<body>\{.*?\}|[^;\n]*)(?=,\s*[^;]*\))",
+    r"(?P<body>\{.*?\}|[^;]*)(?=,\s*[^;]*\))",
     re.DOTALL,
 )
 _FETCH_RE = re.compile(
