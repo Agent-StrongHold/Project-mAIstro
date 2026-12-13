@@ -89,22 +89,6 @@ function PackageRouteElement({
   );
 }
 
-function PackageRoutes() {
-  return (
-    <>
-      {contributions.flatMap((contribution) =>
-        contribution.routes.map((route) => (
-          <Route
-            key={`${contribution.id}:${route.path}`}
-            path={route.path}
-            element={<PackageRouteElement contribution={contribution} route={route} />}
-          />
-        )),
-      )}
-    </>
-  );
-}
-
 function whoamiToUser(whoData: { authenticated?: boolean; user?: UserInfo }): UserInfo | null {
   if (whoData.authenticated && whoData.user) {
     const next = whoData.user;
@@ -258,8 +242,18 @@ function AppRoutes() {
                       and Deck Builder belong to the canvas package (its lib
                       owns the deck sanitizer boundary, #752/#873); when its
                       routers are not mounted, the shell renders the honest
-                      "requires package" state instead of the page. */}
-                  <PackageRoutes />
+                      "requires package" state instead of the page. The Route
+                      elements are produced inline — a component child of
+                      <Routes> is rejected by react-router. */}
+                  {contributions.flatMap((contribution) =>
+                    contribution.routes.map((route) => (
+                      <Route
+                        key={`${contribution.id}:${route.path}`}
+                        path={route.path}
+                        element={<PackageRouteElement contribution={contribution} route={route} />}
+                      />
+                    )),
+                  )}
                   <Route path="cli/canvas" element={<Navigate to="/design-studio" replace />} />
                   <Route path="containers" element={<Containers />} />
                   <Route path="docs" element={<Docs />} />

@@ -72,7 +72,7 @@ test("the shell skeleton, not a loading sentence, is what first paints", async (
   // #2671: the shell's busy label carries the product name, and the product
   // name is the orchestra one — asserting the retired brand here is how this
   // spec went red the moment the cutover landed.
-  await page.waitForSelector('[aria-label="Loading mAIstro's Workshop"]', { timeout: 5000 });
+  await page.waitForSelector("[aria-label='Loading mAIstro's Workshop']", { timeout: 5000 });
   const skeleton = page.getByLabel("Loading mAIstro's Workshop");
   await expect(skeleton).toBeVisible();
   await expect(skeleton).toHaveAttribute("aria-busy", "true");
@@ -156,7 +156,7 @@ test("the shell chrome appears before the auth chain finishes for a signed-in us
   } finally {
     clearTimeout(interceptionTimeout);
   }
-  await page.waitForSelector('[aria-label="Loading mAIstro's Workshop"]', { timeout: 5000 });
+  await page.waitForSelector("[aria-label='Loading mAIstro's Workshop']", { timeout: 5000 });
   await expect(page.getByLabel("Loading mAIstro's Workshop")).toBeVisible();
   releaseWhoami();
   await navigation;

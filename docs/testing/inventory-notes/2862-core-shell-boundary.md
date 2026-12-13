@@ -62,6 +62,15 @@ as product surfaces) remains with the epic's sibling issues (#2861, #2863,
   `test_design_studio_time_travel_contract.py`).
 - Non-pytest: `tests/ci/shell-boundary.test.cjs` (5 node:test cases) — runs
   under `node --test` in the CI check job, not under the pytest inventory.
+- `frontend/e2e/package-mount-report.spec.ts` (3 Playwright cases) — the
+  frontend/e2e tree is not a pytest-inventory suite (the inventory counts
+  `packages/hive-conductor/tests/e2e`, not `frontend/e2e`), so no delta row.
+  Executed locally against a spec-owned Vite server (goal-inspector pattern):
+  **3 passed** — unmounted router renders "Requires package Canvas & Design
+  Studio" with the host's kind-only reason and zero design-API calls; /decks
+  gates the same way; fully mounted renders the contributed page. This caught
+  and fixed a real bug: a component child of `<Routes>` (react-router
+  rejects it — route elements are now produced inline in App.tsx).
 
 ## Executed evidence
 
@@ -75,6 +84,8 @@ as product surfaces) remains with the epic's sibling issues (#2861, #2863,
   groups (baseline keys renamed for moved files, counts unchanged).
 - `uv run python scripts/check-workspace-retirement.py` — OK: 89 entries.
 - `uv run python scripts/check-frontend-accessibility.py` — passed.
+- `packages/hive-conductor/frontend/e2e/package-mount-report.spec.ts` —
+  3 passed (see Test delta).
 - Residual (not locally provable, unchanged in kind from prior attempts):
   docker-compose e2e harness jobs (`e2e-ui` bundling specs were path-updated
   but not executed here), and the worksurface-level shell scope that remains
